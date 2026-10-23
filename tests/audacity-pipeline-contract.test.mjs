@@ -208,24 +208,29 @@ test("le modèle Studio porte la liaison Audacity avec unicité et titre exact",
 });
 
 test("les deux surfaces voix partagent le même état RTK Query et le cockpit audio est câblé dans /tools", async () => {
-  const [shell, workspace, panel, session, api] = await Promise.all([
+  const [shell, workspace, panel, session, api, toolCatalog, configuration, toolWorkspace] = await Promise.all([
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/audio-pipeline-workspace.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/domain/tool-catalog.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(session, /\| "audio"/);
-  assert.match(shell, /key: "audio", label: "Pipeline audio Audacity"/);
-  assert.match(shell, /case "audio":/);
-  assert.match(shell, /<AudioPipelineWorkspace/);
+  assert.match(session, /StudioTool = ToolId/);
+  assert.match(toolCatalog, /"audio"/);
+  assert.match(configuration, /audio: \{ label: "Pipeline audio Audacity"/);
+  assert.match(toolWorkspace, /case "audio":/);
+  assert.match(toolWorkspace, /<AudioPipelineWorkspace/);
   assert.match(shell, /patchProject\(\{\s*projectId: targetProject\.projectId,\s*patch: \{\s*audacityLink:/);
   assert.match(workspace, /onAudacityLinkChanged: \(link: AudioPipelineWorkspaceProps\["audacityLink"\]\) => Promise<string \| null>/);
   assert.match(workspace, /await onAudacityLinkChanged\(configuredLink\)/, "la liaison n'est confirmée qu'après la persistance locale");
   assert.match(workspace, /if \(syncMessage\) setLinkError\(syncMessage\)/, "une synchronisation distante différée n'est pas affichée comme un succès vert");
   assert.match(workspace, /const watcherIsLinked = Boolean\([\s\S]*?audacityLink\?\.watcherEnabled[\s\S]*?watcher\.projectPath === audacityLink\.projectPath[\s\S]*?watcher\.selectedTrackId === audacityLink\.selectedTrackId/);
   assert.match(workspace, /if \(configuredLink\) \{[\s\S]*?await configureWatcher\(\{ projectId, \.\.\.rollback \}\)\.unwrap\(\)/, "un échec d'enregistrement restaure l'ancien watcher ou désactive le nouveau");
-  assert.match(shell, /onAudacityLinkChanged=\{async \(link\) => \{[\s\S]*?await dispatch\(patchProject\([\s\S]*?\)\.unwrap\(\);[\s\S]*?return `Liaison enregistrée localement; synchronisation D1 en attente/);
+  assert.match(shell, /onAudacityLinkChanged=\{handleAudacityLinkChanged\}/);
+  assert.match(shell, /async function handleAudacityLinkChanged\([\s\S]*?await dispatch\(patchProject\([\s\S]*?\)\.unwrap\(\);[\s\S]*?return `Liaison enregistrée localement; synchronisation D1 en attente/);
   assert.doesNotMatch(shell, /enregistrement de la liaison Audacity impossible/);
   assert.match(workspace, /cockpit audio|PIPELINE AUDIO · AUDACITY/);
   assert.match(workspace, /EventSource/);

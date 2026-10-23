@@ -16,9 +16,11 @@ Résumer le propos en une phrase et choisir ce qui peut être **montré** : un a
 
 Écarter la métaphore si elle rend le fait moins précis. Pour une interface réelle, préserver ses commandes et son comportement; toute simplification illustrative doit être consignée comme telle.
 
-## 2. Extraire une référence utile
+## 2. Rechercher et extraire des références utiles
 
-Sur les passages représentatifs, noter :
+Pour une nouvelle vidéo ou une refonte, suivre le protocole de recherche créative du [fichier 03](../../../../memory/agents/03-video-capcut-medias.md#recherche-créative-avant-conception) avant d’arrêter le style. Examiner des sources pertinentes dans plusieurs domaines; les références animées sont nécessaires quand il faut décider du rythme ou des trajectoires. La recherche sert à ouvrir plusieurs voies, tester leur adéquation au récit et construire un langage propre à cette production.
+
+Sur les passages représentatifs observés, noter :
 
 - le sujet dominant, sa taille dans le cadre et le vide qui l'entoure;
 - le nombre de niveaux typographiques, les alignements et les longueurs de ligne;
@@ -27,6 +29,8 @@ Sur les passages représentatifs, noter :
 - le rôle du son, les moments de respiration et la densité des événements.
 
 Consigner des preuves et leurs temps, puis une décision transférable. « À ce raccord, le cercle reste au même endroit et devient le bouton » est une observation utile. « C'est fluide et moderne » ne dit rien de reproductible. Ne pas déduire la vitesse ou l'overshoot d'une image isolée; la revue temporelle est décrite dans [Critique visuelle](critique-visuelle.md).
+
+Comparer les pistes prévues par la règle du fichier 03; chacune doit dire ce qui sera montré, avec quelles matières et par quel type de transformation. Retenir celle qui explique le mieux le propos et justifier un écart original aux références. Les références alimentent une idée; elles ne deviennent pas un modèle à recopier.
 
 ## 3. Choisir une signature cohérente
 

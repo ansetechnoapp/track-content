@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="520" viewBox="0 0 1440 520">
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; }
+      .muted { fill: #a6b4b0; }
+      .tiny { fill: #879894; font-size: 11px; letter-spacing: .3px; }
+      .body { fill: #d1d8d5; font-size: 15px; }
+      .title { fill: #e1e8e5; font-size: 23px; }
+      .state { fill: #68c9a6; font-size: 17px; font-weight: 600; }
+    </style>
+  </defs>
+  <rect width="1440" height="520" fill="#091110"/>
+  <text x="28" y="38" class="title">Studio de montage — emplacement du statut constant</text>
+  <text x="28" y="61" class="muted" font-size="14">Le message apparaît ou disparaît dans son emplacement réservé; les onglets et le contenu gardent la même position.</text>
+
+  <g transform="translate(24 88)">
+    <rect width="684" height="404" rx="10" fill="#101a19" stroke="#526561"/>
+    <text x="24" y="32" class="state">Actualisation en cours</text>
+    <text x="24" y="67" class="title" font-size="20">Studio de montage</text>
+    <text x="24" y="88" class="muted" font-size="13">Espace de travail · rendu sélectionné</text>
+    <text x="306" y="63" class="tiny">PROJET ACTIF</text>
+    <rect x="294" y="71" width="220" height="34" rx="4" fill="#303a39"/>
+    <text x="306" y="93" class="body" font-size="12">Une minute pour commencer</text>
+    <rect x="524" y="69" width="154" height="38" rx="7" fill="#1e7659"/>
+    <text x="535" y="93" fill="#d7eee5" font-size="13">Éditeur de montage</text>
+    <line x1="0" y1="116" x2="684" y2="116" stroke="#354341"/>
+    <rect x="8" y="120" width="668" height="25" rx="3" fill="#15201f"/>
+    <text x="15" y="137" class="muted" font-size="11">Actualisation des données du Studio…</text>
+    <rect x="8" y="151" width="668" height="48" rx="7" fill="#172221" stroke="#435550"/>
+    <text x="43" y="180" class="muted" font-size="14">Texte/Audio</text>
+    <rect x="168" y="156" width="164" height="38" rx="7" fill="#175f49" stroke="#47b88b"/>
+    <text x="192" y="180" fill="#d9eee6" font-size="14">Frame sélectionnée</text>
+    <text x="374" y="180" class="muted" font-size="14">Lecteur vidéo</text>
+    <text x="522" y="180" class="muted" font-size="14">Timeline</text>
+    <rect x="8" y="215" width="668" height="164" rx="8" fill="#111b1a" stroke="#435550"/>
+    <text x="24" y="242" class="tiny">ZONE DE CONTENU</text>
+    <text x="24" y="274" class="body">Le contenu commence sous les onglets.</text>
+    <line x1="8" y1="207" x2="676" y2="207" stroke="#68c9a6" stroke-dasharray="5 5"/>
+    <text x="18" y="399" class="tiny">Ligne repère du contenu : Y = 303 px</text>
+  </g>
+
+  <g transform="translate(732 88)">
+    <rect width="684" height="404" rx="10" fill="#101a19" stroke="#526561"/>
+    <text x="24" y="32" class="state">Aucun message</text>
+    <text x="24" y="67" class="title" font-size="20">Studio de montage</text>
+    <text x="24" y="88" class="muted" font-size="13">Espace de travail · rendu sélectionné</text>
+    <text x="306" y="63" class="tiny">PROJET ACTIF</text>
+    <rect x="294" y="71" width="220" height="34" rx="4" fill="#303a39"/>
+    <text x="306" y="93" class="body" font-size="12">Une minute pour commencer</text>
+    <rect x="524" y="69" width="154" height="38" rx="7" fill="#1e7659"/>
+    <text x="535" y="93" fill="#d7eee5" font-size="13">Éditeur de montage</text>
+    <line x1="0" y1="116" x2="684" y2="116" stroke="#354341"/>
+    <rect x="8" y="120" width="668" height="25" rx="3" fill="#15201f"/>
+    <text x="15" y="137" class="muted" font-size="11"></text>
+    <rect x="8" y="151" width="668" height="48" rx="7" fill="#172221" stroke="#435550"/>
+    <text x="43" y="180" class="muted" font-size="14">Texte/Audio</text>
+    <rect x="168" y="156" width="164" height="38" rx="7" fill="#175f49" stroke="#47b88b"/>
+    <text x="192" y="180" fill="#d9eee6" font-size="14">Frame sélectionnée</text>
+    <text x="374" y="180" class="muted" font-size="14">Lecteur vidéo</text>
+    <text x="522" y="180" class="muted" font-size="14">Timeline</text>
+    <rect x="8" y="215" width="668" height="164" rx="8" fill="#111b1a" stroke="#435550"/>
+    <text x="24" y="242" class="tiny">ZONE DE CONTENU</text>
+    <text x="24" y="274" class="body">Le contenu commence sous les onglets.</text>
+    <line x1="8" y1="207" x2="676" y2="207" stroke="#68c9a6" stroke-dasharray="5 5"/>
+    <text x="18" y="399" class="tiny">Ligne repère du contenu : Y = 303 px</text>
+  </g>
+</svg>

@@ -653,7 +653,8 @@ export async function handleAgentScripts(request, response) {
     if (request.method === "GET" && !runId) {
       const scopedIds = scopedActiveRunIds(owner, projectId);
       json(response, 200, {
-        scripts: listAgentScripts().filter((script) => !script.executionDisabledReason),
+        scripts: listAgentScripts().filter((script) =>
+          !script.executionDisabledReason && (owner === "desktop" || !script.desktopApprovalOnly)),
         runs: await listRuns(owner, projectId),
         activeRunId: scopedIds[0] || "",
         activeRunIds: scopedIds,

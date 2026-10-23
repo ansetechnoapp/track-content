@@ -56,7 +56,8 @@ type Props = {
     label: string,
     projectPath?: string,
   ) => Promise<void>;
-  onCreateStudioProject: (initialTitle?: string) => void;
+  onCreateStudioProject?: (initialTitle?: string) => void;
+  projectSelectionControlled?: boolean;
   onAudacityLinkChanged: AudioPipelineWorkspaceProps["onAudacityLinkChanged"];
   onMediaChanged: (media: ContentMediaRecord[]) => Promise<void>;
 };
@@ -117,6 +118,7 @@ export default function StudioToolWorkspace({
   onLinkDraft,
   onReplaceCapcutDraft,
   onCreateStudioProject,
+  projectSelectionControlled = false,
   onAudacityLinkChanged,
   onMediaChanged,
 }: Props) {
@@ -352,7 +354,7 @@ export default function StudioToolWorkspace({
         />
       );
     case "dossiers":
-      return <ProjectDossierPanel />;
+      return <ProjectDossierPanel projectId={activeProjectId} projectSelectionControlled={projectSelectionControlled} />;
     case "media":
       return (
         <ContentMediaClassifier

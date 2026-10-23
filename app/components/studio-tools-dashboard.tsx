@@ -18,9 +18,10 @@ type Props = {
   onNavigate: (patch: Partial<StudioRoute>, replace?: boolean) => void;
   onCreateProject: () => void;
   onOpenProjectManager: () => void;
+  projectSelectionControlled?: boolean;
 };
 
-export default function StudioToolsDashboard({ activeProjectId, activeProject, projects, projectsReady, onNavigate, onCreateProject, onOpenProjectManager }: Props) {
+export default function StudioToolsDashboard({ activeProjectId, activeProject, projects, projectsReady, onNavigate, onCreateProject, onOpenProjectManager, projectSelectionControlled = false }: Props) {
     const hasProject = Boolean(activeProjectId && activeProject);
     const groups: Array<{ label: string; detail: string; keys: StudioTool[] }> = [
       { label: "Analyser", detail: "Comprendre un rush, classer les médias et préparer les éléments utiles.", keys: ["captures", "speech", "media"] },
@@ -41,8 +42,8 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
           </div>
           <div className={`tools-dashboard-context ${hasProject ? "" : "is-empty"}`} data-context-mode={hasProject ? "project" : "setup"}>
             <span>{hasProject ? "DOSSIER VIDÉO ACTIF" : "PREMIÈRE ÉTAPE"}</span>
-            <strong>{hasProject ? activeProject?.title || "Dossier vidéo actif" : "Créer ou lier un dossier"}</strong>
-            <small>{hasProject ? "Projet CapCut lié · les résultats enregistrés restent dans ce dossier." : "Le titre Studio et le titre CapCut doivent être identiques."}</small>
+            <strong>{hasProject ? activeProject?.title || "Dossier vidéo actif" : projectSelectionControlled ? "Aucun projet global sélectionné" : "Créer ou lier un dossier"}</strong>
+            <small>{hasProject ? "Projet CapCut lié · les résultats enregistrés restent dans ce dossier." : projectSelectionControlled ? "Choisis le projet dans le sélecteur global du logiciel Track Content Desktop." : "Le titre Studio et le titre CapCut doivent être identiques."}</small>
           </div>
         </header>
         <ToolsBrowserStorageExport />
@@ -53,6 +54,7 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
             projectsReady={projectsReady}
             onNavigate={onNavigate}
             onOpenProjectManager={onOpenProjectManager}
+            projectSelectionControlled={projectSelectionControlled}
           />
         </div>
         {hasProject ? <>
@@ -71,9 +73,9 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
             <span className="tools-dashboard-setup-icon" aria-hidden="true">01</span>
             <span className="tools-dashboard-setup-kicker">À FAIRE POUR COMMENCER</span>
             <h2 id="tools-dashboard-setup-title">Rattache ton espace à CapCut.</h2>
-            <p>Choisis un brouillon CapCut déjà présent sur cette machine ou crée un brouillon vertical vide. Rien n’est envoyé en ligne et aucun abonnement n’est requis.</p>
-            <button type="button" className="tools-dashboard-setup-action" onClick={onCreateProject}>Créer ou lier un dossier <span aria-hidden="true">→</span></button>
-            <small>Tu pourras changer de dossier à tout moment depuis la barre supérieure.</small>
+            <p>{projectSelectionControlled ? "Le projet actif est fourni par le sélecteur global de Track Content Desktop. Ce contexte reste identique dans les outils intégrés." : "Choisis un brouillon CapCut déjà présent sur cette machine ou crée un brouillon vertical vide. Rien n’est envoyé en ligne et aucun abonnement n’est requis."}</p>
+            {projectSelectionControlled ? <small>Le sélecteur local est désactivé pendant l’intégration Desktop.</small> : <button type="button" className="tools-dashboard-setup-action" onClick={onCreateProject}>Créer ou lier un dossier <span aria-hidden="true">→</span></button>}
+            {!projectSelectionControlled ? <small>Tu pourras changer de dossier à tout moment depuis la barre supérieure.</small> : null}
           </div>
           <ol className="tools-dashboard-setup-steps">
             <li className="is-current"><span>01</span><div><strong>Choisir une destination</strong><small>Un projet CapCut existant ou un brouillon vide.</small></div></li>
@@ -99,7 +101,7 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
                     <p>{item.detail}</p>
                     <div className="tools-dashboard-card-footer">
                       <span className={usable ? "is-ready" : "is-pending"}><i aria-hidden="true" />{standalone ? "Index local" : hasProject ? "Dossier CapCut lié" : "Après la liaison"}</span>
-                      <button type="button" aria-label={(usable ? "Ouvrir " : "Configurer ") + item.label} onClick={() => usable ? onNavigate({ environment: "tools", tool: item.key }) : onCreateProject()}>{usable ? "Ouvrir" : "Configurer"} <span aria-hidden="true">→</span></button>
+                      <button type="button" aria-label={(usable ? "Ouvrir " : "Configurer ") + item.label} onClick={() => usable ? onNavigate({ environment: "tools", tool: item.key }) : projectSelectionControlled ? undefined : onCreateProject()} disabled={projectSelectionControlled && !usable && !standalone}>{usable ? "Ouvrir" : projectSelectionControlled ? "Projet global requis" : "Configurer"} {!projectSelectionControlled || usable || standalone ? <span aria-hidden="true">→</span> : null}</button>
                     </div>
                   </article>;
                 })}

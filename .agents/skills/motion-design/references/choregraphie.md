@@ -20,9 +20,27 @@ Sans verbe utile, retirer ou réduire le geste. Le mouvement de support reste su
 Un beat est un changement perceptible qui fait avancer l'idée, pas nécessairement une coupe. Composer une alternance d'installation, action, lecture et passage. Une scène peut contenir plusieurs beats; un titre court peut n'en avoir que deux.
 
 ```text
-Temps / frames | Idée acquise | Porteur du regard | Pose avant → après
-              | Amplitude / courbe / décalage | Son / raccord suivant
+Début–fin / frames | Narration, mot ou idée | Matières et couches choisies
+                  | Foyer du regard et actions coordonnées | État avant → après
+                  | Amplitude / courbe / décalage | Accent sonore / raccord suivant
 ```
+
+Développer cette partition dans le storyboard existant, selon le contrat [Animation composée seconde par seconde](../../../../memory/agents/03-video-capcut-medias.md#animation-composée-seconde-par-seconde) :
+
+1. Placer les repères réellement entendus : idées, mots forts, pauses et accents. Découper les scènes en actions, plutôt qu’en simples périodes d’affichage d’un titre.
+2. Pour chaque action, choisir la combinaison de matières, les états avant/après et les gestes de chaque couche. Décrire une action exécutable (« le mot se replie en case, le crayon trace le premier trait »), plutôt qu’une intention vague (« animation dynamique »).
+3. Dérouler les tranches `00:00–00:01`, `00:01–00:02`, etc., jusqu’à la fin exacte. Pour une action qui en traverse plusieurs, décrire son évolution dans chacune. Relier ces tranches à la même action continue quand c’est pertinent.
+4. Préparer la sortie dans l’action en cours et l’entrée dans la suivante. Repérer les secondes où ne subsistent que la source filmée, la décoration ou un texte tenu; recomposer ces passages selon le contrat.
+5. Vérifier cette carte sur l’animatic puis sur le rendu, en inscrivant les intervalles réellement observés et ceux encore non vérifiés.
+
+Exemple fictif de quatre secondes pour illustrer le passage de l’attente au premier geste; adapter les durées aux vrais repères sonores :
+
+| Temps | Combinaison et action composée | Passage et appui |
+|---|---|---|
+| 0–1 s | B-roll de bureau, mots « plus tard » révélés en deux groupes; une illustration d’horloge rassemble ces mots autour de son cadran | Le regard converge vers l’aiguille; accent sur l’arrivée du second groupe |
+| 1–2 s | L’aiguille entraîne les mots, puis le cadran se déplie en page de carnet; le texte utile reste lisible pendant la transformation | Le cercle devient la marge de la page; froissement léger au pli |
+| 2–3 s | Un crayon en découpage trace une première ligne; une légende courte s’aligne sur le trait et une coche se dessine | Le geste d’écriture répond au mot de narration; appui au contact |
+| 3–4 s | La ligne prolonge la coche en chemin; un objet le parcourt et entraîne le masque qui révèle le plan suivant | Direction conservée à la jonction; son de passage lié au déplacement |
 
 Caler le début de lecture sur la stabilisation du contenu utile. Ne pas compter toute la durée de la scène comme temps de lecture alors que le texte est encore masqué ou traversé par un objet.
 
@@ -84,7 +102,7 @@ Une légère préparation peut rendre une action intelligible : le contenant se 
 
 Une réaction suit l'événement : compression, retard d'un accessoire, retour d'un curseur. Éviter que les éléments réagissent tous avec la même amplitude et le même ressort.
 
-Pendant la lecture, appliquer l'exigence de vie des surfaces du fichier 03 à faible amplitude : un seul contenant dérive, un indicateur progresse ou un personnage respire. Une base de travail est une respiration d'échelle de 0,2–0,5 % sur un cycle de 3–5 s; vérifier qu'elle ne fait pas vibrer les lettres ni déplacer les repères de comparaison. Un grain discret peut soutenir la matière mais ne remplace pas un porteur d'attention identifiable.
+Pendant la lecture, stabiliser les lettres et les repères utiles; poursuivre l’action avec les illustrations, objets, annotations ou relations prévus dans la partition. Les gestes coordonnés peuvent se répondre avec des accents décalés. Une respiration, une dérive ou du grain restent une couche de finition subordonnée à cette progression; les évaluer selon le contrat du fichier 03. Vérifier qu’ils ne font pas vibrer les lettres ni déplacer les repères de comparaison.
 
 ## 7. Caméra et profondeur
 

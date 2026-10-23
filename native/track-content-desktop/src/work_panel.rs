@@ -79,20 +79,6 @@ impl Tab {
             Self::MediaViewer => "Média",
         }
     }
-
-    pub fn compact_label(self) -> &'static str {
-        match self {
-            Self::Home => "Accueil",
-            Self::Agents => "Agents",
-            Self::Terminal => "Term.",
-            Self::Journal => "Journal",
-            Self::Ports => "Ports",
-            Self::Output => "Sortie",
-            Self::Browser => "Navig.",
-            Self::ArtifactPreview => "Vidéo",
-            Self::MediaViewer => "Média",
-        }
-    }
 }
 
 impl Workspace {
@@ -181,6 +167,7 @@ impl Workspace {
         self.select(tab);
     }
 
+    #[cfg(any(test, feature = "gui-diagnostics"))]
     pub fn close_browser(&mut self) {
         self.close_tab(Tab::Browser);
     }

@@ -16,5 +16,6 @@ test("le classeur média attend la persistance locale et conserve un brouillon r
   assert.match(component, /setHasUnsavedMedia\(true\);\s*setError\(failureMessage\(cause, "L'enregistrement local du catalogue a échoué\."\)\)/);
   assert.match(component, /if \(hasUnsavedMedia && !await persist\(visibleMedia\)\) return;[\s\S]*?flushWorkspaceDocument/);
   assert.match(component, /Tes modifications restent affichées dans ce module/);
-  assert.match(shell, /onMediaChanged=\{async \(nextMedia\) => \{[\s\S]*?await dispatch\(saveProjectMediaEdits\([\s\S]*?baseMedia: activeProject\.media,[\s\S]*?editedMedia: nextMedia[\s\S]*?\)\.unwrap\(\);/);
+  assert.match(shell, /onMediaChanged=\{handleProjectMediaChanged\}/);
+  assert.match(shell, /async function handleProjectMediaChanged\(nextMedia: ContentMediaRecord\[\]\): Promise<void> \{[\s\S]*?await dispatch\(saveProjectMediaEdits\([\s\S]*?baseMedia: activeProject\.media,[\s\S]*?editedMedia: nextMedia[\s\S]*?\)\.unwrap\(\);/);
 });

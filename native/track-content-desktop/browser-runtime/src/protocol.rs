@@ -5,7 +5,27 @@ use std::path::PathBuf;
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
+pub const PROTOCOL_VERSION: u32 = 5;
 pub type PageId = i32;
+
+#[allow(dead_code)] // Used by the shell; this shared protocol file is also compiled into the CEF host.
+pub const fn is_current_presentation_revision(current: u64, received: u64) -> bool {
+    current == received
+}
+
+#[allow(dead_code)] // Used by the CEF host; this shared protocol file is also compiled into Desktop.
+pub const fn accepts_bounds_revision(current: u64, received: u64) -> bool {
+    received >= current
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresentationPhase {
+    #[default]
+    Hidden,
+    Preparing,
+    Visible,
+}
 
 /// Accept only the stable profile key or a canonical lowercase UUID.
 /// This is shared by the shell and the runtime so both reject ambiguous paths.
@@ -43,6 +63,7 @@ pub struct Config {
     pub bounds: Bounds,
     pub url: String,
     pub profile: PathBuf,
+    pub log_file: PathBuf,
     pub port: u16,
     pub token: String,
     pub controlled: bool,
@@ -70,7 +91,10 @@ impl StartupRestore {
 
 #[cfg(test)]
 mod tests {
-    use super::StartupRestore;
+    use super::{
+        Bounds, Command, Event, PROTOCOL_VERSION, PresentationPhase, StartupRestore,
+        accepts_bounds_revision, is_current_presentation_revision,
+    };
 
     #[test]
     fn startup_restore_accepts_only_a_valid_multi_page_selection() {
@@ -110,6 +134,42 @@ mod tests {
             .is_valid()
         );
     }
+
+    #[test]
+    fn bounds_carries_a_revision_and_presentation_ack_is_versioned() {
+        let command = Command::Bounds {
+            bounds: Bounds {
+                x: 0,
+                y: 0,
+                width: 1200,
+                height: 800,
+            },
+            visible: true,
+            presentation_revision: 7,
+        };
+        let value = serde_json::to_value(command).expect("encode bounds");
+        assert_eq!(value["presentation_revision"], 7);
+        assert_eq!(value["visible"], true);
+        assert_eq!(PROTOCOL_VERSION, 5);
+
+        let event = Event::PresentationChanged {
+            presentation_revision: 7,
+            phase: PresentationPhase::Preparing,
+        };
+        let value = serde_json::to_value(event).expect("encode presentation ack");
+        assert_eq!(value["event"], "presentation_changed");
+        assert_eq!(value["phase"], "preparing");
+        assert_eq!(value["presentation_revision"], 7);
+    }
+
+    #[test]
+    fn stale_presentation_events_and_bounds_are_rejected() {
+        assert!(is_current_presentation_revision(9, 9));
+        assert!(!is_current_presentation_revision(9, 8));
+        assert!(accepts_bounds_revision(9, 9));
+        assert!(accepts_bounds_revision(9, 10));
+        assert!(!accepts_bounds_revision(9, 8));
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -145,12 +205,17 @@ pub enum Command {
         page_id: PageId,
         url: String,
     },
+    EnsureSiteContentFolder {
+        page_id: PageId,
+        request_id: String,
+    },
     ImportBookmark {
         page_id: PageId,
         request_id: String,
         title: String,
         url: String,
         occurrence: usize,
+        folder_title: String,
     },
     Back {
         page_id: PageId,
@@ -164,6 +229,7 @@ pub enum Command {
     Bounds {
         bounds: Bounds,
         visible: bool,
+        presentation_revision: u64,
     },
     Close,
 }
@@ -171,6 +237,10 @@ pub enum Command {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    PageTarget {
+        page_id: PageId,
+        target_id: String,
+    },
     Hello {
         schema_version: u32,
         token: String,
@@ -180,6 +250,14 @@ pub enum Event {
         page_id: PageId,
         window: u64,
         session_id: String,
+    },
+    PresentationChanged {
+        presentation_revision: u64,
+        phase: PresentationPhase,
+    },
+    PresentationError {
+        presentation_revision: u64,
+        message: String,
     },
     Activated {
         page_id: PageId,
@@ -199,9 +277,9 @@ pub enum Event {
         title: String,
         url: String,
     },
-    BookmarkImportResult {
+    BookmarkOperationResult {
         request_id: String,
-        bookmark_id: Option<String>,
+        item_id: Option<String>,
         error: Option<String>,
     },
     Error {

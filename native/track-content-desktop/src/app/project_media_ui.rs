@@ -17,12 +17,38 @@ const GALLERY_FILE_LIMIT: u64 = 1024 * 1024 * 1024;
 const GALLERY_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
 const GALLERY_PREVIEW_PIXELS: u64 = 24_000_000;
 
+fn read_gallery_preview_limited(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+    if metadata.len() > GALLERY_PREVIEW_LIMIT {
+        return Err("L’image dépasse la limite d’aperçu de 32 Mio.".to_owned());
+    }
+    let mut reader = File::open(path)
+        .map_err(|error| error.to_string())?
+        .take(GALLERY_PREVIEW_LIMIT.saturating_add(1));
+    let mut bytes = Vec::with_capacity(metadata.len().min(GALLERY_PREVIEW_LIMIT) as usize);
+    reader
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > GALLERY_PREVIEW_LIMIT {
+        return Err("L’image dépasse la limite d’aperçu de 32 Mio.".to_owned());
+    }
+    Ok(bytes)
+}
+
 enum GalleryAction {
     Preview(PathBuf),
     Open(PathBuf),
     ShowFolder(PathBuf),
     Copy(String),
     Operation(String),
+}
+
+pub(super) struct GalleryActionResponse {
+    project_id: String,
+    operation_id: Option<String>,
+    target: PathBuf,
+    label: &'static str,
+    result: Result<(), String>,
 }
 
 fn gallery_request_context_changed(
@@ -67,6 +93,7 @@ impl TrackContentApp {
             self.project_catalog.gallery_operations.clear();
             self.project_catalog.gallery_textures.clear();
             self.project_catalog.gallery_error = None;
+            self.project_catalog.gallery_action_error = None;
             self.project_catalog.gallery_details_entry = None;
         }
         if context_changed
@@ -110,6 +137,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn poll_project_media_gallery(&mut self, ctx: &egui::Context) {
+        self.poll_project_media_gallery_action(ctx);
         let Some(receiver) = self.project_catalog.gallery_rx.take() else {
             return;
         };
@@ -144,6 +172,98 @@ impl TrackContentApp {
         }
         if let Some(project_id) = self.project_catalog.gallery_pending_project.take() {
             self.start_project_media_gallery_load(project_id);
+        }
+    }
+
+    fn poll_project_media_gallery_action(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.project_catalog.gallery_action_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(response) => {
+                if !gallery_request_context_changed(
+                    &self.project_catalog.gallery_project_id,
+                    self.project_catalog.gallery_operation_id.as_deref(),
+                    &response.project_id,
+                    response.operation_id.as_deref(),
+                ) {
+                    if let Err(error) = response.result {
+                        self.project_catalog.gallery_action_error = Some(format!(
+                            "{} · {} : {error}. Tu peux réessayer depuis la carte du média.",
+                            response.label,
+                            response.target.display()
+                        ));
+                    } else {
+                        self.project_catalog.gallery_action_error = None;
+                    }
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.project_catalog.gallery_action_rx = Some(receiver);
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                if !self.project_catalog.gallery_project_id.is_empty() {
+                    self.project_catalog.gallery_action_error = Some(
+                        "Le lancement du média s’est arrêté sans résultat. Tu peux réessayer depuis la carte du média."
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn start_project_media_gallery_action(&mut self, action: GalleryAction, ctx: &egui::Context) {
+        let (target, label, open_in_explorer) = match action {
+            GalleryAction::Open(path) => (path, "Ouverture du média", true),
+            GalleryAction::ShowFolder(path) => (path, "Affichage du dossier", false),
+            _ => return,
+        };
+        if self.project_catalog.gallery_action_rx.is_some() {
+            return;
+        }
+
+        let project_id = self.project_catalog.gallery_project_id.clone();
+        let operation_id = self.project_catalog.gallery_operation_id.clone();
+        let response_target = target.clone();
+        let response_label = label;
+        self.project_catalog.gallery_action_error = None;
+        match super::media_viewer_ui::spawn_ui_worker(
+            ctx.clone(),
+            "project-media-explorer",
+            move || {
+                let result = std::panic::catch_unwind(|| {
+                    if open_in_explorer {
+                        Command::new("explorer.exe")
+                            .arg(&target)
+                            .spawn()
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    } else {
+                        Command::new("explorer.exe")
+                            .arg("/select,")
+                            .arg(&target)
+                            .spawn()
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    }
+                })
+                .unwrap_or_else(|_| Err("Le lancement dans l’explorateur a échoué.".to_owned()));
+                GalleryActionResponse {
+                    project_id,
+                    operation_id,
+                    target: response_target,
+                    label: response_label,
+                    result,
+                }
+            },
+        ) {
+            Ok(receiver) => self.project_catalog.gallery_action_rx = Some(receiver),
+            Err(error) => {
+                self.project_catalog.gallery_action_error = Some(format!(
+                    "{label} : {error}. Tu peux réessayer depuis la carte du média."
+                ));
+            }
         }
     }
 
@@ -189,12 +309,14 @@ impl TrackContentApp {
                     self.project_catalog.gallery_project_id.clear();
                     self.project_catalog.gallery_operation_id = None;
                     self.project_catalog.gallery_pending_project = None;
+                    self.project_catalog.gallery_action_error = None;
                 }
             });
             if let Some(operation_id) = &self.project_catalog.gallery_operation_id {
                 ui.label(format!("Import sélectionné · {operation_id}"));
                 if ui.small_button("Voir tous les médias du projet").clicked() {
                     self.project_catalog.gallery_operation_id = None;
+                    self.project_catalog.gallery_action_error = None;
                 }
             }
             ui.add_space(6.0);
@@ -238,6 +360,15 @@ impl TrackContentApp {
                 });
             }
             if let Some(error) = &self.project_catalog.gallery_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if self.project_catalog.gallery_action_rx.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Ouverture du média dans l’explorateur…");
+                });
+            }
+            if let Some(error) = &self.project_catalog.gallery_action_error {
                 ui.colored_label(crate::ui_theme::error(ui), error);
             }
             if let Some(operation_id) = &self.project_catalog.gallery_operation_id
@@ -355,6 +486,7 @@ impl TrackContentApp {
                                 &self.project_catalog.gallery_textures,
                                 &mut actions,
                                 card_width,
+                                self.project_catalog.gallery_action_rx.is_none(),
                             )
                         },
                     );
@@ -369,25 +501,18 @@ impl TrackContentApp {
                     self.show_project_media_in_viewer(path, ui.ctx());
                 }
                 GalleryAction::Open(path) => {
-                    if let Err(error) = Command::new("explorer.exe").arg(&path).spawn() {
-                        self.project_catalog.gallery_error =
-                            Some(format!("Impossible d’ouvrir le média : {error}"));
-                    }
+                    self.start_project_media_gallery_action(GalleryAction::Open(path), ui.ctx());
                 }
                 GalleryAction::ShowFolder(path) => {
-                    if let Err(error) = Command::new("explorer.exe")
-                        .arg("/select,")
-                        .arg(&path)
-                        .spawn()
-                    {
-                        self.project_catalog.gallery_error = Some(format!(
-                            "Impossible d’afficher le dossier du média : {error}"
-                        ));
-                    }
+                    self.start_project_media_gallery_action(
+                        GalleryAction::ShowFolder(path),
+                        ui.ctx(),
+                    );
                 }
                 GalleryAction::Copy(path) => ui.ctx().copy_text(path),
                 GalleryAction::Operation(operation_id) => {
                     self.project_catalog.gallery_operation_id = Some(operation_id);
+                    self.project_catalog.gallery_action_error = None;
                 }
             }
         }
@@ -399,6 +524,7 @@ impl TrackContentApp {
         textures: &std::collections::BTreeMap<String, egui::TextureHandle>,
         actions: &mut Vec<GalleryAction>,
         card_width: f32,
+        external_action_enabled: bool,
     ) {
         ui.set_max_width(card_width);
         ui.set_width(card_width);
@@ -468,13 +594,24 @@ impl TrackContentApp {
                     if ui.button("Aperçu").clicked() {
                         actions.push(GalleryAction::Preview(PathBuf::from(&entry.path)));
                     }
-                    if ui.button("Ouvrir").clicked() {
+                    if ui
+                        .add_enabled(external_action_enabled, egui::Button::new("Ouvrir"))
+                        .clicked()
+                    {
                         actions.push(GalleryAction::Open(PathBuf::from(&entry.path)));
                     }
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                if !entry.external && entry.present && ui.button("Afficher le dossier").clicked() {
+                if !entry.external
+                    && entry.present
+                    && ui
+                        .add_enabled(
+                            external_action_enabled,
+                            egui::Button::new("Afficher le dossier"),
+                        )
+                        .clicked()
+                {
                     actions.push(GalleryAction::ShowFolder(PathBuf::from(&entry.path)));
                 }
                 if ui.button("Copier le chemin").clicked() {
@@ -744,11 +881,9 @@ fn verify_gallery_artifact(
                 entry.dimensions = Some(dimensions);
                 let pixels = u64::from(dimensions.0).saturating_mul(u64::from(dimensions.1));
                 if pixels <= GALLERY_PREVIEW_PIXELS && metadata.len() <= GALLERY_PREVIEW_LIMIT {
-                    match fs::read(&path)
-                        .map_err(|error| error.to_string())
-                        .and_then(|bytes| {
-                            image::load_from_memory(&bytes).map_err(|error| error.to_string())
-                        }) {
+                    match read_gallery_preview_limited(&path).and_then(|bytes| {
+                        image::load_from_memory(&bytes).map_err(|error| error.to_string())
+                    }) {
                         Ok(decoded) => {
                             let preview = decoded.thumbnail(560, 280).to_rgba8();
                             entry.thumbnail = Some(egui::ColorImage::from_rgba_unmultiplied(

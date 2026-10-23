@@ -244,6 +244,7 @@ pub(super) fn run_session_worker(
     let record = SessionRecord {
         schema_version: 4,
         executable,
+        runtime_identity: embed::runtime_identity().ok().cloned(),
         process_id: component.pid,
         process_created_at,
         window: None,

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=2700,initial-scale=1">
+  <title>Avant / après — panneau droit visible</title>
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;width:2700px;height:1340px;overflow:hidden;background:#eef1eb;color:#31413b;font-family:"Segoe UI",Arial,sans-serif}
+    .page{padding:30px 32px}.eyebrow{font-size:16px;font-weight:700;letter-spacing:2px;color:#66834f}
+    .title{font-size:38px;margin:8px 0 5px;font-weight:650}.subtitle{font-size:19px;color:#63716b;margin:0 0 18px}
+    .pair{display:grid;grid-template-columns:1fr 1fr;gap:28px}.side{background:#fff;border:1px solid #cfd8d1;border-radius:10px;overflow:hidden}
+    .caption{height:51px;padding:0 17px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #d9e0da;font-size:18px;font-weight:650}
+    .caption span{font-size:14px;font-weight:400;color:#74817b}.shot{display:block;width:1280px;height:820px}
+    .notes-title{font-size:18px;font-weight:650;margin:18px 0 9px}.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:7px 14px}
+    .note{height:72px;background:#fff;border:1px solid #d5ddd7;border-radius:8px;padding:9px 12px;display:flex;gap:10px;align-items:flex-start}
+    .note>b{font-size:18px;color:#718d51}.note strong{font-size:15px}.note p{font-size:13px;line-height:1.3;color:#68746e;margin:3px 0}
+    .foot{font-size:13px;color:#69756f;margin-top:9px}.badge{color:#5e7a40}.caveat{font-weight:600;color:#786442}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="eyebrow">TRACK CONTENT · PREUVE APRÈS BUILD LIVE</div>
+    <h1 class="title">AVANT / APRÈS — panneau droit visible</h1>
+    <p class="subtitle">Même projet et mêmes valeurs · dock observé à 784 px · zone centrale à 412 px.</p>
+    <div class="pair">
+      <section class="side"><div class="caption">AVANT · Desktop live du 23 oct. 2026 <span>capture egui · 1280 × 820</span></div><img class="shot" src="baseline-panel-visible-live.png"></section>
+      <section class="side"><div class="caption">APRÈS · bundle dd195e58 <span class="badge">capture live · 23 oct. 2026</span></div><img class="shot" src="after-visible-live.png"></section>
+    </div>
+    <div class="notes-title">Changements appliqués quand le panneau est visible</div>
+    <div class="notes">
+      <div class="note"><b>01</b><div><strong>Contexte projet compact</strong><p>Nom et titres ramenés en ligne; identifiants restent accessibles.</p></div></div>
+      <div class="note"><b>02</b><div><strong>Plus de débordement horizontal</strong><p>La page centrale se replie à la largeur disponible, sans toucher au dock.</p></div></div>
+      <div class="note"><b>03</b><div><strong>Sections en pile verticale</strong><p>Capture, vidéos puis éditeur se suivent dans le défilement de la page.</p></div></div>
+      <div class="note"><b>04</b><div><strong>Choix des templates visibles</strong><p>Les six modèles restent accessibles dans une grille à deux colonnes.</p></div></div>
+      <div class="note"><b>05</b><div><strong>Réglages et sortie plus bas</strong><p>Les contrôles qui ne tiennent pas dans 820 px restent dans la page défilante.</p></div></div>
+      <div class="note"><b>06</b><div><strong>Dock partagé inchangé</strong><p>Sa commande de visibilité et sa largeur restent gérées par l’application.</p></div></div>
+    </div>
+    <div class="foot"><span class="caveat">Limite de capture :</span> le framebuffer natif montre le dock et la bande Flow, pas les pixels internes CEF. Projet : « Une minute pour commencer ».</div>
+  </div>
+</body>
+</html>

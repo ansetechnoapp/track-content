@@ -6,8 +6,10 @@ const root = new URL("../", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 
 test("la compilation rapide est exposée comme un parcours court sur /tools", async () => {
-  const [shell, component, service, server, api, proxy, styles] = await Promise.all([
-    read("app/components/unified-studio-shell.tsx"),
+  const [configuration, modules, workspace, component, service, server, api, proxy, styles] = await Promise.all([
+    read("app/components/studio-shell-configuration.tsx"),
+    read("app/components/studio-shell-modules.tsx"),
+    read("app/components/studio-tool-workspace.tsx"),
     read("app/components/capcut-compilation-builder.tsx"),
     read("tools/capcut-compilation-service.mjs"),
     read("tools/speech-removal-server.mjs"),
@@ -15,15 +17,16 @@ test("la compilation rapide est exposée comme un parcours court sur /tools", as
     read("app/api/capcut/[...segments]/route.ts"),
     read("app/globals.css"),
   ]);
-  assert.match(shell, /key: "compilation"/);
-  assert.match(shell, /loadCapCutCompilationBuilder/);
+  assert.match(configuration, /compilation: \{ label: "Compilation rapide"/);
+  assert.match(modules, /const loadCapCutCompilationBuilder = \(\) => import\("\.\/capcut-compilation-builder"\)/);
+  assert.match(workspace, /case "compilation":[\s\S]*?<CapCutCompilationBuilder/);
   assert.match(component, /Créer une compilation en un clic/);
   assert.match(component, /Copie CapCut prête/);
   assert.match(component, /Enregistrer mon modèle/);
   assert.match(component, /useCompilationJobQuery/);
   assert.match(component, /reportFailure/);
-  assert.match(component, /Utilise « Actualiser » pour réessayer/);
-  assert.match(component, /Boolean\(reportFailure\)/);
+  assert.match(component, /<ToolsQueryError title="Lecture du projet CapCut impossible"[\s\S]*?onRetry=\{\(\) => void refetchReport\(\)\}/);
+  assert.match(component, /if \(reportLoading \|\| reportFailure\)/);
   assert.match(component, /jobBusy/);
   assert.match(component, /projectId: studioProjectId/);
   assert.match(component, /Créer la compilation/);

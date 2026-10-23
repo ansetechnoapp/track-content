@@ -5,9 +5,128 @@ use super::{
     TrackContentApp, Value, WorkspaceTab, audacity_audio_comparison_candidates, egui, json,
     local_desktop_artifact_path, parse_run_timestamp_ms, script_stdout_json,
 };
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+#[derive(Default)]
+pub(super) struct ScriptArtifactIoState {
+    ui_context: Option<egui::Context>,
+    generation: u64,
+    dialog_rx: Option<Receiver<Option<PathBuf>>>,
+    dialog_request: Option<ScriptArtifactIoRequest>,
+    worker_rx: Option<Receiver<ScriptArtifactIoReply>>,
+    active_request: Option<ScriptArtifactIoRequest>,
+    retry_request: Option<ScriptArtifactIoRequest>,
+    status: Option<Result<String, String>>,
+    status_project_id: String,
+    status_run_id: Option<String>,
+    text_cache: Option<ScriptArtifactTextCache>,
+    motion_validation_generation: u64,
+    motion_validation_rx: Option<Receiver<MotionValidationReply>>,
+    motion_validation_active: Option<MotionValidationContext>,
+    motion_validation_retry: Option<MotionValidationContext>,
+    audacity_validation_generation: u64,
+    audacity_validation_rx: Option<Receiver<AudacityFileValidationReply>>,
+    audacity_validation_active: Option<AudacityFileValidationContext>,
+    audacity_validation_result: Option<(AudacityFileValidationContext, Result<(), String>)>,
+}
+
+#[derive(Clone)]
+struct ScriptArtifactIoRequest {
+    generation: u64,
+    project_id: String,
+    draft_id: String,
+    run_id: String,
+    artifact_id: String,
+    storage_ref: String,
+    name: String,
+    sha256: String,
+    action: ScriptArtifactIoAction,
+}
+
+#[derive(Clone)]
+enum ScriptArtifactIoAction {
+    Open,
+    CopyText,
+    Export(Option<PathBuf>),
+}
+
+struct ScriptArtifactIoReply {
+    request: ScriptArtifactIoRequest,
+    result: Result<ScriptArtifactIoOutput, String>,
+}
+
+enum ScriptArtifactIoOutput {
+    Opened,
+    Text(String),
+    Exported(PathBuf),
+}
+
+#[derive(Clone)]
+struct ScriptArtifactTextCache {
+    project_id: String,
+    draft_id: String,
+    run_id: String,
+    artifact_id: String,
+    sha256: String,
+    contents: String,
+}
+
+#[derive(Clone, PartialEq)]
+struct MotionValidationContext {
+    generation: u64,
+    id: String,
+    command: String,
+    payload: Value,
+    script_id: String,
+    project_id: String,
+    requested_project: String,
+    request_path: String,
+    request_id: String,
+    request_sha256: String,
+    expected_revision: i64,
+    snapshot: Option<Value>,
+    preflight: Option<Value>,
+}
+
+struct MotionValidationReply {
+    context: MotionValidationContext,
+    result: Result<(), String>,
+}
+
+#[derive(Clone, PartialEq)]
+struct AudacityFileValidationContext {
+    generation: u64,
+    project_id: String,
+    project_path: String,
+    project_title: String,
+    app_version: String,
+}
+
+struct AudacityFileValidationReply {
+    context: AudacityFileValidationContext,
+    result: Result<(), String>,
+}
 
 impl TrackContentApp {
-    pub(super) fn send_script_request(&mut self, id: &str, command: &str, mut payload: Value) {
+    pub(super) fn send_script_request(&mut self, id: &str, command: &str, payload: Value) {
+        if matches!(command, "plan" | "approve" | "run")
+            && matches!(
+                payload.get("script_id").and_then(Value::as_str),
+                Some("video.motion-sequence-preflight" | "video.motion-sequence-render")
+            )
+        {
+            self.start_motion_request_validation(id, command, payload);
+            return;
+        }
+        self.send_script_request_inner(id, command, payload);
+    }
+
+    fn send_script_request_inner(
+        &mut self,
+        id: &str,
+        command: &str,
+        mut payload: Value,
+    ) {
         let Some(bridge) = &self.scripts.bridge else {
             if command == "approve" {
                 self.clear_pending_script_approval();
@@ -142,75 +261,6 @@ impl TrackContentApp {
             self.dynamic_text.error = Some("Choisis un projet natif existant avant de précontrôler ou rendre un texte dynamique.".to_owned());
             return;
         }
-        if matches!(command, "plan" | "approve" | "run")
-            && matches!(
-                payload.get("script_id").and_then(Value::as_str),
-                Some("video.motion-sequence-preflight" | "video.motion-sequence-render")
-            )
-        {
-            let script_id = payload
-                .get("script_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let requested_project = payload
-                .get("project_id")
-                .and_then(Value::as_str)
-                .unwrap_or(self.shell.project_id.as_str());
-            let requested_path = payload
-                .pointer("/inputs/requestPath")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let active_path = self
-                .workspaces
-                .motion_workspace
-                .request_path
-                .as_ref()
-                .map(|path| path.to_string_lossy().to_string());
-            let request_matches = crate::motion::read_sequence_render_request(requested_path)
-                .ok()
-                .is_some_and(|(request, request_sha256)| {
-                    let current_snapshot = self
-                        .workspaces
-                        .motion_workspace
-                        .snapshot
-                        .as_ref()
-                        .and_then(|snapshot| serde_json::to_value(snapshot).ok());
-                    let request_snapshot = serde_json::to_value(&request.snapshot).ok();
-                    request.project_id == requested_project
-                        && request.project_id == self.shell.project_id
-                        && request.request_id == self.workspaces.motion_workspace.request_id
-                        && request_sha256 == self.workspaces.motion_workspace.request_sha256
-                        && request.expected_revision
-                            == self.workspaces.motion_workspace.expected_revision
-                        && Some(requested_path.to_owned()) == active_path
-                        && current_snapshot == request_snapshot
-                });
-            let preflight_matches = script_id == "video.motion-sequence-preflight"
-                || self
-                    .workspaces
-                    .motion_workspace
-                    .preflight
-                    .as_ref()
-                    .is_some_and(|preflight| {
-                        crate::motion::read_sequence_render_request(requested_path)
-                            .ok()
-                            .is_some_and(|(request, request_sha256)| {
-                                crate::motion::validate_sequence_preflight(
-                                    &request,
-                                    &request_sha256,
-                                    preflight,
-                                )
-                                .is_ok()
-                            })
-                    });
-            if !request_matches || !preflight_matches {
-                if command == "approve" {
-                    self.clear_pending_script_approval();
-                }
-                self.workspaces.motion_workspace.error = Some("Action bloquée : la demande Motion, le projet actif ou le précontrôle ne correspond plus au brouillon soumis. Préparez une nouvelle demande.".to_owned());
-                return;
-            }
-        }
         let project_registry_sync =
             payload.get("script_id").and_then(Value::as_str) == Some("project.registry-sync");
         let request_id = if command == "approve" {
@@ -275,7 +325,812 @@ impl TrackContentApp {
         self.scripts.write_confirmed = false;
     }
 
+    fn start_motion_request_validation(&mut self, id: &str, command: &str, payload: Value) {
+        if self.scripts.artifact_io.motion_validation_rx.is_some() {
+            self.scripts.artifact_io.status = Some(Err(
+                "Une validation du fichier Motion est déjà en cours.".to_owned(),
+            ));
+            self.scripts.artifact_io.status_project_id = self.shell.project_id.clone();
+            self.scripts.artifact_io.status_run_id = None;
+            return;
+        }
+        self.scripts.artifact_io.motion_validation_generation = self
+            .scripts
+            .artifact_io
+            .motion_validation_generation
+            .wrapping_add(1)
+            .max(1);
+        let script_id = payload
+            .get("script_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let workspace = &self.workspaces.motion_workspace;
+        let context = MotionValidationContext {
+            generation: self.scripts.artifact_io.motion_validation_generation,
+            id: id.to_owned(),
+            command: command.to_owned(),
+            payload: payload.clone(),
+            script_id,
+            project_id: self.shell.project_id.clone(),
+            requested_project: payload
+                .get("project_id")
+                .and_then(Value::as_str)
+                .unwrap_or(self.shell.project_id.as_str())
+                .to_owned(),
+            request_path: payload
+                .pointer("/inputs/requestPath")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            request_id: workspace.request_id.clone(),
+            request_sha256: workspace.request_sha256.clone(),
+            expected_revision: workspace.expected_revision,
+            snapshot: workspace
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| serde_json::to_value(snapshot).ok()),
+            preflight: workspace.preflight.clone(),
+        };
+        self.scripts.artifact_io.status_project_id = context.project_id.clone();
+        self.scripts.artifact_io.status_run_id = None;
+        self.workspaces.motion_workspace.error = None;
+        self.scripts.artifact_io.status = Some(Ok(
+            "Vérification de la demande Motion en cours…".to_owned(),
+        ));
+        self.workspaces.motion_workspace.notice =
+            Some("Vérification asynchrone de la demande Motion en cours…".to_owned());
+        self.scripts.artifact_io.motion_validation_retry = None;
+        let worker_context = context.clone();
+        let Some(ui_context) = self
+            .scripts
+            .artifact_io
+            .ui_context
+            .clone()
+            .or_else(|| self.artifacts.io.context.clone())
+        else {
+            let error =
+                "Le contexte de l’interface n’est pas disponible pour lancer la validation."
+                    .to_owned();
+            if context.command == "approve" {
+                self.clear_pending_script_approval();
+            }
+            self.scripts.artifact_io.status = Some(Err(error.clone()));
+            self.scripts.artifact_io.motion_validation_retry = Some(context);
+            self.workspaces.motion_workspace.error = Some(error);
+            return;
+        };
+        match super::media_viewer_ui::spawn_ui_worker(
+            ui_context,
+            "motion-request-validation",
+            move || MotionValidationReply {
+                result: validate_motion_request_file(&worker_context),
+                context: worker_context,
+            },
+        ) {
+            Ok(receiver) => {
+                self.scripts.artifact_io.motion_validation_active = Some(context);
+                self.scripts.artifact_io.motion_validation_rx = Some(receiver);
+            }
+            Err(error) => {
+                if command == "approve" {
+                    self.clear_pending_script_approval();
+                }
+                self.workspaces.motion_workspace.error = Some(error.clone());
+                self.scripts.artifact_io.status = Some(Err(error));
+                self.scripts.artifact_io.motion_validation_retry = Some(context);
+            }
+        }
+    }
+
+    fn motion_validation_context_is_current(&self, context: &MotionValidationContext) -> bool {
+        let workspace = &self.workspaces.motion_workspace;
+        let active_path = workspace
+            .request_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().to_string());
+        let snapshot = workspace
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| serde_json::to_value(snapshot).ok());
+        context.project_id == self.shell.project_id
+            && context.requested_project == self.shell.project_id
+            && context.request_path
+                == context
+                    .payload
+                    .pointer("/inputs/requestPath")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            && Some(context.request_path.clone()) == active_path
+            && context.request_id == workspace.request_id
+            && context.request_sha256 == workspace.request_sha256
+            && context.expected_revision == workspace.expected_revision
+            && context.snapshot == snapshot
+            && context.preflight == workspace.preflight
+    }
+
+    fn retry_motion_request_validation(&mut self, context: MotionValidationContext) {
+        if !self.motion_validation_context_is_current(&context) {
+            self.scripts.artifact_io.status = Some(Err(
+                "La reprise attend le même projet et la même demande Motion.".to_owned(),
+            ));
+            self.scripts.artifact_io.motion_validation_retry = None;
+            if context.command == "approve" {
+                self.clear_pending_script_approval();
+            }
+            return;
+        }
+        self.start_motion_request_validation(&context.id, &context.command, context.payload);
+    }
+
+    fn start_script_artifact_action(
+        &mut self,
+        run_id: &str,
+        artifact_id: &str,
+        storage_ref: &str,
+        name: &str,
+        sha256: &str,
+        action: ScriptArtifactIoAction,
+        ctx: &egui::Context,
+    ) {
+        self.scripts.artifact_io.status_project_id = self.shell.project_id.clone();
+        self.scripts.artifact_io.status_run_id = Some(run_id.to_owned());
+        if self.scripts.artifact_io.worker_rx.is_some()
+            || self.scripts.artifact_io.dialog_rx.is_some()
+        {
+            self.scripts.artifact_io.status = Some(Err(
+                "Une opération de fichier est déjà en cours.".to_owned(),
+            ));
+            self.scripts.artifact_io.status_project_id = self.shell.project_id.clone();
+            return;
+        }
+        if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            self.scripts.artifact_io.status = Some(Err(
+                "L’empreinte SHA-256 de ce résultat est absente ou invalide.".to_owned(),
+            ));
+            self.scripts.artifact_io.status_project_id = self.shell.project_id.clone();
+            return;
+        }
+        self.scripts.artifact_io.generation =
+            self.scripts.artifact_io.generation.wrapping_add(1).max(1);
+        let request = ScriptArtifactIoRequest {
+            generation: self.scripts.artifact_io.generation,
+            project_id: self.shell.project_id.clone(),
+            draft_id: self
+                .draft_id_if_project(&self.shell.project_id)
+                .unwrap_or_default()
+                .to_owned(),
+            run_id: run_id.to_owned(),
+            artifact_id: artifact_id.to_owned(),
+            storage_ref: storage_ref.to_owned(),
+            name: name.to_owned(),
+            sha256: sha256.to_owned(),
+            action,
+        };
+        self.scripts.artifact_io.status_project_id = request.project_id.clone();
+        self.scripts.artifact_io.retry_request = None;
+        if matches!(&request.action, ScriptArtifactIoAction::Export(None)) {
+            self.start_script_artifact_export_dialog(request, ctx)
+        } else {
+            self.start_script_artifact_worker(request, ctx)
+        }
+    }
+
+    fn start_script_artifact_export_dialog(
+        &mut self,
+        request: ScriptArtifactIoRequest,
+        ctx: &egui::Context,
+    ) {
+        let title = format!("Enregistrer une copie de {}", request.name);
+        let picker = rfd::AsyncFileDialog::new()
+            .set_title(title)
+            .set_file_name(&request.name);
+        let future = async move {
+            picker
+                .save_file()
+                .await
+                .map(|file| file.path().to_path_buf())
+        };
+        match super::media_viewer_ui::spawn_ui_future(
+            ctx.clone(),
+            "script-artifact-export-dialog",
+            future,
+        ) {
+            Ok(receiver) => {
+                self.scripts.artifact_io.dialog_request = Some(request);
+                self.scripts.artifact_io.dialog_rx = Some(receiver);
+                self.scripts.artifact_io.status = Some(Ok("Choix de destination en cours…".to_owned()));
+            }
+            Err(error) => {
+                self.scripts.artifact_io.status = Some(Err(error));
+                self.scripts.artifact_io.retry_request = None;
+            }
+        }
+    }
+
+    fn start_script_artifact_worker(
+        &mut self,
+        request: ScriptArtifactIoRequest,
+        ctx: &egui::Context,
+    ) {
+        if self.scripts.artifact_io.worker_rx.is_some()
+            || self.scripts.artifact_io.dialog_rx.is_some()
+        {
+            return;
+        }
+        let worker_request = request.clone();
+        match super::media_viewer_ui::spawn_ui_worker(
+            ctx.clone(),
+            "script-artifact-file-operation",
+            move || ScriptArtifactIoReply {
+                result: execute_script_artifact_io(&worker_request),
+                request: worker_request,
+            },
+        ) {
+            Ok(receiver) => {
+                self.scripts.artifact_io.active_request = Some(request);
+                self.scripts.artifact_io.worker_rx = Some(receiver);
+                self.scripts.artifact_io.status = Some(Ok("Opération en cours…".to_owned()));
+            }
+            Err(error) => {
+                self.scripts.artifact_io.retry_request = Some(request);
+                self.scripts.artifact_io.status = Some(Err(error));
+            }
+        }
+    }
+
+    fn retry_script_artifact_io(&mut self, ctx: &egui::Context) {
+        if let Some(context) = self
+            .scripts
+            .artifact_io
+            .motion_validation_retry
+            .clone()
+        {
+            self.retry_motion_request_validation(context);
+            return;
+        }
+        let Some(request) = self.scripts.artifact_io.retry_request.clone() else {
+            return;
+        };
+        let current_draft = self
+            .draft_id_if_project(&self.shell.project_id)
+            .unwrap_or_default()
+            .to_owned();
+        if request.project_id != self.shell.project_id
+            || request.draft_id != current_draft
+            || !self.script_artifact_request_is_current(&request)
+        {
+            self.scripts.artifact_io.status = Some(Err(
+                "La reprise attend le même projet, brouillon, run et résultat.".to_owned(),
+            ));
+            return;
+        }
+        self.start_script_artifact_worker(request, ctx);
+    }
+
+    fn poll_script_artifact_io(&mut self, ctx: &egui::Context) {
+        let motion_result = self
+            .scripts
+            .artifact_io
+            .motion_validation_rx
+            .as_ref()
+            .map(Receiver::try_recv);
+        match motion_result {
+            Some(Ok(reply)) => {
+                self.scripts.artifact_io.motion_validation_rx = None;
+                let active = self
+                    .scripts
+                    .artifact_io
+                    .motion_validation_active
+                    .take();
+                if active.as_ref() != Some(&reply.context) {
+                    return;
+                }
+                let validation_result = if self.motion_validation_context_is_current(&reply.context)
+                {
+                    reply.result
+                } else {
+                    Err("La demande Motion a changé pendant sa vérification.".to_owned())
+                };
+                match validation_result {
+                    Ok(()) => {
+                        self.scripts.artifact_io.status_project_id =
+                            reply.context.project_id.clone();
+                        self.scripts.artifact_io.status = Some(Ok(
+                            "Demande Motion vérifiée; envoi au moteur…".to_owned(),
+                        ));
+                        self.scripts.artifact_io.motion_validation_retry = None;
+                        self.workspaces.motion_workspace.error = None;
+                        self.workspaces.motion_workspace.notice = Some(
+                            "Demande Motion vérifiée; envoi au moteur…".to_owned(),
+                        );
+                        self.send_script_request_inner(
+                            &reply.context.id,
+                            &reply.context.command,
+                            reply.context.payload,
+                        );
+                    }
+                    Err(error) => {
+                        if reply.context.command == "approve" {
+                            self.clear_pending_script_approval();
+                        }
+                        self.workspaces.motion_workspace.error = Some(format!(
+                            "Action bloquée : la demande Motion, le projet actif ou le précontrôle ne correspond plus au brouillon soumis. {error}"
+                        ));
+                        self.scripts.artifact_io.status = Some(Err(error));
+                        self.scripts.artifact_io.status_project_id =
+                            reply.context.project_id.clone();
+                        if self.motion_validation_context_is_current(&reply.context) {
+                            self.scripts.artifact_io.motion_validation_retry =
+                                Some(reply.context);
+                        }
+                    }
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.scripts.artifact_io.motion_validation_rx = None;
+                if let Some(context) = self
+                    .scripts
+                    .artifact_io
+                    .motion_validation_active
+                    .take()
+                {
+                    let error =
+                        "Le worker de validation Motion s’est arrêté sans résultat.".to_owned();
+                    if context.command == "approve" {
+                        self.clear_pending_script_approval();
+                    }
+                    self.workspaces.motion_workspace.error = Some(error.clone());
+                    self.scripts.artifact_io.status = Some(Err(error));
+                    self.scripts.artifact_io.motion_validation_retry = Some(context);
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
+        let audacity_result = self
+            .scripts
+            .artifact_io
+            .audacity_validation_rx
+            .as_ref()
+            .map(Receiver::try_recv);
+        match audacity_result {
+            Some(Ok(reply)) => {
+                self.scripts.artifact_io.audacity_validation_rx = None;
+                let active = self
+                    .scripts
+                    .artifact_io
+                    .audacity_validation_active
+                    .take();
+                if active.as_ref() == Some(&reply.context)
+                    && self.audacity_validation_context_is_current(&reply.context)
+                {
+                    self.scripts.artifact_io.audacity_validation_result =
+                        Some((reply.context, reply.result));
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.scripts.artifact_io.audacity_validation_rx = None;
+                if let Some(context) = self
+                    .scripts
+                    .artifact_io
+                    .audacity_validation_active
+                    .take()
+                {
+                    self.scripts.artifact_io.audacity_validation_result = Some((
+                        context,
+                        Err("Le worker de vérification Audacity s’est arrêté sans résultat."
+                            .to_owned()),
+                    ));
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
+        let dialog_result = self
+            .scripts
+            .artifact_io
+            .dialog_rx
+            .as_ref()
+            .map(Receiver::try_recv);
+        match dialog_result {
+            Some(Ok(destination)) => {
+                self.scripts.artifact_io.dialog_rx = None;
+                let Some(mut request) = self.scripts.artifact_io.dialog_request.take() else {
+                    return;
+                };
+                self.scripts.artifact_io.status_project_id = request.project_id.clone();
+                self.scripts.artifact_io.status_run_id = Some(request.run_id.clone());
+                if request.project_id != self.shell.project_id
+                    || request.draft_id
+                        != self
+                            .draft_id_if_project(&self.shell.project_id)
+                            .unwrap_or_default()
+                    || request.generation != self.scripts.artifact_io.generation
+                    || !self.script_artifact_request_is_current(&request)
+                {
+                    self.scripts.artifact_io.status = Some(Err(
+                        "Le projet a changé pendant le choix du fichier; l’export a été écarté."
+                            .to_owned(),
+                    ));
+                    return;
+                }
+                if let Some(destination) = destination {
+                    request.action = ScriptArtifactIoAction::Export(Some(destination));
+                    self.start_script_artifact_worker(request, ctx);
+                } else {
+                    self.scripts.artifact_io.status = None;
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.scripts.artifact_io.dialog_rx = None;
+                if let Some(request) = self.scripts.artifact_io.dialog_request.take() {
+                    self.scripts.artifact_io.status_project_id = request.project_id;
+                    self.scripts.artifact_io.status_run_id = Some(request.run_id);
+                }
+                self.scripts.artifact_io.status = Some(Err(
+                    "La boîte de dialogue d’export s’est arrêtée sans résultat.".to_owned(),
+                ));
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
+        let worker_result = self
+            .scripts
+            .artifact_io
+            .worker_rx
+            .as_ref()
+            .map(Receiver::try_recv);
+        match worker_result {
+            Some(Ok(reply)) => {
+                self.scripts.artifact_io.worker_rx = None;
+                let request_project_id = reply.request.project_id.clone();
+                self.scripts.artifact_io.status_run_id = Some(reply.request.run_id.clone());
+                let active = self.scripts.artifact_io.active_request.take();
+                if active.as_ref().is_none_or(|active| {
+                    active.generation != reply.request.generation
+                        || active.project_id != reply.request.project_id
+                        || active.artifact_id != reply.request.artifact_id
+                }) {
+                    return;
+                }
+                let current_draft = self
+                    .draft_id_if_project(&self.shell.project_id)
+                    .unwrap_or_default()
+                    .to_owned();
+                let current_context = reply.request.project_id == self.shell.project_id
+                    && reply.request.draft_id == current_draft
+                    && self.script_artifact_request_is_current(&reply.request);
+                match reply.result {
+                    Err(error) => {
+                        self.scripts.artifact_io.status = Some(Err(error));
+                        self.scripts.artifact_io.retry_request = Some(reply.request);
+                    }
+                    Ok(ScriptArtifactIoOutput::Opened) => {
+                        self.scripts.artifact_io.status = Some(Ok(format!(
+                            "Ouverture demandée : {}",
+                            reply.request.name
+                        )));
+                        self.scripts.artifact_io.retry_request = None;
+                    }
+                    Ok(ScriptArtifactIoOutput::Exported(path)) => {
+                        self.scripts.artifact_io.status = Some(Ok(format!(
+                            "Copie enregistrée : {}",
+                            path.display()
+                        )));
+                        self.scripts.artifact_io.retry_request = None;
+                    }
+                    Ok(ScriptArtifactIoOutput::Text(contents)) => {
+                        if current_context {
+                            self.scripts.artifact_io.text_cache = Some(ScriptArtifactTextCache {
+                                project_id: reply.request.project_id.clone(),
+                                draft_id: reply.request.draft_id.clone(),
+                                run_id: reply.request.run_id.clone(),
+                                artifact_id: reply.request.artifact_id.clone(),
+                                sha256: reply.request.sha256.clone(),
+                                contents: contents.clone(),
+                            });
+                            ctx.copy_text(contents);
+                            self.scripts.artifact_io.status =
+                                Some(Ok("Contenu chargé et copié.".to_owned()));
+                        } else {
+                            self.scripts.artifact_io.status = Some(Err(
+                                "Le contenu lu a été écarté après le changement de projet ou brouillon."
+                                    .to_owned(),
+                            ));
+                        }
+                        self.scripts.artifact_io.retry_request = None;
+                    }
+                }
+                self.scripts.artifact_io.status_project_id = request_project_id;
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.scripts.artifact_io.worker_rx = None;
+                if let Some(request) = self.scripts.artifact_io.active_request.take() {
+                    self.scripts.artifact_io.status_project_id = request.project_id.clone();
+                    self.scripts.artifact_io.status_run_id = Some(request.run_id.clone());
+                    self.scripts.artifact_io.status = Some(Err(
+                        "Le worker de fichier du script s’est arrêté sans résultat.".to_owned(),
+                    ));
+                    self.scripts.artifact_io.retry_request = Some(request);
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
+    fn script_artifact_io_status_ui(&mut self, ui: &mut egui::Ui) {
+        if self.scripts.artifact_io.status_project_id == self.shell.project_id
+            && self
+                .scripts
+                .artifact_io
+                .status_run_id
+                .as_ref()
+                .is_none_or(|run_id| {
+                    self.shell.module_action_id == "audacity.run-files"
+                        && self.current_audacity_artifact_run_id().as_deref()
+                            == Some(run_id.as_str())
+                })
+        {
+            if self.scripts.artifact_io.worker_rx.is_some()
+                || self.scripts.artifact_io.dialog_rx.is_some()
+                || self.scripts.artifact_io.motion_validation_rx.is_some()
+                || self.scripts.artifact_io.audacity_validation_rx.is_some()
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Opération de fichier en cours…");
+                });
+            }
+            if let Some(status) = &self.scripts.artifact_io.status {
+                match status {
+                    Ok(message) => {
+                        ui.colored_label(crate::ui_theme::success(ui), message);
+                    }
+                    Err(error) => {
+                        ui.colored_label(crate::ui_theme::error(ui), error);
+                    }
+                }
+            }
+            if self.scripts.artifact_io.retry_request.is_some()
+                || self.scripts.artifact_io.motion_validation_retry.is_some()
+            {
+                if ui.button("Réessayer l’accès au résultat").clicked() {
+                    self.retry_script_artifact_io(ui.ctx());
+                }
+            }
+        }
+    }
+
+    fn current_audacity_artifact_run_id(&self) -> Option<String> {
+        let selected_run = self.scripts.run.as_ref().filter(|run| {
+            run.get("scriptId").and_then(Value::as_str) == Some("audacity.run-files")
+                && run.get("projectId").and_then(Value::as_str)
+                    == Some(self.shell.project_id.as_str())
+        });
+        selected_run
+            .and_then(|run| {
+                script_stdout_json(run)
+                    .and_then(|result| result.get("runId").and_then(Value::as_str).map(str::to_owned))
+                    .or_else(|| run.get("runId").and_then(Value::as_str).map(str::to_owned))
+            })
+            .or_else(|| {
+                self.audacity
+                    .run_files_result
+                    .as_ref()
+                    .and_then(|result| result.get("runId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+    }
+
+    fn script_artifact_request_is_current(&self, request: &ScriptArtifactIoRequest) -> bool {
+        if self.current_audacity_artifact_run_id().as_deref() != Some(request.run_id.as_str()) {
+            return false;
+        }
+        let result = self
+            .scripts
+            .run
+            .as_ref()
+            .filter(|run| {
+                run.get("scriptId").and_then(Value::as_str) == Some("audacity.run-files")
+                    && run.get("projectId").and_then(Value::as_str)
+                        == Some(self.shell.project_id.as_str())
+            })
+            .and_then(script_stdout_json)
+            .filter(|result| {
+                result.get("format").and_then(Value::as_str)
+                    == Some("track-content-audacity-run-files-v1")
+                    && result.get("runId").and_then(Value::as_str)
+                        == Some(request.run_id.as_str())
+            })
+            .or_else(|| {
+                self.audacity
+                    .run_files_result
+                    .as_ref()
+                    .filter(|result| {
+                        result.get("format").and_then(Value::as_str)
+                            == Some("track-content-audacity-run-files-v1")
+                            && result.get("runId").and_then(Value::as_str)
+                                == Some(request.run_id.as_str())
+                    })
+                    .cloned()
+            });
+        result
+            .as_ref()
+            .and_then(|result| result.get("files"))
+            .and_then(Value::as_array)
+            .is_some_and(|files| {
+                files.iter().any(|item| {
+                    let storage_ref = item
+                        .get("storageRef")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let artifact_id = item
+                        .get("artifactId")
+                        .and_then(Value::as_str)
+                        .filter(|artifact_id| !artifact_id.is_empty())
+                        .unwrap_or(storage_ref);
+                    item.get("available").and_then(Value::as_bool) == Some(true)
+                        && artifact_id == request.artifact_id
+                        && storage_ref == request.storage_ref
+                        && item.get("sha256").and_then(Value::as_str)
+                            == Some(request.sha256.as_str())
+                })
+            })
+    }
+
+    fn audacity_file_validation_context(&self) -> AudacityFileValidationContext {
+        AudacityFileValidationContext {
+            generation: self.scripts.artifact_io.audacity_validation_generation,
+            project_id: self.shell.project_id.clone(),
+            project_path: self.audacity.project_path.clone(),
+            project_title: self.audacity_active_project_title(),
+            app_version: self.audacity.app_version.clone(),
+        }
+    }
+
+    fn audacity_validation_context_is_current(
+        &self,
+        context: &AudacityFileValidationContext,
+    ) -> bool {
+        context.project_id == self.shell.project_id
+            && context.project_path == self.audacity.project_path
+            && context.project_title == self.audacity_active_project_title()
+            && context.app_version == self.audacity.app_version
+    }
+
+    fn start_audacity_file_validation(&mut self, project_id: String, ctx: &egui::Context) {
+        self.scripts.artifact_io.audacity_validation_generation = self
+            .scripts
+            .artifact_io
+            .audacity_validation_generation
+            .wrapping_add(1)
+            .max(1);
+        let context = AudacityFileValidationContext {
+            generation: self.scripts.artifact_io.audacity_validation_generation,
+            project_id,
+            project_path: self.audacity.project_path.clone(),
+            project_title: self.audacity_active_project_title(),
+            app_version: self.audacity.app_version.clone(),
+        };
+        self.scripts.artifact_io.audacity_validation_active = Some(context.clone());
+        self.scripts.artifact_io.audacity_validation_result = None;
+        let worker_context = context.clone();
+        match super::media_viewer_ui::spawn_ui_worker(
+            ctx.clone(),
+            "audacity-project-file-validation",
+            move || AudacityFileValidationReply {
+                result: validate_audacity_project_file(&worker_context),
+                context: worker_context,
+            },
+        ) {
+            Ok(receiver) => {
+                self.scripts.artifact_io.audacity_validation_rx = Some(receiver);
+            }
+            Err(error) => {
+                self.scripts.artifact_io.audacity_validation_active = None;
+                self.scripts.artifact_io.audacity_validation_result = Some((context, Err(error)));
+            }
+        }
+    }
+
+    fn ensure_audacity_file_validation(&mut self, ctx: &egui::Context) {
+        let context = self.audacity_file_validation_context();
+        let current_result = self
+            .scripts
+            .artifact_io
+            .audacity_validation_result
+            .as_ref()
+            .is_some_and(|(result_context, _)| {
+                result_context.project_id == context.project_id
+                    && result_context.project_path == context.project_path
+                    && result_context.project_title == context.project_title
+                    && result_context.app_version == context.app_version
+            });
+        if current_result {
+            return;
+        }
+        let current_pending = self
+            .scripts
+            .artifact_io
+            .audacity_validation_active
+            .as_ref()
+            .is_some_and(|pending| {
+                pending.project_id == context.project_id
+                    && pending.project_path == context.project_path
+                    && pending.project_title == context.project_title
+                    && pending.app_version == context.app_version
+            });
+        if current_pending {
+            return;
+        }
+        self.scripts.artifact_io.audacity_validation_rx = None;
+        self.scripts.artifact_io.audacity_validation_active = None;
+        self.start_audacity_file_validation(context.project_id, ctx);
+    }
+
+    fn audacity_file_validation_is_valid(&self) -> bool {
+        let context = self.audacity_file_validation_context();
+        self.scripts
+            .artifact_io
+            .audacity_validation_result
+            .as_ref()
+            .is_some_and(|(result_context, result)| {
+                result_context.project_id == context.project_id
+                    && result_context.project_path == context.project_path
+                    && result_context.project_title == context.project_title
+                    && result_context.app_version == context.app_version
+                    && result.is_ok()
+            })
+    }
+
+    fn audacity_file_validation_status_ui(&mut self, ui: &mut egui::Ui) {
+        let context = self.audacity_file_validation_context();
+        if self
+            .scripts
+            .artifact_io
+            .audacity_validation_active
+            .as_ref()
+            .is_some_and(|active| {
+                active.project_id == context.project_id
+                    && active.project_path == context.project_path
+                    && active.project_title == context.project_title
+                    && active.app_version == context.app_version
+            })
+        {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Vérification du fichier de projet Audacity…");
+            });
+        }
+        if let Some((result_context, result)) = self
+            .scripts
+            .artifact_io
+            .audacity_validation_result
+            .clone()
+        {
+            let same_context = result_context.project_id == context.project_id
+                && result_context.project_path == context.project_path
+                && result_context.project_title == context.project_title
+                && result_context.app_version == context.app_version;
+            if same_context {
+                if let Err(error) = result {
+                    ui.colored_label(crate::ui_theme::error(ui), &error);
+                    if ui.button("Réessayer la vérification Audacity").clicked() {
+                        self.scripts.artifact_io.audacity_validation_result = None;
+                        self.start_audacity_file_validation(context.project_id, ui.ctx());
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn poll_script_bridge(&mut self) {
+        if let Some(ctx) = self.artifacts.io.context.clone() {
+            self.scripts.artifact_io.ui_context = Some(ctx.clone());
+            self.poll_script_artifact_io(&ctx);
+        }
         let mut responses = Vec::new();
         if let Some(bridge) = &self.scripts.bridge {
             loop {
@@ -2001,6 +2856,9 @@ impl TrackContentApp {
     }
 
     pub(super) fn render_module_action_form(&mut self, ui: &mut egui::Ui, module_id: &str) {
+        self.scripts.artifact_io.ui_context = Some(ui.ctx().clone());
+        self.poll_script_artifact_io(ui.ctx());
+        self.script_artifact_io_status_ui(ui);
         let mut available = crate::tool_catalog::available_script_ids(module_id).to_vec();
         if module_id == "voice" && !self.voice_tts_generation_allowed() {
             available.retain(|script_id| *script_id != "audio.tts-generate");
@@ -2024,11 +2882,26 @@ impl TrackContentApp {
             return;
         }
         let script_id = self.shell.module_action_id.clone();
+        let audacity_file_required = module_id == "audio"
+            && matches!(
+                script_id.as_str(),
+                "audacity.project-info" | "audacity.link-preflight" | "audacity.link-save"
+            );
+        if audacity_file_required {
+            self.ensure_audacity_file_validation(ui.ctx());
+            self.audacity_file_validation_status_ui(ui);
+        }
         let previous_inputs = self.scripts.inputs.clone();
         let voice_tts_request_ready =
             self.voice.tts_request_path.is_some() && !self.voice.tts_request_stale;
-        if module_id == "voice" && !voice_tts_request_ready && script_id != "audio.voice-polish" {
-            ui.small("Les actions TTS attendent une demande native versionnée. Le nettoyage d’un fichier importé reste disponible ci-dessus.");
+        if module_id == "voice"
+            && !voice_tts_request_ready
+            && !matches!(
+                script_id.as_str(),
+                "audio.voice-polish" | "audio.voice-transform"
+            )
+        {
+            ui.small("Les actions TTS attendent une demande native versionnée. Les profils locaux restent disponibles dans le parcours guidé ci-dessus.");
             return;
         }
         if matches!(
@@ -2203,15 +3076,21 @@ impl TrackContentApp {
             } else {
                 None
             };
-            let locked_voice_polish_path = if script_id == "audio.voice-polish" {
-                match id.as_str() {
+            let locked_voice_path = match script_id.as_str() {
+                "audio.voice-polish" => match id.as_str() {
                     "inputAudio" => Some(self.voice.polish_input_path.clone()),
                     "outputAudio" => Some(self.voice.polish_output_path.clone()),
                     "reportPath" => Some(self.voice.polish_report_path.clone()),
                     _ => None,
-                }
-            } else {
-                None
+                },
+                "audio.voice-transform" => match id.as_str() {
+                    "inputAudio" => Some(self.voice.polish_input_path.clone()),
+                    "graveOutput" => Some(self.voice.profile_grave_output_path.clone()),
+                    "claireOutput" => Some(self.voice.profile_claire_output_path.clone()),
+                    "reportPath" => Some(self.voice.profile_report_path.clone()),
+                    _ => None,
+                },
+                _ => None,
             };
             let locked_audacity_value = if module_id == "audio" {
                 match id.as_str() {
@@ -2312,13 +3191,18 @@ impl TrackContentApp {
                     }
                 });
                 ui.small("La demande provient du brouillon natif et du projet actif; ce chemin est verrouillé dans cette action.");
-            } else if let Some(path) = locked_voice_polish_path {
+            } else if let Some(path) = locked_voice_path {
                 *value = path.clone();
+                let empty_path_label = match (script_id.as_str(), id.as_str()) {
+                    ("audio.voice-transform", "graveOutput" | "claireOutput") => {
+                        "Ce profil n’est pas sélectionné."
+                    }
+                    _ => "Choisis d’abord un fichier et une destination dans le panneau Voix.",
+                };
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{}{}", label, if required { " *" } else { "" }));
                     ui.monospace(if path.is_empty() {
-                        "Choisis d’abord un fichier et une destination dans le panneau Voix."
-                            .to_owned()
+                        empty_path_label.to_owned()
                     } else {
                         path
                     });
@@ -2326,7 +3210,7 @@ impl TrackContentApp {
                         ui.ctx().copy_text(value.clone());
                     }
                 });
-                ui.small("Le fichier source, le WAV et le rapport viennent du panneau de nettoyage; les destinations sont protégées contre le remplacement.");
+                ui.small("La source et les destinations viennent du panneau Voix; elles sont verrouillées et protégées contre le remplacement.");
             } else if id == "requestPath"
                 && matches!(
                     script_id.as_str(),
@@ -2444,8 +3328,11 @@ impl TrackContentApp {
         };
         let vectorize_preflight_valid =
             script_id != "vectorize.run" || self.vectorize_preflight_matches_current();
-        let voice_polish_paths_valid =
-            script_id != "audio.voice-polish" || self.voice_polish_paths_ready();
+        let voice_paths_valid = match script_id.as_str() {
+            "audio.voice-polish" => self.voice_polish_paths_ready(),
+            "audio.voice-transform" => self.voice_profile_paths_ready(),
+            _ => true,
+        };
         let audacity_status_poll_busy =
             module_id == "audio" && self.audacity.watch_poll_plan_pending.is_some();
         let audio_active_project = self
@@ -2459,15 +3346,8 @@ impl TrackContentApp {
                     && project.draft_id.as_deref() == Some(self.shell.draft_id.as_str())
                     && project.capcut_title.as_deref() == Some(project.title.as_str())
             });
-        let audacity_file_valid = module_id != "audio"
-            || (Path::new(&self.audacity.project_path).is_file()
-                && Path::new(&self.audacity.project_path)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"))
-                && Self::audacity_file_title(&self.audacity.project_path)
-                    == self.audacity_active_project_title()
-                && matches!(self.audacity.app_version.as_str(), "3.7.x" | "4.x"));
+        let audacity_file_valid =
+            !audacity_file_required || self.audacity_file_validation_is_valid();
         let audacity_linked = self
             .audacity
             .link_status
@@ -2541,9 +3421,7 @@ impl TrackContentApp {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    voice_polish_paths_valid
-                        && audacity_context_valid
-                        && !audacity_status_poll_busy,
+                    voice_paths_valid && audacity_context_valid && !audacity_status_poll_busy,
                     egui::Button::new("Précontrôler cette action"),
                 )
                 .clicked()
@@ -2562,7 +3440,7 @@ impl TrackContentApp {
                 && speech_preflight_valid
                 && vectorize_context_valid
                 && vectorize_preflight_valid
-                && voice_polish_paths_valid
+                && voice_paths_valid
                 && audacity_context_valid
                 && !audacity_status_poll_busy
                 && (!requires_approval || self.scripts.write_confirmed);
@@ -2607,8 +3485,15 @@ impl TrackContentApp {
         if !vectorize_preflight_valid {
             ui.colored_label(crate::ui_theme::warning(ui), "Le précontrôle Vectorize doit être prêt et correspondre au projet, à la photo, au profil et au prompt actuels.");
         }
-        if !voice_polish_paths_valid {
-            ui.colored_label(crate::ui_theme::warning(ui), "Choisis une source audio existante et vérifie que le WAV et le rapport proposés sont encore libres avant le précontrôle.");
+        if !voice_paths_valid {
+            ui.colored_label(
+                crate::ui_theme::warning(ui),
+                if script_id == "audio.voice-transform" {
+                    "Choisis une source, garde au moins un profil sélectionné et vérifie que ses MP3 et le rapport sont encore libres."
+                } else {
+                    "Choisis une source audio existante et vérifie que le WAV et le rapport proposés sont encore libres avant le précontrôle."
+                },
+            );
         }
         if !audacity_context_valid {
             ui.colored_label(crate::ui_theme::warning(ui), match script_id.as_str() {
@@ -2733,8 +3618,18 @@ impl TrackContentApp {
                 .as_deref()
                 .map(audacity_audio_comparison_candidates)
                 .unwrap_or_default();
-            let mut open_audacity_path: Option<PathBuf> = None;
-            let mut save_audacity_file: Option<(PathBuf, String)> = None;
+            let audacity_draft_id = self
+                .draft_id_if_project(&self.shell.project_id)
+                .unwrap_or_default()
+                .to_owned();
+            let mut requested_audacity_file_action: Option<(
+                String,
+                String,
+                String,
+                String,
+                String,
+                ScriptArtifactIoAction,
+            )> = None;
             let mut requested_audacity_audio_preview: Option<(String, String, String)> = None;
             crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2761,7 +3656,7 @@ impl TrackContentApp {
                 if let Some(files) = &audacity_files {
                     ui.add_space(6.0);
                     ui.label(egui::RichText::new("Fichiers du run Audacity").strong());
-                    ui.small("Les chemins sont validés sous les données Desktop. Les fichiers audio s’ouvrent avec l’application Windows associée.");
+                    ui.small("Chaque accès revalide le chemin sous les données Desktop. Les fichiers audio s’ouvrent avec l’application Windows associée.");
                     for item in files {
                         let name = item
                             .get("name")
@@ -2783,16 +3678,40 @@ impl TrackContentApp {
                             .get("storageRef")
                             .and_then(Value::as_str)
                             .unwrap_or_default();
-                        let artifact_path = match local_desktop_artifact_path(storage_ref) {
-                            Ok(path) => path,
-                            Err(error) => {
-                                ui.colored_label(
-                                    crate::ui_theme::error(ui),
-                                    format!("{name} · {error}"),
-                                );
-                                continue;
-                            }
-                        };
+                        let artifact_id = item
+                            .get("artifactId")
+                            .and_then(Value::as_str)
+                            .filter(|artifact_id| !artifact_id.is_empty())
+                            .unwrap_or(storage_ref)
+                            .to_owned();
+                        let sha256 = item
+                            .get("sha256")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let access_enabled = !storage_ref.is_empty()
+                            && sha256.len() == 64
+                            && sha256.bytes().all(|byte| byte.is_ascii_hexdigit());
+                        let is_text_content = Path::new(storage_ref)
+                            .extension()
+                            .and_then(|extension| extension.to_str())
+                            .is_some_and(|extension| {
+                                extension.eq_ignore_ascii_case("json")
+                                    || extension.eq_ignore_ascii_case("srt")
+                            });
+                        let cached_text = self
+                            .scripts
+                            .artifact_io
+                            .text_cache
+                            .as_ref()
+                            .filter(|cache| {
+                                cache.project_id == self.shell.project_id
+                                    && cache.draft_id == audacity_draft_id
+                                    && cache.run_id == audacity_run_id
+                                    && cache.artifact_id == artifact_id
+                                    && cache.sha256.eq_ignore_ascii_case(&sha256)
+                            })
+                            .map(|cache| cache.contents.clone());
                         crate::ui_theme::workspace_panel(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(name);
@@ -2803,25 +3722,43 @@ impl TrackContentApp {
                                 if ui.small_button("Copier le chemin").clicked() {
                                     ui.ctx().copy_text(storage_ref.to_owned());
                                 }
-                                if ui.small_button("Ouvrir").clicked() {
-                                    open_audacity_path = Some(artifact_path.clone());
+                                if ui
+                                    .add_enabled(access_enabled, egui::Button::new("Ouvrir"))
+                                    .clicked()
+                                {
+                                    requested_audacity_file_action = Some((
+                                        audacity_run_id.clone(),
+                                        artifact_id.clone(),
+                                        storage_ref.to_owned(),
+                                        name.to_owned(),
+                                        sha256.clone(),
+                                        ScriptArtifactIoAction::Open,
+                                    ));
                                 }
-                                if ui.small_button("Enregistrer une copie").clicked() {
-                                    save_audacity_file =
-                                        Some((artifact_path.clone(), name.to_owned()));
+                                if ui
+                                    .add_enabled(
+                                        access_enabled,
+                                        egui::Button::new("Enregistrer une copie"),
+                                    )
+                                    .clicked()
+                                {
+                                    requested_audacity_file_action = Some((
+                                        audacity_run_id.clone(),
+                                        artifact_id.clone(),
+                                        storage_ref.to_owned(),
+                                        name.to_owned(),
+                                        sha256.clone(),
+                                        ScriptArtifactIoAction::Export(None),
+                                    ));
                                 }
                                 if item
                                     .get("mimeType")
                                     .and_then(Value::as_str)
                                     .is_some_and(|mime| mime.starts_with("audio/"))
                                 {
-                                    let sha256 = item
-                                        .get("sha256")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default();
                                     if ui
                                         .add_enabled(
-                                            sha256.len() == 64,
+                                            access_enabled,
                                             egui::Button::new("Écouter dans Desktop"),
                                         )
                                         .clicked()
@@ -2829,19 +3766,29 @@ impl TrackContentApp {
                                         requested_audacity_audio_preview = Some((
                                             name.to_owned(),
                                             storage_ref.to_owned(),
-                                            sha256.to_owned(),
+                                            sha256.clone(),
                                         ));
                                     }
                                 }
-                                if matches!(
-                                    artifact_path
-                                        .extension()
-                                        .and_then(|extension| extension.to_str()),
-                                    Some("json" | "srt")
-                                ) {
-                                    if let Ok(contents) = std::fs::read_to_string(&artifact_path) {
-                                        if ui.small_button("Copier le contenu").clicked() {
-                                            ui.ctx().copy_text(contents);
+                                if is_text_content {
+                                    if ui
+                                        .add_enabled(
+                                            access_enabled,
+                                            egui::Button::new("Copier le contenu"),
+                                        )
+                                        .clicked()
+                                    {
+                                        if let Some(contents) = &cached_text {
+                                            ui.ctx().copy_text(contents.clone());
+                                        } else {
+                                            requested_audacity_file_action = Some((
+                                                audacity_run_id.clone(),
+                                                artifact_id.clone(),
+                                                storage_ref.to_owned(),
+                                                name.to_owned(),
+                                                sha256.clone(),
+                                                ScriptArtifactIoAction::CopyText,
+                                            ));
                                         }
                                     }
                                 }
@@ -2891,35 +3838,18 @@ impl TrackContentApp {
             if module_id == "audio" {
                 self.artifact_audio_preview_screen(ui);
             }
-            if let Some(path) = open_audacity_path {
-                match Command::new("explorer.exe").arg(path).spawn() {
-                    Ok(_) => self.shell.error = None,
-                    Err(error) => {
-                        self.shell.error = Some(format!(
-                            "Impossible d’ouvrir le résultat Audacity : {error}"
-                        ))
-                    }
-                }
-            }
-            if let Some((source, name)) = save_audacity_file {
-                if let Some(destination) = rfd::FileDialog::new()
-                    .set_title("Enregistrer une copie du résultat Audacity")
-                    .set_file_name(name)
-                    .save_file()
-                {
-                    match std::fs::copy(source, &destination) {
-                        Ok(_) => {
-                            self.shell.notice =
-                                Some(format!("Copie enregistrée : {}", destination.display()));
-                            self.shell.error = None;
-                        }
-                        Err(error) => {
-                            self.shell.error = Some(format!(
-                                "Impossible d’enregistrer le résultat Audacity : {error}"
-                            ))
-                        }
-                    }
-                }
+            if let Some((run_id, artifact_id, storage_ref, name, sha256, action)) =
+                requested_audacity_file_action
+            {
+                self.start_script_artifact_action(
+                    &run_id,
+                    &artifact_id,
+                    &storage_ref,
+                    &name,
+                    &sha256,
+                    action,
+                    ui.ctx(),
+                );
             }
         }
         if let Some(error) = &self.shell.error {
@@ -2939,6 +3869,33 @@ impl TrackContentApp {
     }
 
     pub(super) fn render_module_action_shortcuts(&mut self, ui: &mut egui::Ui, module_id: &str) {
+        self.render_module_action_shortcuts_layout(ui, module_id, None, 34.0, true);
+    }
+
+    pub(super) fn render_module_action_shortcuts_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        module_id: &str,
+        column_count_override: Option<usize>,
+        button_height: f32,
+    ) {
+        self.render_module_action_shortcuts_layout(
+            ui,
+            module_id,
+            column_count_override,
+            button_height,
+            false,
+        );
+    }
+
+    fn render_module_action_shortcuts_layout(
+        &mut self,
+        ui: &mut egui::Ui,
+        module_id: &str,
+        column_count_override: Option<usize>,
+        button_height: f32,
+        framed: bool,
+    ) {
         let related_scripts = crate::tool_catalog::available_script_ids(module_id);
         if related_scripts.is_empty() {
             return;
@@ -2986,7 +3943,7 @@ impl TrackContentApp {
                 ((*script_id).to_owned(), title.to_owned())
             })
             .collect();
-        crate::ui_theme::workspace_panel(ui, |ui| {
+        let mut render_contents = |ui: &mut egui::Ui| {
             ui.label(
                 egui::RichText::new(if module_id == "hyperframes" {
                     "Actions HyperFrames"
@@ -3000,13 +3957,15 @@ impl TrackContentApp {
             } else {
                 "Les formulaires utilisent les entrées et précontrôles du registre partagé; les écritures et rendus nécessitent une confirmation Desktop."
             });
-            let max_columns = if ui.available_width() >= 1100.0 {
-                4
-            } else if ui.available_width() >= 620.0 {
-                2
-            } else {
-                1
-            };
+            let max_columns = column_count_override.unwrap_or_else(|| {
+                if ui.available_width() >= 1100.0 {
+                    4
+                } else if ui.available_width() >= 620.0 {
+                    2
+                } else {
+                    1
+                }
+            });
             let column_count = max_columns.min(shortcut_actions.len()).max(1);
             let column_width = ((ui.available_width() - 8.0 * (column_count - 1) as f32)
                 / column_count as f32)
@@ -3025,7 +3984,7 @@ impl TrackContentApp {
                         };
                         let clicked = ui
                             .add_sized(
-                                [column_width, 34.0],
+                                [column_width, button_height],
                                 egui::Button::new(title)
                                     .selected(selected)
                                     .fill(tile_fill)
@@ -3072,7 +4031,12 @@ impl TrackContentApp {
                         }
                     }
                 });
-        });
+        };
+        if framed {
+            crate::ui_theme::workspace_panel(ui, render_contents);
+        } else {
+            render_contents(ui);
+        }
         if module_id == "quiz-video" {
             self.sync_quiz_video_render_inputs();
         }
@@ -3114,6 +4078,24 @@ impl TrackContentApp {
                 .inputs
                 .entry("declip".to_owned())
                 .or_insert_with(|| "off".to_owned());
+        }
+        if module_id == "voice" && self.shell.module_action_id == "audio.voice-transform" {
+            self.scripts.inputs.insert(
+                "inputAudio".to_owned(),
+                self.voice.polish_input_path.clone(),
+            );
+            self.scripts.inputs.insert(
+                "graveOutput".to_owned(),
+                self.voice.profile_grave_output_path.clone(),
+            );
+            self.scripts.inputs.insert(
+                "claireOutput".to_owned(),
+                self.voice.profile_claire_output_path.clone(),
+            );
+            self.scripts.inputs.insert(
+                "reportPath".to_owned(),
+                self.voice.profile_report_path.clone(),
+            );
         }
         if module_id == "audio" {
             let title = self
@@ -3284,5 +4266,85 @@ impl TrackContentApp {
             }
         }
         self.render_module_action_form(ui, module_id);
+    }
+}
+
+fn validate_motion_request_file(context: &MotionValidationContext) -> Result<(), String> {
+    let (request, request_sha256) =
+        crate::motion::read_sequence_render_request(&context.request_path)?;
+    let request_matches = request.project_id == context.requested_project
+        && request.project_id == context.project_id
+        && request.request_id == context.request_id
+        && request_sha256 == context.request_sha256
+        && request.expected_revision == context.expected_revision
+        && serde_json::to_value(&request.snapshot).ok() == context.snapshot;
+    if !request_matches {
+        return Err("La demande ne correspond plus au projet, à la révision ou au brouillon Motion actif.".to_owned());
+    }
+    let preflight_matches = context.script_id == "video.motion-sequence-preflight"
+        || context.preflight.as_ref().is_some_and(|preflight| {
+            crate::motion::validate_sequence_preflight(&request, &request_sha256, preflight)
+                .is_ok()
+        });
+    if !preflight_matches {
+        return Err("Le précontrôle Motion ne correspond plus à la demande active.".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_audacity_project_file(
+    context: &AudacityFileValidationContext,
+) -> Result<(), String> {
+    let path = Path::new(&context.project_path);
+    if !path.is_file() {
+        return Err("Le fichier .aup3 sélectionné est absent ou inaccessible.".to_owned());
+    }
+    if !path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"))
+    {
+        return Err("Le fichier sélectionné doit avoir l’extension .aup3.".to_owned());
+    }
+    let file_title = path
+        .file_stem()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if file_title != context.project_title {
+        return Err("Le nom du fichier Audacity doit correspondre exactement au titre du projet actif.".to_owned());
+    }
+    if !matches!(context.app_version.as_str(), "3.7.x" | "4.x") {
+        return Err("La version Audacity doit être 3.7.x ou 4.x.".to_owned());
+    }
+    Ok(())
+}
+
+fn execute_script_artifact_io(
+    request: &ScriptArtifactIoRequest,
+) -> Result<ScriptArtifactIoOutput, String> {
+    let path = local_desktop_artifact_path(&request.storage_ref)?;
+    match &request.action {
+        ScriptArtifactIoAction::Open => {
+            crate::artifact_access::verify_controlled(&path, &request.sha256, || Ok(()))?;
+            Command::new("explorer.exe")
+                .arg(&path)
+                .spawn()
+                .map_err(|error| format!("Impossible d’ouvrir le résultat : {error}"))?;
+            Ok(ScriptArtifactIoOutput::Opened)
+        }
+        ScriptArtifactIoAction::CopyText => crate::artifact_access::text(&path, &request.sha256)
+            .map(ScriptArtifactIoOutput::Text),
+        ScriptArtifactIoAction::Export(Some(destination)) => {
+            crate::artifact_access::export_controlled(
+                &path,
+                &request.sha256,
+                destination,
+                || Ok(()),
+            )?;
+            Ok(ScriptArtifactIoOutput::Exported(destination.clone()))
+        }
+        ScriptArtifactIoAction::Export(None) => {
+            Err("La destination de copie n’a pas été sélectionnée.".to_owned())
+        }
     }
 }

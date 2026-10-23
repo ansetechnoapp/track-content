@@ -6,7 +6,7 @@ import { agentScriptExecutionTimeoutMs, agentScriptNeedsHumanApproval } from "..
 test("fixed HyperFrames validation renders are Desktop-approved and confined to work", () => {
   const expected = [
     ["video.codex-training-validation-render", "work/codex-training-hyperframes-validation", 3],
-    ["video.stickman-demo-validation-render", "work/stickman-demo-hyperframes-validation", 2],
+    ["video.stickman-demo-validation-render", "work/stickman-demo-hyperframes-validation", 3],
   ];
 
   for (const [scriptId, outputDirectory, cpuThreads] of expected) {

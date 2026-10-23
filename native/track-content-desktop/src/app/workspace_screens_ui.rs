@@ -1,9 +1,24 @@
 //! Settings, projects, imports, references, and stickman screens.
 
 use super::{
-    Command, Database, ProjectRegistrySyncUiState, STICKMAN_PREVIEW_DURATION_MS, Screen,
-    TrackContentApp, egui, mpsc,
+    Database, ProjectRegistrySyncUiState, STICKMAN_PREVIEW_DURATION_MS, Screen, TrackContentApp,
+    egui, mpsc,
 };
+use std::sync::mpsc::Receiver;
+
+#[derive(Default)]
+pub(super) struct SettingsIoState {
+    active: Option<(SettingsIoAction, Receiver<Result<(), String>>)>,
+}
+
+#[derive(Clone)]
+enum SettingsIoAction {
+    Density(crate::ui_theme::Density),
+    Appearance(crate::ui_theme::Appearance),
+    RestoreBrowserTabs(bool),
+    RollbackBrowserTabs { previous: bool, cause: String },
+    OpenDataDirectory(std::path::PathBuf),
+}
 
 impl TrackContentApp {
     pub(super) fn browser_screen(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
@@ -30,10 +45,128 @@ impl TrackContentApp {
         if density == self.shell.ui_density {
             return;
         }
-        match Database::open().and_then(|mut database| {
-            database.set_setting_text("ui_density", density.setting_value())
-        }) {
-            Ok(()) => {
+        self.start_settings_io(SettingsIoAction::Density(density));
+    }
+
+    fn save_ui_appearance(&mut self, appearance: crate::ui_theme::Appearance) {
+        if appearance == self.shell.ui_appearance {
+            return;
+        }
+        self.start_settings_io(SettingsIoAction::Appearance(appearance));
+    }
+
+    fn save_browser_restore_tabs(&mut self, enabled: bool) {
+        if enabled == self.shell.browser_restore_tabs {
+            return;
+        }
+        self.start_settings_io(SettingsIoAction::RestoreBrowserTabs(enabled));
+    }
+
+    fn start_settings_io(&mut self, action: SettingsIoAction) {
+        if self.shell.settings_io.active.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let worker_action = action.clone();
+        let spawn = std::thread::Builder::new()
+            .name("track-content-settings-io".to_owned())
+            .spawn(move || {
+                let result = match worker_action {
+                    SettingsIoAction::Density(density) => {
+                        Database::open().and_then(|mut database| {
+                            database.set_setting_text("ui_density", density.setting_value())
+                        })
+                    }
+                    SettingsIoAction::Appearance(appearance) => {
+                        Database::open().and_then(|mut database| {
+                            database.set_setting_text("ui_appearance", appearance.setting_value())
+                        })
+                    }
+                    SettingsIoAction::RestoreBrowserTabs(enabled) => {
+                        Database::open().and_then(|mut database| {
+                            database.set_setting_value(
+                                "sites_browser_restore_tabs_v1",
+                                &serde_json::json!(enabled),
+                            )
+                        })
+                    }
+                    SettingsIoAction::RollbackBrowserTabs { previous, .. } => Database::open()
+                        .and_then(|mut database| {
+                            database.set_setting_value(
+                                "sites_browser_restore_tabs_v1",
+                                &serde_json::json!(previous),
+                            )
+                        }),
+                    SettingsIoAction::OpenDataDirectory(path) => {
+                        std::process::Command::new("explorer.exe")
+                            .arg(&path)
+                            .spawn()
+                            .map(|_| ())
+                            .map_err(|error| {
+                                format!("Impossible d’ouvrir le dossier local : {error}")
+                            })
+                    }
+                };
+                let _ = sender.send(result);
+            });
+        match spawn {
+            Ok(_) => {
+                self.shell.settings_io.active = Some((action, receiver));
+                self.shell.settings_feedback = Some(
+                    match self
+                        .shell
+                        .settings_io
+                        .active
+                        .as_ref()
+                        .map(|(action, _)| action)
+                    {
+                        Some(SettingsIoAction::RollbackBrowserTabs { .. }) => {
+                            "Restauration de la préférence précédente du Navigateur…".to_owned()
+                        }
+                        Some(SettingsIoAction::OpenDataDirectory(_)) => {
+                            "Ouverture du dossier local…".to_owned()
+                        }
+                        _ => "Enregistrement de la préférence sur ce profil Desktop…".to_owned(),
+                    },
+                );
+            }
+            Err(error) => {
+                self.shell.settings_feedback = Some(match &action {
+                    SettingsIoAction::RollbackBrowserTabs { cause, .. } => format!(
+                        "Le réglage du Navigateur n’a pas été appliqué ({cause}); la restauration de la préférence précédente n’a pas pu démarrer : {error}"
+                    ),
+                    SettingsIoAction::OpenDataDirectory(_) => {
+                        format!("Impossible de démarrer l’ouverture du dossier local : {error}")
+                    }
+                    _ => format!(
+                        "L’enregistrement de la préférence n’a pas pu démarrer; le réglage précédent reste actif : {error}"
+                    ),
+                });
+            }
+        }
+    }
+
+    pub(super) fn poll_settings_io(&mut self, ctx: &egui::Context) {
+        let completed = match self.shell.settings_io.active.as_ref() {
+            Some((action, receiver)) => match receiver.try_recv() {
+                Ok(result) => Some((action.clone(), result)),
+                Err(mpsc::TryRecvError::Disconnected) => Some((
+                    action.clone(),
+                    Err("Le worker d’enregistrement s’est interrompu.".to_owned()),
+                )),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                    None
+                }
+            },
+            None => None,
+        };
+        let Some((action, result)) = completed else {
+            return;
+        };
+        self.shell.settings_io.active = None;
+        match (action, result) {
+            (SettingsIoAction::Density(density), Ok(())) => {
                 self.shell.ui_density = density;
                 self.shell.settings_feedback = Some(match density {
                     crate::ui_theme::Density::Compact => {
@@ -44,22 +177,7 @@ impl TrackContentApp {
                     }
                 });
             }
-            Err(error) => {
-                self.shell.settings_feedback = Some(format!(
-                    "La préférence n’a pas été enregistrée; le réglage précédent reste actif : {error}"
-                ));
-            }
-        }
-    }
-
-    fn save_ui_appearance(&mut self, appearance: crate::ui_theme::Appearance) {
-        if appearance == self.shell.ui_appearance {
-            return;
-        }
-        match Database::open().and_then(|mut database| {
-            database.set_setting_text("ui_appearance", appearance.setting_value())
-        }) {
-            Ok(()) => {
+            (SettingsIoAction::Appearance(appearance), Ok(())) => {
                 self.shell.ui_appearance = appearance;
                 self.shell.settings_feedback = Some(match appearance {
                     crate::ui_theme::Appearance::Light => {
@@ -73,59 +191,57 @@ impl TrackContentApp {
                     }
                 });
             }
-            Err(error) => {
+            (SettingsIoAction::RestoreBrowserTabs(enabled), Ok(())) => {
+                match self
+                    .workspaces
+                    .sites_workspace
+                    .set_restore_browser_tabs_enabled(enabled)
+                {
+                    Ok(()) => {
+                        self.shell.browser_restore_tabs = enabled;
+                        self.shell.settings_feedback = Some(if enabled {
+                            "Les adresses du Navigateur seront restaurées à sa prochaine ouverture."
+                                .to_owned()
+                        } else {
+                            "La sauvegarde des onglets du Navigateur a été effacée.".to_owned()
+                        });
+                    }
+                    Err(error) => {
+                        self.start_settings_io(SettingsIoAction::RollbackBrowserTabs {
+                            previous: self.shell.browser_restore_tabs,
+                            cause: error,
+                        });
+                    }
+                }
+            }
+            (SettingsIoAction::RollbackBrowserTabs { cause, .. }, Ok(())) => {
                 self.shell.settings_feedback = Some(format!(
-                    "La préférence d’apparence n’a pas été enregistrée; le réglage précédent reste actif : {error}"
+                    "Le réglage du Navigateur est resté inchangé; sa mise à jour a échoué : {cause}"
                 ));
             }
-        }
-    }
-
-    fn save_browser_restore_tabs(&mut self, enabled: bool) {
-        if enabled == self.shell.browser_restore_tabs {
-            return;
-        }
-        let previous = self.shell.browser_restore_tabs;
-        let persist = Database::open().and_then(|mut database| {
-            database.set_setting_value("sites_browser_restore_tabs_v1", &serde_json::json!(enabled))
-        });
-        if let Err(error) = persist {
-            self.shell.settings_feedback = Some(format!(
-                "La préférence du Navigateur n’a pas été enregistrée; l’état précédent reste actif : {error}"
-            ));
-            return;
-        }
-        match self
-            .workspaces
-            .sites_workspace
-            .set_restore_browser_tabs_enabled(enabled)
-        {
-            Ok(()) => {
-                self.shell.browser_restore_tabs = enabled;
-                self.shell.settings_feedback = Some(if enabled {
-                    "Les adresses du Navigateur seront restaurées à sa prochaine ouverture."
-                        .to_owned()
-                } else {
-                    "La sauvegarde des onglets du Navigateur a été effacée.".to_owned()
-                });
+            (SettingsIoAction::RollbackBrowserTabs { cause, .. }, Err(error)) => {
+                self.shell.settings_feedback = Some(format!(
+                    "Le réglage du Navigateur n’a pas été appliqué ({cause}) et la restauration de la préférence précédente a échoué : {error}"
+                ));
             }
-            Err(error) => {
-                let rollback = Database::open().and_then(|mut database| {
-                    database.set_setting_value(
-                        "sites_browser_restore_tabs_v1",
-                        &serde_json::json!(previous),
-                    )
-                });
-                self.shell.settings_feedback = Some(match rollback {
-                    Ok(()) => format!(
-                        "Le réglage n’a pas changé, car la sauvegarde du Navigateur n’a pas pu être mise à jour : {error}"
-                    ),
-                    Err(rollback_error) => format!(
-                        "Le réglage du Navigateur n’a pas été appliqué : {error} · restauration de la préférence précédente échouée : {rollback_error}"
-                    ),
-                });
+            (SettingsIoAction::Density(_) | SettingsIoAction::Appearance(_), Err(error)) => {
+                self.shell.settings_feedback = Some(format!(
+                    "La préférence n’a pas été enregistrée; le réglage précédent reste actif : {error}"
+                ));
+            }
+            (SettingsIoAction::RestoreBrowserTabs(_), Err(error)) => {
+                self.shell.settings_feedback = Some(format!(
+                    "La préférence du Navigateur n’a pas été enregistrée; l’état précédent reste actif : {error}"
+                ));
+            }
+            (SettingsIoAction::OpenDataDirectory(_), Ok(())) => {
+                self.shell.settings_feedback = Some("Dossier local ouvert.".to_owned());
+            }
+            (SettingsIoAction::OpenDataDirectory(_), Err(error)) => {
+                self.shell.settings_feedback = Some(error);
             }
         }
+        ctx.request_repaint();
     }
 
     pub(super) fn settings_screen(&mut self, ui: &mut egui::Ui) {
@@ -145,7 +261,7 @@ impl TrackContentApp {
 
                 if let Some(message) = &self.shell.settings_feedback {
                     ui.add_space(8.0);
-                    ui.colored_label(crate::ui_theme::success(ui), message);
+                    ui.label(message);
                 }
                 if let Some(result) = &self.shell.layout_feedback {
                     ui.add_space(4.0);
@@ -162,6 +278,7 @@ impl TrackContentApp {
     }
 
     fn settings_preferences_column(&mut self, ui: &mut egui::Ui) {
+        let settings_busy = self.shell.settings_io.active.is_some();
         let mut selected_appearance = None;
         let mut selected_density = None;
         let mut restore_browser_tabs = self.shell.browser_restore_tabs;
@@ -181,19 +298,21 @@ impl TrackContentApp {
                 "Thème de l’application",
                 "Automatique suit le thème des applications défini dans Windows.",
                 |controls| {
-                    controls.horizontal_wrapped(|ui| {
-                        for (appearance, label) in [
-                            (crate::ui_theme::Appearance::Light, "Clair"),
-                            (crate::ui_theme::Appearance::Dark, "Sombre"),
-                            (crate::ui_theme::Appearance::Auto, "Automatique"),
-                        ] {
-                            if ui
-                                .selectable_label(self.shell.ui_appearance == appearance, label)
-                                .clicked()
-                            {
-                                selected_appearance = Some(appearance);
+                    controls.add_enabled_ui(!settings_busy, |controls| {
+                        controls.horizontal_wrapped(|ui| {
+                            for (appearance, label) in [
+                                (crate::ui_theme::Appearance::Light, "Clair"),
+                                (crate::ui_theme::Appearance::Dark, "Sombre"),
+                                (crate::ui_theme::Appearance::Auto, "Automatique"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.shell.ui_appearance == appearance, label)
+                                    .clicked()
+                                {
+                                    selected_appearance = Some(appearance);
+                                }
                             }
-                        }
+                        })
                     });
                     if self.shell.ui_appearance == crate::ui_theme::Appearance::Auto {
                         let system_theme = controls.ctx().input(|input| input.raw.system_theme);
@@ -210,18 +329,20 @@ impl TrackContentApp {
                 "Densité de l’interface",
                 "Compact réduit l’espacement des contrôles. Standard conserve la présentation actuelle.",
                 |controls| {
-                    controls.horizontal_wrapped(|ui| {
-                        for (density, label) in [
-                            (crate::ui_theme::Density::Standard, "Standard"),
-                            (crate::ui_theme::Density::Compact, "Compact"),
-                        ] {
-                            if ui
-                                .selectable_label(self.shell.ui_density == density, label)
-                                .clicked()
-                            {
-                                selected_density = Some(density);
+                    controls.add_enabled_ui(!settings_busy, |controls| {
+                        controls.horizontal_wrapped(|ui| {
+                            for (density, label) in [
+                                (crate::ui_theme::Density::Standard, "Standard"),
+                                (crate::ui_theme::Density::Compact, "Compact"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.shell.ui_density == density, label)
+                                    .clicked()
+                                {
+                                    selected_density = Some(density);
+                                }
                             }
-                        }
+                        })
                     });
                 },
             );
@@ -230,10 +351,12 @@ impl TrackContentApp {
                 "Navigateur intégré",
                 "Enregistre les adresses ouvertes et la page active pour la prochaine ouverture du Navigateur. L’historique arrière/avant n’est pas restauré.",
                 |controls| {
-                    controls.checkbox(
-                        &mut restore_browser_tabs,
-                        "Restaurer les onglets du Navigateur",
-                    );
+                    controls.add_enabled_ui(!settings_busy, |controls| {
+                        controls.checkbox(
+                            &mut restore_browser_tabs,
+                            "Restaurer les onglets du Navigateur",
+                        )
+                    });
                 },
             );
             Self::settings_preference_row(
@@ -366,17 +489,16 @@ impl TrackContentApp {
                                 self.shell.settings_feedback =
                                     Some("Chemin du dossier local copié.".to_owned());
                             }
-                            if ui.button("Ouvrir le dossier").clicked() {
-                                match Command::new("explorer.exe").arg(&data_directory).spawn() {
-                                    Ok(_) => {
-                                        self.shell.settings_feedback = None;
-                                    }
-                                    Err(error) => {
-                                        self.shell.settings_feedback = Some(format!(
-                                            "Impossible d’ouvrir le dossier local : {error}"
-                                        ));
-                                    }
-                                }
+                            if ui
+                                .add_enabled(
+                                    self.shell.settings_io.active.is_none(),
+                                    egui::Button::new("Ouvrir le dossier"),
+                                )
+                                .clicked()
+                            {
+                                self.start_settings_io(SettingsIoAction::OpenDataDirectory(
+                                    data_directory.clone(),
+                                ));
                             }
                         });
                     }
@@ -403,41 +525,9 @@ impl TrackContentApp {
     }
 
     pub(super) fn projects_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Projets");
-        ui.label("Les projets sont lus directement depuis le registre project/. Leur synchronisation est vérifiée automatiquement.");
-        if !self.project_catalog.gallery_project_id.is_empty() {
-            self.project_media_gallery_ui(ui);
-        }
-        if let Ok(root) = crate::project_root::discover_canonical_project_root() {
-            ui.small(format!("Registre canonique : {}", root.display()));
-        }
-        let sync_color = match self.project_catalog.registry_sync_state {
-            ProjectRegistrySyncUiState::Pending => ui.visuals().weak_text_color(),
-            ProjectRegistrySyncUiState::Running | ProjectRegistrySyncUiState::Succeeded => {
-                crate::ui_theme::success(ui)
-            }
-            ProjectRegistrySyncUiState::Failed => crate::ui_theme::error(ui),
-        };
-        ui.colored_label(sync_color, &self.project_catalog.registry_sync_status);
-        if let Some(error) = self.project_catalog.registry_refresh_error.as_deref() {
-            ui.colored_label(
-                crate::ui_theme::error(ui),
-                format!("Lecture du registre projet indisponible : {error}"),
-            );
-        }
-        ui.small(format!(
-            "{} actifs · {} archivés dans le registre canonique",
-            self.project_catalog.registry_projects.len(),
-            self.project_catalog.archived_registry_projects.len()
-        ));
-        if self.project_catalog.registry_sync_state != ProjectRegistrySyncUiState::Succeeded {
-            ui.colored_label(
-                sync_color,
-                "Projets du registre local affichés; la correspondance avec Studio/D1 et CapCut n’est pas encore vérifiée.",
-            );
-        }
-        ui.add_space(8.0);
+        let header_width = ui.available_width();
         ui.horizontal_wrapped(|ui| {
+            let heading_width = ui.heading("Projets").rect.width();
             let create = egui::Button::new(
                 egui::RichText::new("＋  Créer un projet")
                     .strong()
@@ -445,11 +535,52 @@ impl TrackContentApp {
             )
             .fill(egui::Color32::from_rgb(37, 99, 235))
             .min_size(egui::vec2(190.0, 40.0));
+            let item_spacing = ui.spacing().item_spacing.x;
+            let space_to_action =
+                (header_width - heading_width - 190.0 - item_spacing * 2.0).max(0.0);
+            ui.add_space(space_to_action);
             if ui.add(create).clicked() {
                 self.project_catalog.creation_open = true;
                 self.shell.error = None;
             }
         });
+        ui.label("Les projets sont lus directement depuis le registre project/. Leur synchronisation est vérifiée automatiquement.");
+
+        let sync_color = match self.project_catalog.registry_sync_state {
+            ProjectRegistrySyncUiState::Pending => ui.visuals().weak_text_color(),
+            ProjectRegistrySyncUiState::Running | ProjectRegistrySyncUiState::Succeeded => {
+                crate::ui_theme::success(ui)
+            }
+            ProjectRegistrySyncUiState::Failed => crate::ui_theme::error(ui),
+        };
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            if let Ok(root) = crate::project_root::discover_canonical_project_root() {
+                ui.small(format!("Registre canonique : {}", root.display()));
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(sync_color, &self.project_catalog.registry_sync_status);
+                ui.small(format!(
+                    "{} actifs · {} archivés dans le registre canonique",
+                    self.project_catalog.registry_projects.len(),
+                    self.project_catalog.archived_registry_projects.len()
+                ));
+            });
+            if let Some(error) = self.project_catalog.registry_refresh_error.as_deref() {
+                ui.colored_label(
+                    crate::ui_theme::error(ui),
+                    format!("Lecture du registre projet indisponible : {error}"),
+                );
+            }
+            if self.project_catalog.registry_sync_state != ProjectRegistrySyncUiState::Succeeded {
+                ui.colored_label(
+                    sync_color,
+                    "Projets du registre local affichés; la correspondance avec Studio/D1 et CapCut n’est pas encore vérifiée.",
+                );
+            }
+        });
+        if !self.project_catalog.gallery_project_id.is_empty() {
+            self.project_media_gallery_ui(ui);
+        }
         if self.project_catalog.creation_open {
             crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label("Titre exact du nouveau projet");
@@ -502,6 +633,7 @@ impl TrackContentApp {
                 }
             });
         }
+
         ui.add_space(12.0);
         ui.heading(format!(
             "Projets actifs ({})",
@@ -525,137 +657,32 @@ impl TrackContentApp {
         }
         let project_rows = self.project_catalog.registry_projects.clone();
         let archived_rows = self.project_catalog.archived_registry_projects.clone();
-        let project_activation_blocked = self.workspaces.sites_workspace.media_import_busy();
+        let project_activation_blocked = self.workspaces.sites_workspace.media_import_busy()
+            || self.project_catalog.import_io.active.is_some();
         ui.small("Fais défiler cette page pour voir tous les projets et les archives.");
-        for project in &project_rows {
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong(&project.title);
-                    if ui.button("Ouvrir le dossier").clicked() {
-                        self.open_dossier(&project.folder_id);
-                        self.shell.screen = Screen::Module;
-                        self.shell.selected_tool_id = "dossiers".to_owned();
-                    }
-                    if project.project_id == self.shell.project_id {
-                        ui.colored_label(crate::ui_theme::success(ui), "ACTIF");
-                    }
-                    if self
-                        .project_catalog
-                        .projects
-                        .iter()
-                        .any(|native| native.project_id == project.project_id)
-                    {
-                        if ui
-                            .add_enabled(!project_activation_blocked, egui::Button::new("Activer"))
-                            .clicked()
-                        {
-                            if let Some(native) = self
-                                .project_catalog
-                                .projects
-                                .iter()
-                                .find(|native| native.project_id == project.project_id)
-                                .cloned()
-                            {
-                                self.activate_project(&native);
-                            }
-                        }
-                    }
-                    if ui.button("Médias du projet").clicked() {
-                        self.open_project_media_gallery(&project.project_id, None);
-                    }
-                });
-                ui.small(format!(
-                    "Dossier {} · projectId {}",
-                    project.folder_id, project.project_id
-                ));
-                ui.small(format!(
-                    "draftId CapCut : {} · titre observé : {}",
-                    project.draft_id.as_deref().unwrap_or("absent"),
-                    project
-                        .observed_capcut_title
-                        .as_deref()
-                        .unwrap_or("absent de l’inventaire")
-                ));
-                ui.colored_label(
-                    if project.link_status != "verified" {
-                        crate::ui_theme::error(ui)
-                    } else if self.project_catalog.registry_sync_state
-                        == ProjectRegistrySyncUiState::Succeeded
-                    {
-                        crate::ui_theme::success(ui)
-                    } else {
-                        ui.visuals().weak_text_color()
-                    },
-                    match project.link_status.as_str() {
-                        "verified"
-                            if self.project_catalog.registry_sync_state
-                                != ProjectRegistrySyncUiState::Succeeded =>
-                        {
-                            "Liaison exacte observée lors de la dernière synchronisation"
-                        }
-                        "verified" => "Liaison CapCut vérifiée par identifiant et titre exact",
-                        "unverified" => "Vérification de la liaison CapCut en attente",
-                        "missing" => "Liaison CapCut absente de l’inventaire",
-                        "archived_unavailable" => {
-                            "Brouillon CapCut indisponible pour ce projet archivé"
-                        }
-                        _ => "Liaison CapCut bloquée; identité conservée sans la modifier",
-                    },
-                );
-                if let Some(issue) = &project.link_issue {
-                    ui.small(issue);
-                }
-                if !self
-                    .project_catalog
-                    .projects
-                    .iter()
-                    .any(|native| native.project_id == project.project_id)
-                {
-                    ui.small("L’identité et le dossier sont disponibles; les révisions métier natives ne sont pas importées automatiquement.");
-                }
-            });
-        }
+        let columns = project_card_columns(ui.available_width());
+        project_cards_grid(
+            ui,
+            &project_rows,
+            "active-project-cards",
+            columns,
+            |ui, project| {
+                self.show_active_project_card(ui, project, project_activation_blocked);
+            },
+        );
+
         if !archived_rows.is_empty() {
             ui.add_space(8.0);
             ui.heading(format!("Projets archivés ({})", archived_rows.len()));
-            for project in &archived_rows {
-                crate::ui_theme::workspace_panel(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong(&project.title);
-                        ui.colored_label(ui.visuals().weak_text_color(), "ARCHIVÉ");
-                        if ui.button("Médias du projet").clicked() {
-                            self.open_project_media_gallery(&project.project_id, None);
-                        }
-                    });
-                    ui.small(format!(
-                        "Dossier {} · projectId {}",
-                        project.folder_id, project.project_id
-                    ));
-                    ui.small(format!(
-                        "draftId CapCut : {} · titre observé : {}",
-                        project.draft_id.as_deref().unwrap_or("absent"),
-                        project
-                            .observed_capcut_title
-                            .as_deref()
-                            .unwrap_or("absent de l’inventaire")
-                    ));
-                    ui.colored_label(
-                        if project.link_status == "verified" {
-                            crate::ui_theme::success(ui)
-                        } else {
-                            crate::ui_theme::error(ui)
-                        },
-                        if project.link_status == "verified" {
-                            "Liaison CapCut vérifiée par identifiant et titre exact"
-                        } else {
-                            "Liaison CapCut indisponible ou bloquée"
-                        },
-                    );
-                    if let Some(issue) = &project.link_issue {
-                        ui.small(issue);
-                    }
-                });
-            }
+            project_cards_grid(
+                ui,
+                &archived_rows,
+                "archived-project-cards",
+                columns,
+                |ui, project| {
+                    self.show_archived_project_card(ui, project);
+                },
+            );
         }
         if let Some(error) = &self.shell.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
@@ -665,13 +692,143 @@ impl TrackContentApp {
         }
     }
 
+    fn show_active_project_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &crate::storage::ProjectRegistryProjection,
+        project_activation_blocked: bool,
+    ) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(&project.title);
+                if project.project_id == self.shell.project_id {
+                    ui.colored_label(crate::ui_theme::success(ui), "ACTIF");
+                }
+            });
+            project_card_metadata(ui, project);
+            ui.colored_label(
+                if project.link_status != "verified" {
+                    crate::ui_theme::error(ui)
+                } else if self.project_catalog.registry_sync_state
+                    == ProjectRegistrySyncUiState::Succeeded
+                {
+                    crate::ui_theme::success(ui)
+                } else {
+                    ui.visuals().weak_text_color()
+                },
+                match project.link_status.as_str() {
+                    "verified"
+                        if self.project_catalog.registry_sync_state
+                            != ProjectRegistrySyncUiState::Succeeded =>
+                    {
+                        "Liaison exacte observée lors de la dernière synchronisation"
+                    }
+                    "verified" => "Liaison CapCut vérifiée par identifiant et titre exact",
+                    "unverified" => "Vérification de la liaison CapCut en attente",
+                    "missing" => "Liaison CapCut absente de l’inventaire",
+                    "archived_unavailable" => {
+                        "Brouillon CapCut indisponible pour ce projet archivé"
+                    }
+                    _ => "Liaison CapCut bloquée; identité conservée sans la modifier",
+                },
+            );
+            if let Some(issue) = &project.link_issue {
+                ui.small(issue);
+            }
+            if !self
+                .project_catalog
+                .projects
+                .iter()
+                .any(|native| native.project_id == project.project_id)
+            {
+                ui.small("L’identité et le dossier sont disponibles; les révisions métier natives ne sont pas importées automatiquement.");
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Ouvrir le dossier").clicked() {
+                    self.open_dossier(&project.folder_id);
+                    self.shell.screen = Screen::Module;
+                    self.shell.selected_tool_id = "dossiers".to_owned();
+                }
+                if self
+                    .project_catalog
+                    .projects
+                    .iter()
+                    .any(|native| native.project_id == project.project_id)
+                    && ui
+                        .add_enabled(!project_activation_blocked, egui::Button::new("Activer"))
+                        .clicked()
+                {
+                    if let Some(native) = self
+                        .project_catalog
+                        .projects
+                        .iter()
+                        .find(|native| native.project_id == project.project_id)
+                        .cloned()
+                    {
+                        self.activate_project(&native);
+                    }
+                }
+                if ui.button("Médias du projet").clicked() {
+                    self.open_project_media_gallery(&project.project_id, None);
+                }
+            });
+        });
+    }
+
+    fn show_archived_project_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &crate::storage::ProjectRegistryProjection,
+    ) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(&project.title);
+                ui.colored_label(ui.visuals().weak_text_color(), "ARCHIVÉ");
+            });
+            project_card_metadata(ui, project);
+            ui.colored_label(
+                if project.link_status == "verified" {
+                    crate::ui_theme::success(ui)
+                } else {
+                    crate::ui_theme::error(ui)
+                },
+                if project.link_status == "verified" {
+                    "Liaison CapCut vérifiée par identifiant et titre exact"
+                } else {
+                    "Liaison CapCut indisponible ou bloquée"
+                },
+            );
+            if let Some(issue) = &project.link_issue {
+                ui.small(issue);
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Médias du projet").clicked() {
+                    self.open_project_media_gallery(&project.project_id, None);
+                }
+            });
+        });
+    }
+
     pub(super) fn import_screen(&mut self, ui: &mut egui::Ui) {
         ui.heading("Prévisualiser l’import de la base D1");
         ui.label("La source est ouverte en lecture seule. Rien n’est copié dans Desktop avant ta confirmation dans cette fenêtre.");
+        let project_import_busy = self.project_catalog.import_io.active.is_some()
+            || self.project_catalog.active_project_save.active.is_some()
+            || self
+                .project_catalog
+                .active_project_save
+                .pending_project_id
+                .is_some();
+        if self.project_catalog.import_io.active.is_some() {
+            ui.label("Un précontrôle ou import est en cours dans un worker; les commandes d’import sont suspendues jusqu’à son résultat.");
+        }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.label("Fichier SQLite");
-            let response = ui.add(
+            let response = ui.add_enabled(
+                !project_import_busy,
                 egui::TextEdit::singleline(&mut self.project_catalog.d1_source_path)
                     .desired_width(ui.available_width() - 155.0)
                     .hint_text("Chemin vers la base locale Wrangler · *.sqlite"),
@@ -680,7 +837,10 @@ impl TrackContentApp {
                 self.project_catalog.d1_preview = None;
                 self.project_catalog.d1_report = None;
             }
-            if ui.button("Prévisualiser").clicked() {
+            if ui
+                .add_enabled(!project_import_busy, egui::Button::new("Prévisualiser"))
+                .clicked()
+            {
                 self.preview_d1_import();
             }
         });
@@ -733,10 +893,16 @@ impl TrackContentApp {
             } else {
                 "Confirmer l’import dans Desktop"
             };
-            if ui.button(label).clicked() {
+            if ui
+                .add_enabled(!project_import_busy, egui::Button::new(label))
+                .clicked()
+            {
                 self.apply_d1_import();
             }
-            if ui.button("Effacer l’aperçu").clicked() {
+            if ui
+                .add_enabled(!project_import_busy, egui::Button::new("Effacer l’aperçu"))
+                .clicked()
+            {
                 self.project_catalog.d1_preview = None;
             }
         }
@@ -763,7 +929,8 @@ impl TrackContentApp {
         ui.label("Dans l’ancien /tools, utilise « Exporter les données locales pour Desktop », puis sélectionne le JSON téléchargé. Les clés et enregistrements sont conservés dans SQLite; les blobs sont écrits sur disque avec leur empreinte.");
         ui.horizontal(|ui| {
             ui.label("Export JSON");
-            let response = ui.add(
+            let response = ui.add_enabled(
+                !project_import_busy,
                 egui::TextEdit::singleline(&mut self.project_catalog.browser_export_path)
                     .desired_width(ui.available_width() - 150.0)
                     .hint_text("track-content-browser-export-….json"),
@@ -772,7 +939,10 @@ impl TrackContentApp {
                 self.project_catalog.browser_preview = None;
                 self.project_catalog.browser_report = None;
             }
-            if ui.button("Prévisualiser").clicked() {
+            if ui
+                .add_enabled(!project_import_busy, egui::Button::new("Prévisualiser"))
+                .clicked()
+            {
                 self.preview_browser_import();
             }
         });
@@ -785,10 +955,22 @@ impl TrackContentApp {
                     preview.local_storage_key_count, preview.indexed_database_count, preview.indexed_store_count, preview.indexed_record_count, preview.tool_runs_found, preview.project_versions_found,
                     preview.embedded_binary_bytes as f64 / 1_048_576.0, preview.local_conflicts, preview.blocked_links));
                 ui.small(format!("Empreinte : {}", preview.source_fingerprint));
-                if ui.button("Confirmer l’import navigateur").clicked() {
+                if ui
+                    .add_enabled(
+                        !project_import_busy,
+                        egui::Button::new("Confirmer l’import navigateur"),
+                    )
+                    .clicked()
+                {
                     self.apply_browser_import();
                 }
-                if ui.button("Effacer cet aperçu").clicked() {
+                if ui
+                    .add_enabled(
+                        !project_import_busy,
+                        egui::Button::new("Effacer cet aperçu"),
+                    )
+                    .clicked()
+                {
                     self.project_catalog.browser_preview = None;
                 }
             });
@@ -1048,4 +1230,65 @@ fn browser_screen_insets(_size: egui::Vec2) -> (i8, i8) {
     // The browser screen owns the full content canvas. Its rail, toolbar, and
     // framed CEF surface provide their own deliberate insets.
     (0, 0)
+}
+
+const PROJECTS_TWO_COLUMN_MIN_WIDTH: f32 = 1_120.0;
+const PROJECTS_CARD_GAP: f32 = 12.0;
+
+fn project_card_columns(available_width: f32) -> usize {
+    if available_width >= PROJECTS_TWO_COLUMN_MIN_WIDTH {
+        2
+    } else {
+        1
+    }
+}
+
+fn project_cards_grid(
+    ui: &mut egui::Ui,
+    projects: &[crate::storage::ProjectRegistryProjection],
+    grid_id: &'static str,
+    columns: usize,
+    mut show_card: impl FnMut(&mut egui::Ui, &crate::storage::ProjectRegistryProjection),
+) {
+    if projects.is_empty() {
+        return;
+    }
+
+    let columns = columns.max(1);
+    let gap = PROJECTS_CARD_GAP;
+    let available_width = ui.available_width().max(0.0);
+    let card_width = ((available_width - gap * (columns - 1) as f32) / columns as f32).max(0.0);
+    egui::Grid::new(grid_id)
+        .num_columns(columns)
+        .spacing(egui::vec2(gap, gap))
+        .show(ui, |ui| {
+            for (index, project) in projects.iter().enumerate() {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(card_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |card_ui| show_card(card_ui, project),
+                );
+                if (index + 1) % columns == 0 {
+                    ui.end_row();
+                }
+            }
+            if projects.len() % columns != 0 {
+                ui.end_row();
+            }
+        });
+}
+
+fn project_card_metadata(ui: &mut egui::Ui, project: &crate::storage::ProjectRegistryProjection) {
+    ui.small(format!(
+        "Dossier {} · projectId {}",
+        project.folder_id, project.project_id
+    ));
+    ui.small(format!(
+        "draftId CapCut : {} · titre observé : {}",
+        project.draft_id.as_deref().unwrap_or("absent"),
+        project
+            .observed_capcut_title
+            .as_deref()
+            .unwrap_or("absent de l’inventaire")
+    ));
 }

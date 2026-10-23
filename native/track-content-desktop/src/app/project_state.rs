@@ -4,6 +4,47 @@ use super::{
 };
 use serde_json::{Value, json};
 
+#[derive(Default)]
+pub(super) struct ActiveProjectSaveState {
+    generation: u64,
+    pub(super) active: Option<(u64, String, std::sync::mpsc::Receiver<Result<(), String>>)>,
+    pub(super) pending_project_id: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct ProjectImportIoState {
+    generation: u64,
+    pub(super) active: Option<(
+        u64,
+        ProjectImportAction,
+        std::sync::mpsc::Receiver<Result<ProjectImportOutcome, String>>,
+    )>,
+}
+
+pub(super) enum ProjectImportAction {
+    D1Preview {
+        source_path: String,
+    },
+    D1Apply {
+        source_path: String,
+        fingerprint: String,
+    },
+    BrowserPreview {
+        source_path: String,
+    },
+    BrowserApply {
+        source_path: String,
+        fingerprint: String,
+    },
+}
+
+pub(super) enum ProjectImportOutcome {
+    D1Preview(crate::migration::D1ImportPreview),
+    D1Applied(crate::migration::D1ImportReport),
+    BrowserPreview(crate::migration::BrowserImportPreview),
+    BrowserApplied(crate::migration::BrowserImportReport),
+}
+
 fn read_project_catalog() -> Result<ProjectCatalogSnapshot, String> {
     let database = Database::open()?;
     let projects = database.list_projects()?;
@@ -61,9 +102,9 @@ impl TrackContentApp {
         if !self.shell.project_id.is_empty()
             && let Some(project) = self
                 .project_catalog
-                .projects
+                .registry_projects
                 .iter()
-                .find(|project| project.project_id == self.shell.project_id)
+                .find(|project| project.project_id == self.shell.project_id && !project.archived)
         {
             self.shell.project_title = project.title.clone();
             self.shell.draft_id = project.draft_id.clone().unwrap_or_default();
@@ -185,8 +226,309 @@ impl TrackContentApp {
         }
     }
 
+    fn start_active_project_setting_save(&mut self, project_id: String) {
+        let active_project_id = self
+            .project_catalog
+            .active_project_save
+            .active
+            .as_ref()
+            .map(|(_, active_project_id, _)| active_project_id.clone());
+        if let Some(active_project_id) = active_project_id {
+            if active_project_id == project_id {
+                self.project_catalog.active_project_save.pending_project_id = None;
+            } else {
+                self.project_catalog.active_project_save.pending_project_id = Some(project_id);
+            }
+            return;
+        }
+
+        self.project_catalog.active_project_save.generation = self
+            .project_catalog
+            .active_project_save
+            .generation
+            .wrapping_add(1);
+        let generation = self.project_catalog.active_project_save.generation;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.project_catalog.active_project_save.active =
+            Some((generation, project_id.clone(), receiver));
+        let worker = std::thread::Builder::new()
+            .name("project-active-setting-save".to_owned())
+            .spawn(move || {
+                let result = Database::open().and_then(|mut database| {
+                    database.set_setting_text("active_project_id", &project_id)
+                });
+                let _ = sender.send(result);
+            });
+        if let Err(error) = worker {
+            self.project_catalog.active_project_save.active = None;
+            self.shell.error = Some(format!(
+                "Le projet reste actif dans cette session, mais le worker d’enregistrement de son identité n’a pas pu démarrer : {error}. Réactive le projet pour réessayer."
+            ));
+        }
+    }
+
+    fn poll_active_project_setting_save(&mut self, ctx: &egui::Context) {
+        let Some((generation, project_id, receiver)) =
+            self.project_catalog.active_project_save.active.take()
+        else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(result) => {
+                let is_current = generation == self.project_catalog.active_project_save.generation;
+                let pending = self
+                    .project_catalog
+                    .active_project_save
+                    .pending_project_id
+                    .take();
+                if is_current && project_id == self.shell.project_id && pending.is_none() {
+                    match result {
+                        Ok(()) => {
+                            if self.shell.error.as_deref().is_some_and(|error| {
+                                error.starts_with("Le projet reste actif dans cette session, mais")
+                            }) {
+                                self.shell.error = None;
+                            }
+                        }
+                        Err(error) => {
+                            self.shell.error = Some(format!(
+                                "Le projet « {} » reste actif dans cette session, mais son identité n’a pas pu être enregistrée pour le prochain démarrage : {error}. Réactive le projet pour réessayer.",
+                                self.shell.project_title
+                            ));
+                        }
+                    }
+                }
+                if let Some(pending_project_id) = pending
+                    && pending_project_id == self.shell.project_id
+                {
+                    self.start_active_project_setting_save(pending_project_id);
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                self.project_catalog.active_project_save.active =
+                    Some((generation, project_id, receiver));
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            Err(TryRecvError::Disconnected) => {
+                let pending = self
+                    .project_catalog
+                    .active_project_save
+                    .pending_project_id
+                    .take();
+                if generation == self.project_catalog.active_project_save.generation
+                    && project_id == self.shell.project_id
+                    && pending.is_none()
+                {
+                    self.shell.error = Some(format!(
+                        "Le projet « {} » reste actif dans cette session, mais le worker s’est arrêté sans confirmer l’enregistrement de son identité. Réactive le projet pour réessayer.",
+                        self.shell.project_title
+                    ));
+                }
+                if let Some(pending_project_id) = pending
+                    && pending_project_id == self.shell.project_id
+                {
+                    self.start_active_project_setting_save(pending_project_id);
+                }
+            }
+        }
+    }
+
+    fn start_project_import<F>(
+        &mut self,
+        action: ProjectImportAction,
+        operation_label: &'static str,
+        pending_notice: &'static str,
+        work: F,
+    ) where
+        F: FnOnce() -> Result<ProjectImportOutcome, String> + Send + 'static,
+    {
+        if self.project_catalog.active_project_save.active.is_some()
+            || self
+                .project_catalog
+                .active_project_save
+                .pending_project_id
+                .is_some()
+        {
+            self.shell.error = Some(
+                "L’enregistrement du projet actif est en cours; attends son résultat avant de lancer un import."
+                    .to_owned(),
+            );
+            return;
+        }
+        if self.project_catalog.import_io.active.is_some() {
+            self.shell.error = Some(
+                "Un import ou précontrôle de projet est déjà en cours; attends son résultat avant d’en lancer un autre."
+                    .to_owned(),
+            );
+            return;
+        }
+        self.project_catalog.import_io.generation =
+            self.project_catalog.import_io.generation.wrapping_add(1);
+        let generation = self.project_catalog.import_io.generation;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.project_catalog.import_io.active = Some((generation, action, receiver));
+        self.shell.error = None;
+        self.shell.notice = Some(pending_notice.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name(operation_label.to_owned())
+            .spawn(move || {
+                let _ = sender.send(work());
+            });
+        if let Err(error) = spawned {
+            self.project_catalog.import_io.active = None;
+            self.shell.notice = None;
+            self.shell.error = Some(format!(
+                "Impossible de démarrer {operation_label} : {error}"
+            ));
+        }
+    }
+
+    fn poll_project_import_io(&mut self, ctx: &egui::Context) {
+        let Some((generation, action, receiver)) = self.project_catalog.import_io.active.take()
+        else {
+            return;
+        };
+        let operation_label = match &action {
+            ProjectImportAction::D1Preview { .. } => "project-d1-import-preview",
+            ProjectImportAction::D1Apply { .. } => "project-d1-import-apply",
+            ProjectImportAction::BrowserPreview { .. } => "project-browser-import-preview",
+            ProjectImportAction::BrowserApply { .. } => "project-browser-import-apply",
+        };
+        match receiver.try_recv() {
+            Ok(result) => {
+                if generation != self.project_catalog.import_io.generation {
+                    return;
+                }
+                let source_path = match &action {
+                    ProjectImportAction::D1Preview { source_path }
+                    | ProjectImportAction::D1Apply { source_path, .. }
+                    | ProjectImportAction::BrowserPreview { source_path }
+                    | ProjectImportAction::BrowserApply { source_path, .. } => source_path,
+                };
+                match result {
+                    Ok(ProjectImportOutcome::D1Preview(preview)) => {
+                        let is_current = self.project_catalog.d1_source_path.trim()
+                            == match &action {
+                                ProjectImportAction::D1Preview { source_path } => {
+                                    source_path.as_str()
+                                }
+                                _ => "",
+                            };
+                        if is_current {
+                            self.shell.notice = Some(format!(
+                                "Aperçu prêt : {} projets, {} nouveaux, {} divergences, {} liaisons CapCut bloquées.",
+                                preview.project_count,
+                                preview.new_projects,
+                                preview.local_conflicts,
+                                preview.blocked_links
+                            ));
+                            self.project_catalog.d1_preview = Some(preview);
+                        } else {
+                            self.shell.notice = Some(
+                                "L’aperçu D1 a été calculé pour un ancien chemin; sélectionne de nouveau Prévisualiser pour le chemin affiché."
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    Ok(ProjectImportOutcome::D1Applied(report)) => {
+                        self.shell.notice = Some(format!(
+                            "Décision d’import enregistrée depuis {} : {} projets, {} révisions, {} liaisons.",
+                            source_path,
+                            report.projects_imported,
+                            report.revisions_added,
+                            report.links_added
+                        ));
+                        self.project_catalog.d1_report = Some(report);
+                        let preview_matches_action = matches!(
+                            &action,
+                            ProjectImportAction::D1Apply { fingerprint, .. }
+                                if self.project_catalog.d1_preview.as_ref().is_some_and(|preview| {
+                                    preview.source_fingerprint.as_str() == fingerprint.as_str()
+                                })
+                        );
+                        if preview_matches_action {
+                            self.project_catalog.d1_preview = None;
+                        }
+                        self.refresh_projects();
+                    }
+                    Ok(ProjectImportOutcome::BrowserPreview(preview)) => {
+                        let is_current = self.project_catalog.browser_export_path.trim()
+                            == match &action {
+                                ProjectImportAction::BrowserPreview { source_path } => {
+                                    source_path.as_str()
+                                }
+                                _ => "",
+                            };
+                        if is_current {
+                            self.shell.notice = Some(format!(
+                                "Export prêt à examiner : {} clés localStorage, {} enregistrements IndexedDB, {} versions projet.",
+                                preview.local_storage_key_count,
+                                preview.indexed_record_count,
+                                preview.project_versions_found
+                            ));
+                            self.project_catalog.browser_preview = Some(preview);
+                        } else {
+                            self.shell.notice = Some(
+                                "L’aperçu navigateur a été calculé pour un ancien chemin; sélectionne de nouveau Prévisualiser pour le chemin affiché."
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    Ok(ProjectImportOutcome::BrowserApplied(report)) => {
+                        self.shell.notice = Some(format!(
+                            "Archive navigateur {} conservée dans Desktop : {} entrées, {} exécutions intégrées, {} rejouées sans doublon, {} versions conservées en conflit, {} exécutions à vérifier, {} fichiers médias.",
+                            source_path,
+                            report.storage_entries_imported,
+                            report.tool_runs_imported,
+                            report.tool_runs_replayed,
+                            report.tool_run_conflicts_preserved,
+                            report.blocked_tool_runs,
+                            report.binary_files_imported
+                        ));
+                        self.project_catalog.browser_report = Some(report);
+                        let preview_matches_action = matches!(
+                            &action,
+                            ProjectImportAction::BrowserApply { fingerprint, .. }
+                                if self.project_catalog.browser_preview.as_ref().is_some_and(|preview| {
+                                    preview.source_fingerprint.as_str() == fingerprint.as_str()
+                                })
+                        );
+                        if preview_matches_action {
+                            self.project_catalog.browser_preview = None;
+                        }
+                        self.refresh_projects();
+                    }
+                    Err(error) => {
+                        self.shell.notice = None;
+                        self.shell.error = Some(format!(
+                            "{operation_label} a échoué pour {source_path} : {error}"
+                        ));
+                    }
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                self.project_catalog.import_io.active = Some((generation, action, receiver));
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.shell.notice = None;
+                self.shell.error = Some(format!(
+                    "{operation_label} pour {} s’est interrompu sans transmettre de résultat.",
+                    match &action {
+                        ProjectImportAction::D1Preview { source_path }
+                        | ProjectImportAction::D1Apply { source_path, .. }
+                        | ProjectImportAction::BrowserPreview { source_path }
+                        | ProjectImportAction::BrowserApply { source_path, .. } => source_path,
+                    }
+                ));
+            }
+        }
+    }
+
     pub(super) fn tick_project_registry_sync(&mut self, ctx: &egui::Context) {
         self.project_catalog.registry_refresh_context = Some(ctx.clone());
+        self.poll_active_project_setting_save(ctx);
+        self.poll_project_import_io(ctx);
         self.poll_project_catalog_refresh(ctx);
         let retry_at = self.project_catalog.registry_refresh_retry_at;
         let refresh_active = self.project_catalog.registry_refresh_rx.is_some();
@@ -291,6 +633,12 @@ impl TrackContentApp {
                     .to_owned(),
             );
         }
+        if self.project_catalog.import_io.active.is_some() {
+            return Err(
+                "Un import de projets est en cours; attends sa fin avant de changer de projet."
+                    .to_owned(),
+            );
+        }
         let project_id = id.to_owned();
         let draft_id = draft.to_owned();
         let studio_needs_project_change = self.workspaces.editing_studio.project_id != project_id;
@@ -299,8 +647,6 @@ impl TrackContentApp {
                 .editing_studio
                 .prepare_project_change(&project_id)?;
         }
-        Database::open()
-            .and_then(|mut database| database.set_setting_text("active_project_id", &project_id))?;
 
         self.shell.project_id = project_id.clone();
         self.shell.draft_id = draft_id;
@@ -330,6 +676,7 @@ impl TrackContentApp {
                 .editing_studio
                 .commit_project_change(&project_id);
         }
+        self.start_active_project_setting_save(project_id);
         Ok(())
     }
 
@@ -341,23 +688,20 @@ impl TrackContentApp {
             self.project_catalog.d1_preview = None;
             return;
         }
-        let source_path = PathBuf::from(self.project_catalog.d1_source_path.trim());
-        match Database::open().and_then(|database| database.preview_d1_import(&source_path)) {
-            Ok(preview) => {
-                self.shell.notice = Some(format!(
-                    "Aperçu prêt : {} projets, {} nouveaux, {} divergences, {} liaisons CapCut bloquées.",
-                    preview.project_count,
-                    preview.new_projects,
-                    preview.local_conflicts,
-                    preview.blocked_links
-                ));
-                self.project_catalog.d1_preview = Some(preview);
-            }
-            Err(error) => {
-                self.project_catalog.d1_preview = None;
-                self.shell.error = Some(error);
-            }
-        }
+        let source_path = self.project_catalog.d1_source_path.trim().to_owned();
+        let worker_path = PathBuf::from(&source_path);
+        self.start_project_import(
+            ProjectImportAction::D1Preview {
+                source_path: source_path.clone(),
+            },
+            "project-d1-import-preview",
+            "Lecture de la base D1 et calcul de l’aperçu…",
+            move || {
+                Database::open()
+                    .and_then(|database| database.preview_d1_import(&worker_path))
+                    .map(ProjectImportOutcome::D1Preview)
+            },
+        );
     }
 
     pub(super) fn apply_d1_import(&mut self) {
@@ -365,21 +709,22 @@ impl TrackContentApp {
             return;
         };
         self.shell.error = None;
-        let source_path = PathBuf::from(self.project_catalog.d1_source_path.trim());
-        match Database::open().and_then(|mut database| {
-            database.apply_d1_import(&source_path, &preview.source_fingerprint)
-        }) {
-            Ok(report) => {
-                self.shell.notice = Some(format!(
-                    "Décision d’import enregistrée : {} projets, {} révisions, {} liaisons.",
-                    report.projects_imported, report.revisions_added, report.links_added
-                ));
-                self.project_catalog.d1_report = Some(report);
-                self.project_catalog.d1_preview = None;
-                self.refresh_projects();
-            }
-            Err(error) => self.shell.error = Some(error),
-        }
+        let source_path = self.project_catalog.d1_source_path.trim().to_owned();
+        let worker_path = PathBuf::from(&source_path);
+        let fingerprint = preview.source_fingerprint.clone();
+        self.start_project_import(
+            ProjectImportAction::D1Apply {
+                source_path,
+                fingerprint: fingerprint.clone(),
+            },
+            "project-d1-import-apply",
+            "Vérification de l’empreinte et import de la base D1…",
+            move || {
+                Database::open()
+                    .and_then(|mut database| database.apply_d1_import(&worker_path, &fingerprint))
+                    .map(ProjectImportOutcome::D1Applied)
+            },
+        );
     }
 
     pub(super) fn preview_browser_import(&mut self) {
@@ -390,22 +735,20 @@ impl TrackContentApp {
             self.project_catalog.browser_preview = None;
             return;
         }
-        let path = PathBuf::from(self.project_catalog.browser_export_path.trim());
-        match Database::open().and_then(|database| database.preview_browser_import(&path)) {
-            Ok(preview) => {
-                self.shell.notice = Some(format!(
-                    "Export prêt à examiner : {} clés localStorage, {} enregistrements IndexedDB, {} versions projet.",
-                    preview.local_storage_key_count,
-                    preview.indexed_record_count,
-                    preview.project_versions_found
-                ));
-                self.project_catalog.browser_preview = Some(preview);
-            }
-            Err(error) => {
-                self.project_catalog.browser_preview = None;
-                self.shell.error = Some(error);
-            }
-        }
+        let source_path = self.project_catalog.browser_export_path.trim().to_owned();
+        let worker_path = PathBuf::from(&source_path);
+        self.start_project_import(
+            ProjectImportAction::BrowserPreview {
+                source_path: source_path.clone(),
+            },
+            "project-browser-import-preview",
+            "Lecture de l’archive navigateur et calcul de l’aperçu…",
+            move || {
+                Database::open()
+                    .and_then(|database| database.preview_browser_import(&worker_path))
+                    .map(ProjectImportOutcome::BrowserPreview)
+            },
+        );
     }
 
     pub(super) fn apply_browser_import(&mut self) {
@@ -413,26 +756,24 @@ impl TrackContentApp {
             return;
         };
         self.shell.error = None;
-        let path = PathBuf::from(self.project_catalog.browser_export_path.trim());
-        match Database::open().and_then(|mut database| {
-            database.apply_browser_import(&path, &preview.source_fingerprint)
-        }) {
-            Ok(report) => {
-                self.shell.notice = Some(format!(
-                    "Archive navigateur conservée dans Desktop : {} entrées, {} exécutions intégrées, {} rejouées sans doublon, {} versions conservées en conflit, {} exécutions à vérifier, {} fichiers médias.",
-                    report.storage_entries_imported,
-                    report.tool_runs_imported,
-                    report.tool_runs_replayed,
-                    report.tool_run_conflicts_preserved,
-                    report.blocked_tool_runs,
-                    report.binary_files_imported
-                ));
-                self.project_catalog.browser_report = Some(report);
-                self.project_catalog.browser_preview = None;
-                self.refresh_projects();
-            }
-            Err(error) => self.shell.error = Some(error),
-        }
+        let source_path = self.project_catalog.browser_export_path.trim().to_owned();
+        let worker_path = PathBuf::from(&source_path);
+        let fingerprint = preview.source_fingerprint.clone();
+        self.start_project_import(
+            ProjectImportAction::BrowserApply {
+                source_path,
+                fingerprint: fingerprint.clone(),
+            },
+            "project-browser-import-apply",
+            "Vérification de l’empreinte et import de l’archive navigateur…",
+            move || {
+                Database::open()
+                    .and_then(|mut database| {
+                        database.apply_browser_import(&worker_path, &fingerprint)
+                    })
+                    .map(ProjectImportOutcome::BrowserApplied)
+            },
+        );
     }
 }
 

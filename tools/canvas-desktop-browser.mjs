@@ -19,7 +19,10 @@ export async function desktopCanvasContext() {
 
 async function discovery(context) {
   const result = await native(context.executable, ['browser', 'cdp']);
-  for (const id of ['editing_studio', 'tools']) {
+  // The editing_studio surface is the media player (/player), whose strict
+  // CSP intentionally blocks the task-owned renderer iframe. Canvas rendering
+  // therefore uses the integrated Outils web WebView2 surface only.
+  for (const id of ['tools']) {
     const surface = result.surfaces?.find((candidate) => candidate.id === id);
     if (surface?.endpoint && ['available', 'recorded_endpoint_process_verified'].includes(surface.connection_status)) {
       return { endpoint: localUrl(surface.endpoint, ['http:']), surface };

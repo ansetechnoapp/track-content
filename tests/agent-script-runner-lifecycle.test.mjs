@@ -72,7 +72,7 @@ test("a workflow cannot execute a disabled child script", async () => {
     id: "test.workflow",
     type: "workflow",
     steps: [{
-      scriptId: "capcut.production-export",
+      scriptId: "capcut.overlay-insert",
       label: "Export CapCut",
       inputs: { manifestPath: "C:\\temp\\manifest.json" },
     }],

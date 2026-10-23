@@ -125,10 +125,10 @@ test("legacy redirects preserve CapCut identity and project-scoped tool isolatio
   assert.match(shell, /Aucun autre projet ne sera ouvert automatiquement/);
   assert.match(shell, /workspace !== "tools" && Boolean\(route\.projectId\) && !activeProject/);
   assert.match(shell, /staleToolsProject = workspace === "tools" && Boolean\(route\.projectId\) && !toolsProject/);
-  assert.match(lifecycle, /nextCapcutDraftId = staleToolsProject/);
   assert.match(lifecycle, /canonicalToolsDraftId/);
+  assert.match(lifecycle, /: staleToolsProject\s*\? ""\s*: workspace === "tools"/);
   assert.match(lifecycle, /workspace === "tools"\s*\? canonicalToolsDraftId/);
-  assert.match(lifecycle, /nextCapcutMediaId = staleToolsProject \? ""/);
+  assert.match(lifecycle, /: staleToolsProject \? "" : route\.capcutMediaId/);
 });
 
 test("the draft inbox is registered before the angle environment", async () => {
@@ -428,7 +428,8 @@ test("comparison sources are copied and reconnected automatically without a righ
   ]);
   assert.match(component, /Chemin local géré automatiquement/);
   assert.match(component, /sourceUploadState/);
-  assert.match(component, /api\/capcut\/comparison\/source\?role=/);
+  assert.match(component, /CAPCUT_API_ROOT = "\/api\/capcut"/);
+  assert.match(component, /CAPCUT_API_ROOT}\/comparison\/source\?role=/);
   assert.doesNotMatch(component, /Droits d’usage|Droits documentés|Droits audio|Droits non confirmés/);
   assert.doesNotMatch(domain, /ComparisonRightsStatus|rightsStatus|Droits|licence/i);
 });

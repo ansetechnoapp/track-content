@@ -1,9 +1,18 @@
 //! Navigation, panels, and the application shell UI.
 
+use super::project_selector_ui::active_project_selector;
 use super::{
     ArtifactRecord, Database, Duration, Instant, Path, RightPanelTab, Screen, TrackContentApp,
     Value, WorkspaceTab, egui,
 };
+use std::sync::mpsc::{self, TryRecvError};
+
+#[derive(Clone, Copy, Default)]
+struct ApplicationMenuActions {
+    toggle_terminal: bool,
+    toggle_work_panel: bool,
+    toggle_right_panel_focus: bool,
+}
 
 #[derive(Clone, Copy)]
 enum NavigationRailEntry {
@@ -63,6 +72,104 @@ fn work_panel_dock_control_enabled(screen: Screen, dock: crate::layout::DockPosi
     !is_fixed_right_dock_screen(screen) || dock == crate::layout::DockPosition::Right
 }
 
+fn layout_save_result_is_current(saved_generation: u64, current_generation: u64) -> bool {
+    saved_generation == current_generation
+}
+
+fn layout_save_retry_delay(attempt: u8) -> Duration {
+    let exponent = attempt.saturating_sub(1).min(5) as u32;
+    Duration::from_secs((2_u64 * 2_u64.pow(exponent)).min(60))
+}
+
+#[derive(Default)]
+struct WorkPanelAddActions {
+    tab: Option<RightPanelTab>,
+    new_terminal: bool,
+    open_media_viewer: bool,
+}
+
+fn work_panel_add_menu(
+    ui: &mut egui::Ui,
+    panel: &crate::work_panel::Workspace,
+    tabs: &[RightPanelTab],
+) -> WorkPanelAddActions {
+    let mut actions = WorkPanelAddActions::default();
+    ui.menu_button("+", |ui| {
+        ui.set_min_width(204.0);
+        ui.label(
+            egui::RichText::new("OUTILS LOCAUX")
+                .size(10.0)
+                .strong()
+                .color(ui.visuals().weak_text_color()),
+        );
+        ui.separator();
+        for tab in tabs {
+            let label = if *tab == RightPanelTab::Browser {
+                "Navigateur intégré"
+            } else {
+                tab.label()
+            };
+            if ui
+                .selectable_label(panel.is_tab_open(*tab), label)
+                .clicked()
+            {
+                actions.tab = Some(*tab);
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Nouveau terminal").clicked() {
+            actions.new_terminal = true;
+            ui.close();
+        }
+        if ui.button("Ouvrir une image ou une vidéo…").clicked() {
+            actions.open_media_viewer = true;
+            ui.close();
+        }
+    })
+    .response
+    .on_hover_text("Ouvrir les onglets et outils du panneau partagé");
+    actions
+}
+
+fn application_titlebar_visuals() -> egui::Visuals {
+    let background = egui::Color32::from_rgb(31, 31, 31);
+    let foreground = egui::Color32::from_rgb(189, 192, 196);
+    let hover_background = egui::Color32::from_rgb(55, 56, 59);
+    let active_background = egui::Color32::from_rgb(67, 68, 71);
+
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = background;
+    visuals.window_fill = egui::Color32::from_rgb(38, 39, 41);
+    visuals.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(65, 66, 69));
+    visuals.window_corner_radius = egui::CornerRadius::same(4);
+    visuals.menu_corner_radius = egui::CornerRadius::same(4);
+    visuals.hyperlink_color = foreground;
+
+    visuals.widgets.noninteractive.bg_fill = background;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, foreground);
+
+    visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, foreground);
+
+    visuals.widgets.hovered.weak_bg_fill = hover_background;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.hovered.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(232, 234, 237));
+
+    visuals.widgets.active.weak_bg_fill = active_background;
+    visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.active.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(232, 234, 237));
+
+    visuals.selection.bg_fill = egui::Color32::from_rgb(40, 55, 26);
+    visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(198, 237, 114));
+    visuals.widgets.open = visuals.widgets.hovered;
+    visuals
+}
+
 fn effective_work_panel_dock(
     screen: Screen,
     preferred: crate::layout::DockPosition,
@@ -112,7 +219,11 @@ enum PrimarySectionAction {
     Browser,
 }
 
-fn primary_section_selector(ui: &mut egui::Ui, screen: Screen) -> Option<PrimarySectionAction> {
+fn primary_section_selector(
+    ui: &mut egui::Ui,
+    screen: Screen,
+    popup_open: &mut bool,
+) -> Option<PrimarySectionAction> {
     let active_section = primary_section_label(screen);
     let active_tooltip = match active_section {
         "Outils web" => {
@@ -139,7 +250,11 @@ fn primary_section_selector(ui: &mut egui::Ui, screen: Screen) -> Option<Primary
     let selector = ui.scope(|ui| {
         *ui.style_mut() = selector_style;
         egui::ComboBox::from_id_salt("primary-section-selector")
-            .selected_text(active_section)
+            .selected_text(if cfg!(windows) {
+                "Espace"
+            } else {
+                active_section
+            })
             .width(158.0)
             .show_ui(ui, |ui| {
                 *ui.style_mut() = base_style.clone();
@@ -197,6 +312,7 @@ fn primary_section_selector(ui: &mut egui::Ui, screen: Screen) -> Option<Primary
                 }
             })
     });
+    *popup_open = egui::Popup::is_id_open(ui.ctx(), selector.inner.response.id.with("popup"));
     #[cfg(feature = "gui-diagnostics")]
     ui.ctx().data_mut(|data| {
         data.insert_temp(
@@ -206,26 +322,6 @@ fn primary_section_selector(ui: &mut egui::Ui, screen: Screen) -> Option<Primary
     });
     selector.inner.response.on_hover_text(active_tooltip);
     selected_action
-}
-
-pub(super) fn work_panel_focus_button(ui: &mut egui::Ui, focused: bool) -> egui::Response {
-    crate::shell_icons::icon_button(
-        ui,
-        if focused {
-            crate::shell_icons::Icon::RestorePanel
-        } else {
-            crate::shell_icons::Icon::FocusPanel
-        },
-        focused,
-        true,
-        if focused {
-            "Restaurer les dimensions normales du panneau."
-        } else {
-            "Agrandir le panneau sur la zone de travail."
-        },
-        egui::vec2(28.0, 26.0),
-        None,
-    )
 }
 
 impl TrackContentApp {
@@ -924,11 +1020,57 @@ impl TrackContentApp {
 
     pub(super) fn mark_layout_preferences_dirty(&mut self) {
         self.shell.layout_preferences_dirty = true;
+        self.shell.layout_save_generation = self.shell.layout_save_generation.wrapping_add(1);
         self.shell.layout_save_attempts = 0;
         self.shell.layout_save_retry_at = None;
     }
 
     pub(super) fn flush_layout_preferences(&mut self, ctx: &egui::Context) {
+        let completed_save = match self.shell.layout_save_rx.as_ref() {
+            Some((generation, receiver)) => match receiver.try_recv() {
+                Ok(result) => Some((*generation, result)),
+                Err(TryRecvError::Disconnected) => Some((
+                    *generation,
+                    Err("L’écriture des préférences de disposition s’est interrompue.".into()),
+                )),
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                    return;
+                }
+            },
+            None => None,
+        };
+        if let Some((generation, result)) = completed_save {
+            self.shell.layout_save_rx = None;
+            if layout_save_result_is_current(generation, self.shell.layout_save_generation) {
+                match result {
+                    Ok(()) => {
+                        self.shell.layout_preferences_dirty = false;
+                        self.shell.layout_save_attempts = 0;
+                        self.shell.layout_save_retry_at = None;
+                        self.shell.layout_feedback = Some(Ok(
+                            "Disposition enregistrée sur ce profil Desktop.".to_owned(),
+                        ));
+                    }
+                    Err(error) => {
+                        self.shell.layout_save_attempts =
+                            self.shell.layout_save_attempts.saturating_add(1);
+                        self.shell.layout_preferences_dirty = true;
+                        let retry_delay = layout_save_retry_delay(self.shell.layout_save_attempts);
+                        let retry_at = Instant::now() + retry_delay;
+                        self.shell.layout_save_retry_at = Some(retry_at);
+                        self.shell.layout_feedback = Some(Err(format!(
+                            "La disposition reste active pour cette session, mais son enregistrement a échoué (tentative {}) : {error}. Nouvelle tentative automatique dans {} s.",
+                            self.shell.layout_save_attempts,
+                            retry_delay.as_secs()
+                        )));
+                        ctx.request_repaint_after(retry_delay);
+                    }
+                }
+            }
+            ctx.request_repaint();
+        }
+
         if !self.shell.layout_preferences_dirty
             || ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary))
         {
@@ -945,44 +1087,23 @@ impl TrackContentApp {
             }
         }
         self.shell.layout_preferences = self.shell.layout_preferences.clone().normalized();
-        let serialized = match serde_json::to_value(&self.shell.layout_preferences) {
-            Ok(value) => value,
-            Err(error) => {
-                self.shell.layout_feedback = Some(Err(format!(
-                    "Impossible de préparer les préférences de disposition : {error}"
-                )));
-                self.shell.layout_preferences_dirty = false;
-                self.shell.layout_save_retry_at = None;
-                return;
-            }
-        };
-        match Database::open().and_then(|mut database| {
-            database.set_setting_value(crate::layout::LAYOUT_SETTING_KEY, &serialized)
-        }) {
-            Ok(()) => {
-                self.shell.layout_preferences_dirty = false;
-                self.shell.layout_save_attempts = 0;
-                self.shell.layout_save_retry_at = None;
-                self.shell.layout_feedback = Some(Ok(
-                    "Disposition enregistrée sur ce profil Desktop.".to_owned(),
-                ));
-            }
-            Err(error) => {
-                self.shell.layout_save_attempts = self.shell.layout_save_attempts.saturating_add(1);
-                self.shell.layout_preferences_dirty = self.shell.layout_save_attempts < 2;
-                self.shell.layout_save_retry_at = self
-                    .shell
-                    .layout_preferences_dirty
-                    .then(|| Instant::now() + Duration::from_secs(2));
-                self.shell.layout_feedback = Some(Err(format!(
-                    "La disposition reste active pour cette session, mais son enregistrement a échoué (tentative {}/2) : {error}",
-                    self.shell.layout_save_attempts
-                )));
-                if let Some(retry_at) = self.shell.layout_save_retry_at {
-                    ctx.request_repaint_after(retry_at.saturating_duration_since(Instant::now()));
-                }
-            }
-        }
+        let preferences = self.shell.layout_preferences.clone();
+        let generation = self.shell.layout_save_generation;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.shell.layout_save_rx = Some((generation, receiver));
+        std::thread::spawn(move || {
+            let result = serde_json::to_value(&preferences)
+                .map_err(|error| {
+                    format!("Impossible de préparer les préférences de disposition : {error}")
+                })
+                .and_then(|serialized| {
+                    Database::open().and_then(|mut database| {
+                        database.set_setting_value(crate::layout::LAYOUT_SETTING_KEY, &serialized)
+                    })
+                });
+            let _ = sender.send(result);
+        });
+        ctx.request_repaint_after(Duration::from_millis(120));
     }
 
     fn tools_mode_bar(&mut self, ctx: &egui::Context) -> bool {
@@ -991,99 +1112,34 @@ impl TrackContentApp {
         let mut open_hyperframes_studio = false;
         let mut open_browser = false;
         let mut start_tools_session = false;
-        let mut open_tools_downloads = false;
-        let mut toggle_tools_workspace_header = false;
         let mut navigate_tools_back = false;
         let mut navigate_tools_forward = false;
         let mut reload_tools = false;
         let mut context_anchor = None;
         let mut context_hovered = false;
         let mut context_clicked = false;
+        let mut primary_section_popup_open = false;
         let tools_view_ready = self
             .workspaces
             .webview_host
             .view(crate::webview_host::Surface::Tools)
             .is_some();
         let narrow_toolbar = ctx.available_rect().width() < 1180.0;
-        let draw_identity = |ui: &mut egui::Ui| {
-            egui::Frame::new()
-                .fill(egui::Color32::from_rgb(37, 99, 235))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::symmetric(9, 5))
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new("TC")
-                            .size(14.0)
-                            .strong()
-                            .color(egui::Color32::WHITE),
-                    );
-                });
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("TRACK CONTENT")
-                        .size(13.0)
-                        .strong()
-                        .color(egui::Color32::WHITE),
-                );
-                ui.label(
-                    egui::RichText::new("ESPACE OUTILS WEB")
-                        .size(10.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(147, 197, 253)),
-                );
-            });
-        };
         let mut draw_primary_actions = |ui: &mut egui::Ui| {
-            if let Some(action) = primary_section_selector(ui, Screen::Tools) {
-                match action {
-                    PrimarySectionAction::Native => return_to_native = true,
-                    PrimarySectionAction::Tools => {}
-                    PrimarySectionAction::EditingStudio => open_studio = true,
-                    PrimarySectionAction::HyperframesStudio => open_hyperframes_studio = true,
-                    PrimarySectionAction::Browser => open_browser = true,
-                }
-            }
-            let header_visible = self.workspaces.tools_web_workspace.header_visible();
-            let alert = self.workspaces.tools_web_workspace.collapsed_header_alert();
-            let icon = if alert.is_some() {
-                crate::shell_icons::Icon::Warning
-            } else if header_visible {
-                crate::shell_icons::Icon::ChevronUp
-            } else {
-                crate::shell_icons::Icon::ChevronDown
-            };
-            let color = alert
-                .as_ref()
-                .map(|(color, _)| *color)
-                .unwrap_or(egui::Color32::WHITE);
-            let tooltip = alert
-                .as_ref()
-                .map(|(_, message)| {
-                    format!("Avertissement /tools : {message} Cliquez pour le réafficher dans le panneau commun.")
-                })
-                .unwrap_or_else(|| {
-                    if header_visible {
-                        "Masquer l’état /tools et ses détails dans le panneau commun."
-                    } else {
-                        "Afficher l’état /tools et ses détails dans le panneau commun."
+            if !cfg!(windows) {
+                if let Some(action) =
+                    primary_section_selector(ui, Screen::Tools, &mut primary_section_popup_open)
+                {
+                    match action {
+                        PrimarySectionAction::Native => return_to_native = true,
+                        PrimarySectionAction::Tools => {}
+                        PrimarySectionAction::EditingStudio => open_studio = true,
+                        PrimarySectionAction::HyperframesStudio => open_hyperframes_studio = true,
+                        PrimarySectionAction::Browser => open_browser = true,
                     }
-                    .to_owned()
-                });
-            if crate::shell_icons::icon_button(
-                ui,
-                icon,
-                header_visible,
-                true,
-                &tooltip,
-                egui::vec2(34.0, 32.0),
-                Some(color),
-            )
-            .clicked()
-            {
-                toggle_tools_workspace_header = true;
+                }
+                ui.separator();
             }
-            ui.separator();
             let context_response = crate::shell_icons::icon_button(
                 ui,
                 crate::shell_icons::Icon::Context,
@@ -1096,22 +1152,6 @@ impl TrackContentApp {
             context_anchor = Some(context_response.rect);
             context_hovered = context_response.hovered();
             context_clicked = context_response.clicked();
-            if crate::shell_icons::text_icon_button(
-                ui,
-                crate::shell_icons::Icon::Download,
-                "Téléchargements",
-                false,
-                true,
-                "Ouvrir le dossier des téléchargements /tools.",
-                egui::vec2(148.0, 34.0),
-                egui::Color32::from_rgb(30, 41, 59),
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105)),
-                Some(egui::Color32::WHITE),
-            )
-            .clicked()
-            {
-                open_tools_downloads = true;
-            }
             let session_action_label = self.workspaces.tools_web_workspace.session_action_label();
             if ui
                 .add_enabled(
@@ -1178,7 +1218,7 @@ impl TrackContentApp {
                 navigate_tools_back = true;
             }
         };
-        egui::TopBottomPanel::top("application-menu")
+        egui::TopBottomPanel::top("tools-mode-toolbar")
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(15, 23, 42))
@@ -1188,7 +1228,6 @@ impl TrackContentApp {
                 if narrow_toolbar {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            draw_identity(ui);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| draw_primary_actions(ui),
@@ -1200,7 +1239,6 @@ impl TrackContentApp {
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        draw_identity(ui);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             draw_primary_actions(ui);
                             draw_navigation_actions(ui);
@@ -1208,6 +1246,7 @@ impl TrackContentApp {
                     });
                 }
             });
+        self.shell.primary_section_popup_open = primary_section_popup_open;
         self.render_active_context_access(ctx, context_anchor, context_hovered, context_clicked);
         if navigate_tools_back {
             self.workspaces
@@ -1224,18 +1263,10 @@ impl TrackContentApp {
                 .tools_web_workspace
                 .reload(&mut self.workspaces.webview_host);
         }
-        if toggle_tools_workspace_header {
-            self.toggle_tools_status_panel();
-        }
         if start_tools_session {
             self.workspaces
                 .tools_web_workspace
                 .request_session_from_toolbar();
-        }
-        if open_tools_downloads {
-            self.workspaces
-                .tools_web_workspace
-                .open_downloads_directory();
         }
         if open_browser {
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser))
@@ -1250,36 +1281,405 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn menu_bar(&mut self, ctx: &egui::Context) -> bool {
+    #[cfg(windows)]
+    pub(super) fn window_titlebar(&mut self, ctx: &egui::Context) -> bool {
+        let application_menus_visible = true;
+        let workspace_actions_visible = self.shell.screen != Screen::Tools;
+        let browser_screen = self.shell.screen == Screen::Browser;
+        let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+        let mut menu_actions = ApplicationMenuActions::default();
+        let mut window_control = None;
+        let mut action_responses = crate::app::native_titlebar::ActionButtonResponses::default();
+
+        egui::TopBottomPanel::top("application-window-titlebar")
+            .exact_height(crate::app::native_titlebar::HEIGHT)
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(31, 31, 31))
+                    .stroke(egui::Stroke::NONE)
+                    .inner_margin(egui::Margin::same(0)),
+            )
+            .show(ctx, |ui| {
+                ui.style_mut().visuals = application_titlebar_visuals();
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.horizontal(|ui| {
+                    ui.add_space(9.0);
+                    crate::app::native_titlebar::app_mark(ui);
+                    if application_menus_visible {
+                        ui.add_space(14.0);
+                        menu_actions = self.draw_application_menus(ui);
+                    }
+
+                    let controls_width = crate::app::native_titlebar::CONTROL_WIDTH * 3.0;
+                    let action_width = if workspace_actions_visible {
+                        if browser_screen {
+                            crate::app::native_titlebar::WORKSPACE_ACTION_WIDTH / 4.0
+                        } else {
+                            crate::app::native_titlebar::WORKSPACE_ACTION_WIDTH
+                        }
+                    } else {
+                        0.0
+                    };
+                    let action_gap = if workspace_actions_visible {
+                        crate::app::native_titlebar::WORKSPACE_ACTION_GAP
+                    } else {
+                        0.0
+                    };
+                    let drag_width =
+                        (ui.available_width() - controls_width - action_width - action_gap)
+                            .max(0.0);
+                    let (_, drag_response) = ui.allocate_exact_size(
+                        egui::vec2(drag_width, crate::app::native_titlebar::HEIGHT),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if drag_response.drag_started() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if drag_response.double_clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                    }
+                    if workspace_actions_visible {
+                        let right_panel = crate::layout::DockPosition::Right;
+                        let bottom_panel = crate::layout::DockPosition::Bottom;
+                        action_responses = crate::app::native_titlebar::workspace_action_buttons_ui(
+                            ui,
+                            crate::app::native_titlebar::ActionButtonState {
+                                browser_selected: browser_screen,
+                                show_context_and_panels: !browser_screen,
+                                context_selected: self.shell.context_popover_pinned,
+                                right_panel_active: self.right_panel_control_active(),
+                                right_panel_enabled: self
+                                    .work_panel_dock_control_enabled(right_panel),
+                                right_panel_tooltip: self.work_panel_dock_tooltip(right_panel),
+                                bottom_panel_active: self.work_panel_dock_active(bottom_panel),
+                                bottom_panel_enabled: self
+                                    .work_panel_dock_control_enabled(bottom_panel),
+                                bottom_panel_tooltip: self.work_panel_dock_tooltip(bottom_panel),
+                            },
+                        );
+                        ui.add_space(crate::app::native_titlebar::WORKSPACE_ACTION_GAP);
+                    }
+                    if crate::app::native_titlebar::window_control_button(
+                        ui,
+                        crate::app::native_titlebar::WindowControl::Minimize,
+                        maximized,
+                    )
+                    .clicked()
+                    {
+                        window_control = Some(crate::app::native_titlebar::WindowControl::Minimize);
+                    }
+                    if crate::app::native_titlebar::window_control_button(
+                        ui,
+                        crate::app::native_titlebar::WindowControl::Maximize,
+                        maximized,
+                    )
+                    .clicked()
+                    {
+                        window_control = Some(crate::app::native_titlebar::WindowControl::Maximize);
+                    }
+                    if crate::app::native_titlebar::window_control_button(
+                        ui,
+                        crate::app::native_titlebar::WindowControl::Close,
+                        maximized,
+                    )
+                    .clicked()
+                    {
+                        window_control = Some(crate::app::native_titlebar::WindowControl::Close);
+                    }
+                });
+            });
+
+        self.apply_application_menu_actions(ctx, menu_actions);
+        self.render_active_context_access(
+            ctx,
+            action_responses.context_anchor,
+            action_responses.context_hovered,
+            action_responses.context_clicked,
+        );
+        if action_responses.right_panel_clicked {
+            self.toggle_work_panel_dock(crate::layout::DockPosition::Right, ctx);
+        }
+        if action_responses.bottom_panel_clicked {
+            self.toggle_work_panel_dock(crate::layout::DockPosition::Bottom, ctx);
+        }
+        let mut departure_authorized = false;
+        if action_responses.browser_clicked {
+            departure_authorized |= self.toggle_browser_screen();
+        }
+        match window_control {
+            Some(crate::app::native_titlebar::WindowControl::Minimize) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            Some(crate::app::native_titlebar::WindowControl::Maximize) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
+            Some(crate::app::native_titlebar::WindowControl::Close) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
+        }
+        departure_authorized
+    }
+
+    fn draw_application_menus(&mut self, ui: &mut egui::Ui) -> ApplicationMenuActions {
+        let mut actions = ApplicationMenuActions::default();
+        let right_panel_focus_enabled = self.right_panel_focus_control_enabled();
+
+        ui.menu_button("Fichier", |ui| {
+            if ui.button("Nouvelle production").clicked() {
+                self.navigate_to_primary(Screen::Production);
+                ui.close();
+            }
+            if ui.button("Projets").clicked() {
+                self.navigate_to_primary(Screen::Projects);
+                ui.close();
+            }
+            if ui.button("Importer les projets").clicked() {
+                self.shell.screen = Screen::Import;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Quitter Track Content Desktop").clicked() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                ui.close();
+            }
+        });
+        #[cfg(windows)]
+        ui.add_space(7.0);
+        ui.menu_button("Modifier", |ui| {
+            let can_copy_project = !self.shell.project_id.is_empty();
+            if ui
+                .add_enabled(
+                    can_copy_project,
+                    egui::Button::new("Copier le projectId actif"),
+                )
+                .clicked()
+            {
+                ui.ctx().copy_text(self.shell.project_id.clone());
+                ui.close();
+            }
+            let can_copy_draft = !self.shell.draft_id.is_empty();
+            if ui
+                .add_enabled(
+                    can_copy_draft,
+                    egui::Button::new("Copier le draftId CapCut lié"),
+                )
+                .clicked()
+            {
+                ui.ctx().copy_text(self.shell.draft_id.clone());
+                ui.close();
+            }
+            if ui.button("Effacer les recherches").clicked() {
+                self.shell.module_search.clear();
+                self.scripts.search.clear();
+                self.shell.operations_search.clear();
+                self.dossier.search.clear();
+                self.media.search_query.clear();
+                self.capcut.history_search.clear();
+                self.speech.search.clear();
+                self.workspaces.comparison_tasks.media_search.clear();
+                ui.close();
+            }
+        });
+        #[cfg(windows)]
+        ui.add_space(7.0);
+        ui.menu_button("Affichage", |ui| {
+            if ui
+                .add_enabled(
+                    right_panel_focus_enabled,
+                    egui::Button::new(if self.workspaces.panel.expanded {
+                        "Restaurer la disposition côte à côte"
+                    } else {
+                        "Agrandir le panneau"
+                    }),
+                )
+                .on_hover_text(if self.workspaces.panel.expanded {
+                    "Restaurer les dimensions normales du panneau; ses sessions restent ouvertes."
+                } else {
+                    "Étendre le panneau sur la zone de travail."
+                })
+                .clicked()
+            {
+                actions.toggle_right_panel_focus = true;
+                ui.close();
+            }
+            if ui
+                .button(if self.shell.layout_preferences.panel_visible {
+                    "Masquer le panneau  Ctrl+J"
+                } else {
+                    "Afficher le panneau  Ctrl+J"
+                })
+                .clicked()
+            {
+                actions.toggle_work_panel = true;
+                ui.close();
+            }
+            if ui.button("Ouvrir l’onglet Terminal").clicked() {
+                actions.toggle_terminal = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button(if self.shell.layout_preferences.navigation_visible {
+                    "Fermer la bibliothèque de modules"
+                } else {
+                    "Ouvrir la bibliothèque de modules"
+                })
+                .clicked()
+            {
+                self.toggle_navigation_panel();
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Accueil agents").clicked() {
+                self.navigate_to_primary(Screen::Home);
+                ui.close();
+            }
+            if ui.button("Projets").clicked() {
+                self.navigate_to_primary(Screen::Projects);
+                ui.close();
+            }
+            if ui.button("Nouvelle production").clicked() {
+                self.navigate_to_primary(Screen::Production);
+                ui.close();
+            }
+            if ui.button("Opérations et résultats").clicked() {
+                self.shell.screen = Screen::History;
+                self.refresh_operations();
+                ui.close();
+            }
+            if ui.button("Scripts agents").clicked() {
+                self.shell.selected_tool_id = "scripts".to_owned();
+                self.shell.screen = Screen::Module;
+                ui.close();
+            }
+        });
+        #[cfg(windows)]
+        ui.add_space(7.0);
+        ui.menu_button("Aide", |ui| {
+            if ui.button("Paramètres et informations").clicked() {
+                self.shell.screen = Screen::Settings;
+                ui.close();
+            }
+        });
+        actions
+    }
+
+    fn apply_application_menu_actions(
+        &mut self,
+        ctx: &egui::Context,
+        actions: ApplicationMenuActions,
+    ) {
+        if actions.toggle_terminal {
+            self.open_terminal_tab(ctx);
+        }
+        if actions.toggle_work_panel {
+            self.toggle_work_panel_visibility(ctx);
+        }
+        if actions.toggle_right_panel_focus {
+            self.toggle_right_panel_focus(ctx);
+        }
+    }
+
+    pub(super) fn top_toolbar(&mut self, ctx: &egui::Context) -> bool {
         if self.shell.screen == Screen::Tools {
+            self.shell.primary_section_popup_open = false;
+            self.shell.active_project_selector_popup_open = false;
             return self.tools_mode_bar(ctx);
         }
         let browser_screen = self.shell.screen == Screen::Browser;
         if browser_screen {
+            let mut primary_open = false;
+            let mut project_open = false;
+            let mut selected = None;
+            let mut section = None;
+            egui::TopBottomPanel::top("browser-global-project")
+                .frame(
+                    egui::Frame::new()
+                        .fill(ctx.style().visuals.window_fill)
+                        .inner_margin(egui::Margin::symmetric(14, 4)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        section = primary_section_selector(ui, Screen::Browser, &mut primary_open);
+                        ui.separator();
+                        (selected, project_open) = active_project_selector(
+                            ui,
+                            &self.project_catalog.registry_projects,
+                            &self.shell.project_id,
+                            &self.shell.project_title,
+                            false,
+                        );
+                    });
+                });
+            self.shell.primary_section_popup_open = primary_open;
+            self.shell.active_project_selector_popup_open = project_open;
+            if let Some(project) = selected {
+                self.activate_project_identity(
+                    &project.project_id,
+                    &project.title,
+                    project.draft_id.as_deref().unwrap_or_default(),
+                );
+            }
+            match section {
+                Some(PrimarySectionAction::Native) => {
+                    self.switch_to_native_mode();
+                }
+                Some(PrimarySectionAction::Tools) => self.switch_to_tools_mode(),
+                Some(PrimarySectionAction::EditingStudio) => {
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+                }
+                Some(PrimarySectionAction::HyperframesStudio) => {
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio));
+                }
+                _ => {}
+            }
             return false;
         }
+        #[cfg(all(windows, feature = "gui-diagnostics"))]
+        let force_open_project_picker = std::mem::take(&mut self.diagnostic_open_project_picker);
+        #[cfg(all(windows, not(feature = "gui-diagnostics")))]
+        let force_open_project_picker = false;
+        #[cfg(windows)]
+        let projects = self.project_catalog.registry_projects.clone();
+        #[cfg(windows)]
+        let active_project_id = self.shell.project_id.clone();
+        #[cfg(windows)]
+        let active_project_title = self.shell.project_title.clone();
         let mut requested_mode = None;
         let mut requested_studio = false;
         let mut requested_hyperframes_studio = false;
         let mut requested_browser = false;
+        let mut requested_active_project = None;
         let mut inline_tab_departure_authorized = false;
-        let mut toggle_terminal = false;
-        let mut toggle_work_panel = false;
+        let mut primary_section_popup_open = false;
+        let mut active_project_selector_popup_open = false;
+        #[cfg(not(windows))]
         let mut requested_work_panel_dock = None;
-        let mut toggle_right_panel_focus = false;
+        let mut requested_work_panel_tab = None;
+        let mut requested_new_terminal = false;
+        let mut requested_open_media_viewer = false;
+        #[cfg(not(windows))]
         let mut context_anchor = None;
+        #[cfg(not(windows))]
         let mut context_hovered = false;
+        #[cfg(not(windows))]
         let mut context_clicked = false;
         let panel_controls_available = !browser_screen;
+        #[cfg(not(windows))]
         let right_panel_active = panel_controls_available && self.right_panel_control_active();
+        #[cfg(not(windows))]
         let right_panel_enabled = panel_controls_available
             && self.work_panel_dock_control_enabled(crate::layout::DockPosition::Right);
+        #[cfg(not(windows))]
         let bottom_panel_enabled = panel_controls_available
             && self.work_panel_dock_control_enabled(crate::layout::DockPosition::Bottom);
+        #[cfg(not(windows))]
         let bottom_panel_active = panel_controls_available
             && self.work_panel_dock_active(crate::layout::DockPosition::Bottom);
-        let right_panel_focus_enabled = self.right_panel_focus_control_enabled();
-        egui::TopBottomPanel::top("application-menu")
+        #[cfg(not(windows))]
+        let mut menu_actions = ApplicationMenuActions::default();
+        egui::TopBottomPanel::top("application-toolbar")
             .frame(
                 egui::Frame::new()
                     .fill(ctx.style().visuals.window_fill)
@@ -1289,160 +1689,85 @@ impl TrackContentApp {
                 ui.horizontal(|ui| {
                     // Keep the browser workspace focused on its page controls.
                     if !browser_screen {
-                    ui.menu_button("Fichier", |ui| {
-                        if ui.button("Nouvelle production").clicked() {
-                            self.navigate_to_primary(Screen::Production);
-                            ui.close();
-                        }
-                        if ui.button("Projets").clicked() {
-                            self.navigate_to_primary(Screen::Projects);
-                            ui.close();
-                        }
-                        if ui.button("Importer les projets").clicked() {
-                            self.shell.screen = Screen::Import;
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("Quitter Track Content Desktop").clicked() {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                            ui.close();
-                        }
-                    });
-                    ui.menu_button("Modifier", |ui| {
-                        let can_copy_project = !self.shell.project_id.is_empty();
-                        if ui
-                            .add_enabled(
-                                can_copy_project,
-                                egui::Button::new("Copier le projectId actif"),
-                            )
-                            .clicked()
+                        #[cfg(windows)]
                         {
-                            ui.ctx().copy_text(self.shell.project_id.clone());
-                            ui.close();
-                        }
-                        let can_copy_draft = !self.shell.draft_id.is_empty();
-                        if ui
-                            .add_enabled(
-                                can_copy_draft,
-                                egui::Button::new("Copier le draftId CapCut lié"),
-                            )
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(self.shell.draft_id.clone());
-                            ui.close();
-                        }
-                        if ui.button("Effacer les recherches").clicked() {
-                            self.shell.module_search.clear();
-                            self.scripts.search.clear();
-                            self.shell.operations_search.clear();
-                            self.dossier.search.clear();
-                            self.media.search_query.clear();
-                            self.capcut.history_search.clear();
-                            self.speech.search.clear();
-                            self.workspaces.comparison_tasks.media_search.clear();
-                            ui.close();
-                        }
-                    });
-                    ui.menu_button("Affichage", |ui| {
-                            if ui
-                                .add_enabled(
-                                    right_panel_focus_enabled,
-                                    egui::Button::new(if self.workspaces.panel.expanded {
-                                        "Restaurer la disposition côte à côte"
-                                    } else {
-                                        "Agrandir le panneau"
-                                    }),
-                                )
-                                .on_hover_text(if self.workspaces.panel.expanded {
-                                    "Restaurer les dimensions normales du panneau; ses sessions restent ouvertes."
-                                } else {
-                                    "Étendre le panneau sur la zone de travail."
-                                })
-                                .clicked()
-                            {
-                                toggle_right_panel_focus = true;
-                                ui.close();
-                            }
-                            if ui.button(if self.shell.layout_preferences.panel_visible { "Masquer le panneau  Ctrl+J" } else { "Afficher le panneau  Ctrl+J" }).clicked() {
-                                toggle_work_panel = true;
-                                ui.close();
-                            }
-                            if ui.button("Ouvrir l’onglet Terminal").clicked() {
-                                toggle_terminal = true;
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.button(if self.shell.layout_preferences.navigation_visible { "Fermer la bibliothèque de modules" } else { "Ouvrir la bibliothèque de modules" }).clicked() {
-                                self.toggle_navigation_panel();
-                                ui.close();
-                            }
-                            ui.separator();
-                        if ui.button("Accueil agents").clicked() {
-                            self.navigate_to_primary(Screen::Home);
-                            ui.close();
-                        }
-                        if ui.button("Projets").clicked() {
-                            self.navigate_to_primary(Screen::Projects);
-                            ui.close();
-                        }
-                        if ui.button("Nouvelle production").clicked() {
-                            self.navigate_to_primary(Screen::Production);
-                            ui.close();
-                        }
-                        if ui.button("Opérations et résultats").clicked() {
-                            self.shell.screen = Screen::History;
-                            self.refresh_operations();
-                            ui.close();
-                        }
-                        if ui.button("Scripts agents").clicked() {
-                            self.shell.selected_tool_id = "scripts".to_owned();
-                            self.shell.screen = Screen::Module;
-                            ui.close();
-                        }
-                    });
-                    ui.menu_button("Aide", |ui| {
-                        if ui.button("Paramètres et informations").clicked() {
-                            self.shell.screen = Screen::Settings;
-                            ui.close();
-                        }
-                    });
-                    ui.separator();
-                    let tab_width = (ui.available_width() - 560.0).clamp(120.0, 920.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(tab_width, ui.available_height()),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            inline_tab_departure_authorized |= self.workspace_tab_strip(ui);
-                        },
-                    );
-                    }
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            if !browser_screen {
-                                if let Some(action) =
-                                    primary_section_selector(ui, self.shell.screen)
-                                {
-                                    match action {
-                                        PrimarySectionAction::Native => {
-                                            requested_mode = Some(true)
-                                        }
-                                        PrimarySectionAction::Tools => {
-                                            requested_mode = Some(false)
-                                        }
-                                        PrimarySectionAction::EditingStudio => {
-                                            requested_studio = true
-                                        }
-                                        PrimarySectionAction::HyperframesStudio => {
-                                            requested_hyperframes_studio = true
-                                        }
-                                        PrimarySectionAction::Browser => {
-                                            requested_browser = true
-                                        }
+                            if let Some(action) = primary_section_selector(
+                                ui,
+                                self.shell.screen,
+                                &mut primary_section_popup_open,
+                            ) {
+                                match action {
+                                    PrimarySectionAction::Native => requested_mode = Some(true),
+                                    PrimarySectionAction::Tools => requested_mode = Some(false),
+                                    PrimarySectionAction::EditingStudio => requested_studio = true,
+                                    PrimarySectionAction::HyperframesStudio => {
+                                        requested_hyperframes_studio = true
                                     }
+                                    PrimarySectionAction::Browser => requested_browser = true,
                                 }
                             }
+                            ui.separator();
+                            let (selected_project, popup_open) = active_project_selector(
+                                ui,
+                                &projects,
+                                &active_project_id,
+                                &active_project_title,
+                                force_open_project_picker,
+                            );
+                            requested_active_project = selected_project;
+                            active_project_selector_popup_open = popup_open;
+                            ui.add_space(4.0);
                             if panel_controls_available {
+                                let actions = work_panel_add_menu(
+                                    ui,
+                                    &self.workspaces.panel,
+                                    &self.work_panel_menu_views(),
+                                );
+                                requested_work_panel_tab = actions.tab;
+                                requested_new_terminal = actions.new_terminal;
+                                requested_open_media_viewer = actions.open_media_viewer;
+                            }
+                            ui.add_space(8.0);
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            menu_actions = self.draw_application_menus(ui);
+                            ui.separator();
+                        }
+                        let tab_reserve = if cfg!(windows) { 280.0 } else { 560.0 };
+                        let tab_width = (ui.available_width() - tab_reserve).clamp(120.0, 920.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(tab_width, ui.available_height()),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                inline_tab_departure_authorized |= self.workspace_tab_strip(ui);
+                            },
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        #[cfg(windows)]
+                        let _ = ui;
+                        #[cfg(not(windows))]
+                        if !browser_screen {
+                            if let Some(action) = primary_section_selector(
+                                ui,
+                                self.shell.screen,
+                                &mut primary_section_popup_open,
+                            ) {
+                                match action {
+                                    PrimarySectionAction::Native => requested_mode = Some(true),
+                                    PrimarySectionAction::Tools => requested_mode = Some(false),
+                                    PrimarySectionAction::EditingStudio => requested_studio = true,
+                                    PrimarySectionAction::HyperframesStudio => {
+                                        requested_hyperframes_studio = true
+                                    }
+                                    PrimarySectionAction::Browser => requested_browser = true,
+                                }
+                            }
+                        }
+                        if panel_controls_available {
+                            #[cfg(not(windows))]
+                            {
                                 ui.separator();
                                 if crate::shell_icons::icon_button(
                                     ui,
@@ -1477,53 +1802,82 @@ impl TrackContentApp {
                                         Some(crate::layout::DockPosition::Right);
                                 }
                             }
-                            if !browser_screen {
-                                let context_response = crate::shell_icons::icon_button(
+                            #[cfg(not(windows))]
+                            {
+                                let actions = work_panel_add_menu(
                                     ui,
-                                    crate::shell_icons::Icon::Context,
-                                    self.shell.context_popover_pinned,
-                                    true,
-                                    "Contexte actif",
-                                    egui::vec2(32.0, 30.0),
-                                    None,
+                                    &self.workspaces.panel,
+                                    &self.work_panel_menu_views(),
                                 );
-                                context_anchor = Some(context_response.rect);
-                                context_hovered = context_response.hovered();
-                                context_clicked = context_response.clicked();
+                                requested_work_panel_tab = actions.tab;
+                                requested_new_terminal = actions.new_terminal;
+                                requested_open_media_viewer = actions.open_media_viewer;
                             }
-                            if crate::shell_icons::icon_button(
+                        }
+                        #[cfg(not(windows))]
+                        if !browser_screen {
+                            let context_response = crate::shell_icons::icon_button(
                                 ui,
-                                crate::shell_icons::Icon::Browser,
-                                self.shell.screen == Screen::Browser,
+                                crate::shell_icons::Icon::Context,
+                                self.shell.context_popover_pinned,
                                 true,
-                                if browser_screen {
-                                    "Revenir à l’écran précédent"
-                                } else {
-                                    "Ouvrir le navigateur intégré"
-                                },
+                                "Contexte actif",
                                 egui::vec2(32.0, 30.0),
                                 None,
-                            )
-                            .clicked()
-                            {
-                                requested_browser = true;
-                            }
-                        },
-                    );
+                            );
+                            context_anchor = Some(context_response.rect);
+                            context_hovered = context_response.hovered();
+                            context_clicked = context_response.clicked();
+                        }
+                        #[cfg(not(windows))]
+                        if crate::shell_icons::icon_button(
+                            ui,
+                            crate::shell_icons::Icon::Browser,
+                            self.shell.screen == Screen::Browser,
+                            true,
+                            if browser_screen {
+                                "Revenir à l’écran précédent"
+                            } else {
+                                "Ouvrir le navigateur intégré"
+                            },
+                            egui::vec2(32.0, 30.0),
+                            None,
+                        )
+                        .clicked()
+                        {
+                            requested_browser = true;
+                        }
+                    });
                 });
             });
+        self.shell.primary_section_popup_open = primary_section_popup_open;
+        self.shell.active_project_selector_popup_open = active_project_selector_popup_open;
+        #[cfg(not(windows))]
+        self.apply_application_menu_actions(ctx, menu_actions);
+        #[cfg(not(windows))]
         self.render_active_context_access(ctx, context_anchor, context_hovered, context_clicked);
-        if toggle_terminal {
-            self.open_terminal_tab(ctx);
-        }
-        if toggle_work_panel {
-            self.toggle_work_panel_visibility(ctx);
-        }
+        #[cfg(not(windows))]
         if let Some(dock) = requested_work_panel_dock {
             self.toggle_work_panel_dock(dock, ctx);
         }
-        if toggle_right_panel_focus {
-            self.toggle_right_panel_focus(ctx);
+        if let Some(tab) = requested_work_panel_tab {
+            self.choose_right_panel_tab(tab, ctx);
+        }
+        if requested_new_terminal {
+            self.workspaces.panel.terminal.create_tab(ctx);
+            self.choose_right_panel_tab(RightPanelTab::Terminal, ctx);
+        }
+        if requested_open_media_viewer {
+            self.open_media_viewer(ctx);
+        }
+        if let Some(project) = requested_active_project {
+            if let Err(error) = self.try_activate_project_identity(
+                &project.project_id,
+                &project.title,
+                project.draft_id.as_deref().unwrap_or_default(),
+            ) {
+                self.shell.error = Some(error);
+            }
         }
         if requested_browser {
             return self.toggle_browser_screen();
@@ -1644,6 +1998,36 @@ impl TrackContentApp {
             return false;
         }
         let mut tools_departure_authorized = false;
+        #[cfg(windows)]
+        let projects = self.project_catalog.registry_projects.clone();
+        #[cfg(windows)]
+        let active_project_id = self.shell.project_id.clone();
+        #[cfg(windows)]
+        let active_project_title = self.shell.project_title.clone();
+        #[cfg(all(windows, feature = "gui-diagnostics"))]
+        let force_open_project_picker = std::mem::take(&mut self.diagnostic_open_project_picker);
+        #[cfg(all(windows, not(feature = "gui-diagnostics")))]
+        let force_open_project_picker = false;
+        #[cfg(windows)]
+        let mut primary_section_popup_open = false;
+        #[cfg(windows)]
+        let mut active_project_selector_popup_open = false;
+        #[cfg(windows)]
+        let mut requested_active_project = None;
+        #[cfg(windows)]
+        let mut requested_work_panel_tab = None;
+        #[cfg(windows)]
+        let mut requested_new_terminal = false;
+        #[cfg(windows)]
+        let mut requested_open_media_viewer = false;
+        #[cfg(windows)]
+        let mut open_studio = false;
+        #[cfg(windows)]
+        let mut open_hyperframes_studio = false;
+        #[cfg(windows)]
+        let mut open_browser = false;
+        #[cfg(windows)]
+        let mut return_to_native = false;
         egui::TopBottomPanel::top("primary-tabs")
             .frame(
                 egui::Frame::new()
@@ -1651,8 +2035,89 @@ impl TrackContentApp {
                     .inner_margin(egui::Margin::symmetric(8, 4)),
             )
             .show(ctx, |ui| {
-                tools_departure_authorized |= self.workspace_tab_strip(ui);
+                ui.horizontal(|ui| {
+                    #[cfg(windows)]
+                    {
+                        ui.add_space(6.0);
+                        if let Some(action) = primary_section_selector(
+                            ui,
+                            Screen::Tools,
+                            &mut primary_section_popup_open,
+                        ) {
+                            match action {
+                                PrimarySectionAction::Native => return_to_native = true,
+                                PrimarySectionAction::Tools => {}
+                                PrimarySectionAction::EditingStudio => open_studio = true,
+                                PrimarySectionAction::HyperframesStudio => {
+                                    open_hyperframes_studio = true
+                                }
+                                PrimarySectionAction::Browser => open_browser = true,
+                            }
+                        }
+                        ui.separator();
+                        let (selected_project, popup_open) = active_project_selector(
+                            ui,
+                            &projects,
+                            &active_project_id,
+                            &active_project_title,
+                            force_open_project_picker,
+                        );
+                        requested_active_project = selected_project;
+                        active_project_selector_popup_open = popup_open;
+                        ui.add_space(4.0);
+                        let actions = work_panel_add_menu(
+                            ui,
+                            &self.workspaces.panel,
+                            &self.work_panel_menu_views(),
+                        );
+                        requested_work_panel_tab = actions.tab;
+                        requested_new_terminal = actions.new_terminal;
+                        requested_open_media_viewer = actions.open_media_viewer;
+                        ui.add_space(8.0);
+                    }
+                    tools_departure_authorized |= self.workspace_tab_strip(ui);
+                });
             });
+
+        #[cfg(windows)]
+        {
+            self.shell.primary_section_popup_open = primary_section_popup_open;
+            self.shell.active_project_selector_popup_open = active_project_selector_popup_open;
+            if let Some(tab) = requested_work_panel_tab {
+                let was_tools_screen = self.shell.screen == Screen::Tools;
+                self.choose_right_panel_tab(tab, ctx);
+                tools_departure_authorized |=
+                    was_tools_screen && self.shell.screen != Screen::Tools;
+            }
+            if requested_new_terminal {
+                self.workspaces.panel.terminal.create_tab(ctx);
+                self.choose_right_panel_tab(RightPanelTab::Terminal, ctx);
+            }
+            if requested_open_media_viewer {
+                self.open_media_viewer(ctx);
+            }
+            if let Some(project) = requested_active_project {
+                if let Err(error) = self.try_activate_project_identity(
+                    &project.project_id,
+                    &project.title,
+                    project.draft_id.as_deref().unwrap_or_default(),
+                ) {
+                    self.shell.error = Some(error);
+                }
+            }
+            if open_browser {
+                return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser));
+            }
+            if open_hyperframes_studio {
+                return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio));
+            }
+            if open_studio {
+                return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+            }
+            if return_to_native {
+                return self.switch_to_native_mode() || tools_departure_authorized;
+            }
+        }
         tools_departure_authorized
     }
 
@@ -2029,12 +2494,19 @@ impl TrackContentApp {
         let screen_rect = ctx.viewport_rect();
         let popup_width = 378.0_f32.min((screen_rect.width() - 16.0).max(240.0));
         let popup_max_height = (screen_rect.height() * 0.58).clamp(240.0, 520.0);
+        let titlebar_anchor = cfg!(windows) && anchor.top() < crate::app::native_titlebar::HEIGHT;
+        let popup_anchor_bottom = anchor.bottom()
+            + if titlebar_anchor {
+                crate::app::native_titlebar::HEIGHT
+            } else {
+                0.0
+            };
         let popup_position = egui::pos2(
             (anchor.right() - popup_width).clamp(
                 screen_rect.left() + 8.0,
                 (screen_rect.right() - popup_width - 8.0).max(screen_rect.left() + 8.0),
             ),
-            (anchor.bottom() + 7.0)
+            (popup_anchor_bottom + 7.0)
                 .min(screen_rect.bottom() - popup_max_height - 8.0)
                 .max(screen_rect.top() + 8.0),
         );
@@ -2327,112 +2799,6 @@ mod navigation_rail_order_tests {
 }
 
 #[cfg(test)]
-mod right_panel_focus_button_layout_tests {
-    use super::{egui, work_panel_focus_button};
-    use crate::work_panel::Tab;
-
-    #[test]
-    fn open_tab_strip_scrolls_while_plus_and_panel_controls_stay_accessible() {
-        for width in [180.0, 260.0, 360.0, 520.0, 840.0] {
-            for show_focus in [false, true] {
-                let ctx = egui::Context::default();
-                for frame in 0..3 {
-                    let _ = ctx.run(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(width, 240.0),
-                            )),
-                            ..Default::default()
-                        },
-                        |ctx| {
-                            egui::CentralPanel::default().show(ctx, |ui| {
-                                let available = ui.available_rect_before_wrap();
-                                let controls_width = 28.0 * 2.0
-                                    + if show_focus { 32.0 } else { 0.0 }
-                                    + 32.0
-                                    + ui.spacing().item_spacing.x * 3.0;
-                                let tabs_width = (ui.available_width() - controls_width).max(1.0);
-                                let row = ui.horizontal(|ui| {
-                                    let tabs = ui.allocate_ui_with_layout(
-                                        egui::vec2(tabs_width, 34.0),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.set_width(tabs_width);
-                                            egui::ScrollArea::horizontal()
-                                                .id_salt("work-panel-open-tabs-test")
-                                                .auto_shrink([false, true])
-                                                .max_height(36.0)
-                                                .show(ui, |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        for tab in [
-                                                            Tab::Home,
-                                                            Tab::Browser,
-                                                            Tab::Journal,
-                                                            Tab::Ports,
-                                                            Tab::Output,
-                                                            Tab::Terminal,
-                                                        ] {
-                                                            let _ = ui.selectable_label(
-                                                                tab == Tab::Browser,
-                                                                tab.compact_label(),
-                                                            );
-                                                            if tab != Tab::Home {
-                                                                let _ = ui.small_button("×");
-                                                            }
-                                                        }
-                                                    });
-                                                });
-                                        },
-                                    );
-                                    let plus = ui.menu_button("+", |_| {});
-                                    let focus = if show_focus {
-                                        work_panel_focus_button(ui, true)
-                                    } else {
-                                        ui.allocate_response(
-                                            egui::vec2(0.0, 26.0),
-                                            egui::Sense::hover(),
-                                        )
-                                    };
-                                    let close = ui.button("×");
-                                    (tabs.response.rect, plus.response.rect, close.rect, focus)
-                                });
-                                let (tabs, plus, close, focus) = row.inner;
-
-                                assert!(
-                                    available.contains_rect(tabs),
-                                    "width {width}, focus {show_focus}, frame {frame}: tabs {tabs:?} outside {available:?}"
-                                );
-                                assert!(
-                                    available.contains_rect(plus),
-                                    "width {width}, focus {show_focus}, frame {frame}: plus {plus:?} outside {available:?}"
-                                );
-                                assert!(
-                                    available.contains_rect(close),
-                                    "width {width}, focus {show_focus}, frame {frame}: tabs_width={tabs_width}, controls_width={controls_width}, tabs={tabs:?}, plus={plus:?}, focus={:?}, close={close:?}, available={available:?}",
-                                    focus.rect
-                                );
-                                assert!(!tabs.intersects(plus));
-                                assert!(!plus.intersects(close));
-                                assert!(tabs.center().x < plus.center().x);
-                                assert!(plus.center().x < close.center().x);
-                                if show_focus {
-                                    assert!(available.contains_rect(focus.rect));
-                                    assert!(!focus.rect.intersects(plus));
-                                    assert!(focus.enabled());
-                                    assert!((focus.rect.width() - 28.0).abs() <= 0.1);
-                                    assert!((focus.rect.height() - 26.0).abs() <= 0.1);
-                                }
-                            });
-                        },
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
 mod work_panel_dock_control_tests {
     use super::{
         Screen, effective_work_panel_dock, studio_dock_click_toggles_panel_visibility,
@@ -2491,5 +2857,24 @@ mod work_panel_dock_control_tests {
                 assert_eq!(effective_work_panel_dock(screen, dock), dock);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod layout_preferences_save_policy_tests {
+    use super::{layout_save_result_is_current, layout_save_retry_delay};
+    use std::time::Duration;
+
+    #[test]
+    fn only_the_latest_preference_generation_can_apply_a_save_result() {
+        assert!(layout_save_result_is_current(7, 7));
+        assert!(!layout_save_result_is_current(6, 7));
+    }
+
+    #[test]
+    fn failed_saves_use_a_bounded_growing_retry_delay() {
+        assert_eq!(layout_save_retry_delay(1), Duration::from_secs(2));
+        assert_eq!(layout_save_retry_delay(2), Duration::from_secs(4));
+        assert_eq!(layout_save_retry_delay(8), Duration::from_secs(60));
     }
 }

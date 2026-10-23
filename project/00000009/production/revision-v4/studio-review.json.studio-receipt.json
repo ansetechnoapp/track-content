@@ -1,0 +1,998 @@
+{
+  "format": "track-content-studio-review-receipt-v1",
+  "schemaVersion": 1,
+  "status": "in_review",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "manifestSha256": "7cea4d41d21ba1aae6e286ba18dd50c8e77bf7d4b537e2441352147591bfc4e4",
+  "inputFingerprint": "3d346ebc44539b48e7cb5b0a57f60e678db24d4bad26fa35c39ea3449e5f374d",
+  "sceneCount": 12,
+  "videoCount": 0,
+  "boardRevision": 20,
+  "canApprove": true,
+  "approvalCurrent": false,
+  "receipts": [
+    {
+      "key": "plan",
+      "request_id": "14da07f5-a6b1-44c6-ae0f-6a35b80eb079",
+      "result": {
+        "plan": {
+          "board_revision": 8,
+          "planned": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "14da07f5-a6b1-44c6-ae0f-6a35b80eb079",
+          "scenes": [
+            {
+              "frames": [
+                {
+                  "corrections_to_verify": 0,
+                  "current": {
+                    "agent_id": "codex",
+                    "claim_id": null,
+                    "created_at_ms": 1791928183099,
+                    "decision_status": "accepted",
+                    "frame_id": "d51003d2-46a8-4acc-be55-ea3bf96691a7",
+                    "height": 1920,
+                    "image_available": true,
+                    "intent": "Tu attends peut-être de te sentir prêt. D’avoir plus d’énergie, plus de temps, moins de doutes. Devant toi, l’écran reste vide; les chaussures attendent près de la porte. La tâche paraît immense. Mais si tu attends que tout soit parfait, tu peux rester immobile longtemps.",
+                    "mime_type": "image/png",
+                    "motion_plan": "00:00–00:14,375 : ralentissement léger de la prise entière, poussée lente et filet de progression. Le repère de titre quitte l’image après 5,5 s.",
+                    "origin": "agent",
+                    "previous_revision_id": null,
+                    "relative_path": "production/design-frames/d51003d2-46a8-4acc-be55-ea3bf96691a7/427c6fba-3d9d-463e-a5a0-dcf07cbb08b7.png",
+                    "response_explanation": null,
+                    "revision_id": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+                    "revision_number": 1,
+                    "sha256": "6f2f4badf0d19699c8c251a10cb49c0c3a0a912925f53d0ff9b94f5315088c0f",
+                    "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\d51003d2-46a8-4acc-be55-ea3bf96691a7\\427c6fba-3d9d-463e-a5a0-dcf07cbb08b7.png",
+                    "visual_rationale": "Plan contemplatif dans la même pièce que les scènes suivantes. Le texte reste dans la partie murale; le personnage et son espace portent l’ouverture.",
+                    "width": 1080
+                  },
+                  "frame_id": "d51003d2-46a8-4acc-be55-ea3bf96691a7",
+                  "pending_corrections": 0,
+                  "revisions": [
+                    {
+                      "agent_id": "codex",
+                      "claim_id": null,
+                      "created_at_ms": 1791928183099,
+                      "decision_status": "accepted",
+                      "frame_id": "d51003d2-46a8-4acc-be55-ea3bf96691a7",
+                      "height": 1920,
+                      "image_available": true,
+                      "intent": "Tu attends peut-être de te sentir prêt. D’avoir plus d’énergie, plus de temps, moins de doutes. Devant toi, l’écran reste vide; les chaussures attendent près de la porte. La tâche paraît immense. Mais si tu attends que tout soit parfait, tu peux rester immobile longtemps.",
+                      "mime_type": "image/png",
+                      "motion_plan": "00:00–00:14,375 : ralentissement léger de la prise entière, poussée lente et filet de progression. Le repère de titre quitte l’image après 5,5 s.",
+                      "origin": "agent",
+                      "previous_revision_id": null,
+                      "relative_path": "production/design-frames/d51003d2-46a8-4acc-be55-ea3bf96691a7/427c6fba-3d9d-463e-a5a0-dcf07cbb08b7.png",
+                      "response_explanation": null,
+                      "revision_id": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+                      "revision_number": 1,
+                      "sha256": "6f2f4badf0d19699c8c251a10cb49c0c3a0a912925f53d0ff9b94f5315088c0f",
+                      "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\d51003d2-46a8-4acc-be55-ea3bf96691a7\\427c6fba-3d9d-463e-a5a0-dcf07cbb08b7.png",
+                      "visual_rationale": "Plan contemplatif dans la même pièce que les scènes suivantes. Le texte reste dans la partie murale; le personnage et son espace portent l’ouverture.",
+                      "width": 1080
+                    }
+                  ],
+                  "sequence": 1,
+                  "working_corrections": 0
+                }
+              ],
+              "scene_id": "06b7d0b3-7ecd-45ad-aa4c-c939deec39f7",
+              "sequence": 1,
+              "state": "proposal",
+              "title": "Attendre le moment parfait"
+            },
+            {
+              "frames": [
+                {
+                  "corrections_to_verify": 0,
+                  "current": {
+                    "agent_id": "codex",
+                    "claim_id": null,
+                    "created_at_ms": 1791928185669,
+                    "decision_status": "accepted",
+                    "frame_id": "8e0e812d-ed46-4ab0-b36a-f61fe7a84d19",
+                    "height": 1920,
+                    "image_available": true,
+                    "intent": "Aujourd’hui, ne change pas toute ta vie. Regarde autour de toi et choisis une seule chose qui compte. Ouvre le document. Mets tes chaussures. Écris la première phrase. Ce geste devient concret. Commence petit, mais commence pour de vrai.",
+                    "mime_type": "image/png",
+                    "motion_plan": "00:14,375–00:27,746 : fondu de 0,68 s depuis le plan contemplatif, puis progression continue dans la prise d’écriture et recadrage lent.",
+                    "origin": "agent",
+                    "previous_revision_id": null,
+                    "relative_path": "production/design-frames/8e0e812d-ed46-4ab0-b36a-f61fe7a84d19/d15ee0ff-4bf2-46f3-a012-61bf9c8f791f.png",
+                    "response_explanation": null,
+                    "revision_id": "d15ee0ff-4bf2-46f3-a012-61bf9c8f791f",
+                    "revision_number": 1,
+                    "sha256": "73ab048d97f689e5261a88cf4d14c58bf5726d3ef50b40b0e6549d230a62b296",
+                    "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\8e0e812d-ed46-4ab0-b36a-f61fe7a84d19\\d15ee0ff-4bf2-46f3-a012-61bf9c8f791f.png",
+                    "visual_rationale": "Plan filmé d’écriture. Même personne, même lumière, carnet visible; la voix explique les exemples d’une première action.",
+                    "width": 1080
+                  },
+                  "frame_id": "8e0e812d-ed46-4ab0-b36a-f61fe7a84d19",
+                  "pending_corrections": 0,
+                  "revisions": [
+                    {
+                      "agent_id": "codex",
+                      "claim_id": null,
+                      "created_at_ms": 1791928185669,
+                      "decision_status": "accepted",
+                      "frame_id": "8e0e812d-ed46-4ab0-b36a-f61fe7a84d19",
+                      "height": 1920,
+                      "image_available": true,
+                      "intent": "Aujourd’hui, ne change pas toute ta vie. Regarde autour de toi et choisis une seule chose qui compte. Ouvre le document. Mets tes chaussures. Écris la première phrase. Ce geste devient concret. Commence petit, mais commence pour de vrai.",
+                      "mime_type": "image/png",
+                      "motion_plan": "00:14,375–00:27,746 : fondu de 0,68 s depuis le plan contemplatif, puis progression continue dans la prise d’écriture et recadrage lent.",
+                      "origin": "agent",
+                      "previous_revision_id": null,
+                      "relative_path": "production/design-frames/8e0e812d-ed46-4ab0-b36a-f61fe7a84d19/d15ee0ff-4bf2-46f3-a012-61bf9c8f791f.png",
+                      "response_explanation": null,
+                      "revision_id": "d15ee0ff-4bf2-46f3-a012-61bf9c8f791f",
+                      "revision_number": 1,
+                      "sha256": "73ab048d97f689e5261a88cf4d14c58bf5726d3ef50b40b0e6549d230a62b296",
+                      "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\8e0e812d-ed46-4ab0-b36a-f61fe7a84d19\\d15ee0ff-4bf2-46f3-a012-61bf9c8f791f.png",
+                      "visual_rationale": "Plan filmé d’écriture. Même personne, même lumière, carnet visible; la voix explique les exemples d’une première action.",
+                      "width": 1080
+                    }
+                  ],
+                  "sequence": 1,
+                  "working_corrections": 0
+                }
+              ],
+              "scene_id": "aa8a3a6a-3eff-4d43-87d8-735cbcc8a947",
+              "sequence": 2,
+              "state": "proposal",
+              "title": "Un premier geste"
+            },
+            {
+              "frames": [
+                {
+                  "corrections_to_verify": 0,
+                  "current": {
+                    "agent_id": "codex",
+                    "claim_id": null,
+                    "created_at_ms": 1791928188203,
+                    "decision_status": "accepted",
+                    "frame_id": "acd7e653-add9-49f5-b4d2-79e98b359939",
+                    "height": 1920,
+                    "image_available": true,
+                    "intent": "Pendant 60 secondes, ne négocie pas avec le résultat. Respire. Sens tes pieds au sol; relâche tes épaules. Fais le premier geste, puis le suivant. Même lentement, tu avances.",
+                    "mime_type": "image/png",
+                    "motion_plan": "00:27,746–00:38,909 : continuité de la prise, déplacement lent du cadre, apparition puis disparition du repère « RESPIRER. PUIS AVANCER. ».",
+                    "origin": "agent",
+                    "previous_revision_id": null,
+                    "relative_path": "production/design-frames/acd7e653-add9-49f5-b4d2-79e98b359939/5912e860-df39-4f5a-a96e-2b035fc1cc3f.png",
+                    "response_explanation": null,
+                    "revision_id": "5912e860-df39-4f5a-a96e-2b035fc1cc3f",
+                    "revision_number": 1,
+                    "sha256": "092067a6d5bf8732db1b8a6a6d98a77ec66e92662dd743b92a79f2efd55dbd9b",
+                    "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\acd7e653-add9-49f5-b4d2-79e98b359939\\5912e860-df39-4f5a-a96e-2b035fc1cc3f.png",
+                    "visual_rationale": "La prise d’écriture continue dans le temps source. Le repère court rappelle le rythme du geste, tandis que les images restent au premier plan.",
+                    "width": 1080
+                  },
+                  "frame_id": "acd7e653-add9-49f5-b4d2-79e98b359939",
+                  "pending_corrections": 0,
+                  "revisions": [
+                    {
+                      "agent_id": "codex",
+                      "claim_id": null,
+                      "created_at_ms": 1791928188203,
+                      "decision_status": "accepted",
+                      "frame_id": "acd7e653-add9-49f5-b4d2-79e98b359939",
+                      "height": 1920,
+                      "image_available": true,
+                      "intent": "Pendant 60 secondes, ne négocie pas avec le résultat. Respire. Sens tes pieds au sol; relâche tes épaules. Fais le premier geste, puis le suivant. Même lentement, tu avances.",
+                      "mime_type": "image/png",
+                      "motion_plan": "00:27,746–00:38,909 : continuité de la prise, déplacement lent du cadre, apparition puis disparition du repère « RESPIRER. PUIS AVANCER. ».",
+                      "origin": "agent",
+                      "previous_revision_id": null,
+                      "relative_path": "production/design-frames/acd7e653-add9-49f5-b4d2-79e98b359939/5912e860-df39-4f5a-a96e-2b035fc1cc3f.png",
+                      "response_explanation": null,
+                      "revision_id": "5912e860-df39-4f5a-a96e-2b035fc1cc3f",
+                      "revision_number": 1,
+                      "sha256": "092067a6d5bf8732db1b8a6a6d98a77ec66e92662dd743b92a79f2efd55dbd9b",
+                      "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\acd7e653-add9-49f5-b4d2-79e98b359939\\5912e860-df39-4f5a-a96e-2b035fc1cc3f.png",
+                      "visual_rationale": "La prise d’écriture continue dans le temps source. Le repère court rappelle le rythme du geste, tandis que les images restent au premier plan.",
+                      "width": 1080
+                    }
+                  ],
+                  "sequence": 1,
+                  "working_corrections": 0
+                }
+              ],
+              "scene_id": "2dab02bc-8636-459b-9416-37b95cbcfd1a",
+              "sequence": 3,
+              "state": "proposal",
+              "title": "Respirer et avancer"
+            },
+            {
+              "frames": [
+                {
+                  "corrections_to_verify": 0,
+                  "current": {
+                    "agent_id": "codex",
+                    "claim_id": null,
+                    "created_at_ms": 1791928190091,
+                    "decision_status": "accepted",
+                    "frame_id": "bc0e5c76-189f-4a0c-b360-04f2024ff9c0",
+                    "height": 1920,
+                    "image_available": true,
+                    "intent": "Tu n’as pas besoin de promettre 6 mois. Observe ce qui a changé devant toi. Tu as seulement besoin de choisir ce que tu feras dans la minute qui vient. Choisis cette minute maintenant, sans exiger que le reste soit réglé.",
+                    "mime_type": "image/png",
+                    "motion_plan": "00:38,909–00:49,755 : poussée lente continue, nouveau repère de titre pendant 5,5 s, progression du filet des 60 secondes.",
+                    "origin": "agent",
+                    "previous_revision_id": null,
+                    "relative_path": "production/design-frames/bc0e5c76-189f-4a0c-b360-04f2024ff9c0/f00eabbc-939f-4628-ab68-e54fe468a95b.png",
+                    "response_explanation": null,
+                    "revision_id": "f00eabbc-939f-4628-ab68-e54fe468a95b",
+                    "revision_number": 1,
+                    "sha256": "1ca161ee8ee7372f2787e737260a0a8f2efde09c8bb7f55ef08caf8b5be4e69e",
+                    "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\bc0e5c76-189f-4a0c-b360-04f2024ff9c0\\f00eabbc-939f-4628-ab68-e54fe468a95b.png",
+                    "visual_rationale": "Le travail a commencé et la même prise se poursuit. Les titres sont brefs; la voix porte la décision de la minute qui vient.",
+                    "width": 1080
+                  },
+                  "frame_id": "bc0e5c76-189f-4a0c-b360-04f2024ff9c0",
+                  "pending_corrections": 0,
+                  "revisions": [
+                    {
+                      "agent_id": "codex",
+                      "claim_id": null,
+                      "created_at_ms": 1791928190091,
+                      "decision_status": "accepted",
+                      "frame_id": "bc0e5c76-189f-4a0c-b360-04f2024ff9c0",
+                      "height": 1920,
+                      "image_available": true,
+                      "intent": "Tu n’as pas besoin de promettre 6 mois. Observe ce qui a changé devant toi. Tu as seulement besoin de choisir ce que tu feras dans la minute qui vient. Choisis cette minute maintenant, sans exiger que le reste soit réglé.",
+                      "mime_type": "image/png",
+                      "motion_plan": "00:38,909–00:49,755 : poussée lente continue, nouveau repère de titre pendant 5,5 s, progression du filet des 60 secondes.",
+                      "origin": "agent",
+                      "previous_revision_id": null,
+                      "relative_path": "production/design-frames/bc0e5c76-189f-4a0c-b360-04f2024ff9c0/f00eabbc-939f-4628-ab68-e54fe468a95b.png",
+                      "response_explanation": null,
+                      "revision_id": "f00eabbc-939f-4628-ab68-e54fe468a95b",
+                      "revision_number": 1,
+                      "sha256": "1ca161ee8ee7372f2787e737260a0a8f2efde09c8bb7f55ef08caf8b5be4e69e",
+                      "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\bc0e5c76-189f-4a0c-b360-04f2024ff9c0\\f00eabbc-939f-4628-ab68-e54fe468a95b.png",
+                      "visual_rationale": "Le travail a commencé et la même prise se poursuit. Les titres sont brefs; la voix porte la décision de la minute qui vient.",
+                      "width": 1080
+                    }
+                  ],
+                  "sequence": 1,
+                  "working_corrections": 0
+                }
+              ],
+              "scene_id": "186522d0-9e5b-4ebf-973c-4f01cda772fd",
+              "sequence": 4,
+              "state": "proposal",
+              "title": "Choisir la minute"
+            },
+            {
+              "frames": [
+                {
+                  "corrections_to_verify": 0,
+                  "current": {
+                    "agent_id": "codex",
+                    "claim_id": null,
+                    "created_at_ms": 1791930349603,
+                    "decision_status": "accepted",
+                    "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+                    "height": 1920,
+                    "image_available": true,
+                    "intent": "Quand elle sera passée, tu auras quelque chose que l’attente ne t’offre jamais : un début. Et demain, recommence. Pas parce que tu te sens prêt. Parce que tu as déjà commencé.",
+                    "mime_type": "image/png",
+                    "motion_plan": "00:49,755–01:00 : fondu de 0,68 s vers la dernière prise, déplacement discret du cadre et fondu final de 0,72 s après la fin de la voix.",
+                    "origin": "agent",
+                    "previous_revision_id": "697dfca6-2475-402b-854a-a3eb82fa0fb3",
+                    "relative_path": "production/design-frames/c8adbe08-8b2c-4f7f-aaf9-833551d08e5e/f7ccbd2e-75ed-462e-9040-60d3d6b366e0.png",
+                    "response_explanation": null,
+                    "revision_id": "f7ccbd2e-75ed-462e-9040-60d3d6b366e0",
+                    "revision_number": 2,
+                    "sha256": "6bcd0b17930fc6ef9b425e7a2797e65b8eef2a0052b3107f7597a00f1c6fda49",
+                    "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\c8adbe08-8b2c-4f7f-aaf9-833551d08e5e\\f7ccbd2e-75ed-462e-9040-60d3d6b366e0.png",
+                    "visual_rationale": "La personne revient dans la même pièce avec une tasse, puis se rapproche du bureau. Ce retour donne une image concrète de « demain, recommence »; le titre rappelle le premier geste déjà accompli.",
+                    "width": 1080
+                  },
+                  "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+                  "pending_corrections": 0,
+                  "revisions": [
+                    {
+                      "agent_id": "codex",
+                      "claim_id": null,
+                      "created_at_ms": 1791928191841,
+                      "decision_status": "proposed",
+                      "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+                      "height": 1920,
+                      "image_available": true,
+                      "intent": "Quand elle sera passée, tu auras quelque chose que l’attente ne t’offre jamais : un début. Et demain, recommence. Pas parce que tu te sens prêt. Parce que tu as déjà commencé.",
+                      "mime_type": "image/png",
+                      "motion_plan": "00:49,755–01:00 : fondu de 0,68 s vers la dernière prise, déplacement discret du cadre et fondu final de 0,72 s après la fin de la voix.",
+                      "origin": "agent",
+                      "previous_revision_id": null,
+                      "relative_path": "production/design-frames/c8adbe08-8b2c-4f7f-aaf9-833551d08e5e/697dfca6-2475-402b-854a-a3eb82fa0fb3.png",
+                      "response_explanation": null,
+                      "revision_id": "697dfca6-2475-402b-854a-a3eb82fa0fb3",
+                      "revision_number": 1,
+                      "sha256": "6bcd0b17930fc6ef9b425e7a2797e65b8eef2a0052b3107f7597a00f1c6fda49",
+                      "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\c8adbe08-8b2c-4f7f-aaf9-833551d08e5e\\697dfca6-2475-402b-854a-a3eb82fa0fb3.png",
+                      "visual_rationale": "Changement de point de vue dans la même pièce. Le plan final montre le travail déjà engagé et conclut avec le repère « TU AS DÉJÀ COMMENCÉ. ».",
+                      "width": 1080
+                    },
+                    {
+                      "agent_id": "codex",
+                      "claim_id": null,
+                      "created_at_ms": 1791930349603,
+                      "decision_status": "accepted",
+                      "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+                      "height": 1920,
+                      "image_available": true,
+                      "intent": "Quand elle sera passée, tu auras quelque chose que l’attente ne t’offre jamais : un début. Et demain, recommence. Pas parce que tu te sens prêt. Parce que tu as déjà commencé.",
+                      "mime_type": "image/png",
+                      "motion_plan": "00:49,755–01:00 : fondu de 0,68 s vers la dernière prise, déplacement discret du cadre et fondu final de 0,72 s après la fin de la voix.",
+                      "origin": "agent",
+                      "previous_revision_id": "697dfca6-2475-402b-854a-a3eb82fa0fb3",
+                      "relative_path": "production/design-frames/c8adbe08-8b2c-4f7f-aaf9-833551d08e5e/f7ccbd2e-75ed-462e-9040-60d3d6b366e0.png",
+                      "response_explanation": null,
+                      "revision_id": "f7ccbd2e-75ed-462e-9040-60d3d6b366e0",
+                      "revision_number": 2,
+                      "sha256": "6bcd0b17930fc6ef9b425e7a2797e65b8eef2a0052b3107f7597a00f1c6fda49",
+                      "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\c8adbe08-8b2c-4f7f-aaf9-833551d08e5e\\f7ccbd2e-75ed-462e-9040-60d3d6b366e0.png",
+                      "visual_rationale": "La personne revient dans la même pièce avec une tasse, puis se rapproche du bureau. Ce retour donne une image concrète de « demain, recommence »; le titre rappelle le premier geste déjà accompli.",
+                      "width": 1080
+                    }
+                  ],
+                  "sequence": 1,
+                  "working_corrections": 0
+                }
+              ],
+              "scene_id": "2fb8ae2f-4fe4-49cd-b542-c3d4897c6157",
+              "sequence": 5,
+              "state": "proposal",
+              "title": "Un début réel"
+            },
+            {
+              "frames": [],
+              "scene_id": "e7543a67-a6d8-4d2f-8ef1-c9806498773d",
+              "sequence": 6,
+              "state": "preparing",
+              "title": "V4 · Commencer petit"
+            },
+            {
+              "frames": [],
+              "scene_id": "cef24019-7cac-4f22-8792-645715f329ba",
+              "sequence": 7,
+              "state": "preparing",
+              "title": "V4 · Une minute pour respirer"
+            },
+            {
+              "frames": [],
+              "scene_id": "65035bc4-7e7b-45b6-bbae-79b3b6ec6657",
+              "sequence": 8,
+              "state": "preparing",
+              "title": "V4 · Sentir puis avancer"
+            },
+            {
+              "frames": [],
+              "scene_id": "210aef5d-a866-4c72-96b1-27a3e8ec787b",
+              "sequence": 9,
+              "state": "preparing",
+              "title": "V4 · Ce qui a changé"
+            },
+            {
+              "frames": [],
+              "scene_id": "59aca3eb-4205-4e68-b9a2-e5abb847544c",
+              "sequence": 10,
+              "state": "preparing",
+              "title": "V4 · Choisir maintenant"
+            },
+            {
+              "frames": [],
+              "scene_id": "31e22f12-629c-40b3-80e6-38dd5d9956ce",
+              "sequence": 11,
+              "state": "preparing",
+              "title": "V4 · Un début"
+            },
+            {
+              "frames": [],
+              "scene_id": "923c1678-ff6b-4deb-a96d-f49e5465a263",
+              "sequence": 12,
+              "state": "preparing",
+              "title": "V4 · Recommencer"
+            }
+          ]
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-1",
+      "request_id": "5f43e7fa-f317-4075-b5b5-a6b71e37ab14",
+      "result": {
+        "receipt": {
+          "board_revision": 9,
+          "frame_id": "d51003d2-46a8-4acc-be55-ea3bf96691a7",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "5f43e7fa-f317-4075-b5b5-a6b71e37ab14",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350338512,
+            "decision_status": "proposed",
+            "frame_id": "d51003d2-46a8-4acc-be55-ea3bf96691a7",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Attendre de se sentir prêt : plus d’énergie, plus de temps, moins de doutes.",
+            "mime_type": "image/png",
+            "motion_plan": "0.000–5.300 s. 0–1 s : Masques typographiques du titre; la première carte d’énergie monte dans le cadre. 1–2 s : Les cartes temps et doute rejoignent l’énergie; la batterie commence à se remplir. 2–3 s : Remplissage de batterie et rotation de l’aiguille; le doute se dessine en trois boucles. 3–4 s : Les boucles se déploient; un crochet rassemble les trois conditions attendues. 4–5 s : Le crochet se referme et conduit le regard vers la question de départ. 5–6 s : Le bord oblique traverse le cadre et devient l’écran illustré du document vide. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+            "relative_path": "production/design-frames/d51003d2-46a8-4acc-be55-ea3bf96691a7/f5183886-5806-47e3-9943-81f81d888013.png",
+            "response_explanation": null,
+            "revision_id": "f5183886-5806-47e3-9943-81f81d888013",
+            "revision_number": 2,
+            "sha256": "b3644f399695f9fe25fe74b1ddaeb38061414ea31bd8e0293cb31095e1437363",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\d51003d2-46a8-4acc-be55-ea3bf96691a7\\f5183886-5806-47e3-9943-81f81d888013.png",
+            "visual_rationale": "V4 — V4 · Le moment parfait. B-roll en plein cadre et feuille illustrée : batterie, cadran et boucle du doute ont chacun un geste lié à une condition de départ.",
+            "width": 1080
+          },
+          "scene_id": "06b7d0b3-7ecd-45ad-aa4c-c939deec39f7",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-2",
+      "request_id": "120ac43f-027d-4e56-8915-04eb2a5486cc",
+      "result": {
+        "receipt": {
+          "board_revision": 10,
+          "frame_id": "8e0e812d-ed46-4ab0-b36a-f61fe7a84d19",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "120ac43f-027d-4e56-8915-04eb2a5486cc",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350339429,
+            "decision_status": "proposed",
+            "frame_id": "8e0e812d-ed46-4ab0-b36a-f61fe7a84d19",
+            "height": 1920,
+            "image_available": true,
+            "intent": "L’écran reste vide; les chaussures attendent près de la porte.",
+            "mime_type": "image/png",
+            "motion_plan": "5.300–9.200 s. 5–6 s : Le bord oblique traverse le cadre et devient l’écran illustré du document vide. 6–7 s : Le contour du portable et la ligne du socle se terminent; son écran glisse hors champ. 7–8 s : Les chaussures en découpage entrent; une semelle se pose et la seconde se soulève. 8–9 s : Les chaussures rejoignent leur ligne de sol; une flèche désigne le départ. 9–10 s : L’axe de la flèche ouvre le raccord; un grand volume apparaît et commence à pivoter. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": "d15ee0ff-4bf2-46f3-a012-61bf9c8f791f",
+            "relative_path": "production/design-frames/8e0e812d-ed46-4ab0-b36a-f61fe7a84d19/eb439755-2f2e-4075-89fc-ccbc70eb51af.png",
+            "response_explanation": null,
+            "revision_id": "eb439755-2f2e-4075-89fc-ccbc70eb51af",
+            "revision_number": 2,
+            "sha256": "bdfc0cc3b63687bb989e92c3bda922e4953bb95dd4f4234154e2dff819090539",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\8e0e812d-ed46-4ab0-b36a-f61fe7a84d19\\eb439755-2f2e-4075-89fc-ccbc70eb51af.png",
+            "visual_rationale": "V4 — V4 · Ce qui attend. Affiche claire et fenêtre filmée : le document vide passe aux chaussures découpées pour matérialiser l’attente.",
+            "width": 1080
+          },
+          "scene_id": "aa8a3a6a-3eff-4d43-87d8-735cbcc8a947",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-3",
+      "request_id": "d82f2c97-0605-4402-8931-4d2083864d9b",
+      "result": {
+        "receipt": {
+          "board_revision": 11,
+          "frame_id": "acd7e653-add9-49f5-b4d2-79e98b359939",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "d82f2c97-0605-4402-8931-4d2083864d9b",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350340494,
+            "decision_status": "proposed",
+            "frame_id": "acd7e653-add9-49f5-b4d2-79e98b359939",
+            "height": 1920,
+            "image_available": true,
+            "intent": "La tâche paraît immense et attendre la perfection peut immobiliser.",
+            "mime_type": "image/png",
+            "motion_plan": "9.200–14.375 s. 9–10 s : L’axe de la flèche ouvre le raccord; un grand volume apparaît et commence à pivoter. 10–11 s : La rotation du volume montre ses faces et le poids de la tâche globale. 11–12 s : Le grand volume se fragmente en six blocs qui prennent des directions distinctes. 12–13 s : Le mot PARFAIT reçoit un trait de refus; le groupe de blocs se disperse. 13–14 s : Un seul bloc reste, se centre et grandit pour devenir l’action choisie. 14–15 s : Le bord du bloc entraîne le masque vers six fiches d’idées. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": "5912e860-df39-4f5a-a96e-2b035fc1cc3f",
+            "relative_path": "production/design-frames/acd7e653-add9-49f5-b4d2-79e98b359939/d8b3450e-d839-497c-b8b1-fb8b38298ca7.png",
+            "response_explanation": null,
+            "revision_id": "d8b3450e-d839-497c-b8b1-fb8b38298ca7",
+            "revision_number": 2,
+            "sha256": "c562a87bd6613d041cb9a92544c65b3647fac6a04dc1fa4e04c36f9d03477d8d",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\acd7e653-add9-49f5-b4d2-79e98b359939\\d8b3450e-d839-497c-b8b1-fb8b38298ca7.png",
+            "visual_rationale": "V4 — V4 · Réduire la montagne. Affiche sombre avec bande filmée : un volume projeté en perspective se fragmente; un seul bloc reste après le refus de la perfection.",
+            "width": 1080
+          },
+          "scene_id": "2dab02bc-8636-459b-9416-37b95cbcfd1a",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-4",
+      "request_id": "ea81649d-6220-4202-863a-4a51f7ced93b",
+      "result": {
+        "receipt": {
+          "board_revision": 12,
+          "frame_id": "bc0e5c76-189f-4a0c-b360-04f2024ff9c0",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "ea81649d-6220-4202-863a-4a51f7ced93b",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350342143,
+            "decision_status": "proposed",
+            "frame_id": "bc0e5c76-189f-4a0c-b360-04f2024ff9c0",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Ne pas changer toute sa vie : regarder et choisir une seule chose qui compte.",
+            "mime_type": "image/png",
+            "motion_plan": "14.375–19.500 s. 14–15 s : Le bord du bloc entraîne le masque vers six fiches d’idées. 15–16 s : Les six fiches se déploient en grille, leurs libellés deviennent lisibles. 16–17 s : Un cadre de sélection parcourt les fiches et réduit le champ de recherche. 17–18 s : Le cadre rejoint UNE CHOSE; les autres fiches s’effacent et reculent. 18–19 s : La fiche choisie rejoint le centre; son cercle et sa coche se construisent. 19–20 s : La coche termine le choix; elle conduit au premier exemple concret par le raccord. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": "f00eabbc-939f-4628-ab68-e54fe468a95b",
+            "relative_path": "production/design-frames/bc0e5c76-189f-4a0c-b360-04f2024ff9c0/fb95a567-f73c-41d4-a3a3-eed7d6d102c2.png",
+            "response_explanation": null,
+            "revision_id": "fb95a567-f73c-41d4-a3a3-eed7d6d102c2",
+            "revision_number": 2,
+            "sha256": "88698db348d7ee768a49e0c20e4b1997b1777f862b9fb33e9223b84aa72ad7d4",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\bc0e5c76-189f-4a0c-b360-04f2024ff9c0\\fb95a567-f73c-41d4-a3a3-eed7d6d102c2.png",
+            "visual_rationale": "V4 — V4 · Choisir une chose. Grille de fiches au-dessus du B-roll; le cadre parcourt les idées, sélectionne une fiche et rassemble le regard sur UNE CHOSE.",
+            "width": 1080
+          },
+          "scene_id": "186522d0-9e5b-4ebf-973c-4f01cda772fd",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-5",
+      "request_id": "98a4d392-e796-4655-8caf-9207cba305f4",
+      "result": {
+        "receipt": {
+          "board_revision": 13,
+          "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "98a4d392-e796-4655-8caf-9207cba305f4",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350343284,
+            "decision_status": "proposed",
+            "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Ouvrir le document, mettre ses chaussures et écrire la première phrase : le geste devient concret.",
+            "mime_type": "image/png",
+            "motion_plan": "19.500–24.600 s. 19–20 s : La coche termine le choix; elle conduit au premier exemple concret par le raccord. 20–21 s : Un document s’ouvre, ses lignes se tracent et une flèche accompagne l’ouverture. 21–22 s : Le document passe aux chaussures; les deux pieds alternent leur mouvement de départ. 22–23 s : Les chaussures laissent place au carnet; un crayon accompagne le premier trait. 23–24 s : Les lignes du carnet se complètent; le geste se résout en coche et cercle. 24–25 s : Le cercle achève CONCRET puis ouvre les trois marches du premier pas. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": "f7ccbd2e-75ed-462e-9040-60d3d6b366e0",
+            "relative_path": "production/design-frames/c8adbe08-8b2c-4f7f-aaf9-833551d08e5e/8db1f5bd-a21c-490e-9b6d-02434c9ae05b.png",
+            "response_explanation": null,
+            "revision_id": "8db1f5bd-a21c-490e-9b6d-02434c9ae05b",
+            "revision_number": 3,
+            "sha256": "81ebfc33dd38e82f78002d86d17f7afe2464656d33d025ab170c00609b8ccacc",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\c8adbe08-8b2c-4f7f-aaf9-833551d08e5e\\8db1f5bd-a21c-490e-9b6d-02434c9ae05b.png",
+            "visual_rationale": "V4 — V4 · Faire le geste. Fenêtre filmée d’écriture et exemples vectoriels : document, chaussures puis carnet et crayon se succèdent selon les mots de la voix.",
+            "width": 1080
+          },
+          "scene_id": "2fb8ae2f-4fe4-49cd-b542-c3d4897c6157",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-6",
+      "request_id": "b4a87a08-09a7-464b-8125-132fa3f2e361",
+      "result": {
+        "receipt": {
+          "board_revision": 14,
+          "frame_id": "b5acfce7-0994-4ff4-a69f-b3dc0a0e0ad0",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "b4a87a08-09a7-464b-8125-132fa3f2e361",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350344548,
+            "decision_status": "proposed",
+            "frame_id": "b5acfce7-0994-4ff4-a69f-b3dc0a0e0ad0",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Commencer petit, mais commencer pour de vrai.",
+            "mime_type": "image/png",
+            "motion_plan": "24.600–27.746 s. 24–25 s : Le cercle achève CONCRET puis ouvre les trois marches du premier pas. 25–26 s : La première marche se pose; la chaussure suit le tracé vers la suivante. 26–27 s : Les deuxième et troisième marches se construisent; le trajet monte. 27–28 s : Le petit pas se termine; son mouvement ouvre le cercle des soixante secondes. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": null,
+            "relative_path": "production/design-frames/b5acfce7-0994-4ff4-a69f-b3dc0a0e0ad0/1485fdbe-1aec-42f6-84e2-1113f69effa8.png",
+            "response_explanation": null,
+            "revision_id": "1485fdbe-1aec-42f6-84e2-1113f69effa8",
+            "revision_number": 1,
+            "sha256": "85e5c2d86063566eecd5e798352299dafbac9eec1675abcf030d9a23bb1c9049",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\b5acfce7-0994-4ff4-a69f-b3dc0a0e0ad0\\1485fdbe-1aec-42f6-84e2-1113f69effa8.png",
+            "visual_rationale": "Affiche sombre, chaussure découpée et marches : un tracé se construit et le petit pas le suit vers une réalisation tangible.",
+            "width": 1080
+          },
+          "scene_id": "e7543a67-a6d8-4d2f-8ef1-c9806498773d",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-7",
+      "request_id": "34e77a1d-2d6f-498d-9d51-221ef4cc732e",
+      "result": {
+        "receipt": {
+          "board_revision": 15,
+          "frame_id": "3098b84d-5869-4fcf-ab4b-821e3e2db4a0",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "34e77a1d-2d6f-498d-9d51-221ef4cc732e",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350345538,
+            "decision_status": "proposed",
+            "frame_id": "3098b84d-5869-4fcf-ab4b-821e3e2db4a0",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Pendant soixante secondes, laisser le résultat et respirer.",
+            "mime_type": "image/png",
+            "motion_plan": "27.746–32.400 s. 27–28 s : Le petit pas se termine; son mouvement ouvre le cercle des soixante secondes. 28–29 s : Le cercle se dessine autour de 60; les graduations arrivent successivement. 29–30 s : Le cercle se ferme; le mot RÉSULTAT arrive sous le nombre. 30–31 s : Le résultat est barré; le cercle commence à s’élargir pour la respiration. 31–32 s : L’expansion du cercle accompagne RESPIRE; le mouvement guide vers le corps. 32–33 s : La transition révèle la silhouette et ses deux appuis au sol. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": null,
+            "relative_path": "production/design-frames/3098b84d-5869-4fcf-ab4b-821e3e2db4a0/2d51e52d-22d5-42a9-b4f7-51a6dc0285a0.png",
+            "response_explanation": null,
+            "revision_id": "2d51e52d-22d5-42a9-b4f7-51a6dc0285a0",
+            "revision_number": 1,
+            "sha256": "c351829b48d03b628c5aa95715baa6bc058471aca8ba21b8a53596e1328d3e0b",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\3098b84d-5869-4fcf-ab4b-821e3e2db4a0\\2d51e52d-22d5-42a9-b4f7-51a6dc0285a0.png",
+            "visual_rationale": "Affiche claire, 60 monumental et cercle dessiné; le résultat est barré, puis le cercle s’ouvre à la respiration.",
+            "width": 1080
+          },
+          "scene_id": "cef24019-7cac-4f22-8792-645715f329ba",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-8",
+      "request_id": "f47c4204-2890-4779-8d04-83b76002be8f",
+      "result": {
+        "receipt": {
+          "board_revision": 16,
+          "frame_id": "6bfbc9ee-2119-4b58-868a-67029510ce8d",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "f47c4204-2890-4779-8d04-83b76002be8f",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350347216,
+            "decision_status": "proposed",
+            "frame_id": "6bfbc9ee-2119-4b58-868a-67029510ce8d",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Sentir ses pieds, relâcher les épaules, faire un geste puis le suivant.",
+            "mime_type": "image/png",
+            "motion_plan": "32.400–38.909 s. 32–33 s : La transition révèle la silhouette et ses deux appuis au sol. 33–34 s : Les flèches descendent; la ligne des épaules se relâche. 34–35 s : Les épaules terminent leur descente; la silhouette prépare son passage au trajet. 35–36 s : La silhouette devient un chemin; le premier repère et le premier pas apparaissent. 36–37 s : La chaussure passe au deuxième repère et la ligne révèle la relation suivante. 37–38 s : Le troisième repère se construit; le pas suit le tracé vers le haut. 38–39 s : Le dernier segment est révélé; le déplacement prépare le raccord vers les mois. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": null,
+            "relative_path": "production/design-frames/6bfbc9ee-2119-4b58-868a-67029510ce8d/f2b7f568-33ad-4ebe-98cc-1b298793281f.png",
+            "response_explanation": null,
+            "revision_id": "f2b7f568-33ad-4ebe-98cc-1b298793281f",
+            "revision_number": 1,
+            "sha256": "09750dc3cb378c6d1eb39f157dd9f85f71fe73427c8dbb45e0a1587a24dbc25a",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\6bfbc9ee-2119-4b58-868a-67029510ce8d\\f2b7f568-33ad-4ebe-98cc-1b298793281f.png",
+            "visual_rationale": "B-roll et silhouette dessinée : appuis au sol, descente des épaules, puis transformation vers un trajet de pas numérotés.",
+            "width": 1080
+          },
+          "scene_id": "65035bc4-7e7b-45b6-bbae-79b3b6ec6657",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-9",
+      "request_id": "07b7b1a1-468d-411a-939a-55c61bf965a9",
+      "result": {
+        "receipt": {
+          "board_revision": 17,
+          "frame_id": "0ee4b183-df0c-449c-ac36-dc949db6909c",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "07b7b1a1-468d-411a-939a-55c61bf965a9",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350348322,
+            "decision_status": "proposed",
+            "frame_id": "0ee4b183-df0c-449c-ac36-dc949db6909c",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Aucune promesse de six mois : observer ce qui a déjà changé.",
+            "mime_type": "image/png",
+            "motion_plan": "38.909–43.300 s. 38–39 s : Le dernier segment est révélé; le déplacement prépare le raccord vers les mois. 39–40 s : Les six pages du calendrier se déploient dans un nouvel espace sombre. 40–41 s : Le repère SIX MOIS est barré; les pages commencent à se replier. 41–42 s : Le calendrier se retire au profit du document AVANT / APRÈS. 42–43 s : Les lignes du document et sa coche montrent la première différence tangible. 43–44 s : Le document prépare le raccord; trois options temporelles entrent dans le cadre. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": null,
+            "relative_path": "production/design-frames/0ee4b183-df0c-449c-ac36-dc949db6909c/e10ddb95-5ad5-476f-a398-7d127f53bdef.png",
+            "response_explanation": null,
+            "revision_id": "e10ddb95-5ad5-476f-a398-7d127f53bdef",
+            "revision_number": 1,
+            "sha256": "5d68605c9044dec9d37e3c3b94a87588d9d6816cfb668a3a304ff731c96978be",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\0ee4b183-df0c-449c-ac36-dc949db6909c\\e10ddb95-5ad5-476f-a398-7d127f53bdef.png",
+            "visual_rationale": "Six pages de calendrier sont repliées; deux documents illustrés AVANT et APRÈS montrent une zone vide puis les premiers traits et leur coche.",
+            "width": 1080
+          },
+          "scene_id": "210aef5d-a866-4c72-96b1-27a3e8ec787b",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-10",
+      "request_id": "2ed5bcca-8d05-41bc-8d71-3c1ee3251782",
+      "result": {
+        "receipt": {
+          "board_revision": 18,
+          "frame_id": "d6f001df-d8c9-4f33-a95b-376972b73f69",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "2ed5bcca-8d05-41bc-8d71-3c1ee3251782",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350349359,
+            "decision_status": "proposed",
+            "frame_id": "d6f001df-d8c9-4f33-a95b-376972b73f69",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Choisir ce que l’on fait dans la minute qui vient, dès maintenant.",
+            "mime_type": "image/png",
+            "motion_plan": "43.300–49.755 s. 43–44 s : Le document prépare le raccord; trois options temporelles entrent dans le cadre. 44–45 s : Les cartes APRÈS, DEMAIN et MAINTENANT se mettent en place. 45–46 s : La sélection rapproche MAINTENANT et déplace les autres choix vers le fond. 46–47 s : La carte active se centre; le cercle de la minute commence à se tracer. 47–48 s : La coche confirme MAINTENANT; cercle et petits traits prolongent cette décision. 48–49 s : Les traits passent à travers la scène; le cercle progresse vers sa fermeture. 49–50 s : Le cercle se termine; le bord actif ouvre le trajet vers le début réalisé. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": null,
+            "relative_path": "production/design-frames/d6f001df-d8c9-4f33-a95b-376972b73f69/77388a50-bdd4-4427-8b77-f76e821cfb51.png",
+            "response_explanation": null,
+            "revision_id": "77388a50-bdd4-4427-8b77-f76e821cfb51",
+            "revision_number": 1,
+            "sha256": "77b6a002a708b1c5aa2ff28d3974a55324d3cf8a7c57f9b728f9056cf53f55c8",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\d6f001df-d8c9-4f33-a95b-376972b73f69\\77388a50-bdd4-4427-8b77-f76e821cfb51.png",
+            "visual_rationale": "Les cartes temporelles convergent vers MAINTENANT; le cercle et la coche construisent le choix de la minute.",
+            "width": 1080
+          },
+          "scene_id": "59aca3eb-4205-4e68-b9a2-e5abb847544c",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-11",
+      "request_id": "fdd31e47-87f3-49d9-97b1-df8c2fe48fe9",
+      "result": {
+        "receipt": {
+          "board_revision": 19,
+          "frame_id": "f7c494bb-f001-45fd-8743-1d291f531c5e",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "fdd31e47-87f3-49d9-97b1-df8c2fe48fe9",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350350902,
+            "decision_status": "proposed",
+            "frame_id": "f7c494bb-f001-45fd-8743-1d291f531c5e",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Obtenir ce que l’attente ne donne jamais : un début.",
+            "mime_type": "image/png",
+            "motion_plan": "49.755–54.400 s. 49–50 s : Le cercle se termine; le bord actif ouvre le trajet vers le début réalisé. 50–51 s : Le compteur 60 se construit et sa ligne de liaison avance. 51–52 s : La liaison rejoint la zone du résultat; le masque commence à révéler DÉBUT. 52–53 s : Le mot DÉBUT se découvre; son soulignement prend le relais. 53–54 s : Le soulignement traverse le résultat; une coche confirme le début. 54–55 s : Le geste de confirmation entraîne le raccord vers les jours qui suivent. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": null,
+            "relative_path": "production/design-frames/f7c494bb-f001-45fd-8743-1d291f531c5e/5a088664-fe15-4a36-8c32-f86a7f86cff3.png",
+            "response_explanation": null,
+            "revision_id": "5a088664-fe15-4a36-8c32-f86a7f86cff3",
+            "revision_number": 1,
+            "sha256": "5625cc17923c20e3d7a1656ec6b6e66b8aac487b9c93bf7b4e6df8bc86fc2e79",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\f7c494bb-f001-45fd-8743-1d291f531c5e\\5a088664-fe15-4a36-8c32-f86a7f86cff3.png",
+            "visual_rationale": "Le cercle 60 prolonge sa ligne vers DÉBUT; révélation, soulignement et coche matérialisent un résultat déjà présent.",
+            "width": 1080
+          },
+          "scene_id": "31e22f12-629c-40b3-80e6-38dd5d9956ce",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-12",
+      "request_id": "2d9f7337-6d70-41f5-be4d-2874a1d392c9",
+      "result": {
+        "receipt": {
+          "board_revision": 20,
+          "frame_id": "6ff4ca69-56fe-47b0-95cd-fa80c5ab1fd9",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "2d9f7337-6d70-41f5-be4d-2874a1d392c9",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1792350351978,
+            "decision_status": "proposed",
+            "frame_id": "6ff4ca69-56fe-47b0-95cd-fa80c5ab1fd9",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Recommencer demain parce que le premier geste a déjà été fait.",
+            "mime_type": "image/png",
+            "motion_plan": "54.400–60.000 s. 54–55 s : Le geste de confirmation entraîne le raccord vers les jours qui suivent. 55–56 s : Les pages 01, 02 et 03 se révèlent successivement. 56–57 s : Les pages achèvent leur pose; une liaison revient du premier jour au suivant. 57–58 s : La flèche boucle et RECOMMENCE se révèle; le trait final s’amorce. 58–59 s : Le trait se transforme en coche puis prolonge la direction de COMMENCÉ. 59–60 s : La liaison termine sa course; la fermeture en encre conclut la vidéo. Repères sonores et partition complète dans production/revision-v4/storyboard.md; lecture temporelle à effectuer après validation de la planche et encodage.",
+            "origin": "agent",
+            "previous_revision_id": null,
+            "relative_path": "production/design-frames/6ff4ca69-56fe-47b0-95cd-fa80c5ab1fd9/8d7cedc5-3796-47b6-bbe6-76f314349cf9.png",
+            "response_explanation": null,
+            "revision_id": "8d7cedc5-3796-47b6-bbe6-76f314349cf9",
+            "revision_number": 1,
+            "sha256": "fabae558485ee8d815bcd9b4273c588aefa21d01fa70b3d46365654768570e01",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\6ff4ca69-56fe-47b0-95cd-fa80c5ab1fd9\\8d7cedc5-3796-47b6-bbe6-76f314349cf9.png",
+            "visual_rationale": "Trois jours se déploient au-dessus de la bande filmée; une flèche les relie et le trait final confirme la répétition du geste.",
+            "width": 1080
+          },
+          "scene_id": "923c1678-ff6b-4deb-a96d-f49e5465a263",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    }
+  ],
+  "reveal": {
+    "completed_at_ms": 1792350353241,
+    "expires_at_ms": 1792350367796,
+    "request_id": "00111cc2-f248-4b6c-93b3-ff99713b4927",
+    "requested_at_ms": 1792350352796,
+    "result": {
+      "ok": true,
+      "value": {
+        "disposition": "deferred",
+        "state": {
+          "browser_discovery": "browser cdp",
+          "browser_profiles": {
+            "active_session_id": null,
+            "runtime": {
+              "active_page_id": null,
+              "attempt_log_directory": null,
+              "background_ready": false,
+              "background_requested": true,
+              "closing_error": null,
+              "controlled": false,
+              "error": "Runtime CEF incompatible : manifeste C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\runtime/cef/154.0.34\\runtime.json, protocole attendu 3, CEF 154.0.34 / Chromium 154.0.8037.98.",
+              "generation": 2,
+              "ipc_connected": false,
+              "page_view_attached": false,
+              "pages": [],
+              "pending_open": false,
+              "pending_snapshot_load": false,
+              "pending_startup_pages": 1,
+              "presentation_phase": "hidden",
+              "presentation_revision": 0,
+              "process_alive": false,
+              "process_id": null,
+              "restore_on_next_open": false,
+              "restore_tabs_enabled": true,
+              "restoring": false,
+              "retry_available": true,
+              "runtime_identity": null,
+              "runtime_identity_validation": "failed",
+              "snapshot_restore_generation": null,
+              "startup_generation": null,
+              "state": "stopped",
+              "status": "Runtime CEF incompatible : manifeste C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\runtime/cef/154.0.34\\runtime.json, protocole attendu 3, CEF 154.0.34 / Chromium 154.0.8037.98.",
+              "tab_actions_locked": false,
+              "tab_lock_reasons": [],
+              "view_created": false,
+              "viewport_visible": false,
+              "workspace_active": false
+            },
+            "sessions": [
+              {
+                "id": "default",
+                "name": "Personnel"
+              },
+              {
+                "id": "5414d39d-440f-4b6f-a661-9483465e1ad3",
+                "name": "Recherche B-roll"
+              }
+            ],
+            "startup_request": {
+              "address_edited": false,
+              "flow_mode": true,
+              "open_requested": false,
+              "pending_navigation": false,
+              "restore_snapshot_requested": false,
+              "restore_tabs_enabled": true
+            }
+          },
+          "business_catalog": "agent capabilities",
+          "conversation_controls": null,
+          "destination": "tools",
+          "draft_id": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+          "error": null,
+          "live_contract_revision": 1,
+          "media_import_busy": false,
+          "module_id": null,
+          "notice": "Projet actif : Une minute pour commencer · liaison CapCut vérifiée.",
+          "panel": {
+            "dock": "right",
+            "tab": "agents",
+            "visible": false
+          },
+          "pending_destination": "editing-studio",
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "project_title": "Une minute pour commencer",
+          "reference_id": null,
+          "screen": "tools",
+          "studio": {
+            "approval_current": true,
+            "board_revision": 7,
+            "design_board_columns": 6,
+            "design_board_open": true,
+            "design_revision_id": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+            "main_view": "frame",
+            "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+            "render_id": "1df6ab9e-4918-4493-b3b4-4557cea6e8d2",
+            "version_id": "1d32837c-18f0-4e47-b64d-47e29644c03f",
+            "view": "design"
+          },
+          "tabs": [
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "editing-studio"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "home"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "browser"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "tools"
+            }
+          ],
+          "viewport": {
+            "height_points": 820,
+            "pixels_per_point": 1,
+            "width_points": 1280
+          },
+          "worker_active": false
+        }
+      }
+    },
+    "schema_version": 1,
+    "session_id": "bba3ee2e-bd58-4d5b-9c3a-f22009a3ba0b",
+    "session_live": true,
+    "started_at_ms": 1792350353162,
+    "status": "completed"
+  },
+  "completedAt": "2026-10-18T19:05:53.713Z"
+}

@@ -119,7 +119,6 @@ test("unbound legacy CapCut writes are hidden from Web and rejected by the runne
   const disabledIds = [
     "capcut.split-apply",
     "capcut.remove-apply",
-    "capcut.production-export",
     "capcut.overlay-insert",
   ];
   const request = Readable.from([]);
@@ -150,6 +149,26 @@ test("unbound legacy CapCut writes are hidden from Web and rejected by the runne
       (error) => error.status === 403 && error.message === script.executionDisabledReason,
     );
   }
+
+  const exportScript = getAgentScript("capcut.production-export");
+  assert.ok(exportScript);
+  assert.equal(exportScript.executionDisabledReason, undefined);
+  assert.equal(exportScript.desktopApprovalOnly, true);
+  assert.equal(agentScriptNeedsHumanApproval(exportScript.id), true);
+  assert.equal(catalog.some((entry) => entry.id === exportScript.id), false, "les scripts exigeant l’approbation Desktop ne sont pas proposés dans l’interface Web");
+  assert.equal(listAgentScripts().some((entry) => entry.id === exportScript.id), true, "le registre Desktop conserve l’action approuvée");
+  await assert.rejects(
+    startAgentScript({
+      owner: "owner-a",
+      projectId: "project-a",
+      scriptId: exportScript.id,
+      inputs: {
+        projectId: "project-a",
+        manifestPath: "project/00000008/production/capcut-manifest.json",
+      },
+    }),
+    (error) => error.status === 403 && /confirmation récente liée au script, au projet et aux paramètres/.test(error.message),
+  );
 });
 
 test("authorization classes distinguish Web user starts, CLI guards, Desktop receipts and exact exceptions", async () => {

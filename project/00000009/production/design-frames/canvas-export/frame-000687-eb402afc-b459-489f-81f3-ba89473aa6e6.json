@@ -1,0 +1,41 @@
+{
+  "format": "track-content-canvas-styleframe",
+  "schemaVersion": 1,
+  "toolId": "video.canvas-webcodecs-styleframe",
+  "runId": "eb402afc-b459-489f-81f3-ba89473aa6e6",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "projectFolder": "00000009",
+  "projectTitle": "Une minute pour commencer",
+  "manifest": "project/00000009/production/revision-v4/render-manifest.json",
+  "manifestSha256": "e921ea88a35d75c55eaf227493672ad1dd6ce31690c91285a4656da1db0c4632",
+  "composition": "project/00000009/production/revision-v4/composition-v4.mjs",
+  "compositionSha256": "baca987f2e413e4bae611153f50f2dd2ab564e925dcc187d16bfd7c4ec2c09fc",
+  "frameIndex": 687,
+  "timeSeconds": 22.9,
+  "width": 1080,
+  "height": 1920,
+  "assets": [
+    {
+      "id": "pexels-cottonbro-4769547",
+      "type": "video",
+      "projectPath": "production/revision-v3/media/pexels-cottonbro-4769547.mp4",
+      "sha256": "75544c3b644afe68ad4833b9fe9f66ee50d65c33a0a39244baf2252ca3177799"
+    },
+    {
+      "id": "pexels-cottonbro-4769553",
+      "type": "video",
+      "projectPath": "production/revision-v3/media/pexels-cottonbro-4769553.mp4",
+      "sha256": "5824179637c8696bde5de0f88a87e36347774698ec7325cf26b6443d1e65712d"
+    },
+    {
+      "id": "pexels-cottonbro-4769541",
+      "type": "video",
+      "projectPath": "production/revision-v3/media/pexels-cottonbro-4769541.mp4",
+      "sha256": "b6c67d45d169aa938756ed17b17fc5776fb8fcb0e40f710ca488c459d5e1deb3"
+    }
+  ],
+  "output": "project/00000009/production/design-frames/canvas-export/frame-000687-eb402afc-b459-489f-81f3-ba89473aa6e6.png",
+  "outputSha256": "81ebfc33dd38e82f78002d86d17f7afe2464656d33d025ab170c00609b8ccacc",
+  "renderedAt": "2026-10-18T18:57:39.768Z",
+  "status": "completed"
+}

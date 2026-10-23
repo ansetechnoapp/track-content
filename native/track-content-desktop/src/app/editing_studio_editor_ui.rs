@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::{
     app_state::{EditingStudioLibraryTab, EditingStudioUiState, EditingStudioView},
     editing_studio_design_ui::{board_strip_ui, comments_panel_ui, frame_panel_ui},
-    editing_studio_ui::{
+    editing_studio_render_ui::{
         format_timestamp, open_comment_at_playhead, reader_ui, render_list_ui, review_panel_ui,
         timeline_group_window,
     },
@@ -12,10 +12,10 @@ use super::{
 use crate::editing_studio::{Comment, Workspace as StudioWorkspace};
 
 const PANEL_FILL: egui::Color32 = egui::Color32::from_rgb(25, 35, 37);
-const PANEL_STROKE: egui::Color32 = super::editing_studio_ui::STUDIO_BORDER;
+const PANEL_STROKE: egui::Color32 = super::editing_studio_theme::STUDIO_BORDER;
 const TIMELINE_FILL: egui::Color32 = egui::Color32::from_rgb(22, 30, 33);
 const TIMELINE_CANVAS: egui::Color32 = egui::Color32::from_rgb(15, 22, 24);
-const ACCENT: egui::Color32 = super::editing_studio_ui::STUDIO_ACCENT;
+const ACCENT: egui::Color32 = super::editing_studio_theme::STUDIO_ACCENT;
 const TIMELINE_TEXT: egui::Color32 = egui::Color32::from_rgb(226, 236, 233);
 
 pub(super) fn apply_studio_theme(ui: &mut egui::Ui) {
@@ -50,49 +50,31 @@ pub(super) fn render_editor_workspace(
     let mut add_render_requested = false;
     let mut continue_to_agents = false;
     match editor_ui.view {
+        EditingStudioView::TextAudio => {
+            workspace
+                .composition
+                .ensure_loaded(&workspace.project_id, ctx);
+            ui.add_space(8.0);
+            reader_rect = super::editing_studio_composition_ui::composition_editor_ui(
+                ui, ctx, workspace, editor_ui, false,
+            );
+        }
         EditingStudioView::FrameReview => {
             ui.add_space(8.0);
-            frame_review_layout(ui, ctx, workspace, &mut continue_to_agents);
+            frame_review_layout(ui, ctx, workspace, editor_ui, &mut continue_to_agents);
         }
         EditingStudioView::VideoReview => {
             ui.add_space(8.0);
             reader_rect = video_review_layout(ui, ctx, workspace, ui.available_height());
         }
         EditingStudioView::Timeline => {
+            workspace
+                .composition
+                .ensure_loaded(&workspace.project_id, ctx);
             ui.add_space(8.0);
-            let available_height = ui.available_height();
-            let compact = studio_content_width(ui, ctx) < 1100.0;
-            let timeline_height = workspace
-                .timeline_height
-                .clamp(
-                    if compact { 140.0 } else { 190.0 },
-                    if compact { 250.0 } else { 360.0 },
-                )
-                .min((available_height * if compact { 0.34 } else { 0.43 }).max(120.0));
-            let upper_height = (available_height - timeline_height - 12.0).max(210.0);
-            reader_rect = video_review_layout(ui, ctx, workspace, upper_height);
-            ui.add_space(8.0);
-            let available_width = ui.available_width();
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let grip = ui.allocate_response(egui::vec2(available_width, 6.0), egui::Sense::drag());
-            ui.painter().hline(
-                grip.rect.x_range(),
-                grip.rect.center().y,
-                egui::Stroke::new(
-                    1.0,
-                    if grip.hovered() || grip.dragged() {
-                        ACCENT
-                    } else {
-                        PANEL_STROKE
-                    },
-                ),
+            reader_rect = super::editing_studio_composition_ui::composition_editor_ui(
+                ui, ctx, workspace, editor_ui, true,
             );
-            if grip.dragged() {
-                workspace.timeline_height = (workspace.timeline_height
-                    - ui.input(|input| input.pointer.delta().y))
-                .clamp(190.0, 360.0);
-            }
-            editor_timeline_ui(ui, ctx, workspace, timeline_height);
         }
     }
 
@@ -123,41 +105,12 @@ fn render_view_navigation(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiStat
         .show(ui, |ui| {
             ui.set_min_width((navigation_width - 16.0).max(0.0));
             ui.horizontal(|ui| {
-                let board_open = editor_ui.design_board_open;
-                let board_fill = if board_open {
-                    egui::Color32::from_rgb(24, 56, 48)
-                } else {
-                    egui::Color32::TRANSPARENT
-                };
-                let board_color = if board_open {
-                    egui::Color32::from_rgb(200, 239, 226)
-                } else {
-                    egui::Color32::from_rgb(175, 192, 188)
-                };
-                let board_button = ui.add(
-                    egui::Button::new(
-                        egui::RichText::new("Frames de conception")
-                            .color(board_color)
-                            .strong(),
-                    )
-                    .fill(board_fill)
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        if board_open {
-                            ACCENT
-                        } else {
-                            egui::Color32::TRANSPARENT
-                        },
-                    ))
-                    .corner_radius(egui::CornerRadius::same(6))
-                    .min_size(egui::vec2(166.0, 38.0)),
-                );
-                if board_button.clicked() {
-                    editor_ui.design_board_open = !editor_ui.design_board_open;
-                }
-                board_button.on_hover_text("Ouvrir ou fermer la planche en pleine largeur.");
-
                 for (view, label, detail) in [
+                    (
+                        EditingStudioView::TextAudio,
+                        "Texte/Audio",
+                        "Montage · titres · son",
+                    ),
                     (
                         EditingStudioView::FrameReview,
                         "Frame sélectionnée",
@@ -220,6 +173,7 @@ fn frame_review_layout(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
     continue_to_agents: &mut bool,
 ) {
     let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
@@ -245,7 +199,13 @@ fn frame_review_layout(
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
-                        frame_panel_ui(ui, ctx, workspace, available.y - 24.0);
+                        frame_panel_ui(
+                            ui,
+                            ctx,
+                            workspace,
+                            &mut editor_ui.design_board_open,
+                            available.y - 24.0,
+                        );
                     });
             },
         );
@@ -525,7 +485,8 @@ fn library_drawer(
                         .id_salt("editing-studio-library-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            add_render_requested = library_panel_ui(ui, workspace, editor_ui, None);
+                            add_render_requested =
+                                library_panel_ui(ui, ctx, workspace, editor_ui, None);
                         });
                 });
         });
@@ -534,6 +495,7 @@ fn library_drawer(
 
 fn library_panel_ui(
     ui: &mut egui::Ui,
+    ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     minimum_height: Option<f32>,
@@ -567,8 +529,8 @@ fn library_panel_ui(
             ui.add_space(10.0);
 
             match editor_ui.library_tab {
-                EditingStudioLibraryTab::Compositions => compositions_tab(ui),
-                EditingStudioLibraryTab::Assets => assets_tab(ui),
+                EditingStudioLibraryTab::Compositions => compositions_tab(ui, workspace, editor_ui),
+                EditingStudioLibraryTab::Assets => assets_tab(ui, ctx, workspace),
                 EditingStudioLibraryTab::Renders => {
                     ui.horizontal(|ui| {
                         if ui.small_button("Actualiser").clicked() {
@@ -580,7 +542,7 @@ fn library_panel_ui(
                     });
                     ui.add_space(8.0);
                     ui.separator();
-                    render_list_ui(ui, workspace, &editor_ui.library_search);
+                    render_list_ui(ui, ctx, workspace, &editor_ui.library_search);
                 }
             }
         });
@@ -600,47 +562,99 @@ fn library_tab(
     }
 }
 
-fn compositions_tab(ui: &mut egui::Ui) {
+fn compositions_tab(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("SÉQUENCES").small().strong());
+        ui.label(
+            egui::RichText::new("COMPOSITIONS DU PROJET")
+                .small()
+                .strong(),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled(false, egui::Button::new("＋"))
-                .on_hover_text(
-                    "La création de compositions sera disponible avec le modèle d’édition.",
-                );
+            if ui.button("＋ Nouvelle").clicked() {
+                workspace.composition.create_blank(&workspace.project_id);
+                editor_ui.view = super::app_state::EditingStudioView::TextAudio;
+                editor_ui.library_drawer_open = false;
+            }
         });
     });
     ui.separator();
     ui.add_space(10.0);
-    egui::Frame::new()
-        .fill(egui::Color32::from_rgb(20, 29, 31))
-        .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-        .corner_radius(egui::CornerRadius::same(7))
-        .inner_margin(egui::Margin::same(14))
-        .show(ui, |ui| {
-            ui.strong("Aucune composition enregistrée");
-            ui.add_space(5.0);
-            ui.label("Les séquences du projet apparaîtront ici.");
-            ui.add_space(10.0);
-            ui.add_enabled(false, egui::Button::new("＋ Nouvelle composition"))
-                .on_hover_text("La composition et son historique d’édition restent à définir.");
-        });
-    ui.add_space(8.0);
-    ui.label(
-        egui::RichText::new("ÉDITEUR MULTIPISTE · PROPOSITION")
-            .small()
-            .weak(),
-    );
+    if workspace.composition.compositions.is_empty() {
+        ui.strong("Aucun montage enregistré");
+        ui.add_space(5.0);
+        ui.label("Crée une composition puis retrouve ici ses médias et ses pistes.");
+        return;
+    }
+    let search = workspace
+        .composition
+        .compositions
+        .iter()
+        .filter(|composition| {
+            editor_ui.library_search.trim().is_empty()
+                || composition
+                    .name
+                    .to_lowercase()
+                    .contains(&editor_ui.library_search.to_lowercase())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    for composition in search {
+        let selected = workspace
+            .composition
+            .active
+            .as_ref()
+            .is_some_and(|active| active.composition_id == composition.composition_id);
+        let response = ui.selectable_label(
+            selected,
+            format!(
+                "{} · {} × {} · {} éléments",
+                composition.name,
+                composition.width,
+                composition.height,
+                composition.video_clips.len()
+                    + composition.text_clips.len()
+                    + composition.audio_clips.len()
+            ),
+        );
+        if response.clicked() {
+            workspace
+                .composition
+                .select_composition(&composition.composition_id);
+            editor_ui.view = super::app_state::EditingStudioView::TextAudio;
+            editor_ui.library_drawer_open = false;
+        }
+    }
 }
 
-fn assets_tab(ui: &mut egui::Ui) {
+fn assets_tab(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut StudioWorkspace) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("MÉDIAS DU PROJET").small().strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled(false, egui::Button::new("Importer"))
-                .on_hover_text(
-                    "L’import et la reliaison des sources ne sont pas encore disponibles.",
-                );
+        ui.label(
+            egui::RichText::new("MÉDIAS DE LA COMPOSITION")
+                .small()
+                .strong(),
+        );
+        ui.menu_button("＋ Importer", |ui| {
+            if ui.button("Vidéo source…").clicked() {
+                workspace.composition.request_video_import(ctx);
+                ui.close();
+            }
+            for (kind, label) in [
+                (crate::editing_studio::AudioClipKind::Voiceover, "Voix off…"),
+                (crate::editing_studio::AudioClipKind::Music, "Musique…"),
+                (
+                    crate::editing_studio::AudioClipKind::Effect,
+                    "Effet sonore…",
+                ),
+            ] {
+                if ui.button(label).clicked() {
+                    workspace.composition.request_audio_import(kind, ctx);
+                    ui.close();
+                }
+            }
         });
     });
     ui.separator();
@@ -651,9 +665,37 @@ fn assets_tab(ui: &mut egui::Ui) {
         .corner_radius(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
-            ui.strong("Bibliothèque Assets proposée");
-            ui.add_space(5.0);
-            ui.label("Aucune source média n’est gérée par cette vue pour le moment.");
+            if let Some(composition) = &workspace.composition.active {
+                if composition.assets.is_empty() {
+                    ui.strong("Aucun média importé dans ce montage");
+                    ui.add_space(5.0);
+                    ui.label("Les sources ajoutées seront copiées dans le projet actif.");
+                } else {
+                    for asset in &composition.assets {
+                        let kind = match asset.kind {
+                            crate::editing_studio::CompositionAssetKind::Video => "VIDÉO",
+                            crate::editing_studio::CompositionAssetKind::Audio => "AUDIO",
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(kind).small().strong().color(ACCENT));
+                            ui.label(&asset.name);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(format_timestamp(
+                                        asset.duration_us as f64 / 1_000_000.0,
+                                    ));
+                                },
+                            );
+                        });
+                        ui.separator();
+                    }
+                }
+            } else {
+                ui.strong("Choisis ou crée un montage pour gérer ses médias");
+                ui.add_space(5.0);
+                ui.label("L’import créera un montage dans le projet courant si nécessaire.");
+            }
         });
 }
 

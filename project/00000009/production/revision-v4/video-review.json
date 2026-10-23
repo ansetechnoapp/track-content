@@ -1,0 +1,15 @@
+{
+  "videos": [
+    {
+      "sha256": "7fac034cdb249d822000593a18e2a13e72d4ed957798f86e212d445040513d08",
+      "path": "production/canvas-webcodecs/renders/7eb3358a-8979-47b1-90d8-09704f5fd1bb-final.mp4",
+      "name": "Une minute pour commencer — Refonte v4"
+    }
+  ],
+  "view": "video",
+  "schemaVersion": 1,
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "format": "track-content-studio-review-v1",
+  "scenes": [],
+  "agentId": "codex"
+}

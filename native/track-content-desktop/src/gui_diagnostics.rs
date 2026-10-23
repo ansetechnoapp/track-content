@@ -63,6 +63,7 @@ fn is_known_surface(surface: &str) -> bool {
             | "editing-studio-home-panel"
             | "editing-studio-project-picker"
             | "editing-studio-design"
+            | "editing-studio-text-audio"
             | "editing-studio-frame"
             | "editing-studio-video"
             | "editing-studio-timeline"

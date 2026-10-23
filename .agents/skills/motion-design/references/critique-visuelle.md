@@ -13,6 +13,7 @@ Si le visionnage ou l'écoute sont impossibles, consigner « non vérifié » et
 | Question | Preuve utile | Limite |
 |---|---|---|
 | Le message et le rythme se comprennent-ils ? | Lecture intégrale à vitesse réelle, muette puis avec son | Des frames isolées ne montrent pas le temps de lecture |
+| Chaque seconde porte-t-elle l’action composée prévue ? | Partition timecodée confrontée à toute la lecture; inspection ciblée des intervalles faibles selon le [contrat du fichier 03](../../../../memory/agents/03-video-capcut-medias.md#animation-composée-seconde-par-seconde) | Du mouvement dans le média source ou dans un décor ne prouve pas une progression conçue |
 | L'image est-elle composée et lisible ? | Images clés, miniature, taille de diffusion et détails en grand | Un plan central ne vérifie pas le masque d'entrée |
 | Le raccord conserve-t-il l'objet ? | Séquence dense avant / pendant / après, poses extrêmes | Le milieu seul peut cacher une apparition précoce |
 | Une zone scintille-t-elle ? | Lecture et frames consécutives autour du défaut | Une extraction à 1 i/s peut le manquer |
@@ -28,6 +29,8 @@ Aux transitions rapides, choisir un pas inférieur aux phases à mesurer. Une ph
 | « Tout se ressemble » | Même composition, même reveal, mêmes durées quelle que soit l'idée | Varier la mise en scène selon comparaison, démonstration ou transformation; garder le système graphique |
 | « Ça bouge, mais on ne comprend pas » | Actions simultanées, hiérarchie faible, résultat non montré | Désigner le porteur, séparer les beats, rendre visible le changement |
 | « Ça fait diaporama » | Aucun geste interne ou continuité entre plans, contenu successivement remplacé | Mettre en scène une relation ou conserver un objet au raccord |
+| « Le B-roll est réussi, la composition est pauvre » | Titres occasionnels, seules évolutions venant du fond, mêmes gestes répétés; partition absente ou non confrontée au média | Recomposer les intervalles faibles avec typographie, illustration, objet, interface ou schéma agissant ensemble selon l’idée; suivre la méthode de chorégraphie |
+| « On attend entre les animations » | Action finie trop tôt, préparation de la suivante absente, longs plateaux autour des raccords | Prolonger la progression utile, répartir les révélations et préparer le passage dans l’action courante |
 | « Ça paraît mou » | Longue décélération, distance trop courte, absence d'accent | Raccourcir le geste, augmenter le contraste entre action et lecture; vérifier à vitesse réelle |
 | « Ça paraît nerveux » | Multiples rebonds, trop de cuts, pas de stabilisation | Réduire les accents et amplitudes, allonger la lecture, subordonner le support |
 | « Le texte fait amateur » | Police de repli, corps petits, ruptures de ligne, mesures approximatives | Vérifier police/graisses, recomposer et mesurer avant de réanimer |
@@ -47,6 +50,7 @@ La grille sert à décider la prochaine correction, pas à s'attribuer un diplô
 | Axe | 1 — fragile | 2 — maîtrisé | 3 — particulièrement abouti |
 |---|---|---|---|
 | Message et progression | Texte lu mais changement difficile à expliquer | Le changement et sa conséquence se comprennent | Mise en scène concise, mémorable, chaque beat contribue |
+| Couverture temporelle et variété | B-roll ou décor mobiles tandis que la composition cesse d’évoluer; mêmes reveals partout | Partition confrontée à toute la durée, actions composées et modes adaptés aux idées | Renouvellement inventif et cohérent, actions et raccords se répondant sans temps délaissé |
 | Composition et typographie | Regard hésitant ou détail essentiel illisible | Hiérarchie claire, texte mesuré, lecture au format visé | Cadrage et détails optiques servent précisément le propos |
 | Chorégraphie et rythme | Actions concurrentes, à-coups ou holds inconfortables | Accents séparés, temps de lecture, comportements cohérents | Rythme expressif, anticipation et résolution convaincantes |
 | Continuité et raccords | Perte d'identité, fantôme ou transfert peu clair | Invariant conservé et nouveau sujet lisible | Raccord naturel et porteur de sens sans surenchère |
@@ -70,6 +74,7 @@ Un avis indépendant apporte un regard utile sur les passages risqués. Lui donn
 Rendu / version / format / FPS :
 Lecture réelle effectuée (muette / sonore) :
 Images ou intervalles inspectés :
+Couverture de la partition / secondes faibles ou non vérifiées :
 Axe et défaut, timecode :
 Effet sur le regard ou la compréhension :
 Cause confirmée / hypothèse à tester :

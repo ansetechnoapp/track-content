@@ -1,6 +1,7 @@
 //! Chromium owns bookmark CRUD. This module only caches its persisted tree,
 //! diagnoses reads, and migrates the retired Sites list through the CEF API.
 use crate::storage::Database;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -17,6 +18,8 @@ use std::{
 const LEGACY_KEY: &str = "sites_favorites_v1";
 const ARCHIVE_KEY: &str = "sites_favorites_v1_archive";
 const MIGRATION_KEY: &str = "sites_browser_bookmarks_migration_v1";
+pub const SITE_CONTENT_FOLDER_TITLE: &str = "site content";
+const RETIRED_SITE_CONTENT_FOLDER_TITLE: &str = "Track Content";
 #[cfg(not(test))]
 const CACHE_KEY: &str = "sites_browser_bookmarks_cache_v1";
 const STATUS_KEY: &str = "sites_browser_bookmarks_sync_status_v1";
@@ -153,26 +156,70 @@ pub fn diagnostic_status() -> Value {
         .read()
         .map(|snapshot| snapshot.diagnostic_value())
         .unwrap_or_else(|_| json!({"state":"stale","last_error":"Cache verrouillé"}));
-    let settings = Database::open();
-    let sync = settings
-        .as_ref()
-        .ok()
-        .and_then(|database| database.setting_value(STATUS_KEY).ok().flatten())
-        .unwrap_or(in_process);
-    let migration = settings
-        .ok()
-        .and_then(|database| database.setting_value(MIGRATION_KEY).ok().flatten())
-        .map(|journal| {
-            let parsed = serde_json::from_value::<MigrationJournal>(journal.clone()).ok();
-            json!({
-                "state": parsed.as_ref().map(|value| value.state.as_str()).unwrap_or("unknown"),
-                "transferred": parsed.as_ref().map(|value| value.next_index).unwrap_or(0),
-                "total": parsed.as_ref().map(|value| value.total).unwrap_or(0),
-                "error": parsed.and_then(|value| value.error),
+    // `browser cdp` is also called by short-lived CLI processes while Desktop
+    // owns the database. Opening the normal writable Database here runs schema
+    // setup and can wait behind unrelated transactions. Read just these two
+    // diagnostics without taking ownership of or modifying the database.
+    let settings = crate::desktop_data::root()
+        .map(|root| root.join("track-content.db"))
+        .and_then(|path| {
+            Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .map_err(|error| {
+                format!("Ouverture en lecture seule des diagnostics impossible : {error}")
             })
         })
-        .unwrap_or_else(|| json!({"state":"not_started","transferred":0,"total":0,"error":null}));
+        .and_then(|connection| {
+            connection
+                .busy_timeout(std::time::Duration::from_millis(250))
+                .map_err(|error| format!("Délai SQLite des diagnostics impossible : {error}"))?;
+            let sync = read_diagnostic_setting(&connection, STATUS_KEY)?;
+            let migration = read_diagnostic_setting(&connection, MIGRATION_KEY)?;
+            Ok((sync, migration))
+        });
+    let (sync, migration) = match settings {
+        Ok((sync, migration)) => {
+            let sync = sync.unwrap_or(in_process);
+            let migration = migration
+                .and_then(|journal| serde_json::from_value::<MigrationJournal>(journal).ok())
+                .map(|parsed| {
+                    json!({
+                        "state": parsed.state,
+                        "transferred": parsed.next_index,
+                        "total": parsed.total,
+                        "error": parsed.error,
+                    })
+                })
+                .unwrap_or_else(
+                    || json!({"state":"not_started","transferred":0,"total":0,"error":null}),
+                );
+            (sync, migration)
+        }
+        Err(error) => (
+            in_process,
+            json!({"state":"unavailable","transferred":0,"total":0,"error":error}),
+        ),
+    };
     json!({"owner":"cef","manager_url":"chrome://bookmarks/","sync":sync,"migration":migration})
+}
+
+fn read_diagnostic_setting(connection: &Connection, key: &str) -> Result<Option<Value>, String> {
+    let value: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM app_settings WHERE setting_key=?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("Lecture du diagnostic SQLite {key} impossible : {error}"))?;
+    value
+        .map(|json| {
+            serde_json::from_str(&json)
+                .map_err(|error| format!("Le diagnostic SQLite {key} est illisible : {error}"))
+        })
+        .transpose()
 }
 
 #[cfg(not(test))]
@@ -438,6 +485,33 @@ pub struct ImportRequest {
     pub title: String,
     pub url: String,
     pub occurrence: usize,
+    pub folder_title: String,
+}
+
+impl ImportRequest {
+    pub fn for_site_content(title_input: &str, url_input: &str) -> Result<Self, String> {
+        let parsed = normalize_navigation_url(url_input)?;
+        let title = match title_input.trim() {
+            "" => parsed
+                .host_str()
+                .ok_or_else(|| "L’adresse ne contient pas de nom de site.".to_owned())?
+                .to_owned(),
+            value => value.to_owned(),
+        };
+        if title.chars().count() > 80 || title.chars().any(char::is_control) {
+            return Err(
+                "Le nom du site doit contenir au plus 80 caractères sans caractère de contrôle."
+                    .into(),
+            );
+        }
+        Ok(Self {
+            request_id: format!("site-content-{}", uuid::Uuid::new_v4().simple()),
+            title,
+            url: parsed.to_string(),
+            occurrence: 0,
+            folder_title: SITE_CONTENT_FOLDER_TITLE.to_owned(),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -900,6 +974,7 @@ impl LegacyMigration {
             title: favorite.title.clone(),
             url: favorite.url.clone(),
             occurrence,
+            folder_title: SITE_CONTENT_FOLDER_TITLE.to_owned(),
         }))
     }
 
@@ -1078,30 +1153,75 @@ fn contains_imported_sequence(tree: &Value, favorites: &[LegacyFavorite]) -> boo
     if favorites.is_empty() {
         return true;
     }
-    let Some(other) = tree
-        .get("roots")
-        .and_then(|roots| roots.get("other"))
-        .and_then(|root| root.get("children"))
-        .and_then(Value::as_array)
-    else {
+    let Some(roots) = tree.get("roots").and_then(Value::as_object) else {
         return false;
     };
-    other
-        .iter()
-        .filter(|node| node.get("name").and_then(Value::as_str) == Some("Track Content"))
-        .filter_map(|folder| folder.get("children").and_then(Value::as_array))
-        .any(|children| {
-            let mut next = 0;
-            for node in children {
-                if next < favorites.len()
-                    && node.get("name").and_then(Value::as_str) == Some(&favorites[next].title)
-                    && node.get("url").and_then(Value::as_str) == Some(&favorites[next].url)
-                {
-                    next += 1;
+    ["other", "bookmark_bar"].iter().any(|root_name| {
+        roots
+            .get(*root_name)
+            .and_then(|root| root.get("children"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|node| {
+                node.get("type").and_then(Value::as_str) == Some("folder")
+                    && node
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| {
+                            name.eq_ignore_ascii_case(SITE_CONTENT_FOLDER_TITLE)
+                                || name == RETIRED_SITE_CONTENT_FOLDER_TITLE
+                        })
+            })
+            .filter_map(|folder| folder.get("children").and_then(Value::as_array))
+            .any(|children| {
+                let mut next = 0;
+                for node in children {
+                    if next < favorites.len()
+                        && node.get("name").and_then(Value::as_str) == Some(&favorites[next].title)
+                        && node.get("url").and_then(Value::as_str) == Some(&favorites[next].url)
+                    {
+                        next += 1;
+                    }
                 }
-            }
-            next == favorites.len()
+                next == favorites.len()
+            })
+    })
+}
+
+pub fn legacy_site_content_count(tree: &Value) -> usize {
+    fn count_urls(node: &Value) -> usize {
+        if node.get("type").and_then(Value::as_str) == Some("url") {
+            return node
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(|url| normalize_navigation_url(url).ok())
+                .map(|_| 1)
+                .unwrap_or(0);
+        }
+        node.get("children")
+            .and_then(Value::as_array)
+            .map(|children| children.iter().map(count_urls).sum())
+            .unwrap_or(0)
+    }
+
+    let Some(roots) = tree.get("roots").and_then(Value::as_object) else {
+        return 0;
+    };
+    ["bookmark_bar", "other"]
+        .iter()
+        .filter_map(|root_name| roots.get(*root_name))
+        .filter_map(|root| root.get("children").and_then(Value::as_array))
+        .flatten()
+        .filter(|node| {
+            node.get("type").and_then(Value::as_str) == Some("folder")
+                && node
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| name == RETIRED_SITE_CONTENT_FOLDER_TITLE)
         })
+        .map(count_urls)
+        .sum()
 }
 
 pub fn normalize_navigation_url(raw: &str) -> Result<url::Url, String> {

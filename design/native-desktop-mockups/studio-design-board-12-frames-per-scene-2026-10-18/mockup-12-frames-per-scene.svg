@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1"><stop stop-color="#101a1c"/><stop offset="1" stop-color="#091012"/></linearGradient>
+    <linearGradient id="preview" x2="1" y2="1"><stop stop-color="#213b3a"/><stop offset="1" stop-color="#182329"/></linearGradient>
+    <pattern id="grain" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="3" cy="5" r="1" fill="#e7a757" opacity=".28"/><circle cx="14" cy="12" r="1" fill="#70b6a4" opacity=".25"/></pattern>
+    <style>
+      .ui { font-family: 'Segoe UI', Arial, sans-serif; }
+      .muted { fill: #9aa6a4; }
+      .text { fill: #e3e9e6; }
+      .teal { fill: #35b7a0; }
+      .stroke { stroke: #334244; }
+      .card-label { font: 600 13px 'Segoe UI', Arial, sans-serif; fill: #d8e2df; }
+      .tiny { font: 11px 'Segoe UI', Arial, sans-serif; fill: #899896; }
+    </style>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#shell)"/>
+
+  <!-- Windows title/menu strip -->
+  <rect width="1920" height="28" fill="#e4e4e4"/>
+  <rect x="10" y="5" width="18" height="18" rx="3" fill="#111820"/>
+  <text x="15" y="19" class="ui" font-size="12" fill="#fff">e</text>
+  <text x="53" y="19" class="ui" font-size="14" fill="#313638">Fichier</text>
+  <text x="128" y="19" class="ui" font-size="14" fill="#313638">Modifier</text>
+  <text x="215" y="19" class="ui" font-size="14" fill="#313638">Affichage</text>
+  <text x="316" y="19" class="ui" font-size="14" fill="#313638">Aide</text>
+  <text x="1810" y="19" class="ui" font-size="14" fill="#313638">—　□　×</text>
+
+  <!-- Main tab row -->
+  <rect y="28" width="1920" height="48" fill="#c9d1ce"/>
+  <rect x="14" y="36" width="213" height="32" rx="9" fill="#d9e2dd" stroke="#4e8c78"/>
+  <text x="39" y="57" class="ui" font-size="14" fill="#344d45">▶　Studio de montage</text>
+  <text x="248" y="58" class="ui" font-size="19" fill="#3c514a">⌂</text>
+  <text x="282" y="57" class="ui" font-size="14" fill="#384542">Accueil agents</text>
+  <text x="439" y="57" class="ui" font-size="14" fill="#384542">Navigateur</text>
+  <text x="566" y="57" class="ui" font-size="14" fill="#384542">Outils web</text>
+  <rect x="1758" y="36" width="145" height="32" rx="7" fill="#d6e1d7"/>
+  <text x="1773" y="57" class="ui" font-size="13" fill="#41564a">Studio de montage　⌄</text>
+
+  <!-- Studio toolbar -->
+  <rect y="76" width="1920" height="80" fill="#0c1214"/>
+  <text x="22" y="108" class="ui text" font-size="20">Studio de montage</text>
+  <text x="22" y="134" class="ui muted" font-size="13">Espace de travail · rendu sélectionné</text>
+  <text x="392" y="92" class="ui muted" font-size="9" letter-spacing="1">PROJET ACTIF</text>
+  <rect x="392" y="101" width="384" height="37" rx="5" fill="#202729" stroke="#394346"/>
+  <text x="410" y="125" class="ui text" font-size="14">Une minute pour commencer　⌄</text>
+  <rect x="804" y="91" width="147" height="45" rx="10" fill="#0b4d43"/>
+  <text x="829" y="119" class="ui" font-size="14" fill="#b7e6d9">Éditeur proposé</text>
+  <g class="ui" font-size="13" fill="#cad2d0">
+    <rect x="1519" y="100" width="138" height="34" rx="5" fill="#1a2224" stroke="#354043"/><text x="1531" y="122">Importer des médias</text>
+    <rect x="1670" y="100" width="131" height="34" rx="5" fill="#1a2224" stroke="#354043"/><text x="1683" y="122">Exporter la timeline</text>
+    <rect x="1812" y="100" width="92" height="34" rx="5" fill="#1a2224" stroke="#354043"/><text x="1825" y="122">Bibliothèque</text>
+  </g>
+  <line x1="0" y1="156" x2="1920" y2="156" stroke="#263235"/>
+
+  <!-- Studio views -->
+  <rect x="8" y="169" width="1904" height="53" rx="9" fill="#11191b" stroke="#273235"/>
+  <rect x="17" y="177" width="167" height="37" rx="7" fill="#10201f" stroke="#138f79"/>
+  <text x="36" y="201" class="ui teal" font-size="13">Frames de conception</text>
+  <rect x="194" y="177" width="166" height="37" rx="7" fill="#0c4d42" stroke="#137761"/>
+  <text x="215" y="201" class="ui" font-size="13" fill="#c2e8df">Frame sélectionnée</text>
+  <text x="411" y="201" class="ui muted" font-size="13">Lecteur vidéo</text>
+  <text x="603" y="201" class="ui muted" font-size="13">Timeline</text>
+
+  <!-- Board modal -->
+  <rect x="14" y="235" width="1892" height="830" rx="12" fill="#111a1c" stroke="#1ca890" stroke-width="1.5"/>
+  <text x="30" y="275" class="ui text" font-size="19">Frames de conception</text>
+  <rect x="1842" y="253" width="49" height="20" rx="3" fill="#3c4244"/>
+  <text x="1851" y="268" class="ui" font-size="11" fill="#d2d5d3">Fermer</text>
+  <line x1="26" y1="293" x2="1893" y2="293" stroke="#344144"/>
+  <text x="30" y="326" class="ui text" font-size="14">Une minute pour commencer</text>
+  <text x="30" y="348" class="ui muted" font-size="10" letter-spacing=".5">PLANCHE · DÉMONSTRATION</text>
+  <rect x="294" y="357" width="150" height="30" rx="4" fill="#42494b"/>
+  <text x="309" y="377" class="ui" font-size="12" fill="#e1e2e1">Actualiser la planche</text>
+  <text x="466" y="378" class="ui teal" font-size="13" font-weight="600">12 frames distinctes par scène</text>
+  <text x="710" y="378" class="ui muted" font-size="12">Les versions ne comptent pas séparément.</text>
+  <text x="1580" y="366" class="ui muted" font-size="13">Cartes par ligne</text>
+  <rect x="1714" y="344" width="35" height="34" rx="5" fill="#162322" stroke="#35514b"/><text x="1727" y="366" class="ui muted" font-size="13">1</text>
+  <rect x="1757" y="344" width="35" height="34" rx="5" fill="#162322" stroke="#35514b"/><text x="1770" y="366" class="ui muted" font-size="13">6</text>
+  <rect x="1800" y="344" width="35" height="34" rx="5" fill="#0e5649" stroke="#167e6d"/><text x="1810" y="366" class="ui" font-size="13" fill="#d8eee7">12</text>
+  <rect x="29" y="415" width="1860" height="1" fill="#263336"/>
+
+  <!-- Scene lanes: synthetic image tiles are illustrative, not production frames. -->
+  <rect x="28" y="431" width="1861" height="250" rx="9" fill="#131d1f" stroke="#344144"/>
+  <text x="44" y="462" class="ui teal" font-size="10" font-weight="600" letter-spacing="1">SCÈNE 01</text>
+  <line x1="108" y1="444" x2="108" y2="471" stroke="#384548"/>
+  <text x="122" y="463" class="ui text" font-size="19">Attendre le moment parfait</text>
+  <rect x="1769" y="444" width="91" height="26" rx="13" fill="#153a34"/>
+  <text x="1783" y="462" class="ui" font-size="12" fill="#6bd1b7">12 / 12 frames</text>
+
+  <rect x="28" y="694" width="1861" height="250" rx="9" fill="#131d1f" stroke="#344144"/>
+  <text x="44" y="725" class="ui teal" font-size="10" font-weight="600" letter-spacing="1">SCÈNE 02</text>
+  <line x1="108" y1="707" x2="108" y2="734" stroke="#384548"/>
+  <text x="122" y="726" class="ui text" font-size="19">Un premier geste</text>
+  <rect x="1769" y="707" width="91" height="26" rx="13" fill="#153a34"/>
+  <text x="1783" y="725" class="ui" font-size="12" fill="#6bd1b7">12 / 12 frames</text>
+
+  <!-- Twelve distinctly numbered illustrative thumbnails per scene. -->
+  <g id="scene1" transform="translate(44,482)">
+    <g transform="translate(0,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#1d342f"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="15" y="43" width="25" height="26" fill="#c17b3d"/><rect x="51" y="22" width="57" height="5" fill="#c6d6d0" opacity=".7"/><text x="10" y="101" class="card-label">01 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(151,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#293531"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><circle cx="101" cy="38" r="20" fill="#d28b52" opacity=".9"/><rect x="14" y="60" width="77" height="8" fill="#b8d5cc" opacity=".55"/><text x="10" y="101" class="card-label">02 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(302,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#243744"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M9 70 L54 31 L82 58 L110 20 L137 46 V80 H9Z" fill="#70a58d" opacity=".8"/><text x="10" y="101" class="card-label">03 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(453,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#30283a"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="20" y="17" width="47" height="46" rx="18" fill="#ce8250"/><rect x="77" y="35" width="48" height="6" fill="#d0ded9"/><text x="10" y="101" class="card-label">04 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(604,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#313d31"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M13 65 Q45 13 73 61 T132 40" fill="none" stroke="#e6a365" stroke-width="8"/><text x="10" y="101" class="card-label">05 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(755,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#243036"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="20" y="18" width="14" height="46" fill="#d48e56"/><rect x="46" y="33" width="64" height="31" fill="#739f91"/><text x="10" y="101" class="card-label">06 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(906,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#3a2d2c"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><circle cx="48" cy="40" r="23" fill="#e3a169"/><circle cx="101" cy="48" r="13" fill="#809f8d"/><text x="10" y="101" class="card-label">07 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1057,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#253746"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M14 64 L43 40 L68 52 L104 16 L132 31" fill="none" stroke="#d88d52" stroke-width="7"/><text x="10" y="101" class="card-label">08 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1208,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#293833"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="16" y="18" width="105" height="9" fill="#cbd8d3" opacity=".7"/><rect x="16" y="37" width="67" height="28" fill="#cb8050"/><text x="10" y="101" class="card-label">09 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1359,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#382e39"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M28 66 L28 36 L54 20 L82 36 L82 66Z" fill="#bd784a"/><rect x="96" y="25" width="27" height="41" fill="#779d8c"/><text x="10" y="101" class="card-label">10 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1510,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#24393f"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><circle cx="70" cy="43" r="29" fill="#c98250"/><rect x="68" y="15" width="53" height="9" fill="#c7dcd4"/><text x="10" y="101" class="card-label">11 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1661,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#322c26"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M10 70 Q34 26 59 61 Q83 5 108 55 Q121 29 137 38 V80 H10Z" fill="#85a78f"/><text x="10" y="101" class="card-label">12 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+  </g>
+
+  <g id="scene2" transform="translate(44,745)">
+    <g transform="translate(0,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#253b35"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><circle cx="35" cy="43" r="18" fill="#d28a50"/><rect x="67" y="30" width="58" height="32" fill="#80a99a"/><text x="10" y="101" class="card-label">01 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(151,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#363037"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M17 64 L49 26 L85 60 L116 18" fill="none" stroke="#e0a36b" stroke-width="9"/><text x="10" y="101" class="card-label">02 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(302,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#2b3d46"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="16" y="20" width="40" height="42" fill="#8ab19c"/><circle cx="100" cy="39" r="21" fill="#d08a54"/><text x="10" y="101" class="card-label">03 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(453,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#3d342d"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M10 72 L36 35 L63 67 L91 28 L137 70" fill="#d38d56" opacity=".9"/><text x="10" y="101" class="card-label">04 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(604,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#273b3a"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="16" y="19" width="104" height="9" fill="#d8e0db" opacity=".65"/><circle cx="47" cy="54" r="17" fill="#d38952"/><text x="10" y="101" class="card-label">05 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(755,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#2c3540"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="24" y="17" width="24" height="50" fill="#83a995"/><rect x="62" y="26" width="62" height="38" fill="#c67d4d"/><text x="10" y="101" class="card-label">06 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(906,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#3a3034"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><circle cx="68" cy="43" r="26" fill="#719c8e"/><rect x="94" y="37" width="31" height="25" fill="#de9c65"/><text x="10" y="101" class="card-label">07 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1057,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#293c35"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M18 65 Q46 20 72 63 T129 32" fill="none" stroke="#d99057" stroke-width="9"/><text x="10" y="101" class="card-label">08 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1208,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#2b3540"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M17 63 L44 22 L70 57 L100 16 L128 61" fill="none" stroke="#81ad99" stroke-width="8"/><text x="10" y="101" class="card-label">09 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1359,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#3a332b"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><rect x="17" y="26" width="37" height="35" fill="#db945d"/><rect x="73" y="18" width="48" height="48" rx="22" fill="#7ea491"/><text x="10" y="101" class="card-label">10 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1510,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#273c43"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><circle cx="39" cy="40" r="20" fill="#7ea38c"/><circle cx="101" cy="40" r="24" fill="#d08955"/><text x="10" y="101" class="card-label">11 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+    <g transform="translate(1661,0)"><rect width="143" height="177" rx="7" fill="#192527" stroke="#425352"/><rect x="6" y="6" width="131" height="74" rx="4" fill="#383033"/><rect x="6" y="6" width="131" height="74" rx="4" fill="url(#grain)"/><path d="M12 70 L38 48 L68 60 L104 17 L135 50 V80 H12Z" fill="#d89057" opacity=".85"/><text x="10" y="101" class="card-label">12 · v1</text><text x="10" y="121" class="tiny">À vérifier</text><text x="10" y="144" class="tiny">Frame de la scène</text></g>
+  </g>
+
+  <!-- Disclosure that cards are synthetic mockup imagery -->
+  <rect x="26" y="977" width="1866" height="66" rx="8" fill="#2c2820" stroke="#a57c44"/>
+  <text x="46" y="1005" class="ui" font-size="13" font-weight="600" fill="#eac48e">MAQUETTE PRÉ-CODE · Les vignettes abstraites sont synthétiques et ne sont pas des frames de production.</text>
+  <text x="46" y="1027" class="ui" font-size="12" fill="#d4c7af">La densité d’affichage reste indépendante du quota : le panneau affiche douze cartes par scène; les colonnes s’adaptent à la largeur.</text>
+</svg>

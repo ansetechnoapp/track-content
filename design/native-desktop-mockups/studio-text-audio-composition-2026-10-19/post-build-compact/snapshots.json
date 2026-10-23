@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 780
+  },
+  "projectState": "active",
+  "executableSha256": "2a70de2a662472ae279f4867da84ce1b6802b69e6f65e882a60c361b225f1ee2",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-Yu8ERo",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-text-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-text-audio-composition-2026-10-19\\post-build-compact\\editing-studio-text-audio.png",
+      "sha256": "c5fc7d3cbedacdbcc808185beae1e4460711073c41ea53f9132e8dda9f498d94",
+      "width": 980,
+      "height": 780
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

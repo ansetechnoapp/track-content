@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agent_cli;
 mod agent_contract;
@@ -243,6 +244,8 @@ fn resume_enabled_visual_variation_watchers() {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    attach_console_for_interactive_cli(&args);
     #[cfg(all(windows, feature = "gui-diagnostics"))]
     if args
         .first()
@@ -326,11 +329,18 @@ fn main() -> eframe::Result {
     #[cfg(windows)]
     resume_enabled_visual_variation_watchers();
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("Track Content Desktop")
+        .with_inner_size([1280.0, 820.0])
+        .with_min_inner_size([980.0, 680.0]);
+    #[cfg(windows)]
+    {
+        // The custom egui titlebar uses the Windows caption area without
+        // displaying the native window title text.
+        viewport = viewport.with_decorations(false);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Track Content Desktop")
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([980.0, 680.0]),
+        viewport,
         ..Default::default()
     };
 
@@ -339,4 +349,35 @@ fn main() -> eframe::Result {
         options,
         Box::new(|_creation_context| Ok(Box::new(app::TrackContentApp::new()))),
     )
+}
+
+#[cfg(windows)]
+fn attach_console_for_interactive_cli(args: &[String]) {
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+            STD_OUTPUT_HANDLE,
+        },
+    };
+    if args.is_empty() {
+        return;
+    }
+    // A Node/API invocation already supplies redirected handles. Attaching its
+    // parent console would replace or interfere with the CLI's JSON pipes.
+    let has_inherited_stdio = unsafe {
+        [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .into_iter()
+            .any(|kind| {
+                let handle = GetStdHandle(kind);
+                !handle.is_null() && handle != INVALID_HANDLE_VALUE
+            })
+    };
+    if !has_inherited_stdio {
+        // The GUI subsystem intentionally starts without a console. Only a
+        // command-line invocation with no inherited streams joins its parent.
+        unsafe {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
 }

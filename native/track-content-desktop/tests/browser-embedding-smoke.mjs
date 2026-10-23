@@ -1,7 +1,7 @@
 // Real Windows GUI + embedded CEF. No external browser, user profile or Google login.
-// Usage: node tests/browser-embedding-smoke.mjs <absolute-exe> <new-absolute-output>
+// Usage: node tests/browser-embedding-smoke.mjs <absolute-exe> <new-absolute-output> [absolute-start-menu-shortcut] [--primary-selector-only]
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
@@ -12,20 +12,38 @@ import { fileURLToPath } from 'node:url';
 import { findExecutable, native, selectSession, submit } from '../agent-control/core.mjs';
 import { call, screenshot, targets } from '../agent-control/cdp.mjs';
 import { withResourceLease, resourceLeaseEnvironment, registerResourceProcess } from '../../../tools/resource-scheduler.mjs';
+import { prepareMedia, serveMedia, qualifyMedia } from './helpers/browser-media-fixture.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const helper = fileURLToPath(new URL('./helpers/browser-window-probe.ps1', import.meta.url));
-const [executableArgument, output] = process.argv.slice(2);
+const [executableArgument, output, thirdArgument, fourthArgument] = process.argv.slice(2);
+const extraArguments = [thirdArgument, fourthArgument].filter(Boolean);
+const shortcutArgument = extraArguments.find((argument) => !['--primary-selector-only', '--restored-startup-only'].includes(argument));
+const primarySelectorOnly = extraArguments.includes('--primary-selector-only');
+const restoredStartupOnly = extraArguments.includes('--restored-startup-only');
 if (process.platform !== 'win32') throw new Error('This regression requires Windows and the real embedded CEF runtime.');
 if (!path.isAbsolute(executableArgument || '') || !path.isAbsolute(output || '')) throw new Error('Provide absolute executable and new output directory paths.');
-const executable = await findExecutable(executableArgument);
+if (shortcutArgument && !path.isAbsolute(shortcutArgument)) throw new Error('The optional start-menu shortcut path must be absolute.');
+const executable = path.resolve(await findExecutable(executableArgument));
+const shortcut = shortcutArgument ? path.resolve(shortcutArgument) : undefined;
 await mkdir(output); // Never overwrite an earlier run's evidence.
+const mediaSamples = await prepareMedia(output);
 const profile = path.join(root, 'work/browser-embedding-fixtures', randomUUID());
 const data = path.join(profile, 'LocalAppData/TrackContent/Desktop');
 const probeDirectory = path.join(output, 'win32');
 await mkdir(path.join(data, 'cef-browser'), { recursive: true });
 await mkdir(probeDirectory);
 const workSession = randomUUID();
+// Regression: Chrome remembers a non-default profile after session use. The
+// global RequestContext must still open Personnel, without borrowing its data.
+const cefProfile = path.join(data, 'cef-browser/profile');
+await mkdir(path.join(cefProfile, workSession), { recursive: true });
+await writeFile(path.join(cefProfile, 'Local State'), JSON.stringify({
+  profile: { last_used: workSession, last_active_profiles: [], info_cache: {
+    Default: { name: 'Personnel', is_using_default_name: false },
+    [workSession]: { name: 'Travail', is_using_default_name: false },
+  } },
+}), { flag: 'wx' });
 await writeFile(path.join(data, 'cef-browser/browser-sessions.json'), JSON.stringify({
   schema_version: 1,
   sessions: [{ id: 'default', name: 'Personnel' }, { id: workSession, name: 'Travail' }],
@@ -33,6 +51,7 @@ await writeFile(path.join(data, 'cef-browser/browser-sessions.json'), JSON.strin
 
 const report = {
   schema_version: 1, started_at: new Date().toISOString(), executable, profile,
+  launch_mode: shortcut ? 'start-menu-shortcut' : 'executable', ...(shortcut ? { shortcut } : {}),
   checks: [], phases: [], receipts: [], screenshots: [], builds: [], processes: [],
   scope: 'Real eframe app and hosted CEF on loopback, synthetic isolated profile. WinEvent notices are queued in the callback, then HWND state is inspected by the pump; event_received_at and observed_at distinguish those times. Also 200 ms HWND polling; taskbar eligibility is derived from Win32 style and owner. This does not authenticate Google, inspect its policies, or qualify media downloads.',
 };
@@ -41,9 +60,18 @@ const check = (name, passed, detail) => {
   report.checks.push({ name, passed: Boolean(passed), observed_at: new Date().toISOString(), ...(detail === undefined ? {} : { detail }) });
   assert.ok(passed, name);
 };
-let failure, probe, probeClosed, releaseProbe, application, applicationClosed, releaseApplication, sessionId, server;
+const cliContract = spawnSync(executable, ['--compact', '__track_content_invalid_command__'], {
+  cwd: root, env: process.env, encoding: 'utf8', windowsHide: true, timeout: 20_000,
+});
+let cliError;
+try { cliError = JSON.parse(cliContract.stderr.trim()); } catch {}
+check('GUI-subsystem executable keeps compact CLI error JSON and exit code 2',
+  cliContract.status === 2 && !cliContract.stdout.trim()
+    && cliError?.schema_version === 1 && cliError?.ok === false,
+  { status: cliContract.status, stdout: cliContract.stdout, stderr: cliContract.stderr, error: cliContract.error?.message });
+let failure, probe, probeClosed, releaseProbe, application, applicationClosed, releaseApplication, releaseLauncher, applicationPid, sessionId, server;
 let probeError = '', applicationError = '';
-const deadline = Date.now() + 420_000;
+const deadline = Date.now() + 570_000;
 
 async function until(description, callback, timeoutMs = 15_000, allowClosedApplication = false) {
   const end = Math.min(deadline, Date.now() + timeoutMs);
@@ -84,22 +112,43 @@ async function savedTabsSnapshot() {
   try { return JSON.parse(await readFile(path.join(data, 'cef-browser/browser-tabs.json'), 'utf8')); }
   catch (error) { return { error: error.message }; }
 }
-async function evaluate(targetId, expression) {
+async function evaluate(targetId, expression, userGesture = false) {
   const response = await call(executable, { surface: 'chrome_sites', target_id: targetId,
-    method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } });
+    method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true, ...(userGesture ? { userGesture: true } : {}) } });
   return response.result.result.value;
 }
 
-async function recordPhase(name, capture = false) {
+async function recordPhase(name, capture = false, inspectBrowser = true) {
   await delay(225);
   const snapshot = await probeCommand('snapshot');
   const current = await state();
-  const browser = await cdpStatus();
-  const appRoots = snapshot.windows.filter((window) => window.pid === application.pid && !window.child);
+  const browser = inspectBrowser ? await cdpStatus() : undefined;
+  const appRoots = snapshot.windows.filter((window) => window.pid === applicationPid && !window.child);
   const hosted = snapshot.windows.filter((window) => window.class_name === 'Chrome_WidgetWin_1');
   report.phases.push({ name, observed_at: new Date().toISOString(), windows: snapshot.windows, state: current, browser });
+  check(`${name}: no visible console window`,
+    !snapshot.windows.some((window) => window.visible && /consolewindowclass/i.test(window.class_name || '')),
+    snapshot.windows.filter((window) => /consolewindowclass/i.test(window.class_name || '')));
   check(`${name}: no visible autonomous Chromium frame`, !hosted.some((window) => window.autonomous || window.taskbar_eligible), hosted);
   check(`${name}: every visible Chromium frame roots in this app`, hosted.filter((window) => window.visible).every((window) => appRoots.some((parent) => parent.hwnd === window.root)), hosted);
+  if (capture && current.browser_profiles.runtime.controlled) {
+    let visibility;
+    let selected;
+    const visibilityDeadline = Date.now() + 3000;
+    do {
+      selected = (await state()).browser_profiles.runtime.active_target_id;
+      visibility = await Promise.all((await inventory()).targets.map(async (target) => ({
+        id: target.id, url: target.url,
+        state: await evaluate(target.id, 'document.visibilityState'),
+      })));
+      if (selected && visibility.some((page) => page.id === selected && page.state === 'visible')) break;
+      await delay(150);
+    } while (Date.now() < visibilityDeadline);
+    report.phases.at(-1).page_visibility = visibility;
+    report.phases.at(-1).active_target_id = selected;
+    check(`${name}: selected CEF target is bound and its Chromium document is visible`,
+      selected && visibility.some((page) => page.id === selected && page.state === 'visible'), { selected, visibility });
+  }
   if (capture) {
     check(`${name}: actual CEF HWND is visible`, hosted.some((window) => window.visible && window.child));
     let shot;
@@ -107,21 +156,16 @@ async function recordPhase(name, capture = false) {
     const paintDeadline = Date.now() + 8_000;
     do {
       captureAttempt += 1;
-      shot = await probeCommand('capture', { path: path.join(output, `${name}-app-printwindow-${captureAttempt}.png`) });
-      const desktopVerified = shot.capture.screen_path && shot.capture.hit_root_pid === application.pid
+      shot = await probeCommand('capture-screen', { path: path.join(output, `${name}-native-screen-${captureAttempt}.png`) });
+      const desktopVerified = shot.capture.screen_path && shot.capture.hit_root_pid === applicationPid
         && shot.capture.screen_fixture_green_pixels > 4_000;
-      const appVerified = shot.capture.root_printed && shot.capture.fixture_green_pixels > 4_000;
-      if (desktopVerified || appVerified) break;
+      if (desktopVerified) break;
       await delay(150);
     } while (Date.now() < paintDeadline);
-    report.screenshots.push({ phase: name, kind: 'Win32 PrintWindow and foreground CEF frame capture when unobscured', ...shot.capture });
-    if (shot.capture.screen_path && shot.capture.hit_root_pid === application.pid) {
-      check(`${name}: actual desktop shows fixture pixels inside the hosted browser`,
-        shot.capture.screen_fixture_green_pixels > 4_000, shot.capture);
-    } else {
-      check(`${name}: PrintWindow sees fixture pixels inside the hosted browser`,
-        shot.capture.root_printed && shot.capture.fixture_green_pixels > 4_000, shot.capture);
-    }
+    report.screenshots.push({ phase: name, kind: 'Unobscured native viewport screen pixels; no WM_PRINT or CDP substitution', ...shot.capture });
+    check(`${name}: actual desktop shows fixture pixels inside the hosted browser`,
+      shot.capture.screen_path && shot.capture.hit_root_pid === applicationPid
+        && shot.capture.screen_fixture_green_pixels > 4_000, shot.capture);
   }
 }
 
@@ -132,6 +176,22 @@ async function pageAt(url) {
     const ready = await evaluate(page.id, "document.readyState==='complete' && !!document.querySelector('#fixture-green')");
     return ready && page;
   }, 20_000);
+}
+
+async function exercisePrimarySelector() {
+  for (let turn = 0; turn < 4; turn++) {
+    await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'click', x: 90, y: 59 } });
+    await until('primary section selector opens without masking CEF', async () => {
+      const current = await state();
+      return current.primary_section_popup_open && current.browser_profiles.runtime.viewport_visible;
+    });
+    await recordPhase(`primary-selector-open-${turn}`, true);
+    await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'key', key: 'Escape' } });
+    await until('primary section selector closes while CEF stays visible', async () => {
+      const current = await state();
+      return !current.primary_section_popup_open && current.browser_profiles.runtime.viewport_visible;
+    });
+  }
 }
 
 async function readAccount(page) {
@@ -147,28 +207,57 @@ async function hashBuild(file) {
 
 async function launch() {
   applicationError = '';
-  application = spawn(executable, [], { env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: root });
-  applicationClosed = once(application, 'close');
-  application.stdout.resume();
+  if (shortcut) {
+    const escapedShortcut = shortcut.replaceAll("'", "''");
+    const command = `$p = Start-Process -FilePath '${escapedShortcut}' -PassThru; if (-not $p) { exit 3 }; Write-Output ('TRACK_CONTENT_LAUNCH_PID=' + $p.Id); $p.WaitForExit(); exit $p.ExitCode`;
+    application = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
+      { env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: root });
+    applicationClosed = once(application, 'close');
+    let launcherOutput = '';
+    application.stdout.setEncoding('utf8');
+    application.stdout.on('data', (chunk) => { launcherOutput = (launcherOutput + chunk).slice(-4000); });
+    releaseLauncher = await registerResourceProcess(application.pid);
+    applicationPid = await until('start-menu shortcut launch PID', async () => {
+      const match = /TRACK_CONTENT_LAUNCH_PID=(\d+)/.exec(launcherOutput);
+      return match ? Number(match[1]) : undefined;
+    }, 30_000);
+    releaseApplication = await registerResourceProcess(applicationPid);
+  } else {
+    application = spawn(executable, [], { env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: root });
+    applicationClosed = once(application, 'close');
+    applicationPid = application.pid;
+    application.stdout.resume();
+    releaseApplication = await registerResourceProcess(applicationPid);
+  }
   application.stderr.on('data', (chunk) => { applicationError = (applicationError + chunk.toString()).slice(-32_000); });
-  releaseApplication = await registerResourceProcess(application.pid);
-  await probeCommand('root', { pid: application.pid });
+  await probeCommand('root', { pid: applicationPid });
+  const launched = (await probeCommand('snapshot')).processes.find((entry) => entry.pid === applicationPid);
+  check('launch resolves to the expected Desktop executable', launched?.executable && path.resolve(launched.executable).toLowerCase() === executable.toLowerCase(), launched);
   const session = await until('live fixture session', async () => {
     const value = await selectSession(executable);
-    return value.process_id === application.pid || value.pid === application.pid ? value : undefined;
-  });
+    return value.process_id === applicationPid || value.pid === applicationPid ? value : undefined;
+  }, 90_000);
   sessionId = session.session_id;
-  report.processes.push({ pid: application.pid, session_id: sessionId, started_at: new Date().toISOString() });
-  process.stdout.write(`GUI fixture ready: PID ${application.pid}\n`);
+  report.processes.push({ pid: applicationPid, session_id: sessionId, started_at: new Date().toISOString() });
+  process.stdout.write(`GUI fixture ready: PID ${applicationPid}\n`);
 }
 
-async function closeNormally() {
+async function closeNormally(context = 'normal operation') {
   await probeCommand('close');
-  const result = await Promise.race([applicationClosed, delay(10_000).then(() => undefined)]);
-  check('fixture closes normally after WM_CLOSE', Array.isArray(result) && result[0] === 0, result);
+  const closeDeadline = Date.now() + 30_000;
+  const remainingCloseTime = () => Math.max(0, closeDeadline - Date.now());
+  const result = await Promise.race([applicationClosed, delay(remainingCloseTime()).then(() => undefined)]);
+  check(`fixture closes normally after WM_CLOSE (${context})`, Array.isArray(result) && result[0] === 0, result);
   await releaseApplication(); releaseApplication = undefined;
+  if (releaseLauncher) { await releaseLauncher(); releaseLauncher = undefined; }
+  applicationPid = undefined;
   application = undefined; sessionId = undefined;
-  await until('all closed fixture browser processes exit', async () => !(await probeCommand('snapshot')).processes.some((entry) => entry.alive), 8000);
+  const shutdown = await until('all closed fixture browser processes exit', async () => {
+    const remaining = (await probeCommand('snapshot')).processes.filter((entry) => entry.alive);
+    return remaining.length === 0 ? { remaining } : undefined;
+  }, remainingCloseTime());
+  check(`all fixture browser processes exit within the 30-second graceful-close window (${context})`,
+    shutdown.remaining.length === 0, { waited_ms: 30_000 - remainingCloseTime(), ...shutdown });
 }
 
 try {
@@ -177,11 +266,13 @@ try {
     Object.assign(process.env, resourceLeaseEnvironment(), {
       LOCALAPPDATA: path.join(profile, 'LocalAppData'), APPDATA: path.join(profile, 'Roaming'),
       TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_GUI_PROJECT_STATE: 'empty',
+      TRACK_GUI_INITIAL_SCREEN: 'home', TRACK_GUI_INITIAL_PANEL: 'agents',
     });
     try {
       await hashBuild(executable);
       server = createServer((request, response) => {
         const url = new URL(request.url, 'http://127.0.0.1');
+        if (serveMedia(mediaSamples, url.pathname, request, response)) return;
         if (url.pathname === '/set') {
           const tag = url.searchParams.get('tag');
           if (!['Personnel', 'Travail'].includes(tag)) { response.writeHead(400).end(); return; }
@@ -197,31 +288,132 @@ try {
       const url = `${origin}/fixture`;
       report.fixture_url = url;
       report.browser_session_ids = { personnel: 'default', travail: workSession };
+      report.seeded_last_used_profile = workSession;
       // Startup uses the same persistent tab contract as the app, with only
       // loopback content. No external homepage is needed by this fixture.
       await writeFile(path.join(data, 'cef-browser/browser-tabs.json'), JSON.stringify({
-        schema_version: 2, pages: [{ url, session_id: 'default' }], active_index: 0,
+        schema_version: 2, pages: Array.from({ length: restoredStartupOnly ? 17 : 1 }, (_, index) =>
+          ({ url, session_id: index % 3 === 1 ? workSession : 'default' })), active_index: 0,
       }), { flag: 'wx' });
 
       probe = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper,
-        '-Directory', probeDirectory, '-TimeoutSeconds', '450'], { env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        '-Directory', probeDirectory, '-TimeoutSeconds', '600'], { env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       probeClosed = once(probe, 'close');
       probe.stdout.resume(); probe.stderr.on('data', (chunk) => { probeError = (probeError + chunk.toString()).slice(-32_000); });
       releaseProbe = await registerResourceProcess(probe.pid);
       report.win_event_hook = await until('WinEvent hooks before GUI launch', async () => JSON.parse(await readFile(path.join(probeDirectory, 'ready.json'), 'utf8')), 15_000);
       await launch();
-      await recordPhase('startup');
+      const startupCloseState = await until('background CEF enters startup before its view is ready', async () => {
+        const current = await state();
+        const runtime = current.browser_profiles.runtime;
+        return runtime?.background_requested && runtime.state === 'starting' && !runtime.background_ready
+          ? { screen: current.screen, panel: current.panel, runtime } : undefined;
+      }, 15_000);
+      check('startup-close fixture begins with CEF still preparing in the background',
+        startupCloseState.screen === 'home' && startupCloseState.panel.tab === 'agents'
+          && startupCloseState.runtime.background_requested && !startupCloseState.runtime.background_ready,
+        startupCloseState);
+      await closeNormally('during CEF startup');
+
+      // Start a fresh instance for the full window, restore and persistence run.
+      await launch();
+      const startupState = await state();
+      check('background preparation preserves the selected non-browser workspace',
+        startupState.screen === 'home' && startupState.panel.tab === 'agents',
+        { screen: startupState.screen, panel: startupState.panel });
+      const startupRuntime = await until('background CEF enters its starting phase', async () => {
+        const runtime = (await state()).browser_profiles.runtime;
+        return runtime?.state === 'starting' && runtime.background_requested ? runtime : undefined;
+      }, 10_000);
+      check('rapid route changes begin while background CEF is starting',
+        startupRuntime?.state === 'starting' && startupRuntime.background_requested,
+        { runtime: startupRuntime, screen: startupState.screen, panel: startupState.panel });
+      for (const destination of ['browser', 'home', 'browser', 'home']) {
+        await run({ action: 'navigate', destination });
+      }
+      await run({ action: 'panel', tab: 'agents' });
+      const afterRouteChanges = await until('rapid route changes apply their hidden Home presentation', async () => {
+        const current = await state();
+        const runtime = current.browser_profiles.runtime;
+        return current.screen === 'home' && current.panel.tab === 'agents'
+          && runtime.background_requested && !runtime.workspace_active && !runtime.viewport_visible
+          && runtime.presentation_phase === 'hidden' ? current : undefined;
+      }, 10_000);
+      const afterRouteChangesRuntime = afterRouteChanges.browser_profiles.runtime;
+      check('rapid route changes preserve the selected workspace and startup generation',
+        afterRouteChanges.screen === 'home' && afterRouteChanges.panel.tab === 'agents'
+          && afterRouteChangesRuntime.background_requested
+          && !afterRouteChangesRuntime.workspace_active && !afterRouteChangesRuntime.viewport_visible
+          && afterRouteChangesRuntime.presentation_phase === 'hidden'
+          && afterRouteChangesRuntime.generation === startupRuntime.generation,
+        { screen: afterRouteChanges.screen, panel: afterRouteChanges.panel,
+          before_generation: startupRuntime.generation, runtime: afterRouteChangesRuntime });
+      let lastBackgroundPreparationState;
+      let lastBackgroundDiagnosticAt = 0;
+      const background = await until('CEF background preparation completes without opening the browser surface', async () => {
+        const current = await state();
+        const runtime = current.browser_profiles.runtime;
+        lastBackgroundPreparationState = { screen: current.screen, panel: current.panel, runtime };
+        report.background_preparation_last_state = lastBackgroundPreparationState;
+        if (Date.now() - lastBackgroundDiagnosticAt >= 1000) {
+          lastBackgroundDiagnosticAt = Date.now();
+          await writeFile(path.join(output, 'background-preparation-state.json'), JSON.stringify(lastBackgroundPreparationState, null, 2));
+        }
+        return current.screen === 'home' && current.panel.tab === 'agents'
+          && runtime.background_ready && runtime.process_alive && runtime.ipc_connected
+          && runtime.view_created && runtime.presentation_phase === 'hidden'
+          && !runtime.workspace_active && !runtime.viewport_visible && runtime.process_id
+          ? runtime : undefined;
+      }, 90_000);
+      const startupSnapshot = await probeCommand('snapshot');
+      const runtimeRoot = background.runtime_identity?.root?.replace(/^\\\\\?\\/, '');
+      check('published Desktop loads the immutable runtime from its own bundle',
+        runtimeRoot && path.resolve(runtimeRoot).toLowerCase()
+          === path.join(path.dirname(executable), 'runtime/cef/154.0.34').toLowerCase(),
+        background.runtime_identity);
+      report.background_preparation = {
+        process_id: background.process_id,
+        runtime: background,
+        foreground: startupSnapshot.foreground,
+      };
+      check('background CEF preparation does not take foreground focus',
+        startupSnapshot.foreground.pid !== background.process_id, startupSnapshot.foreground);
+      await recordPhase('startup', false, false);
+      const backgroundProcessId = background.process_id;
       await run({ action: 'navigate', destination: 'browser' });
       await until('browser profile catalog', async () => (await state()).browser_profiles.sessions.length === 2);
+      let lastManualBrowserState;
+      let lastManualDiagnosticAt = 0;
       await until('manual browser viewport ready', async () => {
-        const runtime = (await state()).browser_profiles.runtime;
+        const current = await state();
+        const runtime = current.browser_profiles.runtime;
+        lastManualBrowserState = {
+          screen: current.screen,
+          panel: current.panel,
+          error: current.error,
+          runtime,
+        };
+        report.manual_browser_last_state = lastManualBrowserState;
+        if (Date.now() - lastManualDiagnosticAt >= 1000) {
+          lastManualDiagnosticAt = Date.now();
+          await writeFile(path.join(output, 'manual-browser-state.json'), JSON.stringify(lastManualBrowserState, null, 2));
+        }
         return !runtime.controlled && runtime.state === 'running' && runtime.view_created
           && runtime.page_view_attached && runtime.viewport_visible && !runtime.restoring
           && runtime.pages.some((page) => page.title === 'Track Content embedding fixture');
       }, 45_000);
+      check('opening the browser reuses the prepared CEF process',
+        (await state()).browser_profiles.runtime.process_id === backgroundProcessId,
+        { prepared_process_id: backgroundProcessId, active: (await state()).browser_profiles.runtime.process_id });
       await until('manual browser mode confirmed before media control', async () =>
         (await cdpStatus()).connection_status === 'manual_browser', 20_000);
       await recordPhase('manual', true);
+      if (restoredStartupOnly) {
+        check('large persisted catalog restores all seventeen manual pages',
+          (await state()).browser_profiles.runtime.pages.length === 17);
+        await closeNormally();
+        return;
+      }
 
       // The everyday flow is to sign in with the manual browser, then enable
       // media selection control without changing profiles or losing tabs.
@@ -238,6 +430,19 @@ try {
       }, 20_000);
       check('manual-started saved tab survives the controlled selection mode', initialRestored.url === url, initialRestored);
       let personnel = await pageAt(url);
+      report.media_qualification = await qualifyMedia(mediaSamples, evaluate, personnel.id);
+      await writeFile(path.join(output, 'media-qualification.json'), JSON.stringify(report.media_qualification, null, 2));
+      // Browser lifecycle and media support have independent verdicts. A green
+      // lifecycle report must never be presented as H.264/AAC qualification.
+      if (primarySelectorOnly) {
+        await run({ action: 'navigate', destination: 'editing-studio' });
+        await run({ action: 'panel', tab: 'browser' });
+        await until('docked browser is exposed', async () => (await state()).browser_profiles.runtime.viewport_visible);
+        await recordPhase('docked-browser', true);
+        await exercisePrimarySelector();
+        await closeNormally();
+        return;
+      }
       await evaluate(personnel.id, "fetch('/set?tag=Personnel',{credentials:'include'}).then(()=>{localStorage.setItem('account-marker','Personnel');return true})");
       await recordPhase('personnel', true);
       report.screenshots.push(await screenshot(executable, 'chrome_sites', path.join(output, 'personnel-cdp.png'), personnel.id));
@@ -297,15 +502,28 @@ try {
       await closeNormally();
       report.saved_tabs_after_close = await savedTabsSnapshot();
 
+      // Force the persisted state observed in the user's recording again after
+      // real cookies/localStorage have been written, while Chromium is closed.
+      const localStatePath = path.join(cefProfile, 'Local State');
+      const localState = JSON.parse(await readFile(localStatePath, 'utf8'));
+      localState.profile.last_used = workSession;
+      await writeFile(localStatePath, JSON.stringify(localState));
+
       // Same fixture profile and origin; no manually copied cookies or databases.
       await launch();
       await run({ action: 'browser_mode', controlled: true });
       await run({ action: 'navigate', destination: 'browser' });
+      let lastRelaunchDiagnosticAt = 0;
       await until('controlled browser startup after relaunch', async () => {
         const runtime = (await state()).browser_profiles.runtime;
+        report.relaunch_last_state = runtime;
+        if (Date.now() - lastRelaunchDiagnosticAt >= 1000) {
+          lastRelaunchDiagnosticAt = Date.now();
+          await writeFile(path.join(output, 'relaunch-state.json'), JSON.stringify(runtime, null, 2));
+        }
         return runtime.state === 'running' && runtime.controlled && runtime.ipc_connected
           && runtime.page_view_attached && !runtime.restoring && !runtime.tab_actions_locked;
-      }, 45_000);
+      }, 150_000); // A diagnostics build rehashes the large immutable runtime on each GUI launch.
       report.saved_tabs_after_relaunch_startup = await savedTabsSnapshot();
       const restored = await until('restored persisted tabs after relaunch', async () => {
         const targetsNow = (await inventory()).targets;
@@ -321,6 +539,51 @@ try {
       check('active browser workspace survives GUI relaunch', afterClose.active_session_id === beforeClose.browser_profiles.active_session_id,
         { before: beforeClose.browser_profiles.active_session_id, after: afterClose.active_session_id });
       await recordPhase('relaunch', true);
+      // Real native rail clicks, with fixed fixture geometry verified below.
+      // This exercises CEF ActivatePage, not DevTools Page.bringToFront.
+      const geometry = (await state()).viewport;
+      check('rail regression runs in its observed 1280x820 fixture layout',
+        geometry.width_points === 1280 && geometry.height_points === 820, geometry);
+      // The rail contains only the selected session, whereas the runtime page
+      // inventory includes all profiles. Exercise the two restored Personnel
+      // pages plus a new page; never click an invisible Travail row by index.
+      await run({ action: 'browser_navigate_in_session', url, browser_session_id: 'default' });
+      await until('Personnel session selected with a new page', async () => {
+        const profiles = (await state()).browser_profiles;
+        return profiles.active_session_id === 'default'
+          && profiles.runtime.pages.filter((page) => page.session_id === 'default').length === 3;
+      });
+      const restoredOrder = (await state()).browser_profiles.runtime.pages
+        .filter((page) => page.session_id === 'default').map((page) => page.page_id);
+      report.rail_layout_snapshot = await run({ action: 'snapshot' });
+      await writeFile(path.join(output, 'rail-layout-snapshot.json'), JSON.stringify(report.rail_layout_snapshot, null, 2));
+      for (let turn = 0; turn < 9; turn++) {
+        const index = turn % restoredOrder.length;
+        await run({ action: 'input', expected_destination: 'browser',
+          event: { type: 'click', x: 90, y: 279 + 40 * index } });
+        await until(`rail selects restored page ${index}`, async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return runtime.active_page_id === restoredOrder[index] && runtime.presentation_phase === 'visible';
+        });
+        await recordPhase(`rail-${turn}`, true);
+        await until('media controller is bound to the selected CEF target', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return runtime.controller_connected && runtime.controller_target_id === runtime.active_target_id
+            && !runtime.controller_error;
+        });
+      }
+      await run({ action: 'navigate', destination: 'editing-studio' });
+      await run({ action: 'panel', tab: 'browser' });
+      await until('docked browser is exposed', async () => (await state()).browser_profiles.runtime.viewport_visible);
+      await recordPhase('docked-browser', true);
+      await exercisePrimarySelector();
+      for (let turn = 0; turn < 4; turn++) {
+        await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'click', x: 55, y: 19 } });
+        await until('native application menu masks CEF', async () => !(await state()).browser_profiles.runtime.viewport_visible);
+        await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'key', key: 'Escape' } });
+        await until('CEF returns after closing native application menu', async () => (await state()).browser_profiles.runtime.viewport_visible);
+        await recordPhase(`menu-return-${turn}`, true);
+      }
       await closeNormally();
       await delay(500);
     } finally {
@@ -340,6 +603,7 @@ try {
       }
       if (application?.exitCode === null) application.kill(); // Exact ChildProcess handle spawned by this fixture.
       if (releaseApplication) await releaseApplication();
+      if (releaseLauncher) await releaseLauncher();
       if (releaseProbe) await releaseProbe();
       if (server) await new Promise((resolve) => server.close(resolve));
       report.probe_stderr = probeError;
@@ -370,6 +634,7 @@ try {
 } catch (error) { failure ||= error; report.monitor_error = error.stack; }
 report.completed_at = new Date().toISOString();
 report.passed = !failure;
+report.verdicts = { browser_lifecycle: !failure, inline_media: report.media_qualification?.passed ?? null };
 await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2), { flag: 'wx' });
-process.stdout.write(`${JSON.stringify({ ok: !failure, checks: report.checks.length, passed: report.checks.filter((entry) => entry.passed).length, report: path.join(output, 'report.json') })}\n`);
+process.stdout.write(`${JSON.stringify({ ok: !failure, verdicts: report.verdicts, checks: report.checks.length, passed: report.checks.filter((entry) => entry.passed).length, report: path.join(output, 'report.json') })}\n`);
 if (failure) { process.stderr.write(`${failure.stack}\n`); process.exitCode = 1; }

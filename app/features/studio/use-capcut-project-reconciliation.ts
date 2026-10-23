@@ -25,6 +25,7 @@ type Options = {
   route: StudioRoute;
   toolsDashboard: boolean;
   workspace: StudioWorkspace;
+  projectSelectionControlled?: boolean;
 };
 
 function capcutLinkIsNewerThanInventory(
@@ -51,6 +52,7 @@ export function useCapcutProjectReconciliation({
   route,
   toolsDashboard,
   workspace,
+  projectSelectionControlled = false,
 }: Options) {
   const dispatch = useAppDispatch();
   const deletionInFlightRef = useRef(new Set<string>());
@@ -70,6 +72,7 @@ export function useCapcutProjectReconciliation({
       inventory.projects.map((project) => project.draftId),
     );
     const candidates = projects.filter((project) => {
+      if (projectSelectionControlled && (!route.projectId || project.projectId !== route.projectId)) return false;
       if (project.archivedAt) return false;
       const linkedIds = linkedCapCutDraftIds(project);
       return linkedIds.some(
@@ -121,8 +124,9 @@ export function useCapcutProjectReconciliation({
               id: project.projectId,
             }),
           ).unwrap();
+          if (cancelled) continue;
           archivedTitles.push(project.title);
-          if (route.projectId === project.projectId) {
+          if (!projectSelectionControlled && route.projectId === project.projectId) {
             const replacement = projects.find(
               (item) => !item.archivedAt && !candidateIds.has(item.projectId),
             );
@@ -170,6 +174,7 @@ export function useCapcutProjectReconciliation({
     toolsDashboard,
     workspace,
     workspaceHydrated,
+    projectSelectionControlled,
   ]);
 
   return { notice };

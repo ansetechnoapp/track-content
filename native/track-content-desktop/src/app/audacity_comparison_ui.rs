@@ -4,26 +4,63 @@ use super::{TrackContentApp, local_desktop_artifact_path};
 use eframe::egui;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
-type AudacityComparisonPreview = (String, String, PathBuf);
+struct AudacityComparisonPreview {
+    storage_ref: String,
+    label: String,
+    wav_path: PathBuf,
+    prepared: Option<crate::audio_preview::PreparedAudioPreview>,
+    cleanup_sender: Sender<AudacityWavCleanupResult>,
+    cleanup_pending: Arc<AtomicUsize>,
+}
+
+impl Drop for AudacityComparisonPreview {
+    fn drop(&mut self) {
+        queue_audacity_wav_cleanup(
+            self.wav_path.clone(),
+            self.cleanup_sender.clone(),
+            self.cleanup_pending.clone(),
+        );
+    }
+}
+
+struct AudacityComparisonWorkerMessage {
+    project_id: String,
+    run_id: String,
+    generation: u64,
+    selected_refs: Vec<String>,
+    result: Result<Vec<AudacityComparisonPreview>, String>,
+}
+
+struct AudacityWavCleanupResult {
+    path: PathBuf,
+    result: Result<(), String>,
+}
 
 struct AudacityComparisonPlayer {
     storage_ref: String,
     label: String,
-    wav_path: PathBuf,
     player: crate::audio_preview::AudioPlayer,
 }
 
 #[derive(Default)]
 pub(super) struct AudacityComparisonState {
     run_id: String,
+    generation: u64,
     selection: BTreeSet<String>,
     players: Vec<AudacityComparisonPlayer>,
-    receiver: Option<Receiver<Result<Vec<AudacityComparisonPreview>, String>>>,
+    receiver: Option<Receiver<AudacityComparisonWorkerMessage>>,
     loading: bool,
     error: Option<String>,
+    cleanup_sender: Option<Sender<AudacityWavCleanupResult>>,
+    cleanup_receiver: Option<Receiver<AudacityWavCleanupResult>>,
+    cleanup_pending: Arc<AtomicUsize>,
+    cleanup_retry_paths: Vec<PathBuf>,
+    cleanup_error: Option<String>,
 }
 
 impl AudacityComparisonState {
@@ -32,9 +69,73 @@ impl AudacityComparisonState {
     }
 }
 
+fn queue_audacity_wav_cleanup(
+    path: PathBuf,
+    sender: Sender<AudacityWavCleanupResult>,
+    pending: Arc<AtomicUsize>,
+) {
+    pending.fetch_add(1, Ordering::Relaxed);
+    let worker_path = path.clone();
+    let worker_sender = sender.clone();
+    let spawn_result = std::thread::Builder::new()
+        .name("audacity-wav-cleanup".to_owned())
+        .spawn(move || {
+            let result = match std::fs::remove_file(&worker_path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(format!(
+                    "Impossible de supprimer le WAV temporaire {} : {error}",
+                    worker_path.display()
+                )),
+            };
+            let _ = worker_sender.send(AudacityWavCleanupResult {
+                path: worker_path,
+                result,
+            });
+        });
+    if let Err(error) = spawn_result {
+        let _ = sender.send(AudacityWavCleanupResult {
+            path,
+            result: Err(format!(
+                "Impossible de démarrer le nettoyage du WAV temporaire : {error}"
+            )),
+        });
+    }
+}
+
 impl TrackContentApp {
     pub(super) fn audacity_comparison_error(&self) -> Option<String> {
         self.audacity.comparison.error.clone()
+    }
+
+    fn ensure_audacity_wav_cleanup_channel(&mut self) -> Sender<AudacityWavCleanupResult> {
+        if self.audacity.comparison.cleanup_sender.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            self.audacity.comparison.cleanup_sender = Some(sender);
+            self.audacity.comparison.cleanup_receiver = Some(receiver);
+        }
+        match self.audacity.comparison.cleanup_sender.clone() {
+            Some(sender) => sender,
+            None => {
+                let (sender, receiver) = mpsc::channel();
+                self.audacity.comparison.cleanup_sender = Some(sender.clone());
+                self.audacity.comparison.cleanup_receiver = Some(receiver);
+                sender
+            }
+        }
+    }
+
+    fn retry_audacity_wav_cleanup(&mut self) {
+        let paths = std::mem::take(&mut self.audacity.comparison.cleanup_retry_paths);
+        if paths.is_empty() {
+            return;
+        }
+        self.audacity.comparison.cleanup_error = None;
+        let sender = self.ensure_audacity_wav_cleanup_channel();
+        let pending = self.audacity.comparison.cleanup_pending.clone();
+        for path in paths {
+            queue_audacity_wav_cleanup(path, sender.clone(), pending.clone());
+        }
     }
 
     pub(super) fn audacity_comparison_screen(
@@ -68,7 +169,13 @@ impl TrackContentApp {
             }
             for (name, storage_ref, _) in candidates {
                 let mut selected = self.audacity.comparison.selection.contains(storage_ref);
-                if ui.checkbox(&mut selected, name).changed() {
+                if ui
+                    .add_enabled(
+                        !self.audacity.comparison.loading,
+                        egui::Checkbox::new(&mut selected, name),
+                    )
+                    .changed()
+                {
                     if selected {
                         if self.audacity.comparison.selection.len() < 4 {
                             self.audacity
@@ -95,7 +202,11 @@ impl TrackContentApp {
                     .add_enabled(
                         (2..=4).contains(&self.audacity.comparison.selection.len())
                             && !self.audacity.comparison.loading,
-                        egui::Button::new("Préparer A/B"),
+                        egui::Button::new(if self.audacity.comparison.error.is_some() {
+                            "Réessayer A/B"
+                        } else {
+                            "Préparer A/B"
+                        }),
                     )
                     .clicked()
                 {
@@ -103,7 +214,7 @@ impl TrackContentApp {
                 }
                 if self.audacity.comparison.loading {
                     ui.spinner();
-                    ui.label("Vérification SHA-256 et préparation séquentielle des lecteurs…");
+                    ui.label("Vérification des fichiers, SHA-256 et préparation des lecteurs…");
                 }
                 if ui
                     .add_enabled(
@@ -170,6 +281,16 @@ impl TrackContentApp {
             if let Some(error) = &self.audacity.comparison.error {
                 ui.colored_label(crate::ui_theme::error(ui), error);
             }
+            if let Some(error) = &self.audacity.comparison.cleanup_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if !self.audacity.comparison.cleanup_retry_paths.is_empty()
+                && ui
+                    .small_button("Réessayer le nettoyage des WAV temporaires")
+                    .clicked()
+            {
+                self.retry_audacity_wav_cleanup();
+            }
         });
         if start_requested {
             let selected = candidates
@@ -193,11 +314,6 @@ impl TrackContentApp {
     }
 
     fn start_audacity_comparison(&mut self, selected: Vec<(String, String, String)>) {
-        if let Err(error) = self.close_audio_previews() {
-            self.audacity.comparison.error = Some(error);
-            return;
-        }
-        self.audacity.comparison.error = None;
         if !(2..=4).contains(&selected.len()) {
             self.audacity.comparison.error = Some(
                 "Sélectionne de deux à quatre sorties audio admissibles dans le run courant."
@@ -205,92 +321,136 @@ impl TrackContentApp {
             );
             return;
         }
-        let ffmpeg = match Self::ffmpeg_executable() {
-            Ok(path) => path,
-            Err(error) => {
-                self.audacity.comparison.error = Some(error);
-                return;
-            }
-        };
         let mut inputs = Vec::new();
         for (name, storage_ref, expected_sha256) in selected {
-            let source = match local_desktop_artifact_path(&storage_ref) {
-                Ok(path) => path,
-                Err(error) => {
-                    self.audacity.comparison.error = Some(error);
-                    return;
-                }
-            };
-            match std::fs::metadata(&source) {
-                Ok(metadata)
-                    if metadata.is_file()
-                        && metadata.len() > 0
-                        && metadata.len() <= 32 * 1024 * 1024 => {}
-                Ok(_) => {
-                    self.audacity.comparison.error = Some(format!(
-                        "Le fichier {name} doit être non vide et faire 32 Mio maximum."
-                    ));
-                    return;
-                }
-                Err(error) => {
-                    self.audacity.comparison.error =
-                        Some(format!("Impossible de lire {name} dans Desktop : {error}"));
-                    return;
-                }
-            }
-            inputs.push((name, storage_ref, source, expected_sha256));
+            inputs.push((name, storage_ref, expected_sha256));
         }
+        if let Err(error) = self.close_audio_previews() {
+            self.audacity.comparison.error = Some(error);
+            return;
+        }
+        self.audacity.comparison.error = None;
+        let project_id = self.shell.project_id.clone();
+        let run_id = self.audacity.comparison.run_id.clone();
+        let generation = self.audacity.comparison.generation;
+        let mut selected_refs = inputs
+            .iter()
+            .map(|(_, storage_ref, _)| storage_ref.clone())
+            .collect::<Vec<_>>();
+        selected_refs.sort();
+        let cleanup_sender = self.ensure_audacity_wav_cleanup_channel();
+        let cleanup_pending = self.audacity.comparison.cleanup_pending.clone();
         let (sender, receiver) = mpsc::channel();
         self.audacity.comparison.receiver = Some(receiver);
         self.audacity.comparison.loading = true;
-        std::thread::spawn(move || {
-            let mut prepared: Vec<AudacityComparisonPreview> = Vec::new();
-            let mut total_preview_bytes = 0u64;
-            let mut failure = None;
-            for (name, storage_ref, source, expected_sha256) in inputs {
-                match crate::audio_preview::prepare_preview(&source, &expected_sha256, &ffmpeg) {
-                    Ok(path) => match std::fs::metadata(&path) {
-                        Ok(metadata)
-                            if total_preview_bytes.saturating_add(metadata.len())
-                                <= 64 * 1024 * 1024 =>
+        let spawn_result = std::thread::Builder::new()
+            .name("audacity-comparison-preview".to_owned())
+            .spawn(move || {
+                let result = (|| {
+                    let ffmpeg = TrackContentApp::ffmpeg_executable()?;
+                    let mut prepared: Vec<AudacityComparisonPreview> = Vec::new();
+                    let mut total_preview_bytes = 0u64;
+                    for (name, storage_ref, expected_sha256) in inputs {
+                        let source = local_desktop_artifact_path(&storage_ref)
+                            .map_err(|error| format!("{name} : {error}"))?;
+                        let metadata = std::fs::metadata(&source).map_err(|error| {
+                            format!("Impossible de lire les métadonnées de {name} dans Desktop : {error}")
+                        })?;
+                        if !metadata.is_file()
+                            || metadata.len() == 0
+                            || metadata.len() > 32 * 1024 * 1024
                         {
-                            total_preview_bytes += metadata.len();
-                            prepared.push((storage_ref, name, path));
-                        }
-                        Ok(_) => {
-                            let _ = std::fs::remove_file(&path);
-                            failure = Some("Le cache WAV dépasserait 64 Mio; réduis le nombre ou la durée des sorties comparées.".to_owned());
-                            break;
-                        }
-                        Err(error) => {
-                            let _ = std::fs::remove_file(&path);
-                            failure = Some(format!(
-                                "Impossible de vérifier le cache WAV de {name} : {error}"
+                            return Err(format!(
+                                "Le fichier {name} doit être non vide et faire 32 Mio maximum."
                             ));
-                            break;
                         }
-                    },
-                    Err(error) => {
-                        failure = Some(format!("{name} : {error}"));
-                        break;
+                        let wav_path = crate::audio_preview::prepare_preview(
+                            &source,
+                            &expected_sha256,
+                            &ffmpeg,
+                        )
+                        .map_err(|error| format!("{name} : {error}"))?;
+                        let mut preview = AudacityComparisonPreview {
+                            storage_ref,
+                            label: name.clone(),
+                            wav_path: wav_path.clone(),
+                            prepared: None,
+                            cleanup_sender: cleanup_sender.clone(),
+                            cleanup_pending: cleanup_pending.clone(),
+                        };
+                        let metadata = std::fs::metadata(&wav_path).map_err(|error| {
+                            format!("Impossible de vérifier le cache WAV de {name} : {error}")
+                        })?;
+                        if total_preview_bytes.saturating_add(metadata.len()) > 64 * 1024 * 1024 {
+                            return Err("Le cache WAV dépasserait 64 Mio; réduis le nombre ou la durée des sorties comparées.".to_owned());
+                        }
+                        total_preview_bytes += metadata.len();
+                        preview.prepared = Some(
+                            crate::audio_preview::prepare_audio_preview_wave(&wav_path)
+                                .map_err(|error| format!("{name} : {error}"))?,
+                        );
+                        prepared.push(preview);
                     }
-                }
-            }
-            if let Some(error) = failure {
-                for (_, _, path) in prepared {
-                    let _ = std::fs::remove_file(path);
-                }
-                let _ = sender.send(Err(error));
-            } else if let Err(std::sync::mpsc::SendError(Ok(prepared))) = sender.send(Ok(prepared))
-            {
-                for (_, _, path) in prepared {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-        });
+                    Ok(prepared)
+                })();
+                let _ = sender.send(AudacityComparisonWorkerMessage {
+                    project_id,
+                    run_id,
+                    generation,
+                    selected_refs,
+                    result,
+                });
+            });
+        if let Err(error) = spawn_result {
+            self.audacity.comparison.receiver = None;
+            self.audacity.comparison.loading = false;
+            self.audacity.comparison.error = Some(format!(
+                "Impossible de démarrer la préparation de la comparaison Audacity : {error}"
+            ));
+        }
     }
 
     pub(super) fn poll_audacity_comparison(&mut self, ctx: &egui::Context) {
+        let mut cleanup_results = Vec::new();
+        if let Some(receiver) = &self.audacity.comparison.cleanup_receiver {
+            loop {
+                match receiver.try_recv() {
+                    Ok(result) => cleanup_results.push(result),
+                    Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+                }
+            }
+        }
+        for cleanup in cleanup_results {
+            self.audacity
+                .comparison
+                .cleanup_pending
+                .fetch_sub(1, Ordering::AcqRel);
+            match cleanup.result {
+                Ok(()) => {
+                    self.audacity
+                        .comparison
+                        .cleanup_retry_paths
+                        .retain(|path| path != &cleanup.path);
+                    if self.audacity.comparison.cleanup_retry_paths.is_empty() {
+                        self.audacity.comparison.cleanup_error = None;
+                    }
+                }
+                Err(error) => {
+                    if !self
+                        .audacity
+                        .comparison
+                        .cleanup_retry_paths
+                        .contains(&cleanup.path)
+                    {
+                        self.audacity
+                            .comparison
+                            .cleanup_retry_paths
+                            .push(cleanup.path);
+                    }
+                    self.audacity.comparison.cleanup_error = Some(error);
+                }
+            }
+        }
         if self.audacity.comparison.loading {
             let received = self
                 .audacity
@@ -299,74 +459,97 @@ impl TrackContentApp {
                 .as_ref()
                 .map(Receiver::try_recv);
             match received {
-                Some(Ok(Ok(previews))) => {
+                Some(Ok(message)) => {
                     self.audacity.comparison.receiver = None;
                     self.audacity.comparison.loading = false;
-                    let mut pending_previews = previews.into_iter();
-                    let mut open_error = None;
-                    while let Some((storage_ref, label, wav_path)) = pending_previews.next() {
-                        let mut player = crate::audio_preview::AudioPlayer::default();
-                        match player.open(&wav_path) {
-                            Ok(_) => {
-                                self.audacity
-                                    .comparison
-                                    .players
-                                    .push(AudacityComparisonPlayer {
-                                        storage_ref,
-                                        label,
-                                        wav_path,
-                                        player,
-                                    })
-                            }
-                            Err(error) => {
-                                let _ = std::fs::remove_file(&wav_path);
-                                open_error = Some(error);
-                                break;
+                    let mut current_selection = self
+                        .audacity
+                        .comparison
+                        .selection
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    current_selection.sort();
+                    let is_current = message.project_id == self.shell.project_id
+                        && message.run_id == self.audacity.comparison.run_id
+                        && message.generation == self.audacity.comparison.generation
+                        && message.selected_refs == current_selection;
+                    if !is_current {
+                        drop(message);
+                        self.audacity.comparison.error = Some(
+                            "Le projet, le run ou la sélection a changé pendant la préparation; les résultats périmés ont été ignorés. Relance la comparaison.".to_owned(),
+                        );
+                    } else {
+                        match message.result {
+                            Err(error) => self.audacity.comparison.error = Some(error),
+                            Ok(previews) => {
+                                let mut open_error = None;
+                                for mut preview in previews {
+                                    let prepared = match preview.prepared.take() {
+                                        Some(prepared) => prepared,
+                                        None => {
+                                            open_error = Some(
+                                                "Le worker n’a pas préparé les données PCM du WAV."
+                                                    .to_owned(),
+                                            );
+                                            break;
+                                        }
+                                    };
+                                    let mut player = crate::audio_preview::AudioPlayer::default();
+                                    match player.open_prepared(prepared) {
+                                        Ok(_) => self.audacity.comparison.players.push(
+                                            AudacityComparisonPlayer {
+                                                storage_ref: preview.storage_ref.clone(),
+                                                label: preview.label.clone(),
+                                                player,
+                                            },
+                                        ),
+                                        Err(error) => {
+                                            open_error = Some(error);
+                                            break;
+                                        }
+                                    }
+                                }
+                                if let Some(error) = open_error {
+                                    let mut close_errors = Vec::new();
+                                    for mut candidate in self.audacity.comparison.players.drain(..)
+                                    {
+                                        if let Err(close_error) = candidate.player.close() {
+                                            close_errors.push(close_error);
+                                        }
+                                    }
+                                    self.audacity.comparison.error =
+                                        Some(if close_errors.is_empty() {
+                                            error
+                                        } else {
+                                            format!(
+                                                "{error} Fermeture des lecteurs : {}",
+                                                close_errors.join(" · ")
+                                            )
+                                        });
+                                } else if self.audacity.comparison.players.len() < 2 {
+                                    let mut close_errors = Vec::new();
+                                    for mut candidate in self.audacity.comparison.players.drain(..)
+                                    {
+                                        if let Err(error) = candidate.player.close() {
+                                            close_errors.push(error);
+                                        }
+                                    }
+                                    let message = "Moins de deux sorties ont pu être ouvertes; vérifie le run puis réessaie.";
+                                    self.audacity.comparison.error =
+                                        Some(if close_errors.is_empty() {
+                                            message.to_owned()
+                                        } else {
+                                            format!(
+                                                "{message} Fermeture des lecteurs : {}",
+                                                close_errors.join(" · ")
+                                            )
+                                        });
+                                }
                             }
                         }
                     }
-                    if let Some(error) = open_error {
-                        let mut close_errors = Vec::new();
-                        for (_, _, wav_path) in pending_previews {
-                            let _ = std::fs::remove_file(wav_path);
-                        }
-                        for mut candidate in self.audacity.comparison.players.drain(..) {
-                            if let Err(close_error) = candidate.player.close() {
-                                close_errors.push(close_error);
-                            }
-                            let _ = std::fs::remove_file(candidate.wav_path);
-                        }
-                        self.audacity.comparison.error = Some(if close_errors.is_empty() {
-                            error
-                        } else {
-                            format!(
-                                "{error} Fermeture des lecteurs : {}",
-                                close_errors.join(" · ")
-                            )
-                        });
-                    } else if self.audacity.comparison.players.len() < 2 {
-                        let mut close_errors = Vec::new();
-                        for mut candidate in self.audacity.comparison.players.drain(..) {
-                            if let Err(error) = candidate.player.close() {
-                                close_errors.push(error);
-                            }
-                            let _ = std::fs::remove_file(candidate.wav_path);
-                        }
-                        let message = "Moins de deux sorties ont pu être ouvertes; vérifie le run puis réessaie.";
-                        self.audacity.comparison.error = Some(if close_errors.is_empty() {
-                            message.to_owned()
-                        } else {
-                            format!(
-                                "{message} Fermeture des lecteurs : {}",
-                                close_errors.join(" · ")
-                            )
-                        });
-                    }
-                }
-                Some(Ok(Err(error))) => {
-                    self.audacity.comparison.receiver = None;
-                    self.audacity.comparison.loading = false;
-                    self.audacity.comparison.error = Some(error);
+                    ctx.request_repaint();
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
                     self.audacity.comparison.receiver = None;
@@ -385,6 +568,12 @@ impl TrackContentApp {
             }
         }
         if self.audacity.comparison.loading
+            || self
+                .audacity
+                .comparison
+                .cleanup_pending
+                .load(Ordering::Acquire)
+                > 0
             || self
                 .audacity
                 .comparison
@@ -429,6 +618,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn close_audacity_comparison(&mut self) {
+        self.audacity.comparison.generation = self.audacity.comparison.generation.wrapping_add(1);
         self.audacity.comparison.receiver = None;
         self.audacity.comparison.loading = false;
         let mut close_errors = Vec::new();
@@ -436,7 +626,6 @@ impl TrackContentApp {
             if let Err(error) = candidate.player.close() {
                 close_errors.push(error);
             }
-            let _ = std::fs::remove_file(candidate.wav_path);
         }
         self.audacity.comparison.error = (!close_errors.is_empty()).then(|| {
             format!(

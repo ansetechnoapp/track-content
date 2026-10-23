@@ -1,5 +1,80 @@
 # Maquettes de Track Content Desktop
 
+## Motion Studio — refonte responsive implémentée et preuves live — 23 octobre 2026
+
+La [comparaison avant/après des captures natives](motion-studio-refonte-2026-10-23/README.md) montre clairement le dock droit masqué puis affiché. Le bundle `704225ad…` remplace les longues rangées coupées par une bibliothèque verticale, un aperçu au ratio `9:16`, des réglages sous l’aperçu et une disposition compacte lorsque le dock réduit l’espace. La fenêtre après avec dock affiché montre un avertissement CEF dû au profil partagé déjà utilisé; la preuve porte sur la disposition native, pas le contenu WebView2.
+
+## Comparaison vidéo A + B — implémentation et preuves live avant/après — 23 octobre 2026
+
+Les [quatre captures natives avant/après](comparison-layout-redesign-2026-10-23/README.md) montrent le panneau droit masqué puis affiché. Le bundle compilé ouvre sur **Sources**, ajoute quatre étapes locales, et fait passer la navigation d’un rail vertical à une grille `2 × 2` selon la largeur centrale. Les fiches A/B se mettent côte à côte quand l’espace suffit et s’empilent quand le dock réduit la zone. Les anciennes maquettes SVG pré-code restent archivées dans le même dossier.
+
+## Menus dans la barre de titre d’Outils web — 23 octobre 2026
+
+La [capture de départ, la maquette pré-code, la spécification et la revue post-build](tools-titlebar-menu-restoration-2026-10-23/README.md) rétablissent **Fichier**, **Modifier**, **Affichage** et **Aide** dans la barre supérieure de `Screen::Tools`. La correction source sépare les menus des boutons de contexte/panneau, qui restent masqués sur Outils web pour éviter les doublons. La capture utilisateur n’identifie pas son build; la capture post-build egui confirme les libellés à `1280 × 820`, sans pixels WebView2. L’ouverture du menu reste à qualifier.
+
+## Correctif — bouton Médias et barre Flow responsive — 23 octobre 2026
+
+La [maquette, la grille responsive et les captures post-build](flow-project-media-button-2026-10-23/README.md) rendent le bouton **Médias** visible dans l’en-tête Flow et empilent le contexte et les actions quand le dock se resserre. La fiche documente aussi la conduite recommandée pour les longs menus sur téléphone.
+
+## Proposition — Animation des captures CapCut avec et sans dock — 23 octobre 2026
+
+La [planche panneau masqué](frame-animation-redesign-2026-10-23/comparison-panel-hidden.png) et la [planche panneau visible](frame-animation-redesign-2026-10-23/comparison-panel-visible.png) comparent les captures live du même écran à une maquette responsive distincte. La [spécification](frame-animation-redesign-2026-10-23/README.md) liste les changements exacts et distingue ce qui est prouvé par la capture de ce qui reste une proposition. Aucun changement Rust n’est appliqué.
+
+## Correction — sélecteur global dans Navigateur — 23 octobre 2026
+
+Les [captures live, la maquette composée et la spécification](global-project-selector-2026-10-23/README.md) rétablissent le sélecteur existant au-dessus du Navigateur plein écran. Le correctif source conserve le contrôle commun de changement de projet et rend les popups accessibles au-dessus des moteurs intégrés. Nouveau binaire et revue visuelle post-compilation différés sur décision utilisateur pendant le build CEF.
+
+## Proposition — recomposition de Projets avec les deux états du dock — 22 octobre 2026
+
+La [planche avant/après, la maquette panneau masqué/affiché et la spécification](projects-panel-redesign-2026-10-22/README.md) réorganisent les projets actifs en grille responsive, regroupent l’état du registre et rapprochent **Créer un projet** du titre. L’avant avec dock affiché provient d’une capture v5.19 archivée du 8 octobre; l’avant masqué est une reconstitution signalée. Aucune capture du build courant ni modification Rust n’est revendiquée.
+
+## V2 implémentée — Sites et médias — 23 octobre 2026
+
+La [planche avant/après à quatre vues et la spécification](sites-media-composition-refonte-2026-10-22/README.md) montrent le panneau droit affiché/masqué. Le code natif adopte la V2 : dock Sites de `390 px` par défaut, recherche en bandeau dès `700 px`, Favoris plafonnés à `360 px` et Tâches dans l’espace restant; sous `700 px`, les cartes s’empilent. La largeur des autres écrans demeure indépendante. La compilation et les captures post-build attendent la fin du build CEF qui détient le verrou partagé.
+
+## 21 octobre 2026
+
+- [Sélecteur de projet et bouton « + » après Espace](global-project-selector-toolbar-2026-10-21/README.md) : maquette, spécification, captures utilisateur et revue diagnostique post-build.
+- [Voix · refonte de l’écran](voice-narration-refonte-2026-10-21/README.md) : trois maquettes déterministes pour la décision chargée, l’erreur de session et le défilement bas; l’exploration ImageGen est conservée séparément. Le Desktop était arrêté et le build des captures utilisateur n’est pas identifié; ces propositions ne sont pas une validation native.
+
+## Deux profils pour une voix enregistrée — 20 octobre 2026
+
+La [maquette et la spécification](voice-profiles-2026-10-20/README.md) présentent la création guidée des deux profils de timbre déjà validés, **plus grave** et **plus claire**, avec écoute intégrée, source préservée et réglages gérés par le script local.
+
+## Liste consultable de sites favoris — 20 octobre 2026
+
+À la demande de l’utilisateur, l’écran **Sites et médias** présente une carte **Sites favoris** sous la recherche. Elle suit les URL HTTP/HTTPS du dossier CEF **Autres favoris → site content**; **Ouvrir** et **Gérer les favoris** basculent vers Navigateur, et **Ajouter une URL** délègue la création à Chromium. Renommage, déplacement et suppression restent dans le gestionnaire Chromium. Voir la [maquette, la comparaison avec la capture utilisateur, la spécification et la revue post-build](sites-favorites-management-2026-10-20/README.md).
+
+## En-tête responsive du Studio de montage — 20 octobre 2026
+
+La [correction ciblée de l’en-tête](studio-header-responsive-2026-10-20/README.md) sépare les contrôles à 1 180 points et empile le sélecteur et les commandes sur les fenêtres étroites. Les maquettes et la spécification gardent les libellés et actions actuels.
+
+## En-tête du panneau partagé — implémentation auditée — 19 octobre 2026
+
+L’[implémentation de la maquette corrigée et sa revue post-build](work-panel-header-removal-2026-10-19/README.md) retirent la rangée locale du dock et sa croix de masquage, puis placent **Agrandir/restaurer [ ]** dans la barre du Terminal, près de **Démarrer/Arrêter**. Le « + » global reste dans la barre principale. `cargo check`, le build de diagnostic, rustfmt et le diff check passent. La capture native confirme la disposition dans l’état synthétique **Studio de montage / Terminal**; le dock large et un projet réel restent à vérifier.
+
+## Accès permanent à Terminal et Ports — 19 octobre 2026
+
+Le premier lot de la [maquette et sa capture post-build](persistent-terminal-ports-plus-2026-10-19/README.md) ajoutait au « + » de la barre supérieure **Terminal**, **Ports locaux** et **Nouveau terminal PowerShell**. Le bundle initial montrait ce contrôle dans l’état Navigateur où le rail partagé n’apparaît pas; la vue Terminal faisait réapparaître le rail. Le recouvrement CEF reste une hypothèse, pas un mécanisme confirmé.
+
+**Reprise implémentée le 19 octobre :** le menu global reprend toute la liste du « + » du panneau : **Agents**, **Navigateur intégré**, **Terminal**, **Journal**, **Ports**, **Sortie**, **Nouveau terminal** et **Ouvrir une image ou une vidéo…**. Le [dossier et la capture native post-build](persistent-terminal-ports-plus-2026-10-19/README.md) et la [spécification](persistent-terminal-ports-plus-2026-10-19/full-menu-spec.md) consignent le code et l’interface vérifiés.
+
+## Décision actuelle — Barre de titre sombre et compacte — 19 octobre 2026
+
+La nouvelle [maquette et spécification](titlebar-menu-dark-2026-10-19/README.md) applique la référence sombre montrée par l’utilisateur. Elle garde la marque, les quatre menus français et les commandes de fenêtre existantes, sans reprendre les icônes de navigation de l’exemple. La direction claire du 18 octobre est conservée ci-dessous comme étape antérieure; la rangée de travail reste inchangée.
+
+## Commandes globales dans la barre de titre — implémentation auditée — 19 octobre 2026
+
+La [maquette, la revue de l’implémentation et sa capture post-build](titlebar-work-controls-2026-10-19/README.md) placent **Navigateur**, **Contexte actif**, **À droite** et **En bas** dans la barre de titre, juste avant les contrôles Windows. La capture diagnostique native confirme les quatre icônes dans le titre et le « + » conservé dans la barre des onglets. L’audit a aussi corrigé une première interprétation erronée qui déplaçait le « + »; le second visuel utilisateur confirme que seules les quatre icônes fléchées sont visées.
+
+## Correction ciblée — Menus visibles dans Navigateur — 19 octobre 2026
+
+La [maquette et les critères de revue](browser-titlebar-menu-restoration-2026-10-19/README.md) rétablissent `Fichier`, `Modifier`, `Affichage` et `Aide` dans `Screen::Browser`, conformément à la demande utilisateur du 19 octobre. À cette date, **Outils web** conservait sa variante sans menus; la demande du 23 octobre les étend maintenant à `Screen::Tools` (voir la proposition ci-dessus). La barre de 38 points et les commandes existantes restent inchangées.
+
+## Proposition précédente — Barre de titre avec menus et sans titre visible — 18 octobre 2026
+
+À la suite de la demande de déplacer **Fichier**, **Modifier**, **Affichage** et **Aide** dans la barre de titre, puis de supprimer le texte visible **Track Content Desktop**, la [maquette et la spécification](titlebar-menu-2026-10-18/README.md) montrent l’icône suivie des quatre menus. Les commandes de fenêtre restent à droite; les onglets et commandes de travail restent sur la rangée suivante. La source est compilée; une capture d’une fenêtre du build correspondant reste à faire.
+
 ## Décision actuelle — Sessions et onglets en overlay dans le Navigateur docké — 15 octobre 2026
 
 La [maquette ciblée, la spécification et les captures post-build](right-dock-navigator-overlay-2026-10-15/README.md) gardent le Navigateur sur toute la largeur du dock et ouvrent **Sessions et onglets** en overlay. Cette décision remplace la proposition de rail permanent archivée dans [la refonte précédente](right-dock-navigator-redesign-2026-10-15/README.md); le rail latéral de l’écran Navigateur plein écran reste inchangé.
@@ -11,6 +86,10 @@ Cette maquette a précédé la décision overlay et ne décrit plus le dock actu
 ## Style du panneau Sessions du Navigateur — 14 octobre 2026
 
 La [maquette, la spécification des contrôles et la comparaison code–capture](browser-session-panel-style-2026-10-14/README.md) resserrent le menu de session, rendent **Renommer** lisible et font remonter **ONGLETS** dans le rail. Le style est implémenté et compilé (SHA-256 `3f3660c0eff079431fc3fd980df94c3ecf2d1e87c10320ae70e1e3c751b2f613`); l’état ouvert reste à confirmer dans une capture native post-build.
+
+## Sessions isolées et vue « Principal » — 19 octobre 2026
+
+La [maquette et sa spécification](browser-principal-session-overview-2026-10-19/README.md) conservent la liste filtrée par session et ajoutent une vue virtuelle qui regroupe tous les onglets sous leur dossier de session. Les groupes de cette vue s’ouvrent par défaut.
 
 ## Sessions du navigateur — conserver la page visible — 14 octobre 2026
 
@@ -157,6 +236,7 @@ La v5 retire la colonne de catalogue persistante, fusionne les menus et les ongl
 - [Reprise v5.4 — Texte dynamique avec éditeur, scène verticale et inspecteur](refonte-2026-10-08/v5.4-audited-dynamic-text/README.md)
 - [Reprise v5.5 — Paroles et transcription en poste de revue à trois zones](refonte-2026-10-08/v5.5-audited-speech/README.md)
 - [Reprise v5.6 — Pipeline audio Audacity avec source, prises et décisions](refonte-2026-10-08/v5.6-audited-audacity/README.md)
+- [Pipeline audio Audacity — refonte implémentée et comparatif natif avant/après panneau masqué/ouvert — 23 octobre 2026](audacity-workflow-redesign-2026-10-23/README.md)
 - [Reprise v5.7 — Transitions CapCut en console d’audit et de préparation](refonte-2026-10-08/v5.7-audited-capcut/README.md)
 - [Reprise v5.8 — Quiz vidéo avec script, aperçu structurel et séquence](refonte-2026-10-08/v5.8-audited-quiz-video/README.md)
 - [Reprise v5.9 — Animation des captures CapCut en poste de travail trois zones](refonte-2026-10-08/v5.9-frame-animation-studio/README.md)
@@ -375,3 +455,55 @@ La [revue, les maquettes, la spécification, le build et les captures post-build
 ## Parcours de validation et commentaires facultatifs — 16 octobre 2026
 
 La [revue du parcours, les deux états de maquette, l’implémentation et les captures](studio-flow-guidance-2026-10-16/README.md) expliquent ce que fait l’approbation de la planche et offrent un passage direct vers la conversation **Agents**. Le retour sur une frame est explicitement facultatif; le bouton de continuation n’envoie pas de commentaire et ne lance pas le rendu.
+
+## Studio de montage — Texte/Audio — exploration rejetée — 19 octobre 2026
+
+La première exploration [Texte/Audio](studio-text-audio-2026-10-19/README.md) a été rejetée par l’utilisateur : elle transformait la vue en lanceur de modules existants au lieu d’un espace de montage. Le code du lanceur et son routage ont été retirés. Les maquettes et captures de cette exploration sont conservées comme archive rejetée, pas comme référence de conception. La capture baseline reste une preuve de l’ancien écran **Frame sélectionnée**; l’audit actuel et les limites du modèle sont dans la référence canonique du Studio.
+
+## Studio de montage — réorganisation interne — 19 octobre 2026
+
+La [réorganisation des modules existants](studio-structure-refactor-2026-10-19/README.md) retire la dépendance circulaire entre le coordinateur et les composants de revue, sépare la revue vidéo, le playhead, la rédaction des commentaires, les workers et la revue des frames, puis centralise les couleurs du Studio. L’interface n’a pas changé : les captures diagnostiques avant/après du même état projectless sont pixel pour pixel identiques. Les accès synchrones aux stores depuis les callbacks restent explicitement ouverts dans L15c/L15d.
+
+## Studio de montage — Composition Texte/Audio — implémentation du 19 octobre 2026
+
+L’[espace Composition](studio-text-audio-composition-2026-10-19/README.md) est intégré au Studio : une Composition persistée regroupe les clips vidéo, texte et audio; l’aperçu PixiJS/WebGL 2 et la Timeline partagent leur playhead; l’export H.264 avec muxage AAC importe le MP4 dans **Rendus** sans quitter l’écran. La [spécification annotée](studio-text-audio-composition-2026-10-19/implementation-spec.md) consigne les capacités réelles, leurs limites et les écarts avec les maquettes. Le build `gui-diagnostics` a été capturé et examiné avec une Composition synthétique à 1920 × 1028 et 980 × 780; une capture de **Frame sélectionnée** confirme le bouton de planche dans son panneau. Cette revue confirme le cadrage egui et la Timeline visible; le framebuffer n’inclut pas les pixels du lecteur WebView2, dont la lecture live et l’export bout en bout restent à qualifier.
+# Voix · Nettoyage et narration — refonte de l’écran — 20 octobre 2026
+
+La [maquette et la spécification](voice-narration-redesign-2026-10-20/README.md) remettent en hiérarchie la revue partagée, le flux voix et l’éditeur Edge TTS. La disposition adaptative et l’éditeur TTS sont implémentés dans le code source; la compilation reste bloquée par des erreurs dans d’autres modules du worktree, donc aucune capture post-build n’est revendiquée. La première sortie ImageGen demeure une exploration rejetée; la maquette finale conserve les textes, valeurs, contrôles numériques et états désactivés du module.
+
+### Nouvelle proposition visuelle — 21 octobre 2026
+
+La [refonte et sa spécification](voice-narration-refonte-2026-10-21/README.md) repartent des captures récentes qui montrent aussi les deux profils, l’accordéon de nettoyage avancé et la partie basse de la page. Trois maquettes SVG/PNG couvrent la revue chargée, l’erreur de session et l’historique vide. Le code Rust n’a pas été modifié : `agent-control status` indique qu’aucune fenêtre Desktop n’est ouverte et les captures n’identifient pas leur build.
+
+## Studio de montage — stabilité de la mise en page — 20 octobre 2026
+
+La [revue vidéo, la maquette et le suivi du 21 octobre](studio-stable-status-slot-2026-10-20/README.md) documentent l’échec de la première réservation et sa correction par un rectangle explicitement alloué. Le test reproduit l’échec avant correction puis passe; le binaire reconstruit et ouvert garde les mêmes coordonnées sur 26 captures des quatre vues du Studio.
+
+## Contrôles de contexte dans Outils web — 21 octobre 2026
+
+La [maquette composite et la spécification](tools-tab-context-controls-2026-10-21/README.md) placent **Espace**, le sélecteur de projet et **+** avant les onglets de `Screen::Tools`, comme dans la capture source utilisateur. Le sélecteur **Espace** existant est déplacé depuis le bandeau sombre pour n’apparaître qu’une fois. Les captures utilisateur ne donnent pas l’identité du build; `agent-control` n’a pas trouvé de fenêtre active. La validation visuelle post-build reste à faire.
+
+## Voix — nouvelle refonte visuelle — 22 octobre 2026
+
+La [première tentative](voice-narration-refonte-2026-10-22/README.md) retire la carte **Contexte Desktop**, mais garde l’ancienne paire profils à gauche / TTS à droite. L’utilisateur a jugé cette modification insuffisante sur la structure; ses captures restent archivées comme preuve de l’ancienne disposition.
+
+La [réorganisation de l’atelier](voice-workbench-organisation-2026-10-22/README.md) place la revue puis l’éditeur TTS pleine largeur, et regroupe les tâches d’enregistrement local dans une rangée dédiée sous le TTS. La maquette déterministe montre cette proposition sur le shell natif réel. Le code source a été réorganisé; faute de créneau du scheduler CEF, la nouvelle version n’a pas encore de capture native post-build.
+
+## HyperFrames Studio — commandes de navigation et démarrage — 22 octobre 2026
+
+La [maquette et sa spécification](hyperframes-studio-controls-2026-10-22/README.md) reprennent l’état hors ligne fourni par l’utilisateur et ajoutent `<-`, `->`, `↻` et « Démarrer ». Le bouton de démarrage initialise l’espace HyperFrames vide du projet actif s’il manque, puis lance le CLI embarqué. La capture source ne porte pas d’identifiant de build; la comparaison pré-code était statique. La fenêtre native du build Debug a ensuite été capturée à 1280 × 820 avec le dock partagé visible; elle a révélé des carrés à la place des flèches Unicode. Le code et la maquette emploient désormais l’ASCII. La capture live après ce correctif reste à faire, car une autre fenêtre garde le binaire Debug chargé et le scheduler partagé était occupé par une compilation CEF.
+
+## Audit des écrans natifs sans refonte — 22 octobre 2026
+
+L’[inventaire avec preuves visuelles](ui-ux-audit-2026-10-22/README.md) classe les écrans sans refonte appliquée, ceux repris partiellement et les surfaces déjà refondues. Quatre planches regroupent les captures diagnostiques archivées et indiquent leur date; elles ne prétendent pas être des captures live du build du 22 octobre.
+
+## Texte dynamique — comparaison avant/après — 23 octobre 2026
+
+La [réorganisation responsive et sa preuve live en quatre états](dynamic-text-layout-redesign-2026-10-23/README.md) montrent l’écran avant/après, panneau droit masqué puis affiché. La version après est compilée et capturée depuis le bundle actif; les maquettes pré-code restent archivées séparément.
+## Captures vidéo — réorganisation implémentée, avant/après — 23 octobre 2026
+
+La [comparaison avant/après avec captures live du bundle reconstruit](capture-video-source-refonte-2026-10-23/README.md) montre le module Captures vidéo, panneau droit masqué puis visible. Source, Réglages et Lancement sont réunis dans une surface responsive; l’erreur et l’action d’historique passent en haut; les outils sont regroupés en bas.
+
+## Convertir les légendes CapCut — disposition implémentée et preuves live — 23 octobre 2026
+
+La [preuve visuelle en quatre états](caption-conversion-redesign-2026-10-23/README.md) montre les captures natives avant/après du bundle compilé, avec le panneau droit masqué puis affiché. L’écran `reuse` aligne le contexte, les actions et le résultat en trois colonnes quand l’espace le permet; le dock rétréci les empile et place les actions côte à côte. Le pied de page conserve l’inventaire fermé et déplace le bouton de copie sous celui-ci à largeur étroite. Aucun bouton métier n’a été déclenché.

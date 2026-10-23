@@ -46,6 +46,9 @@ yarn-error.log*
 /.wrangler/
 /_site-publish/
 /outputs/
+# Résultats et captures de contrôles ponctuels créés à la racine du checkout
+/target/
+/siso_result.json
 /work/
 /.tmp/
 /media/inbox/
@@ -138,6 +141,12 @@ tools/.codex-temp-*
 
 # Journaux d'exécution transitoires produits pour chaque frame de revue.
 **/review/frame-runs/
+
+# Planches contact et images d'aperçu générées dans les revues de production.
+# Les captures de preuve, rapports JSON, reçus et observations texte restent suivis.
+**/production/**/review/contact-sheet*.png
+**/production/**/review/*-seconds.png
+**/production/**/review/runs/
 
 # PNG déposés par l'export Canvas avant remise au Studio. Desktop en publie une copie
 # sous production/design-frames/<frame-id>/<revision-id>.png ; le PNG déposé est le même

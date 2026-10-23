@@ -1,8 +1,8 @@
 //! Unified native operation journal and contextual record inspector.
 
 use super::{
-    ArtifactAction, ArtifactRecord, Command, TrackContentApp, Value, egui, format_duration,
-    format_timestamp, local_desktop_artifact_path, parse_run_timestamp_ms,
+    ArtifactAction, ArtifactRecord, TrackContentApp, Value, egui, format_duration,
+    format_timestamp, parse_run_timestamp_ms,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,8 @@ struct HistoryRow {
 struct HistoryEffects {
     open_plan: Option<String>,
     artifact_job: Option<(ArtifactRecord, ArtifactAction)>,
+    artifact_export: Option<ArtifactRecord>,
+    artifact_open: Option<(ArtifactRecord, bool)>,
     audio_preview: Option<(String, String, String)>,
     action_error: Option<String>,
     action_notice: Option<String>,
@@ -380,6 +382,12 @@ impl TrackContentApp {
         if let Some((artifact, action)) = effects.artifact_job {
             self.start_artifact_job(&artifact, action);
         }
+        if let Some(artifact) = effects.artifact_export {
+            self.begin_artifact_export_dialog(&artifact, ui.ctx());
+        }
+        if let Some((artifact, reveal)) = effects.artifact_open {
+            self.start_artifact_external_action(&artifact, reveal, ui.ctx());
+        }
         if let Some((name, storage_ref, expected_sha256)) = effects.audio_preview {
             self.start_artifact_audio_preview(name, storage_ref, expected_sha256);
         }
@@ -408,6 +416,7 @@ impl TrackContentApp {
         if let Some(notice) = &self.shell.notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
+        self.artifact_io_status_ui(ui);
     }
 
     fn history_journal_panel(&mut self, ui: &mut egui::Ui, rows: &[HistoryRow], min_height: f32) {
@@ -757,48 +766,13 @@ impl TrackContentApp {
                                     ui.ctx().copy_text(artifact.storage_ref.clone());
                                 }
                                 if ui.button("Enregistrer une copie…").clicked() {
-                                    if let Some(destination) = rfd::FileDialog::new()
-                                        .set_title("Enregistrer le résultat")
-                                        .set_file_name(&artifact.name)
-                                        .save_file()
-                                    {
-                                        effects.artifact_job = Some((
-                                            artifact.clone(),
-                                            ArtifactAction::Export(destination),
-                                        ));
-                                    }
+                                    effects.artifact_export = Some(artifact.clone());
                                 }
                                 if ui.button("Ouvrir").clicked() {
-                                    match local_desktop_artifact_path(&artifact.storage_ref) {
-                                        Ok(path) => match Command::new("explorer.exe").arg(path).spawn() {
-                                            Ok(_) => effects.action_notice = Some(format!(
-                                                "Ouverture demandée : {}",
-                                                artifact.name
-                                            )),
-                                            Err(error) => effects.action_error = Some(format!(
-                                                "Impossible d’ouvrir l’artefact : {error}"
-                                            )),
-                                        },
-                                        Err(error) => effects.action_error = Some(error),
-                                    }
+                                    effects.artifact_open = Some((artifact.clone(), false));
                                 }
                                 if ui.button("Afficher le dossier").clicked() {
-                                    match local_desktop_artifact_path(&artifact.storage_ref) {
-                                        Ok(path) => match Command::new("explorer.exe")
-                                            .arg("/select,")
-                                            .arg(path)
-                                            .spawn()
-                                        {
-                                            Ok(_) => effects.action_notice = Some(format!(
-                                                "Dossier de « {} » affiché.",
-                                                artifact.name
-                                            )),
-                                            Err(error) => effects.action_error = Some(format!(
-                                                "Impossible d’afficher le dossier de l’artefact : {error}"
-                                            )),
-                                        },
-                                        Err(error) => effects.action_error = Some(error),
-                                    }
+                                    effects.artifact_open = Some((artifact.clone(), true));
                                 }
                                 let extension = std::path::Path::new(&artifact.storage_ref)
                                     .extension()

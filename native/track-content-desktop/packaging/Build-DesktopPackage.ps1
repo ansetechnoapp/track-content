@@ -80,11 +80,29 @@ $runtime = (Resolve-Path -LiteralPath $RuntimeRoot -ErrorAction SilentlyContinue
 if (-not $runtime) { throw "Runtime autonome absent : $RuntimeRoot. L'assembleur ne télécharge aucun moteur." }
 $runtime = $runtime.Path
 $cefVersion = '154.0.34'
+$cefRuntimeRoot = Join-Path $runtime "cef/$cefVersion"
 $cefFiles = @('track-content-browser.exe', 'track-content-browser.dll', 'libcef.dll', 'icudtl.dat', 'resources.pak', 'runtime.json', 'CREDITS.html', 'locales/en-US.pak')
 foreach ($cefFile in $cefFiles) {
-    $cefPath = Join-Path $runtime "cef/$cefVersion/$cefFile"
+    $cefPath = Join-Path $cefRuntimeRoot $cefFile
     if (-not (Test-Path -LiteralPath $cefPath -PathType Leaf)) {
         throw "Composant navigateur absent : $cefPath. Construire browser-runtime/build.mjs avant l'assemblage."
+    }
+}
+$cefManifestPath = Join-Path $cefRuntimeRoot 'runtime.json'
+$cefManifest = Get-Content -LiteralPath $cefManifestPath -Raw | ConvertFrom-Json
+if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 5 -or
+    $cefManifest.cef -ne $cefVersion -or $cefManifest.chromium -ne '154.0.8037.98' -or
+    $cefManifest.architecture -ne 'x64' -or $cefManifest.sandbox -ne 'cef_bootstrap') {
+    throw "Manifeste CEF incompatible : protocole 5 et runtime schema 2 requis dans $cefManifestPath."
+}
+foreach ($cefName in @('track-content-browser.exe', 'track-content-browser.dll', 'libcef.dll')) {
+    $expectedHash = [string]$cefManifest.files.$cefName
+    if ($expectedHash -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "Empreinte $cefName absente du manifeste CEF."
+    }
+    $actualHash = (Get-FileHash -LiteralPath (Join-Path $cefRuntimeRoot $cefName) -Algorithm SHA256).Hash
+    if ($actualHash -ne $expectedHash) {
+        throw "Empreinte $cefName différente du manifeste CEF."
     }
 }
 
@@ -383,9 +401,20 @@ try {
         'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json',
         'native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json',
         'tools/agent-script-registry.mjs',
+        'tools/studio-composition-render.mjs',
+        'tools/hyperframes-native-runner.mjs',
+        'tools/hyperframes-project.mjs',
+        'tools/desktop-data-root.mjs',
         'tools/hyperframes-render-resources.mjs',
         'tools/resource-scheduler.mjs',
         'tools/local-process.mjs',
+        'native/track-content-desktop/renderer-runtime/package.json',
+        'native/track-content-desktop/renderer-runtime/package-lock.json',
+        'native/track-content-desktop/renderer-runtime/pixi-entry.js',
+        'native/track-content-desktop/renderer-runtime/build.mjs',
+        'native/track-content-desktop/src/editing_studio/pixi-studio.bundle.js',
+        'native/track-content-desktop/src/editing_studio/composition-renderer.js',
+        'native/track-content-desktop/src/editing_studio/player.html',
         'tools/project-dossier-manager.mjs',
         'tools/project-dossier-desktop-runner.mjs',
         'tools/motion-template-desktop-runner.mjs',

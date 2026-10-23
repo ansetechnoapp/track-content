@@ -20,6 +20,14 @@ impl Presentation {
 impl FlowBrowser {
     pub(in crate::sites) fn lifecycle_diagnostics(&self) -> Value {
         let session = self.session.as_ref();
+        let background_ready = self.background_requested
+            && self.startup_task.is_none()
+            && self.snapshot_restore_generation.is_none()
+            && session.is_some_and(|session| {
+                session.view_created
+                    && session.component.ipc_connected()
+                    && !session.component.restore_pending()
+            });
         let mut locks = Vec::new();
         if self.closing_started.is_some() {
             locks.push("closing");
@@ -46,8 +54,27 @@ impl FlowBrowser {
                 else if session.is_some() {"running"}
                 else if self.pending_open {"open_requested"} else {"stopped"},
             "controlled": self.controlled,
+            "background_requested": self.background_requested,
+            "background_ready": background_ready,
             "workspace_active": self.presentation.workspace_active,
             "viewport_visible": self.presentation.viewport_visible,
+            "presentation_phase": session
+                .map(|session| serde_json::to_value(session.component.presentation_phase()).unwrap_or(Value::Null))
+                .unwrap_or_else(|| json!("hidden")),
+            "presentation_revision": session.map(|session| session.component.presentation_revision()).unwrap_or(0),
+            "presentation_evidence": "native_window_state_only",
+            "controller_target_id": self.controller.as_ref().map(|controller| controller.target_id()),
+            "controller_connected": self.controller.as_ref().is_some_and(|controller| controller.state.connected),
+            "controller_error": self.controller.as_ref().and_then(|controller| controller.state.error.as_deref()),
+            "attempt_log_directory": session.map(|session| session.component.attempt_log_directory().to_string_lossy().to_string()),
+            "runtime_identity": super::embed::verified_runtime_identity().map(|runtime| json!({
+                "root": runtime.root,
+                "cef": runtime.cef,
+                "chromium": runtime.chromium,
+                "protocol_version": runtime.protocol_version,
+                "files": runtime.hashes,
+            })),
+            "runtime_identity_validation": super::embed::runtime_identity_validation(),
             "pending_open": self.pending_open,
             "generation": self.session_generation,
             "snapshot_restore_generation": self.snapshot_restore_generation,
@@ -65,7 +92,8 @@ impl FlowBrowser {
             "restoring": session.is_some_and(|s| s.component.restore_pending()),
             "pending_startup_pages": self.startup_pages.len(),
             "active_page_id": self.active_page_id,
-            "pages": self.pages.iter().map(|p| json!({"page_id":p.id,"session_id":p.session_id,"title":p.title})).collect::<Vec<_>>(),
+            "active_target_id": self.active_page_id.and_then(|id| self.pages.iter().find(|p| p.id == id)).and_then(|p| p.target_id.as_deref()),
+            "pages": self.pages.iter().map(|p| json!({"page_id":p.id,"session_id":p.session_id,"title":p.title,"target_id":p.target_id})).collect::<Vec<_>>(),
             "status": self.status,
             "error": self.error_feedback,
             "closing_error": self.closing_error,
@@ -95,27 +123,20 @@ mod tests {
             cancel: Arc::clone(&canceled),
             receiver,
         });
-        let presentation = Presentation::new(true, false);
         browser
-            .poll_session_start(
-                presentation.workspace_active,
-                &eframe::egui::Context::default(),
-            )
+            .poll_session_start(true, &eframe::egui::Context::default())
             .unwrap();
         assert_eq!(browser.session_generation, 7);
         assert!(!canceled.load(Ordering::Acquire));
         assert!(browser.startup_task.is_some());
 
-        // Leaving the workspace still invalidates its pending start.
-        let presentation = Presentation::new(false, false);
+        // Leaving the workspace does not cancel app-owned prewarming.
         browser
-            .poll_session_start(
-                presentation.workspace_active,
-                &eframe::egui::Context::default(),
-            )
+            .poll_session_start(true, &eframe::egui::Context::default())
             .unwrap();
-        assert_eq!(browser.session_generation, 8);
-        assert!(canceled.load(Ordering::Acquire));
+        assert_eq!(browser.session_generation, 7);
+        assert!(!canceled.load(Ordering::Acquire));
+        assert!(browser.startup_task.is_some());
     }
 
     #[test]
@@ -137,12 +158,14 @@ mod tests {
                 title: "Page personnelle".into(),
                 url: "https://example.org/first".into(),
                 session_id: "default".into(),
+                target_id: None,
             },
             PageInfo {
                 id: 42,
                 title: "Recherche".into(),
                 url: "https://example.org/second".into(),
                 session_id: profile.id.clone(),
+                target_id: None,
             },
         ];
         browser.active_page_id = Some(42);
@@ -167,6 +190,7 @@ mod tests {
             title: "Recherche".into(),
             url: "https://example.org/kept".into(),
             session_id: profile.id.clone(),
+            target_id: None,
         }];
         browser.active_page_id = Some(73);
         browser.new_page().unwrap();

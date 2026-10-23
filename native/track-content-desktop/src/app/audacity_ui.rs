@@ -1,11 +1,710 @@
 //! Audacity workflow and script result UI.
 
 use super::{
-    BTreeSet, Duration, Instant, Path, Screen, TrackContentApp, Value,
-    audacity_approval_matches_variant, audacity_approval_values, egui, json, script_stdout_json,
+    ArtifactRecord, BTreeSet, Database, Digest, Duration, Instant, OperationRecord, Path, Read,
+    Screen, Sha256, SystemTime, TrackContentApp, UNIX_EPOCH, Value,
+    audacity_approval_matches_variant, audacity_approval_values, egui, json,
+    local_desktop_artifact_path, parse_run_timestamp_ms, script_stdout_json,
 };
 
+const MAX_AUDACITY_RUN_FILES: usize = 10;
+const MAX_AUDACITY_WAV_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_AUDACITY_JSON_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_AUDACITY_CUES_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_AUDACITY_SRT_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_AUDACITY_TOTAL_ARTIFACT_BYTES: u64 = 9 * 1024 * 1024 * 1024;
+const MAX_AUDACITY_DEFAULT_STDOUT_JSON_BYTES: usize = 4 * 1024 * 1024;
+const MAX_AUDACITY_PROJECT_INFO_JSON_BYTES: usize = 16 * 1024 * 1024;
+const MAX_AUDACITY_RUN_FILES_JSON_BYTES: usize = 1024 * 1024;
+const MAX_AUDACITY_FALLBACK_LOG_ENTRIES: usize = 32;
+const MAX_AUDACITY_FALLBACK_LOG_MESSAGE_BYTES: usize = 4096;
+
+fn audacity_stdout_json(run: &Value) -> Result<Option<Value>, String> {
+    let script_id = run
+        .get("scriptId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let max_bytes = match script_id {
+        "audacity.project-info" => MAX_AUDACITY_PROJECT_INFO_JSON_BYTES,
+        "audacity.run-files" => MAX_AUDACITY_RUN_FILES_JSON_BYTES,
+        _ => MAX_AUDACITY_DEFAULT_STDOUT_JSON_BYTES,
+    };
+    let mut oversized = false;
+    let parsed = run
+        .get("logs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
+        .find_map(|entry| {
+            let message = entry.get("message").and_then(Value::as_str)?;
+            if message.len() > max_bytes {
+                oversized = true;
+                return None;
+            }
+            serde_json::from_str::<Value>(message.trim()).ok()
+        });
+    if parsed.is_some() {
+        Ok(parsed)
+    } else if oversized {
+        Err(format!(
+            "Le résultat JSON stdout de {script_id} dépasse sa limite de {max_bytes} octets."
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+fn audacity_artifact_limit(kind: &str, mime_type: &str) -> Option<u64> {
+    match (kind, mime_type) {
+        ("source", "audio/wav") => Some(MAX_AUDACITY_WAV_BYTES),
+        (kind, "audio/wav") if kind.starts_with("audio-") => Some(MAX_AUDACITY_WAV_BYTES),
+        ("cues", "application/json") => Some(MAX_AUDACITY_CUES_BYTES),
+        ("manifest" | "report", "application/json") => Some(MAX_AUDACITY_JSON_BYTES),
+        (kind, "application/json") if kind.starts_with("report-") => Some(MAX_AUDACITY_JSON_BYTES),
+        ("srt", "application/x-subrip") => Some(MAX_AUDACITY_SRT_BYTES),
+        _ => None,
+    }
+}
+
+fn hash_audacity_artifact(
+    path: &Path,
+    name: &str,
+    expected_size: u64,
+    limit: u64,
+) -> Result<(u64, String), String> {
+    if expected_size > limit {
+        return Err(format!(
+            "Le fichier Audacity {name} dépasse sa limite de {limit} octets."
+        ));
+    }
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("Impossible d’ouvrir le fichier Audacity {name} : {error}"))?;
+    let metadata = file.metadata().map_err(|error| {
+        format!("Impossible de lire les métadonnées du fichier Audacity {name} : {error}")
+    })?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "Le fichier Audacity {name} n’est pas un fichier ordinaire."
+        ));
+    }
+    if metadata.len() != expected_size {
+        return Err(format!(
+            "La taille du fichier Audacity {name} ne correspond pas à son reçu."
+        ));
+    }
+
+    let mut digest = Sha256::new();
+    let mut read_bytes = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|error| {
+            format!("Lecture interrompue pendant la vérification de {name} : {error}")
+        })?;
+        if count == 0 {
+            break;
+        }
+        read_bytes = read_bytes.saturating_add(count as u64);
+        if read_bytes > limit || read_bytes > expected_size {
+            return Err(format!(
+                "Le fichier Audacity {name} a dépassé sa taille autorisée pendant le hachage."
+            ));
+        }
+        digest.update(&buffer[..count]);
+    }
+    if read_bytes != expected_size {
+        return Err(format!(
+            "La taille du fichier Audacity {name} a changé pendant le hachage."
+        ));
+    }
+    Ok((read_bytes, format!("{:x}", digest.finalize())))
+}
+
+fn bounded_audacity_log_snapshot(run: &Value) -> Value {
+    let Some(logs) = run.get("logs").and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let start = logs.len().saturating_sub(MAX_AUDACITY_FALLBACK_LOG_ENTRIES);
+    let snapshot = logs[start..]
+        .iter()
+        .map(|entry| {
+            let stream = entry
+                .get("stream")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let message = entry
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let message = if message.len() > MAX_AUDACITY_FALLBACK_LOG_MESSAGE_BYTES {
+                let mut end = MAX_AUDACITY_FALLBACK_LOG_MESSAGE_BYTES;
+                while !message.is_char_boundary(end) {
+                    end -= 1;
+                }
+                format!("{}… [tronqué]", &message[..end])
+            } else {
+                message.to_owned()
+            };
+            json!({"stream": stream, "message": message})
+        })
+        .collect::<Vec<_>>();
+    json!(snapshot)
+}
+
+#[derive(Default)]
+pub(super) struct AudacityUiIoState {
+    next_generation: u64,
+    latest_generation: std::collections::HashMap<AudacityUiIoKey, u64>,
+    project_context_generation: u64,
+    tasks: Vec<AudacityUiIoTask>,
+    path_validation: Option<AudacityPathValidation>,
+    error: Option<String>,
+    registration_errors: std::collections::HashMap<(String, String), String>,
+    retry_registrations: std::collections::HashMap<(String, String), Value>,
+    completed_registrations: BTreeSet<(String, String)>,
+    repaint_context: Option<egui::Context>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum AudacityUiIoKind {
+    ChooseProjectFile,
+    ValidateProjectPath,
+    RegisterResult,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct AudacityUiIoKey {
+    kind: AudacityUiIoKind,
+    project_id: String,
+    item_id: Option<String>,
+}
+
+struct AudacityUiIoTask {
+    generation: u64,
+    project_context_generation: u64,
+    project_context_key: String,
+    project_id: String,
+    kind: AudacityUiIoKind,
+    item_id: Option<String>,
+    path: Option<String>,
+    receiver: std::sync::mpsc::Receiver<Result<AudacityUiIoResult, String>>,
+}
+
+struct AudacityPathValidation {
+    project_id: String,
+    path: String,
+    result: Result<std::path::PathBuf, String>,
+    checked_at: Instant,
+}
+
+enum AudacityUiIoResult {
+    ProjectPathValidated(std::path::PathBuf),
+    ChosenProjectPath(std::path::PathBuf),
+    DialogCancelled,
+    RegistrationSaved(AudacityRegistrationSaved),
+}
+
+struct AudacityRegistrationSaved {
+    project_id: String,
+    run_id: String,
+    script_id: String,
+    operation_id: String,
+    operation_status: String,
+    operation_error: Option<String>,
+    operations: Vec<OperationRecord>,
+    artifacts: Vec<ArtifactRecord>,
+}
+
+impl AudacityUiIoState {
+    fn next_generation(
+        &mut self,
+        kind: AudacityUiIoKind,
+        project_id: &str,
+        item_id: Option<&str>,
+    ) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.latest_generation.insert(
+            AudacityUiIoKey {
+                kind,
+                project_id: project_id.to_owned(),
+                item_id: item_id.map(str::to_owned),
+            },
+            self.next_generation,
+        );
+        self.next_generation
+    }
+
+    fn is_current(&self, task: &AudacityUiIoTask) -> bool {
+        self.latest_generation.get(&AudacityUiIoKey {
+            kind: task.kind,
+            project_id: task.project_id.clone(),
+            item_id: task.item_id.clone(),
+        }) == Some(&task.generation)
+    }
+}
+
+fn validate_audacity_project_path(path: &str) -> Result<std::path::PathBuf, String> {
+    let path_ref = Path::new(path);
+    let metadata = std::fs::symlink_metadata(path_ref)
+        .map_err(|error| format!("Impossible de vérifier le fichier Audacity : {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(
+            "Le chemin choisi doit désigner un fichier local ordinaire, sans lien symbolique."
+                .to_owned(),
+        );
+    }
+    if !path_ref
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"))
+    {
+        return Err("Le fichier choisi doit porter l’extension .aup3.".to_owned());
+    }
+    path_ref
+        .canonicalize()
+        .map_err(|error| format!("Impossible de résoudre le chemin du projet Audacity : {error}"))
+}
+
+fn persist_audacity_script_result(
+    run: &Value,
+    allow_retry: bool,
+) -> Result<AudacityRegistrationSaved, String> {
+    let script_id = run
+        .get("scriptId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let script_status = run
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+    let project_id = run
+        .get("projectId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !script_id.starts_with("audacity.")
+        || !matches!(script_status, "completed" | "failed" | "cancelled")
+        || run_id.is_empty()
+        || project_id.is_empty()
+        || project_id == "desktop-global"
+    {
+        return Err("Le résultat Audacity ne contient pas un statut terminal et une identité de projet/run valides.".to_owned());
+    }
+
+    let default_operation_id = format!("audacity-agent-{run_id}");
+    let mut operation_status = if script_status == "completed" {
+        "completed"
+    } else {
+        script_status
+    };
+    let mut operation_error = run.get("error").and_then(Value::as_str).map(str::to_owned);
+    let mut output = if script_status == "completed" {
+        match audacity_stdout_json(run) {
+            Ok(output) => output,
+            Err(error) => {
+                operation_status = "failed";
+                operation_error = Some(error);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if script_status == "completed" && output.is_none() && operation_status == "completed" {
+        operation_status = "failed";
+        operation_error = Some(
+            "L’action Audacity s’est terminée sans résultat JSON structuré vérifiable.".to_owned(),
+        );
+    }
+
+    let mut database = Database::open().map_err(|error| {
+        format!("Impossible d’ouvrir l’historique du résultat Audacity : {error}")
+    })?;
+    if !allow_retry {
+        let output_operation_id = output
+            .as_ref()
+            .and_then(|result| result.get("operationId"))
+            .and_then(Value::as_str);
+        let existing_id = [Some(default_operation_id.as_str()), output_operation_id]
+            .into_iter()
+            .flatten()
+            .find_map(
+                |candidate| match database.has_operation(candidate, project_id, "audio") {
+                    Ok(true) => Some(Ok(candidate.to_owned())),
+                    Ok(false) => None,
+                    Err(error) => Some(Err(error)),
+                },
+            )
+            .transpose()
+            .map_err(|error| format!("Impossible de vérifier l’opération Audacity : {error}"))?;
+        if let Some(operation_id) = existing_id {
+            let operations = database.list_operations(project_id).map_err(|error| {
+                format!("Impossible de recharger les opérations Audacity : {error}")
+            })?;
+            let artifacts = database.list_artifacts(project_id).map_err(|error| {
+                format!("Impossible de recharger les artefacts Audacity : {error}")
+            })?;
+            let existing = operations
+                .iter()
+                .find(|operation| operation.operation_id == operation_id);
+            return Ok(AudacityRegistrationSaved {
+                project_id: project_id.to_owned(),
+                run_id: run_id.to_owned(),
+                script_id: script_id.to_owned(),
+                operation_id,
+                operation_status: existing
+                    .map(|operation| operation.status.clone())
+                    .unwrap_or_else(|| "completed".to_owned()),
+                operation_error: existing.and_then(|operation| operation.error.clone()),
+                operations,
+                artifacts,
+            });
+        }
+    }
+
+    let created_at_ms = run
+        .get("createdAt")
+        .and_then(parse_run_timestamp_ms)
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+                .unwrap_or_default()
+        });
+    let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms);
+    let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms);
+    let mut artifacts = Vec::new();
+
+    if operation_status == "completed" && script_id == "audacity.run-files" {
+        let files = output
+            .as_ref()
+            .and_then(|result| result.get("files"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for item in files
+            .iter()
+            .filter(|item| item.get("available").and_then(Value::as_bool) == Some(true))
+        {
+            let Some(kind) = item.get("kind").and_then(Value::as_str) else {
+                operation_status = "failed";
+                operation_error =
+                    Some("Une sortie du run Audacity n’a pas de type d’artefact.".to_owned());
+                break;
+            };
+            let Some(name) = item.get("name").and_then(Value::as_str) else {
+                operation_status = "failed";
+                operation_error =
+                    Some("Une sortie du run Audacity n’a pas de nom de fichier.".to_owned());
+                break;
+            };
+            let Some(storage_ref) = item.get("storageRef").and_then(Value::as_str) else {
+                operation_status = "failed";
+                operation_error = Some(format!(
+                    "Le fichier Audacity {name} n’a pas de référence Desktop."
+                ));
+                break;
+            };
+            let file_path = match local_desktop_artifact_path(storage_ref) {
+                Ok(path) if path.file_name().and_then(|value| value.to_str()) == Some(name) => path,
+                Ok(_) => {
+                    operation_status = "failed";
+                    operation_error = Some(format!(
+                        "Le chemin du fichier Audacity {name} ne correspond pas à son nom déclaré."
+                    ));
+                    break;
+                }
+                Err(error) => {
+                    operation_status = "failed";
+                    operation_error = Some(format!("Résultat Audacity ignoré : {error}"));
+                    break;
+                }
+            };
+            let mut file = match std::fs::File::open(&file_path) {
+                Ok(file) => file,
+                Err(error) => {
+                    operation_status = "failed";
+                    operation_error = Some(format!(
+                        "Impossible de lire le résultat Audacity {name} : {error}"
+                    ));
+                    break;
+                }
+            };
+            let mut digest = Sha256::new();
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                match file.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => digest.update(&buffer[..count]),
+                    Err(error) => {
+                        operation_status = "failed";
+                        operation_error = Some(format!(
+                            "Lecture interrompue pendant la vérification de {name} : {error}"
+                        ));
+                        break;
+                    }
+                }
+            }
+            if operation_status != "completed" {
+                break;
+            }
+            let actual_sha = format!("{:x}", digest.finalize());
+            let expected_sha = item
+                .get("sha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let size_bytes = match std::fs::metadata(&file_path) {
+                Ok(metadata) => metadata.len(),
+                Err(error) => {
+                    operation_status = "failed";
+                    operation_error = Some(format!(
+                        "Métadonnées du fichier Audacity {name} indisponibles : {error}"
+                    ));
+                    break;
+                }
+            };
+            if actual_sha != expected_sha
+                || item.get("sizeBytes").and_then(Value::as_u64) != Some(size_bytes)
+            {
+                operation_status = "failed";
+                operation_error = Some(format!(
+                    "L’empreinte ou la taille du fichier Audacity {name} ne correspond pas au catalogue reçu."
+                ));
+                break;
+            }
+            let mime_type = item
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("application/octet-stream")
+                .to_owned();
+            artifacts.push(ArtifactRecord {
+                artifact_id: format!("audacity-agent-{run_id}-{kind}"),
+                project_id: project_id.to_owned(),
+                tool_id: "audio".to_owned(),
+                kind: kind.to_owned(),
+                name: name.to_owned(),
+                mime_type,
+                storage_ref: file_path.display().to_string(),
+                sha256: actual_sha,
+                prompt: None,
+                metadata: json!({ "agentRunId": run_id, "runId": output.as_ref().and_then(|result| result.get("runId")), "sizeBytes": size_bytes }),
+                created_at_ms,
+                updated_at_ms: completed_at_ms.unwrap_or(created_at_ms),
+            });
+        }
+    }
+    if operation_status != "completed" {
+        artifacts.clear();
+    }
+    let output = output.take().unwrap_or_else(|| {
+        json!({
+            "schemaVersion": 1,
+            "scriptId": script_id,
+            "status": script_status,
+            "logs": run.get("logs").cloned().unwrap_or_else(|| json!([])),
+        })
+    });
+    let project = database
+        .list_projects()
+        .map_err(|error| {
+            format!("Impossible de vérifier le projet du résultat Audacity : {error}")
+        })?
+        .into_iter()
+        .find(|project| project.project_id == project_id)
+        .ok_or_else(|| {
+            format!(
+                "Projet {project_id} introuvable : le résultat Audacity n’a pas pu être enregistré."
+            )
+        })?;
+    let draft_id = run
+        .get("inputs")
+        .and_then(|inputs| inputs.get("draftId"))
+        .and_then(Value::as_str)
+        .filter(|draft_id| !draft_id.is_empty())
+        .map(str::to_owned)
+        .or(project.draft_id);
+    let operation = OperationRecord {
+        operation_id: default_operation_id,
+        project_id: project_id.to_owned(),
+        draft_id,
+        tool_id: "audio".to_owned(),
+        status: operation_status.to_owned(),
+        settings: json!({ "scriptId": script_id }),
+        inputs: run.get("inputs").cloned().unwrap_or_else(|| json!({})),
+        outputs: output,
+        error: operation_error.clone(),
+        created_at_ms,
+        started_at_ms,
+        completed_at_ms,
+        duration_ms: started_at_ms
+            .zip(completed_at_ms)
+            .map(|(started, completed)| completed.saturating_sub(started).max(0)),
+    };
+    if artifacts.is_empty() {
+        database.save_operation_record(&operation)
+    } else {
+        database.save_operation_and_artifacts(&operation, &artifacts)
+    }
+    .map_err(|error| format!("L’action Audacity est terminée, mais son opération ou ses artefacts n’ont pas été inscrits dans Desktop : {error}"))?;
+    let operations = database.list_operations(project_id).map_err(|error| {
+        format!(
+            "L’opération Audacity est enregistrée, mais son historique ne se recharge pas : {error}"
+        )
+    })?;
+    let artifacts = database.list_artifacts(project_id)
+        .map_err(|error| format!("L’opération Audacity est enregistrée, mais ses artefacts ne se rechargent pas : {error}"))?;
+    Ok(AudacityRegistrationSaved {
+        project_id: project_id.to_owned(),
+        run_id: run_id.to_owned(),
+        script_id: script_id.to_owned(),
+        operation_id: operation.operation_id,
+        operation_status: operation.status,
+        operation_error: operation.error,
+        operations,
+        artifacts,
+    })
+}
+
 impl TrackContentApp {
+    fn audacity_project_context_key(&self, project_id: &str) -> String {
+        let project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == project_id);
+        format!(
+            "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+            self.shell.project_id,
+            self.shell.draft_id,
+            project_id,
+            project
+                .and_then(|project| project.draft_id.as_deref())
+                .unwrap_or_default(),
+            project
+                .map(|project| project.title.as_str())
+                .unwrap_or_default(),
+            project
+                .and_then(|project| project.capcut_title.as_deref())
+                .unwrap_or_default(),
+            project
+                .map(|project| project.current_revision)
+                .unwrap_or_default(),
+        )
+    }
+
+    fn audacity_expected_context_generation(&self) -> u64 {
+        if self.audacity.loaded_project_id != self.shell.project_id {
+            self.audacity.io.project_context_generation.wrapping_add(1)
+        } else {
+            self.audacity.io.project_context_generation
+        }
+    }
+
+    pub(super) fn process_audacity_script_result(&mut self, run: &Value) {
+        let script_id = run
+            .get("scriptId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let status = run
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+        let project_id = run
+            .get("projectId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !script_id.starts_with("audacity.")
+            || matches!(status, "queued" | "running")
+            || run_id.is_empty()
+            || project_id.is_empty()
+            || project_id == "desktop-global"
+        {
+            return;
+        }
+        let result_key = (project_id.to_owned(), run_id.to_owned());
+        if self
+            .audacity
+            .io
+            .completed_registrations
+            .contains(&result_key)
+            || self
+                .audacity
+                .io
+                .retry_registrations
+                .contains_key(&result_key)
+            || self.audacity.io.tasks.iter().any(|task| {
+                task.kind == AudacityUiIoKind::RegisterResult
+                    && task.project_id == project_id
+                    && task.item_id.as_deref() == Some(run_id)
+            })
+        {
+            return;
+        }
+        self.audacity
+            .io
+            .retry_registrations
+            .insert(result_key.clone(), run.clone());
+        self.audacity.io.registration_errors.remove(&result_key);
+        self.start_audacity_result_registration(run.clone(), false);
+    }
+
+    fn start_audacity_result_registration(&mut self, run: Value, allow_retry: bool) {
+        let project_id = run
+            .get("projectId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let run_id = run
+            .get("runId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let generation = self.audacity.io.next_generation(
+            AudacityUiIoKind::RegisterResult,
+            &project_id,
+            Some(&run_id),
+        );
+        let task = AudacityUiIoTask {
+            generation,
+            project_context_generation: self.audacity_expected_context_generation(),
+            project_context_key: self.audacity_project_context_key(&project_id),
+            project_id,
+            kind: AudacityUiIoKind::RegisterResult,
+            item_id: Some(run_id),
+            path: None,
+            receiver: std::sync::mpsc::channel().1,
+        };
+        self.spawn_audacity_worker("audacity-result-registration", task, move || {
+            persist_audacity_script_result(&run, allow_retry)
+                .map(AudacityUiIoResult::RegistrationSaved)
+        });
+    }
+
+    fn retry_audacity_result_registration(&mut self, project_id: &str, run_id: &str) {
+        let result_key = (project_id.to_owned(), run_id.to_owned());
+        let Some(run) = self
+            .audacity
+            .io
+            .retry_registrations
+            .get(&result_key)
+            .cloned()
+        else {
+            return;
+        };
+        if project_id != self.shell.project_id {
+            self.audacity.io.registration_errors.insert(
+                result_key,
+                "Reprenez le projet d’origine du résultat Audacity pour réessayer son inscription."
+                    .to_owned(),
+            );
+            return;
+        }
+        self.audacity.io.registration_errors.remove(&result_key);
+        self.start_audacity_result_registration(run, true);
+    }
+
     pub(super) fn audacity_active_project_title(&self) -> String {
         self.project_catalog
             .projects
@@ -549,6 +1248,10 @@ impl TrackContentApp {
         }
         if self.audacity.loaded_project_id != self.shell.project_id {
             self.audacity.loaded_project_id = self.shell.project_id.clone();
+            self.audacity.io.project_context_generation =
+                self.audacity.io.project_context_generation.wrapping_add(1);
+            self.audacity.io.path_validation = None;
+            self.audacity.io.error = None;
             self.audacity.project_path.clear();
             self.audacity.project_info = None;
             self.audacity.link_preflight = None;
@@ -574,6 +1277,8 @@ impl TrackContentApp {
             }
         }
         self.sync_audacity_workflow_from_script_run();
+        self.poll_audacity_ui_io(ui.ctx());
+        self.ensure_audacity_path_validation(ui.ctx());
 
         let mut choose_project_file = false;
         let mut action_to_select: Option<String> = None;
@@ -592,11 +1297,26 @@ impl TrackContentApp {
                 && project.draft_id.as_deref() == Some(self.shell.draft_id.as_str())
                 && project.capcut_title.as_deref() == Some(project.title.as_str())
         });
-        let file_exists = Path::new(&self.audacity.project_path).is_file()
-            && Path::new(&self.audacity.project_path)
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"));
+        let file_exists = self
+            .audacity
+            .io
+            .path_validation
+            .as_ref()
+            .is_some_and(|validation| {
+                validation.project_id == self.shell.project_id
+                    && validation.path == self.audacity.project_path
+                    && validation.result.is_ok()
+            });
+        let file_validation_error = self
+            .audacity
+            .io
+            .path_validation
+            .as_ref()
+            .filter(|validation| {
+                validation.project_id == self.shell.project_id
+                    && validation.path == self.audacity.project_path
+            })
+            .and_then(|validation| validation.result.as_ref().err().cloned());
         let audacity_title = Self::audacity_file_title(&self.audacity.project_path);
         let exact_audacity_title = !audacity_title.is_empty() && audacity_title == active_title;
 
@@ -604,8 +1324,7 @@ impl TrackContentApp {
         ui.label("Parcours guidé de la prise Audacity vers une nouvelle piste CapCut, avec états et identifiants repris automatiquement.");
         ui.small("Toutes les commandes restent allowlistées; chaque écriture conserve son précontrôle et son approbation Desktop.");
         ui.add_space(8.0);
-        ui.columns(2, |columns| {
-            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Projet Desktop actif").strong());
             if let Some(project) = &active_project {
                 ui.label(format!("{} · projectId {}", project.title, project.project_id));
@@ -619,10 +1338,47 @@ impl TrackContentApp {
             if ui.button("Choisir le projet Desktop…").clicked() {
                 self.shell.screen = Screen::Projects;
             }
-            });
+        });
 
-            columns[1].add_space(8.0);
-            crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
+        ui.add_space(8.0);
+        let audacity_linked = self
+            .audacity
+            .link_status
+            .as_ref()
+            .and_then(|status| status.get("link"))
+            .is_some_and(|link| !link.is_null());
+        let current_step = if !file_exists || !exact_audacity_title || !audacity_linked {
+            0
+        } else if self.audacity.selected_run_id.is_empty() {
+            1
+        } else if self.audacity_selected_run_approved() {
+            3
+        } else {
+            2
+        };
+        ui.horizontal_wrapped(|ui| {
+            let steps = [
+                "1 · Projet Audacity et piste",
+                "2 · Surveillance et prises",
+                "3 · Écoute et décisions",
+                "4 · Ajouter à CapCut",
+            ];
+            for (index, label) in steps.iter().enumerate() {
+                if index > 0 {
+                    ui.label(egui::RichText::new("›").weak());
+                }
+                let text = egui::RichText::new(*label);
+                let text = if index == current_step {
+                    text.strong().color(crate::ui_theme::success(ui))
+                } else {
+                    text.weak()
+                };
+                ui.label(text);
+            }
+        });
+
+        ui.add_space(8.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("1 · Projet Audacity et piste").strong());
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Choisir un fichier .aup3…").clicked() {
@@ -655,8 +1411,16 @@ impl TrackContentApp {
                 ui.small("Choisis le .aup3 exact à surveiller. Le fichier ne sera ni déplacé ni renommé.");
             } else {
                 ui.monospace(&self.audacity.project_path);
-                if !file_exists {
-                    ui.colored_label(crate::ui_theme::error(ui), "Le fichier doit exister localement et porter l’extension .aup3.");
+                if let Some(error) = file_validation_error {
+                    ui.colored_label(crate::ui_theme::error(ui), &error);
+                    if ui.button("Réessayer la vérification du fichier").clicked() {
+                        self.audacity.io.path_validation = None;
+                    }
+                } else if !file_exists {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.small("Vérification locale du fichier .aup3…");
+                    });
                 } else if !exact_audacity_title {
                     ui.colored_label(crate::ui_theme::warning(ui), format!("Liaison bloquée : le nom Audacity « {audacity_title} » doit être exactement « {active_title} ». Renomme le projet explicitement ou choisis le bon fichier."));
                 } else {
@@ -730,12 +1494,10 @@ impl TrackContentApp {
                 ui.label(egui::RichText::new("Liaison enregistrée").strong());
                 ui.small(format!("{} · piste {} · draftId {}", link.get("projectPath").and_then(Value::as_str).unwrap_or("chemin absent"), link.get("selectedTrackName").and_then(Value::as_str).unwrap_or("piste inconnue"), link.get("draftId").and_then(Value::as_str).unwrap_or("aucun")));
             }
-            });
         });
 
         ui.add_space(8.0);
-        ui.columns(2, |columns| {
-            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("2 · Surveillance et prises").strong());
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Actualiser l’état et les prises").clicked() {
@@ -883,10 +1645,10 @@ impl TrackContentApp {
                     });
                 }
             }
-            });
+        });
 
-            columns[1].add_space(8.0);
-            crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
+        ui.add_space(8.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("3 · Écoute et décisions").strong());
             let ready_variants = self
                 .audacity_selected_run()
@@ -959,7 +1721,6 @@ impl TrackContentApp {
             if self.audacity.run_files_result.is_some() {
                 ui.small("Les sorties du run restent disponibles ci-dessous, avec écoute séquentielle et comparaison A/B.");
             }
-            });
         });
 
         ui.add_space(8.0);
@@ -1003,29 +1764,7 @@ impl TrackContentApp {
             self.select_audacity_action(&action);
         }
         if choose_project_file {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title("Choisir un projet Audacity .aup3")
-                .add_filter("Projet Audacity", &["aup3"])
-                .pick_file()
-            {
-                if path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"))
-                {
-                    self.audacity.project_path = path.display().to_string();
-                    self.audacity.project_info = None;
-                    self.audacity.link_preflight = None;
-                    self.audacity.selected_track_id.clear();
-                    self.audacity.capcut_preflight = None;
-                    self.scripts.plan = None;
-                    self.sync_audacity_script_inputs();
-                } else {
-                    self.shell.error =
-                        Some("Le fichier choisi doit être un projet .aup3 existant.".to_owned());
-                }
-            }
+            self.start_audacity_project_file_picker(ui.ctx());
         }
 
         if self.audacity.watch_status.as_ref().is_some_and(|status| {
@@ -1070,11 +1809,346 @@ impl TrackContentApp {
                     }
                 });
             });
+        if let Some(error) = &self.audacity.io.error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        let result_errors = self
+            .audacity
+            .io
+            .registration_errors
+            .iter()
+            .filter(|((project_id, _), _)| project_id == &self.shell.project_id)
+            .map(|((project_id, run_id), error)| {
+                (project_id.clone(), run_id.clone(), error.clone())
+            })
+            .collect::<Vec<_>>();
+        for (project_id, run_id, error) in result_errors {
+            ui.colored_label(
+                crate::ui_theme::error(ui),
+                format!("Résultat Audacity {run_id} : {error}"),
+            );
+            if self
+                .audacity
+                .io
+                .retry_registrations
+                .contains_key(&(project_id.clone(), run_id.clone()))
+                && ui
+                    .button(format!("Réessayer l’inscription · {run_id}"))
+                    .clicked()
+            {
+                self.retry_audacity_result_registration(&project_id, &run_id);
+            }
+        }
+        if self.audacity.io.tasks.iter().any(|task| {
+            task.kind == AudacityUiIoKind::RegisterResult
+                && task.project_id == self.shell.project_id
+        }) {
+            ui.spinner();
+            ui.label("Inscription du résultat Audacity en cours…");
+        }
         if let Some(error) = &self.shell.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
         if let Some(notice) = &self.shell.notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
+        }
+    }
+
+    fn spawn_audacity_worker<F>(&mut self, name: &'static str, mut task: AudacityUiIoTask, work: F)
+    where
+        F: FnOnce() -> Result<AudacityUiIoResult, String> + Send + 'static,
+    {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        task.receiver = receiver;
+        let repaint_context = self.audacity.io.repaint_context.clone();
+        match std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                let result = work();
+                let _ = sender.send(result);
+                if let Some(ctx) = repaint_context {
+                    ctx.request_repaint();
+                }
+            }) {
+            Ok(_) => self.audacity.io.tasks.push(task),
+            Err(error) => {
+                let message = format!("Impossible de démarrer la tâche Audacity : {error}");
+                if task.kind == AudacityUiIoKind::RegisterResult {
+                    if let Some(run_id) = task.item_id.as_ref() {
+                        self.audacity
+                            .io
+                            .registration_errors
+                            .insert((task.project_id.clone(), run_id.clone()), message);
+                    }
+                } else if task.project_id == self.shell.project_id
+                    && task.project_context_generation
+                        == self.audacity.io.project_context_generation
+                {
+                    self.audacity.io.error = Some(message);
+                }
+            }
+        }
+    }
+
+    fn start_audacity_project_file_picker(&mut self, ctx: &egui::Context) {
+        if self
+            .audacity
+            .io
+            .tasks
+            .iter()
+            .any(|task| task.kind == AudacityUiIoKind::ChooseProjectFile)
+        {
+            return;
+        }
+        let generation = self.audacity.io.next_generation(
+            AudacityUiIoKind::ChooseProjectFile,
+            &self.shell.project_id,
+            None,
+        );
+        let task = AudacityUiIoTask {
+            generation,
+            project_context_generation: self.audacity.io.project_context_generation,
+            project_context_key: self.audacity_project_context_key(&self.shell.project_id),
+            project_id: self.shell.project_id.clone(),
+            kind: AudacityUiIoKind::ChooseProjectFile,
+            item_id: None,
+            path: None,
+            receiver: std::sync::mpsc::channel().1,
+        };
+        self.audacity.io.error = None;
+        self.spawn_audacity_worker("audacity-project-file-picker", task, || {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title("Choisir un projet Audacity .aup3")
+                .add_filter("Projet Audacity", &["aup3"])
+                .pick_file()
+            else {
+                return Ok(AudacityUiIoResult::DialogCancelled);
+            };
+            validate_audacity_project_path(&path.display().to_string())
+                .map(AudacityUiIoResult::ChosenProjectPath)
+        });
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+
+    fn ensure_audacity_path_validation(&mut self, ctx: &egui::Context) {
+        let path = self.audacity.project_path.clone();
+        if path.is_empty() {
+            self.audacity.io.path_validation = None;
+            return;
+        }
+        let validation_is_fresh =
+            self.audacity
+                .io
+                .path_validation
+                .as_ref()
+                .is_some_and(|validation| {
+                    validation.project_id == self.shell.project_id
+                        && validation.path == path
+                        && Instant::now().saturating_duration_since(validation.checked_at)
+                            < Duration::from_secs(5)
+                });
+        if validation_is_fresh {
+            return;
+        }
+        self.audacity.io.path_validation = None;
+        if self.audacity.io.tasks.iter().any(|task| {
+            task.kind == AudacityUiIoKind::ValidateProjectPath
+                && task.project_id == self.shell.project_id
+                && task.project_context_generation == self.audacity.io.project_context_generation
+                && task.path.as_deref() == Some(path.as_str())
+        }) {
+            return;
+        }
+        let generation = self.audacity.io.next_generation(
+            AudacityUiIoKind::ValidateProjectPath,
+            &self.shell.project_id,
+            Some(&path),
+        );
+        let task = AudacityUiIoTask {
+            generation,
+            project_context_generation: self.audacity.io.project_context_generation,
+            project_context_key: self.audacity_project_context_key(&self.shell.project_id),
+            project_id: self.shell.project_id.clone(),
+            kind: AudacityUiIoKind::ValidateProjectPath,
+            item_id: Some(path.clone()),
+            path: Some(path.clone()),
+            receiver: std::sync::mpsc::channel().1,
+        };
+        self.spawn_audacity_worker("audacity-project-path-check", task, move || {
+            validate_audacity_project_path(&path).map(AudacityUiIoResult::ProjectPathValidated)
+        });
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+
+    fn poll_audacity_ui_io(&mut self, ctx: &egui::Context) {
+        self.audacity.io.repaint_context = Some(ctx.clone());
+        let tasks = std::mem::take(&mut self.audacity.io.tasks);
+        let mut pending = Vec::new();
+        let mut completed = Vec::new();
+        for task in tasks {
+            match task.receiver.try_recv() {
+                Ok(result) => completed.push((task, result)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => pending.push(task),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => completed.push((
+                    task,
+                    Err(
+                        "La tâche Audacity s’est terminée sans transmettre de résultat.".to_owned(),
+                    ),
+                )),
+            }
+        }
+        self.audacity.io.tasks = pending;
+        if !self.audacity.io.tasks.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        for (task, result) in completed {
+            if !self.audacity.io.is_current(&task) {
+                continue;
+            }
+            if task.project_id != self.shell.project_id
+                || task.project_context_generation != self.audacity.io.project_context_generation
+                || task.project_context_key != self.audacity_project_context_key(&task.project_id)
+            {
+                if task.kind == AudacityUiIoKind::RegisterResult {
+                    if let Some(run_id) = task.item_id.as_ref() {
+                        let message = match result {
+                            Ok(AudacityUiIoResult::RegistrationSaved(saved))
+                                if saved.project_id == task.project_id
+                                    && saved.run_id.as_str() == run_id.as_str() =>
+                            {
+                                "Résultat enregistré; le contexte a changé avant le rechargement de l’écran. Revenez au projet et réessayez l’inscription pour actualiser l’historique.".to_owned()
+                            }
+                            Err(error) => error,
+                            _ => "La tâche Audacity s’est terminée après un changement de projet/run; réessayez l’inscription dans le projet d’origine.".to_owned(),
+                        };
+                        self.audacity
+                            .io
+                            .registration_errors
+                            .insert((task.project_id.clone(), run_id.clone()), message);
+                    }
+                }
+                continue;
+            }
+            if task.kind == AudacityUiIoKind::ValidateProjectPath
+                && task.path.as_deref() != Some(self.audacity.project_path.as_str())
+            {
+                continue;
+            }
+            match (task.kind, result) {
+                (
+                    AudacityUiIoKind::ValidateProjectPath,
+                    Ok(AudacityUiIoResult::ProjectPathValidated(path)),
+                ) => {
+                    let input_path = task.path.unwrap_or_default();
+                    self.audacity.io.path_validation = Some(AudacityPathValidation {
+                        project_id: task.project_id,
+                        path: input_path,
+                        result: Ok(path),
+                        checked_at: Instant::now(),
+                    });
+                    self.audacity.io.error = None;
+                }
+                (AudacityUiIoKind::ValidateProjectPath, Err(error)) => {
+                    self.audacity.io.path_validation = Some(AudacityPathValidation {
+                        project_id: task.project_id,
+                        path: task.path.unwrap_or_default(),
+                        result: Err(error),
+                        checked_at: Instant::now(),
+                    });
+                }
+                (
+                    AudacityUiIoKind::ChooseProjectFile,
+                    Ok(AudacityUiIoResult::ChosenProjectPath(path)),
+                ) => {
+                    let chosen_path = path.display().to_string();
+                    self.audacity.project_path = chosen_path.clone();
+                    self.audacity.project_info = None;
+                    self.audacity.link_preflight = None;
+                    self.audacity.selected_track_id.clear();
+                    self.audacity.capcut_preflight = None;
+                    self.audacity.io.path_validation = Some(AudacityPathValidation {
+                        project_id: task.project_id,
+                        path: chosen_path,
+                        result: Ok(path),
+                        checked_at: Instant::now(),
+                    });
+                    self.audacity.io.error = None;
+                    self.scripts.plan = None;
+                    self.sync_audacity_script_inputs();
+                }
+                (AudacityUiIoKind::ChooseProjectFile, Ok(AudacityUiIoResult::DialogCancelled)) => {
+                    self.audacity.io.error = None;
+                }
+                (
+                    AudacityUiIoKind::RegisterResult,
+                    Ok(AudacityUiIoResult::RegistrationSaved(saved)),
+                ) => {
+                    if saved.project_id != task.project_id
+                        || Some(saved.run_id.as_str()) != task.item_id.as_deref()
+                    {
+                        if let Some(run_id) = task.item_id.as_ref() {
+                            self.audacity.io.registration_errors.insert(
+                                (task.project_id.clone(), run_id.clone()),
+                                "Le résultat Audacity reçu ne correspond pas au projet/run demandé.".to_owned(),
+                            );
+                        }
+                        continue;
+                    }
+                    self.shell.operations = saved.operations;
+                    self.shell.artifacts = saved.artifacts;
+                    let result_key = (saved.project_id.clone(), saved.run_id.clone());
+                    if saved.operation_status == "completed" {
+                        self.audacity.io.retry_registrations.remove(&result_key);
+                        self.audacity
+                            .io
+                            .completed_registrations
+                            .insert(result_key.clone());
+                        if let Some(error) = saved.operation_error.as_ref() {
+                            self.audacity
+                                .io
+                                .registration_errors
+                                .insert(result_key.clone(), error.clone());
+                        } else {
+                            self.audacity.io.registration_errors.remove(&result_key);
+                        }
+                        self.shell.notice = Some(format!(
+                            "Résultat Audacity inscrit dans Opérations et résultats : {}.",
+                            saved.operation_id
+                        ));
+                    } else {
+                        self.audacity.io.registration_errors.insert(
+                            result_key,
+                            saved.operation_error.unwrap_or_else(|| {
+                                format!(
+                                    "Le résultat Audacity {} a été enregistré avec le statut {}.",
+                                    saved.script_id, saved.operation_status
+                                )
+                            }),
+                        );
+                    }
+                }
+                (AudacityUiIoKind::RegisterResult, Err(error)) => {
+                    if let Some(run_id) = task.item_id.as_ref() {
+                        self.audacity
+                            .io
+                            .registration_errors
+                            .insert((task.project_id.clone(), run_id.clone()), error);
+                    }
+                }
+                (AudacityUiIoKind::RegisterResult, Ok(_)) => {
+                    if let Some(run_id) = task.item_id.as_ref() {
+                        self.audacity.io.registration_errors.insert(
+                            (task.project_id.clone(), run_id.clone()),
+                            "La tâche Audacity a renvoyé un résultat inattendu.".to_owned(),
+                        );
+                    }
+                }
+                (_, Err(error)) => self.audacity.io.error = Some(error),
+                _ => {
+                    self.audacity.io.error =
+                        Some("La tâche Audacity a renvoyé un résultat inattendu.".to_owned())
+                }
+            }
         }
     }
 }

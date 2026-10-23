@@ -4,7 +4,7 @@ Le [guide de pilotage live](agent-first/live-control.md) décrit le canal `deskt
 
 ## Création commune et profil partagé — 5 octobre 2026
 
-Sur ce poste de développement, le raccourci Windows « Track Content Desktop » pointe désormais vers `C:\Users\kevin\Allproject\track_content\native\track-content-desktop\target\debug\track-content-desktop.exe`. L’ancien paquet installé du 2 octobre n’a pas ce coordinateur. Utiliser ce binaire source pour les commandes agent tant qu’un nouveau paquet n’a pas été distribué.
+Sur ce poste de développement, le raccourci Windows « Track Content Desktop » est activé vers un bundle versionné sous `native/track-content-desktop/target/agent-updates/<bundle-id>/`. Le helper utilise le même bundle via `latest.json`. Après un nouveau build, fermer normalement l’ancienne fenêtre et lancer le raccourci pour charger le code publié. Le bundle contient aussi le runtime CEF correspondant; `--activate` met à jour le raccourci après validation.
 
 `projects preview-create "Titre exact"` vérifie les sources et montre le prochain dossier. `projects create "Titre exact" --confirm` réalise une création autorisée via le gestionnaire canonique, journalise la reprise et vérifie Desktop. Les faits éditoriaux connus peuvent être fournis avec `pnpm run project:dossiers -- create --title "Titre exact"` et ses options de brief. Après interruption, reprendre le même titre; le gestionnaire réutilise l’identité enregistrée et ne crée pas un autre brouillon.
 
@@ -13,6 +13,12 @@ Le profil commun est `%USERPROFILE%\.track-content\TrackContent\Desktop`; la CLI
 La CLI native locale expose les commandes du catalogue et les opérations Desktop. Les Outils web locaux utilisent WebView2 avec CDP; Sites utilise un composant intégré CEF Chrome style. `browser cdp` ne renvoie l’endpoint Sites qu’en mode médias, après connexion manuelle. Le protocole donne alors aux agents le contrôle de la page active sans allowlist ni approbation distincte. La CLI native elle-même ne reçoit pas de commande shell libre.
 
 ## Démarrage avec peu de contexte
+
+### Prise en charge d’un projet existant ou nouveau
+
+Avant le travail éditorial, suivre le bootstrap et les garde-fous de [`project/AGENTS.md`](../../../project/AGENTS.md) : lire le registre et `users.md`, contrôler les identités et l’état des services, puis adapter le plan aux faits du brief. Les modèles sont des squelettes : le format, la durée, les scènes, les outils et les livrables restent propres au projet et les inconnues restent explicites. Ne jamais déduire un titre Studio depuis le sujet seul.
+
+Pour HyperFrames Studio, le `projectId` canonique doit sélectionner l’espace de travail par défaut propre à ce projet. Le logiciel actuel ne transmet pas encore ce contexte à l’écran intégré; cette exigence n’est donc pas vérifiable avec le parcours CLI existant. Suivre l’état de l’intégration décrit dans [`07 — logiciel de bureau`](../../../memory/agents/07-logiciel-de-bureau.md) et ne pas signaler l’espace comme initialisé tant que le sélecteur n’a pas chargé le bon projet.
 
 La direction du produit, la première tranche intégrée au shell et les portes encore ouvertes sont décrites dans le [plan Desktop à deux interfaces](desktop-hybrid-plan.md) et son [rapport de validation](desktop-hybrid-validation.md). Le démarrage du serveur `/tools` depuis l’écran natif est disponible dans les sources, mais son parcours quotidien en fenêtre reste à qualifier. Les commandes ci-dessous décrivent le contrat CLI existant; l’intégration WebView n’ajoute ni commande d’agent ni approbation implicite. Ne pas créer de worktree ou de copie des sources pour exécuter ce parcours.
 

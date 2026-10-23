@@ -12,13 +12,14 @@ description: >
 
 Concevoir un parcours d'attention dans le temps. Le mouvement sert une idée : révéler, comparer, relier, transformer ou conclure. Une bibliothèque d'effets aide à réaliser ce parcours; elle ne choisit pas le message à la place du concepteur.
 
-Le périmètre et les autorités du dépôt sont dans [11-motion-design](../../../memory/agents/11-motion-design.md). Le contrat de finition reste dans [03-video-capcut-medias](../../../memory/agents/03-video-capcut-medias.md#finition-des-petits-détails), celui du moteur dans [08-remotion-hyperframes](../../../memory/agents/08-remotion-hyperframes.md). Les consulter pour les exigences correspondantes. Ce skill apporte la méthode, pas un second registre de production ni de nouvelles permissions d'exécution.
+Le périmètre et les autorités du dépôt sont dans [11-motion-design](../../../memory/agents/11-motion-design.md). Pour toute nouvelle vidéo ou refonte, appliquer aussi [Recherche créative avant conception](../../../memory/agents/03-video-capcut-medias.md#recherche-créative-avant-conception); concevoir ensuite et contrôler chaque seconde selon le contrat [Animation composée seconde par seconde](../../../memory/agents/03-video-capcut-medias.md#animation-composée-seconde-par-seconde). Les passes de finition et la sélection finale dans le Lecteur vidéo du Studio restent décrites dans le même fichier. Le contrat du moteur est dans [08-remotion-hyperframes](../../../memory/agents/08-remotion-hyperframes.md). Ce skill apporte la méthode, pas un second registre de production ni de nouvelles permissions d'exécution.
 
 ## Charger les références utiles
 
 | Travail | Lecture |
 |---|---|
 | Toute conception nouvelle ou refonte visuelle | [Direction artistique](references/direction-artistique.md), puis [Chorégraphie](references/choregraphie.md) |
+| Refonte ou nouvelle direction | Comparer plusieurs références observées; inscrire liens, timecodes, observations et choix dans les documents de préproduction existants selon la règle de recherche du fichier 03 |
 | Titre, donnée, interface, explication ou transformation d'objet | La recette correspondante dans [Recettes de scènes](references/recettes-scenes.md); adapter, ne pas recopier le même film |
 | Dessin ou animation codée Canvas | [Patterns Canvas](references/canvas-patterns.md) et le guide d'exécution du dépôt |
 | Toute correction ou revue | [Critique visuelle](references/critique-visuelle.md), puis uniquement la référence liée au défaut |
@@ -27,20 +28,29 @@ Le périmètre et les autorités du dépôt sont dans [11-motion-design](../../.
 
 Reprendre le brief, les préférences et les validations déjà présents. Déduire les choix ordinaires du contexte; demander seulement une information dont l'absence change réellement le résultat. Pour une correction ciblée, garder les décisions valides et traiter le défaut, sans rouvrir tout le brief.
 
+Quand un utilisateur commente une réalisation, décomposer son retour en éléments **réussis**, **à corriger**, **souhaités** et **déjà approuvés**. Convertir le défaut principal en critère visible ou audible pour le prochain rendu. Conserver l’élément explicitement apprécié, puis traduire le souhait en actions reliées au script et aux repères sonores. Une liste de techniques est un ensemble de possibilités; elle ne remplace ni la recherche ni un choix justifié. Consigner ce raisonnement avec la preuve dans le rapport de la production, selon [Comprendre les retours et les transformer en mise en scène](../../../memory/agents/03-video-capcut-medias.md#comprendre-les-retours-et-les-transformer-en-mise-en-scène).
+
 Pour une création, formuler dans les documents de préproduction existants :
 
 - **Message** : ce que le spectateur doit comprendre ou ressentir, public et contexte de visionnage.
 - **Direction** : une phrase concrète sur les formes, la composition, la typographie, la matière et le comportement du mouvement.
 - **Progression** : ce qui change entre le début et la fin; chaque plan a une fonction, pas seulement un titre.
+- **Partition temporelle** : développer cette progression dans le storyboard existant avec [Chorégraphie — Organiser les beats](references/choregraphie.md#2-organiser-les-beats).
 - **Risque** : le geste qui pourrait rendre le film peu crédible ou coûteux à reprendre.
 
-Exemple de direction exploitable : « grands titres alignés à gauche, fond ivoire et accent orange, traits fins, objets aux silhouettes simples; entrées par masques courts, transformations continues entre objets, longs temps de lecture avec un mouvement secondaire discret ». Cela décrit des décisions contrôlables. « Animation incroyable façon meilleur modèle » ne permet aucune vérification.
+### Chercher, comparer et inventer
+
+Avant de choisir une direction, comprendre d’abord le sujet et observer des réalisations pertinentes. Pour une nouvelle vidéo ou une refonte, appliquer le plancher et le relevé demandés dans [Recherche créative avant conception](../../../memory/agents/03-video-capcut-medias.md#recherche-créative-avant-conception). Chercher des mécanismes visuels, des rapports entre forme et sens et des idées venant de plusieurs domaines; ne pas réduire la recherche à une palette, un style à la mode ou une seule vidéo trouvée en ligne.
+
+Après l’observation, énoncer plusieurs pistes, choisir la plus juste pour le public et la narration, puis transformer les références en une réalisation originale. Pour chaque référence, répondre : qu’est-ce qui arrive concrètement dans l’image, à quel moment, pourquoi ce geste sert le propos, et quel principe sera adapté ? La créativité se voit dans l’adaptation et les relations inventées entre les matières — texte, film, image, illustration, formes, son et mouvement — pas dans le nombre d’effets utilisés. Enregistrer la décision dans le storyboard ou la fiche déjà en place.
+
+Exemple de direction exploitable : « titres alignés à gauche, ivoire et orange, illustrations de papier aux silhouettes simples; les mots se recomposent en objets, les objets réagissent au discours et passent d’un plan à l’autre par masques et transformations; le B-roll apporte les gestes réels et reçoit des annotations liées à ces gestes ». Cela décrit des décisions contrôlables. « Animation incroyable façon meilleur modèle » ne permet aucune vérification.
 
 ## Construire dans l'ordre où les erreurs coûtent le moins
 
 1. **Composer avant de bouger.** Préparer les images clés à la définition et au ratio prévus. Vérifier lecture, poids visuel et cohérence du système. Ne pas tenter de sauver une composition confuse avec plus d'animation.
 2. **Prototyper le geste déterminant.** Réaliser le plan et son raccord les plus risqués. Vérifier leur silhouette, leur temporalité et leur crédibilité avant de décliner toutes les scènes.
-3. **Faire le blocking.** Poser poses, entrées, sorties, maintiens et transferts d'attention avec peu de détails. Examiner la séquence à vitesse réelle.
+3. **Faire le blocking.** Poser poses, entrées, sorties, actions coordonnées et transferts d'attention avec peu de détails. Confronter toute la partition au contrat du fichier 03, puis examiner la séquence à vitesse réelle.
 4. **Raffiner les mouvements.** Choisir courbes, décalages et amplitudes par fonction et matière. Donner de l'espace à la lecture; composer les accents avec le son déjà validé.
 5. **Finir et revoir.** Appliquer la finition du fichier 03 avec la méthode de diagnostic de la référence Critique visuelle. Corriger le défaut qui affecte le plus le parcours du regard avant les textures.
 

@@ -2,22 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const [manager, scriptManager, shell, api, thunks] = await Promise.all([
+const [manager, scriptManager, api, thunks] = await Promise.all([
   readFile(new URL("../app/components/studio-project-manager.tsx", import.meta.url), "utf8"),
   readFile(new URL("../app/components/agent-script-manager.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
   readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
   readFile(new URL("../app/store/workspace-thunks.ts", import.meta.url), "utf8"),
 ]);
 
-test("l’assistant présente les cinq étapes dans l’ordre et ne crée pas CapCut avant confirmation", () => {
-  assert.match(manager, /const CREATE_STEPS = \["Objectif", "Sources", "Opérations", "Sortie & plan", "CapCut"\]/);
+test("l’assistant présente les six étapes dans l’ordre et ne crée pas CapCut avant confirmation", () => {
+  assert.match(manager, /const CREATE_STEPS = \["Titre", "Objectif", "Sources", "Opérations", "Sortie & plan", "CapCut"\]/);
   const advancesWithoutWriting = manager.indexOf("if (!replacementProjectId && creationStep < CREATE_STEPS.length - 1)");
   const validatesIntent = manager.indexOf("const confirmedIntent = replacement ? replacement.productionIntent : createProductionIntent(productionIntentDraft)");
   const createsCapCut = manager.indexOf("await createEmptyCapcutProject(");
   assert.ok(advancesWithoutWriting >= 0 && advancesWithoutWriting < validatesIntent);
   assert.ok(validatesIntent >= 0 && validatesIntent < createsCapCut);
-  assert.match(manager, /aucun brouillon CapCut n’est créé et aucune liaison n’est enregistrée/);
+  assert.match(manager, /aucun nouveau brouillon CapCut n’est créé et aucune liaison n’est enregistrée/);
   assert.match(manager, /onClick=\{cancelCreation\}/);
 });
 
@@ -70,10 +69,11 @@ test("le projet créé sauvegarde intention et champs de sortie existants via le
   assert.match(thunks, /export const upsertProject = createAsyncThunk/);
 });
 
-test("le plan et les scripts restent liés au projectId actif dans la surface /tools", () => {
-  assert.match(shell, /productionIntent=\{activeProject\?\.productionIntent\}/);
-  assert.match(shell, /projectId=\{activeProjectId\}/);
-  assert.match(shell, /format=\{activeProject\?\.format/);
+test("le plan et les scripts restent liés au projectId actif dans la surface /tools", async () => {
+  const workspace = await readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8");
+  assert.match(workspace, /productionIntent=\{activeProject\?\.productionIntent\}/);
+  assert.match(workspace, /projectId=\{activeProjectId\}/);
+  assert.match(workspace, /format=\{activeProject\?\.format/);
   assert.match(scriptManager, /createProductionPlan\(/);
   assert.match(scriptManager, /useAgentScriptsQuery\(\{ projectId \}/);
   assert.match(scriptManager, /startScript\(\{ projectId, scriptId: selected\.id/);

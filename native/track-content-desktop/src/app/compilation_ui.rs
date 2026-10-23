@@ -5,117 +5,1442 @@ use super::{
     Screen, TrackContentApp, Value, builtin_compilation_templates, egui, json,
     local_desktop_artifact_path, parse_run_timestamp_ms, project_tool_artifacts,
 };
+use std::io::Read;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
-impl TrackContentApp {
-    fn sync_compilation_inputs(&mut self) {
-        if self.compilation.loaded_project_id == self.shell.project_id {
-            return;
+const COMPILATION_MAX_JOB_JSON_BYTES: u64 = 8 * 1024 * 1024;
+const COMPILATION_MAX_RECEIPT_JSON_BYTES: u64 = 16 * 1024 * 1024;
+const COMPILATION_MAX_REPORT_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
+const COMPILATION_MAX_ARTIFACTS_PER_RUN: usize = 256;
+const COMPILATION_MAX_LOG_RECEIPT_BYTES: usize = 64 * 1024;
+
+fn read_compilation_file_limited(
+    path: &std::path::Path,
+    max_bytes: u64,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        format!(
+            "Impossible d’inspecter {label} {} : {error}",
+            path.display()
+        )
+    })?;
+    if metadata.len() > max_bytes {
+        return Err(format!(
+            "{label} {} dépasse la limite de {max_bytes} octets.",
+            path.display()
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("Impossible d’ouvrir {label} {} : {error}", path.display()))?;
+    let mut reader = file.take(max_bytes.saturating_add(1));
+    let mut bytes = Vec::with_capacity(metadata.len().min(max_bytes) as usize);
+    reader
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Impossible de lire {label} {} : {error}", path.display()))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!(
+            "{label} {} dépasse la limite de {max_bytes} octets.",
+            path.display()
+        ));
+    }
+    Ok(bytes)
+}
+
+fn hash_compilation_file_limited(
+    path: &std::path::Path,
+    max_bytes: u64,
+    label: &str,
+) -> Result<(String, u64), String> {
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        format!(
+            "Impossible d’inspecter {label} {} : {error}",
+            path.display()
+        )
+    })?;
+    if metadata.len() > max_bytes {
+        return Err(format!(
+            "{label} {} dépasse la limite de {max_bytes} octets.",
+            path.display()
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("Impossible d’ouvrir {label} {} : {error}", path.display()))?;
+    let mut reader = file.take(max_bytes.saturating_add(1));
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut total_bytes = 0_u64;
+    loop {
+        let count = reader
+            .read(&mut buffer)
+            .map_err(|error| format!("Impossible de lire {label} {} : {error}", path.display()))?;
+        if count == 0 {
+            break;
         }
-        self.compilation.loaded_project_id = self.shell.project_id.clone();
-        self.compilation.report = None;
-        self.compilation.preflight = None;
-        self.compilation.job = None;
-        self.compilation.job_poll_at = Instant::now();
-        self.compilation.selected_ids.clear();
-        self.compilation.result = None;
-        self.compilation.error = None;
-        self.compilation.notice = None;
-        self.compilation.output_title = self
-            .project_catalog
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.shell.project_id)
-            .map(|_| "Compilation".to_owned())
-            .unwrap_or_default();
+        total_bytes += count as u64;
+        if total_bytes > max_bytes {
+            return Err(format!(
+                "{label} {} dépasse la limite de {max_bytes} octets.",
+                path.display()
+            ));
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok((format!("{:x}", hasher.finalize()), total_bytes))
+}
 
-        let mut templates = builtin_compilation_templates();
-        if let Ok(database) = Database::open() {
-            if let Ok(Some(raw)) = database.setting_text("compilation_custom_template") {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompilationIoKind {
+    LoadProject,
+    PollJob,
+    RegisterRun,
+    SaveTemplate,
+    RevealPath,
+}
+
+#[derive(Clone)]
+struct CompilationIoContext {
+    id: u64,
+    kind: CompilationIoKind,
+    project_id: String,
+    active_project_id: String,
+    project_generation: u64,
+    input_signature: String,
+    draft_id: String,
+}
+
+#[derive(Clone)]
+struct CompilationProjectSnapshot {
+    project_id: String,
+    draft_id: Option<String>,
+    title: String,
+    capcut_title: Option<String>,
+}
+
+#[derive(Clone)]
+struct CompilationTemplateSaveRetry {
+    template: Value,
+    source_signature: String,
+}
+
+enum CompilationIoJob {
+    LoadProject {
+        project_id: String,
+    },
+    PollJob {
+        draft_id: String,
+    },
+    RegisterRun {
+        run: Value,
+        project: Option<CompilationProjectSnapshot>,
+    },
+    SaveTemplate {
+        template: Value,
+    },
+    RevealPath {
+        path: PathBuf,
+    },
+}
+
+enum CompilationIoOutput {
+    ProjectLoaded {
+        templates: Vec<Value>,
+        operations: Vec<OperationRecord>,
+        artifacts: Vec<ArtifactRecord>,
+    },
+    JobPolled(Option<Value>),
+    RunRecorded {
+        receipt: Option<Value>,
+        operation_status: String,
+        operation_error: Option<String>,
+        operations: Vec<OperationRecord>,
+        artifacts: Vec<ArtifactRecord>,
+    },
+    TemplateSaved(Value),
+    PathRevealed,
+}
+
+struct CompilationIoRequest {
+    context: CompilationIoContext,
+    job: CompilationIoJob,
+    repaint: Option<egui::Context>,
+}
+
+struct CompilationIoReply {
+    context: CompilationIoContext,
+    result: Result<CompilationIoOutput, String>,
+}
+
+pub(super) struct CompilationIoState {
+    worker_tx: Option<Sender<CompilationIoRequest>>,
+    worker_rx: Option<Receiver<CompilationIoReply>>,
+    repaint: Option<egui::Context>,
+    active_project_id: String,
+    project_generation: u64,
+    next_id: u64,
+    load_in_flight: Option<CompilationIoContext>,
+    load_failed_project_id: Option<String>,
+    job_poll_in_flight: Option<CompilationIoContext>,
+    run_in_flight: Option<(CompilationIoContext, Value)>,
+    run_retry: Option<Value>,
+    template_save_in_flight: Option<CompilationIoContext>,
+    template_save_pending: Option<CompilationTemplateSaveRetry>,
+    reveal_in_flight: Option<CompilationIoContext>,
+}
+
+impl Default for CompilationIoState {
+    fn default() -> Self {
+        Self {
+            worker_tx: None,
+            worker_rx: None,
+            repaint: None,
+            active_project_id: String::new(),
+            project_generation: 0,
+            next_id: 0,
+            load_in_flight: None,
+            load_failed_project_id: None,
+            job_poll_in_flight: None,
+            run_in_flight: None,
+            run_retry: None,
+            template_save_in_flight: None,
+            template_save_pending: None,
+            reveal_in_flight: None,
+        }
+    }
+}
+
+fn execute_compilation_io(
+    context: &CompilationIoContext,
+    job: CompilationIoJob,
+) -> Result<CompilationIoOutput, String> {
+    match job {
+        CompilationIoJob::LoadProject { project_id } => {
+            let mut templates = builtin_compilation_templates();
+            let database = Database::open()?;
+            if let Some(raw) = database.setting_text("compilation_custom_template")? {
                 if let Ok(template) = serde_json::from_str::<Value>(&raw) {
                     if template.get("id").and_then(Value::as_str) == Some("my-compilation") {
                         templates.insert(0, template);
                     }
                 }
             }
+            let (operations, artifacts) = if project_id.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                (
+                    database.list_operations(&project_id)?,
+                    database.list_artifacts(&project_id)?,
+                )
+            };
+            Ok(CompilationIoOutput::ProjectLoaded {
+                templates,
+                operations,
+                artifacts,
+            })
         }
-        self.compilation.template = templates
-            .first()
+        CompilationIoJob::PollJob { draft_id } => {
+            let local_app_data = crate::desktop_data::local_root_os()
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned()
+                })?;
+            let index_dir = local_app_data
+                .join("TrackContent")
+                .join("Desktop")
+                .join("capcut-compilation")
+                .join("jobs")
+                .join("latest");
+            let project_index =
+                format!("{:x}", sha2::Sha256::digest(context.project_id.as_bytes()));
+            let index_path = index_dir.join(format!("{project_index}.json"));
+            match std::fs::metadata(&index_path) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(CompilationIoOutput::JobPolled(None));
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "Impossible d’inspecter l’index du job Compilation : {error}"
+                    ));
+                }
+            }
+            let bytes = read_compilation_file_limited(
+                &index_path,
+                COMPILATION_MAX_JOB_JSON_BYTES,
+                "fichier JSON de job Compilation",
+            )?;
+            let candidate = serde_json::from_slice::<Value>(&bytes).map_err(|error| {
+                format!(
+                    "Le fichier de job Compilation {} n’est pas un JSON valide : {error}",
+                    index_path.display()
+                )
+            })?;
+            if candidate.get("projectId").and_then(Value::as_str)
+                != Some(context.project_id.as_str())
+                || candidate.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
+            {
+                return Ok(CompilationIoOutput::JobPolled(None));
+            }
+            Ok(CompilationIoOutput::JobPolled(Some(candidate)))
+        }
+        CompilationIoJob::RegisterRun { run, project } => {
+            register_compilation_run(context, run, project)
+        }
+        CompilationIoJob::SaveTemplate { template } => {
+            let serialized = serde_json::to_string(&template).map_err(|error| {
+                format!("Sérialisation du modèle Compilation impossible : {error}")
+            })?;
+            Database::open()?.set_setting_text("compilation_custom_template", &serialized)?;
+            Ok(CompilationIoOutput::TemplateSaved(template))
+        }
+        CompilationIoJob::RevealPath { path } => std::process::Command::new("explorer.exe")
+            .arg(path)
+            .spawn()
+            .map(|_| CompilationIoOutput::PathRevealed)
+            .map_err(|error| {
+                format!("Impossible d’ouvrir l’Explorateur sur le brouillon lié : {error}")
+            }),
+    }
+}
+
+fn register_compilation_run(
+    _context: &CompilationIoContext,
+    run: Value,
+    project_snapshot: Option<CompilationProjectSnapshot>,
+) -> Result<CompilationIoOutput, String> {
+    let script_id = run
+        .get("scriptId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let status = run
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+    let project_id = run
+        .get("projectId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let draft_id = run
+        .pointer("/inputs/draftId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if run_id.is_empty() || project_id.is_empty() || draft_id.is_empty() {
+        return Err(
+            "Le résultat Compilation ne fournit pas un runId, projectId et draftId valides."
+                .to_owned(),
+        );
+    }
+    let created_at_ms = run
+        .get("createdAt")
+        .and_then(parse_run_timestamp_ms)
+        .unwrap_or_default();
+    let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms);
+    let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms);
+    let failure = (|| -> Result<(Option<Value>, Vec<ArtifactRecord>), String> {
+        let mut summary = None;
+        for entry in run
+            .get("logs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .rev()
+            .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
+        {
+            let Some(text) = entry.get("message").and_then(Value::as_str) else {
+                continue;
+            };
+            let text = text.trim();
+            if text.len() > COMPILATION_MAX_LOG_RECEIPT_BYTES {
+                if text.starts_with('{') {
+                    return Err(format!(
+                        "Le résumé JSON du résultat Compilation dépasse la limite de {COMPILATION_MAX_LOG_RECEIPT_BYTES} octets."
+                    ));
+                }
+                continue;
+            }
+            if let Ok(value) = serde_json::from_str::<Value>(text) {
+                summary = Some(value);
+                break;
+            }
+        }
+        let Some(summary) = summary else {
+            if status == "failed" || status == "cancelled" {
+                return Ok((None, Vec::new()));
+            }
+            return Err(run
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Le script Compilation n’a pas produit de reçu JSON.")
+                .to_owned());
+        };
+        if summary.get("format").and_then(Value::as_str)
+            != Some("track-content-compilation-cli-receipt")
+            || summary.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+            || summary.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
+            || summary.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
+        {
+            return Err(
+                "Le reçu résumé Compilation ne correspond pas au projectId/draftId actif."
+                    .to_owned(),
+            );
+        }
+        let summary_path = summary
+            .get("receiptPath")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Le reçu Compilation n’indique pas son fichier Desktop.".to_owned())?;
+        let receipt_path = local_desktop_artifact_path(summary_path)?;
+        let bytes = read_compilation_file_limited(
+            &receipt_path,
+            COMPILATION_MAX_RECEIPT_JSON_BYTES,
+            "reçu JSON Compilation",
+        )?;
+        let sha = format!("{:x}", sha2::Sha256::digest(&bytes));
+        if sha
+            != summary
+                .get("sha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+            || Some(bytes.len() as u64) != summary.get("sizeBytes").and_then(Value::as_u64)
+        {
+            return Err("L’empreinte ou la taille du reçu Compilation est invalide.".to_owned());
+        }
+        let receipt: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Le reçu Compilation n’est pas du JSON valide : {error}"))?;
+        if receipt.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
+            || receipt.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
+            || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        {
+            return Err(
+                "Le reçu complet Compilation vise un autre projet ou brouillon.".to_owned(),
+            );
+        }
+        let expected_format = match script_id {
+            "capcut.compilation-inspect" => "track-content-compilation-inspect",
+            "capcut.compilation-preflight" => "track-content-compilation-preflight",
+            "capcut.compilation-run" => "track-content-compilation-run",
+            _ => return Err("Commande Compilation inconnue.".to_owned()),
+        };
+        if receipt.get("format").and_then(Value::as_str) != Some(expected_format) {
+            return Err(format!(
+                "Le reçu ne respecte pas le contrat attendu ({expected_format})."
+            ));
+        }
+        let expected_title = run
+            .pointer("/inputs/projectTitle")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let project = project_snapshot
+            .as_ref()
+            .filter(|project| project.project_id == project_id)
+            .ok_or_else(|| "Le projet natif Compilation n’existe plus.".to_owned())?;
+        if project.draft_id.as_deref() != Some(draft_id.as_str())
+            || project.title != expected_title
+            || project.capcut_title.as_deref() != Some(expected_title)
+        {
+            return Err("La liaison CapCut a changé depuis le lancement; le reçu n’est pas enregistré comme résultat actif.".to_owned());
+        }
+        if script_id == "capcut.compilation-run"
+            && receipt.get("status").and_then(Value::as_str) == Some("completed")
+        {
+            let target = receipt.get("target").ok_or_else(|| {
+                "Le résultat Compilation ne confirme pas le brouillon cible.".to_owned()
+            })?;
+            if target.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
+                || target.get("name").and_then(Value::as_str) != Some(expected_title)
+                || receipt.pointer("/audit/sameDraft").and_then(Value::as_bool) != Some(true)
+                || receipt
+                    .pointer("/audit/existingTracksPreserved")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+                || receipt
+                    .pointer("/audit/appendedTrack")
+                    .and_then(Value::as_str)
+                    != receipt.get("outputTitle").and_then(Value::as_str)
+                || receipt
+                    .pointer("/audit/mirrorsInSync")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+            {
+                return Err("L’ajout Compilation n’a pas passé la vérification du brouillon lié, des pistes existantes et des miroirs.".to_owned());
+            }
+        }
+        let artifact_items = receipt
+            .get("artifacts")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if artifact_items.len() > COMPILATION_MAX_ARTIFACTS_PER_RUN {
+            return Err(format!(
+                "Le reçu Compilation contient {} artefacts; la limite est de {COMPILATION_MAX_ARTIFACTS_PER_RUN}.",
+                artifact_items.len()
+            ));
+        }
+        let mut artifacts = Vec::with_capacity(artifact_items.len() + 1);
+        for (index, item) in artifact_items.iter().enumerate() {
+            let storage_ref = item
+                .get("storageRef")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!(
+                        "L’artefact Compilation {} ne fournit aucun chemin Desktop.",
+                        index + 1
+                    )
+                })?;
+            let path = local_desktop_artifact_path(storage_ref)?;
+            let (actual_sha, artifact_size) = hash_compilation_file_limited(
+                &path,
+                COMPILATION_MAX_REPORT_ARTIFACT_BYTES,
+                "rapport JSON Compilation",
+            )?;
+            if actual_sha
+                != item
+                    .get("sha256")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                || Some(artifact_size) != item.get("sizeBytes").and_then(Value::as_u64)
+            {
+                return Err(format!(
+                    "L’empreinte de l’artefact Compilation {} est invalide.",
+                    index + 1
+                ));
+            }
+            artifacts.push(ArtifactRecord {
+                artifact_id: format!("compilation-agent-{run_id}-{index}"),
+                project_id: project_id.clone(),
+                tool_id: "compilation".to_owned(),
+                kind: item
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("report")
+                    .to_owned(),
+                name: item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Rapport Compilation")
+                    .to_owned(),
+                mime_type: item
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or("application/json")
+                    .to_owned(),
+                storage_ref: path.display().to_string(),
+                sha256: actual_sha,
+                prompt: None,
+                metadata: item
+                    .get("metadata")
+                    .cloned()
+                    .unwrap_or_else(|| json!({"agentRunId":run_id})),
+                created_at_ms,
+                updated_at_ms: completed_at_ms.unwrap_or(created_at_ms),
+            });
+        }
+        artifacts.push(ArtifactRecord {
+            artifact_id: format!("compilation-agent-{run_id}-receipt"),
+            project_id: project_id.clone(),
+            tool_id: "compilation".to_owned(),
+            kind: "report".to_owned(),
+            name: format!("Reçu complet · {script_id}"),
+            mime_type: "application/json".to_owned(),
+            storage_ref: receipt_path.display().to_string(),
+            sha256: sha,
+            prompt: None,
+            metadata: json!({"scriptId":script_id,"agentRunId":run_id}),
+            created_at_ms,
+            updated_at_ms: completed_at_ms.unwrap_or(created_at_ms),
+        });
+        Ok((Some(receipt), artifacts))
+    })();
+    let (receipt, artifacts, failure_message) = match failure {
+        Ok((receipt, artifacts)) => (receipt, artifacts, None),
+        Err(error) => (None, Vec::new(), Some(error)),
+    };
+    let receipt_status = receipt
+        .as_ref()
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let operation_status = if receipt_status == "blocked" {
+        "blocked"
+    } else if status == "cancelled" {
+        "cancelled"
+    } else if status != "completed" || failure_message.is_some() {
+        "failed"
+    } else {
+        "completed"
+    };
+    let output = receipt.clone().unwrap_or_else(|| {
+        json!({
+            "scriptId":script_id,"status":operation_status,
+            "error":failure_message.as_deref().or_else(|| run.get("error").and_then(Value::as_str)),
+            "logs":run.get("logs").cloned().unwrap_or_else(|| json!([])),
+        })
+    });
+    let operation = OperationRecord {
+        operation_id: format!("compilation-agent-{run_id}"),
+        project_id: project_id.clone(),
+        draft_id: Some(draft_id),
+        tool_id: "compilation".to_owned(),
+        status: operation_status.to_owned(),
+        settings: json!({"scriptId":script_id}),
+        inputs: run.get("inputs").cloned().unwrap_or(Value::Null),
+        outputs: output,
+        error: (operation_status == "failed"
+            || operation_status == "blocked"
+            || operation_status == "cancelled")
+            .then(|| {
+                failure_message
+                    .clone()
+                    .or_else(|| {
+                        receipt.as_ref().and_then(|value| {
+                            value
+                                .get("blockers")
+                                .and_then(Value::as_array)
+                                .map(|items| {
+                                    items
+                                        .iter()
+                                        .filter_map(Value::as_str)
+                                        .collect::<Vec<_>>()
+                                        .join("; ")
+                                })
+                        })
+                    })
+                    .or_else(|| run.get("error").and_then(Value::as_str).map(str::to_owned))
+            })
+            .flatten(),
+        created_at_ms,
+        started_at_ms,
+        completed_at_ms,
+        duration_ms: started_at_ms
+            .zip(completed_at_ms)
+            .map(|(start, end)| (end - start).max(0)),
+    };
+    let operation_status = operation.status.clone();
+    let operation_error = operation.error.clone();
+    let mut database = Database::open()?;
+    if artifacts.is_empty() {
+        database.save_operation_record(&operation)?;
+    } else {
+        database.save_operation_and_artifacts(&operation, &artifacts)?;
+    }
+    Ok(CompilationIoOutput::RunRecorded {
+        receipt,
+        operation_status,
+        operation_error,
+        operations: database.list_operations(&project_id)?,
+        artifacts: database.list_artifacts(&project_id)?,
+    })
+}
+
+impl TrackContentApp {
+    fn ensure_compilation_worker(&mut self) -> Result<(), String> {
+        if self
+            .compilation
+            .io
+            .as_ref()
+            .is_some_and(|io| io.worker_tx.is_some() && io.worker_rx.is_some())
+        {
+            return Ok(());
+        }
+        let (request_tx, request_rx) = mpsc::channel::<CompilationIoRequest>();
+        let (reply_tx, reply_rx) = mpsc::channel::<CompilationIoReply>();
+        std::thread::Builder::new()
+            .name("compilation-persistence".to_owned())
+            .spawn(move || {
+                while let Ok(request) = request_rx.recv() {
+                    let context = request.context;
+                    let result = execute_compilation_io(&context, request.job);
+                    let repaint = request.repaint;
+                    if reply_tx
+                        .send(CompilationIoReply { context, result })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    if let Some(repaint) = repaint {
+                        repaint.request_repaint();
+                    }
+                }
+            })
+            .map_err(|error| format!("Impossible de démarrer le worker Compilation : {error}"))?;
+        let io = self
+            .compilation
+            .io
+            .get_or_insert_with(CompilationIoState::default);
+        io.worker_tx = Some(request_tx);
+        io.worker_rx = Some(reply_rx);
+        Ok(())
+    }
+
+    fn set_compilation_active_context(&mut self, repaint: Option<egui::Context>) -> bool {
+        let active_project_id = self.shell.project_id.clone();
+        let io = self
+            .compilation
+            .io
+            .get_or_insert_with(CompilationIoState::default);
+        let changed = io.active_project_id != active_project_id;
+        if changed {
+            io.active_project_id = active_project_id;
+            io.project_generation = io.project_generation.wrapping_add(1);
+            io.load_in_flight = None;
+            io.load_failed_project_id = None;
+            io.job_poll_in_flight = None;
+        }
+        if let Some(repaint) = repaint {
+            io.repaint = Some(repaint);
+        }
+        changed
+    }
+
+    fn enqueue_compilation_io(
+        &mut self,
+        kind: CompilationIoKind,
+        project_id: String,
+        draft_id: String,
+        input_signature: String,
+        job: CompilationIoJob,
+    ) -> Result<CompilationIoContext, String> {
+        self.ensure_compilation_worker()?;
+        self.set_compilation_active_context(None);
+        let io = self
+            .compilation
+            .io
+            .get_or_insert_with(CompilationIoState::default);
+        let context = CompilationIoContext {
+            id: io.next_id,
+            kind,
+            project_id,
+            active_project_id: io.active_project_id.clone(),
+            project_generation: io.project_generation,
+            input_signature,
+            draft_id,
+        };
+        io.next_id = io.next_id.wrapping_add(1).max(1);
+        let request = CompilationIoRequest {
+            context: context.clone(),
+            job,
+            repaint: io.repaint.clone(),
+        };
+        let sender = io
+            .worker_tx
+            .as_ref()
             .cloned()
-            .unwrap_or_else(|| builtin_compilation_templates()[0].clone());
-        self.compilation.templates = templates;
-        self.compilation.duration = 30;
-        if !self.shell.project_id.is_empty() {
-            if let Ok(database) = Database::open() {
-                self.shell.operations = database
-                    .list_operations(&self.shell.project_id)
-                    .unwrap_or_default();
-                self.shell.artifacts = database
-                    .list_artifacts(&self.shell.project_id)
-                    .unwrap_or_default();
+            .ok_or_else(|| "Le worker Compilation est indisponible.".to_owned())?;
+        sender
+            .send(request)
+            .map_err(|_| "Le worker Compilation s’est arrêté avant la demande.".to_owned())?;
+        Ok(context)
+    }
+
+    fn compilation_action_inputs(&self) -> Option<BTreeMap<String, String>> {
+        let project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)?;
+        Some(BTreeMap::from([
+            ("projectId".to_owned(), project.project_id.clone()),
+            (
+                "draftId".to_owned(),
+                project.draft_id.clone().unwrap_or_default(),
+            ),
+            ("projectTitle".to_owned(), project.title.clone()),
+            (
+                "mediaIds".to_owned(),
+                serde_json::to_string(&self.compilation.selected_ids)
+                    .unwrap_or_else(|_| "[]".to_owned()),
+            ),
+            ("duration".to_owned(), self.compilation.duration.to_string()),
+            (
+                "outputTitle".to_owned(),
+                self.compilation.output_title.clone(),
+            ),
+            (
+                "templateJson".to_owned(),
+                serde_json::to_string(&self.compilation.template)
+                    .unwrap_or_else(|_| "{}".to_owned()),
+            ),
+        ]))
+    }
+
+    fn current_compilation_input_signature(&self) -> String {
+        self.compilation_action_inputs()
+            .and_then(|inputs| serde_json::to_string(&inputs).ok())
+            .unwrap_or_default()
+    }
+
+    fn sync_compilation_inputs(&mut self, ctx: &egui::Context) {
+        let project_changed = self.set_compilation_active_context(Some(ctx.clone()));
+        if project_changed {
+            self.compilation.loaded_project_id.clear();
+            self.compilation.report = None;
+            self.compilation.preflight = None;
+            self.compilation.job = None;
+            self.compilation.job_poll_at = Instant::now();
+            self.compilation.selected_ids.clear();
+            self.compilation.result = None;
+            self.compilation.registered_run_id.clear();
+            self.compilation.output_title = self
+                .project_catalog
+                .projects
+                .iter()
+                .find(|project| project.project_id == self.shell.project_id)
+                .map(|_| "Compilation".to_owned())
+                .unwrap_or_default();
+            self.compilation.templates = builtin_compilation_templates();
+            self.compilation.template = self
+                .compilation
+                .templates
+                .first()
+                .cloned()
+                .unwrap_or(Value::Null);
+            self.compilation.duration = 30;
+            self.compilation.error = None;
+            self.compilation.notice = None;
+        }
+        if self.shell.project_id.is_empty()
+            || self.compilation.loaded_project_id == self.shell.project_id
+        {
+            return;
+        }
+        let (loading, failed) = self
+            .compilation
+            .io
+            .as_ref()
+            .map(|io| {
+                (
+                    io.load_in_flight.is_some(),
+                    io.load_failed_project_id.as_deref() == Some(self.shell.project_id.as_str()),
+                )
+            })
+            .unwrap_or_default();
+        if loading || failed {
+            return;
+        }
+        let project_id = self.shell.project_id.clone();
+        match self.enqueue_compilation_io(
+            CompilationIoKind::LoadProject,
+            project_id.clone(),
+            String::new(),
+            String::new(),
+            CompilationIoJob::LoadProject {
+                project_id: project_id.clone(),
+            },
+        ) {
+            Ok(context) => {
+                self.compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default)
+                    .load_in_flight = Some(context);
+                self.compilation.notice = Some(format!(
+                    "Chargement des résultats Compilation du projet {project_id}…"
+                ));
+            }
+            Err(error) => {
+                self.compilation.error = Some(error);
+                self.compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default)
+                    .load_failed_project_id = Some(project_id);
             }
         }
     }
 
-    pub(super) fn poll_compilation_job(&mut self) {
-        if self.shell.project_id.is_empty() || Instant::now() < self.compilation.job_poll_at {
+    pub(super) fn poll_compilation_job(&mut self, ctx: &egui::Context) {
+        self.set_compilation_active_context(Some(ctx.clone()));
+        if self.shell.project_id.is_empty()
+            || self.compilation.loaded_project_id != self.shell.project_id
+            || Instant::now() < self.compilation.job_poll_at
+        {
             return;
         }
-        self.compilation.job_poll_at = Instant::now() + Duration::from_millis(450);
-        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
+        if self
+            .compilation
+            .io
+            .as_ref()
+            .is_some_and(|io| io.job_poll_in_flight.is_some())
+        {
             return;
-        };
-        let index_dir = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("capcut-compilation")
-            .join("jobs")
-            .join("latest");
-        let Ok(entries) = std::fs::read_dir(index_dir) else {
-            return;
-        };
-        let active = self
+        }
+        let project = self
             .project_catalog
             .projects
             .iter()
             .find(|project| project.project_id == self.shell.project_id);
-        let expected_draft = active
-            .and_then(|project| project.draft_id.as_deref())
+        let draft_id = project
+            .and_then(|project| project.draft_id.clone())
             .unwrap_or_default();
-        let mut latest: Option<Value> = None;
-        for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                continue;
+        let project_id = self.shell.project_id.clone();
+        self.compilation.job_poll_at = Instant::now() + Duration::from_millis(900);
+        match self.enqueue_compilation_io(
+            CompilationIoKind::PollJob,
+            project_id.clone(),
+            draft_id.clone(),
+            String::new(),
+            CompilationIoJob::PollJob { draft_id },
+        ) {
+            Ok(context) => {
+                self.compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default)
+                    .job_poll_in_flight = Some(context)
             }
-            let Ok(bytes) = std::fs::read(entry.path()) else {
-                continue;
-            };
-            let Ok(candidate) = serde_json::from_slice::<Value>(&bytes) else {
-                continue;
-            };
-            if candidate.get("projectId").and_then(Value::as_str)
-                != Some(self.shell.project_id.as_str())
-                || candidate.get("draftId").and_then(Value::as_str) != Some(expected_draft)
-            {
-                continue;
-            }
-            let is_newer = latest.as_ref().is_none_or(|current| {
-                candidate
-                    .get("createdAt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    > current
-                        .get("createdAt")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-            });
-            if is_newer {
-                latest = Some(candidate);
+            Err(error) => {
+                self.compilation.error =
+                    Some(format!("Lecture du job Compilation impossible : {error}"))
             }
         }
-        self.compilation.job = latest;
+    }
+
+    fn poll_compilation_io(&mut self, ctx: &egui::Context) {
+        self.set_compilation_active_context(Some(ctx.clone()));
+        let mut replies = Vec::new();
+        let mut disconnected = false;
+        if let Some(receiver) = self
+            .compilation
+            .io
+            .as_ref()
+            .and_then(|io| io.worker_rx.as_ref())
+        {
+            loop {
+                match receiver.try_recv() {
+                    Ok(reply) => replies.push(reply),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for reply in replies {
+            self.apply_compilation_io_reply(reply);
+        }
+        if disconnected {
+            if let Some(io) = self.compilation.io.as_mut() {
+                io.worker_tx = None;
+                io.worker_rx = None;
+                io.load_in_flight = None;
+                io.job_poll_in_flight = None;
+                io.template_save_in_flight = None;
+                io.reveal_in_flight = None;
+                if let Some((_, run)) = io.run_in_flight.take() {
+                    io.run_retry = Some(run);
+                }
+            }
+            self.compilation.error = Some("Le worker Compilation s’est arrêté; les opérations non confirmées peuvent être relancées.".to_owned());
+        }
+        if self.compilation.io.as_ref().is_some_and(|io| {
+            io.load_in_flight.is_some()
+                || io.job_poll_in_flight.is_some()
+                || io.run_in_flight.is_some()
+                || io.template_save_in_flight.is_some()
+                || io.reveal_in_flight.is_some()
+        }) {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+    }
+
+    fn apply_compilation_io_reply(&mut self, reply: CompilationIoReply) {
+        let context = reply.context;
+        let matching_run = self
+            .compilation
+            .io
+            .as_ref()
+            .and_then(|io| io.run_in_flight.as_ref())
+            .filter(|(active, _)| active.id == context.id)
+            .map(|(_, run)| run.clone());
+        let matches_request = self
+            .compilation
+            .io
+            .as_ref()
+            .is_some_and(|io| match context.kind {
+                CompilationIoKind::LoadProject => io
+                    .load_in_flight
+                    .as_ref()
+                    .is_some_and(|active| active.id == context.id),
+                CompilationIoKind::PollJob => io
+                    .job_poll_in_flight
+                    .as_ref()
+                    .is_some_and(|active| active.id == context.id),
+                CompilationIoKind::RegisterRun => io
+                    .run_in_flight
+                    .as_ref()
+                    .is_some_and(|(active, _)| active.id == context.id),
+                CompilationIoKind::SaveTemplate => io
+                    .template_save_in_flight
+                    .as_ref()
+                    .is_some_and(|active| active.id == context.id),
+                CompilationIoKind::RevealPath => io
+                    .reveal_in_flight
+                    .as_ref()
+                    .is_some_and(|active| active.id == context.id),
+            });
+        if !matches_request {
+            return;
+        }
+        match context.kind {
+            CompilationIoKind::LoadProject => {
+                self.compilation.io.as_mut().unwrap().load_in_flight = None
+            }
+            CompilationIoKind::PollJob => {
+                self.compilation.io.as_mut().unwrap().job_poll_in_flight = None
+            }
+            CompilationIoKind::RegisterRun => {
+                self.compilation.io.as_mut().unwrap().run_in_flight = None
+            }
+            CompilationIoKind::SaveTemplate => {
+                self.compilation
+                    .io
+                    .as_mut()
+                    .unwrap()
+                    .template_save_in_flight = None
+            }
+            CompilationIoKind::RevealPath => {
+                self.compilation.io.as_mut().unwrap().reveal_in_flight = None
+            }
+        }
+        let is_current_project = context.active_project_id == self.shell.project_id
+            && context.project_id == self.shell.project_id
+            && self
+                .compilation
+                .io
+                .as_ref()
+                .is_some_and(|io| io.project_generation == context.project_generation);
+        let is_current_inputs = match context.kind {
+            CompilationIoKind::RegisterRun => {
+                context.input_signature == self.current_compilation_input_signature()
+            }
+            CompilationIoKind::SaveTemplate => {
+                context.input_signature
+                    == serde_json::to_string(&self.compilation.template).unwrap_or_default()
+            }
+            CompilationIoKind::RevealPath => self
+                .compilation
+                .result
+                .as_ref()
+                .and_then(|result| result.pointer("/target/projectPath"))
+                .and_then(Value::as_str)
+                .is_some_and(|path| path == context.input_signature),
+            CompilationIoKind::LoadProject | CompilationIoKind::PollJob => true,
+        };
+        match reply.result {
+            Ok(CompilationIoOutput::ProjectLoaded {
+                templates,
+                operations,
+                artifacts,
+            }) if context.kind == CompilationIoKind::LoadProject => {
+                if !is_current_project {
+                    return;
+                }
+                self.compilation.templates = templates;
+                self.compilation.template = self
+                    .compilation
+                    .templates
+                    .first()
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                self.compilation.loaded_project_id = context.project_id;
+                self.shell.operations = operations;
+                self.shell.artifacts = artifacts;
+                self.compilation.error = None;
+                self.compilation.notice = None;
+            }
+            Ok(CompilationIoOutput::JobPolled(job))
+                if context.kind == CompilationIoKind::PollJob =>
+            {
+                if is_current_project
+                    && context.draft_id
+                        == self
+                            .project_catalog
+                            .projects
+                            .iter()
+                            .find(|project| project.project_id == context.project_id)
+                            .and_then(|project| project.draft_id.clone())
+                            .unwrap_or_default()
+                {
+                    self.compilation.job = job;
+                    self.compilation.error = None;
+                }
+            }
+            Ok(CompilationIoOutput::TemplateSaved(template))
+                if context.kind == CompilationIoKind::SaveTemplate =>
+            {
+                if let Some(io) = self.compilation.io.as_mut() {
+                    io.template_save_pending = None;
+                }
+                if !is_current_project {
+                    return;
+                }
+                self.compilation.templates.retain(|item| {
+                    item.get("id").and_then(Value::as_str) != Some("my-compilation")
+                });
+                self.compilation.templates.insert(0, template.clone());
+                if is_current_inputs {
+                    self.compilation.template = template;
+                }
+                self.compilation.error = None;
+                self.compilation.notice = Some(if is_current_inputs {
+                    "Modèle personnalisé enregistré sur cet ordinateur.".to_owned()
+                } else {
+                    "La version précédente du modèle a été enregistrée; tes modifications plus récentes sont conservées. Enregistre-les pour les rendre persistantes.".to_owned()
+                });
+            }
+            Ok(CompilationIoOutput::PathRevealed)
+                if context.kind == CompilationIoKind::RevealPath =>
+            {
+                if is_current_project && is_current_inputs {
+                    self.compilation.error = None;
+                }
+            }
+            Ok(CompilationIoOutput::RunRecorded {
+                receipt,
+                operation_status,
+                operation_error,
+                operations,
+                artifacts,
+            }) if context.kind == CompilationIoKind::RegisterRun => {
+                let run = matching_run;
+                let run_id = run
+                    .as_ref()
+                    .and_then(|run| run.get("runId").and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_owned();
+                self.compilation.registered_run_id = run_id;
+                if let Some(io) = self.compilation.io.as_mut() {
+                    io.run_retry = None;
+                }
+                if !is_current_project || !is_current_inputs {
+                    return;
+                }
+                self.shell.operations = operations;
+                self.shell.artifacts = artifacts;
+                let Some(receipt) = receipt else {
+                    self.compilation.error = operation_error
+                        .or_else(|| {
+                            run.as_ref().and_then(|run| {
+                                run.get("error").and_then(Value::as_str).map(str::to_owned)
+                            })
+                        })
+                        .or_else(|| {
+                            Some(
+                                "Le script Compilation n’a pas produit de reçu exploitable."
+                                    .to_owned(),
+                            )
+                        });
+                    self.compilation.notice = None;
+                    return;
+                };
+                let script_id = run
+                    .as_ref()
+                    .and_then(|run| run.get("scriptId").and_then(Value::as_str))
+                    .unwrap_or_default();
+                let receipt_status = receipt
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                match script_id {
+                    "capcut.compilation-inspect" => {
+                        self.compilation.report = receipt.get("report").cloned();
+                        self.compilation.preflight = None;
+                        if let Some(media) =
+                            receipt.pointer("/report/media").and_then(Value::as_array)
+                        {
+                            self.compilation.selected_ids = media
+                                .iter()
+                                .filter(|item| {
+                                    item.get("available").and_then(Value::as_bool) == Some(true)
+                                        && item.get("readable").and_then(Value::as_bool)
+                                            == Some(true)
+                                        && item
+                                            .get("occurrences")
+                                            .and_then(Value::as_array)
+                                            .is_some_and(|items| {
+                                                items.iter().any(|occurrence| {
+                                                    occurrence
+                                                        .get("visible")
+                                                        .and_then(Value::as_bool)
+                                                        != Some(false)
+                                                        && occurrence
+                                                            .get("sourceDuration")
+                                                            .and_then(Value::as_f64)
+                                                            .unwrap_or(0.0)
+                                                            > 0.0
+                                                })
+                                            })
+                                })
+                                .filter_map(|item| {
+                                    item.get("mediaId")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned)
+                                })
+                                .collect();
+                        }
+                        self.compilation.notice = Some("Inspection CapCut enregistrée. Vérifie les sources puis précontrôle la sélection.".to_owned());
+                    }
+                    "capcut.compilation-preflight" => {
+                        self.compilation.preflight = Some(receipt.clone());
+                        self.compilation.notice = Some(if receipt_status == "ready" {
+                            "Précontrôle prêt. Confirme ensuite l’ajout au brouillon lié."
+                                .to_owned()
+                        } else {
+                            "Le précontrôle a détecté des blocages; corrige-les puis relance-le."
+                                .to_owned()
+                        });
+                    }
+                    "capcut.compilation-run" if receipt_status == "completed" => {
+                        self.compilation.result = Some(receipt.clone());
+                        self.compilation.notice = Some("La piste de compilation a été ajoutée au brouillon CapCut lié; les pistes existantes sont préservées.".to_owned());
+                    }
+                    _ => {
+                        self.compilation.notice =
+                            Some("Résultat Compilation enregistré dans l’historique.".to_owned());
+                    }
+                }
+                self.compilation.error =
+                    if operation_status == "failed" || operation_status == "cancelled" {
+                        operation_error
+                    } else {
+                        None
+                    };
+            }
+            Err(error) => match context.kind {
+                CompilationIoKind::LoadProject => {
+                    if is_current_project {
+                        if let Some(io) = self.compilation.io.as_mut() {
+                            io.load_failed_project_id = Some(context.project_id);
+                        }
+                        self.compilation.error = Some(format!(
+                            "Chargement des données Compilation impossible : {error}"
+                        ));
+                    }
+                }
+                CompilationIoKind::PollJob => {
+                    if is_current_project {
+                        self.compilation.error =
+                            Some(format!("Lecture du job Compilation impossible : {error}"));
+                    }
+                }
+                CompilationIoKind::RegisterRun => {
+                    if is_current_project && is_current_inputs {
+                        self.compilation.error = Some(format!(
+                            "Le résultat Compilation n’a pas été enregistré dans SQLite : {error}. Réessaie l’inscription."
+                        ));
+                    }
+                }
+                CompilationIoKind::SaveTemplate => {
+                    if is_current_project {
+                        self.compilation.error = Some(format!(
+                            "Le modèle n’a pas été enregistré : {error}. Réessaie depuis le panneau du modèle."
+                        ));
+                    }
+                }
+                CompilationIoKind::RevealPath => {
+                    if is_current_project && is_current_inputs {
+                        self.compilation.error = Some(error);
+                    }
+                }
+            },
+            Ok(_) => {}
+        }
+    }
+
+    fn retry_compilation_load(&mut self) {
+        if let Some(io) = self.compilation.io.as_mut() {
+            io.load_failed_project_id = None;
+        }
+        self.compilation.error = None;
+    }
+
+    fn retry_compilation_run(&mut self) {
+        let run = self
+            .compilation
+            .io
+            .as_mut()
+            .and_then(|io| io.run_retry.take());
+        if let Some(run) = run {
+            self.enqueue_compilation_run(run);
+        }
+    }
+
+    fn enqueue_compilation_run(&mut self, run: Value) {
+        let run_id = run
+            .get("runId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let project_id = run
+            .get("projectId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if run_id.is_empty() || project_id.is_empty() {
+            self.compilation.error = Some(
+                "Impossible d’enregistrer le résultat Compilation : runId ou projectId absent."
+                    .to_owned(),
+            );
+            return;
+        }
+        if self.compilation.registered_run_id == run_id {
+            return;
+        }
+        if self
+            .compilation
+            .io
+            .as_ref()
+            .and_then(|io| io.run_in_flight.as_ref())
+            .is_some_and(|(_, pending)| {
+                pending.get("runId").and_then(Value::as_str) == Some(run_id.as_str())
+            })
+        {
+            return;
+        }
+        let draft_id = run
+            .pointer("/inputs/draftId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let input_signature =
+            serde_json::to_string(run.get("inputs").unwrap_or(&Value::Null)).unwrap_or_default();
+        let project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == project_id)
+            .map(|project| CompilationProjectSnapshot {
+                project_id: project.project_id.clone(),
+                draft_id: project.draft_id.clone(),
+                title: project.title.clone(),
+                capcut_title: project.capcut_title.clone(),
+            });
+        match self.enqueue_compilation_io(
+            CompilationIoKind::RegisterRun,
+            project_id.clone(),
+            draft_id,
+            input_signature,
+            CompilationIoJob::RegisterRun {
+                run: run.clone(),
+                project,
+            },
+        ) {
+            Ok(context) => {
+                let io = self
+                    .compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default);
+                io.run_retry = Some(run.clone());
+                io.run_in_flight = Some((context, run));
+                self.compilation.error = None;
+                self.compilation.notice = Some("Vérification du reçu et enregistrement du résultat Compilation en arrière-plan…".to_owned());
+            }
+            Err(error) => {
+                self.compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default)
+                    .run_retry = Some(run);
+                self.compilation.error = Some(error);
+            }
+        }
+    }
+
+    fn retry_compilation_template_save(&mut self) {
+        let pending = self
+            .compilation
+            .io
+            .as_ref()
+            .and_then(|io| io.template_save_pending.clone());
+        if let Some(pending) = pending {
+            self.enqueue_compilation_template_save(pending.template, pending.source_signature);
+        }
+    }
+
+    fn queue_compilation_template_save(&mut self, template: Value, source_template: Value) {
+        let source_signature = serde_json::to_string(&source_template).unwrap_or_default();
+        self.enqueue_compilation_template_save(template, source_signature);
+    }
+
+    fn enqueue_compilation_template_save(&mut self, template: Value, source_signature: String) {
+        if self
+            .compilation
+            .io
+            .as_ref()
+            .is_some_and(|io| io.template_save_in_flight.is_some())
+        {
+            return;
+        }
+        let project_id = self.shell.project_id.clone();
+        match self.enqueue_compilation_io(
+            CompilationIoKind::SaveTemplate,
+            project_id,
+            String::new(),
+            source_signature.clone(),
+            CompilationIoJob::SaveTemplate {
+                template: template.clone(),
+            },
+        ) {
+            Ok(context) => {
+                let io = self
+                    .compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default);
+                io.template_save_in_flight = Some(context);
+                io.template_save_pending = Some(CompilationTemplateSaveRetry {
+                    template,
+                    source_signature: source_signature.clone(),
+                });
+                self.compilation.error = None;
+                self.compilation.notice =
+                    Some("Enregistrement du modèle personnalisé en arrière-plan…".to_owned());
+            }
+            Err(error) => {
+                self.compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default)
+                    .template_save_pending = Some(CompilationTemplateSaveRetry {
+                    template,
+                    source_signature: source_signature.clone(),
+                });
+                self.compilation.error = Some(error);
+            }
+        }
+    }
+
+    fn queue_compilation_reveal(&mut self, path: PathBuf) {
+        if self
+            .compilation
+            .io
+            .as_ref()
+            .is_some_and(|io| io.reveal_in_flight.is_some())
+        {
+            return;
+        }
+        let project_id = self.shell.project_id.clone();
+        let path_signature = path.to_string_lossy().into_owned();
+        match self.enqueue_compilation_io(
+            CompilationIoKind::RevealPath,
+            project_id,
+            String::new(),
+            path_signature,
+            CompilationIoJob::RevealPath { path },
+        ) {
+            Ok(context) => {
+                self.compilation
+                    .io
+                    .get_or_insert_with(CompilationIoState::default)
+                    .reveal_in_flight = Some(context)
+            }
+            Err(error) => self.compilation.error = Some(error),
+        }
     }
 
     fn start_compilation_action(&mut self, action: &str) {
+        if self.compilation.loaded_project_id != self.shell.project_id {
+            self.compilation.error = Some("Attends le chargement des données du projet avant de lancer une action Compilation.".to_owned());
+            return;
+        }
         if self.scripts.run.as_ref().is_some_and(|run| {
             run.get("scriptId")
                 .and_then(Value::as_str)
@@ -159,22 +1484,19 @@ impl TrackContentApp {
             self.compilation.error = Some("Relance le précontrôle après la dernière modification avant d’ajouter la piste au brouillon lié.".to_owned());
             return;
         }
-        let media_json = serde_json::to_string(&self.compilation.selected_ids)
-            .unwrap_or_else(|_| "[]".to_owned());
-        let template_json =
-            serde_json::to_string(&self.compilation.template).unwrap_or_else(|_| "{}".to_owned());
-        let values = BTreeMap::from([
-            ("projectId".to_owned(), project.project_id.clone()),
-            ("draftId".to_owned(), draft_id),
-            ("projectTitle".to_owned(), project.title.clone()),
-            ("mediaIds".to_owned(), media_json),
-            ("duration".to_owned(), self.compilation.duration.to_string()),
-            (
-                "outputTitle".to_owned(),
-                self.compilation.output_title.clone(),
-            ),
-            ("templateJson".to_owned(), template_json),
-        ]);
+        let Some(values) = self.compilation_action_inputs() else {
+            self.compilation.error = Some(
+                "Les paramètres Compilation ne correspondent plus au projet actif.".to_owned(),
+            );
+            return;
+        };
+        if values.get("draftId").map(String::as_str) != Some(draft_id.as_str()) {
+            self.compilation.error = Some(
+                "Le draftId du projet a changé; recharge les données avant de continuer."
+                    .to_owned(),
+            );
+            return;
+        }
         self.shell.module_action_id = script_id.to_owned();
         self.scripts.inputs = values.clone();
         self.scripts.plan = None;
@@ -234,394 +1556,39 @@ impl TrackContentApp {
             .get("scriptId")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if !script_id.starts_with("capcut.compilation-") {
-            return;
-        }
         let status = run
             .get("status")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if matches!(status, "queued" | "running") {
+        if !script_id.starts_with("capcut.compilation-") || matches!(status, "queued" | "running") {
             return;
         }
-        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-        if run_id.is_empty() || self.compilation.registered_run_id == run_id {
-            return;
-        }
-        self.compilation.registered_run_id = run_id.to_owned();
-        let project_id = run
-            .get("projectId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let draft_id = run
-            .pointer("/inputs/draftId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let created_at_ms = run
-            .get("createdAt")
-            .and_then(parse_run_timestamp_ms)
-            .unwrap_or_default();
-        let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms);
-        let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms);
-        let failure = (|| -> Result<(Option<Value>, Vec<ArtifactRecord>), String> {
-            let summary = run
-                .get("logs")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .rev()
-                .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
-                .find_map(|entry| {
-                    entry
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                });
-            let Some(summary) = summary else {
-                if status == "failed" || status == "cancelled" {
-                    return Ok((None, Vec::new()));
-                }
-                return Err(run
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Le script Compilation n’a pas produit de reçu JSON.")
-                    .to_owned());
-            };
-            if summary.get("format").and_then(Value::as_str)
-                != Some("track-content-compilation-cli-receipt")
-                || summary.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-                || summary.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
-                || summary.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
-            {
-                return Err(
-                    "Le reçu résumé Compilation ne correspond pas au projectId/draftId actif."
-                        .to_owned(),
-                );
-            }
-            let summary_path = summary
-                .get("receiptPath")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    "Le reçu Compilation n’indique pas son fichier Desktop.".to_owned()
-                })?;
-            let receipt_path = local_desktop_artifact_path(summary_path)?;
-            let bytes = std::fs::read(&receipt_path)
-                .map_err(|error| format!("Impossible de lire le reçu Compilation : {error}"))?;
-            let sha = format!("{:x}", sha2::Sha256::digest(&bytes));
-            if sha
-                != summary
-                    .get("sha256")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                || Some(bytes.len() as u64) != summary.get("sizeBytes").and_then(Value::as_u64)
-            {
-                return Err("L’empreinte ou la taille du reçu Compilation est invalide.".to_owned());
-            }
-            let receipt: Value = serde_json::from_slice(&bytes).map_err(|error| {
-                format!("Le reçu Compilation n’est pas du JSON valide : {error}")
-            })?;
-            if receipt.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
-                || receipt.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
-                || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-            {
-                return Err(
-                    "Le reçu complet Compilation vise un autre projet ou brouillon.".to_owned(),
-                );
-            }
-            let expected_format = match script_id {
-                "capcut.compilation-inspect" => "track-content-compilation-inspect",
-                "capcut.compilation-preflight" => "track-content-compilation-preflight",
-                "capcut.compilation-run" => "track-content-compilation-run",
-                _ => return Err("Commande Compilation inconnue.".to_owned()),
-            };
-            if receipt.get("format").and_then(Value::as_str) != Some(expected_format) {
-                return Err(format!(
-                    "Le reçu ne respecte pas le contrat attendu ({expected_format})."
-                ));
-            }
-            let project = self
-                .project_catalog
-                .projects
-                .iter()
-                .find(|item| item.project_id == project_id)
-                .ok_or_else(|| "Le projet natif Compilation n’existe plus.".to_owned())?;
-            let expected_title = run
-                .pointer("/inputs/projectTitle")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if project.draft_id.as_deref() != Some(draft_id.as_str())
-                || project.title != expected_title
-                || project.capcut_title.as_deref() != Some(expected_title)
-            {
-                return Err("La liaison CapCut a changé depuis le lancement; le reçu n’est pas enregistré comme résultat actif.".to_owned());
-            }
-            if script_id == "capcut.compilation-run"
-                && receipt.get("status").and_then(Value::as_str) == Some("completed")
-            {
-                let target = receipt.get("target").ok_or_else(|| {
-                    "Le résultat Compilation ne confirme pas le brouillon cible.".to_owned()
-                })?;
-                if target.get("draftId").and_then(Value::as_str) != Some(draft_id.as_str())
-                    || target.get("name").and_then(Value::as_str) != Some(expected_title)
-                    || receipt.pointer("/audit/sameDraft").and_then(Value::as_bool) != Some(true)
-                    || receipt
-                        .pointer("/audit/existingTracksPreserved")
-                        .and_then(Value::as_bool)
-                        != Some(true)
-                    || receipt
-                        .pointer("/audit/appendedTrack")
-                        .and_then(Value::as_str)
-                        != receipt.get("outputTitle").and_then(Value::as_str)
-                    || receipt
-                        .pointer("/audit/mirrorsInSync")
-                        .and_then(Value::as_bool)
-                        != Some(true)
-                {
-                    return Err("L’ajout Compilation n’a pas passé la vérification du brouillon lié, des pistes existantes et des miroirs.".to_owned());
-                }
-            }
-            let mut artifacts = Vec::new();
-            for (index, item) in receipt
-                .get("artifacts")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let storage_ref =
-                    item.get("storageRef")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| {
-                            format!(
-                                "L’artefact Compilation {} ne fournit aucun chemin Desktop.",
-                                index + 1
-                            )
-                        })?;
-                let path = local_desktop_artifact_path(storage_ref)?;
-                let artifact_bytes = std::fs::read(&path).map_err(|error| {
-                    format!("Impossible de vérifier l’artefact Compilation : {error}")
-                })?;
-                let actual_sha = format!("{:x}", sha2::Sha256::digest(&artifact_bytes));
-                if actual_sha
-                    != item
-                        .get("sha256")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                    || Some(artifact_bytes.len() as u64)
-                        != item.get("sizeBytes").and_then(Value::as_u64)
-                {
-                    return Err(format!(
-                        "L’empreinte de l’artefact Compilation {} est invalide.",
-                        index + 1
-                    ));
-                }
-                artifacts.push(ArtifactRecord {
-                    artifact_id: format!("compilation-agent-{run_id}-{index}"),
-                    project_id: project_id.clone(),
-                    tool_id: "compilation".to_owned(),
-                    kind: item
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .unwrap_or("report")
-                        .to_owned(),
-                    name: item
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Rapport Compilation")
-                        .to_owned(),
-                    mime_type: item
-                        .get("mimeType")
-                        .and_then(Value::as_str)
-                        .unwrap_or("application/json")
-                        .to_owned(),
-                    storage_ref: path.display().to_string(),
-                    sha256: actual_sha,
-                    prompt: None,
-                    metadata: item
-                        .get("metadata")
-                        .cloned()
-                        .unwrap_or_else(|| json!({"agentRunId":run_id})),
-                    created_at_ms,
-                    updated_at_ms: completed_at_ms.unwrap_or(created_at_ms),
-                });
-            }
-            artifacts.push(ArtifactRecord {
-                artifact_id: format!("compilation-agent-{run_id}-receipt"),
-                project_id: project_id.clone(),
-                tool_id: "compilation".to_owned(),
-                kind: "report".to_owned(),
-                name: format!("Reçu complet · {script_id}"),
-                mime_type: "application/json".to_owned(),
-                storage_ref: receipt_path.display().to_string(),
-                sha256: sha,
-                prompt: None,
-                metadata: json!({"scriptId":script_id,"agentRunId":run_id}),
-                created_at_ms,
-                updated_at_ms: completed_at_ms.unwrap_or(created_at_ms),
-            });
-            Ok((Some(receipt), artifacts))
-        })();
-
-        let (receipt, artifacts, failure_message) = match failure {
-            Ok((receipt, artifacts)) => (receipt, artifacts, None),
-            Err(error) => (None, Vec::new(), Some(error)),
-        };
-        let receipt_status = receipt
-            .as_ref()
-            .and_then(|value| value.get("status"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let operation_status = if receipt_status == "blocked" {
-            "blocked"
-        } else if status == "cancelled" {
-            "cancelled"
-        } else if status != "completed" || failure_message.is_some() {
-            "failed"
-        } else {
-            "completed"
-        };
-        let output = receipt.clone().unwrap_or_else(|| json!({
-            "scriptId": script_id,
-            "status": operation_status,
-            "error": failure_message.as_deref().or_else(|| run.get("error").and_then(Value::as_str)),
-            "logs": run.get("logs").cloned().unwrap_or_else(|| json!([])),
-        }));
-        let operation = OperationRecord {
-            operation_id: format!("compilation-agent-{run_id}"),
-            project_id: project_id.clone(),
-            draft_id: Some(draft_id.clone()),
-            tool_id: "compilation".to_owned(),
-            status: operation_status.to_owned(),
-            settings: json!({"scriptId":script_id}),
-            inputs: run.get("inputs").cloned().unwrap_or(Value::Null),
-            outputs: output.clone(),
-            error: (operation_status == "failed"
-                || operation_status == "blocked"
-                || operation_status == "cancelled")
-                .then(|| {
-                    failure_message
-                        .clone()
-                        .or_else(|| {
-                            receipt.as_ref().and_then(|value| {
-                                value
-                                    .get("blockers")
-                                    .and_then(Value::as_array)
-                                    .map(|items| {
-                                        items
-                                            .iter()
-                                            .filter_map(Value::as_str)
-                                            .collect::<Vec<_>>()
-                                            .join("; ")
-                                    })
-                            })
-                        })
-                        .or_else(|| run.get("error").and_then(Value::as_str).map(str::to_owned))
-                })
-                .flatten(),
-            created_at_ms,
-            started_at_ms,
-            completed_at_ms,
-            duration_ms: started_at_ms
-                .zip(completed_at_ms)
-                .map(|(start, end)| (end - start).max(0)),
-        };
-        let save_result = Database::open().and_then(|mut database| {
-            if artifacts.is_empty() {
-                database.save_operation_record(&operation)?;
-            } else {
-                database.save_operation_and_artifacts(&operation, &artifacts)?;
-            }
-            Ok((
-                database.list_operations(&project_id)?,
-                database.list_artifacts(&project_id)?,
-            ))
-        });
-        match save_result {
-            Ok((operations, registered_artifacts)) => {
-                self.shell.operations = operations;
-                self.shell.artifacts = registered_artifacts;
-                if project_id == self.shell.project_id {
-                    if let Some(receipt) = receipt {
-                        match script_id {
-                            "capcut.compilation-inspect" => {
-                                self.compilation.report = receipt.get("report").cloned();
-                                self.compilation.preflight = None;
-                                if let Some(media) =
-                                    receipt.pointer("/report/media").and_then(Value::as_array)
-                                {
-                                    self.compilation.selected_ids = media
-                                        .iter()
-                                        .filter(|item| {
-                                            item.get("available").and_then(Value::as_bool)
-                                                == Some(true)
-                                                && item.get("readable").and_then(Value::as_bool)
-                                                    == Some(true)
-                                                && item
-                                                    .get("occurrences")
-                                                    .and_then(Value::as_array)
-                                                    .is_some_and(|items| {
-                                                        items.iter().any(|occurrence| {
-                                                            occurrence
-                                                                .get("visible")
-                                                                .and_then(Value::as_bool)
-                                                                != Some(false)
-                                                                && occurrence
-                                                                    .get("sourceDuration")
-                                                                    .and_then(Value::as_f64)
-                                                                    .unwrap_or(0.0)
-                                                                    > 0.0
-                                                        })
-                                                    })
-                                        })
-                                        .filter_map(|item| {
-                                            item.get("mediaId")
-                                                .and_then(Value::as_str)
-                                                .map(str::to_owned)
-                                        })
-                                        .collect();
-                                }
-                                self.compilation.notice = Some("Inspection CapCut enregistrée. Vérifie les sources puis précontrôle la sélection.".to_owned());
-                            }
-                            "capcut.compilation-preflight" => {
-                                self.compilation.preflight = Some(receipt.clone());
-                                self.compilation.notice = Some(if receipt_status == "ready" {
-                                    "Précontrôle prêt. Les réglages sont verrouillés par leur empreinte logique; confirme ensuite l’ajout au brouillon lié.".to_owned()
-                                } else {
-                                    "Le précontrôle a détecté des blocages; corrige-les puis relance-le.".to_owned()
-                                });
-                            }
-                            "capcut.compilation-run" if receipt_status == "completed" => {
-                                self.compilation.result = Some(receipt.clone());
-                                self.compilation.notice = Some("La piste de compilation a été ajoutée au brouillon CapCut lié; les pistes existantes sont préservées.".to_owned());
-                            }
-                            _ => {}
-                        }
-                    } else {
-                        self.compilation.error = failure_message.or_else(|| {
-                            run.get("error").and_then(Value::as_str).map(str::to_owned)
-                        });
-                        self.compilation.notice = None;
-                    }
-                    if operation_status == "failed" && self.compilation.error.is_none() {
-                        self.compilation.error = operation.error.clone();
-                        self.compilation.notice = None;
-                    }
-                }
-            }
-            Err(error) => {
-                let message =
-                    format!("Le résultat Compilation n’a pas été enregistré dans SQLite : {error}");
-                self.compilation.error = Some(message.clone());
-                self.shell.error = Some(message);
-            }
-        }
+        self.enqueue_compilation_run(run.clone());
     }
-
     pub(super) fn compilation_module_screen(&mut self, ui: &mut egui::Ui) {
-        self.sync_compilation_inputs();
+        self.poll_compilation_io(ui.ctx());
+        self.sync_compilation_inputs(ui.ctx());
+        self.poll_compilation_job(ui.ctx());
+        if !self.shell.project_id.is_empty()
+            && self.compilation.loaded_project_id != self.shell.project_id
+        {
+            ui.heading("Compilation rapide");
+            if let Some(error) = &self.compilation.error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            let load_failed = self.compilation.io.as_ref().is_some_and(|io| {
+                io.load_failed_project_id.as_deref() == Some(self.shell.project_id.as_str())
+            });
+            if load_failed {
+                if ui.button("Réessayer le chargement Compilation").clicked() {
+                    self.retry_compilation_load();
+                }
+            } else {
+                ui.spinner();
+                ui.label("Chargement des modèles, opérations et résultats du projet…");
+            }
+            return;
+        }
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(
@@ -1167,29 +2134,7 @@ impl TrackContentApp {
                         object.insert("kind".to_owned(), json!("custom"));
                         object.insert("name".to_owned(), json!(template_name.trim()));
                     }
-                    match serde_json::to_string(&saved)
-                        .map_err(|error| error.to_string())
-                        .and_then(|raw| {
-                            Database::open().and_then(|mut database| {
-                                database.set_setting_text("compilation_custom_template", &raw)
-                            })
-                        }) {
-                        Ok(()) => {
-                            self.compilation.template = saved.clone();
-                            self.compilation.templates.retain(|item| {
-                                item.get("id").and_then(Value::as_str) != Some("my-compilation")
-                            });
-                            self.compilation.templates.insert(0, saved);
-                            self.compilation.notice = Some(
-                                "Modèle personnalisé enregistré sur cet ordinateur.".to_owned(),
-                            );
-                            self.compilation.error = None;
-                        }
-                        Err(error) => {
-                            self.compilation.error =
-                                Some(format!("Le modèle n’a pas été enregistré : {error}"))
-                        }
-                    }
+                    self.queue_compilation_template_save(saved, self.compilation.template.clone());
                 }
             });
 
@@ -1298,6 +2243,28 @@ impl TrackContentApp {
         if let Some(error) = &self.compilation.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
+        let template_retry = self.compilation.io.as_ref().is_some_and(|io| {
+            io.template_save_in_flight.is_none() && io.template_save_pending.is_some()
+        });
+        if template_retry
+            && ui
+                .small_button("Réessayer la sauvegarde du modèle")
+                .clicked()
+        {
+            self.retry_compilation_template_save();
+        }
+        let run_retry = self
+            .compilation
+            .io
+            .as_ref()
+            .is_some_and(|io| io.run_in_flight.is_none() && io.run_retry.is_some());
+        if run_retry
+            && ui
+                .small_button("Réessayer l’inscription du résultat Compilation")
+                .clicked()
+        {
+            self.retry_compilation_run();
+        }
         if let Some(notice) = &self.compilation.notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
@@ -1350,7 +2317,7 @@ impl TrackContentApp {
                     }
                     if let Some(path) = target.get("projectPath").and_then(Value::as_str) {
                         if ui.button("Ouvrir le dossier du brouillon lié").clicked() {
-                            self.reveal_desktop_path(&PathBuf::from(path), false);
+                            self.queue_compilation_reveal(PathBuf::from(path));
                         }
                     }
                     if ui.button("Copier le reçu Compilation").clicked() {

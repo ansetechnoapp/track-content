@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { findExecutable, native, submit } from '../native/track-content-desktop/agent-control/core.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const REQUIRED_FRAMES_PER_SCENE = 12;
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 async function hashFile(file) {
   const hash = createHash('sha256');
@@ -28,7 +29,7 @@ export async function readReviewManifest(manifestPath, projectId, { repositoryRo
   const bytes = await readFile(file);
   if (bytes.length > 256 * 1024) throw new Error('Manifeste de revue supérieur à 256 Kio.');
   const manifest = JSON.parse(bytes);
-  if (manifest.format !== 'track-content-studio-review-v1' || manifest.schemaVersion !== 1 || manifest.projectId !== projectId) throw new Error('Manifeste de revue v1 et projectId exact requis.');
+  if (manifest.format !== 'track-content-studio-review-v2' || manifest.schemaVersion !== 2 || manifest.projectId !== projectId) throw new Error('Manifeste de revue v2 et projectId exact requis. Chaque scène doit présenter douze frames distinctes.');
   const info = await readFile(path.join(root, 'Info.md'), 'utf8');
   const identity = info.split(/\r?\n/u).find((line) => line.startsWith('- Identifiant Studio (`projectId`) : '));
   if (identity?.match(/ : `([^`]+)`$/u)?.[1] !== projectId) throw new Error('Le projectId ne correspond pas au dossier canonique Info.md.');
@@ -47,15 +48,25 @@ export async function readReviewManifest(manifestPath, projectId, { repositoryRo
   };
   const resolvedScenes = [];
   for (const [index, scene] of scenes.entries()) {
-    if (scene.order !== index + 1 || !scene.title?.trim() || !scene.intent?.trim() || !scene.visualRationale?.trim() || !scene.motionPlan?.trim()) throw new Error('Chaque scène doit avoir un ordre 1 à N, titre, intention, direction visuelle et mouvement.');
-    resolvedScenes.push(await resolveMedia(scene, /\.(?:png|jpe?g|webp)$/iu));
+    if (scene.order !== index + 1 || !scene.title?.trim()) throw new Error('Chaque scène doit avoir un ordre 1 à N et un titre.');
+    if (!Array.isArray(scene.frames) || scene.frames.length !== REQUIRED_FRAMES_PER_SCENE) throw new Error(`La scène ${scene.order} doit contenir exactement ${REQUIRED_FRAMES_PER_SCENE} frames distinctes.`);
+    const hashes = new Set();
+    const frames = [];
+    for (const [frameIndex, frame] of scene.frames.entries()) {
+      if (frame.order !== frameIndex + 1 || !frame.intent?.trim() || !frame.visualRationale?.trim() || !frame.motionPlan?.trim()) throw new Error(`Les frames de la scène ${scene.order} doivent être ordonnées de 1 à ${REQUIRED_FRAMES_PER_SCENE} et avoir une intention, une direction visuelle et un mouvement.`);
+      const resolved = await resolveMedia(frame, /\.(?:png|jpe?g|webp)$/iu);
+      if (hashes.has(resolved.sha256)) throw new Error(`La scène ${scene.order} contient deux fois la même image; ses douze frames doivent être distinctes.`);
+      hashes.add(resolved.sha256);
+      frames.push(resolved);
+    }
+    resolvedScenes.push({ ...scene, frames });
   }
   const resolvedVideos = [];
   for (const video of videos) {
     if (!video.name?.trim()) throw new Error('Chaque vidéo doit avoir un nom de rendu.');
     resolvedVideos.push(await resolveMedia(video, /\.mp4$/iu));
   }
-  const fingerprint = digest(Buffer.concat([bytes, Buffer.from(JSON.stringify({ scenes: resolvedScenes.map((scene) => scene.sha256), videos: resolvedVideos.map((video) => video.sha256) }))]));
+  const fingerprint = digest(Buffer.concat([bytes, Buffer.from(JSON.stringify({ scenes: resolvedScenes.map((scene) => scene.frames.map((frame) => frame.sha256)), videos: resolvedVideos.map((video) => video.sha256) }))]));
   return { manifest, file, root, sha256: digest(bytes), fingerprint, scenes: resolvedScenes, videos: resolvedVideos };
 }
 
@@ -72,7 +83,10 @@ export async function publishReview({ manifestPath, projectId, executable }) {
     try { request = JSON.parse(await readFile(requestPath, 'utf8')); }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      const media = key.startsWith('scene-') ? review.scenes[Number(key.slice(6)) - 1] : key.startsWith('video-') ? review.videos[Number(key.slice(6)) - 1] : null;
+      const sceneFrameKey = /^scene-(\d+)-frame-(\d+)$/u.exec(key);
+      const media = sceneFrameKey
+        ? review.scenes.find((scene) => scene.order === Number(sceneFrameKey[1]))?.frames.find((frame) => frame.order === Number(sceneFrameKey[2]))
+        : key.startsWith('video-') ? review.videos[Number(key.slice(6)) - 1] : null;
       const legacyPath = path.join(directory, `${review.sha256.slice(0, 20)}-${key}.json`);
       try {
         const previous = JSON.parse(await readFile(legacyPath, 'utf8'));
@@ -97,28 +111,31 @@ export async function publishReview({ manifestPath, projectId, executable }) {
     }));
     if (samePlan) receipts.push({ key: 'plan', status: 'already_current', boardRevision: board.revision });
     for (const scene of review.scenes) {
-      const currentBoard = (await native(binary, ['editing-studio', 'design', 'board', projectId])).board;
-      const currentScene = currentBoard.scenes.find((candidate) => candidate.sequence === scene.order);
-      const currentFrame = currentScene?.frames.find((frame) => frame.sequence === 1)?.current;
-      if (currentScene?.title === scene.title && currentFrame?.image_available && currentFrame.sha256 === scene.sha256
-        && currentFrame.intent === scene.intent && currentFrame.visual_rationale === scene.visualRationale && currentFrame.motion_plan === scene.motionPlan) {
-        receipts.push({ key: `scene-${scene.order}`, status: 'already_current', revisionId: currentFrame.revision_id });
-        continue;
+      for (const frame of scene.frames) {
+        const key = `scene-${scene.order}-frame-${frame.order}`;
+        const currentBoard = (await native(binary, ['editing-studio', 'design', 'board', projectId])).board;
+        const currentScene = currentBoard.scenes.find((candidate) => candidate.sequence === scene.order);
+        const currentFrame = currentScene?.frames.find((candidate) => candidate.sequence === frame.order)?.current;
+        if (currentScene?.title === scene.title && currentFrame?.image_available && currentFrame.sha256 === frame.sha256
+          && currentFrame.intent === frame.intent && currentFrame.visual_rationale === frame.visualRationale && currentFrame.motion_plan === frame.motionPlan) {
+          receipts.push({ key, status: 'already_current', revisionId: currentFrame.revision_id });
+          continue;
+        }
+        await frozenCall(key, ['editing-studio', 'design', 'present'], async () => {
+          const current = (await native(binary, ['editing-studio', 'design', 'board', projectId])).board;
+          const target = planned.plan.scenes.find((candidate) => candidate.sequence === scene.order);
+          const existing = current.scenes.find((candidate) => candidate.scene_id === target.scene_id);
+          return {
+            schema_version: 1, request_id: randomUUID(), project_id: projectId,
+            scene_id: target.scene_id, scene_order: scene.order, scene_title: scene.title,
+            frame_id: existing?.frames.find((candidate) => candidate.sequence === frame.order)?.frame_id || null,
+            frame_order: frame.order, expected_board_revision: current.revision,
+            source_path: frame.file, sha256: frame.sha256, intent: frame.intent,
+            visual_rationale: frame.visualRationale, motion_plan: frame.motionPlan,
+            origin: 'agent', agent_id: review.manifest.agentId,
+          };
+        });
       }
-      await frozenCall(`scene-${scene.order}`, ['editing-studio', 'design', 'present'], async () => {
-        const current = (await native(binary, ['editing-studio', 'design', 'board', projectId])).board;
-        const target = planned.plan.scenes.find((candidate) => candidate.sequence === scene.order);
-        const existing = current.scenes.find((candidate) => candidate.scene_id === target.scene_id);
-        return {
-          schema_version: 1, request_id: randomUUID(), project_id: projectId,
-          scene_id: target.scene_id, scene_order: scene.order, scene_title: scene.title,
-          frame_id: existing?.frames.find((frame) => frame.sequence === 1)?.frame_id || null,
-          frame_order: 1, expected_board_revision: current.revision,
-          source_path: scene.file, sha256: scene.sha256, intent: scene.intent,
-          visual_rationale: scene.visualRationale, motion_plan: scene.motionPlan,
-          origin: 'agent', agent_id: review.manifest.agentId,
-        };
-      });
     }
   }
   for (const [index, video] of review.videos.entries()) {
@@ -145,9 +162,12 @@ export async function publishReview({ manifestPath, projectId, executable }) {
   board = (await native(binary, ['editing-studio', 'design', 'board', projectId])).board;
   for (const scene of review.scenes) {
     const currentScene = board.scenes.find((candidate) => candidate.sequence === scene.order);
-    const current = currentScene?.frames.find((frame) => frame.sequence === 1)?.current;
-    if (currentScene?.title !== scene.title || current?.sha256 !== scene.sha256 || !current.image_available
-      || current.intent !== scene.intent || current.visual_rationale !== scene.visualRationale || current.motion_plan !== scene.motionPlan) throw new Error('Une scène du Studio ne correspond plus à la proposition déposée. Relire la planche avant approbation.');
+    if (currentScene?.title !== scene.title) throw new Error('Une scène du Studio ne correspond plus à la proposition déposée. Relire la planche avant approbation.');
+    for (const frame of scene.frames) {
+      const current = currentScene.frames.find((candidate) => candidate.sequence === frame.order)?.current;
+      if (current?.sha256 !== frame.sha256 || !current.image_available
+        || current.intent !== frame.intent || current.visual_rationale !== frame.visualRationale || current.motion_plan !== frame.motionPlan) throw new Error(`La frame ${frame.order} de la scène ${scene.order} ne correspond plus à la proposition déposée. Relire la planche avant approbation.`);
+    }
   }
   let reveal = null;
   try {
@@ -155,14 +175,15 @@ export async function publishReview({ manifestPath, projectId, executable }) {
   } catch (error) { reveal = { status: 'not_revealed', reason: error.message, published: true }; }
   const result = {
     format: 'track-content-studio-review-receipt-v1', schemaVersion: 1, status: 'in_review', projectId,
-    manifestSha256: review.sha256, inputFingerprint: review.fingerprint, sceneCount: review.scenes.length, videoCount: review.videos.length,
+    manifestSha256: review.sha256, inputFingerprint: review.fingerprint, sceneCount: review.scenes.length,
+    frameCount: review.scenes.reduce((sum, scene) => sum + scene.frames.length, 0), videoCount: review.videos.length,
     boardRevision: board.revision, canApprove: board.can_approve, approvalCurrent: board.approval_current,
     receipts, reveal, completedAt: new Date().toISOString(),
   };
   const temporary = `${receiptFile}.${randomUUID()}.tmp`;
   await writeFile(temporary, `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
   await rename(temporary, receiptFile);
-  return { status: result.status, projectId, sceneCount: result.sceneCount, videoCount: result.videoCount, boardRevision: result.boardRevision, canApprove: result.canApprove, revealStatus: reveal.status, receipt: receiptFile };
+  return { status: result.status, projectId, sceneCount: result.sceneCount, frameCount: result.frameCount, videoCount: result.videoCount, boardRevision: result.boardRevision, canApprove: result.canApprove, revealStatus: reveal.status, receipt: receiptFile };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,4 +1,6 @@
 use eframe::egui;
+#[cfg(windows)]
+mod project_context;
 #[cfg(any(windows, test))]
 use serde::Deserialize;
 #[cfg(windows)]
@@ -561,6 +563,8 @@ enum StatusSeverity {
 
 #[cfg(windows)]
 pub struct Workspace {
+    project_context: project_context::ProjectContext,
+    overlay_open: bool,
     context: Option<wry::WebContext>,
     event_tx: std::sync::mpsc::Sender<BrowserEvent>,
     event_rx: std::sync::mpsc::Receiver<BrowserEvent>,
@@ -597,6 +601,7 @@ pub struct Workspace {
 
 #[cfg(windows)]
 enum BrowserEvent {
+    ProjectContext(serde_json::Value),
     Navigated(String),
     SessionReady(u64, String, String),
     SessionProgress(u64, SessionDiagnostic),
@@ -634,6 +639,8 @@ impl Default for Workspace {
     fn default() -> Self {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         Self {
+            project_context: Default::default(),
+            overlay_open: false,
             context: None,
             event_tx,
             event_rx,
@@ -700,33 +707,6 @@ impl Workspace {
 
     pub fn request_session_from_toolbar(&mut self) {
         self.session_requested = true;
-    }
-
-    pub fn open_downloads_directory(&mut self) {
-        let (severity, message) = match tools_download_directory() {
-            Some(directory) => match Command::new("explorer.exe").arg(&directory).spawn() {
-                Ok(_) => (
-                    StatusSeverity::Success,
-                    format!(
-                        "Dossier de téléchargements ouvert : {}",
-                        directory.display()
-                    ),
-                ),
-                Err(error) => (
-                    StatusSeverity::Error,
-                    format!(
-                        "Impossible d’ouvrir le dossier de téléchargements {} : {error}",
-                        directory.display()
-                    ),
-                ),
-            },
-            None => (
-                StatusSeverity::Error,
-                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le dossier de téléchargements Tools est introuvable."
-                    .to_owned(),
-            ),
-        };
-        self.set_status(severity, message);
     }
 
     pub fn navigate_back(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
@@ -1124,6 +1104,7 @@ impl Workspace {
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
         self.poll_events(host);
+        self.publish_project_context(host);
         self.poll_manager();
         if self.session_requested {
             self.session_requested = false;
@@ -1143,6 +1124,7 @@ impl Workspace {
                         }
                     }
                     host.suspend(crate::webview_host::Surface::Tools);
+                    self.project_context.invalidate();
                 }
                 self.document_load_finished = false;
                 self.lifecycle_recovery_available = false;
@@ -1183,7 +1165,11 @@ impl Workspace {
                     "La géométrie de l’écran /tools est indisponible; la WebView conserve ses dernières dimensions.",
                 );
             }
-            if let Err(error) = view.set_visible(!self.recovery_confirmation) {
+            if let Err(error) = view.set_visible(
+                !self.recovery_confirmation
+                    && !self.overlay_open
+                    && self.project_context.is_resolved(),
+            ) {
                 self.set_status(
                     StatusSeverity::Error,
                     format!("Impossible d’ajuster la visibilité de la WebView Tools : {error}"),
@@ -1655,7 +1641,11 @@ impl Workspace {
     fn poll_events(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
         while let Ok(event) = self.event_rx.try_recv() {
             match event {
+                BrowserEvent::ProjectContext(message) => {
+                    self.receive_project_context_message(message)
+                }
                 BrowserEvent::Navigated(url) => {
+                    self.project_context.invalidate();
                     self.current_url = url;
                     self.document_load_finished = true;
                     self.set_status(StatusSeverity::Info, "Le document /tools a fini de charger; la sauvegarde sera confirmée par le shell web avant toute bascule.");
@@ -2033,6 +2023,7 @@ impl Workspace {
         rect: egui::Rect,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Result<(), String> {
+        self.project_context.invalidate();
         let runtime_version = wry::webview_version().map_err(|error| {
             format!("Runtime Microsoft Edge WebView2 absent ou indisponible : {error}. Il doit être installé séparément.")
         })?;
@@ -2074,6 +2065,8 @@ impl Workspace {
         let download_complete_tx = self.event_tx.clone();
         let lifecycle_tx = self.event_tx.clone();
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
+            .with_visible(false)
+            .with_initialization_script(&self.project_context.script())
             .with_additional_browser_args(crate::browser_cdp::WEBVIEW2_BROWSER_ARGUMENTS)
             .with_url(initial_url.as_str())
             .with_bounds(crate::webview_host::browser_bounds(rect))
@@ -2094,6 +2087,12 @@ impl Workspace {
                 }
             })
             .with_ipc_handler(move |request| {
+                if let Some(event) =
+                    project_context::parse_message(&request.uri().to_string(), request.body())
+                {
+                    let _ = lifecycle_tx.send(event);
+                    return;
+                }
                 let received_at = Instant::now();
                 let Some(message) =
                     parse_web_lifecycle_message(&request.uri().to_string(), request.body())
@@ -2423,8 +2422,6 @@ impl Workspace {
     }
 
     pub fn request_session_from_toolbar(&mut self) {}
-
-    pub fn open_downloads_directory(&mut self) {}
 
     pub fn show_task_journal_ui(&mut self, ui: &mut egui::Ui) {
         ui.weak("Le journal intégré /tools et les téléchargements sont disponibles dans la version Windows de Desktop.");

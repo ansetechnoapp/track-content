@@ -13,6 +13,8 @@ mod lifecycle;
 mod media_import;
 #[path = "flow_browser/page_recovery.rs"]
 mod page_recovery;
+#[path = "flow_browser/presentation.rs"]
+mod presentation;
 #[path = "flow_browser/session_worker.rs"]
 mod session_worker;
 #[path = "flow_browser/status.rs"]
@@ -44,20 +46,34 @@ use std::{
     time::{Duration, Instant},
 };
 
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 const SESSION_RECORD_WRITE_INTERVAL: Duration = Duration::from_millis(250);
 pub(super) const BROWSER_HOME_URL: &str = embed::protocol::DEFAULT_HOME_URL;
 pub(super) fn cdp_status() -> serde_json::Value {
     status::status()
 }
 pub(super) fn runtime_status() -> serde_json::Value {
-    match embed::executable() {
-        Ok(executable) => {
-            serde_json::json!({"available":true,"engine":"CEF Chrome style","cef":"154.0.34","chromium":"154.0.8037.98","executable":executable,"sandbox":"cef_bootstrap","bookmarks_page_api":"verified","live_verified":false})
-        }
-        Err(message) => {
-            serde_json::json!({"available":false,"engine":"CEF Chrome style","message":message,"live_verified":false})
-        }
+    match embed::runtime_identity() {
+        Ok(runtime) => serde_json::json!({
+            "available": true,
+            "engine": "CEF Chrome style",
+            "cef": runtime.cef,
+            "chromium": runtime.chromium,
+            "protocol_version": runtime.protocol_version,
+            "runtime_root": runtime.root,
+            "files": runtime.hashes,
+            "sandbox": "cef_bootstrap",
+            "bookmarks_page_api": "verified",
+            "live_verified": false
+        }),
+        Err(message) => serde_json::json!({
+            "available": false,
+            "engine": "CEF Chrome style",
+            "protocol_version": embed::protocol::PROTOCOL_VERSION,
+            "message": message,
+            "live_verified": false
+        }),
     }
 }
 
@@ -105,6 +121,8 @@ fn profile() -> Result<PathBuf, String> {
 struct SessionRecord {
     schema_version: u32,
     executable: PathBuf,
+    #[serde(default)]
+    runtime_identity: Option<embed::RuntimeIdentity>,
     process_id: u32,
     process_created_at: u64,
     window: Option<u64>,
@@ -336,10 +354,10 @@ fn session_start_is_current(
     result_generation: u64,
     task_generation: u64,
     current_generation: u64,
-    visible: bool,
+    app_active: bool,
     has_session: bool,
 ) -> bool {
-    visible
+    app_active
         && !has_session
         && result_generation == task_generation
         && result_generation == current_generation
@@ -378,6 +396,8 @@ pub(super) struct FlowBrowser {
     last_saved_snapshot: Option<Snapshot>,
     last_unrestorable_pages: Option<Vec<String>>,
     pending_open: bool,
+    background_requested: bool,
+    pending_navigation_url: Option<String>,
     startup_retry_used: bool,
     controlled: bool,
     closing_started: Option<Instant>,
@@ -434,6 +454,8 @@ impl Default for FlowBrowser {
             last_saved_snapshot: None,
             last_unrestorable_pages: None,
             pending_open: false,
+            background_requested: false,
+            pending_navigation_url: None,
             startup_retry_used: false,
             controlled: false,
             closing_started: None,
@@ -1612,10 +1634,35 @@ impl FlowBrowser {
         session.component.import_bookmark(page_id, request)
     }
 
-    pub fn take_bookmark_import_results(&mut self) -> Vec<embed::BookmarkImportResult> {
+    pub fn ensure_site_content_folder(&self, request_id: String) -> Result<bool, String> {
+        let session = self
+            .session
+            .as_ref()
+            .ok_or("Ouvre le gestionnaire natif des favoris avant la synchronisation.")?;
+        let page_id = session
+            .component
+            .active_page_id()
+            .ok_or("Aucune page active dans le navigateur.")?;
+        if self.page_session_id(page_id) != Some(DEFAULT_SESSION_ID) {
+            return Err("Les favoris Chromium natifs appartiennent à la session d’origine; ouvre son gestionnaire avant la synchronisation.".into());
+        }
+        if !matches!(
+            session.component.page.as_str(),
+            "chrome://bookmarks/" | "chrome://bookmarks"
+        ) {
+            return Err(
+                "Ouvre chrome://bookmarks/ avant de préparer le dossier site content.".into(),
+            );
+        }
+        session
+            .component
+            .ensure_site_content_folder(page_id, request_id)
+    }
+
+    pub fn take_bookmark_operation_results(&mut self) -> Vec<embed::BookmarkOperationResult> {
         self.session
             .as_mut()
-            .map(|session| session.component.take_bookmark_import_results())
+            .map(|session| session.component.take_bookmark_operation_results())
             .unwrap_or_default()
     }
 
@@ -1711,7 +1758,7 @@ impl FlowBrowser {
         let Some(started) = self.closing_started else {
             return Ok(());
         };
-        if started.elapsed() <= STARTUP_TIMEOUT {
+        if started.elapsed() <= CLOSE_TIMEOUT {
             return Ok(());
         }
         if let Some(session) = &self.session {
@@ -1755,6 +1802,36 @@ impl FlowBrowser {
         restore_snapshot && self.restore_on_next_open && self.restore_tabs_enabled
     }
 
+    pub fn request_background_start(&mut self) {
+        if self.background_requested {
+            return;
+        }
+        self.background_requested = true;
+        if self.session.is_some() || self.startup_task.is_some() || self.pending_open {
+            return;
+        }
+        self.advance_session_generation();
+        self.requested_url = BROWSER_HOME_URL.to_owned();
+        self.startup_pages = vec![PageState {
+            url: BROWSER_HOME_URL.to_owned(),
+            session_id: DEFAULT_SESSION_ID.to_owned(),
+        }];
+        self.startup_active_index = 0;
+        self.pending_open = true;
+        self.restore_on_next_open = false;
+        if self.restore_tabs_enabled {
+            self.snapshot_restore_generation = Some(self.session_generation);
+            self.pending_snapshot_io = Some(SnapshotIoRequest::Load {
+                generation: self.session_generation,
+            });
+        }
+        self.set_status("Préparation du navigateur en arrière-plan…");
+    }
+
+    pub fn background_requested(&self) -> bool {
+        self.background_requested
+    }
+
     pub fn open(&mut self, input: &str, restore_snapshot: bool) -> Result<(), String> {
         let url = destination(input).ok_or("L’adresse doit être un site HTTP ou HTTPS valide.")?;
         self.clear_error_feedback();
@@ -1778,6 +1855,19 @@ impl FlowBrowser {
             }
             self.requested_url = url;
             self.pending_open = true;
+            return Ok(());
+        }
+        if self.snapshot_restore_generation.is_some()
+            || self.startup_task.is_some()
+            || self.session.as_ref().is_some_and(|session| {
+                session.component.process_is_alive()
+                    && (session.component.window.is_none() || session.component.restore_pending())
+            })
+        {
+            self.pending_navigation_url = Some(url.clone());
+            self.requested_url = url;
+            self.pending_open = true;
+            self.set_status("Navigation mise en attente de la préparation du navigateur…");
             return Ok(());
         }
         if self
@@ -1829,6 +1919,7 @@ impl FlowBrowser {
         }];
         self.startup_active_index = 0;
         self.pending_open = true;
+        self.pending_navigation_url = None;
         self.snapshot_restore_generation = None;
         if matches!(
             self.pending_snapshot_io,
@@ -1853,7 +1944,7 @@ impl FlowBrowser {
         &mut self,
         ctx: &egui::Context,
         frame: &Frame,
-        rect: egui::Rect,
+        rect: Option<egui::Rect>,
         pixels_per_point: f32,
     ) -> Result<(), String> {
         if self.catalog_write_blocked {
@@ -1870,7 +1961,10 @@ impl FlowBrowser {
         };
         self.set_status(status);
         let parent = windows::owner_window(frame)?;
-        let initial_bounds = embed::initial_bounds(parent, rect, pixels_per_point)?;
+        let initial_bounds = match rect {
+            Some(rect) => embed::initial_bounds(parent, rect, pixels_per_point)?,
+            None => embed::initial_window_bounds(parent)?,
+        };
         let request = SessionStartRequest {
             generation: self.session_generation,
             parent_window: parent as u64,
@@ -1901,13 +1995,7 @@ impl FlowBrowser {
         Ok(())
     }
 
-    fn poll_session_start(&mut self, visible: bool, ctx: &egui::Context) -> Result<(), String> {
-        if !visible
-            && let Some(task) = self.startup_task.as_ref()
-            && task.generation == self.session_generation
-        {
-            self.advance_session_generation();
-        }
+    fn poll_session_start(&mut self, app_active: bool, ctx: &egui::Context) -> Result<(), String> {
         let completed = match self
             .startup_task
             .as_mut()
@@ -1959,7 +2047,7 @@ impl FlowBrowser {
                     result.generation,
                     task_generation,
                     self.session_generation,
-                    visible,
+                    app_active,
                     self.session.is_some(),
                 );
                 if let Some(session) = result.session {
@@ -2108,6 +2196,7 @@ impl FlowBrowser {
         &mut self,
         ctx: &egui::Context,
         frame: &Frame,
+        app_active: bool,
         workspace_active: bool,
         viewport_visible: bool,
         rect: Option<egui::Rect>,
@@ -2118,14 +2207,14 @@ impl FlowBrowser {
         if self.session_catalog.is_some() {
             self.poll_snapshot_io(ctx);
         }
-        let startup_result = self.poll_session_start(presentation.workspace_active, ctx);
+        let startup_result = self.poll_session_start(app_active, ctx);
         if let Err(error) = &startup_result {
             self.set_error_feedback(error.clone());
             if let Some(task) = self.startup_task.as_ref() {
                 task.cancel();
             }
         }
-        let result = self.sync_session(ctx, frame, presentation.viewport_visible, rect);
+        let result = self.sync_session(ctx, frame, app_active, presentation.viewport_visible, rect);
         if let Err(error) = result {
             self.set_error_feedback(error.clone());
             let startup_failure = self
@@ -2166,6 +2255,7 @@ impl FlowBrowser {
         &mut self,
         ctx: &egui::Context,
         frame: &Frame,
+        app_active: bool,
         visible: bool,
         rect: Option<egui::Rect>,
     ) -> Result<(), String> {
@@ -2204,7 +2294,7 @@ impl FlowBrowser {
                     return Err(error);
                 }
             } else {
-                if started.elapsed() > STARTUP_TIMEOUT {
+                if started.elapsed() > CLOSE_TIMEOUT {
                     self.set_error_feedback("Le composant CEF n’a pas confirmé sa fermeture après 30 secondes. Réessaie la fermeture ou attends; aucun processus ne sera arrêté de force.");
                 }
                 ctx.request_repaint_after(Duration::from_millis(150));
@@ -2212,8 +2302,7 @@ impl FlowBrowser {
             }
         }
         if self.pending_open
-            && visible
-            && let Some(rect) = rect
+            && app_active
             && self.session.is_none()
             && self.startup_task.is_none()
             && self.snapshot_restore_generation.is_none()
@@ -2266,12 +2355,14 @@ impl FlowBrowser {
             restore_pending,
             window,
             first_view_created,
+            presentation_error,
         ) = {
             let Some(session) = self.session.as_mut() else {
                 return Ok(());
             };
             let was_restore_pending = session.component.restore_pending();
             session.component.poll()?;
+            let presentation_error = session.component.take_presentation_error();
             let window = session.component.window;
             let first_view_created = window.is_some() && !session.view_created;
             session.view_created |= window.is_some();
@@ -2282,8 +2373,12 @@ impl FlowBrowser {
                 session.component.restore_pending(),
                 window,
                 first_view_created,
+                presentation_error,
             )
         };
+        if let Some(error) = presentation_error {
+            self.set_error_feedback(format!("La surface CEF reste masquée : {error}"));
+        }
         if first_view_created {
             self.startup_retry_used = false;
         }
@@ -2302,16 +2397,11 @@ impl FlowBrowser {
             self.pages
                 .iter()
                 .find(|page| page.id == id)
-                .map(|page| (page.id, page.session_id.clone()))
+                .and_then(|page| page.target_id.clone().map(|target| (page.id, target)))
         });
         if self.controller_page_binding != active_binding {
-            self.controller_page_binding = active_binding;
+            self.controller_page_binding = active_binding.clone();
             let previous = self.controller.take();
-            if previous.is_some() && self.controlled && window.is_some() {
-                let mut controller = controller::Controller::start(profile()?);
-                controller.send(controller::Command::Project(self.project.clone()))?;
-                self.controller = Some(controller);
-            }
             drop(previous);
         }
         if was_restore_pending && !restore_pending {
@@ -2326,6 +2416,18 @@ impl FlowBrowser {
         if window.is_some() && !restore_pending {
             self.startup_pages.clear();
             self.startup_active_index = 0;
+        }
+        if !restore_pending
+            && let Some(url) = self.pending_navigation_url.clone()
+            && let Some(page_id) = active_page_id
+        {
+            if let Some(session) = self.session.as_mut() {
+                session.component.navigate(page_id, url.clone())?;
+                self.requested_url = url;
+                self.pending_navigation_url = None;
+                self.pending_open = false;
+                self.set_status("Navigation ouverte dans la session CEF préparée.");
+            }
         }
         self.persist_pages(false)?;
         let Some(session) = self.session.as_mut() else {
@@ -2359,12 +2461,17 @@ impl FlowBrowser {
                 .into();
                 self.status = status;
                 self.error_feedback = None;
-                if self.controlled && self.controller.is_none() {
-                    let mut controller = controller::Controller::start(profile()?);
-                    controller.send(controller::Command::Project(self.project.clone()))?;
-                    self.controller = Some(controller);
-                }
             }
+        }
+        if self.controlled
+            && self.controller.is_none()
+            && current_window.is_some()
+            && !restore_pending
+            && let Some((_, target_id)) = active_binding.as_ref()
+        {
+            let mut controller = controller::Controller::start(profile()?, target_id.clone());
+            controller.send(controller::Command::Project(self.project.clone()))?;
+            self.controller = Some(controller);
         }
         if !session.view_created
             && session.started_at.elapsed() > STARTUP_TIMEOUT
@@ -2500,6 +2607,31 @@ mod tests {
         assert!(!session_start_is_current(4, 4, 4, false, false));
         assert!(!session_start_is_current(4, 4, 4, true, true));
         assert!(!session_start_is_current(5, 4, 4, true, false));
+    }
+
+    #[test]
+    fn explicit_navigation_during_background_restore_waits_without_restart() {
+        let mut browser = FlowBrowser::default();
+        browser.request_background_start();
+        let generation = browser.session_generation;
+        assert!(browser.background_requested());
+        assert!(browser.pending_open);
+        assert!(matches!(
+            browser.pending_snapshot_io,
+            Some(SnapshotIoRequest::Load { generation: load_generation })
+                if load_generation == generation
+        ));
+
+        browser.open("https://example.org/target", false).unwrap();
+
+        assert_eq!(browser.session_generation, generation);
+        assert_eq!(browser.snapshot_restore_generation, Some(generation));
+        assert_eq!(
+            browser.pending_navigation_url.as_deref(),
+            Some("https://example.org/target")
+        );
+        assert_eq!(browser.startup_pages[0].url, super::BROWSER_HOME_URL);
+        assert!(browser.pending_open);
     }
 
     #[test]

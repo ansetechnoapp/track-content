@@ -70,7 +70,7 @@ Lire [le guide des sites, licences et méthodes B-roll](../../memory/agents/10-r
 
 ## Frames de conception et retours du Studio de montage
 
-Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Le [schéma de manifeste et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|timeline` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
+Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|timeline` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
 
 ```powershell
 track-content-desktop.exe editing-studio design board <project-id>

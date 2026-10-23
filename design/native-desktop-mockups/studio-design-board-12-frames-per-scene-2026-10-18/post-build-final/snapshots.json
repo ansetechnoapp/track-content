@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostic",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\1c930d189bdb1e389899cdefb048e85ec708fc67ab3cd3ab8f3ca3f8ff4b50c8\\track-content-desktop.exe",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-studio-board-TlOr1g",
+  "buildFeature": "gui-diagnostics",
+  "syntheticOnly": true,
+  "productionDataRead": false,
+  "userDecisionsCreated": false,
+  "captures": [
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-12-frames-per-scene-2026-10-18\\post-build-final\\board-1920x1080.png",
+      "sha256": "b683d994e710d078871d2b4ac8f9e6ef5c47898259b4a93970bdabb3d5cfe957",
+      "width": 1920,
+      "height": 1080,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-12-frames-per-scene-2026-10-18\\post-build-final\\board-1600x1000.png",
+      "sha256": "72b408f47ce9bd4a3f205d1fdbe41f9b7905bf3dfef60402ece9f59102fddbab",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-12-frames-per-scene-2026-10-18\\post-build-final\\board-980x680.png",
+      "sha256": "604afcecc55837a8f80d9bdf379e15a677f82d4b39759c91f4ef93c6426f78b3",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-12-frames-per-scene-2026-10-18\\post-build-final\\frame-1600x1000.png",
+      "sha256": "c527cf8b50a34c25fe5ccb6b3110557fadc1a39b05af1271f056ea16ce7c196c",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-library",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-12-frames-per-scene-2026-10-18\\post-build-final\\library-drawer-980x680.png",
+      "sha256": "460421e5276adb3694e15a3309410a295bb4b5a86c0e8b6800cba5da4ff9343e",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    }
+  ],
+  "visualInspectionComplete": true,
+  "visualInspectionNotes": "Les cinq captures ont été inspectées. Les deux scènes affichent 12/12; la capture 1920x1080 montre les douze cartes de la scène 1 en deux rangées de six et le début de la scène 2 par défilement. La vue Frame sélectionnée reste sur Chargement de la frame et ne valide pas le rendu média."
+}

@@ -33,6 +33,7 @@ pub(super) struct BrowserTabRail {
     width: f32,
     drag_start_width: Option<f32>,
     session_menu_open: bool,
+    principal_view: bool,
     name_editor: Option<(Option<String>, String)>,
     open_page_menu: Option<i32>,
     hide_viewport_for_overlay: bool,
@@ -45,6 +46,7 @@ impl Default for BrowserTabRail {
             width: DEFAULT_WIDTH,
             drag_start_width: None,
             session_menu_open: false,
+            principal_view: false,
             name_editor: None,
             open_page_menu: None,
             hide_viewport_for_overlay: false,
@@ -259,6 +261,21 @@ impl BrowserTabRail {
         } else {
             self.width
         };
+        let pages = if self.principal_view {
+            pages.iter().collect::<Vec<_>>()
+        } else {
+            pages_for_active_session(pages, active_session_id)
+        };
+        let create_page_hint = if self.principal_view {
+            let session_name = sessions
+                .iter()
+                .find(|session| Some(session.id.as_str()) == active_session_id)
+                .map(|session| session.name.as_str())
+                .unwrap_or("la session par défaut");
+            format!("Nouvel onglet d’accueil dans {session_name}")
+        } else {
+            "Nouvel onglet d’accueil".to_owned()
+        };
         let (wide_dock, rail_rect, _) = if dock_overlay {
             let rail_rect = egui::Rect::from_min_size(
                 bounds.min,
@@ -273,7 +290,7 @@ impl BrowserTabRail {
             self.name_editor = None;
             self.open_page_menu = None;
         }
-        let content_right = if wide_dock && !navigator_screen {
+        let outside_content_right = if wide_dock && !navigator_screen {
             rail_rect.right() - SPLITTER_WIDTH
         } else {
             rail_rect.right()
@@ -285,28 +302,28 @@ impl BrowserTabRail {
                 egui::Sense::click(),
             )
         });
-        let overlay_open =
+        let outside_overlay_open =
             self.session_menu_open || self.name_editor.is_some() || self.open_page_menu.is_some();
-        let labeled_rail = wide_dock && rail_rect.width() >= ICONS_ONLY_BREAKPOINT;
+        let outside_labeled_rail = wide_dock && rail_rect.width() >= ICONS_ONLY_BREAKPOINT;
         // Wide rails can contain these menus without crossing the native CEF child.
         // Compact rails still use a flyout, so their overlapping viewport is masked.
-        let overlay_right = if overlay_open {
-            if labeled_rail {
-                content_right
+        let outside_overlay_right = if outside_overlay_open {
+            if outside_labeled_rail {
+                outside_content_right
             } else {
                 (rail_rect.left() + 236.0).min(bounds.right())
             }
         } else {
-            content_right
+            outside_content_right
         };
-        let interactive_rail_rect = egui::Rect::from_min_max(
+        let outside_interactive_rail_rect = egui::Rect::from_min_max(
             rail_rect.left_top(),
-            egui::pos2(overlay_right, rail_rect.bottom()),
+            egui::pos2(outside_overlay_right, rail_rect.bottom()),
         );
         if outside_click.is_some_and(|response| response.clicked())
             && ui
                 .input(|input| input.pointer.interact_pos())
-                .is_some_and(|position| !interactive_rail_rect.contains(position))
+                .is_some_and(|position| !outside_interactive_rail_rect.contains(position))
         {
             self.session_menu_open = false;
             self.name_editor = None;
@@ -369,10 +386,32 @@ impl BrowserTabRail {
             splitter_response = Some(response);
         }
 
+        let updated_layout_width = if navigator_screen {
+            NAVIGATOR_SCREEN_WIDTH
+        } else {
+            self.width
+        };
         let (wide_dock, rail_rect, viewport_rect) = if dock_overlay {
             (true, rail_rect, bounds)
         } else {
-            super::browser_tabs_layout_for_width(bounds, layout_width)
+            super::browser_tabs_layout_for_width(bounds, updated_layout_width)
+        };
+        let content_right = if wide_dock && !navigator_screen {
+            rail_rect.right() - SPLITTER_WIDTH
+        } else {
+            rail_rect.right()
+        };
+        let overlay_open =
+            self.session_menu_open || self.name_editor.is_some() || self.open_page_menu.is_some();
+        let labeled_rail = wide_dock && rail_rect.width() >= ICONS_ONLY_BREAKPOINT;
+        let overlay_right = if overlay_open {
+            if labeled_rail {
+                content_right
+            } else {
+                (rail_rect.left() + 236.0).min(bounds.right())
+            }
+        } else {
+            content_right
         };
         let show_tab_labels = wide_dock && rail_rect.width() >= ICONS_ONLY_BREAKPOINT;
         let show_subtitles = show_tab_labels && rail_rect.width() >= SUBTITLE_BREAKPOINT;
@@ -481,7 +520,7 @@ impl BrowserTabRail {
                                     .small()
                                     .min_size(egui::vec2(26.0, 26.0)),
                             )
-                            .on_hover_text("Nouvel onglet d’accueil")
+                            .on_hover_text(&create_page_hint)
                             .clicked();
                         if !pages.is_empty() {
                             actions_ui.add_space(7.0);
@@ -501,7 +540,7 @@ impl BrowserTabRail {
                 );
             });
             rail.add_space(0.0);
-            if pages.is_empty() {
+            if pages.is_empty() && (!self.principal_view || sessions.is_empty()) {
                 empty_rail_state(&mut rail);
             } else {
                 egui::ScrollArea::vertical()
@@ -509,35 +548,18 @@ impl BrowserTabRail {
                     .auto_shrink([false, false])
                     .show(&mut rail, |list| {
                         list.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
-                        for page in pages {
-                            let (activate, close, open_menu) = page_row(
-                                list,
-                                page,
-                                active_page_id == Some(page.id),
-                                locked,
-                                false,
-                                false,
-                                sessions
-                                    .iter()
-                                    .find(|session| session.id == page.session_id)
-                                    .map(|session| session.name.as_str())
-                                    .unwrap_or("Session"),
-                                navigator_identity,
-                            );
-                            if open_menu {
-                                self.open_page_menu =
-                                    (self.open_page_menu != Some(page.id)).then_some(page.id);
-                            }
-                            if activate {
-                                actions.activate_page = Some(page.id);
-                            }
-                            if close {
-                                actions.close_page = Some(page.id);
-                            }
-                            if self.open_page_menu == Some(page.id) {
-                                page_session_menu(list, page, sessions, &mut actions);
-                            }
-                        }
+                        self.render_page_rows(
+                            list,
+                            &pages,
+                            sessions,
+                            active_page_id,
+                            locked,
+                            false,
+                            false,
+                            navigator_identity,
+                            true,
+                            &mut actions,
+                        );
                     });
             }
         } else if show_tab_labels {
@@ -565,7 +587,7 @@ impl BrowserTabRail {
                                     .small()
                                     .min_size(egui::vec2(26.0, 26.0)),
                             )
-                            .on_hover_text("Nouvel onglet d’accueil")
+                            .on_hover_text(&create_page_hint)
                             .clicked();
                     },
                 );
@@ -588,7 +610,7 @@ impl BrowserTabRail {
             );
             rail.add_space(3.0);
 
-            if pages.is_empty() {
+            if pages.is_empty() && (!self.principal_view || sessions.is_empty() || icons_only) {
                 empty_rail_state(&mut rail);
             } else {
                 egui::ScrollArea::vertical()
@@ -597,35 +619,18 @@ impl BrowserTabRail {
                     .show(&mut rail, |list| {
                         list.spacing_mut().item_spacing =
                             egui::vec2(0.0, if show_tab_labels { 8.0 } else { 5.0 });
-                        for page in pages {
-                            let (activate, close, open_menu) = page_row(
-                                list,
-                                page,
-                                active_page_id == Some(page.id),
-                                locked,
-                                show_subtitles,
-                                icons_only,
-                                sessions
-                                    .iter()
-                                    .find(|session| session.id == page.session_id)
-                                    .map(|session| session.name.as_str())
-                                    .unwrap_or("Session"),
-                                false,
-                            );
-                            if open_menu {
-                                self.open_page_menu =
-                                    (self.open_page_menu != Some(page.id)).then_some(page.id);
-                            }
-                            if activate {
-                                actions.activate_page = Some(page.id);
-                            }
-                            if close {
-                                actions.close_page = Some(page.id);
-                            }
-                            if self.open_page_menu == Some(page.id) {
-                                page_session_menu(list, page, sessions, &mut actions);
-                            }
-                        }
+                        self.render_page_rows(
+                            list,
+                            &pages,
+                            sessions,
+                            active_page_id,
+                            locked,
+                            show_subtitles,
+                            icons_only,
+                            false,
+                            show_tab_labels,
+                            &mut actions,
+                        );
                     });
             }
         } else {
@@ -637,7 +642,7 @@ impl BrowserTabRail {
                             .small()
                             .min_size(egui::vec2(26.0, 26.0)),
                     )
-                    .on_hover_text("Nouvel onglet d’accueil")
+                    .on_hover_text(&create_page_hint)
                     .clicked();
             });
             self.session_controls(
@@ -653,43 +658,30 @@ impl BrowserTabRail {
                 false,
             );
             rail.add_space(2.0);
-            egui::ScrollArea::vertical()
-                .id_salt("sites-browser-page-rail")
-                .auto_shrink([false, false])
-                .show(&mut rail, |list| {
-                    list.vertical_centered(|list| {
-                        list.spacing_mut().item_spacing = egui::vec2(0.0, 5.0);
-                        for page in pages {
-                            let (activate, close, open_menu) = page_row(
+            if pages.is_empty() && (!self.principal_view || sessions.is_empty()) {
+                empty_rail_state(&mut rail);
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("sites-browser-page-rail")
+                    .auto_shrink([false, false])
+                    .show(&mut rail, |list| {
+                        list.vertical_centered(|list| {
+                            list.spacing_mut().item_spacing = egui::vec2(0.0, 5.0);
+                            self.render_page_rows(
                                 list,
-                                page,
-                                active_page_id == Some(page.id),
+                                &pages,
+                                sessions,
+                                active_page_id,
                                 locked,
                                 show_subtitles,
                                 icons_only,
-                                sessions
-                                    .iter()
-                                    .find(|session| session.id == page.session_id)
-                                    .map(|session| session.name.as_str())
-                                    .unwrap_or("Session"),
                                 false,
+                                true,
+                                &mut actions,
                             );
-                            if open_menu {
-                                self.open_page_menu =
-                                    (self.open_page_menu != Some(page.id)).then_some(page.id);
-                            }
-                            if activate {
-                                actions.activate_page = Some(page.id);
-                            }
-                            if close {
-                                actions.close_page = Some(page.id);
-                            }
-                            if self.open_page_menu == Some(page.id) {
-                                page_session_menu(list, page, sessions, &mut actions);
-                            }
-                        }
+                        });
                     });
-                });
+            }
         }
         if actions.open_page_in_session.is_some() {
             self.open_page_menu = None;
@@ -699,6 +691,241 @@ impl BrowserTabRail {
             (self.session_menu_open || self.name_editor.is_some() || self.open_page_menu.is_some())
                 && !wide_dock;
         (viewport_rect, actions)
+    }
+
+    fn render_page_rows(
+        &mut self,
+        list: &mut egui::Ui,
+        pages: &[&PageInfo],
+        sessions: &[BrowserSession],
+        active_page_id: Option<i32>,
+        locked: bool,
+        show_subtitle: bool,
+        icons_only: bool,
+        compact_row: bool,
+        folder_headers: bool,
+        actions: &mut Actions,
+    ) {
+        if !self.principal_view {
+            for page in pages {
+                self.render_page_row(
+                    list,
+                    page,
+                    sessions,
+                    active_page_id,
+                    locked,
+                    show_subtitle,
+                    icons_only,
+                    compact_row,
+                    actions,
+                );
+            }
+            return;
+        }
+
+        let mut rendered_groups = 0;
+        for session in sessions {
+            let group_pages = pages
+                .iter()
+                .copied()
+                .filter(|page| page.session_id == session.id)
+                .collect::<Vec<_>>();
+            if folder_headers {
+                if rendered_groups > 0 {
+                    list.add_space(2.0);
+                }
+                self.render_session_folder(
+                    list,
+                    session.id.as_str(),
+                    &session.name,
+                    &group_pages,
+                    sessions,
+                    active_page_id,
+                    locked,
+                    show_subtitle,
+                    icons_only,
+                    compact_row,
+                    actions,
+                );
+                rendered_groups += 1;
+            } else if !group_pages.is_empty() {
+                if rendered_groups > 0 {
+                    list.add_space(3.0);
+                    list.separator();
+                    list.add_space(3.0);
+                }
+                for page in group_pages {
+                    self.render_page_row(
+                        list,
+                        page,
+                        sessions,
+                        active_page_id,
+                        locked,
+                        show_subtitle,
+                        icons_only,
+                        compact_row,
+                        actions,
+                    );
+                }
+                rendered_groups += 1;
+            }
+        }
+
+        let ungrouped_pages = pages
+            .iter()
+            .copied()
+            .filter(|page| !sessions.iter().any(|session| session.id == page.session_id))
+            .collect::<Vec<_>>();
+        let has_ungrouped_pages = !ungrouped_pages.is_empty();
+        if !ungrouped_pages.is_empty() {
+            if folder_headers {
+                if rendered_groups > 0 {
+                    list.add_space(2.0);
+                }
+                self.render_session_folder(
+                    list,
+                    "unavailable-session-group",
+                    "Session indisponible",
+                    &ungrouped_pages,
+                    sessions,
+                    active_page_id,
+                    locked,
+                    show_subtitle,
+                    icons_only,
+                    compact_row,
+                    actions,
+                );
+            } else {
+                if rendered_groups > 0 {
+                    list.add_space(3.0);
+                    list.separator();
+                    list.add_space(3.0);
+                }
+                for page in &ungrouped_pages {
+                    self.render_page_row(
+                        list,
+                        page,
+                        sessions,
+                        active_page_id,
+                        locked,
+                        show_subtitle,
+                        icons_only,
+                        compact_row,
+                        actions,
+                    );
+                }
+            }
+        }
+
+        if rendered_groups == 0 && !has_ungrouped_pages {
+            empty_rail_state(list);
+        }
+    }
+
+    fn render_session_folder(
+        &mut self,
+        list: &mut egui::Ui,
+        folder_id: &str,
+        folder_name: &str,
+        pages: &[&PageInfo],
+        sessions: &[BrowserSession],
+        active_page_id: Option<i32>,
+        locked: bool,
+        show_subtitle: bool,
+        icons_only: bool,
+        compact_row: bool,
+        actions: &mut Actions,
+    ) {
+        let count = pages.len();
+        let suffix = if count == 1 { "onglet" } else { "onglets" };
+        let compact_label = folder_name
+            .chars()
+            .next()
+            .map(|character| character.to_uppercase().to_string())
+            .unwrap_or_else(|| "S".to_owned());
+        let title = if icons_only {
+            format!("{compact_label} · {count}")
+        } else {
+            format!("{folder_name} · {count} {suffix}")
+        };
+        let response = egui::CollapsingHeader::new(
+            egui::RichText::new(title)
+                .size(10.0)
+                .strong()
+                .color(list.visuals().text_color()),
+        )
+        .id_salt(("browser-session-folder", folder_id))
+        .default_open(true)
+        .show(list, |folder| {
+            folder.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
+            if pages.is_empty() {
+                folder.label(
+                    egui::RichText::new("Aucun onglet")
+                        .size(10.0)
+                        .color(folder.visuals().weak_text_color()),
+                );
+            } else {
+                for page in pages {
+                    self.render_page_row(
+                        folder,
+                        page,
+                        sessions,
+                        active_page_id,
+                        locked,
+                        show_subtitle,
+                        icons_only,
+                        compact_row,
+                        actions,
+                    );
+                }
+            }
+        });
+        response
+            .header_response
+            .on_hover_text(format!("{folder_name} · {count} {suffix}"));
+    }
+
+    fn render_page_row(
+        &mut self,
+        list: &mut egui::Ui,
+        page: &PageInfo,
+        sessions: &[BrowserSession],
+        active_page_id: Option<i32>,
+        locked: bool,
+        show_subtitle: bool,
+        icons_only: bool,
+        compact_row: bool,
+        actions: &mut Actions,
+    ) {
+        let session_name = sessions
+            .iter()
+            .find(|session| session.id == page.session_id)
+            .map(|session| session.name.as_str())
+            .unwrap_or("Session indisponible");
+        let (activate, close, open_menu) = page_row(
+            list,
+            page,
+            active_page_id == Some(page.id),
+            locked,
+            show_subtitle,
+            icons_only,
+            session_name,
+            compact_row,
+        );
+        if open_menu {
+            self.open_page_menu = (self.open_page_menu != Some(page.id)).then_some(page.id);
+        }
+        if activate {
+            self.open_page_menu = None;
+            actions.activate_page = Some(page.id);
+        }
+        if close {
+            self.open_page_menu = None;
+            actions.close_page = Some(page.id);
+        }
+        if self.open_page_menu == Some(page.id) {
+            page_session_menu(list, page, sessions, actions);
+        }
     }
 
     fn session_controls(
@@ -717,9 +944,15 @@ impl BrowserTabRail {
         let active = sessions
             .iter()
             .find(|session| Some(session.id.as_str()) == active_session_id);
-        let active_name = active
+        let current_session_name = active
             .map(|session| session.name.as_str())
             .unwrap_or("Session");
+        let selected_name = if self.principal_view {
+            "Principal"
+        } else {
+            current_session_name
+        };
+        let selector_help = "Choisir une session ou la vue Principal";
         let catalog_locked = locked || catalog_busy;
         let catalog_edits_locked = catalog_locked || catalog_write_blocked;
         if navigator_screen {
@@ -747,10 +980,10 @@ impl BrowserTabRail {
                     egui::WidgetInfo::labeled(
                         egui::WidgetType::Button,
                         !catalog_locked,
-                        active_name,
+                        selected_name,
                     )
                 });
-                let response = response.on_hover_text("Choisir la session de cette page");
+                let response = response.on_hover_text(selector_help);
                 let visuals = column.visuals().clone();
                 let fill = if response.hovered() {
                     egui::Color32::from_rgb(249, 247, 243)
@@ -776,7 +1009,7 @@ impl BrowserTabRail {
                     egui::Align2::LEFT_CENTER,
                     truncate_name_to_width(
                         column,
-                        active_name,
+                        selected_name,
                         (button_rect.width() - 48.0).max(0.0),
                     ),
                     egui::FontId::proportional(12.0),
@@ -794,7 +1027,9 @@ impl BrowserTabRail {
                 ));
                 if response.clicked() {
                     self.session_menu_open = !self.session_menu_open;
-                    if !self.session_menu_open {
+                    if self.session_menu_open {
+                        self.open_page_menu = None;
+                    } else {
                         self.name_editor = None;
                     }
                 }
@@ -808,7 +1043,7 @@ impl BrowserTabRail {
                 );
                 let button_width = row.available_width().max(0.0);
                 let label =
-                    truncate_name_to_width(row, active_name, (button_width - 24.0).max(0.0));
+                    truncate_name_to_width(row, selected_name, (button_width - 24.0).max(0.0));
                 let response = row.add_enabled(
                     !catalog_locked,
                     egui::Button::new(label)
@@ -818,11 +1053,13 @@ impl BrowserTabRail {
                 let button_rect = response.rect;
                 if response.clicked() {
                     self.session_menu_open = !self.session_menu_open;
-                    if !self.session_menu_open {
+                    if self.session_menu_open {
+                        self.open_page_menu = None;
+                    } else {
                         self.name_editor = None;
                     }
                 }
-                response.on_hover_text("Choisir la session de cette page");
+                response.on_hover_text(selector_help);
                 let center = egui::pos2(button_rect.right() - 9.0, button_rect.center().y);
                 row.painter().add(egui::Shape::convex_polygon(
                     vec![
@@ -836,7 +1073,7 @@ impl BrowserTabRail {
             });
         } else {
             rail.vertical_centered(|row| {
-                let glyph = active_name
+                let glyph = selected_name
                     .chars()
                     .next()
                     .unwrap_or('S')
@@ -850,11 +1087,18 @@ impl BrowserTabRail {
                 );
                 if response.clicked() {
                     self.session_menu_open = !self.session_menu_open;
-                    if !self.session_menu_open {
+                    if self.session_menu_open {
+                        self.open_page_menu = None;
+                    } else {
                         self.name_editor = None;
                     }
                 }
-                response.on_hover_text(format!("Session active : {active_name}"));
+                let help = if self.principal_view {
+                    "Vue Principal · onglets de toutes les sessions".to_owned()
+                } else {
+                    format!("Session active : {current_session_name}")
+                };
+                response.on_hover_text(help);
             });
         }
         if !self.session_menu_open {
@@ -884,19 +1128,34 @@ impl BrowserTabRail {
                 .auto_shrink([false, true])
                 .show(menu, |list| {
                     list.spacing_mut().item_spacing.y = 3.0;
+                    let principal_response =
+                        principal_session_menu_row(list, self.principal_view, catalog_locked);
+                    if principal_response.clicked() {
+                        self.principal_view = true;
+                        self.session_menu_open = false;
+                        self.name_editor = None;
+                        self.open_page_menu = None;
+                    }
+                    list.add_space(2.0);
+                    list.separator();
+                    list.add_space(2.0);
                     for session in sessions {
-                        let selected = Some(session.id.as_str()) == active_session_id;
+                        let active_session = Some(session.id.as_str()) == active_session_id;
+                        let selected = !self.principal_view && active_session;
                         let (response, rename_response) = session_menu_row(
                             list,
                             session,
                             selected,
+                            active_session,
                             catalog_locked,
                             catalog_edits_locked,
                         );
                         if response.clicked() {
+                            self.principal_view = false;
                             actions.select_session = Some(session.id.clone());
                             self.session_menu_open = false;
                             self.name_editor = None;
+                            self.open_page_menu = None;
                         }
                         if rename_response.is_some_and(|response| response.clicked()) {
                             self.name_editor =
@@ -1001,10 +1260,91 @@ impl BrowserTabRail {
     }
 }
 
+fn principal_session_menu_row(
+    ui: &mut egui::Ui,
+    selected: bool,
+    selection_locked: bool,
+) -> egui::Response {
+    let row_width = ui.available_width().max(0.0);
+    let (row_rect, allocation) = ui.allocate_exact_size(
+        egui::vec2(row_width, SESSION_ROW_HEIGHT),
+        egui::Sense::hover(),
+    );
+    let sense = if selection_locked {
+        egui::Sense::hover()
+    } else {
+        egui::Sense::click()
+    };
+    let response = ui.interact(
+        row_rect,
+        allocation.id.with("browser-principal-session-view"),
+        sense,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            !selection_locked,
+            "Principal · tous les onglets",
+        )
+    });
+    let response = response.on_hover_text("Afficher les onglets de toutes les sessions");
+    let fill = if selected {
+        egui::Color32::from_rgb(241, 234, 240)
+    } else if response.hovered() {
+        egui::Color32::from_rgb(248, 245, 242)
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if fill != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(row_rect, egui::CornerRadius::same(7), fill);
+    }
+    if selected {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(row_rect.left() + 1.0, row_rect.top() + 6.0),
+                egui::pos2(row_rect.left() + 4.0, row_rect.bottom() - 6.0),
+            ),
+            egui::CornerRadius::same(1),
+            egui::Color32::from_rgb(238, 119, 104),
+        );
+    }
+    let folder_left = row_rect.left() + 10.0;
+    let folder_top = row_rect.center().y - 5.0;
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(folder_left, folder_top),
+            egui::pos2(folder_left + 5.0, folder_top),
+            egui::pos2(folder_left + 7.0, folder_top + 2.0),
+            egui::pos2(folder_left + 15.0, folder_top + 2.0),
+            egui::pos2(folder_left + 14.0, folder_top + 10.0),
+            egui::pos2(folder_left, folder_top + 10.0),
+        ],
+        egui::Color32::from_rgb(231, 223, 235),
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(151, 137, 157)),
+    ));
+    ui.painter().text(
+        egui::pos2(row_rect.left() + 31.0, row_rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Principal",
+        egui::FontId::proportional(12.0),
+        ui.visuals().text_color(),
+    );
+    ui.painter().text(
+        egui::pos2(row_rect.right() - 8.0, row_rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        "Tous les onglets",
+        egui::FontId::proportional(9.0),
+        ui.visuals().weak_text_color(),
+    );
+    response
+}
+
 fn session_menu_row(
     ui: &mut egui::Ui,
     session: &BrowserSession,
     selected: bool,
+    rename_visible: bool,
     selection_locked: bool,
     rename_locked: bool,
 ) -> (egui::Response, Option<egui::Response>) {
@@ -1013,7 +1353,7 @@ fn session_menu_row(
         egui::vec2(row_width, SESSION_ROW_HEIGHT),
         egui::Sense::hover(),
     );
-    let rename_rect = selected.then(|| {
+    let rename_rect = rename_visible.then(|| {
         egui::Rect::from_center_size(
             egui::pos2(
                 row_rect.right() - 4.0 - SESSION_RENAME_WIDTH * 0.5,
@@ -1468,6 +1808,19 @@ fn page_row(
     )
 }
 
+fn pages_for_active_session<'a>(
+    pages: &'a [PageInfo],
+    active_session_id: Option<&str>,
+) -> Vec<&'a PageInfo> {
+    let Some(active_session_id) = active_session_id else {
+        return Vec::new();
+    };
+    pages
+        .iter()
+        .filter(|page| page.session_id == active_session_id)
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 enum PageRowActionGlyph {
     More,
@@ -1697,6 +2050,40 @@ fn empty_rail_state(ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn page_rail_only_lists_tabs_from_the_active_session() {
+        let pages = vec![
+            PageInfo {
+                id: 1,
+                session_id: "default".into(),
+                ..PageInfo::default()
+            },
+            PageInfo {
+                id: 2,
+                session_id: "research".into(),
+                ..PageInfo::default()
+            },
+            PageInfo {
+                id: 3,
+                session_id: "test".into(),
+                ..PageInfo::default()
+            },
+            PageInfo {
+                id: 4,
+                session_id: "research".into(),
+                ..PageInfo::default()
+            },
+        ];
+
+        let visible = pages_for_active_session(&pages, Some("research"));
+
+        assert_eq!(
+            visible.iter().map(|page| page.id).collect::<Vec<_>>(),
+            [2, 4]
+        );
+        assert!(pages_for_active_session(&pages, None).is_empty());
+    }
+
     fn draw(
         ctx: &egui::Context,
         rail: &mut BrowserTabRail,
@@ -1738,6 +2125,8 @@ mod tests {
     fn resizing_tracks_cumulative_drag_and_keeps_width_after_release() {
         let ctx = egui::Context::default();
         let mut rail = BrowserTabRail::default();
+        // Start below MAX_WIDTH and on the splitter's center so the drag stays captured.
+        rail.width = (MIN_WIDTH + MAX_WIDTH) * 0.5;
         let initial_viewport = draw(&ctx, &mut rail, vec![]);
         let start = egui::pos2(
             initial_viewport.left() - SPLITTER_WIDTH * 0.5,

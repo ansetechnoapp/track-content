@@ -166,11 +166,13 @@ pub(super) struct Controller {
     stop: Arc<AtomicBool>,
     project: Arc<RwLock<Option<media_import::Project>>>,
     expected_project_id: String,
+    target_id: String,
     pub state: State,
 }
 
 impl Controller {
-    pub fn start(profile: PathBuf) -> Self {
+    pub fn start(profile: PathBuf, target_id: String) -> Self {
+        let expected_target_id = target_id.clone();
         let (sender, commands) = mpsc::sync_channel(16);
         let (events, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -178,7 +180,14 @@ impl Controller {
         let project = Arc::new(RwLock::new(None));
         let worker_project = project.clone();
         std::thread::spawn(move || {
-            if let Err(error) = run(profile, commands, &events, &worker_stop, worker_project) {
+            if let Err(error) = run(
+                profile,
+                target_id,
+                commands,
+                &events,
+                &worker_stop,
+                worker_project,
+            ) {
                 let _ = events.send(Event::Error {
                     context: None,
                     error,
@@ -191,8 +200,13 @@ impl Controller {
             stop,
             project,
             expected_project_id: String::new(),
+            target_id: expected_target_id,
             state: State::default(),
         }
+    }
+
+    pub fn target_id(&self) -> &str {
+        &self.target_id
     }
 
     pub fn send(&mut self, command: Command) -> Result<(), String> {
@@ -450,6 +464,7 @@ struct Download {
 }
 
 struct Worker {
+    target_id: String,
     client: cdp::Client,
     events: mpsc::Sender<Event>,
     downloads_dir: PathBuf,
@@ -463,6 +478,7 @@ struct Worker {
 
 fn run(
     profile: PathBuf,
+    target_id: String,
     commands: mpsc::Receiver<Command>,
     events: &mpsc::Sender<Event>,
     stop: &AtomicBool,
@@ -495,6 +511,7 @@ fn run(
         .join("downloads");
     fs::create_dir_all(&downloads_dir).map_err(|error| error.to_string())?;
     let mut worker = Worker {
+        target_id,
         client,
         events: events.clone(),
         downloads_dir,
@@ -559,6 +576,62 @@ fn is_page_allowed(input: &str) -> bool {
     })
 }
 
+fn selected_target_url(info: &Value, expected: &str) -> Result<String, String> {
+    if expected.is_empty() || info["targetId"].as_str() != Some(expected) || info["type"] != "page"
+    {
+        return Err(
+            "L’onglet sélectionné par CEF n’est plus disponible; sélectionne une page ouverte."
+                .into(),
+        );
+    }
+    let url = info["url"].as_str().unwrap_or_default();
+    if !is_page_allowed(url) {
+        return Err("La sélection média nécessite une page HTTP/HTTPS; termine la connexion dans la page intégrée.".into());
+    }
+    Ok(url.to_owned())
+}
+
+#[cfg(test)]
+mod target_binding_tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_urls_do_not_allow_another_target_or_profile() {
+        let info = json!({"targetId":"selected","type":"page","url":"https://www.google.com/"});
+        assert_eq!(
+            selected_target_url(&info, "selected").unwrap(),
+            "https://www.google.com/"
+        );
+        assert!(selected_target_url(&info, "other-profile").is_err());
+        assert!(selected_target_url(&info, "").is_err());
+    }
+
+    #[test]
+    fn closed_targets_and_authentication_pages_fail_closed() {
+        assert!(selected_target_url(&Value::Null, "selected").is_err());
+        for url in [
+            "about:blank",
+            "chrome://bookmarks/",
+            "https://accounts.google.com/signin",
+        ] {
+            assert!(
+                selected_target_url(
+                    &json!({"targetId":"selected","type":"page","url":url}),
+                    "selected"
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            selected_target_url(
+                &json!({"targetId":"selected","type":"worker","url":"https://example.org"}),
+                "selected"
+            )
+            .is_err()
+        );
+    }
+}
+
 impl Worker {
     fn event_context(&self) -> EventContext {
         EventContext {
@@ -587,62 +660,29 @@ impl Worker {
     }
 
     fn attach_active_page(&mut self) -> Result<(), String> {
-        let targets = self.client.call("Target.getTargets", json!({}))?;
-        let pages: Vec<_> = targets["targetInfos"]
-            .as_array()
-            .ok_or("Liste des onglets Chrome absente.")?
-            .iter()
-            .filter(|target| target["type"] == "page")
-            .cloned()
-            .collect();
-        let mut active = Vec::new();
-        for page in pages {
-            let url = page["url"].as_str().unwrap_or_default();
-            if !is_page_allowed(url) {
-                continue;
-            } // No scripts in Google authentication.
-            let id = page["targetId"]
+        // CEF's admitted/selected browser is authoritative. Page Visibility can
+        // disagree with the native host after cropping, overlays or restoration,
+        // and identical URLs in distinct profiles must never be interchangeable.
+        let info = self
+            .client
+            .call("Target.getTargetInfo", json!({"targetId":self.target_id}))?;
+        let page = selected_target_url(&info["targetInfo"], &self.target_id)?;
+        let attached = self.client.call(
+            "Target.attachToTarget",
+            json!({"targetId":self.target_id,"flatten":true}),
+        )?;
+        self.session = Some(
+            attached["sessionId"]
                 .as_str()
-                .ok_or("Onglet Chrome sans identifiant.")?;
-            let attached = self.client.call(
-                "Target.attachToTarget",
-                json!({"targetId":id,"flatten":true}),
-            )?;
-            let session = attached["sessionId"]
-                .as_str()
-                .ok_or("Contrôle de l’onglet indisponible.")?;
-            let visible = self.client.call_in_session(
-                "Runtime.evaluate",
-                json!({"expression":"document.visibilityState === 'visible'","returnByValue":true}),
-                Some(session),
-            )?;
-            if visible["result"]["value"] == true {
-                active.push((session.to_owned(), url.to_owned()));
-            } else {
-                self.client
-                    .call("Target.detachFromTarget", json!({"sessionId":session}))?;
-            }
-        }
-        if active.len() == 1 {
-            let (session, page) = active.pop().ok_or("Onglet actif indisponible.")?;
-            self.session = Some(session);
-            self.page = page;
-            return Ok(());
-        }
-        for (session, _) in &active {
-            self.client
-                .call("Target.detachFromTarget", json!({"sessionId":session}))?;
-        }
-        self.selection.clear();
-        self.picking = false;
-        if active.len() > 1 {
-            return Err("Plusieurs pages du navigateur sont actives. Termine la fenêtre de connexion avant de sélectionner les médias.".to_owned());
-        }
-        Err("Aucune page HTTP/HTTPS disponible pour contrôler la sélection. Termine la connexion dans la page intégrée, retourne dans Flow, puis réessaie.".to_owned())
+                .ok_or("Contrôle de l’onglet sélectionné indisponible.")?
+                .to_owned(),
+        );
+        self.page = page;
+        Ok(())
     }
 
     fn snapshot(&mut self) -> Result<(), String> {
-        // Resolve the visible CEF page again, including an embedded login popup.
+        // Reattach the exact selected CEF target after navigation or detachment.
         if let Some(session) = self.session.take() {
             let _ = self
                 .client
@@ -995,6 +1035,7 @@ mod tests {
         let (events, receiver) = mpsc::channel();
         (
             Controller {
+                target_id: "test-target".to_owned(),
                 sender,
                 receiver,
                 stop: Arc::new(AtomicBool::new(false)),

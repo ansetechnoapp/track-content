@@ -1,0 +1,102 @@
+{
+  "compositionSha256": "baca987f2e413e4bae611153f50f2dd2ab564e925dcc187d16bfd7c4ec2c09fc",
+  "manifestSha256": "e921ea88a35d75c55eaf227493672ad1dd6ce31690c91285a4656da1db0c4632",
+  "frames": [
+    {
+      "scene": 1,
+      "frameIndex": 75,
+      "time": 2.5,
+      "path": "production/design-frames/canvas-export/frame-000075-90fdcc3d-b9e9-4342-adf9-5b3891eb6f42.png",
+      "sha256": "b3644f399695f9fe25fe74b1ddaeb38061414ea31bd8e0293cb31095e1437363",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-000075-90fdcc3d-b9e9-4342-adf9-5b3891eb6f42.json"
+    },
+    {
+      "scene": 2,
+      "frameIndex": 243,
+      "time": 8.1,
+      "path": "production/design-frames/canvas-export/frame-000243-84568a0a-c814-444b-a901-efb076df6e4d.png",
+      "sha256": "bdfc0cc3b63687bb989e92c3bda922e4953bb95dd4f4234154e2dff819090539",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-000243-84568a0a-c814-444b-a901-efb076df6e4d.json"
+    },
+    {
+      "scene": 3,
+      "frameIndex": 363,
+      "time": 12.1,
+      "path": "production/design-frames/canvas-export/frame-000363-7178be55-2489-40c0-b835-c32e4b6c1de2.png",
+      "sha256": "c562a87bd6613d041cb9a92544c65b3647fac6a04dc1fa4e04c36f9d03477d8d",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-000363-7178be55-2489-40c0-b835-c32e4b6c1de2.json"
+    },
+    {
+      "scene": 4,
+      "frameIndex": 551,
+      "time": 18.366666666666667,
+      "path": "production/design-frames/canvas-export/frame-000551-296a95f0-11a4-4868-87b2-62186a96ee95.png",
+      "sha256": "88698db348d7ee768a49e0c20e4b1997b1777f862b9fb33e9223b84aa72ad7d4",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-000551-296a95f0-11a4-4868-87b2-62186a96ee95.json"
+    },
+    {
+      "scene": 5,
+      "frameIndex": 687,
+      "time": 22.9,
+      "path": "production/design-frames/canvas-export/frame-000687-eb402afc-b459-489f-81f3-ba89473aa6e6.png",
+      "sha256": "81ebfc33dd38e82f78002d86d17f7afe2464656d33d025ab170c00609b8ccacc",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-000687-eb402afc-b459-489f-81f3-ba89473aa6e6.json"
+    },
+    {
+      "scene": 6,
+      "frameIndex": 795,
+      "time": 26.5,
+      "path": "production/design-frames/canvas-export/frame-000795-5db78f0d-57f2-4c85-980f-4d93cd4efa84.png",
+      "sha256": "85e5c2d86063566eecd5e798352299dafbac9eec1675abcf030d9a23bb1c9049",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-000795-5db78f0d-57f2-4c85-980f-4d93cd4efa84.json"
+    },
+    {
+      "scene": 7,
+      "frameIndex": 933,
+      "time": 31.1,
+      "path": "production/design-frames/canvas-export/frame-000933-64d28b6c-828c-42ff-8df7-27ad29b218d5.png",
+      "sha256": "c351829b48d03b628c5aa95715baa6bc058471aca8ba21b8a53596e1328d3e0b",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-000933-64d28b6c-828c-42ff-8df7-27ad29b218d5.json"
+    },
+    {
+      "scene": 8,
+      "frameIndex": 1101,
+      "time": 36.7,
+      "path": "production/design-frames/canvas-export/frame-001101-d3d57455-928f-47d6-93fa-0478c7382cd1.png",
+      "sha256": "09750dc3cb378c6d1eb39f157dd9f85f71fe73427c8dbb45e0a1587a24dbc25a",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-001101-d3d57455-928f-47d6-93fa-0478c7382cd1.json"
+    },
+    {
+      "scene": 9,
+      "frameIndex": 1257,
+      "time": 41.9,
+      "path": "production/design-frames/canvas-export/frame-001257-1b16195c-e901-44b1-8450-703d15f99d5f.png",
+      "sha256": "5d68605c9044dec9d37e3c3b94a87588d9d6816cfb668a3a304ff731c96978be",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-001257-1b16195c-e901-44b1-8450-703d15f99d5f.json"
+    },
+    {
+      "scene": 10,
+      "frameIndex": 1413,
+      "time": 47.1,
+      "path": "production/design-frames/canvas-export/frame-001413-39c8d4a1-babc-4cb6-9d29-a33e5a0c589a.png",
+      "sha256": "77b6a002a708b1c5aa2ff28d3974a55324d3cf8a7c57f9b728f9056cf53f55c8",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-001413-39c8d4a1-babc-4cb6-9d29-a33e5a0c589a.json"
+    },
+    {
+      "scene": 11,
+      "frameIndex": 1590,
+      "time": 53,
+      "path": "production/design-frames/canvas-export/frame-001590-b1440b6d-f73b-4942-a7cb-4846845a6d21.png",
+      "sha256": "5625cc17923c20e3d7a1656ec6b6e66b8aac487b9c93bf7b4e6df8bc86fc2e79",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-001590-b1440b6d-f73b-4942-a7cb-4846845a6d21.json"
+    },
+    {
+      "scene": 12,
+      "frameIndex": 1749,
+      "time": 58.3,
+      "path": "production/design-frames/canvas-export/frame-001749-c12bdd67-61e7-4fcf-81aa-e0e90643abe3.png",
+      "sha256": "fabae558485ee8d815bcd9b4273c588aefa21d01fa70b3d46365654768570e01",
+      "report": "project/00000009/production/design-frames/canvas-export/frame-001749-c12bdd67-61e7-4fcf-81aa-e0e90643abe3.json"
+    }
+  ]
+}

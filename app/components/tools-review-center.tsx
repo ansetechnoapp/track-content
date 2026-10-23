@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { readableErrorMessage } from "../domain/errors";
+import { getReviewArtifactDownload } from "../domain/review-artifact-download";
 import type { ToolArtifact, ToolArtifactReview } from "../domain/tools-workspace";
 import { useCreateToolsArtifactMutation, useToolsArtifactsQuery } from "../store/api";
 import ToolsQueryError from "./tools-query-error";
@@ -143,6 +144,7 @@ export default function ToolsReviewCenter({ projectId }: { projectId: string }) 
             const data = isRecord(artifact.data) ? artifact.data : null;
             const downloadUrl = typeof data?.downloadUrl === "string" ? data.downloadUrl : src;
             const downloadName = typeof data?.downloadName === "string" ? data.downloadName : artifact.name;
+            const fallbackDownload = getReviewArtifactDownload(artifact.data, artifact.name);
             const subtitleUrl = typeof data?.subtitleDownloadUrl === "string" ? data.subtitleDownloadUrl : null;
             const subtitleName = typeof data?.subtitleDownloadName === "string" ? data.subtitleDownloadName : "narration.srt";
             const timingWarning = typeof data?.wordTimingWarning === "string"
@@ -157,7 +159,9 @@ export default function ToolsReviewCenter({ projectId }: { projectId: string }) 
                   {downloadUrl ? <a href={downloadUrl} download={downloadName}>Télécharger l’audio</a> : null}
                   {subtitleUrl ? <a href={subtitleUrl} download={subtitleName}>Télécharger les timecodes SRT</a> : null}
                 </> : (
-                  <a href={typeof artifact.data === "string" ? artifact.data : undefined} download={artifact.name}>Ouvrir ou télécharger le résultat</a>
+                  fallbackDownload.kind === "link"
+                    ? <a href={fallbackDownload.href} download={fallbackDownload.downloadName}>Ouvrir ou télécharger le résultat</a>
+                    : <small className="tools-review-unavailable" role="status">{fallbackDownload.message}</small>
                 )}
               </div>
             );

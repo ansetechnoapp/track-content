@@ -10,7 +10,6 @@ const bridgePath = path.join(projectRoot, "native", "track-content-desktop", "sc
 const disabledIds = [
   "capcut.split-apply",
   "capcut.remove-apply",
-  "capcut.production-export",
   "capcut.overlay-insert",
 ];
 
@@ -59,4 +58,23 @@ test("native script bridge hides unbound CapCut writes and rejects direct plans,
       assert.equal(response?.result, undefined, `${command} ${scriptId} must not start`);
     }
   }
+});
+
+test("native bridge exposes canonical production export only as an approval-gated action", async () => {
+  const inputs = {
+    projectId: "studio-project-1",
+    manifestPath: "project/00000008/production/capcut-manifest.json",
+  };
+  const responses = await queryBridge([
+    { id: "catalog", command: "catalog" },
+    { id: "plan", command: "plan", script_id: "capcut.production-export", project_id: inputs.projectId, inputs },
+    { id: "run", command: "run", script_id: "capcut.production-export", project_id: inputs.projectId, inputs },
+  ]);
+  const catalog = responses.find((response) => response.id === "catalog");
+  const plan = responses.find((response) => response.id === "plan");
+  const run = responses.find((response) => response.id === "run");
+  assert.ok(catalog.result.scripts.some((script) => script.id === "capcut.production-export"));
+  assert.equal(plan.result.requires_human_approval, true);
+  assert.match(run.error, /confirmation humaine récente dans Track Content Desktop/u);
+  assert.equal(run.result, undefined, "aucune écriture n’est lancée sans reçu d’approbation");
 });

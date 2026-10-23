@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=2700,initial-scale=1">
+  <title>Avant / après — panneau droit masqué</title>
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;width:2700px;height:1340px;overflow:hidden;background:#eef1eb;color:#31413b;font-family:"Segoe UI",Arial,sans-serif}
+    .page{padding:30px 32px}.eyebrow{font-size:16px;font-weight:700;letter-spacing:2px;color:#66834f}
+    .title{font-size:38px;margin:8px 0 5px;font-weight:650}.subtitle{font-size:19px;color:#63716b;margin:0 0 18px}
+    .pair{display:grid;grid-template-columns:1fr 1fr;gap:28px}.side{background:#fff;border:1px solid #cfd8d1;border-radius:10px;overflow:hidden}
+    .caption{height:51px;padding:0 17px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #d9e0da;font-size:18px;font-weight:650}
+    .caption span{font-size:14px;font-weight:400;color:#74817b}.shot{display:block;width:1280px;height:820px}
+    .notes-title{font-size:18px;font-weight:650;margin:18px 0 9px}.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:7px 14px}
+    .note{height:72px;background:#fff;border:1px solid #d5ddd7;border-radius:8px;padding:9px 12px;display:flex;gap:10px;align-items:flex-start}
+    .note>b{font-size:18px;color:#718d51}.note strong{font-size:15px}.note p{font-size:13px;line-height:1.3;color:#68746e;margin:3px 0}
+    .foot{font-size:13px;color:#69756f;margin-top:9px}.badge{color:#5e7a40}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="eyebrow">TRACK CONTENT · PREUVE APRÈS BUILD LIVE</div>
+    <h1 class="title">AVANT / APRÈS — panneau droit masqué</h1>
+    <p class="subtitle">Même projet et mêmes valeurs · Desktop 1280 × 820 · panneau droit masqué dans les deux captures.</p>
+    <div class="pair">
+      <section class="side"><div class="caption">AVANT · Desktop live du 23 oct. 2026 <span>capture egui · 1280 × 820</span></div><img class="shot" src="baseline-no-panel-live.png"></section>
+      <section class="side"><div class="caption">APRÈS · bundle dd195e58 <span class="badge">capture live · 23 oct. 2026</span></div><img class="shot" src="after-hidden-live.png"></section>
+    </div>
+    <div class="notes-title">Changements appliqués sur ce même écran</div>
+    <div class="notes">
+      <div class="note"><b>01</b><div><strong>Contexte projet compact</strong><p>Carte verticale remplacée par un bandeau; nom, IDs, titres et action gardés.</p></div></div>
+      <div class="note"><b>02</b><div><strong>Sources à gauche</strong><p>Capture de timeline et vidéos réunies dans une colonne dédiée.</p></div></div>
+      <div class="note"><b>03</b><div><strong>Réglages à droite</strong><p>L’éditeur occupe l’espace large; les contrôles sont alignés et séparés.</p></div></div>
+      <div class="note"><b>04</b><div><strong>Six templates en grille</strong><p>Trois colonnes à largeur normale; deux colonnes quand l’espace est réduit.</p></div></div>
+      <div class="note"><b>05</b><div><strong>Sortie regroupée</strong><p>Estimation, nom de piste et insertion réunis sous la zone de travail.</p></div></div>
+      <div class="note"><b>06</b><div><strong>Valeurs conservées</strong><p>Contrôles et actions existants gardés; aucune action de production lancée.</p></div></div>
+    </div>
+    <div class="foot">Projet : « Une minute pour commencer ». Capture du framebuffer natif; les deux vues gardent le panneau partagé masqué.</div>
+  </div>
+</body>
+</html>

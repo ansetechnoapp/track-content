@@ -83,7 +83,39 @@ function downloadText(fileName: string, value: string): void {
   URL.revokeObjectURL(url);
 }
 
-export default function ProjectDossierPanel() {
+type ProjectDossierPanelProps = {
+  projectId?: string;
+  projectSelectionControlled?: boolean;
+};
+
+const USER_DRAFT_STORAGE_PREFIX = "track-content:project-dossier-users-draft:";
+
+type StoredUserDraft = { content: string; baseSha256: string };
+
+function readStoredUserDraft(folderId: string): StoredUserDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(USER_DRAFT_STORAGE_PREFIX + encodeURIComponent(folderId));
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<StoredUserDraft>;
+    return typeof value.content === "string" && typeof value.baseSha256 === "string"
+      ? { content: value.content, baseSha256: value.baseSha256 }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredUserDraft(folderId: string, draft: StoredUserDraft | null): void {
+  try {
+    const key = USER_DRAFT_STORAGE_PREFIX + encodeURIComponent(folderId);
+    if (draft) window.sessionStorage.setItem(key, JSON.stringify(draft));
+    else window.sessionStorage.removeItem(key);
+  } catch {
+    // The editor still keeps the draft in memory when browser storage is unavailable.
+  }
+}
+
+export default function ProjectDossierPanel({ projectId = "", projectSelectionControlled = false }: ProjectDossierPanelProps) {
   const [projects, setProjects] = useState<DossierSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [activeFile, setActiveFile] = useState<DossierFile>("plan.md");
@@ -105,7 +137,9 @@ export default function ProjectDossierPanel() {
       const response = await fetch(PROJECT_DOSSIER_API, { cache: "no-store" });
       const body = await response.json() as { projects?: DossierSummary[]; error?: string };
       if (!response.ok) throw new Error(body.error || "Liste des dossiers indisponible.");
-      const next = body.projects || [];
+      const next = projectSelectionControlled
+        ? (body.projects || []).filter((item) => Boolean(projectId) && item.projectId === projectId)
+        : body.projects || [];
       setProjects(next);
       setSelectedId((current) => next.some((item) => item.folderId === current) ? current : next[0]?.folderId || "");
     } catch (cause) {
@@ -113,7 +147,7 @@ export default function ProjectDossierPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [projectId, projectSelectionControlled]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadList(), 0);
@@ -140,10 +174,17 @@ export default function ProjectDossierPanel() {
         })
         .then((body) => {
           if (cancelled) return;
+          const storedDraft = readStoredUserDraft(selectedId);
+          const remoteUsers = body.files["users.md"] || "";
+          const restoreDraft = storedDraft && storedDraft.content !== remoteUsers;
           setDossier(body);
-          setUsersDraft(body.files["users.md"] || "");
-          setSavedUsersContent(body.files["users.md"] || "");
+          setUsersDraft(restoreDraft ? storedDraft.content : remoteUsers);
+          setSavedUsersContent(remoteUsers);
           setUsersSha256(body.usersSha256);
+          setConflict(restoreDraft && storedDraft.baseSha256 !== body.usersSha256
+            ? { content: remoteUsers, sha256: body.usersSha256 }
+            : null);
+          if (storedDraft && !restoreDraft) writeStoredUserDraft(selectedId, null);
         })
         .catch((cause) => {
           if (!cancelled) setError(cause instanceof Error ? cause.message : "Lecture du dossier impossible.");
@@ -184,6 +225,7 @@ export default function ProjectDossierPanel() {
       if (!response.ok || !body.sha256) throw new Error(body.error || "Enregistrement des remarques impossible.");
       setUsersSha256(body.sha256);
       setSavedUsersContent(usersDraft);
+      writeStoredUserDraft(selectedId, null);
       setDossier((current) => current ? { ...current, files: { ...current.files, "users.md": usersDraft }, usersSha256: body.sha256! } : current);
       setNotice("Tes remarques sont enregistrées dans users.md sans reformulation.");
     } catch (cause) {
@@ -204,7 +246,17 @@ export default function ProjectDossierPanel() {
 
   function selectProject(folderId: string) {
     if (hasUnsavedNotes && !window.confirm("Tu as des remarques non enregistrées. Changer de dossier et les abandonner ?")) return;
+    if (hasUnsavedNotes) writeStoredUserDraft(selectedId, null);
     setSelectedId(folderId);
+  }
+
+  function updateUsersDraft(content: string) {
+    setUsersDraft(content);
+    setNotice("");
+    if (!selectedId || !dossier) return;
+    writeStoredUserDraft(selectedId, content === savedUsersContent
+      ? null
+      : { content, baseSha256: usersSha256 });
   }
 
   function loadRemoteNotes() {
@@ -213,6 +265,7 @@ export default function ProjectDossierPanel() {
     setUsersDraft(conflict.content);
     setSavedUsersContent(conflict.content);
     setUsersSha256(conflict.sha256);
+    writeStoredUserDraft(selectedId, null);
     setDossier((current) => current ? { ...current, files: { ...current.files, "users.md": conflict.content }, usersSha256: conflict.sha256 } : current);
     setConflict(null);
     setError("");
@@ -327,7 +380,7 @@ export default function ProjectDossierPanel() {
 
             {activeFile === "users.md" ? <div className={styles.userPanel}>
               <p>Écris tes remarques avec tes mots. L’agent lit ce texte avant de retravailler; il ne le reformule pas. Enregistre pour écrire dans le vrai fichier users.md.</p>
-              <textarea aria-label="Tes remarques pour l’agent" value={usersDraft} onChange={(event) => { setUsersDraft(event.target.value); setNotice(""); }} placeholder="Note ici un retour, une correction ou une décision…" />
+              <textarea aria-label="Tes remarques pour l’agent" value={usersDraft} onChange={(event) => updateUsersDraft(event.target.value)} placeholder="Note ici un retour, une correction ou une décision…" />
               <div className={styles.userActions}>
                 <span>{hasUnsavedNotes ? "Modifications non enregistrées" : "Fichier synchronisé"}</span>
                 <div>

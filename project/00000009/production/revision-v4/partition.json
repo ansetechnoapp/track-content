@@ -1,0 +1,780 @@
+{
+  "version": 4,
+  "duration": 60,
+  "fps": 30,
+  "direction": "Collage éditorial crème/encre/orange, typographie Impact/Arial et gestes illustrés reliés au B-roll",
+  "palette": [
+    "B-roll réel",
+    "typographie par masques",
+    "illustration 2D",
+    "découpage de chaussures",
+    "volume 3D projeté",
+    "document illustré",
+    "schéma de trajet",
+    "calendrier animé",
+    "cercle de respiration",
+    "raccords obliques et continuités de traits"
+  ],
+  "sceneTimes": [
+    0,
+    5.3,
+    9.2,
+    14.375,
+    19.5,
+    24.6,
+    27.746,
+    32.4,
+    38.909,
+    43.3,
+    49.755,
+    54.4,
+    60
+  ],
+  "frameTimes": [
+    2.5,
+    8.1,
+    12.1,
+    18.35,
+    22.9,
+    26.5,
+    31.1,
+    36.7,
+    41.9,
+    47.1,
+    53,
+    58.3
+  ],
+  "titles": [
+    "Le moment parfait",
+    "Ce qui attend",
+    "Réduire la montagne",
+    "Choisir une chose",
+    "Faire le geste",
+    "Commencer petit",
+    "Une minute pour respirer",
+    "Sentir puis avancer",
+    "Ce qui a changé",
+    "Choisir maintenant",
+    "Un début",
+    "Recommencer"
+  ],
+  "seconds": [
+    {
+      "start": 0,
+      "end": 1,
+      "scene": 1,
+      "narration": "Tu attends peut-être de te",
+      "action": "Masques typographiques du titre; la première carte d’énergie monte dans le cadre.",
+      "sound": "paper à 0.28 s"
+    },
+    {
+      "start": 1,
+      "end": 2,
+      "scene": 1,
+      "narration": "sentir prêt",
+      "action": "Les cartes temps et doute rejoignent l’énergie; la batterie commence à se remplir.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 2,
+      "end": 3,
+      "scene": 1,
+      "narration": "D’avoir plus d’énergie",
+      "action": "Remplissage de batterie et rotation de l’aiguille; le doute se dessine en trois boucles.",
+      "sound": "mark à 2.00 s"
+    },
+    {
+      "start": 3,
+      "end": 4,
+      "scene": 1,
+      "narration": "plus de temps",
+      "action": "Les boucles se déploient; un crochet rassemble les trois conditions attendues.",
+      "sound": "mark à 3.25 s"
+    },
+    {
+      "start": 4,
+      "end": 5,
+      "scene": 1,
+      "narration": "moins de doutes",
+      "action": "Le crochet se referme et conduit le regard vers la question de départ.",
+      "sound": "mark à 4.30 s"
+    },
+    {
+      "start": 5,
+      "end": 6,
+      "scene": 1,
+      "narration": "Devant toi",
+      "action": "Le bord oblique traverse le cadre et devient l’écran illustré du document vide.",
+      "sound": "sweep à 5.35 s"
+    },
+    {
+      "start": 6,
+      "end": 7,
+      "scene": 2,
+      "narration": "l’écran reste vide",
+      "action": "Le contour du portable et la ligne du socle se terminent; son écran glisse hors champ.",
+      "sound": "resolve à 6.90 s"
+    },
+    {
+      "start": 7,
+      "end": 8,
+      "scene": 2,
+      "narration": "les chaussures attendent",
+      "action": "Les chaussures en découpage entrent; une semelle se pose et la seconde se soulève.",
+      "sound": "paper à 7.50 s"
+    },
+    {
+      "start": 8,
+      "end": 9,
+      "scene": 2,
+      "narration": "près de la porte",
+      "action": "Les chaussures rejoignent leur ligne de sol; une flèche désigne le départ.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 9,
+      "end": 10,
+      "scene": 2,
+      "narration": "La tâche paraît",
+      "action": "L’axe de la flèche ouvre le raccord; un grand volume apparaît et commence à pivoter.",
+      "sound": "mark à 9.25 s"
+    },
+    {
+      "start": 10,
+      "end": 11,
+      "scene": 3,
+      "narration": "immense",
+      "action": "La rotation du volume montre ses faces et le poids de la tâche globale.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 11,
+      "end": 12,
+      "scene": 3,
+      "narration": "Mais si tu attends que tout",
+      "action": "Le grand volume se fragmente en six blocs qui prennent des directions distinctes.",
+      "sound": "sweep à 11.10 s"
+    },
+    {
+      "start": 12,
+      "end": 13,
+      "scene": 3,
+      "narration": "soit parfait",
+      "action": "Le mot PARFAIT reçoit un trait de refus; le groupe de blocs se disperse.",
+      "sound": "mark à 12.20 s"
+    },
+    {
+      "start": 13,
+      "end": 14,
+      "scene": 3,
+      "narration": "tu peux rester immobile longtemps",
+      "action": "Un seul bloc reste, se centre et grandit pour devenir l’action choisie.",
+      "sound": "resolve à 13.35 s"
+    },
+    {
+      "start": 14,
+      "end": 15,
+      "scene": 3,
+      "narration": "Aujourd’hui",
+      "action": "Le bord du bloc entraîne le masque vers six fiches d’idées.",
+      "sound": "mark à 14.40 s"
+    },
+    {
+      "start": 15,
+      "end": 16,
+      "scene": 4,
+      "narration": "ne change pas",
+      "action": "Les six fiches se déploient en grille, leurs libellés deviennent lisibles.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 16,
+      "end": 17,
+      "scene": 4,
+      "narration": "toute ta vie Regarde",
+      "action": "Un cadre de sélection parcourt les fiches et réduit le champ de recherche.",
+      "sound": "paper à 16.50 s"
+    },
+    {
+      "start": 17,
+      "end": 18,
+      "scene": 4,
+      "narration": "autour de toi",
+      "action": "Le cadre rejoint UNE CHOSE; les autres fiches s’effacent et reculent.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 18,
+      "end": 19,
+      "scene": 4,
+      "narration": "et choisis une seule chose qui",
+      "action": "La fiche choisie rejoint le centre; son cercle et sa coche se construisent.",
+      "sound": "mark à 18.30 s"
+    },
+    {
+      "start": 19,
+      "end": 20,
+      "scene": 4,
+      "narration": "compte Ouvre",
+      "action": "La coche termine le choix; elle conduit au premier exemple concret par le raccord.",
+      "sound": "mark à 19.55 s"
+    },
+    {
+      "start": 20,
+      "end": 21,
+      "scene": 5,
+      "narration": "le document",
+      "action": "Un document s’ouvre, ses lignes se tracent et une flèche accompagne l’ouverture.",
+      "sound": "resolve à 20.00 s"
+    },
+    {
+      "start": 21,
+      "end": 22,
+      "scene": 5,
+      "narration": "Mets tes chaussures",
+      "action": "Le document passe aux chaussures; les deux pieds alternent leur mouvement de départ.",
+      "sound": "sweep à 21.00 s"
+    },
+    {
+      "start": 22,
+      "end": 23,
+      "scene": 5,
+      "narration": "Écris la première",
+      "action": "Les chaussures laissent place au carnet; un crayon accompagne le premier trait.",
+      "sound": "mark à 22.20 s"
+    },
+    {
+      "start": 23,
+      "end": 24,
+      "scene": 5,
+      "narration": "phrase Ce",
+      "action": "Les lignes du carnet se complètent; le geste se résout en coche et cercle.",
+      "sound": "paper à 23.65 s"
+    },
+    {
+      "start": 24,
+      "end": 25,
+      "scene": 5,
+      "narration": "geste devient concret",
+      "action": "Le cercle achève CONCRET puis ouvre les trois marches du premier pas.",
+      "sound": "mark à 24.65 s"
+    },
+    {
+      "start": 25,
+      "end": 26,
+      "scene": 6,
+      "narration": "Commence petit",
+      "action": "La première marche se pose; la chaussure suit le tracé vers la suivante.",
+      "sound": "sweep à 25.35 s"
+    },
+    {
+      "start": 26,
+      "end": 27,
+      "scene": 6,
+      "narration": "mais commence",
+      "action": "Les deuxième et troisième marches se construisent; le trajet monte.",
+      "sound": "mark à 26.10 s"
+    },
+    {
+      "start": 27,
+      "end": 28,
+      "scene": 6,
+      "narration": "pour de vrai",
+      "action": "Le petit pas se termine; son mouvement ouvre le cercle des soixante secondes.",
+      "sound": "mark à 27.80 s"
+    },
+    {
+      "start": 28,
+      "end": 29,
+      "scene": 7,
+      "narration": "Pendant 60 secondes",
+      "action": "Le cercle se dessine autour de 60; les graduations arrivent successivement.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 29,
+      "end": 30,
+      "scene": 7,
+      "narration": "ne négocie pas",
+      "action": "Le cercle se ferme; le mot RÉSULTAT arrive sous le nombre.",
+      "sound": "mark à 29.65 s"
+    },
+    {
+      "start": 30,
+      "end": 31,
+      "scene": 7,
+      "narration": "avec le résultat",
+      "action": "Le résultat est barré; le cercle commence à s’élargir pour la respiration.",
+      "sound": "paper à 30.90 s"
+    },
+    {
+      "start": 31,
+      "end": 32,
+      "scene": 7,
+      "narration": "Respire",
+      "action": "L’expansion du cercle accompagne RESPIRE; le mouvement guide vers le corps.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 32,
+      "end": 33,
+      "scene": 7,
+      "narration": "Sens tes pieds au sol",
+      "action": "La transition révèle la silhouette et ses deux appuis au sol.",
+      "sound": "resolve à 32.45 s"
+    },
+    {
+      "start": 33,
+      "end": 34,
+      "scene": 8,
+      "narration": "relâche tes",
+      "action": "Les flèches descendent; la ligne des épaules se relâche.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 34,
+      "end": 35,
+      "scene": 8,
+      "narration": "épaules Fais",
+      "action": "Les épaules terminent leur descente; la silhouette prépare son passage au trajet.",
+      "sound": "mark à 34.40 s"
+    },
+    {
+      "start": 35,
+      "end": 36,
+      "scene": 8,
+      "narration": "le premier geste",
+      "action": "La silhouette devient un chemin; le premier repère et le premier pas apparaissent.",
+      "sound": "mark à 35.25 s"
+    },
+    {
+      "start": 36,
+      "end": 37,
+      "scene": 8,
+      "narration": "puis le suivant",
+      "action": "La chaussure passe au deuxième repère et la ligne révèle la relation suivante.",
+      "sound": "sweep à 36.00 s"
+    },
+    {
+      "start": 37,
+      "end": 38,
+      "scene": 8,
+      "narration": "Même lentement",
+      "action": "Le troisième repère se construit; le pas suit le tracé vers le haut.",
+      "sound": "mark à 37.10 s"
+    },
+    {
+      "start": 38,
+      "end": 39,
+      "scene": 8,
+      "narration": "tu avances",
+      "action": "Le dernier segment est révélé; le déplacement prépare le raccord vers les mois.",
+      "sound": "paper à 38.95 s"
+    },
+    {
+      "start": 39,
+      "end": 40,
+      "scene": 9,
+      "narration": "Tu n’as pas besoin de promettre",
+      "action": "Les six pages du calendrier se déploient dans un nouvel espace sombre.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 40,
+      "end": 41,
+      "scene": 9,
+      "narration": "6 mois",
+      "action": "Le repère SIX MOIS est barré; les pages commencent à se replier.",
+      "sound": "mark à 40.10 s"
+    },
+    {
+      "start": 41,
+      "end": 42,
+      "scene": 9,
+      "narration": "Observe ce qui",
+      "action": "Le calendrier se retire au profit du document AVANT / APRÈS.",
+      "sound": "sweep à 41.40 s"
+    },
+    {
+      "start": 42,
+      "end": 43,
+      "scene": 9,
+      "narration": "a changé devant toi",
+      "action": "Les lignes du document et sa coche montrent la première différence tangible.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 43,
+      "end": 44,
+      "scene": 9,
+      "narration": "Tu as seulement besoin",
+      "action": "Le document prépare le raccord; trois options temporelles entrent dans le cadre.",
+      "sound": "mark à 43.35 s"
+    },
+    {
+      "start": 44,
+      "end": 45,
+      "scene": 10,
+      "narration": "de choisir ce que tu feras",
+      "action": "Les cartes APRÈS, DEMAIN et MAINTENANT se mettent en place.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 45,
+      "end": 46,
+      "scene": 10,
+      "narration": "dans la minute qui vient",
+      "action": "La sélection rapproche MAINTENANT et déplace les autres choix vers le fond.",
+      "sound": "mark à 45.40 s"
+    },
+    {
+      "start": 46,
+      "end": 47,
+      "scene": 10,
+      "narration": "Choisis cette",
+      "action": "La carte active se centre; le cercle de la minute commence à se tracer.",
+      "sound": "resolve à 46.60 s"
+    },
+    {
+      "start": 47,
+      "end": 48,
+      "scene": 10,
+      "narration": "minute maintenant",
+      "action": "La coche confirme MAINTENANT; cercle et petits traits prolongent cette décision.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 48,
+      "end": 49,
+      "scene": 10,
+      "narration": "sans exiger que le reste",
+      "action": "Les traits passent à travers la scène; le cercle progresse vers sa fermeture.",
+      "sound": "paper à 48.20 s"
+    },
+    {
+      "start": 49,
+      "end": 50,
+      "scene": 10,
+      "narration": "soit réglé",
+      "action": "Le cercle se termine; le bord actif ouvre le trajet vers le début réalisé.",
+      "sound": "mark à 49.80 s"
+    },
+    {
+      "start": 50,
+      "end": 51,
+      "scene": 11,
+      "narration": "Quand elle sera passée",
+      "action": "Le compteur 60 se construit et sa ligne de liaison avance.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 51,
+      "end": 52,
+      "scene": 11,
+      "narration": "tu auras quelque chose",
+      "action": "La liaison rejoint la zone du résultat; le masque commence à révéler DÉBUT.",
+      "sound": "mark à 51.60 s"
+    },
+    {
+      "start": 52,
+      "end": 53,
+      "scene": 11,
+      "narration": "que l’attente ne t’offre",
+      "action": "Le mot DÉBUT se découvre; son soulignement prend le relais.",
+      "sound": "Voix, continuité de l’action"
+    },
+    {
+      "start": 53,
+      "end": 54,
+      "scene": 11,
+      "narration": "jamais un début",
+      "action": "Le soulignement traverse le résultat; une coche confirme le début.",
+      "sound": "mark à 53.20 s"
+    },
+    {
+      "start": 54,
+      "end": 55,
+      "scene": 11,
+      "narration": "Et demain",
+      "action": "Le geste de confirmation entraîne le raccord vers les jours qui suivent.",
+      "sound": "sweep à 54.45 s"
+    },
+    {
+      "start": 55,
+      "end": 56,
+      "scene": 12,
+      "narration": "recommence",
+      "action": "Les pages 01, 02 et 03 se révèlent successivement.",
+      "sound": "mark à 55.15 s"
+    },
+    {
+      "start": 56,
+      "end": 57,
+      "scene": 12,
+      "narration": "Pas parce que tu",
+      "action": "Les pages achèvent leur pose; une liaison revient du premier jour au suivant.",
+      "sound": "paper à 56.10 s"
+    },
+    {
+      "start": 57,
+      "end": 58,
+      "scene": 12,
+      "narration": "te sens prêt",
+      "action": "La flèche boucle et RECOMMENCE se révèle; le trait final s’amorce.",
+      "sound": "mark à 57.25 s"
+    },
+    {
+      "start": 58,
+      "end": 59,
+      "scene": 12,
+      "narration": "Parce que tu as déjà commencé",
+      "action": "Le trait se transforme en coche puis prolonge la direction de COMMENCÉ.",
+      "sound": "sweep à 58.40 s"
+    },
+    {
+      "start": 59,
+      "end": 60,
+      "scene": 12,
+      "narration": "",
+      "action": "La liaison termine sa course; la fermeture en encre conclut la vidéo.",
+      "sound": "resolve à 59.30 s"
+    }
+  ],
+  "audio": {
+    "voiceSha256": "bf6150172d79cf360a952ebe786195241de09d1cafcd83753c2b0646b329b157",
+    "mixedSha256": "b7b8e7ef8b1245d0536c85f561eddb7f43556aa981290cf02840f5c998241834",
+    "cues": [
+      {
+        "time": 0.28,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 2,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 3.25,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 4.3,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 5.35,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 6.9,
+        "kind": "resolve",
+        "gain": 0.017
+      },
+      {
+        "time": 7.5,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 9.25,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 11.1,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 12.2,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 13.35,
+        "kind": "resolve",
+        "gain": 0.017
+      },
+      {
+        "time": 14.4,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 16.5,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 18.3,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 19.55,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 20,
+        "kind": "resolve",
+        "gain": 0.017
+      },
+      {
+        "time": 21,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 22.2,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 23.65,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 24.65,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 25.35,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 26.1,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 27.8,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 29.65,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 30.9,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 32.45,
+        "kind": "resolve",
+        "gain": 0.017
+      },
+      {
+        "time": 34.4,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 35.25,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 36,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 37.1,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 38.95,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 40.1,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 41.4,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 43.35,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 45.4,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 46.6,
+        "kind": "resolve",
+        "gain": 0.017
+      },
+      {
+        "time": 48.2,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 49.8,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 51.6,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 53.2,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 54.45,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 55.15,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 56.1,
+        "kind": "paper",
+        "gain": 0.022
+      },
+      {
+        "time": 57.25,
+        "kind": "mark",
+        "gain": 0.017
+      },
+      {
+        "time": 58.4,
+        "kind": "sweep",
+        "gain": 0.017
+      },
+      {
+        "time": 59.3,
+        "kind": "resolve",
+        "gain": 0.017
+      }
+    ],
+    "timingStatus": "WordBoundary partiels utilisés comme repères de mise en scène, pas comme sous-titres; écoute du mix et du MP4 à effectuer"
+  }
+}

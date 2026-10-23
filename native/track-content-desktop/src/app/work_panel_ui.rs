@@ -34,15 +34,19 @@ impl TrackContentApp {
             crate::layout::DockPosition::Right => {
                 let effective = self.effective_layout(ctx);
                 let max_width = effective.max_right_panel_width.max(180.0);
+                let minimum_width = crate::layout::MIN_PANEL_WIDTH.min(max_width);
                 let width = if self.workspaces.panel.expanded {
                     max_width
                 } else {
-                    self.shell.layout_preferences.panel_width.min(max_width)
+                    effective
+                        .right_panel_width
+                        .max(minimum_width)
+                        .min(max_width)
                 };
                 let min_width = if self.workspaces.panel.expanded {
                     max_width
                 } else {
-                    crate::layout::MIN_PANEL_WIDTH.min(width)
+                    minimum_width.min(width)
                 };
                 // SidePanel keeps its own last rect, which may have been clamped by a narrow
                 // viewport. Re-seed that width from LayoutPreferences so widening the window
@@ -66,7 +70,7 @@ impl TrackContentApp {
                     .resizable(!self.workspaces.panel.expanded)
                     .show_separator_line(!studio_dock)
                     .frame(egui::Frame::new().fill(if studio_dock {
-                        super::editing_studio_ui::STUDIO_CANVAS
+                        super::editing_studio_theme::STUDIO_CANVAS
                     } else {
                         ctx.style().visuals.panel_fill
                     }))
@@ -87,7 +91,7 @@ impl TrackContentApp {
                                     ui.painter().rect_filled(
                                         gutter_rect,
                                         egui::CornerRadius::ZERO,
-                                        super::editing_studio_ui::STUDIO_CANVAS,
+                                        super::editing_studio_theme::STUDIO_CANVAS,
                                     );
                                 }
                             }
@@ -105,9 +109,9 @@ impl TrackContentApp {
                         .as_ref()
                         .is_some_and(|response| response.hovered() || response.dragged())
                     {
-                        super::editing_studio_ui::STUDIO_ACCENT
+                        super::editing_studio_theme::STUDIO_ACCENT
                     } else {
-                        super::editing_studio_ui::STUDIO_BORDER
+                        super::editing_studio_theme::STUDIO_BORDER
                     };
                     ctx.layer_painter(egui::LayerId::background()).vline(
                         output.response.rect.left() + 0.5,
@@ -180,136 +184,8 @@ impl TrackContentApp {
         open_history: &mut bool,
     ) {
         let mut requested_tab = None;
-        let mut new_terminal = false;
-        let mut open_media = false;
-        let mut closed_tab = None;
-        let mut hide_panel = false;
         let mut toggle_expanded = false;
         let active = self.workspaces.panel.active_tab;
-        let open_tabs = self.workspaces.panel.open_tabs().to_vec();
-        let menu_views = self.work_panel_menu_views();
-        let show_focus = self.shell.screen != super::Screen::Tools;
-
-        ui.horizontal(|ui| {
-            let controls_width = 28.0 * 2.0
-                + if show_focus { 32.0 } else { 0.0 }
-                + 32.0
-                + ui.spacing().item_spacing.x * 3.0;
-            let tabs_width = (ui.available_width() - controls_width).max(1.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(tabs_width, 34.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_width(tabs_width);
-                    egui::ScrollArea::horizontal()
-                        .id_salt("work-panel-open-tabs")
-                        .auto_shrink([false, true])
-                        .max_height(36.0)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                for tab in open_tabs.iter().copied() {
-                                    let selected = active == tab;
-                                    let compact = tabs_width < 390.0;
-                                    let label = if compact {
-                                        tab.compact_label()
-                                    } else {
-                                        tab.label()
-                                    };
-                                    egui::Frame::new()
-                                        .fill(if selected {
-                                            ui.visuals().selection.bg_fill
-                                        } else {
-                                            ui.visuals().faint_bg_color
-                                        })
-                                        .stroke(if selected {
-                                            ui.visuals().selection.stroke
-                                        } else {
-                                            ui.visuals().widgets.noninteractive.bg_stroke
-                                        })
-                                        .corner_radius(egui::CornerRadius::same(6))
-                                        .inner_margin(egui::Margin::symmetric(5, 2))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                if ui.selectable_label(selected, label).clicked() {
-                                                    requested_tab = Some(tab);
-                                                }
-                                                if tab != RightPanelTab::Home
-                                                    && ui
-                                                        .small_button("×")
-                                                        .on_hover_text(work_panel_close_tooltip(
-                                                            tab,
-                                                        ))
-                                                        .clicked()
-                                                {
-                                                    closed_tab = Some(tab);
-                                                }
-                                            });
-                                        });
-                                }
-                            });
-                        });
-                },
-            );
-            ui.menu_button("+", |ui| {
-                ui.label(
-                    egui::RichText::new("OUVRIR UN ONGLET")
-                        .size(10.0)
-                        .strong()
-                        .color(ui.visuals().weak_text_color()),
-                );
-                ui.separator();
-                for tab in menu_views.iter().copied() {
-                    let label = if tab == RightPanelTab::Browser {
-                        "Navigateur intégré"
-                    } else {
-                        tab.label()
-                    };
-                    if ui
-                        .selectable_label(self.workspaces.panel.is_tab_open(tab), label)
-                        .clicked()
-                    {
-                        requested_tab = Some(tab);
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if ui.button("Nouveau terminal").clicked() {
-                    new_terminal = true;
-                    ui.close();
-                }
-                if ui.button("Ouvrir une image ou une vidéo…").clicked() {
-                    open_media = true;
-                    ui.close();
-                }
-            });
-            if show_focus {
-                toggle_expanded =
-                    super::shell_ui::work_panel_focus_button(ui, self.workspaces.panel.expanded)
-                        .clicked();
-            }
-            hide_panel = crate::shell_icons::icon_button(
-                ui,
-                crate::shell_icons::Icon::Close,
-                false,
-                true,
-                "Masquer le panneau et conserver ses onglets ouverts",
-                egui::vec2(28.0, 26.0),
-                None,
-            )
-            .clicked();
-        });
-        if let Some(tab) = closed_tab {
-            match tab {
-                RightPanelTab::Browser => self.workspaces.panel.close_browser(),
-                RightPanelTab::ArtifactPreview => self.close_artifact_video_preview(ctx),
-                RightPanelTab::MediaViewer => self.close_media_viewer(ctx),
-                _ => {
-                    self.workspaces.panel.close_tab(tab);
-                }
-            }
-            ctx.request_repaint();
-        }
-        ui.separator();
 
         if self.shell.screen == super::Screen::Tools
             && self.workspaces.tools_web_workspace.header_visible()
@@ -326,7 +202,17 @@ impl TrackContentApp {
                 }
                 RightPanelTab::Agents => self.agent_conversation_ui(ui, ctx),
                 RightPanelTab::Terminal => {
-                    self.workspaces.panel.terminal.show_in_work_panel(ui, ctx);
+                    let panel_expanded = self.workspaces.panel.expanded;
+                    let show_focus = !matches!(
+                        self.shell.screen,
+                        super::Screen::Tools | super::Screen::Browser
+                    );
+                    toggle_expanded = self.workspaces.panel.terminal.show_in_work_panel(
+                        ui,
+                        ctx,
+                        panel_expanded,
+                        show_focus,
+                    );
                 }
                 RightPanelTab::Journal | RightPanelTab::Ports | RightPanelTab::Output => {
                     *open_history = self.workspaces.panel.utility_views.show(
@@ -397,22 +283,12 @@ impl TrackContentApp {
         if let Some(tab) = requested_tab {
             self.choose_right_panel_tab(tab, ctx);
         }
-        if new_terminal {
-            self.workspaces.panel.terminal.create_tab(ctx);
-            self.choose_right_panel_tab(RightPanelTab::Terminal, ctx);
-        }
-        if open_media {
-            self.open_media_viewer(ctx);
-        }
         if toggle_expanded {
             self.toggle_right_panel_focus(ctx);
         }
-        if hide_panel {
-            self.set_work_panel_visible(false, ctx);
-        }
     }
 
-    fn work_panel_menu_views(&self) -> Vec<RightPanelTab> {
+    pub(super) fn work_panel_menu_views(&self) -> Vec<RightPanelTab> {
         openable_work_panel_views(
             self.artifact_video_preview_available(),
             self.media_viewer.open,
@@ -665,20 +541,6 @@ fn work_panel_view_card(ui: &mut egui::Ui, tab: RightPanelTab) -> egui::Response
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(format!("Ouvrir la vue {}", tab.label()))
-}
-
-fn work_panel_close_tooltip(tab: RightPanelTab) -> &'static str {
-    match tab {
-        RightPanelTab::Home => "Accueil reste ouvert",
-        RightPanelTab::Agents => "Fermer la conversation sans arrêter le canal agents",
-        RightPanelTab::Terminal => "Fermer l’onglet Terminal sans arrêter ses sessions",
-        RightPanelTab::Journal => "Fermer l’onglet Journal",
-        RightPanelTab::Ports => "Fermer l’onglet Ports",
-        RightPanelTab::Output => "Fermer l’onglet Sortie",
-        RightPanelTab::Browser => "Fermer le navigateur intégré",
-        RightPanelTab::ArtifactPreview => "Fermer l’aperçu vidéo",
-        RightPanelTab::MediaViewer => "Fermer la visionneuse média",
-    }
 }
 
 fn work_panel_summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str) {

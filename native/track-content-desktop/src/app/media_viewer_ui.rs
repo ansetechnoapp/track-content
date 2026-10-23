@@ -1,8 +1,99 @@
 //! Read-only image and video viewing for user-selected local files.
 
 use super::{Duration, Path, PathBuf, RightPanelTab, TrackContentApp, TryRecvError, egui};
+use std::future::Future;
+use std::io::Read;
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, mpsc};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread;
+
+#[derive(Default)]
+pub(super) struct MediaViewerIoState {
+    pub(super) generation: u64,
+    project_id: String,
+    dialog_rx: Option<Receiver<Option<PathBuf>>>,
+    dialog_context: Option<MediaViewerIoContext>,
+    image_rx: Option<Receiver<Result<egui::ColorImage, String>>>,
+    image_context: Option<(MediaViewerIoContext, PathBuf)>,
+    retry_image: Option<(MediaViewerIoContext, PathBuf)>,
+    video_context: Option<MediaViewerIoContext>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MediaViewerIoContext {
+    project_id: String,
+    generation: u64,
+}
+
+struct ThreadWake {
+    thread: thread::Thread,
+    context: egui::Context,
+}
+
+impl Wake for ThreadWake {
+    fn wake(self: Arc<Self>) {
+        self.thread.unpark();
+        self.context.request_repaint();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.thread.unpark();
+        self.context.request_repaint();
+    }
+}
+
+fn block_on_ui_future<F: Future>(future: F, context: egui::Context) -> F::Output {
+    let waker = Waker::from(Arc::new(ThreadWake {
+        thread: thread::current(),
+        context,
+    }));
+    let mut task_context = Context::from_waker(&waker);
+    let mut future = Box::pin(future);
+    loop {
+        match future.as_mut().poll(&mut task_context) {
+            Poll::Ready(output) => return output,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
+pub(super) fn spawn_ui_worker<T, F>(
+    context: egui::Context,
+    name: &'static str,
+    work: F,
+) -> Result<Receiver<T>, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let result = work();
+            let _ = sender.send(result);
+            context.request_repaint();
+        })
+        .map_err(|error| format!("Impossible de démarrer l’opération en arrière-plan : {error}"))?;
+    Ok(receiver)
+}
+
+pub(super) fn spawn_ui_future<T, F>(
+    context: egui::Context,
+    name: &'static str,
+    future: F,
+) -> Result<Receiver<T>, String>
+where
+    T: Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+{
+    let wake_context = context.clone();
+    spawn_ui_worker(context, name, move || {
+        block_on_ui_future(future, wake_context)
+    })
+}
 
 const MEDIA_VIEWER_IMAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MEDIA_VIEWER_IMAGE_MAX_PIXELS: u64 = 24_000_000;
@@ -21,6 +112,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn render_media_viewer(&mut self, ui: &mut egui::Ui) {
+        self.poll_media_viewer_io(ui.ctx());
         self.poll_media_viewer_duration(ui.ctx());
 
         let mut pick_file = false;
@@ -41,6 +133,12 @@ impl TrackContentApp {
 
         if let Some(error) = &self.media_viewer.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if self.media_viewer.io.dialog_rx.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Sélection du fichier en cours…");
+            });
         }
 
         let Some(path) = self.media_viewer.path.clone() else {
@@ -70,11 +168,20 @@ impl TrackContentApp {
                     ui.label("Lecture des informations de la vidéo…");
                 });
             }
-            if let Some(error) = &self.media_viewer.video_duration_error {
+            if let Some(error) = self.media_viewer.video_duration_error.clone() {
                 ui.colored_label(
                     crate::ui_theme::error(ui),
                     format!("{error} La durée est estimée à cinq minutes."),
                 );
+                if self.media_viewer.video_duration_rx.is_none()
+                    && ui
+                        .button("Réessayer la lecture des informations vidéo")
+                        .clicked()
+                {
+                    self.media_viewer.video_duration_error = None;
+                    let io_context = self.begin_media_viewer_io_request();
+                    self.start_video_duration_probe(path.clone(), io_context, ui.ctx());
+                }
             }
             if self.media_viewer.video_duration_limited {
                 ui.small("La durée dépasse la limite de lecture de 24 heures.");
@@ -105,6 +212,28 @@ impl TrackContentApp {
                     );
                 });
             }
+            if self.media_viewer.io.image_rx.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Lecture et décodage de l’image en arrière-plan…");
+                });
+            }
+        } else if self.media_viewer.io.image_rx.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Lecture et décodage de l’image en arrière-plan…");
+            });
+        }
+        if self.media_viewer.error.is_some()
+            && self
+                .media_viewer
+                .io
+                .retry_image
+                .as_ref()
+                .is_some_and(|(_, retry_path)| self.media_viewer.path.as_ref() == Some(retry_path))
+            && ui.button("Réessayer la lecture de l’image").clicked()
+        {
+            self.retry_media_viewer_image(ui.ctx());
         }
 
         if pick_file {
@@ -116,6 +245,13 @@ impl TrackContentApp {
     }
 
     pub(super) fn close_media_viewer(&mut self, ctx: &egui::Context) {
+        self.media_viewer.io.generation = self.media_viewer.io.generation.wrapping_add(1);
+        self.media_viewer.io.dialog_rx = None;
+        self.media_viewer.io.dialog_context = None;
+        self.media_viewer.io.image_rx = None;
+        self.media_viewer.io.image_context = None;
+        self.media_viewer.io.retry_image = None;
+        self.media_viewer.io.video_context = None;
         self.stop_media_viewer_playback();
         self.media_viewer.open = false;
         self.media_viewer.path = None;
@@ -142,26 +278,42 @@ impl TrackContentApp {
     }
 
     fn pick_media_viewer_file(&mut self, ctx: &egui::Context) {
-        if let Some(path) = rfd::FileDialog::new()
+        if self.media_viewer.io.dialog_rx.is_some() {
+            return;
+        }
+        let io_context = self.begin_media_viewer_io_request();
+        let picker = rfd::AsyncFileDialog::new()
             .set_title("Ouvrir une image ou une vidéo")
             .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
             .add_filter(
                 "Vidéos",
                 &["mp4", "mov", "mkv", "avi", "webm", "m4v", "mpeg", "mpg"],
-            )
-            .pick_file()
-        {
-            self.load_media_viewer_file(path, ctx);
+            );
+        let future = async move {
+            picker
+                .pick_file()
+                .await
+                .map(|file| file.path().to_path_buf())
+        };
+        match spawn_ui_future(ctx.clone(), "media-viewer-file-dialog", future) {
+            Ok(receiver) => {
+                self.media_viewer.io.dialog_context = Some(io_context);
+                self.media_viewer.io.dialog_rx = Some(receiver);
+                self.media_viewer.error = None;
+            }
+            Err(error) => self.media_viewer.error = Some(error),
         }
+        ctx.request_repaint();
     }
 
     fn load_media_viewer_file(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let io_context = self.begin_media_viewer_io_request();
         self.stop_media_viewer_player();
         self.media_viewer.open = true;
         self.media_viewer.path = Some(path.clone());
-        self.media_viewer.image_texture = None;
         self.media_viewer.video_duration_ms = None;
         self.media_viewer.video_duration_rx = None;
+        self.media_viewer.io.video_context = None;
         self.media_viewer.video_duration_error = None;
         self.media_viewer.video_duration_limited = false;
         self.media_viewer.error = None;
@@ -175,12 +327,10 @@ impl TrackContentApp {
         if is_video_path(&path) {
             self.media_viewer.player.external_video_path = Some(path.clone());
             self.media_viewer.player.external_duration_ms = Some(MEDIA_VIEWER_FALLBACK_DURATION_MS);
-            self.start_video_duration_probe(path);
+            self.start_video_duration_probe(path, io_context, ctx);
         } else if is_image_path(&path) {
-            match load_image_texture(ctx, &path) {
-                Ok(texture) => self.media_viewer.image_texture = Some((path, texture)),
-                Err(error) => self.media_viewer.error = Some(error),
-            }
+            self.media_viewer.io.retry_image = Some((io_context.clone(), path.clone()));
+            self.start_media_viewer_image_load(path, io_context, ctx);
         } else {
             self.media_viewer.error = Some(
                 "Ce format n’est pas pris en charge. Choisis une image ou une vidéo courante."
@@ -190,21 +340,163 @@ impl TrackContentApp {
         ctx.request_repaint();
     }
 
-    fn start_video_duration_probe(&mut self, path: PathBuf) {
-        let executable = ffprobe_executable();
-        let (sender, receiver) = mpsc::channel();
-        self.media_viewer.video_duration_rx = Some(receiver);
-        let spawn = std::thread::Builder::new()
-            .name("desktop-media-duration-probe".to_owned())
-            .spawn(move || {
-                let result = probe_video_duration(&executable, &path);
-                let _ = sender.send(result);
-            });
-        if let Err(error) = spawn {
+    fn start_video_duration_probe(
+        &mut self,
+        path: PathBuf,
+        io_context: MediaViewerIoContext,
+        ctx: &egui::Context,
+    ) {
+        let probe_path = path.clone();
+        let result = spawn_ui_worker(ctx.clone(), "desktop-media-duration-probe", move || {
+            let executable = ffprobe_executable();
+            probe_video_duration(&executable, &probe_path)
+        });
+        match result {
+            Ok(receiver) => {
+                self.media_viewer.io.video_context = Some(io_context);
+                self.media_viewer.video_duration_rx = Some(receiver);
+            }
+            Err(error) => {
+                self.media_viewer.io.video_context = None;
+                self.media_viewer.video_duration_rx = None;
+                self.media_viewer.video_duration_error = Some(format!(
+                    "Impossible de démarrer la lecture des informations vidéo : {error}."
+                ));
+            }
+        }
+    }
+
+    fn begin_media_viewer_io_request(&mut self) -> MediaViewerIoContext {
+        let project_id = self.shell.project_id.clone();
+        let io = &mut self.media_viewer.io;
+        io.generation = io.generation.wrapping_add(1).max(1);
+        io.project_id = project_id.clone();
+        MediaViewerIoContext {
+            project_id,
+            generation: io.generation,
+        }
+    }
+
+    fn media_viewer_io_context_is_current(&self, context: &MediaViewerIoContext) -> bool {
+        context.project_id == self.shell.project_id
+            && context.project_id == self.media_viewer.io.project_id
+            && context.generation == self.media_viewer.io.generation
+    }
+
+    fn start_media_viewer_image_load(
+        &mut self,
+        path: PathBuf,
+        io_context: MediaViewerIoContext,
+        ctx: &egui::Context,
+    ) {
+        let worker_path = path.clone();
+        match spawn_ui_worker(ctx.clone(), "media-viewer-image-decode", move || {
+            decode_image_file(&worker_path)
+        }) {
+            Ok(receiver) => {
+                self.media_viewer.io.image_context = Some((io_context, path));
+                self.media_viewer.io.image_rx = Some(receiver);
+                self.media_viewer.error = None;
+            }
+            Err(error) => self.media_viewer.error = Some(error),
+        }
+    }
+
+    fn retry_media_viewer_image(&mut self, ctx: &egui::Context) {
+        let Some((io_context, path)) = self.media_viewer.io.retry_image.clone() else {
+            return;
+        };
+        if self.media_viewer.io.image_rx.is_some()
+            || !self.media_viewer_io_context_is_current(&io_context)
+            || self.media_viewer.path.as_ref() != Some(&path)
+        {
+            return;
+        }
+        self.start_media_viewer_image_load(path, io_context, ctx);
+    }
+
+    fn poll_media_viewer_io(&mut self, ctx: &egui::Context) {
+        if self.media_viewer.io.project_id != self.shell.project_id {
+            let had_pending = self.media_viewer.io.dialog_rx.is_some()
+                || self.media_viewer.io.image_rx.is_some()
+                || self.media_viewer.io.video_context.is_some();
+            self.media_viewer.io.project_id = self.shell.project_id.clone();
+            self.media_viewer.io.generation = self.media_viewer.io.generation.wrapping_add(1);
+            self.media_viewer.io.dialog_rx = None;
+            self.media_viewer.io.dialog_context = None;
+            self.media_viewer.io.image_rx = None;
+            self.media_viewer.io.image_context = None;
+            self.media_viewer.io.retry_image = None;
+            self.media_viewer.io.video_context = None;
             self.media_viewer.video_duration_rx = None;
-            self.media_viewer.video_duration_error = Some(format!(
-                "Impossible de démarrer la lecture des informations vidéo : {error}."
-            ));
+            if had_pending {
+                self.media_viewer.error =
+                    Some("La lecture a été écartée parce que le projet actif a changé.".to_owned());
+            }
+        }
+
+        let dialog_result = self
+            .media_viewer
+            .io
+            .dialog_rx
+            .as_ref()
+            .map(Receiver::try_recv);
+        match dialog_result {
+            Some(Ok(path)) => {
+                let context = self.media_viewer.io.dialog_context.take();
+                self.media_viewer.io.dialog_rx = None;
+                if let Some(context) = context
+                    && self.media_viewer_io_context_is_current(&context)
+                    && let Some(path) = path
+                {
+                    self.load_media_viewer_file(path, ctx);
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.media_viewer.io.dialog_context = None;
+                self.media_viewer.io.dialog_rx = None;
+                self.media_viewer.error =
+                    Some("La boîte de dialogue s’est arrêtée sans résultat.".to_owned());
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
+        let image_result = self
+            .media_viewer
+            .io
+            .image_rx
+            .as_ref()
+            .map(Receiver::try_recv);
+        match image_result {
+            Some(Ok(decoded)) => {
+                self.media_viewer.io.image_rx = None;
+                let context = self.media_viewer.io.image_context.take();
+                if let Some((context, path)) = context
+                    && self.media_viewer_io_context_is_current(&context)
+                    && self.media_viewer.path.as_ref() == Some(&path)
+                {
+                    match decoded {
+                        Ok(image) => {
+                            let texture = ctx.load_texture(
+                                format!("media-viewer-{}", uuid::Uuid::new_v4()),
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            self.media_viewer.image_texture = Some((path, texture));
+                            self.media_viewer.io.retry_image = None;
+                            self.media_viewer.error = None;
+                        }
+                        Err(error) => self.media_viewer.error = Some(error),
+                    }
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.media_viewer.io.image_rx = None;
+                self.media_viewer.io.image_context = None;
+                self.media_viewer.error =
+                    Some("La lecture de l’image s’est arrêtée sans résultat.".to_owned());
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
         }
     }
 
@@ -226,6 +518,13 @@ impl TrackContentApp {
             return;
         };
         self.media_viewer.video_duration_rx = None;
+        let context = self.media_viewer.io.video_context.take();
+        if !context
+            .as_ref()
+            .is_some_and(|context| self.media_viewer_io_context_is_current(context))
+        {
+            return;
+        }
         match result {
             Ok(duration_ms) => {
                 let limited = duration_ms > MEDIA_VIEWER_MAX_DURATION_MS;
@@ -262,7 +561,7 @@ fn is_video_path(path: &Path) -> bool {
     )
 }
 
-fn load_image_texture(ctx: &egui::Context, path: &Path) -> Result<egui::TextureHandle, String> {
+fn decode_image_file(path: &Path) -> Result<egui::ColorImage, String> {
     let metadata =
         std::fs::metadata(path).map_err(|error| format!("Impossible de lire l’image : {error}"))?;
     if !metadata.is_file() {
@@ -279,17 +578,23 @@ fn load_image_texture(ctx: &egui::Context, path: &Path) -> Result<egui::TextureH
     if pixels == 0 || pixels > MEDIA_VIEWER_IMAGE_MAX_PIXELS {
         return Err("L’image dépasse la limite de 24 millions de pixels.".to_owned());
     }
-    let bytes = std::fs::read(path)
+    let mut reader = std::fs::File::open(path)
+        .map_err(|error| format!("Impossible d’ouvrir les données de l’image : {error}"))?
+        .take(MEDIA_VIEWER_IMAGE_MAX_BYTES.saturating_add(1));
+    let mut bytes = Vec::with_capacity(metadata.len().min(MEDIA_VIEWER_IMAGE_MAX_BYTES) as usize);
+    reader
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("Impossible de lire les données de l’image : {error}"))?;
+    if bytes.len() as u64 > MEDIA_VIEWER_IMAGE_MAX_BYTES {
+        return Err("L’image dépasse la limite de lecture de 32 Mio.".to_owned());
+    }
     let decoded = image::load_from_memory(&bytes)
         .map_err(|error| format!("Le format de l’image n’est pas lisible : {error}"))?
         .to_rgba8();
     let size = [decoded.width() as usize, decoded.height() as usize];
-    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
-    Ok(ctx.load_texture(
-        format!("media-viewer-{}", uuid::Uuid::new_v4()),
-        color_image,
-        egui::TextureOptions::LINEAR,
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        decoded.as_raw(),
     ))
 }
 

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::{self, OpenOptions},
     io::Write,
     path::{Component, Path, PathBuf},
@@ -20,6 +21,7 @@ const MAX_DESIGN_IMAGE_BYTES: usize = 48 * 1024 * 1024;
 const MAX_DESIGN_PIXELS: u64 = 80_000_000;
 const DESIGN_CLAIM_LEASE_MS: i64 = 15 * 60 * 1000;
 const MAX_EVENTS_PAGE: u32 = 100;
+pub const REQUIRED_DESIGN_FRAMES_PER_SCENE: usize = 12;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -219,6 +221,28 @@ pub struct DesignScene {
     pub title: String,
     pub state: String,
     pub frames: Vec<DesignFrame>,
+}
+
+impl DesignScene {
+    pub fn has_required_frame_set(&self) -> bool {
+        if self.frames.len() != REQUIRED_DESIGN_FRAMES_PER_SCENE || self.state == "preparing" {
+            return false;
+        }
+
+        let mut sequences = [false; REQUIRED_DESIGN_FRAMES_PER_SCENE];
+        let mut image_hashes = HashSet::with_capacity(REQUIRED_DESIGN_FRAMES_PER_SCENE);
+        for frame in &self.frames {
+            if !(1..=REQUIRED_DESIGN_FRAMES_PER_SCENE as u32).contains(&frame.sequence) {
+                return false;
+            }
+            let slot = &mut sequences[(frame.sequence - 1) as usize];
+            if *slot || !image_hashes.insert(frame.current.sha256.to_ascii_lowercase()) {
+                return false;
+            }
+            *slot = true;
+        }
+        sequences.into_iter().all(|present| present)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -497,16 +521,15 @@ impl DesignStore {
                 |row| row.get(0),
             )
             .map_err(|error| format!("Impossible de vérifier les corrections encore ouvertes : {error}"))?;
-        let missing_scene = scenes.is_empty()
-            || scenes
-                .iter()
-                .any(|scene| scene.state == "preparing" || scene.frames.is_empty());
+        let incomplete_scene = scenes.iter().find(|scene| !scene.has_required_frame_set());
         let any_missing_file = scenes
             .iter()
             .flat_map(|scene| &scene.frames)
             .any(|frame| !frame.current.image_available);
-        let block_reason = if missing_scene {
-            Some("Chaque scène prévue doit avoir au moins une image de conception.".into())
+        let block_reason = if scenes.is_empty() {
+            Some("La planche doit contenir au moins une scène.".into())
+        } else if let Some(scene) = incomplete_scene {
+            Some(Self::scene_frame_requirement_reason(scene))
         } else if any_missing_file {
             Some("Une image de la planche est introuvable dans le dossier canonique.".into())
         } else if current_open > 0 {
@@ -522,11 +545,33 @@ impl DesignStore {
             revision,
             approved_revision,
             approved_at_ms,
-            approval_current: approved_revision == Some(revision),
+            approval_current: approved_revision == Some(revision) && block_reason.is_none(),
             can_approve: block_reason.is_none(),
             block_reason,
             scenes,
         })
+    }
+
+    fn scene_frame_requirement_reason(scene: &DesignScene) -> String {
+        let count = scene.frames.len();
+        let required = REQUIRED_DESIGN_FRAMES_PER_SCENE;
+        if count < required {
+            format!(
+                "La scène « {} » doit présenter exactement {required} frames distinctes ({count}/{required}); il en manque {}.",
+                scene.title,
+                required - count,
+            )
+        } else if count > required {
+            format!(
+                "La scène « {} » contient {count} frames; exactement {required}, ordonnées de 1 à {required}, sont attendues.",
+                scene.title,
+            )
+        } else {
+            format!(
+                "La scène « {} » doit avoir une image distincte à chacun des rangs 1 à {required}.",
+                scene.title,
+            )
+        }
     }
 
     fn revisions_for_frame(
@@ -895,6 +940,20 @@ impl DesignStore {
             }
             proposed_frame_id.clone()
         };
+
+        let duplicate_current_image: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM studio_design_frames f JOIN studio_design_revisions r ON r.project_id=f.project_id AND r.frame_id=f.frame_id WHERE f.project_id=?1 AND f.scene_id=?2 AND f.frame_id<>?3 AND r.revision_number=(SELECT max(r2.revision_number) FROM studio_design_revisions r2 WHERE r2.project_id=f.project_id AND r2.frame_id=f.frame_id) AND lower(r.sha256)=lower(?4))",
+                params![request.project_id, scene_id, frame_id, request.sha256],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|error| format!("Impossible de vérifier que les frames sont distinctes : {error}"))?
+            != 0;
+        if duplicate_current_image {
+            return Err(
+                "Chaque frame d’une scène doit avoir une image distincte; cette image existe déjà dans la scène.".into(),
+            );
+        }
 
         let (revision_number, previous_revision_id): (u32, Option<String>) = tx
             .query_row(
@@ -1509,14 +1568,78 @@ impl DesignStore {
         if scene_count == 0 {
             return Err("La planche ne contient aucune scène.".into());
         }
-        let missing_scene: Option<String> = tx
-            .query_row("SELECT s.title FROM studio_design_scenes s WHERE s.project_id=?1 AND (s.state='preparing' OR NOT EXISTS(SELECT 1 FROM studio_design_frames f JOIN studio_design_revisions r ON r.frame_id=f.frame_id WHERE f.scene_id=s.scene_id)) ORDER BY s.sequence LIMIT 1", [project_id], |row| row.get(0))
+        let incomplete_scene: Option<(
+            String,
+            String,
+            i64,
+            i64,
+            i64,
+            i64,
+            Option<u32>,
+            Option<u32>,
+        )> = tx
+            .query_row(
+                "SELECT s.title,s.state,COUNT(DISTINCT f.frame_id),COUNT(DISTINCT f.sequence),COUNT(DISTINCT lower(r.sha256)),COUNT(DISTINCT r.frame_id),MIN(f.sequence),MAX(f.sequence) FROM studio_design_scenes s LEFT JOIN studio_design_frames f ON f.project_id=s.project_id AND f.scene_id=s.scene_id LEFT JOIN studio_design_revisions r ON r.project_id=f.project_id AND r.frame_id=f.frame_id AND r.revision_number=(SELECT max(r2.revision_number) FROM studio_design_revisions r2 WHERE r2.project_id=f.project_id AND r2.frame_id=f.frame_id) WHERE s.project_id=?1 GROUP BY s.scene_id,s.title,s.state,s.sequence HAVING s.state='preparing' OR COUNT(DISTINCT f.frame_id)<>?2 OR COUNT(DISTINCT f.sequence)<>?2 OR COUNT(DISTINCT lower(r.sha256))<>?2 OR COUNT(DISTINCT r.frame_id)<>?2 OR MIN(f.sequence)<>1 OR MAX(f.sequence)<>?2 ORDER BY s.sequence LIMIT 1",
+                params![project_id, REQUIRED_DESIGN_FRAMES_PER_SCENE as i64],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                    ))
+                },
+            )
             .optional()
-            .map_err(|error| error.to_string())?;
-        if let Some(title) = missing_scene {
-            return Err(format!(
-                "La scène « {title} » doit recevoir au moins une image de conception."
-            ));
+            .map_err(|error| format!("Impossible de vérifier les douze frames de chaque scène : {error}"))?;
+        if let Some((
+            title,
+            state,
+            frame_count,
+            sequence_count,
+            distinct_images,
+            current_images,
+            min_order,
+            max_order,
+        )) = incomplete_scene
+        {
+            let required = REQUIRED_DESIGN_FRAMES_PER_SCENE as i64;
+            let reason = if frame_count < required {
+                format!(
+                    "La scène « {title} » doit présenter exactement {required} frames distinctes ({frame_count}/{required}); il en manque {}.",
+                    required - frame_count
+                )
+            } else if frame_count > required {
+                format!(
+                    "La scène « {title} » contient {frame_count} frames; exactement {required}, ordonnées de 1 à {required}, sont attendues."
+                )
+            } else if current_images < required {
+                format!(
+                    "La scène « {title} » doit avoir une image courante pour chacune de ses {required} frames."
+                )
+            } else if distinct_images < required {
+                format!(
+                    "La scène « {title} » doit présenter {required} images distinctes; au moins deux frames ont le même fichier image."
+                )
+            } else if sequence_count != required
+                || min_order != Some(1)
+                || max_order != Some(required as u32)
+            {
+                format!(
+                    "Les frames de la scène « {title} » doivent utiliser une fois chacun les rangs 1 à {required}."
+                )
+            } else if state == "preparing" {
+                format!("La scène « {title} » est encore en préparation.")
+            } else {
+                format!(
+                    "La scène « {title} » doit présenter exactement {required} frames distinctes."
+                )
+            };
+            return Err(reason);
         }
         let open_comments: i64 = tx
             .query_row("SELECT count(*) FROM studio_design_comments WHERE project_id=?1 AND kind IN ('correct','redo') AND status IN ('pending','in_progress','to_verify','blocked')", [project_id], |row| row.get(0))
@@ -1578,7 +1701,7 @@ impl DesignStore {
         project_id: &str,
     ) -> Result<DesignApprovalReceipt, String> {
         let board = self.board(project_id)?;
-        if board.approved_revision != Some(board.revision) {
+        if !board.approval_current {
             return Err(board.block_reason.unwrap_or_else(|| {
                 "La planche doit être validée à sa révision courante avant l’animation.".into()
             }));
@@ -1803,6 +1926,11 @@ fn validate_present_request(request: &DesignPresentRequest) -> Result<(), String
         || request.frame_order > 500
     {
         return Err("L’ordre de scène ou de frame est hors limites.".into());
+    }
+    if request.frame_id.is_none() && request.frame_order > REQUIRED_DESIGN_FRAMES_PER_SCENE as u32 {
+        return Err(format!(
+            "Une nouvelle scène accepte douze frames distinctes, numérotées de 1 à {REQUIRED_DESIGN_FRAMES_PER_SCENE}."
+        ));
     }
     if !matches!(request.origin.as_str(), "agent" | "user") {
         return Err("origin doit être agent ou user.".into());
@@ -2437,6 +2565,46 @@ mod tests {
                 "",
             ))
             .unwrap();
+        let incomplete_board = store.board(PROJECT_ID).unwrap();
+        assert!(!incomplete_board.can_approve);
+        assert!(!incomplete_board.scenes[0].has_required_frame_set());
+        assert!(store.approve_board(PROJECT_ID).is_err());
+        assert!(store.require_current_approval(PROJECT_ID).is_err());
+
+        let (duplicate_path, duplicate_sha) =
+            png_source(&root, "duplicate-frame.png", [15, 40, 60, 255]);
+        let mut duplicate_request = present_request(
+            &planned,
+            duplicate_path,
+            duplicate_sha,
+            None,
+            Some(incomplete_board.revision),
+            None,
+            "",
+        );
+        duplicate_request.frame_order = 2;
+        assert!(store.present(&duplicate_request).is_err());
+
+        for frame_order in 2..=REQUIRED_DESIGN_FRAMES_PER_SCENE as u32 {
+            let (frame_path, frame_sha) = png_source(
+                &root,
+                &format!("frame-{frame_order}.png"),
+                [frame_order as u8, 200, 20, 255],
+            );
+            let expected_board_revision = store.board(PROJECT_ID).unwrap().revision;
+            let mut request = present_request(
+                &planned,
+                frame_path,
+                frame_sha,
+                None,
+                Some(expected_board_revision),
+                None,
+                "",
+            );
+            request.frame_order = frame_order;
+            store.present(&request).unwrap();
+        }
+
         let draft = DesignCommentDraft {
             project_id: PROJECT_ID.into(),
             revision_id: v1.revision.revision_id.clone(),
@@ -2466,6 +2634,11 @@ mod tests {
 
         let initial_board = store.board(PROJECT_ID).unwrap();
         assert!(initial_board.can_approve);
+        assert!(initial_board.scenes[0].has_required_frame_set());
+        assert_eq!(
+            initial_board.scenes[0].frames.len(),
+            REQUIRED_DESIGN_FRAMES_PER_SCENE
+        );
         assert_eq!(initial_board.scenes[0].frames[0].revisions.len(), 1);
         assert!(store.require_current_approval(PROJECT_ID).is_err());
         let approved_v1 = store.approve_board(PROJECT_ID).unwrap();

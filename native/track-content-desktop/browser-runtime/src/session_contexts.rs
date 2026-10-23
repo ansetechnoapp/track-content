@@ -29,10 +29,22 @@ impl SessionContexts {
             return Err("CEF refuse plus de 32 contextes de session.".into());
         }
         if session_id == "default" {
+            let path = profile.join("Default");
+            std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+            validate_session_cache_path(session_id, profile, &path, &path, &self.cache_paths)?;
             let context = request_context_get_global_context()
                 .ok_or_else(|| "Contexte CEF historique indisponible.".to_owned())?;
-            self.cache_paths
-                .insert(session_id.to_owned(), profile.join("Default"));
+            let actual_path = CefString::from(&context.cache_path()).to_string();
+            if !actual_path.is_empty() {
+                validate_session_cache_path(
+                    session_id,
+                    profile,
+                    &path,
+                    Path::new(&actual_path),
+                    &self.cache_paths,
+                )?;
+            }
+            self.cache_paths.insert(session_id.to_owned(), path);
             self.contexts.insert(session_id.to_owned(), context);
             return Ok(());
         }
@@ -41,6 +53,7 @@ impl SessionContexts {
         // child level so the cache is persistent and accepted by CEF.
         let path = session_cache_path(profile, session_id);
         std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        validate_session_cache_path(session_id, profile, &path, &path, &self.cache_paths)?;
         let settings = RequestContextSettings {
             cache_path: CefString::from(path.to_string_lossy().as_ref()),
             persist_session_cookies: 1,
@@ -49,11 +62,13 @@ impl SessionContexts {
         let context = request_context_create_context(Some(&settings), None)
             .ok_or_else(|| "Création du contexte isolé CEF impossible.".to_owned())?;
         let actual_path = CefString::from(&context.cache_path()).to_string();
-        if actual_path.is_empty() {
-            return Err(format!(
-                "CEF n’a pas accepté le profil persistant de la session {session_id}."
-            ));
-        }
+        validate_session_cache_path(
+            session_id,
+            profile,
+            &path,
+            Path::new(&actual_path),
+            &self.cache_paths,
+        )?;
         self.cache_paths.insert(session_id.to_owned(), path);
         self.contexts.insert(session_id.to_owned(), context);
         Ok(())
@@ -75,11 +90,11 @@ impl SessionContexts {
         let actual_path = CefString::from(&context.cache_path()).to_string();
         let path_matches = if actual_path.is_empty() {
             Vec::new()
-        } else if let Some(actual_key) = canonical_cache_key(Path::new(&actual_path)) {
+        } else if let Some(actual_key) = cache_path_key(Path::new(&actual_path)) {
             self.cache_paths
                 .iter()
                 .filter_map(|(session_id, path)| {
-                    (canonical_cache_key(path).as_deref() == Some(actual_key.as_str()))
+                    (cache_path_key(path).as_deref() == Some(actual_key.as_str()))
                         .then(|| session_id.clone())
                 })
                 .collect::<Vec<_>>()
@@ -87,25 +102,20 @@ impl SessionContexts {
             Vec::new()
         };
 
-        let resolved = match (same_contexts.as_slice(), path_matches.as_slice()) {
-            // An exact, unique profile path can disambiguate contexts when CEF
-            // reports more than one IsSame match.
-            (same, [session_id]) if same.is_empty() || same.contains(session_id) => {
-                Some(session_id.clone())
-            }
-            // Fall back to object identity when a path is absent or ambiguous.
-            ([session_id], paths) if paths.is_empty() || paths.contains(session_id) => {
-                Some(session_id.clone())
-            }
-            _ => None,
-        };
-
-        resolved
+        resolve_session_id(&same_contexts, &path_matches)
     }
 }
 
-fn canonical_cache_key(path: &Path) -> Option<String> {
-    let resolved = std::fs::canonicalize(path).ok()?;
+fn cache_path_key(path: &Path) -> Option<String> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let resolved = std::fs::canonicalize(&path).unwrap_or(path);
     Some(
         resolved
             .to_string_lossy()
@@ -115,14 +125,72 @@ fn canonical_cache_key(path: &Path) -> Option<String> {
     )
 }
 
+fn validate_session_cache_path(
+    session_id: &str,
+    profile: &Path,
+    expected_path: &Path,
+    actual_path: &Path,
+    registered_paths: &HashMap<String, PathBuf>,
+) -> Result<(), String> {
+    let expected_key = cache_path_key(expected_path)
+        .ok_or_else(|| format!("Profil persistant introuvable pour la session {session_id}."))?;
+    let actual_key = cache_path_key(actual_path)
+        .ok_or_else(|| format!("Profil CEF impossible à vérifier pour la session {session_id}."))?;
+    if actual_key != expected_key {
+        eprintln!(
+            "CEF session profile mismatch: session={session_id}, expected={}, actual={}",
+            expected_path.display(),
+            actual_path.display()
+        );
+        return Err(format!(
+            "CEF a associé la session {session_id} à un autre profil; ouverture bloquée pour éviter le partage de cookies et de données locales."
+        ));
+    }
+
+    let default_key = cache_path_key(&profile.join("Default"))
+        .ok_or("Profil CEF historique impossible à vérifier.")?;
+    if session_id != "default" && expected_key == default_key {
+        return Err(format!(
+            "Le profil de la session {session_id} correspond à Personnel; ouverture bloquée pour éviter le partage de données."
+        ));
+    }
+
+    if registered_paths.iter().any(|(registered_id, path)| {
+        registered_id != session_id
+            && cache_path_key(path).as_deref() == Some(expected_key.as_str())
+    }) {
+        return Err(format!(
+            "Le profil de la session {session_id} est déjà utilisé par une autre session; ouverture bloquée pour éviter le partage de données."
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_session_id(same_contexts: &[String], path_matches: &[String]) -> Option<String> {
+    match (same_contexts, path_matches) {
+        // A unique profile path can disambiguate CEF's ambiguous IsSame result.
+        (same, [session_id]) if same.is_empty() || same.contains(session_id) => {
+            Some(session_id.clone())
+        }
+        // A unique identity can resolve a missing or ambiguous path only when
+        // the path does not contradict that identity.
+        ([session_id], paths) if paths.is_empty() || paths.contains(session_id) => {
+            Some(session_id.clone())
+        }
+        _ => None,
+    }
+}
+
 fn session_cache_path(profile: &Path, session_id: &str) -> std::path::PathBuf {
     profile.join(session_id)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::session_cache_path;
-    use std::path::Path;
+    use super::{
+        cache_path_key, resolve_session_id, session_cache_path, validate_session_cache_path,
+    };
+    use std::{collections::HashMap, path::Path};
 
     #[test]
     fn persistent_session_cache_is_a_direct_root_child() {
@@ -133,5 +201,101 @@ mod tests {
             path.file_name().and_then(|name| name.to_str()),
             Some("731f4165-c4b5-488e-9d15-3fda5023c183")
         );
+    }
+
+    #[test]
+    fn ambiguous_cef_identity_is_resolved_by_one_matching_profile_path() {
+        let same_contexts = vec!["default".to_owned(), "research".to_owned()];
+        let path_matches = vec!["research".to_owned()];
+
+        assert_eq!(
+            resolve_session_id(&same_contexts, &path_matches),
+            Some("research".to_owned())
+        );
+    }
+
+    #[test]
+    fn contradictory_identity_and_profile_path_are_rejected() {
+        let same_contexts = vec!["research".to_owned()];
+        let path_matches = vec!["default".to_owned()];
+
+        assert_eq!(resolve_session_id(&same_contexts, &path_matches), None);
+    }
+
+    #[test]
+    fn unique_identity_can_resolve_an_ambiguous_but_matching_path_set() {
+        let same_contexts = vec!["research".to_owned()];
+        let path_matches = vec!["research".to_owned(), "other".to_owned()];
+
+        assert_eq!(
+            resolve_session_id(&same_contexts, &path_matches),
+            Some("research".to_owned())
+        );
+    }
+
+    #[test]
+    fn registration_rejects_a_cef_profile_mismatch_or_a_shared_profile() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "browser-session-paths-{}-{nonce}",
+            std::process::id()
+        ));
+        let default_path = root.join("Default");
+        let research_path = root.join("research");
+        let other_path = root.join("other");
+        std::fs::create_dir_all(&default_path).unwrap();
+        std::fs::create_dir_all(&research_path).unwrap();
+        std::fs::create_dir_all(&other_path).unwrap();
+        let registered = HashMap::from([("default".to_owned(), default_path.clone())]);
+
+        assert!(
+            validate_session_cache_path(
+                "research",
+                &root,
+                &research_path,
+                &research_path,
+                &registered,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_session_cache_path(
+                "research",
+                &root,
+                &research_path,
+                &default_path,
+                &registered,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_session_cache_path(
+                "research",
+                &root,
+                &default_path,
+                &default_path,
+                &HashMap::new(),
+            )
+            .is_err()
+        );
+
+        let shared = HashMap::from([("other".to_owned(), research_path.clone())]);
+        assert!(validate_session_cache_path(
+            "research",
+            &root,
+            &research_path,
+            &research_path,
+            &shared,
+        )
+        .is_err());
+
+        assert_ne!(
+            cache_path_key(&default_path),
+            cache_path_key(&research_path)
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

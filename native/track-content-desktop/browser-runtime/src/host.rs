@@ -2,11 +2,12 @@
 use crate::{
     ipc,
     protocol::{
-        Bounds, Command, Config, DEFAULT_HOME_URL, Event, MAX_MESSAGE, MAX_PAGES, valid_session_id,
+        Bounds, Command, Config, DEFAULT_HOME_URL, Event, MAX_MESSAGE, MAX_PAGES,
+        PresentationPhase, valid_session_id,
     },
 };
 use cef::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{cell::RefCell, fs::File, io::Read, sync::mpsc};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
@@ -28,6 +29,11 @@ struct State {
     restore_plan: Option<(usize, usize)>,
     restore_slots: Option<Vec<Option<i32>>>,
     visible: bool,
+    presentation_revision: u64,
+    presentation_phase: PresentationPhase,
+    presentation_failed_revision: Option<u64>,
+    last_presentation_event: Option<(u64, PresentationPhase)>,
+    last_created_active: Option<i32>,
     closing: bool,
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
@@ -155,7 +161,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     // The IPC config may originate from a path assembled with mixed Windows
     // separators. Normalize before CEF compares RequestContext cache parents.
     config.profile = config.profile.components().collect();
-    if config.schema_version != 2 {
+    if config.schema_version != crate::protocol::PROTOCOL_VERSION {
         return Err("Version de configuration du navigateur inconnue.".into());
     }
     if config.token.len() != 64 {
@@ -209,6 +215,11 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             restore_plan: startup_restore,
             restore_slots: startup_restore.map(|(_, page_count)| vec![None; page_count]),
             visible: false,
+            presentation_revision: 0,
+            presentation_phase: PresentationPhase::Hidden,
+            presentation_failed_revision: None,
+            last_presentation_event: None,
+            last_created_active: None,
             closing: false,
         })
     });
@@ -217,7 +228,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         root_cache_path: CefString::from(config.profile.to_string_lossy().as_ref()),
         cache_path: CefString::from(config.profile.join("Default").to_string_lossy().as_ref()),
         persist_session_cookies: 1,
-        log_file: CefString::from(config.profile.join("cef.log").to_string_lossy().as_ref()),
+        log_file: CefString::from(config.log_file.to_string_lossy().as_ref()),
         ..Default::default()
     };
     // Keep this thread's guard installed through CEF shutdown. Chrome may show
@@ -245,6 +256,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         post(Command::Close);
     }
     run_message_loop();
+    crate::page_targets::clear();
     INITIALIZED.store(false, Ordering::Release);
     STATE.with(|state| *state.borrow_mut() = None);
     shutdown();
@@ -304,6 +316,12 @@ fn emit(event: Event) {
         }
     });
 }
+pub(crate) fn page_target(page_id: i32, target_id: String) {
+    if page(page_id).is_some() {
+        emit(Event::PageTarget { page_id, target_id });
+    }
+}
+
 fn active() -> Option<Browser> {
     let id = STATE.with(|s| s.borrow().as_ref()?.active_page_id)?;
     page(id)
@@ -548,61 +566,173 @@ pub(crate) fn select_chrome_page(selection: crate::native_commands::Selection) {
     }
 }
 
-fn show_active(bounds: Bounds, visible: bool) {
+fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
+    let (revision, failed_revision) = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .map(|state| {
+                (
+                    state.presentation_revision,
+                    state.presentation_failed_revision,
+                )
+            })
+            .unwrap_or_default()
+    });
+    let visible = visible && failed_revision != Some(revision);
     let selected = active_id();
     let selected_window = active()
         .and_then(|browser| browser.host())
         .map(|host| host.window_handle().0);
-    let mut updated = std::collections::HashSet::new();
+    let mut updated = HashSet::new();
+    let mut active_phase = None;
     for browser in browsers() {
+        if STATE.with(|state| {
+            state
+                .borrow()
+                .as_ref()
+                .is_some_and(|state| state.config.controlled && !state.closing)
+        }) {
+            crate::page_targets::ensure(&browser);
+        }
         let window = browser.host().map(|host| host.window_handle().0);
         if crate::native_chrome::enabled() && !updated.insert(window) {
             continue;
         }
-        update_view(
-            browser.clone(),
-            bounds,
-            visible
-                && if crate::native_chrome::enabled() {
-                    window == selected_window
-                } else {
-                    Some(browser.identifier()) == selected
-                },
-        );
+        let is_active = if crate::native_chrome::enabled() {
+            window == selected_window
+        } else {
+            Some(browser.identifier()) == selected
+        };
+        let requested_phase = if visible && is_active {
+            PresentationPhase::Preparing
+        } else {
+            PresentationPhase::Hidden
+        };
+        match update_view(browser.clone(), bounds, requested_phase) {
+            Ok(phase) => {
+                if is_active {
+                    active_phase = Some(phase);
+                }
+            }
+            Err(message) => {
+                let _ = update_view(browser.clone(), bounds, PresentationPhase::Hidden);
+                if is_active {
+                    STATE.with(|state| {
+                        if let Some(state) = state.borrow_mut().as_mut()
+                            && state.presentation_revision == revision
+                        {
+                            state.presentation_phase = PresentationPhase::Hidden;
+                            state.presentation_failed_revision = Some(revision);
+                        }
+                    });
+                    emit(Event::PresentationError {
+                        presentation_revision: revision,
+                        message,
+                    });
+                    active_phase = Some(PresentationPhase::Hidden);
+                }
+            }
+        }
+    }
+    if let Some(phase) = active_phase {
+        report_presentation(revision, phase);
+    }
+    active_phase
+}
+
+fn report_presentation(revision: u64, phase: PresentationPhase) {
+    let should_emit = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
+        if state.presentation_revision != revision
+            || state.last_presentation_event == Some((revision, phase))
+        {
+            return false;
+        }
+        state.presentation_phase = phase;
+        state.last_presentation_event = Some((revision, phase));
+        true
+    });
+    if should_emit {
+        emit(Event::PresentationChanged {
+            presentation_revision: revision,
+            phase,
+        });
     }
 }
 
-fn update_view(mut browser: Browser, bounds: Bounds, visible: bool) {
+fn update_view(
+    mut browser: Browser,
+    bounds: Bounds,
+    requested_phase: PresentationPhase,
+) -> Result<PresentationPhase, String> {
     if crate::native_chrome::enabled() {
-        let parent = STATE.with(|s| {
-            s.borrow()
+        let parent = STATE.with(|state| {
+            state
+                .borrow()
                 .as_ref()
-                .map(|s| (s.config.parent_window, s.config.parent_process_id))
+                .map(|state| (state.config.parent_window, state.config.parent_process_id))
         });
-        if let (Some((parent, parent_pid)), Some(host)) = (parent, browser.host()) {
-            let child = host.window_handle().0 as windows_sys::Win32::Foundation::HWND;
-            if child.is_null() {
-                return;
-            }
-            let profile = STATE.with(|state| {
-                state
-                    .borrow()
-                    .as_ref()
-                    .map(|state| state.config.profile.clone())
-            });
-            if let Some(profile) = profile
-                && let Err(message) = crate::native_chrome::initialize_bookmark_bar(&profile, &host)
-            {
-                emit(Event::Error { message });
-            }
-            if let Err(message) =
-                crate::native_chrome::display(parent as _, parent_pid, child, bounds, visible)
-            {
-                emit(Event::Error { message });
-                close_runtime(true);
+        let (Some((parent, parent_pid)), Some(host)) = (parent, browser.host()) else {
+            return Ok(PresentationPhase::Hidden);
+        };
+        let child = host.window_handle().0 as windows_sys::Win32::Foundation::HWND;
+        if child.is_null() {
+            return Ok(PresentationPhase::Hidden);
+        }
+        if requested_phase == PresentationPhase::Hidden {
+            return crate::native_chrome::display(
+                parent as _,
+                parent_pid,
+                child,
+                bounds,
+                PresentationPhase::Hidden,
+            );
+        }
+
+        // Attach and show the native tree under an empty drawing region first.
+        // UI Automation can then measure the real Chrome toolbar without any
+        // Chromium pixels appearing in the app before placement is complete.
+        let mut phase = crate::native_chrome::display(
+            parent as _,
+            parent_pid,
+            child,
+            bounds,
+            PresentationPhase::Preparing,
+        )?;
+        let profile = STATE.with(|state| {
+            state
+                .borrow()
+                .as_ref()
+                .map(|state| state.config.profile.clone())
+        });
+        if let Some(profile) = profile {
+            match crate::native_chrome::initialize_bookmark_bar(&profile, &host)? {
+                crate::native_chrome::BookmarkBarPreparation::Ready => {
+                    phase = crate::native_chrome::display(
+                        parent as _,
+                        parent_pid,
+                        child,
+                        bounds,
+                        PresentationPhase::Visible,
+                    )?;
+                }
+                crate::native_chrome::BookmarkBarPreparation::Pending
+                | crate::native_chrome::BookmarkBarPreparation::Changed => {
+                    phase = crate::native_chrome::display(
+                        parent as _,
+                        parent_pid,
+                        child,
+                        bounds,
+                        PresentationPhase::Preparing,
+                    )?;
+                }
             }
         }
-        return;
+        return Ok(phase);
     }
     if let Some(view) = browser_view_get_for_browser(Some(&mut browser))
         && let Some(window) = view.window()
@@ -611,22 +741,30 @@ fn update_view(mut browser: Browser, bounds: Bounds, visible: bool) {
         // For this native-hosted Chrome child it resets the origin and can leave
         // the BrowserView blank. Use the child HWND as in CEF's Windows sample;
         // one synchronous operation owns both position and size on this thread.
-        let parent = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.parent_window));
+        let parent = STATE.with(|state| {
+            state
+                .borrow()
+                .as_ref()
+                .map(|state| state.config.parent_window)
+        });
         let child = window.window_handle().0 as windows_sys::Win32::Foundation::HWND;
-        if let Some(parent) = parent
-            && let Err(message) = crate::placement::apply(parent as _, child, bounds)
-        {
-            emit(Event::Error { message });
-            return;
+        if let Some(parent) = parent {
+            crate::placement::apply(parent as _, child, bounds)?;
         }
-        if (window.is_visible() != 0) != visible {
-            if visible {
-                window.show();
-            } else {
+        if (window.is_visible() != 0) != (requested_phase != PresentationPhase::Hidden) {
+            if requested_phase == PresentationPhase::Hidden {
                 window.hide();
+            } else {
+                window.show();
             }
         }
+        return Ok(if requested_phase == PresentationPhase::Hidden {
+            PresentationPhase::Hidden
+        } else {
+            PresentationPhase::Visible
+        });
     }
+    Ok(PresentationPhase::Hidden)
 }
 
 pub fn post(command: Command) {
@@ -684,8 +822,9 @@ fn activate_page(identifier: i32) {
         (state.config.bounds, state.visible, exists)
     });
     if exists {
-        show_active(bounds, visible);
-        if let Some(browser) = page(identifier)
+        let phase = show_active(bounds, visible);
+        if phase == Some(PresentationPhase::Visible)
+            && let Some(browser) = page(identifier)
             && let Some(host) = browser.host()
         {
             host.set_focus(1);
@@ -716,24 +855,50 @@ wrap_task! {
             }
             if browser.is_popup()!=0 {crate::native_metrics::register_popup(window as _);}
             let is_active = active().is_some_and(|active| active.identifier() == self.identifier);
-            let (bounds, visible, closing) = STATE.with(|s| {
+            let (bounds, visible, closing, revision, failed_revision) = STATE.with(|s| {
                 let s = s.borrow(); let s = s.as_ref().expect("CEF initialized state");
-                (s.config.bounds, s.visible, s.closing)
+                (s.config.bounds, s.visible, s.closing, s.presentation_revision, s.presentation_failed_revision)
             });
-            show_active(bounds, visible);
-            if crate::native_chrome::enabled() && crate::native_metrics::get(window as _).is_none() && !closing {
+            let phase = show_active(bounds, visible);
+            let attached_window = if crate::native_chrome::enabled() {
+                crate::native_chrome::viewport(window as _).map(|window| window as u64)
+            } else {
+                Some(window as u64)
+            };
+            if attached_window.is_none() && !closing && failed_revision != Some(revision) {
                 let _ = post_delayed_task(ThreadId::UI, Some(&mut WindowReady::new(self.identifier, self.focus_address)), 16);
                 return;
             }
-            if is_active {
-                let window=if crate::native_chrome::enabled() {crate::native_chrome::viewport(window as _).map(|window|window as u64).unwrap_or(0)} else {window as u64};
-                if window==0 {return;}
-        if let Some(session_id) = page_session_id(self.identifier) {
-            emit(Event::Created { page_id: self.identifier, window, session_id });
-        }
+            if is_active
+                && let (Some(window), Some(session_id)) =
+                    (attached_window, page_session_id(self.identifier))
+            {
+                let should_emit = STATE.with(|state| {
+                    let mut state = state.borrow_mut();
+                    let Some(state) = state.as_mut() else {
+                        return false;
+                    };
+                    if state.last_created_active == Some(self.identifier) {
+                        false
+                    } else {
+                        state.last_created_active = Some(self.identifier);
+                        true
+                    }
+                });
+                if should_emit {
+                    emit(Event::Created { page_id: self.identifier, window, session_id });
+                }
             }
             emit_page_metadata(&browser, None);
-            if is_active && visible && !closing && self.focus_address {
+            if is_active
+                && phase == Some(PresentationPhase::Preparing)
+                && visible
+                && !closing
+                && failed_revision != Some(revision)
+            {
+                let _ = post_delayed_task(ThreadId::UI, Some(&mut WindowReady::new(self.identifier, self.focus_address)), 16);
+            }
+            if is_active && phase == Some(PresentationPhase::Visible) && visible && !closing && self.focus_address {
                 let command = unsafe { sys::cef_id_for_command_id_name(c"IDC_FOCUS_LOCATION".as_ptr()) };
                 if command >= 0 && host.can_execute_chrome_command(command) != 0 {
                     host.execute_chrome_command(command, WindowOpenDisposition::CURRENT_TAB);
@@ -752,9 +917,31 @@ wrap_task! {
                 Command::Close => {
                     close_runtime(false);
                 }
-                Command::Bounds { bounds, visible } => {
-                    STATE.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.config.bounds = *bounds; s.visible = *visible; } });
-                    show_active(*bounds, *visible);
+                Command::Bounds { bounds, visible, presentation_revision } => {
+                    let accepted = STATE.with(|state| {
+                        let mut state = state.borrow_mut();
+                        let Some(state) = state.as_mut() else { return false; };
+                        if !crate::protocol::accepts_bounds_revision(
+                            state.presentation_revision,
+                            *presentation_revision,
+                        ) {
+                            return false;
+                        }
+                        state.config.bounds = *bounds;
+                        state.visible = *visible;
+                        state.presentation_revision = *presentation_revision;
+                        state.presentation_failed_revision = None;
+                        state.last_presentation_event = None;
+                        state.presentation_phase = if *visible {
+                            PresentationPhase::Preparing
+                        } else {
+                            PresentationPhase::Hidden
+                        };
+                        true
+                    });
+                    if accepted {
+                        show_active(*bounds, *visible);
+                    }
                 }
                 Command::RegisterSession { session_id } => {
                     let already_registered = STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.config.session_ids.iter().any(|id| id == session_id)));
@@ -898,29 +1085,63 @@ wrap_task! {
                         frame.load_url(Some(&CefString::from(url.as_str())));
                     }
                 }
-                Command::ImportBookmark { page_id, request_id, title, url, occurrence }
-                    if valid_bookmark_import(request_id, title, url) => {
+                Command::EnsureSiteContentFolder { page_id, request_id }
+                    if valid_request_id(request_id) => {
                     if let Some(browser) = page(*page_id) {
                         let frame = browser.main_frame();
                         let manager_open = frame.as_ref().is_some_and(|frame| {
                             matches!(CefString::from(&frame.url()).to_string().as_str(), "chrome://bookmarks/" | "chrome://bookmarks")
                         });
                         if !manager_open {
-                            emit(Event::BookmarkImportResult {
+                            emit(Event::BookmarkOperationResult {
                                 request_id: request_id.clone(),
-                                bookmark_id: None,
+                                item_id: None,
                                 error: Some("manager_not_open".into()),
                             });
                         } else if let Some(frame) = frame {
-                            match bookmark_import_script(request_id, title, url, *occurrence) {
+                            match bookmark_operation_script(request_id, None, None, 0) {
                                 Ok(script) => frame.execute_java_script(
                                     Some(&CefString::from(script.as_str())),
                                     Some(&CefString::from("chrome://bookmarks/")),
                                     0,
                                 ),
-                                Err(_) => emit(Event::BookmarkImportResult {
+                                Err(_) => emit(Event::BookmarkOperationResult {
                                     request_id: request_id.clone(),
-                                    bookmark_id: None,
+                                    item_id: None,
+                                    error: Some("invalid_request".into()),
+                                }),
+                            }
+                        }
+                    }
+                }
+                Command::ImportBookmark { page_id, request_id, title, url, occurrence, folder_title }
+                    if valid_bookmark_import(request_id, title, url, folder_title) => {
+                    if let Some(browser) = page(*page_id) {
+                        let frame = browser.main_frame();
+                        let manager_open = frame.as_ref().is_some_and(|frame| {
+                            matches!(CefString::from(&frame.url()).to_string().as_str(), "chrome://bookmarks/" | "chrome://bookmarks")
+                        });
+                        if !manager_open {
+                            emit(Event::BookmarkOperationResult {
+                                request_id: request_id.clone(),
+                                item_id: None,
+                                error: Some("manager_not_open".into()),
+                            });
+                        } else if let Some(frame) = frame {
+                            match bookmark_operation_script(
+                                request_id,
+                                Some(title),
+                                Some(url),
+                                *occurrence,
+                            ) {
+                                Ok(script) => frame.execute_java_script(
+                                    Some(&CefString::from(script.as_str())),
+                                    Some(&CefString::from("chrome://bookmarks/")),
+                                    0,
+                                ),
+                                Err(_) => emit(Event::BookmarkOperationResult {
+                                    request_id: request_id.clone(),
+                                    item_id: None,
                                     error: Some("invalid_request".into()),
                                 }),
                             }
@@ -1068,14 +1289,14 @@ wrap_display_handler! {
                     && request_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
                 {
                     match status {
-                        "ok" if !value.is_empty() && value.len() <= 80 => emit(Event::BookmarkImportResult {
+                        "ok" if !value.is_empty() && value.len() <= 80 => emit(Event::BookmarkOperationResult {
                             request_id: request_id.to_owned(),
-                            bookmark_id: Some(value.to_owned()),
+                            item_id: Some(value.to_owned()),
                             error: None,
                         }),
-                        "err" if value.len() <= 64 => emit(Event::BookmarkImportResult {
+                        "err" if value.len() <= 64 => emit(Event::BookmarkOperationResult {
                             request_id: request_id.to_owned(),
-                            bookmark_id: None,
+                            item_id: None,
                             error: Some(value.to_owned()),
                         }),
                         _ => {}
@@ -1087,19 +1308,24 @@ wrap_display_handler! {
     }
 }
 
-fn valid_bookmark_import(request_id: &str, title: &str, url: &str) -> bool {
-    let authority = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .and_then(|rest| rest.split(['/', '?', '#']).next());
+fn valid_request_id(request_id: &str) -> bool {
     !request_id.is_empty()
         && request_id.len() <= 80
         && request_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn valid_bookmark_import(request_id: &str, title: &str, url: &str, folder_title: &str) -> bool {
+    let authority = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .and_then(|rest| rest.split(['/', '?', '#']).next());
+    valid_request_id(request_id)
         && !title.trim().is_empty()
         && title.len() <= 512
         && !title.chars().any(char::is_control)
+        && folder_title == "site content"
         && url.len() <= 4096
         && !url.chars().any(char::is_control)
         && authority.is_some_and(|host| {
@@ -1107,18 +1333,91 @@ fn valid_bookmark_import(request_id: &str, title: &str, url: &str) -> bool {
         })
 }
 
-fn bookmark_import_script(
+fn bookmark_operation_script(
     request_id: &str,
-    title: &str,
-    url: &str,
+    title: Option<&str>,
+    url: Option<&str>,
     occurrence: usize,
 ) -> Result<String, String> {
     let request_id = serde_json::to_string(request_id).map_err(|error| error.to_string())?;
-    let title = serde_json::to_string(title).map_err(|error| error.to_string())?;
-    let url = serde_json::to_string(url).map_err(|error| error.to_string())?;
-    Ok(format!(
-        r#"(rid=>{{globalThis.__trackContentBookmarkImportQueue=(globalThis.__trackContentBookmarkImportQueue||Promise.resolve()).then(async()=>{{const title={title};const url={url};const occurrence={occurrence};const finish=(status,value)=>{{document.title=`__TRACK_CONTENT_BOOKMARK_RESULT__:${{rid}}:${{status}}:${{value}}`;}};try{{if(location.href!=="chrome://bookmarks/"&&location.href!=="chrome://bookmarks")throw Error("manager_not_open");if(!globalThis.chrome?.bookmarks)throw Error("bookmark_api_unavailable");const roots=await new Promise(resolve=>chrome.bookmarks.getTree(resolve));const other=roots?.[0]?.children?.find(node=>node.id==="2"||node.title==="Other bookmarks");if(!other)throw Error("other_root_missing");let folder=other.children?.find(node=>node.title==="Track Content"&&!node.url);if(!folder)folder=await new Promise((resolve,reject)=>chrome.bookmarks.create({{parentId:other.id,title:"Track Content"}},node=>{{const error=chrome.runtime?.lastError;error?reject(error):resolve(node);}}));const children=await new Promise((resolve,reject)=>chrome.bookmarks.getChildren(folder.id,nodes=>{{const error=chrome.runtime?.lastError;error?reject(error):resolve(nodes||[]);}}));const duplicates=children.filter(node=>node.title===title&&node.url===url);if(duplicates[occurrence]){{finish("ok",duplicates[occurrence].id);return;}}const created=await new Promise((resolve,reject)=>chrome.bookmarks.create({{parentId:folder.id,index:children.length,title,url}},node=>{{const error=chrome.runtime?.lastError;error?reject(error):resolve(node);}}));finish("ok",created.id);}}catch(error){{const code=["manager_not_open","bookmark_api_unavailable","other_root_missing"].includes(error?.message)?error.message:"api_error";finish("err",code);}}}}).catch(()=>{{document.title=`__TRACK_CONTENT_BOOKMARK_RESULT__:${{rid}}:err:api_error`;}});}})({request_id});"#
-    ))
+    let operation = if title.is_some() && url.is_some() {
+        "\"add\""
+    } else {
+        "\"ensure\""
+    };
+    let title =
+        serde_json::to_string(title.unwrap_or_default()).map_err(|error| error.to_string())?;
+    let url = serde_json::to_string(url.unwrap_or_default()).map_err(|error| error.to_string())?;
+    let folder_title = serde_json::to_string("site content").map_err(|error| error.to_string())?;
+    let script = r#"((rid,operation,folderTitle,title,url,occurrence)=>{
+      const finish=(status,value)=>{document.title=`__TRACK_CONTENT_BOOKMARK_RESULT__:${rid}:${status}:${value}`;};
+      const callApi=(method,...args)=>new Promise((resolve,reject)=>{
+        chrome.bookmarks[method](...args,value=>{
+          const error=chrome.runtime?.lastError;
+          error?reject(error):resolve(value);
+        });
+      });
+      const ensureFolder=async()=>{
+        const roots=await callApi("getTree");
+        const topChildren=roots?.[0]?.children||[];
+        const other=topChildren.find(node=>node.id==="2"||node.title==="Other bookmarks"||node.title==="Autres favoris");
+        if(!other)throw Error("other_root_missing");
+        let folder=(other.children||[]).find(node=>node.type==="folder"&&node.title?.trim().toLocaleLowerCase()===folderTitle.toLocaleLowerCase());
+        const bookmarkBar=topChildren.find(node=>node.id==="1"||node.title==="Bookmarks bar"||node.title==="Barre de favoris");
+        const legacyFolders=[
+          ...(other.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content"),
+          ...(bookmarkBar?.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content")
+        ];
+        const mergeLegacyFolder=async(legacy,target)=>{
+          const children=await callApi("getChildren",legacy.id);
+          for(const child of children||[]){
+            const targetChildren=await callApi("getChildren",target.id);
+            await callApi("move",child.id,{parentId:target.id,index:targetChildren.length});
+          }
+          await callApi("remove",legacy.id);
+        };
+        if(folder){
+          if(folder.title!==folderTitle)folder=await callApi("update",folder.id,{title:folderTitle});
+          for(const legacy of legacyFolders){
+            if(legacy.id!==folder.id)await mergeLegacyFolder(legacy,folder);
+          }
+          return folder;
+        }
+        if(legacyFolders.length){
+          const [legacy,...remaining]=legacyFolders;
+          const alreadyInOther=(other.children||[]).some(node=>node.id===legacy.id);
+          if(!alreadyInOther)await callApi("move",legacy.id,{parentId:other.id,index:(other.children||[]).length});
+          folder=await callApi("update",legacy.id,{title:folderTitle});
+          for(const extra of remaining)await mergeLegacyFolder(extra,folder);
+          return folder;
+        }
+        return await callApi("create",{parentId:other.id,title:folderTitle});
+      };
+      const run=async()=>{
+        try{
+          if(location.href!=="chrome://bookmarks/"&&location.href!=="chrome://bookmarks")throw Error("manager_not_open");
+          if(!globalThis.chrome?.bookmarks)throw Error("bookmark_api_unavailable");
+          const folder=await ensureFolder();
+          if(operation==="ensure"){finish("ok",folder.id);return;}
+          const children=await callApi("getChildren",folder.id);
+          const duplicates=(children||[]).filter(node=>node.title===title&&node.url===url);
+          if(duplicates[occurrence]){finish("ok",duplicates[occurrence].id);return;}
+          const created=await callApi("create",{parentId:folder.id,index:(children||[]).length,title,url});
+          finish("ok",created.id);
+        }catch(error){
+          const code=["manager_not_open","bookmark_api_unavailable","other_root_missing"].includes(error?.message)?error.message:"api_error";
+          finish("err",code);
+        }
+      };
+      globalThis.__trackContentBookmarkQueue=(globalThis.__trackContentBookmarkQueue||Promise.resolve()).then(run).catch(()=>finish("err","api_error"));
+    })(__REQUEST_ID__,__OPERATION__,__FOLDER_TITLE__,__TITLE__,__URL__,__OCCURRENCE__);"#;
+    Ok(script
+        .replace("__REQUEST_ID__", &request_id)
+        .replace("__OPERATION__", operation)
+        .replace("__FOLDER_TITLE__", &folder_title)
+        .replace("__TITLE__", &title)
+        .replace("__URL__", &url)
+        .replace("__OCCURRENCE__", &occurrence.to_string()))
 }
 
 wrap_life_span_handler! {
@@ -1265,6 +1564,7 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return; };
             let identifier = browser.identifier();
+            crate::page_targets::remove(identifier);
             let runtime_closed = STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 let Some(state) = state.as_mut() else { return false; };

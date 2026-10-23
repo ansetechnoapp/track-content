@@ -12,23 +12,79 @@ const { d1, r2 } = hostingConfig;
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
+// Contenus locaux qui ne font pas partie du serveur web. Vite ne lit pas
+// .gitignore et certains de ces dossiers contiennent des profils, médias et
+// résultats volumineux. Le filtre compare le premier segment au checkout,
+// qu'il reçoive un chemin relatif ou absolu; les routes homonymes sous `app/`
+// restent donc surveillées.
+const ignoredRootWorkspaceDirectoryNames = new Set(
+  [
+    ".local",
+    ".next",
+    ".tmp",
+    ".vite",
+    "Microsoft",
+    "_site-publish",
+    "analysis",
+    "artifacts",
+    "dist",
+    "generated_images",
+    "media",
+    "outputs",
+    "target",
+    "tmp",
+  ].map((name) => name.toLowerCase()),
+);
+const projectRoot = path.resolve(process.cwd());
+const ignoreRootWorkspaceDirectory = (filePath: string) => {
+  // Node/Chokidar may report extended Windows paths; path.relative cannot
+  // compare `\\?\C:\...` with the normal checkout path until that prefix is
+  // removed.
+  const hasExtendedWindowsPrefix =
+    filePath.startsWith("\\\\?\\") || filePath.startsWith("//?/");
+  const normalizedPath = hasExtendedWindowsPrefix
+    ? filePath.slice(4)
+    : filePath;
+  const relativePath = path.relative(
+    projectRoot,
+    path.resolve(projectRoot, normalizedPath),
+  );
+  const rootDirectoryName = relativePath.split(path.sep, 1)[0]?.toLowerCase();
+  return rootDirectoryName
+    ? rootDirectoryName.startsWith(".venv-") ||
+      ignoredRootWorkspaceDirectoryNames.has(rootDirectoryName)
+    : false;
+};
+const ignoreMemoryFilesExceptIndex = (filePath: string) => {
+  const hasExtendedWindowsPrefix =
+    filePath.startsWith("\\\\?\\") || filePath.startsWith("//?/");
+  const normalizedPath = hasExtendedWindowsPrefix
+    ? filePath.slice(4)
+    : filePath;
+  const relativePath = path
+    .relative(projectRoot, path.resolve(projectRoot, normalizedPath))
+    .replaceAll("\\", "/")
+    .toLowerCase();
+  if (relativePath === "memory") return false;
+  return relativePath.split("/").includes("memory") && relativePath !== "memory/index.md";
+};
+
 // Le serveur de développement est installé à la racine du projet : le watcher
 // de Vite suivrait sinon les productions locales (rendus HyperFrames, jobs de
 // vectorisation, bundles, machine virtuelle Python d’InaSpeech, maquettes
-// HTML). Chaque fichier touché déclenche un rechargement parasite, et un
-// redémarrage du serveur provoque une course connue dans
-// @cloudflare/vite-plugin (« fetch failed / ECONNRESET » sur workerd) qui
-// arrête `vinext dev`. Ces dossiers sont des sorties, jamais des sources.
+// HTML). `native/` contient l’application de bureau Rust, indépendante des
+// sources web. Le watcher ignore ces dossiers volumineux pour éviter les
+// rechargements parasites. Un redémarrage peut aussi déclencher une course
+// connue dans @cloudflare/vite-plugin (« fetch failed / ECONNRESET » sur
+// workerd) et arrêter `vinext dev`.
 const ignoredWatchGlobs = [
   "**/.venv-video-tools/**",
   "**/.venv-ina-speech/**",
-  "**/native/**/target/**",
-  "**/native/**/runtime/**",
+  "**/native/**",
   "**/models/**",
   "**/project/**",
   "**/work/**",
   "**/design/**",
-  "**/memory/**",
   "**/.wrangler/**",
   "**/.vinext/**",
   "**/node_modules/**",
@@ -37,7 +93,11 @@ const ignoredWatchGlobs = [
 
 const serverConfig = {
   watch: {
-    ignored: ignoredWatchGlobs,
+    ignored: [
+      ignoreRootWorkspaceDirectory,
+      ignoreMemoryFilesExceptIndex,
+      ...ignoredWatchGlobs,
+    ],
     ...(isCodexSeatbeltSandbox
       ? { useFsEvents: false, usePolling: true }
       : {}),

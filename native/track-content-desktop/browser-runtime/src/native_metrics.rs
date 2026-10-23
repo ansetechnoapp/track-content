@@ -1,7 +1,7 @@
 //! Read Chromium's real toolbar geometry on a separate COM thread.
 //! No bookmark controls, labels or data are reconstructed here.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
@@ -47,6 +47,7 @@ struct Reader {
     requests: mpsc::SyncSender<usize>,
 }
 static READER: OnceLock<Reader> = OnceLock::new();
+static POPUPS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 
 pub fn get(window: windows_sys::Win32::Foundation::HWND) -> Option<Insets> {
     let reader = READER.get_or_init(|| {
@@ -95,11 +96,16 @@ pub fn get(window: windows_sys::Win32::Foundation::HWND) -> Option<Insets> {
         readings.retain(|window, _| unsafe { IsWindow(*window as _) != 0 });
     }
     let window = window as usize;
+    let popup = POPUPS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .ok()
+        .is_some_and(|popups| popups.contains(&window));
     let reading = readings.entry(window).or_insert(Reading {
         insets: None,
         requested: Instant::now() - Duration::from_secs(1),
         started: Instant::now(),
-        popup: false,
+        popup,
         fullscreen: false,
     });
     if reading.requested.elapsed() >= Duration::from_millis(500) {
@@ -141,7 +147,12 @@ pub fn invalidate(window: windows_sys::Win32::Foundation::HWND) {
 }
 
 pub fn register_popup(window: windows_sys::Win32::Foundation::HWND) {
-    let _ = get(window);
+    if let Ok(mut popups) = POPUPS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+    {
+        popups.insert(window as usize);
+    }
     if let Some(reader) = READER.get()
         && let Ok(mut readings) = reader.readings.lock()
         && let Some(reading) = readings.get_mut(&(window as usize))

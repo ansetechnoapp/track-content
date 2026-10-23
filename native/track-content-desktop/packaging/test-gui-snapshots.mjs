@@ -46,17 +46,17 @@ if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
-const surfaces = ["home", "primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+const surfaces = ["home", "primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";
-const supportedSizes = new Map([["980x680", [980, 680]], ["1280x820", [1280, 820]], ["1600x1000", [1600, 1000]], ["1920x1058", [1920, 1058]], ["1920x1080", [1920, 1080]]]);
+const supportedSizes = new Map([["980x680", [980, 680]], ["980x780", [980, 780]], ["1280x820", [1280, 820]], ["1600x1000", [1600, 1000]], ["1920x1028", [1920, 1028]], ["1920x1058", [1920, 1058]], ["1920x1080", [1920, 1080]]]);
 const [width, height] = supportedSizes.get(requestedSize) || [];
-if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 1280x820, 1600x1000, 1920x1058 ou 1920x1080 points egui.");
+if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 980x780, 1280x820, 1600x1000, 1920x1028, 1920x1058 ou 1920x1080 points egui.");
 const projectState = values.get("--project-state") || "active";
 if (!["active", "empty"].includes(projectState)) throw new Error("États projet pris en charge : active ou empty.");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty ou review.");
+if (!["empty", "review", "composition"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review ou composition.");
 await mkdir(outputDir); // Never replace a previous report; validate arguments before creating it.
 const databasePath = path.join(data, "track-content.db");
 const db = new DatabaseSync(databasePath);
@@ -135,6 +135,67 @@ if (studioFixture === "review") {
   db.prepare("INSERT INTO studio_comment_revisions(comment_id,revision,body,actor,created_at_ms) VALUES(?,1,?,'user',?)").run(commentId, "Le sujet est trop proche du bord à cet instant.", now);
   db.prepare("INSERT INTO studio_events(project_id,entity_type,entity_id,actor,event_type,payload_json,created_at_ms) VALUES('gui-fixture','version',?,'diagnostic','presented','{}',?)").run(versionId, now);
 }
+if (studioFixture === "composition") {
+  const compositionId = "c0000000-0000-4000-8000-000000000001";
+  const videoAssetId = "c0000000-0000-4000-8000-000000000002";
+  const audioAssetId = "c0000000-0000-4000-8000-000000000003";
+  const compositionRoot = path.join(data, "editing-studio", "gui-fixture", "compositions", compositionId, "assets");
+  await mkdir(compositionRoot, { recursive: true });
+  const videoPath = path.join(compositionRoot, "video-synthetique.mp4");
+  const audioPath = path.join(compositionRoot, "voix-synthetique.wav");
+  const waveformPath = path.join(compositionRoot, "voix-synthetique-waveform.png");
+  const generatedVideo = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24",
+    "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000", "-t", "6",
+    "-c:v", "libopenh264", "-b:v", "1M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", videoPath], {
+    cwd, additionalEnv, timeoutMs: 60_000, maxStdoutBytes: 256 * 1024,
+    resources: { profile: "render", memoryMiB: 1024, cpuThreads: 2, locks: ["native:editing-studio-media"] },
+  });
+  if (generatedVideo.code !== 0) throw new Error(`Création de la vidéo synthétique impossible : ${generatedVideo.stderr}`);
+  const generatedAudio = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "6", "-c:a", "pcm_s16le", audioPath], {
+    cwd, additionalEnv, timeoutMs: 30_000, maxStdoutBytes: 256 * 1024,
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+  });
+  if (generatedAudio.code !== 0) throw new Error(`Création de l’audio synthétique impossible : ${generatedAudio.stderr}`);
+  const generatedWaveform = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+    "-i", audioPath, "-filter_complex", "showwavespic=s=1400x96:colors=#a98bee", "-frames:v", "1", waveformPath], {
+    cwd, additionalEnv, timeoutMs: 30_000, maxStdoutBytes: 256 * 1024,
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+  });
+  if (generatedWaveform.code !== 0) throw new Error(`Création de la forme d’onde synthétique impossible : ${generatedWaveform.stderr}`);
+  const videoHash = createHash("sha256").update(await readFile(videoPath)).digest("hex");
+  const audioHash = createHash("sha256").update(await readFile(audioPath)).digest("hex");
+  const composition = {
+    schema_version: 1,
+    composition_id: compositionId,
+    project_id: "gui-fixture",
+    revision: 1,
+    name: "Composition de démonstration",
+    width: 1920,
+    height: 1080,
+    fps_num: 30,
+    fps_den: 1,
+    assets: [
+      { asset_id: videoAssetId, kind: "video", name: "Plan de démonstration", path: videoPath,
+        sha256: videoHash, duration_us: 6_000_000, width: 640, height: 360, fps_num: 24, fps_den: 1, waveform_path: null },
+      { asset_id: audioAssetId, kind: "audio", name: "Voix off de démonstration", path: audioPath,
+        sha256: audioHash, duration_us: 6_000_000, width: 0, height: 0, fps_num: 0, fps_den: 1, waveform_path: waveformPath },
+    ],
+    video_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000004", asset_id: videoAssetId,
+      start_us: 0, source_in_us: 0, duration_us: 6_000_000 }],
+    text_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000005", start_us: 250_000, duration_us: 4_000_000,
+      text: "Un montage se construit dans le temps", font_size_px: 78, color_hex: "#F2E8D8",
+      x_percent: 50, y_percent: 42, alignment: "center", bold: true }],
+    audio_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000006", asset_id: audioAssetId, kind: "voiceover",
+      start_us: 0, source_in_us: 0, duration_us: 6_000_000, gain: 1, fade_in_us: 250_000, fade_out_us: 500_000,
+      narration_text: "Voix de démonstration issue d’un signal audio synthétique." }],
+    created_at_ms: now,
+    updated_at_ms: now,
+  };
+  db.prepare("INSERT INTO studio_compositions(composition_id,project_id,revision,payload_json,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?)")
+    .run(compositionId, "gui-fixture", 1, JSON.stringify(composition), now, now);
+}
 db.close();
 const snapshots = [];
 const manifestPath = path.join(outputDir, "snapshots.json");
@@ -143,7 +204,7 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
   projectState,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
-  fixture: studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
+  fixture: studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);

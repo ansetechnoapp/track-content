@@ -1,8 +1,9 @@
 use super::app_state::{DesignBoardColumns, EditingStudioView};
 use crate::editing_studio::Workspace as StudioWorkspace;
 use crate::editing_studio::{
-    DesignAnchor, DesignAnchorTool, DesignBoard, DesignComment, DesignCommentDraft,
-    DesignCommentKind, DesignFrame, DesignRevision, DesignScene, DesignStore,
+    DesignAnchor, DesignAnchorTool, DesignBoard, DesignComment,
+    DesignCommentKind, DesignFrame, DesignRevision, DesignScene,
+    REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
 use eframe::egui;
 
@@ -13,39 +14,128 @@ const TEAL: egui::Color32 = egui::Color32::from_rgb(16, 156, 128);
 const MUTED: egui::Color32 = egui::Color32::from_rgb(168, 184, 181);
 const LIGHT_TEXT: egui::Color32 = egui::Color32::from_rgb(231, 239, 236);
 
+fn design_board_button(ui: &mut egui::Ui) -> bool {
+    let response = ui.add(
+        egui::Button::new(
+            egui::RichText::new("Frames de conception")
+                .color(LIGHT_TEXT)
+                .strong(),
+        )
+        .fill(egui::Color32::from_rgb(27, 56, 48))
+        .stroke(egui::Stroke::new(1.0, TEAL))
+        .corner_radius(egui::CornerRadius::same(6))
+        .min_size(egui::vec2(146.0, 26.0)),
+    );
+    let clicked = response.clicked();
+    response.on_hover_text("Ouvrir la planche en pleine largeur.");
+    clicked
+}
+
+fn refresh_design_button(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
+    if ui.small_button("⟳ Actualiser").clicked() {
+        workspace.refresh_design(true);
+    }
+}
+
+fn design_error_controls(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
+    if workspace.design.draft_save_error.is_none() {
+        if let Some(error) = &workspace.design.error {
+            ui.colored_label(egui::Color32::from_rgb(227, 147, 114), error);
+        }
+    }
+    if let Some(error) = workspace.design.draft_save_error.clone() {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                egui::Color32::from_rgb(227, 147, 114),
+                format!(
+                    "Échec de sauvegarde du brouillon : {error}. Le texte est conservé."
+                ),
+            );
+            if ui
+                .small_button("Réessayer l’enregistrement")
+                .clicked()
+            {
+                workspace.retry_design_draft_save();
+            }
+        });
+    }
+    if workspace.design.mutation_error.is_some() {
+        ui.horizontal(|ui| {
+            if ui.button("Réessayer l’action de conception").clicked() {
+                workspace.retry_design_mutation();
+            }
+            if ui.small_button("Abandonner").clicked() {
+                workspace.dismiss_design_mutation_error();
+            }
+        });
+    }
+    if workspace.design_draft_save_pending() || workspace.design_mutation_pending() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            if workspace.design_draft_save_pending() {
+                ui.small("Sauvegarde du brouillon dans le Studio…");
+            }
+            if workspace.design_mutation_pending() {
+                ui.small("Action de conception en cours…");
+            }
+        });
+    }
+}
+
+fn revision_label(ui: &mut egui::Ui, revision: Option<&DesignRevision>) {
+    if let Some(revision) = revision {
+        ui.label(
+            egui::RichText::new(format!(
+                "{} × {} · v{}",
+                revision.width, revision.height, revision.revision_number
+            ))
+            .small()
+            .weak(),
+        );
+    }
+}
+
 pub(super) fn frame_panel_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    design_board_open: &mut bool,
     height: f32,
 ) -> Option<egui::Rect> {
     workspace.refresh_design(false);
     let selected = workspace.design.selected_revision_id.clone();
     let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
 
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("FRAME DE CONCEPTION").small().strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("⟳ Actualiser").clicked() {
-                workspace.refresh_design(true);
-            }
-            if let Some(revision) = &revision {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} × {} · v{}",
-                        revision.width, revision.height, revision.revision_number
-                    ))
-                    .small()
-                    .weak(),
-                );
-            }
+    if ui.available_width() < 760.0 {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("FRAME DE CONCEPTION").small().strong());
+                ui.add_space(8.0);
+                revision_label(ui, revision.as_ref());
+            });
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                if design_board_button(ui) {
+                    *design_board_open = true;
+                }
+                ui.add_space(8.0);
+                refresh_design_button(ui, workspace);
+            });
         });
-    });
+    } else {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("FRAME DE CONCEPTION").small().strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                refresh_design_button(ui, workspace);
+                if design_board_button(ui) {
+                    *design_board_open = true;
+                }
+                revision_label(ui, revision.as_ref());
+            });
+        });
+    }
     ui.add_space(5.0);
 
-    if let Some(error) = &workspace.design.error {
-        ui.colored_label(egui::Color32::from_rgb(227, 147, 114), error);
-    }
     let Some(revision) = revision else {
         let (text, detail) = empty_state(workspace.design.board.as_ref(), workspace.design.loading);
         egui::Frame::new()
@@ -402,6 +492,7 @@ pub(super) fn comments_panel_ui(
         });
     });
     ui.add_space(6.0);
+    design_error_controls(ui, workspace);
     ui.horizontal_wrapped(|ui| {
         for (kind, label) in [
             (Some(DesignCommentKind::Correct), "Corriger"),
@@ -505,47 +596,38 @@ pub(super) fn comments_panel_ui(
             });
         });
     });
-    let edit = ui.add_sized(
-        egui::vec2(ui.available_width(), 84.0),
+    let edit = ui.add_enabled(
+        !workspace.design_mutation_locked(),
         egui::TextEdit::multiline(&mut workspace.design.draft_text)
+            .desired_width(ui.available_width())
+            .desired_rows(4)
             .hint_text("Décris précisément ce qui fonctionne ou ce qui doit changer…"),
     );
     if edit.changed() {
         workspace.mark_design_draft_changed();
     }
     ui.horizontal(|ui| {
-        if workspace.design.draft_dirty {
-            ui.small("Brouillon en cours d’enregistrement…");
+        if workspace.design.draft_save_error.is_some() {
+            ui.small("Brouillon non sauvegardé · texte conservé");
+        } else if workspace.design.draft_dirty {
+            if workspace.design_draft_save_pending() {
+                ui.small("Sauvegarde du brouillon en cours…");
+            } else {
+                ui.small("Brouillon à sauvegarder…");
+            }
         } else {
             ui.small("Brouillon sauvegardé sur cet ordinateur");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let enabled = !workspace.design.selected_revision_id.is_empty()
-                && !workspace.design.draft_text.trim().is_empty();
+                && !workspace.design.draft_text.trim().is_empty()
+                && !workspace.design.draft_dirty
+                && !workspace.design_mutation_locked();
             if ui
                 .add_enabled(enabled, egui::Button::new("Publier le retour"))
                 .clicked()
             {
-                workspace.persist_design_draft_now();
-                let draft = DesignCommentDraft {
-                    project_id: workspace.project_id.clone(),
-                    revision_id: workspace.design.selected_revision_id.clone(),
-                    body: workspace.design.draft_text.trim().to_owned(),
-                    kind: workspace.design.kind,
-                    anchor: workspace.design.anchor.clone(),
-                };
-                match DesignStore::open().and_then(|mut store| store.publish_comment(&draft)) {
-                    Ok(comment) => {
-                        workspace.design.comments.push(comment);
-                        workspace.design.draft_text.clear();
-                        workspace.design.draft_dirty = false;
-                        workspace.design.draft_save_at = None;
-                        workspace.design.anchor = DesignAnchor::General;
-                        workspace.design.anchor_tool = DesignAnchorTool::None;
-                        workspace.refresh_design(true);
-                    }
-                    Err(error) => workspace.design.error = Some(error),
-                }
+                workspace.publish_design_comment_async();
             }
         });
     });
@@ -601,16 +683,24 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &De
             ui.label(&comment.body);
             if comment.status == "to_verify" {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("✓ Accepter la correction").clicked() {
-                        match DesignStore::open().and_then(|mut store| {
-                            store.accept_correction(&workspace.project_id, &comment.comment_id)
-                        }) {
-                            Ok(updated) => replace_comment(workspace, updated),
-                            Err(error) => workspace.design.error = Some(error),
-                        }
+                    if ui
+                        .add_enabled(
+                            !workspace.design_mutation_locked(),
+                            egui::Button::new("✓ Accepter la correction"),
+                        )
+                        .clicked()
+                    {
+                        workspace.accept_design_correction_async(
+                            &comment.comment_id,
+                            &comment.revision_id,
+                            comment.revision,
+                        );
                     }
                     if ui
-                        .small_button("Demander une nouvelle correction")
+                        .add_enabled(
+                            !workspace.design_mutation_locked(),
+                            egui::Button::new("Demander une nouvelle correction"),
+                        )
                         .clicked()
                     {
                         if workspace.design.rework_comment_id.as_deref()
@@ -622,67 +712,60 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &De
                     }
                 });
                 if workspace.design.rework_comment_id.as_deref() == Some(&comment.comment_id) {
-                    ui.add(
+                    let response = ui.add_enabled(
+                        !workspace.design_mutation_locked(),
                         egui::TextEdit::multiline(&mut workspace.design.rework_text)
                             .desired_rows(2)
                             .hint_text("Précise ce qui reste à modifier sur cette image…"),
                     );
+                    if response.changed() {
+                        workspace.mark_design_rework_changed();
+                    }
                     ui.horizontal(|ui| {
-                        if ui.small_button("Annuler").clicked() {
+                        if ui
+                            .add_enabled(
+                                !workspace.design_mutation_locked(),
+                                egui::Button::new("Annuler"),
+                            )
+                            .clicked()
+                        {
                             workspace.design.rework_comment_id = None;
                             workspace.design.rework_text.clear();
                         }
                         let ready = !workspace.design.rework_text.trim().is_empty();
                         if ui
-                            .add_enabled(ready, egui::Button::new("Publier la nouvelle correction"))
+                            .add_enabled(
+                                ready && !workspace.design_mutation_locked(),
+                                egui::Button::new("Publier la nouvelle correction"),
+                            )
                             .clicked()
                         {
-                            let revised = format!(
-                                "{}\n\nPrécision de revue :\n{}",
-                                comment.body,
-                                workspace.design.rework_text.trim()
+                            workspace.request_design_rework_async(
+                                &comment.comment_id,
+                                &comment.revision_id,
+                                comment.revision,
+                                &comment.body,
                             );
-                            match DesignStore::open().and_then(|mut store| {
-                                store.request_rework(
-                                    &workspace.project_id,
-                                    &comment.comment_id,
-                                    &revised,
-                                )
-                            }) {
-                                Ok(updated) => {
-                                    replace_comment(workspace, updated);
-                                    workspace.design.rework_comment_id = None;
-                                    workspace.design.rework_text.clear();
-                                }
-                                Err(error) => workspace.design.error = Some(error),
-                            }
                         }
                     });
                 }
             } else if comment.kind == DesignCommentKind::Note && comment.status == "open" {
-                if ui.small_button("Résoudre la remarque").clicked() {
-                    match DesignStore::open().and_then(|mut store| {
-                        store.resolve_comment(&workspace.project_id, &comment.comment_id)
-                    }) {
-                        Ok(updated) => replace_comment(workspace, updated),
-                        Err(error) => workspace.design.error = Some(error),
-                    }
+                if ui
+                    .add_enabled(
+                        !workspace.design_mutation_locked(),
+                        egui::Button::new("Résoudre la remarque"),
+                    )
+                    .clicked()
+                {
+                    workspace.resolve_design_comment_async(
+                        &comment.comment_id,
+                        &comment.revision_id,
+                        comment.revision,
+                    );
                 }
             }
         });
     ui.add_space(4.0);
-}
-
-fn replace_comment(workspace: &mut StudioWorkspace, updated: DesignComment) {
-    if let Some(comment) = workspace
-        .design
-        .comments
-        .iter_mut()
-        .find(|comment| comment.comment_id == updated.comment_id)
-    {
-        *comment = updated;
-    }
-    workspace.refresh_design(true);
 }
 
 pub(super) fn board_strip_ui(
@@ -727,23 +810,11 @@ pub(super) fn board_strip_ui(
                 );
             } else {
                 let button = ui.add_enabled(
-                    board.can_approve,
+                    board.can_approve && !workspace.design_mutation_locked(),
                     egui::Button::new("Valider la planche et autoriser l’animation"),
                 );
                 if button.clicked() {
-                    match DesignStore::open()
-                        .and_then(|mut store| store.approve_board(&workspace.project_id))
-                    {
-                        Ok(receipt) => {
-                            workspace.design.error = None;
-                            workspace.refresh_design(true);
-                            workspace.notice = Some(format!(
-                                "Planche r{} validée · étape suivante : Agents.",
-                                receipt.board_revision
-                            ));
-                        }
-                        Err(error) => workspace.design.error = Some(error),
-                    }
+                    workspace.approve_design_board_async(board.revision);
                 }
                 button.on_hover_text(
                     board
@@ -755,6 +826,16 @@ pub(super) fn board_strip_ui(
             if ui.button("Actualiser la planche").clicked() {
                 workspace.refresh_design(true);
             }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{REQUIRED_DESIGN_FRAMES_PER_SCENE} frames distinctes par scène"
+                ))
+                .strong()
+                .color(TEAL),
+            )
+            .on_hover_text(
+                "Les versions d’une même frame ne comptent pas séparément. Chaque scène doit utiliser une fois les rangs 1 à 12.",
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (option, label, tooltip) in [
                     (
@@ -836,9 +917,7 @@ pub(super) fn board_strip_ui(
             ui.add_space(4.0);
         }
     }
-    if let Some(error) = &workspace.design.error {
-        ui.colored_label(egui::Color32::from_rgb(230, 142, 116), error);
-    }
+    design_error_controls(ui, workspace);
     let Some(board) = board_snapshot else {
         let label = if workspace.design.loading {
             "La planche se charge…"
@@ -896,7 +975,25 @@ fn scene_lane(
                 ui.separator();
                 ui.heading(egui::RichText::new(&scene.title).color(LIGHT_TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(if scene.frames.is_empty() { "En préparation".to_owned() } else { format!("{} frame(s)", scene.frames.len()) }).small().color(MUTED));
+                    let count_label = if scene.state == "preparing" && scene.frames.is_empty() {
+                        format!(
+                            "En préparation · 0 / {REQUIRED_DESIGN_FRAMES_PER_SCENE} frames"
+                        )
+                    } else {
+                        format!(
+                            "{} / {REQUIRED_DESIGN_FRAMES_PER_SCENE} frames",
+                            scene.frames.len()
+                        )
+                    };
+                    let count_color = if scene.has_required_frame_set() {
+                        TEAL
+                    } else {
+                        egui::Color32::from_rgb(208, 169, 100)
+                    };
+                    ui.colored_label(count_color, egui::RichText::new(count_label).small())
+                        .on_hover_text(
+                            "Chaque scène doit avoir douze images distinctes, rangées de 1 à 12. Les versions d’une frame ne comptent pas séparément.",
+                        );
                 });
             });
             ui.add_space(8.0);
@@ -1005,6 +1102,7 @@ fn frame_card(
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(7))
                 .show(ui, |ui| {
+                    ui.set_min_width(inner_card_width);
                     let select_revision =
                         |workspace: &mut StudioWorkspace,
                          view: &mut EditingStudioView,

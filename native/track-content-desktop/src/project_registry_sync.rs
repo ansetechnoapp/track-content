@@ -69,8 +69,13 @@ pub fn read_canonical_projects(
         {
             return Err(format!("{folder_id} n’est pas un dossier régulier."));
         }
-        let contents = fs::read_to_string(entry.path().join("Info.md"))
-            .map_err(|error| format!("{folder_id}/Info.md : {error}"))?;
+        let contents = fs::read_to_string(entry.path().join("Info.md")).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                format!("{folder_id}/Info.md est absent; initialise ce dossier avec le gestionnaire canonique de projets.")
+            } else {
+                format!("{folder_id}/Info.md illisible : {error}")
+            }
+        })?;
         let project_id = info_value(&contents, "- Identifiant Studio (`projectId`)");
         let title = info_value(&contents, "- Titre exact du projet");
         let draft = info_value(&contents, "- Identifiant CapCut (`draftId`)");

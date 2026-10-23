@@ -1,7 +1,7 @@
 //! Small browser controls in the existing Sites toolbar.
 #[cfg(test)]
 use super::BROWSER_HOME_URL;
-use super::{FlowBrowser, controller};
+use super::{FlowBrowser, controller, media_import};
 use eframe::egui;
 
 fn select_media_button(
@@ -138,6 +138,25 @@ impl FlowBrowser {
     pub fn prepare_diagnostic_flow_toolbar(&mut self) {
         self.controlled = true;
         self.status = "Aperçu isolé de la barre Flow · aucun navigateur Flow connecté.".to_owned();
+        self.project_poll_worker = None;
+        self.project_poll_error = None;
+        self.project_change_pending = false;
+        let project_id = "gui-flow-toolbar-fixture".to_owned();
+        let title = "Une minute pour commencer".to_owned();
+        self.active_project_id = project_id.clone();
+        self.project = Some(media_import::Project {
+            project_id: project_id.clone(),
+            title: title.clone(),
+            revision: 1,
+            draft_id: None,
+        });
+        self.target_project = Some(media_import::ProjectTarget {
+            project_id,
+            title,
+            import_block_reason: None,
+        });
+        self.last_project_poll =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
     }
 
     #[cfg(feature = "gui-diagnostics")]
@@ -201,6 +220,7 @@ impl FlowBrowser {
 
     /// Render only the target label used by the full-screen browser toolbar.
     pub fn browser_screen_project_target_ui(&mut self, ui: &mut egui::Ui) {
+        let target_width = ui.max_rect().width();
         ui.vertical(|context| {
             context.label(
                 egui::RichText::new("PROJET CIBLE")
@@ -208,7 +228,9 @@ impl FlowBrowser {
                     .strong()
                     .color(egui::Color32::from_rgb(210, 194, 216)),
             );
-            context.horizontal(|row| self.project_identity_ui(row, true, false, true));
+            context.horizontal(|row| {
+                self.project_identity_ui(row, true, false, true, Some(target_width))
+            });
         });
     }
 
@@ -248,7 +270,7 @@ impl FlowBrowser {
 
             context.add_space(4.0);
             context.horizontal_wrapped(|row| {
-                self.project_identity_ui(row, false, show_problem_text, false)
+                self.project_identity_ui(row, false, show_problem_text, false, None)
             });
             if show_problem_text {
                 self.project_import_block_ui(context);
@@ -300,7 +322,7 @@ impl FlowBrowser {
                                 .color(muted),
                         );
                         chip.separator();
-                        self.project_identity_ui(chip, true, show_problem_text, false);
+                        self.project_identity_ui(chip, true, show_problem_text, false, None);
                     });
                 });
         });
@@ -319,22 +341,54 @@ impl FlowBrowser {
         truncate_title: bool,
         show_problem_text: bool,
         dark_toolbar: bool,
+        toolbar_target_width: Option<f32>,
     ) {
+        if dark_toolbar && truncate_title {
+            // This row has its own explicit title-to-button gap below.
+            // Inherit no extra item spacing so the media button fits inside
+            // the toolbar's clipped target area at compact dock widths.
+            row.spacing_mut().item_spacing.x = 0.0;
+        }
+        let available_width = toolbar_target_width.unwrap_or_else(|| row.available_width());
         if let Some(target) = self.target_project.clone() {
             let title = egui::RichText::new(&target.title).strong();
             if truncate_title {
-                row.add(egui::Label::new(title).truncate())
-                    .on_hover_text(&target.title);
+                let title_label = egui::Label::new(title).truncate();
+                if dark_toolbar {
+                    // Keep an extra 8 pt clear of the clipped edge so the
+                    // button's painted border stays visible at the narrowest dock.
+                    let title_width = (available_width - 64.0 - 16.0).max(0.0);
+                    let title_height = row.spacing().interact_size.y;
+                    row.add_sized(egui::vec2(title_width, title_height), title_label)
+                        .on_hover_text(&target.title);
+                    row.add_space(8.0);
+                } else {
+                    row.add(title_label).on_hover_text(&target.title);
+                }
             } else {
                 row.label(title);
             }
+            let media_button = if dark_toolbar {
+                egui::Button::new(
+                    egui::RichText::new("Médias")
+                        .size(10.5)
+                        .strong()
+                        .color(super::super::NAVIGATOR_PLUM),
+                )
+                .min_size(egui::vec2(64.0, 28.0))
+                .fill(super::super::NAVIGATOR_RAIL)
+                .stroke(egui::Stroke::new(1.0, super::super::NAVIGATOR_PLUM_EDGE))
+                .corner_radius(egui::CornerRadius::same(6))
+            } else {
+                egui::Button::new("Médias du projet")
+            };
             if self.has_current_project_context()
                 && self
                     .project
                     .as_ref()
                     .is_some_and(|project| project.project_id == target.project_id)
                 && row
-                    .button("Médias du projet")
+                    .add(media_button)
                     .on_hover_text("Afficher les médias rattachés au projet cible.")
                     .clicked()
             {
@@ -347,10 +401,26 @@ impl FlowBrowser {
                 self.project_media_request = Some((target.project_id, operation_id));
             }
         } else {
-            if self.active_project_id.trim().is_empty() {
-                row.label("Aucun projet sélectionné");
+            let status_label = if self.active_project_id.trim().is_empty() {
+                Some("Aucun projet sélectionné")
             } else if show_problem_text {
-                row.label("Projet actif indisponible");
+                Some("Projet actif indisponible")
+            } else {
+                None
+            };
+            if let Some(status_label) = status_label {
+                if dark_toolbar {
+                    let status_width = (available_width - 136.0 - 8.0).max(0.0);
+                    let status_height = row.spacing().interact_size.y;
+                    row.add_sized(
+                        egui::vec2(status_width, status_height),
+                        egui::Label::new(status_label).truncate(),
+                    )
+                    .on_hover_text(status_label);
+                    row.add_space(8.0);
+                } else {
+                    row.label(status_label);
+                }
             }
             let choose_project_button = if dark_toolbar {
                 egui::Button::new(
@@ -359,7 +429,7 @@ impl FlowBrowser {
                         .strong()
                         .color(super::super::NAVIGATOR_PLUM),
                 )
-                .min_size(egui::vec2(0.0, 28.0))
+                .min_size(egui::vec2(136.0, 28.0))
                 .fill(super::super::NAVIGATOR_RAIL)
                 .stroke(egui::Stroke::new(1.0, super::super::NAVIGATOR_PLUM_EDGE))
                 .corner_radius(egui::CornerRadius::same(6))
@@ -429,7 +499,7 @@ impl FlowBrowser {
         }
         let show_close_retry = self
             .closing_started
-            .is_some_and(|started| started.elapsed() > super::STARTUP_TIMEOUT);
+            .is_some_and(|started| started.elapsed() > super::CLOSE_TIMEOUT);
         if show_close_retry
             && ui.button("Réessayer la fermeture CEF").clicked()
             && let Err(error) = self.retry_close_transition()
@@ -514,7 +584,7 @@ impl FlowBrowser {
         let compact = self.native_navigation_ready();
         if self
             .closing_started
-            .is_some_and(|started| started.elapsed() > super::STARTUP_TIMEOUT)
+            .is_some_and(|started| started.elapsed() > super::CLOSE_TIMEOUT)
             && ui.button("Réessayer la fermeture CEF").clicked()
             && let Err(error) = self.retry_close_transition()
         {

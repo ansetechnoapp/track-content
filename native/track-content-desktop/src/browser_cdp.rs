@@ -19,7 +19,7 @@ pub fn catalog() -> Value {
         "surfaces": ["tools", "editing_studio", "hyperframes_studio", "chrome_sites"],
         "tools": {"mode":"always_on","engine":"WebView2"},
         "editing_studio": {"mode":"when_open","engine":"WebView2","profile":"dedicated"},
-        "hyperframes_studio": {"mode":"when_open","engine":"WebView2","profile":"hyperframes-studio-profile","url":"http://localhost:3002/"},
+        "hyperframes_studio": {"mode":"when_open","engine":"WebView2","profile":"hyperframes-studio-profile","url_assignment":"canonical_folder_port","port_base":13002,"identity_probe":"/__hyperframes_config"},
         "chrome_sites": {"mode":"explicit_media_mode","manual_sign_in":"cdp_disabled"}
     })
 }

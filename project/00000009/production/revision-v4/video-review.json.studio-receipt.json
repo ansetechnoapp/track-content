@@ -1,0 +1,182 @@
+{
+  "format": "track-content-studio-review-receipt-v1",
+  "schemaVersion": 1,
+  "status": "in_review",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "manifestSha256": "7c3cea6f9ade8f231f18f469e8b81e2d6f1d6888f8bc800fdf0f12e665611d27",
+  "inputFingerprint": "15b065f7c24d77d0aaaaa604e50efb143a428b2c833b92ad0d16ccee902370fe",
+  "sceneCount": 0,
+  "videoCount": 1,
+  "boardRevision": 20,
+  "canApprove": true,
+  "approvalCurrent": true,
+  "receipts": [
+    {
+      "key": "video-1",
+      "request_id": "aca94767-e7d3-4e83-86a7-e2519ee5f734",
+      "result": {
+        "presented": true,
+        "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+        "render_id": "98f1f671-6c12-4058-88b7-6040b19e1ef2",
+        "schema_version": 1,
+        "version": {
+          "artifact_id": null,
+          "codec": "h264",
+          "correction_batch_id": null,
+          "created_at_ms": 1792351774205,
+          "duration_us": 60000000,
+          "fps_den": 33333,
+          "fps_num": 1000000,
+          "frame_count": 1800,
+          "height": 1920,
+          "origin": "agent",
+          "previous_version_id": null,
+          "render_id": "98f1f671-6c12-4058-88b7-6040b19e1ef2",
+          "sha256": "7fac034cdb249d822000593a18e2a13e72d4ed957798f86e212d445040513d08",
+          "storage_path": "C:\\Users\\kevin\\.track-content/TrackContent/Desktop\\editing-studio\\00000009\\98f1f671-6c12-4058-88b7-6040b19e1ef2\\version-0001.mp4",
+          "time_base_den": 1200000,
+          "time_base_num": 1,
+          "version_id": "b966e145-b04d-44c8-afed-adc66291030f",
+          "version_number": 1,
+          "width": 1080
+        }
+      }
+    }
+  ],
+  "reveal": {
+    "completed_at_ms": 1792351775197,
+    "expires_at_ms": 1792351789798,
+    "request_id": "410f55dc-fa11-4ed8-a4b0-68ad4b727be0",
+    "requested_at_ms": 1792351774798,
+    "result": {
+      "ok": true,
+      "value": {
+        "disposition": "deferred",
+        "state": {
+          "browser_discovery": "browser cdp",
+          "browser_profiles": {
+            "active_session_id": null,
+            "runtime": {
+              "active_page_id": null,
+              "attempt_log_directory": null,
+              "background_ready": false,
+              "background_requested": true,
+              "closing_error": null,
+              "controlled": false,
+              "error": "Runtime CEF incompatible : manifeste C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\runtime/cef/154.0.34\\runtime.json, protocole attendu 3, CEF 154.0.34 / Chromium 154.0.8037.98.",
+              "generation": 2,
+              "ipc_connected": false,
+              "page_view_attached": false,
+              "pages": [],
+              "pending_open": false,
+              "pending_snapshot_load": false,
+              "pending_startup_pages": 1,
+              "presentation_phase": "hidden",
+              "presentation_revision": 0,
+              "process_alive": false,
+              "process_id": null,
+              "restore_on_next_open": false,
+              "restore_tabs_enabled": true,
+              "restoring": false,
+              "retry_available": true,
+              "runtime_identity": null,
+              "runtime_identity_validation": "failed",
+              "snapshot_restore_generation": null,
+              "startup_generation": null,
+              "state": "stopped",
+              "status": "Runtime CEF incompatible : manifeste C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\runtime/cef/154.0.34\\runtime.json, protocole attendu 3, CEF 154.0.34 / Chromium 154.0.8037.98.",
+              "tab_actions_locked": false,
+              "tab_lock_reasons": [],
+              "view_created": false,
+              "viewport_visible": false,
+              "workspace_active": false
+            },
+            "sessions": [
+              {
+                "id": "default",
+                "name": "Personnel"
+              },
+              {
+                "id": "5414d39d-440f-4b6f-a661-9483465e1ad3",
+                "name": "Recherche B-roll"
+              }
+            ],
+            "startup_request": {
+              "address_edited": false,
+              "flow_mode": true,
+              "open_requested": false,
+              "pending_navigation": false,
+              "restore_snapshot_requested": false,
+              "restore_tabs_enabled": true
+            }
+          },
+          "business_catalog": "agent capabilities",
+          "conversation_controls": null,
+          "destination": "tools",
+          "draft_id": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+          "error": null,
+          "live_contract_revision": 1,
+          "media_import_busy": false,
+          "module_id": null,
+          "notice": "Projet actif : Une minute pour commencer · liaison CapCut vérifiée.",
+          "panel": {
+            "dock": "right",
+            "tab": "agents",
+            "visible": false
+          },
+          "pending_destination": "editing-studio",
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "project_title": "Une minute pour commencer",
+          "reference_id": null,
+          "screen": "tools",
+          "studio": {
+            "approval_current": true,
+            "board_revision": 20,
+            "design_board_columns": 6,
+            "design_board_open": false,
+            "design_revision_id": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+            "main_view": "video",
+            "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+            "render_id": "1df6ab9e-4918-4493-b3b4-4557cea6e8d2",
+            "version_id": "1d32837c-18f0-4e47-b64d-47e29644c03f",
+            "view": "video"
+          },
+          "tabs": [
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "editing-studio"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "home"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "browser"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "tools"
+            }
+          ],
+          "viewport": {
+            "height_points": 820,
+            "pixels_per_point": 1,
+            "width_points": 1280
+          },
+          "worker_active": false
+        }
+      }
+    },
+    "schema_version": 1,
+    "session_id": "bba3ee2e-bd58-4d5b-9c3a-f22009a3ba0b",
+    "session_live": true,
+    "started_at_ms": 1792351775115,
+    "status": "completed"
+  },
+  "completedAt": "2026-10-18T19:29:35.636Z"
+}

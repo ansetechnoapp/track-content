@@ -39,7 +39,7 @@ fn communicate(config: Config, events: mpsc::Receiver<Event>) -> Result<(), Stri
     write(
         &mut socket,
         &Event::Hello {
-            schema_version: 2,
+            schema_version: crate::protocol::PROTOCOL_VERSION,
             token: config.token,
             process_id: std::process::id(),
         },

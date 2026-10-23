@@ -52,9 +52,10 @@ type Props = {
   projectsReady: boolean;
   onNavigate: (patch: Partial<StudioRoute>, replace?: boolean) => void;
   onOpenProjectManager: () => void;
+  projectSelectionControlled?: boolean;
 };
 
-export default function ToolsOperationsPanel({ projectId = "", projects, projectsReady, onNavigate, onOpenProjectManager }: Props) {
+export default function ToolsOperationsPanel({ projectId = "", projects, projectsReady, onNavigate, onOpenProjectManager, projectSelectionControlled = false }: Props) {
   const ownerScope = useToolsOwnerScope();
   const dispatch = useAppDispatch();
   const hydrated = useAppSelector(selectToolsHydrated);
@@ -76,9 +77,11 @@ export default function ToolsOperationsPanel({ projectId = "", projects, project
       && (!projectId || (run.projectId || "") === projectId))
     .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
     .slice(0, 6), [ownerRuns, projectId]);
-  const visibleRuns = [...blockingRuns, ...recentRuns];
+  const visibleRuns = projectSelectionControlled
+    ? [...blockingRuns, ...recentRuns].filter((run) => Boolean(projectId) && (run.projectId || "") === projectId)
+    : [...blockingRuns, ...recentRuns];
   const visibleScriptRuns = useMemo(() => (scriptsData?.runs || []).slice(0, 6), [scriptsData?.runs]);
-  const totalRuns = blockingRuns.length + recentRuns.length + visibleScriptRuns.length;
+  const totalRuns = visibleRuns.length + visibleScriptRuns.length;
 
   function acknowledgeOrphanRun(run: ToolRun) {
     const confirmed = window.confirm(
@@ -137,7 +140,7 @@ export default function ToolsOperationsPanel({ projectId = "", projects, project
                   {run.proof?.persisted === false && !run.error ? <em role="alert">Le résultat n’a pas été enregistré.</em> : null}
                 </div>
                 {isBlocking && project && !projectArchived ? <button type="button" onClick={() => onNavigate({ environment: "tools", projectId: run.projectId, tool: run.toolId as StudioRoute["tool"] })}>Ouvrir le projet</button> : null}
-                {isBlocking && projectArchived ? <button type="button" onClick={onOpenProjectManager}>Ouvrir les archives</button> : null}
+                {isBlocking && projectArchived && !projectSelectionControlled ? <button type="button" onClick={onOpenProjectManager}>Ouvrir les archives</button> : null}
                 {isBlocking && projectMissing ? <button type="button" onClick={() => acknowledgeOrphanRun(run)}>Accepter l’état inconnu…</button> : null}
                 {!isBlocking ? <button type="button" aria-label={"Supprimer l’opération " + run.operationId} onClick={() => dispatch(toolRunRemoved({ operationId: run.operationId, ...ownerScope }))}>×</button> : null}
               </article>;

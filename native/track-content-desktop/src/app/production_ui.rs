@@ -580,7 +580,7 @@ impl TrackContentApp {
                 )
                 .clicked()
             {
-                self.start_checks();
+                self.start_checks(ui.ctx());
             }
             if ui.button("Copier le plan JSON").clicked() {
                 match serde_json::to_string_pretty(plan) {

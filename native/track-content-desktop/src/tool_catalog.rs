@@ -1032,6 +1032,7 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "audio.capcut-sync-apply",
             "audio.voice-audition",
             "audio.voice-polish",
+            "audio.voice-transform",
             "audio.kokoro-fr",
         ],
         "capcut" => &[
@@ -1551,6 +1552,7 @@ mod tests {
         );
         assert!(available_script_ids("voice").contains(&"audio.capcut-sync-preflight"));
         assert!(available_script_ids("voice").contains(&"audio.capcut-sync-apply"));
+        assert!(available_script_ids("voice").contains(&"audio.voice-transform"));
     }
 
     #[test]

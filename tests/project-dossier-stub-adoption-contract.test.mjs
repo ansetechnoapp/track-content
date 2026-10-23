@@ -27,3 +27,17 @@ test("un dossier précréé sans identifiants est repris par create, jamais cont
   assert.match(manager, /est déjà lié au projet Studio/);
   assert.match(manager, /portent déjà le titre exact .*; aucune modification n’a été faite/);
 });
+
+test("les canevas générés laissent les choix de production propres à chaque projet", async () => {
+  const manager = await managerSource();
+  const plan = manager.slice(manager.indexOf("function buildGenericPlan"), manager.indexOf("function buildPromptPlaceholder"));
+  const prompts = manager.slice(manager.indexOf("function buildPromptPlaceholder"), manager.indexOf("function replaceSectionTable"));
+  assert.match(plan, /Canevas adaptable/);
+  assert.match(plan, /conserver seulement les étapes nécessaires à ce projet/);
+  assert.match(plan, /prompts, médias, voix ou animation sont conditionnels/);
+  assert.match(prompts, /Canevas conditionnel/);
+  assert.match(prompts, /uniquement si le profil de production retient un générateur ou un prompt/);
+  assert.match(manager, /if \(!present\) await writeAtomic\(target, contents\)/, "Un users.md déjà présent doit rester la propriété de l’utilisateur.");
+  assert.doesNotMatch(plan, /Préparer la structure des scènes ou des séquences/);
+  assert.doesNotMatch(plan, /Préparer les références, les prompts et les médias sources/);
+});

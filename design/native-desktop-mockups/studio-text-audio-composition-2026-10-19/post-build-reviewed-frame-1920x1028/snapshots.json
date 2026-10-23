@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "executableSha256": "78af5cd38ce3eef209b3b27a0184a7d4eac42b638623d5ad82b32339c3dd240d",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-tP1DqW",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-text-audio-composition-2026-10-19\\post-build-reviewed-frame-1920x1028\\editing-studio-frame.png",
+      "sha256": "b9f8cfbd20bd6184bfbc5e13c228fa001ceccbbd3e3d24dbb6cf62afeef3f493",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "visualInspectionScope": "Native egui framebuffer reviewed; WebView2 child pixels excluded",
+  "webview2ChildPixelsCaptured": false
+}

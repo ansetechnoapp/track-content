@@ -32,7 +32,7 @@ async function fixture(t, version = "0.8.41") {
   const packageRoot = path.join(root, "node_modules", "hyperframes");
   await mkdir(path.join(packageRoot, "dist"), { recursive: true });
   await writeFile(path.join(packageRoot, "package.json"), JSON.stringify({ name: "hyperframes", version }));
-  await writeFile(path.join(packageRoot, "dist", "cli.js"), `async function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n  return [];\n}\n${AUTO_CHECKS}\n`);
+  await writeFile(path.join(packageRoot, "dist", "cli.js"), `const GPU_PROBE_TIMEOUT_MS = 2e3;\nasync function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n  return [];\n}\n${AUTO_CHECKS}\n`);
   return packageRoot;
 }
 
@@ -46,6 +46,7 @@ test("le correctif des polices HyperFrames cible la version empaquetée et reste
   const patched = await readFile(cliPath, "utf8");
   assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1\n {2}return \[\];\n {2}const slug/u);
   assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1/u);
+  assert.match(patched, /GPU_PROBE_TIMEOUT_MS = 15e3; \/\/ TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1/u);
   assert.doesNotMatch(patched, /mod\.checkForUpdate\(\)\.catch\(\(\) => null\)/u);
   assert.doesNotMatch(patched, /mod\.checkSkillsForUpdate\(\)\.catch\(\(\) => null\)/u);
 

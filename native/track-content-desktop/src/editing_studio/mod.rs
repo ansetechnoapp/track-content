@@ -1,5 +1,7 @@
 //! Revue durable de rendus présentés par les agents ou ajoutés localement.
 
+mod composition;
+mod composition_store;
 mod design;
 mod media;
 mod media_server;
@@ -7,18 +9,27 @@ mod player;
 mod store;
 mod workspace;
 
+pub use composition::{
+    AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
+    MAX_COMPOSITION_DURATION_US, TextAlignment, TextClip, VideoClip, composition_canvas_size,
+    composition_frame_rate, import_composition_asset, parse_color,
+};
 pub use design::{
     DesignAnchor, DesignBoard, DesignComment, DesignCommentDraft, DesignCommentKind,
     DesignEventsPage, DesignFrame, DesignPlanRequest, DesignPresentRequest, DesignRevision,
-    DesignScene, DesignStore,
+    DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
 pub use media::{FrameIndex, MediaInfo, hash_file, inspect_media, present_media};
-pub use player::{Player, PlayerEvent};
+pub use media_server::RenderUploadHandle;
+pub use player::{Player, PlayerEvent, PlayerMedia};
 pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,
 };
-pub use workspace::{CorrectionReview, DesignAnchorTool, ReviewFilter, Workspace};
+pub use workspace::TimelineDragMode;
+pub use workspace::{
+    CompositionEditorState, CorrectionReview, DesignAnchorTool, ReviewFilter, Workspace,
+};
 
 pub fn import_request(
     project_id: String,

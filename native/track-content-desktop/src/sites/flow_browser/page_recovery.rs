@@ -106,6 +106,7 @@ mod tests {
             title: "Page conservée".into(),
             url: url.into(),
             session_id: session_id.into(),
+            target_id: None,
         }
     }
 

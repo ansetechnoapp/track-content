@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' http://127.0.0.1:*; style-src 'unsafe-inline'; media-src http://127.0.0.1:*; connect-src http://127.0.0.1:*">
+  <style>
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080d0f}
+    body{display:flex;align-items:center;justify-content:center}
+    #stage{position:relative;width:100%;height:100%;overflow:hidden;background:#080d0f}
+    #stage canvas{position:absolute;inset:0;margin:auto}
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <script src="/pixi.js"></script>
+  <script src="/composition-renderer.js"></script>
+  <script>
+    const stage=document.getElementById('stage');
+    let renderer=null,video=null,generation=0,composition=null,compositionCursor=0,compositionPlaying=false;
+    let lastTick=performance.now(),lastPost=0,frameCount=0,pendingSource=null;
+    let rendering=false,renderAbort=false,activeRenderRun='',pendingAfterRender=null;
+    const audioPlayers=new Map();
+    let audioContext=null,audioMaster=null,videoSourceNode=null,videoGainNode=null,masterVolume=1,masterMuted=false;
+    function post(message){message.generation=generation;try{window.chrome.webview.postMessage(JSON.stringify(message))}catch(_){}}
+    function seconds(value){return Math.max(0,Number(value)||0)/1000000}
+    function activeVideoAt(timeUs){return composition?.videoClips.find(clip=>timeUs>=clip.startUs&&timeUs<clip.startUs+clip.durationUs)||null}
+    function ensureAudioContext(){
+      if(audioContext)return audioContext;
+      const AudioContextType=window.AudioContext||window.webkitAudioContext;
+      if(!AudioContextType)return null;
+      try{
+        audioContext=new AudioContextType();
+        audioMaster=audioContext.createGain();
+        const limiter=audioContext.createDynamicsCompressor();
+        limiter.threshold.value=-1;limiter.knee.value=0;limiter.ratio.value=20;limiter.attack.value=0.003;limiter.release.value=0.1;
+        audioMaster.connect(limiter);limiter.connect(audioContext.destination);
+        updateAudioMaster();
+        return audioContext;
+      }catch(_){audioContext=null;audioMaster=null;return null}
+    }
+    function updateAudioMaster(){
+      const level=Math.max(0,Math.min(1,masterVolume));
+      if(audioMaster)audioMaster.gain.value=masterMuted?0:level;
+      if(videoGainNode)videoGainNode.gain.value=1;
+      else if(video){video.muted=masterMuted;video.volume=level}
+      for(const entry of audioPlayers.values()){
+        if(entry.gainNode)entry.gainNode.gain.value=entry.clipGain;
+        else{entry.audio.muted=masterMuted;entry.audio.volume=Math.max(0,Math.min(1,entry.clipGain*level))}
+      }
+    }
+    function attachVideoAudio(){
+      if(videoSourceNode||!video)return;
+      const context=ensureAudioContext();
+      if(!context)return;
+      try{
+        videoSourceNode=context.createMediaElementSource(video);
+        videoGainNode=context.createGain();
+        videoGainNode.gain.value=1;
+        videoSourceNode.connect(videoGainNode);videoGainNode.connect(audioMaster);
+        video.muted=true;video.volume=1;
+        updateAudioMaster();
+      }catch(_){videoSourceNode=null;videoGainNode=null;video.muted=masterMuted;video.volume=Math.max(0,Math.min(1,masterVolume))}
+    }
+    function makeAudioPlayer(clip){
+      const audio=document.createElement('audio');
+      audio.preload='auto';audio.crossOrigin='anonymous';audio.src=clip.url;
+      let sourceNode=null,gainNode=null;
+      const context=ensureAudioContext();
+      if(context){
+        try{
+          sourceNode=context.createMediaElementSource(audio);
+          gainNode=context.createGain();
+          sourceNode.connect(gainNode);gainNode.connect(audioMaster);
+          audio.volume=1;audio.muted=false;
+        }catch(_){sourceNode?.disconnect();gainNode?.disconnect();sourceNode=null;gainNode=null}
+      }
+      if(!gainNode)audio.muted=masterMuted;
+      return{audio,url:clip.url,sourceNode,gainNode,clipGain:1};
+    }
+    function syncAudio(timeUs,shouldPlay){
+      const used=new Set();
+      for(const clip of (composition?.audioClips||[])){
+        let entry=audioPlayers.get(clip.id);
+        if(!entry||entry.url!==clip.url){if(entry){entry.audio.pause();entry.sourceNode?.disconnect();entry.gainNode?.disconnect();entry.audio.remove()}entry=makeAudioPlayer(clip);audioPlayers.set(clip.id,entry)}
+        used.add(clip.id);
+        const audio=entry.audio,inside=timeUs>=clip.startUs&&timeUs<clip.startUs+clip.durationUs;
+        if(inside){
+          const offset=timeUs-clip.startUs;
+          const target=seconds(clip.sourceInUs+offset);
+          if(audio.readyState>=1&&Math.abs(audio.currentTime-target)>(shouldPlay?0.08:0.01))audio.currentTime=target;
+          let gain=Math.max(0,Math.min(4,Number(clip.gain)||0));
+          if(clip.fadeInUs>0&&offset<clip.fadeInUs)gain*=offset/clip.fadeInUs;
+          const remaining=clip.startUs+clip.durationUs-timeUs;
+          if(clip.fadeOutUs>0&&remaining<clip.fadeOutUs)gain*=remaining/clip.fadeOutUs;
+          entry.clipGain=gain;
+          if(entry.gainNode&&audioContext)entry.gainNode.gain.setTargetAtTime(gain,audioContext.currentTime,0.015);
+          else audio.volume=Math.max(0,Math.min(1,gain*masterVolume));
+          if(shouldPlay&&audio.paused)audio.play().catch(()=>post({type:'error',code:audio.error?.code||0}));
+          else if(!shouldPlay&&!audio.paused)audio.pause();
+        }else{entry.clipGain=0;if(entry.gainNode&&audioContext)entry.gainNode.gain.setTargetAtTime(0,audioContext.currentTime,0.015);if(!audio.paused)audio.pause()}
+      }
+      for(const [id,entry] of audioPlayers){if(!used.has(id)){entry.audio.pause();entry.sourceNode?.disconnect();entry.gainNode?.disconnect();entry.audio.remove();audioPlayers.delete(id)}}
+    }
+    function syncComposition(timeUs,shouldPlay){
+      if(!composition||rendering)return;
+      compositionCursor=Math.max(0,Math.min(composition.durationUs,timeUs));
+      renderer?.preview(compositionCursor,shouldPlay);
+      syncAudio(compositionCursor,shouldPlay);
+    }
+    function tick(now){
+      const elapsed=Math.max(0,now-lastTick);lastTick=now;
+      if(composition&&compositionPlaying&&!rendering){
+        const clip=activeVideoAt(compositionCursor);
+        if(clip&&renderer?.activeVideoId===clip.id&&!video.paused)compositionCursor=clip.startUs+(video.currentTime*1000000-clip.sourceInUs);
+        else compositionCursor+=elapsed*1000;
+        syncComposition(compositionCursor,true);
+        if(now-lastPost>32){post({type:'presented',mediaTime:compositionCursor/1000000,presentedFrames:++frameCount});lastPost=now}
+        if(compositionCursor>=composition.durationUs){compositionPlaying=false;syncComposition(composition.durationUs,false);post({type:'ended',mediaTime:composition.durationUs/1000000,presentedFrames:frameCount})}
+      }
+      requestAnimationFrame(tick);
+    }
+    function clearAudio(){
+      for(const entry of audioPlayers.values()){entry.audio.pause();entry.sourceNode?.disconnect();entry.gainNode?.disconnect();entry.audio.remove()}
+      audioPlayers.clear();
+    }
+    function setReviewSource(source,time){
+      const durationUs=21600000000;
+      compositionCursor=Math.max(0,time||0)*1000000;
+      composition={
+        width:1920,height:1080,durationUs,
+        videoClips:[{id:'review-source',url:source,startUs:0,sourceInUs:0,durationUs}],
+        textClips:[],audioClips:[],
+      };
+      renderer.setComposition(composition,compositionCursor);
+      renderer.preview(Math.max(0,time||0)*1000000,false);
+      const currentGeneration=generation;
+      video.addEventListener('loadedmetadata',()=>{
+        if(generation!==currentGeneration||!video.videoWidth||!video.videoHeight)return;
+        const cursor=compositionCursor;
+        composition.width=video.videoWidth;composition.height=video.videoHeight;composition.durationUs=Math.round(video.duration*1000000);
+        composition.videoClips[0].durationUs=composition.durationUs;
+        renderer.setComposition(composition,compositionCursor);
+        renderer.preview(cursor,false);
+      },{once:true});
+    }
+    function applyPendingSource(){
+      if(!renderer||!pendingSource)return;
+      const source=pendingSource;pendingSource=null;
+      setReviewSource(source.url,source.time);
+    }
+    function applyPendingAfterRender(){
+      if(pendingAfterRender){
+        const pending=pendingAfterRender;pendingAfterRender=null;
+        generation=pending.generation;
+        if(pending.type==='source'){compositionPlaying=false;clearAudio();setReviewSource(pending.url,pending.time)}
+        else if(pending.type==='clear'){composition=null;compositionPlaying=false;clearAudio();renderer.setComposition({width:1920,height:1080,durationUs:0,videoClips:[],textClips:[],audioClips:[]})}
+        else{composition=window.TCCompositionRenderer.normalizeComposition(pending.manifest);compositionPlaying=Boolean(pending.playing);compositionCursor=Math.max(0,Math.min(composition.durationUs,Number(pending.time)*1000000||0));renderer.setComposition(composition,compositionCursor);syncComposition(compositionCursor,compositionPlaying)}
+        return;
+      }
+      if(composition){renderer.setComposition(composition,compositionCursor);syncComposition(compositionCursor,false)}
+      else applyPendingSource();
+    }
+    async function startCompositionRender(manifest,uploadUrl,runId,nextGeneration){
+      if(rendering){post({type:'render_error',runId,message:'Un rendu est déjà en cours.'});return}
+      if(!renderer){post({type:'render_error',runId,message:'Le moteur PixiJS n’est pas prêt.'});return}
+      generation=nextGeneration;activeRenderRun=runId;rendering=true;renderAbort=false;compositionPlaying=false;
+      const previewCursor=compositionCursor;
+      if(video)video.pause();
+      for(const entry of audioPlayers.values())entry.audio.pause();
+      try{
+        const result=await window.TCCompositionRenderer.encodeComposition(renderer,manifest,uploadUrl,{
+          shouldCancel:()=>renderAbort,
+          onProgress:(frame,frames)=>post({type:'render_progress',runId,frame,frames}),
+        });
+        post({type:'render_complete',runId,frameCount:result.frameCount,width:result.width,height:result.height,fpsNum:result.fpsNum,fpsDen:result.fpsDen,pixiVersion:result.pixiVersion,backend:result.backend,encoder:result.codec,hardwareAccelerationRequested:result.hardwareAccelerationRequested,hardwareAccelerationSelected:result.hardwareAccelerationSelected});
+      }catch(error){
+        const message=String(error?.message||error);
+        post({type:'render_error',runId,message});
+      }finally{
+        rendering=false;activeRenderRun='';renderAbort=false;
+        compositionCursor=previewCursor;
+        applyPendingAfterRender();
+      }
+    }
+    async function initialize(){
+      try{
+        renderer=await window.TCCompositionRenderer.createCompositionRenderer(stage,{onError:error=>post({type:'error',code:0,message:String(error)})});
+        video=renderer.video;
+        attachVideoAudio();
+        video.addEventListener('ended',()=>{if(!compositionPlaying)post({type:'ended',mediaTime:video.currentTime,presentedFrames:frameCount})});
+        video.addEventListener('playing',()=>{if(!composition||compositionPlaying)post({type:'playing'})});
+        video.addEventListener('pause',()=>{if(!composition||!compositionPlaying)post({type:'paused'})});
+        video.addEventListener('error',()=>post({type:'error',code:video.error?.code||0}));
+        video.addEventListener('loadedmetadata',()=>post({type:'metadata',duration:video.duration,videoWidth:video.videoWidth,videoHeight:video.videoHeight}));
+        if(composition){renderer.setComposition(composition,compositionCursor);syncComposition(compositionCursor,compositionPlaying)}
+        else applyPendingSource();
+        requestAnimationFrame(tick);
+      }catch(error){
+        post({type:'error',code:0,message:String(error)});
+      }
+    }
+    initialize();
+
+    window.tcSetSource=(url,time,nextGeneration)=>{
+      if(rendering){pendingAfterRender={type:'source',url,time,generation:nextGeneration};window.tcCancelRender(activeRenderRun);return}
+      generation=nextGeneration;compositionPlaying=false;clearAudio();
+      pendingSource={url,time};
+      applyPendingSource();
+    };
+    window.tcSetComposition=(manifest,time,shouldPlay,nextGeneration)=>{
+      if(rendering){pendingAfterRender={type:'composition',manifest,time,playing:shouldPlay,generation:nextGeneration};return}
+      generation=nextGeneration;composition=window.TCCompositionRenderer.normalizeComposition(manifest);compositionPlaying=Boolean(shouldPlay);
+      compositionCursor=Math.max(0,Math.min(composition.durationUs,Number(time)*1000000||0));
+      if(compositionPlaying)resumeAudio();
+      if(renderer)renderer.setComposition(composition,compositionCursor);
+      lastTick=performance.now();syncComposition(compositionCursor,compositionPlaying);
+    };
+    window.tcClearSource=(nextGeneration)=>{
+      if(rendering){pendingAfterRender={type:'clear',generation:nextGeneration};window.tcCancelRender(activeRenderRun);return}
+      generation=nextGeneration;composition=null;compositionPlaying=false;clearAudio();
+      if(renderer)renderer.setComposition({width:1920,height:1080,durationUs:0,videoClips:[],textClips:[],audioClips:[]});
+    };
+    window.tcStartCompositionRender=startCompositionRender;
+    window.tcCancelRender=(runId)=>{if(rendering&&activeRenderRun===runId)renderAbort=true};
+    function resumeAudio(){if(audioContext&&audioContext.state==='suspended')void audioContext.resume().catch(()=>{})}
+    window.tcCommand=(name,value)=>{
+      if(composition){
+        switch(name){
+          case'play':compositionPlaying=true;lastTick=performance.now();resumeAudio();syncComposition(compositionCursor,true);break;
+          case'pause':compositionPlaying=false;syncComposition(compositionCursor,false);break;
+          case'seek':compositionCursor=Math.max(0,Math.min(composition.durationUs,(Number(value)||0)*1000000));lastTick=performance.now();syncComposition(compositionCursor,compositionPlaying);break;
+          case'stop':compositionPlaying=false;compositionCursor=0;syncComposition(0,false);break;
+          case'mute':masterMuted=Boolean(value);updateAudioMaster();break;
+          case'volume':masterVolume=Math.max(0,Math.min(1,Number(value)||0));updateAudioMaster();break;
+          case'fit':case'actual':break;
+        }
+        return;
+      }
+      if(!video)return;
+      switch(name){case'play':resumeAudio();video.play().catch(()=>post({type:'error',code:video.error?.code||0}));break;case'pause':video.pause();break;case'seek':video.currentTime=Math.max(0,Math.min(video.duration||0,value));break;case'mute':masterMuted=Boolean(value);updateAudioMaster();break;case'volume':masterVolume=Math.max(0,Math.min(1,Number(value)||0));updateAudioMaster();break;case'fit':case'actual':break;case'stop':video.pause();video.currentTime=0;break}
+    };
+  </script>
+</body>
+</html>

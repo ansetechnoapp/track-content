@@ -93,7 +93,7 @@ impl TrackContentApp {
         json!({
             "live_contract_revision":1,
             "destination":self.agent_destination(),
-            "screen":screen_key(self.shell.screen),"module_id":if self.shell.screen==Screen::Module {Some(&self.shell.selected_tool_id)}else{None},
+            "screen":screen_key(self.shell.screen),"primary_section_popup_open":self.shell.primary_section_popup_open,"module_id":if self.shell.screen==Screen::Module {Some(&self.shell.selected_tool_id)}else{None},
             "reference_id":if self.shell.screen==Screen::Reference {Some(&self.shell.selected_reference_id)}else{None},
             "project_id":if self.shell.project_id.is_empty(){None}else{Some(&self.shell.project_id)},
             "draft_id":if self.shell.draft_id.is_empty(){None}else{Some(&self.shell.draft_id)},"project_title":self.shell.project_title,
@@ -105,7 +105,7 @@ impl TrackContentApp {
             ,"browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog()
             ,"viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
             "conversation_controls":if panel_visible&&self.workspaces.panel.active_tab==RightPanelTab::Agents {Some(json!({"request":self.workspaces.panel.agents.request_rect,"send":self.workspaces.panel.agents.send_rect,"can_send":!self.workspaces.panel.agents.draft.trim().is_empty()}))}else{None}
-            ,"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)}
+            ,"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)}
         })
     }
 
@@ -242,6 +242,10 @@ impl TrackContentApp {
                 }
                 let target = destination(key)?;
                 self.open_or_focus_tab(target);
+                // A navigation may arrive from the CLI while eframe is idle.
+                // Repaint so the embedded CEF viewport receives the new
+                // workspace visibility in this transition, even during startup.
+                ctx.request_repaint();
                 if self.workspaces.pending_screen_after_tools.is_some() {
                     "deferred"
                 } else {

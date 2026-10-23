@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1032" viewBox="0 0 1920 1032">
+  <defs>
+    <style>
+      .ui { font-family: "Segoe UI", Arial, sans-serif; }
+      .text { fill: #243136; }
+      .muted { fill: #66777a; }
+      .subtle { fill: #8a9899; }
+      .small { font-size: 12px; }
+      .micro { font-size: 11px; }
+      .label { font-size: 13px; font-weight: 600; }
+      .card-title { font-size: 18px; font-weight: 650; }
+      .stroke { stroke: #d6dfd8; stroke-width: 1; }
+      .button { fill: #ffffff; stroke: #cfd8d3; stroke-width: 1; }
+      .button-text { fill: #334246; font-size: 13px; }
+      .disabled { fill: #f1f3f0; stroke: #e0e5e1; stroke-width: 1; }
+      .disabled-text { fill: #a2acab; font-size: 13px; }
+      .field { fill: #fbfcfa; stroke: #d7e0da; stroke-width: 1; }
+    </style>
+  </defs>
+
+  <!-- Native window and work tabs, retained from the live desktop shell. -->
+  <rect width="1920" height="34" fill="#202122"/>
+  <rect x="8" y="6" width="18" height="21" rx="4" fill="#292c2d"/>
+  <text class="ui" x="14" y="21" fill="#f3f5f4" font-size="14" font-weight="600">e</text>
+  <text class="ui" x="51" y="21" fill="#c4c9c8" font-size="13">Fichier</text>
+  <text class="ui" x="116" y="21" fill="#c4c9c8" font-size="13">Modifier</text>
+  <text class="ui" x="192" y="21" fill="#c4c9c8" font-size="13">Affichage</text>
+  <text class="ui" x="277" y="21" fill="#c4c9c8" font-size="13">Aide</text>
+  <g fill="#b8bfbd">
+    <rect x="1659" y="12" width="13" height="10" rx="2"/><rect x="1662" y="9" width="7" height="3" rx="1"/>
+    <rect x="1695" y="11" width="11" height="12" rx="2"/><rect x="1718" y="11" width="15" height="12" rx="2"/>
+    <rect x="1753" y="11" width="15" height="12" rx="2"/>
+  </g>
+  <path d="M1801 23h12M1843 11l10 10m0-10-10 10M1891 12l12 12m0-12-12 12" stroke="#c7cdcb" stroke-width="1.2" fill="none"/>
+  <path d="M1789 23h12M1838 10h12v12h-12zM1891 10h12v12h-12z" stroke="#c7cdcb" stroke-width="1" fill="none"/>
+
+  <rect y="34" width="1920" height="44" fill="#ffffff"/>
+  <line x1="0" y1="77.5" x2="1920" y2="77.5" stroke="#d8dfda"/>
+  <rect x="14" y="41" width="158" height="28" rx="3" fill="#e6efd9" stroke="#cfddc1"/>
+  <text class="ui" x="24" y="59" fill="#5e7b37" font-size="13">Espace</text>
+  <path d="M151 52l6 6 6-6" fill="#617d39"/>
+  <line x1="184" y1="38" x2="184" y2="74" stroke="#e1e6e2"/>
+  <text class="ui" x="207" y="60" fill="#607174" font-size="16">▶</text>
+  <text class="ui" x="242" y="60" fill="#526467" font-size="13">Studio de montage</text>
+  <text class="ui" x="383" y="60" fill="#607174" font-size="12">×</text>
+  <text class="ui" x="425" y="60" fill="#5a6d70" font-size="17">⌂</text>
+  <text class="ui" x="460" y="60" fill="#526467" font-size="13">Accueil agents</text>
+  <text class="ui" x="573" y="60" fill="#607174" font-size="12">×</text>
+  <text class="ui" x="615" y="60" fill="#5a6d70" font-size="14">▦</text>
+  <text class="ui" x="650" y="60" fill="#526467" font-size="13">Navigateur</text>
+  <text class="ui" x="744" y="60" fill="#607174" font-size="12">×</text>
+  <rect x="773" y="39" width="210" height="36" rx="8" fill="#e7efd9" stroke="#668b36" stroke-width="1.2"/>
+  <rect x="786" y="46" width="18" height="19" rx="3" fill="#668b36"/>
+  <path d="M791 51h8M791 55h8M791 59h5" stroke="#fff" stroke-width="1"/>
+  <text class="ui" x="817" y="60" fill="#405b2a" font-size="13" font-weight="600">Nettoyage voix off</text>
+  <text class="ui" x="962" y="60" fill="#526467" font-size="12">×</text>
+  <rect x="1879" y="44" width="27" height="26" rx="3" fill="#f1f3f1" stroke="#d7ded9"/>
+  <text class="ui" x="1888" y="62" fill="#607174" font-size="15">+</text>
+
+  <!-- Persistent native navigation rail. -->
+  <rect y="78" width="76" height="954" fill="#f2f6f0"/>
+  <line x1="75.5" y1="78" x2="75.5" y2="1032" stroke="#d7dfd9"/>
+  <g stroke="#52676a" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="31" y="110" width="13" height="12" rx="1"/><path d="M35 110v12M31 116h13"/>
+    <path d="M30 190l8-7 8 7v8h-6v-5h-4v5h-6z"/>
+    <path d="M30 250h16v12H30zM30 250l4-4h8l4 4"/>
+    <path d="M38 300v16m-5-5 5 5 5-5M30 320h16"/>
+    <path d="M30 369h16v10H30zM33 369l3-5h4l3 5M37 370l-2 5 4-2 2 4"/>
+    <circle cx="38" cy="436" r="7"/><path d="M38 431v5l4 2"/>
+    <circle cx="38" cy="511" r="5"/><path d="M38 501v3m0 14v3m-10-10h3m14 0h3m-17-7 2 2m12 10 2 2m0-14-2 2m-12 10-2 2"/>
+    <circle cx="38" cy="584" r="8"/><path d="M30 584h16M38 576c-4 4-4 12 0 16m0-16c4 4 4 12 0 16"/>
+  </g>
+
+  <!-- Main workspace canvas. -->
+  <rect x="76" y="78" width="1844" height="954" fill="#f7f8f3"/>
+
+  <!-- Page heading and compact Desktop context. -->
+  <text class="ui text" x="103" y="121" font-size="27" font-weight="650">Voix · Nettoyage et narration</text>
+  <text class="ui muted" x="104" y="148" font-size="13">Nettoie une prise locale sans TTS, ou prépare une narration Edge TTS après son audition confirmée.</text>
+  <rect x="1275" y="95" width="615" height="76" rx="12" fill="#ffffff" class="stroke"/>
+  <text class="ui label text" x="1297" y="119">Contexte Desktop</text>
+  <text class="ui muted small" x="1297" y="141">projectId : projet-3f424433-6d23-4ac7-8b78-56d34be295d7</text>
+  <text class="ui muted small" x="1297" y="159">draftId : aucune liaison</text>
+  <rect x="1687" y="111" width="183" height="35" rx="6" class="button"/>
+  <text class="ui button-text" x="1701" y="133">Changer le projet actif…</text>
+
+  <!-- Shared review queue with one real pending narration. -->
+  <rect x="98" y="187" width="1792" height="278" rx="14" fill="#ffffff" class="stroke"/>
+  <text class="ui text" x="121" y="221" font-size="19" font-weight="650">À écouter et valider</text>
+  <rect x="298" y="199" width="102" height="29" rx="5" class="button"/>
+  <path d="M311 214a6 6 0 1 1 2 5M311 211v4h4" stroke="#5e7b37" stroke-width="1.3" fill="none"/>
+  <text class="ui button-text" x="323" y="218" font-size="12">Actualiser</text>
+  <text class="ui muted small" x="121" y="248">Cet espace natif et l’espace Outils web partagent le même registre de décisions. Une validation dans l’un apparaît automatiquement dans l’autre.</text>
+
+  <rect x="116" y="266" width="1756" height="164" rx="11" fill="#fcfdfb" stroke="#dfe6e0"/>
+  <rect x="116" y="266" width="4" height="164" rx="2" fill="#d7a04a"/>
+  <text class="ui text" x="139" y="294" font-size="14" font-weight="650">Narration complète · Narration complète · Voix féminine · Vivienne</text>
+  <circle cx="145" cy="316" r="3" fill="#bd7415"/>
+  <text class="ui" x="156" y="320" fill="#a55d0b" font-size="13" font-weight="600">L’agent attend votre choix.</text>
+  <text class="ui muted" x="139" y="346" font-size="13">Narration complète · Voix féminine · Vivienne · v1.mp3</text>
+  <text class="ui muted" x="510" y="346" font-size="12">61.92 s</text>
+  <rect x="572" y="328" width="148" height="31" rx="5" class="button"/>
+  <path d="M586 337l8 6-8 6z" fill="#5b6c70"/>
+  <text class="ui button-text" x="601" y="349" font-size="12">Écouter dans Desktop</text>
+  <rect x="138" y="359" width="1711" height="38" rx="6" fill="#fff7ea" stroke="#edcf9e"/>
+  <path d="M153 370l7 13h-14z" fill="#bd7415"/>
+  <text class="ui" x="151" y="380" fill="#ffffff" font-size="9" font-weight="700">!</text>
+  <text class="ui" x="170" y="383" fill="#99570f" font-size="12">189 repères mot par mot pour 191 mots selon l’audit canonique. Le compteur de mots du service Edge TTS (192) diffère de l’audit canonique (191); l’empreinte, le nombre de caractères et les paragraphes correspondent exactement au texte source. Ne pas utiliser le SRT provisoire dans le montage.</text>
+  <rect x="138" y="402" width="180" height="31" rx="5" fill="#58782f" stroke="#58782f"/>
+  <path d="M152 417l4 4 7-8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="ui" x="169" y="422" fill="#ffffff" font-size="12" font-weight="600">Valider ce choix</text>
+  <rect x="329" y="402" width="184" height="31" rx="5" class="button"/>
+  <path d="M343 412l9 9m0-9-9 9" stroke="#68777a" stroke-width="1.4"/>
+  <text class="ui button-text" x="361" y="422" font-size="12">Écarter ce choix</text>
+
+  <path d="M123 447l5 5 5-5" fill="#607174"/>
+  <text class="ui muted" x="143" y="456" font-size="12">Décisions synchronisées (3)</text>
+
+  <!-- Work areas: local cleanup remains separate from Edge TTS. -->
+  <rect x="98" y="479" width="558" height="529" rx="14" fill="#ffffff" class="stroke"/>
+  <rect x="98" y="479" width="5" height="529" rx="2" fill="#90a77b"/>
+  <text class="ui card-title text" x="125" y="514">Nettoyer un enregistrement importé</text>
+  <text class="ui muted small" x="125" y="541">Choisis une prise locale. La source reste intacte; Desktop propose</text>
+  <text class="ui muted small" x="125" y="559">un nouveau WAV et un rapport JSON sans remplacer de fichier existant.</text>
+  <line x1="125" y1="578" x2="630" y2="578" stroke="#e8ece8"/>
+  <rect x="350" y="622" width="56" height="66" rx="10" fill="#f0f4ec"/>
+  <path d="M368 637h15l8 8v25h-23zM383 637v9h8M373 657v8m0-4c2-3 6-3 8 0m0 0v-6" stroke="#617c43" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="ui text" x="378" y="728" text-anchor="middle" font-size="14" font-weight="550">Aucun enregistrement sélectionné.</text>
+  <rect x="251" y="753" width="254" height="38" rx="6" class="button"/>
+  <text class="ui button-text" x="280" y="777" font-size="13">Choisir un fichier audio…</text>
+  <rect x="248" y="803" width="260" height="38" rx="6" class="disabled"/>
+  <text class="ui disabled-text" x="267" y="827" font-size="13">Choisir le dossier de sortie…</text>
+  <rect x="250" y="853" width="256" height="38" rx="6" class="disabled"/>
+  <text class="ui disabled-text" x="273" y="877" font-size="13">Préparer le nettoyage local</text>
+
+  <!-- Edge TTS editor with code-confirmed default values and real disabled states. -->
+  <rect x="674" y="479" width="1216" height="529" rx="14" fill="#ffffff" class="stroke"/>
+  <rect x="674" y="479" width="5" height="529" rx="2" fill="#6d8e45"/>
+  <text class="ui card-title text" x="702" y="514">Narration Edge TTS</text>
+  <text class="ui muted small" x="702" y="538">Le texte reste local jusqu’à la génération confirmée; prépare une demande, vérifie les dépendances puis lance un profil à la fois.</text>
+
+  <text class="ui muted small" x="702" y="569">Étape</text>
+  <rect x="747" y="548" width="140" height="32" rx="6" fill="#e7efd9" stroke="#b9cca7"/>
+  <text class="ui" x="763" y="569" fill="#4f6e2e" font-size="12" font-weight="600">Audition courte</text>
+  <rect x="894" y="548" width="166" height="32" rx="6" class="button"/>
+  <text class="ui button-text" x="909" y="569" font-size="12">Narration complète</text>
+  <rect x="1086" y="557" width="14" height="14" rx="2" fill="#ffffff" stroke="#aebbb5"/>
+  <text class="ui text" x="1109" y="569" font-size="12">Comparer les quatre profils en une seule audition batch</text>
+
+  <text class="ui label text" x="702" y="610">Texte d’audition représentatif</text>
+  <text class="ui muted micro" x="702" y="630">Colle une ouverture et un passage chiffré représentatifs. L’extrait est limité à 1 500 caractères; écoute-le puis valide la voix avant de préparer la narration complète.</text>
+  <rect x="702" y="641" width="1160" height="66" rx="5" class="field"/>
+  <text class="ui subtle" x="716" y="664" font-size="13">Ouverture + passage chiffré à écouter…</text>
+  <text class="ui muted micro" x="702" y="725">0 / 1 500 caractères · 0 mots · le texte est conservé dans la demande Desktop locale.</text>
+
+  <text class="ui muted micro" x="702" y="751">Langue</text>
+  <text class="ui muted micro" x="1088" y="751">Voix</text>
+  <text class="ui muted micro" x="1474" y="751">Profil</text>
+  <rect x="702" y="760" width="360" height="34" rx="5" class="field"/>
+  <text class="ui text" x="716" y="782" font-size="13">auto</text><path d="M1042 774l6 6 6-6" fill="#6d7b7c"/>
+  <rect x="1088" y="760" width="360" height="34" rx="5" class="field"/>
+  <text class="ui text" x="1102" y="782" font-size="13">female</text><path d="M1428 774l6 6 6-6" fill="#6d7b7c"/>
+  <rect x="1474" y="760" width="388" height="34" rx="5" class="field"/>
+  <text class="ui text" x="1488" y="782" font-size="13">natural</text><path d="M1841 774l6 6 6-6" fill="#6d7b7c"/>
+
+  <text class="ui label text" x="702" y="821">Réglages vocaux</text>
+  <g class="ui">
+    <text x="702" y="845" fill="#536669" font-size="11">Cadence · 2 %</text>
+    <text x="1090" y="845" fill="#536669" font-size="11">Tonalité · 0 Hz</text>
+    <text x="1478" y="845" fill="#536669" font-size="11">Volume · 0 %</text>
+    <text x="702" y="906" fill="#536669" font-size="11">Graves · 0 dB</text>
+    <text x="1090" y="906" fill="#536669" font-size="11">Présence · 0 dB</text>
+    <text x="1478" y="906" fill="#536669" font-size="11">Brillance · 0 dB</text>
+  </g>
+  <g fill="#ffffff" stroke="#d7e0da">
+    <rect x="702" y="852" width="360" height="34" rx="5"/><rect x="1090" y="852" width="360" height="34" rx="5"/><rect x="1478" y="852" width="384" height="34" rx="5"/>
+    <rect x="702" y="913" width="360" height="34" rx="5"/><rect x="1090" y="913" width="360" height="34" rx="5"/><rect x="1478" y="913" width="384" height="34" rx="5"/>
+  </g>
+  <g class="ui" fill="#243136" font-size="12">
+    <text x="716" y="874">2</text><text x="1104" y="874">0</text><text x="1492" y="874">0</text>
+    <text x="716" y="935">0</text><text x="1104" y="935">0</text><text x="1492" y="935">0</text>
+  </g>
+  <g fill="#72837b">
+    <path d="M1046 864l5 5-5 5zM1046 879l5-5 5 5zM1434 864l5 5-5 5zM1434 879l5-5 5 5zM1842 864l5 5-5 5zM1842 879l5-5 5 5z"/>
+    <path d="M1046 925l5 5-5 5zM1046 940l5-5 5 5zM1434 925l5 5-5 5zM1434 940l5-5 5 5zM1842 925l5 5-5 5zM1842 940l5-5 5 5z"/>
+  </g>
+  <rect x="702" y="963" width="300" height="31" rx="5" class="disabled"/>
+  <text class="ui disabled-text" x="716" y="983" font-size="11">Préparer l’audition et le précontrôle</text>
+  <rect x="1012" y="963" width="282" height="31" rx="5" class="disabled"/>
+  <text class="ui disabled-text" x="1026" y="983" font-size="11">Passer à la génération Edge TTS &gt;</text>
+</svg>

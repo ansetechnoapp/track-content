@@ -8,6 +8,7 @@ import { validateVisualVariationDesktopApproval } from "../tools/capcut-visual-v
 test("Desktop approval env is neutralized by default and passed only to the matching script and project", async () => {
   const approvedAt = "2026-10-03T12:34:56.000Z";
   const approval = {
+    approvedBy: "desktop-user",
     approvalId: "approval-1",
     scriptId: "capcut.visual-variation-watch-start",
     projectId: "project-1",
@@ -103,6 +104,9 @@ test("watch-start rejects approval expired during CapCut inspection before durab
   assert.throws(() => validateVisualVariationDesktopApproval(env, scriptId, "project-1", inspectionCompletedAtMs), /a expiré/u);
 
   const watcherSource = await readFile(new URL("../tools/capcut-visual-variation-native-runner.mjs", import.meta.url), "utf8");
-  assert.match(watcherSource,
-    /const approval = desktopApproval\(env, "capcut\.visual-variation-watch-start", context\.projectId\);[\s\S]*?const report = await inspectVisualVariationProject\(context\.draftId\);[\s\S]*?const configurationApproval = desktopApproval\(env, "capcut\.visual-variation-watch-start", context\.projectId\);\s+const watcher = configureVisualVariationWatcherAt\(dataRoot, context, mediaIds, configurationApproval\);/u);
+  const watchStart = watcherSource.indexOf('const report = await inspectVisualVariationProject(context.draftId);', watcherSource.indexOf('if (args.action.startsWith("watch-"))'));
+  const configurationApproval = watcherSource.indexOf('const configurationApproval = desktopApproval(env, "capcut.visual-variation-watch-start", context.projectId);', watchStart);
+  const configureWatcher = watcherSource.indexOf("const watcher = configureVisualVariationWatcherAt(dataRoot, context, mediaIds, configurationApproval);", configurationApproval);
+  assert.ok(watchStart >= 0 && configurationApproval > watchStart && configureWatcher > configurationApproval,
+    "la confirmation est revérifiée après l’inspection CapCut et avant la configuration durable");
 });

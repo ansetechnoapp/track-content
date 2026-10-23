@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 mod project_revisions;
 
-const CURRENT_SCHEMA_VERSION: i64 = 6;
+const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -752,6 +752,24 @@ impl Database {
                  COMMIT;",
             )
             .map_err(|error| format!("Impossible de migrer la planche de conception du Studio : {error}"))?;
+        }
+        if current_schema_version < 7 {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE IF NOT EXISTS studio_compositions (
+                   composition_id TEXT PRIMARY KEY,
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   revision INTEGER NOT NULL CHECK(revision > 0),
+                   payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+                   created_at_ms INTEGER NOT NULL,
+                   updated_at_ms INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS studio_compositions_project
+                   ON studio_compositions(project_id,updated_at_ms DESC,composition_id);
+                 PRAGMA user_version = 7;
+                 COMMIT;",
+            )
+            .map_err(|error| format!("Impossible de migrer les compositions du Studio : {error}"))?;
         }
 
         Ok(Self { connection })
@@ -3443,7 +3461,7 @@ mod tests {
             .execute_batch(
                 "CREATE TABLE future_schema_sentinel(value TEXT NOT NULL);
                  INSERT INTO future_schema_sentinel(value) VALUES ('preserve me');
-                 PRAGMA user_version = 7;",
+                  PRAGMA user_version = 8;",
             )
             .unwrap();
         drop(connection);
@@ -3451,7 +3469,7 @@ mod tests {
         let error = Database::open_at(&root)
             .err()
             .expect("future schema must be rejected");
-        assert!(error.contains("version du schéma local (7)"));
+        assert!(error.contains("version du schéma local (8)"));
 
         let connection = Connection::open(&database_path).unwrap();
         let version: i64 = connection
@@ -3472,7 +3490,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         assert_eq!(journal_mode, "delete");
         assert_eq!(sentinel, "preserve me");
         assert_eq!(runs_table_count, 0);

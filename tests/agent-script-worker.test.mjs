@@ -222,6 +222,6 @@ test("the detached worker returns validation failures as structured startup erro
       inputs: {},
       dryRun: true,
     }, { env: { ...process.env, TRACK_AGENT_SCRIPT_RUNS_DIR: runRoot } }),
-    /ne vérifie pas la liaison canonique projectId\/draftId/,
+    (error) => error.status === 422 && /L’entrée « Identifiant Studio exact du projet actif » est obligatoire\./.test(error.message),
   );
 });

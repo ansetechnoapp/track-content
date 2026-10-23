@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source(".");
 
 :root { --ink: #13151f; --muted: #777a88; --paper: #f7f5f0; --line: #dedbd3; --lime: #c8f55a; --blue: #b6d9ff; --peach: #ffc6a8; --lavender: #d7c5ff; }
 * { box-sizing: border-box; }

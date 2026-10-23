@@ -5,12 +5,17 @@ use eframe::egui;
 use std::path::Path;
 #[cfg(windows)]
 use wry::WebViewBuilderExtWindows;
-
 #[cfg(windows)]
-const STUDIO_URL: &str = "http://localhost:3002/";
+#[path = "hyperframes_studio/startup.rs"]
+mod startup;
 
 #[cfg(windows)]
 pub struct Workspace {
+    project_id: String,
+    endpoint: Option<startup::StartOutcome>,
+    auto_open_pending: bool,
+    create_requested: bool,
+    overlay_open: bool,
     current_url: String,
     connected: bool,
     attempted: bool,
@@ -18,6 +23,13 @@ pub struct Workspace {
     error: Option<String>,
     notice: Option<String>,
     refresh_requested: bool,
+    start_requested: Option<String>,
+    starting: bool,
+    start_receiver: Option<std::sync::mpsc::Receiver<Result<startup::StartOutcome, String>>>,
+    back_requested: bool,
+    forward_requested: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
     #[cfg(windows)]
     needs_probe: bool,
     #[cfg(windows)]
@@ -41,13 +53,25 @@ impl Default for Workspace {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
 
         Self {
-            current_url: STUDIO_URL.to_owned(),
+            project_id: String::new(),
+            endpoint: None,
+            auto_open_pending: false,
+            create_requested: true,
+            overlay_open: false,
+            current_url: String::new(),
             connected: false,
             attempted: false,
             checking: false,
             error: None,
             notice: None,
             refresh_requested: false,
+            start_requested: None,
+            starting: false,
+            start_receiver: None,
+            back_requested: false,
+            forward_requested: false,
+            can_go_back: false,
+            can_go_forward: false,
             #[cfg(windows)]
             needs_probe: true,
             #[cfg(windows)]
@@ -68,12 +92,44 @@ impl Default for Workspace {
 
 #[cfg(windows)]
 impl Workspace {
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
+    pub fn set_overlay_open(&mut self, open: bool) {
+        self.overlay_open = open;
+    }
+    pub fn set_active_project(
+        &mut self,
+        project_id: &str,
+        host: &mut crate::webview_host::EmbeddedWebViewHost,
+    ) {
+        if self.project_id == project_id {
+            return;
+        }
+        host.suspend(crate::webview_host::Surface::HyperframesStudio);
+        self.project_id = project_id.to_owned();
+        self.endpoint = None;
+        self.current_url.clear();
+        self.connected = false;
+        self.checking = false;
+        self.starting = false;
+        self.start_receiver = None;
+        self.probe_receiver = None;
+        self.start_requested = None;
+        self.auto_open_pending = !project_id.is_empty();
+        self.needs_probe = false;
+        self.error = None;
+        self.can_go_back = false;
+        self.can_go_forward = false;
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, active_project_id: &str) -> Option<egui::Rect> {
         let mut refresh = false;
+        let starting = self.starting;
+        let busy = self.checking || starting;
         ui.horizontal_wrapped(|ui| {
             ui.heading("HyperFrames Studio");
             ui.add_space(8.0);
-            let (label, color) = if self.checking {
+            let (label, color) = if starting {
+                ("DÉMARRAGE…", egui::Color32::from_rgb(37, 99, 235))
+            } else if self.checking {
                 ("VÉRIFICATION…", egui::Color32::from_rgb(37, 99, 235))
             } else if self.connected && self.error.is_none() {
                 ("CONNECTÉ", egui::Color32::from_rgb(34, 120, 72))
@@ -92,18 +148,65 @@ impl Workspace {
                     ui.label(egui::RichText::new(label).strong().color(color).size(11.0));
                 });
             ui.add_space(10.0);
-            ui.monospace(STUDIO_URL);
+            ui.monospace(&self.current_url);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if self.connected && self.error.is_none() {
-                    "Actualiser"
+                let start_label = if starting {
+                    "Démarrage…"
                 } else {
-                    "Réessayer"
+                    "Démarrer"
+                };
+                let start_enabled = !busy
+                    && !active_project_id.trim().is_empty()
+                    && !(self.connected && self.error.is_none());
+                let start_hint = if active_project_id.trim().is_empty() {
+                    "Sélectionne un projet actif avant de démarrer."
+                } else if self.connected && self.error.is_none() {
+                    "HyperFrames Studio répond déjà."
+                } else {
+                    "Créer l’espace HyperFrames manquant et lancer le service local."
                 };
                 if ui
-                    .add_enabled(!self.checking, egui::Button::new(label))
+                    .add_enabled(
+                        start_enabled,
+                        egui::Button::new(start_label).min_size(egui::vec2(120.0, 30.0)),
+                    )
+                    .on_hover_text(start_hint)
                     .clicked()
                 {
+                    self.start_requested = Some(active_project_id.to_owned());
+                    self.create_requested = true;
+                }
+
+                let reload = ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new("↻").min_size(egui::vec2(34.0, 30.0)),
+                    )
+                    .on_hover_text("Rafraîchir la page");
+                if reload.clicked() {
                     refresh = true;
+                }
+
+                ui.separator();
+
+                let forward = ui
+                    .add_enabled(
+                        self.can_go_forward && !busy,
+                        egui::Button::new("->").min_size(egui::vec2(38.0, 30.0)),
+                    )
+                    .on_hover_text("Suivant");
+                if forward.clicked() {
+                    self.forward_requested = true;
+                }
+
+                let back = ui
+                    .add_enabled(
+                        self.can_go_back && !busy,
+                        egui::Button::new("<-").min_size(egui::vec2(38.0, 30.0)),
+                    )
+                    .on_hover_text("Précédent");
+                if back.clicked() {
+                    self.back_requested = true;
                 }
             });
         });
@@ -159,12 +262,14 @@ impl Workspace {
             painter.text(
                 egui::pos2(center.x, card.top() + 148.0),
                 egui::Align2::CENTER_CENTER,
-                STUDIO_URL,
+                &self.current_url,
                 egui::FontId::monospace(13.0),
                 ui.visuals().weak_text_color(),
             );
         } else {
-            let headline = if self.connected {
+            let headline = if starting {
+                "Préparation de l’espace HyperFrames Studio"
+            } else if self.connected {
                 "La WebView2 n’a pas pu s’ouvrir"
             } else if self.attempted {
                 "HyperFrames Studio est hors ligne"
@@ -193,14 +298,20 @@ impl Workspace {
             painter.text(
                 egui::pos2(center.x, card.top() + 150.0),
                 egui::Align2::CENTER_CENTER,
-                STUDIO_URL,
+                &self.current_url,
                 egui::FontId::monospace(13.0),
                 ui.visuals().weak_text_color(),
             );
             painter.text(
                 egui::pos2(center.x, card.top() + 192.0),
                 egui::Align2::CENTER_CENTER,
-                "Démarre le service local, puis réessaie.",
+                if starting {
+                    "Préparation de l’espace et lancement du service…"
+                } else if active_project_id.trim().is_empty() {
+                    "Sélectionne un projet actif pour démarrer."
+                } else {
+                    "Démarre le service local avec le bouton ci-dessus."
+                },
                 egui::FontId::proportional(13.0),
                 ui.visuals().weak_text_color(),
             );
@@ -227,12 +338,24 @@ impl Workspace {
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
         self.poll_browser_events();
+        if visible && self.auto_open_pending {
+            self.auto_open_pending = false;
+            if self.start_requested.is_none() && !self.starting {
+                self.start_requested = Some(self.project_id.clone());
+                self.create_requested = false;
+            }
+        }
+        self.poll_start(ctx);
+        self.start_requested_work();
 
         if !visible {
             if self.was_visible {
                 if let Some(view) = host.view(crate::webview_host::Surface::HyperframesStudio) {
                     if let Ok(url) = view.url()
-                        && studio_navigation_allowed(&url)
+                        && self
+                            .endpoint
+                            .as_ref()
+                            .is_some_and(|endpoint| studio_navigation_allowed(&url, endpoint.port))
                     {
                         self.current_url = url;
                     }
@@ -251,7 +374,11 @@ impl Workspace {
             self.refresh_after_probe = true;
             self.needs_probe = true;
         }
-        if self.needs_probe && self.probe_receiver.is_none() {
+        if self.needs_probe
+            && self.endpoint.is_some()
+            && self.probe_receiver.is_none()
+            && !self.starting
+        {
             self.start_probe();
         }
         self.poll_probe(ctx, true, host);
@@ -269,6 +396,26 @@ impl Workspace {
         }
 
         if let Some(view) = host.view(crate::webview_host::Surface::HyperframesStudio) {
+            if self.back_requested {
+                self.back_requested = false;
+                if view.can_go_back().unwrap_or(false)
+                    && let Err(error) = view.go_back()
+                {
+                    self.notice = Some(format!(
+                        "La page précédente n’a pas pu être ouverte : {error}"
+                    ));
+                }
+            }
+            if self.forward_requested {
+                self.forward_requested = false;
+                if view.can_go_forward().unwrap_or(false)
+                    && let Err(error) = view.go_forward()
+                {
+                    self.notice = Some(format!(
+                        "La page suivante n’a pas pu être ouverte : {error}"
+                    ));
+                }
+            }
             if let Some(rect) = rect {
                 if let Err(error) = view.set_bounds(crate::webview_host::browser_bounds(rect)) {
                     self.notice = Some(format!(
@@ -276,23 +423,106 @@ impl Workspace {
                     ));
                 }
             }
-            if let Err(error) = view.set_visible(true) {
+            if let Err(error) = view.set_visible(!self.overlay_open) {
                 self.notice = Some(format!("La WebView2 n’a pas pu être affichée : {error}"));
             }
             if let Ok(url) = view.url()
-                && studio_navigation_allowed(&url)
+                && self
+                    .endpoint
+                    .as_ref()
+                    .is_some_and(|endpoint| studio_navigation_allowed(&url, endpoint.port))
             {
                 self.current_url = url;
             }
+            self.can_go_back = view.can_go_back().unwrap_or(false);
+            self.can_go_forward = view.can_go_forward().unwrap_or(false);
+        } else {
+            self.can_go_back = false;
+            self.can_go_forward = false;
         }
 
-        if self.checking {
+        if self.checking || self.starting {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
     #[cfg(windows)]
+    fn start_requested_work(&mut self) {
+        let Some(project_id) = self.start_requested.take() else {
+            return;
+        };
+        if self.start_receiver.is_some() || self.starting {
+            return;
+        }
+
+        self.starting = true;
+        let create = self.create_requested;
+        self.needs_probe = false;
+        self.attempted = true;
+        self.connected = false;
+        self.error = None;
+        self.can_go_back = false;
+        self.can_go_forward = false;
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.start_receiver = Some(receiver);
+        if let Err(error) = std::thread::Builder::new()
+            .name("hyperframes-studio-start".to_owned())
+            .spawn(move || {
+                let _ = sender.send(startup::start_hyperframes_studio(&project_id, create));
+            })
+        {
+            self.start_receiver = None;
+            self.starting = false;
+            self.error = Some(format!("Impossible de lancer HyperFrames Studio : {error}"));
+        }
+    }
+
+    #[cfg(windows)]
+    fn poll_start(&mut self, ctx: &egui::Context) {
+        let result = self
+            .start_receiver
+            .as_ref()
+            .and_then(|receiver| match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(
+                    "Le démarrage de HyperFrames Studio s’est arrêté avant sa réponse.".to_owned(),
+                )),
+            });
+        let Some(result) = result else {
+            if self.starting {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            return;
+        };
+
+        self.start_receiver = None;
+        self.starting = false;
+        match result {
+            Ok(endpoint) => {
+                let mut url = url::Url::parse(&format!("http://localhost:{}/", endpoint.port))
+                    .expect("A local URL with a u16 port is valid");
+                url.set_fragment(Some(&format!("project/{}", endpoint.project_name)));
+                self.current_url = url.to_string();
+                self.endpoint = Some(endpoint);
+                self.error = None;
+                self.needs_probe = true;
+            }
+            Err(error) => {
+                self.connected = false;
+                self.error = Some(error);
+                self.can_go_back = false;
+                self.can_go_forward = false;
+            }
+        }
+    }
+
+    #[cfg(windows)]
     fn start_probe(&mut self) {
+        let Some(endpoint) = self.endpoint.clone() else {
+            return;
+        };
         self.needs_probe = false;
         self.attempted = true;
         self.checking = true;
@@ -300,7 +530,7 @@ impl Workspace {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.probe_receiver = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send(probe_studio_server());
+            let _ = sender.send(startup::probe_project(&endpoint).map(|_| ()));
         });
     }
 
@@ -379,6 +609,11 @@ impl Workspace {
         let download_started_tx = event_tx.clone();
         let download_completed_tx = event_tx.clone();
         let popup_tx = event_tx.clone();
+        let port = self
+            .endpoint
+            .as_ref()
+            .ok_or("Aucun espace HyperFrames lié au projet actif.")?
+            .port;
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_additional_browser_args(crate::browser_cdp::WEBVIEW2_BROWSER_ARGUMENTS)
             .with_url(self.current_url.as_str())
@@ -386,7 +621,7 @@ impl Workspace {
             .with_focused(true)
             .with_clipboard(true)
             .with_navigation_handler(move |target| {
-                if studio_navigation_allowed(&target) {
+                if studio_navigation_allowed(&target, port) {
                     true
                 } else {
                     let _ = navigation_tx.send(BrowserEvent::NavigationBlocked);
@@ -398,7 +633,7 @@ impl Workspace {
                 wry::NewWindowResponse::Deny
             })
             .with_download_started_handler(move |target, suggested| {
-                if !studio_download_allowed(&target) {
+                if !studio_download_allowed(&target, port) {
                     let _ = download_started_tx.send(BrowserEvent::DownloadBlocked);
                     return false;
                 }
@@ -446,7 +681,7 @@ impl Workspace {
         while let Ok(event) = self.event_rx.try_recv() {
             self.notice = Some(match event {
                 BrowserEvent::NavigationBlocked => {
-                    "Navigation bloquée : HyperFrames Studio reste limité à localhost:3002.".into()
+                    "Navigation bloquée : HyperFrames Studio reste limité au serveur du projet actif.".into()
                 }
                 BrowserEvent::PopupBlocked => {
                     "Fenêtre secondaire bloquée dans HyperFrames Studio.".into()
@@ -486,66 +721,16 @@ enum BrowserEvent {
 }
 
 #[cfg(windows)]
-fn probe_studio_server() -> Result<(), String> {
-    use std::net::ToSocketAddrs;
-
-    let addresses = ("localhost", 3002)
-        .to_socket_addrs()
-        .map_err(|error| format!("Résolution de {STUDIO_URL} impossible : {error}"))?;
-    let mut last_error = None;
-    for address in addresses {
-        match probe_studio_address(address) {
-            Ok(()) => return Ok(()),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error
-        .unwrap_or_else(|| format!("Aucune adresse locale ne correspond à {STUDIO_URL}.")))
-}
-
-#[cfg(windows)]
-fn probe_studio_address(address: std::net::SocketAddr) -> Result<(), String> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpStream;
-    use std::time::Duration;
-
-    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(700))
-        .map_err(|error| format!("Connexion à {STUDIO_URL} impossible : {error}"))?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(900)))
-        .map_err(|error| format!("Vérification de {STUDIO_URL} impossible : {error}"))?;
-    stream
-        .write_all(b"GET / HTTP/1.1\r\nHost: localhost:3002\r\nConnection: close\r\nAccept: text/html\r\n\r\n")
-        .map_err(|error| format!("Requête à {STUDIO_URL} impossible : {error}"))?;
-    let mut status_line = String::new();
-    BufReader::new(stream)
-        .read_line(&mut status_line)
-        .map_err(|error| format!("Réponse de {STUDIO_URL} illisible : {error}"))?;
-    let status = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|value| value.parse::<u16>().ok())
-        .ok_or_else(|| format!("Réponse HTTP invalide depuis {STUDIO_URL}."))?;
-    if (200..300).contains(&status) {
-        Ok(())
-    } else {
-        Err(format!(
-            "HyperFrames Studio répond HTTP {status} sur {STUDIO_URL}."
-        ))
-    }
-}
-
-#[cfg(windows)]
-fn studio_navigation_allowed(target: &str) -> bool {
+fn studio_navigation_allowed(target: &str, port: u16) -> bool {
     url::Url::parse(target).is_ok_and(|url| {
         url.scheme() == "http"
             && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
-            && url.port() == Some(3002)
+            && url.port() == Some(port)
     })
 }
 
 #[cfg(windows)]
-fn studio_download_allowed(target: &str) -> bool {
+fn studio_download_allowed(target: &str, port: u16) -> bool {
     let Ok(url) = url::Url::parse(target) else {
         return false;
     };
@@ -553,12 +738,10 @@ fn studio_download_allowed(target: &str) -> bool {
         "data" => true,
         "blob" => {
             let origin = url.origin().ascii_serialization();
-            matches!(
-                origin.as_str(),
-                "http://localhost:3002" | "http://127.0.0.1:3002"
-            )
+            origin == format!("http://localhost:{port}")
+                || origin == format!("http://127.0.0.1:{port}")
         }
-        _ => studio_navigation_allowed(target),
+        _ => studio_navigation_allowed(target, port),
     }
 }
 
@@ -627,7 +810,7 @@ impl Default for Workspace {
 
 #[cfg(not(windows))]
 impl Workspace {
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, _active_project_id: &str) -> Option<egui::Rect> {
         ui.heading("HyperFrames Studio");
         ui.separator();
         ui.centered_and_justified(|ui| {

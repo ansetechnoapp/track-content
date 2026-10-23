@@ -1,6 +1,6 @@
 {
-  "format": "track-content-studio-review-v1",
-  "schemaVersion": 1,
+  "format": "track-content-studio-review-v2",
+  "schemaVersion": 2,
   "projectId": "project-id-exact-a-remplacer",
   "agentId": "agent-local",
   "view": "design",
@@ -8,10 +8,92 @@
     {
       "order": 1,
       "title": "Ouverture",
-      "path": "production/design-frames/scene-01.png",
-      "intent": "Texte ou intention à illustrer.",
-      "visualRationale": "Pourquoi cette image porte le passage.",
-      "motionPlan": "Entrée, maintien, mouvement et raccord vers la scène suivante."
+      "frames": [
+        {
+          "order": 1,
+          "path": "production/design-frames/scene-01/frame-01.png",
+          "intent": "Introduire le sujet.",
+          "visualRationale": "Installer le contexte visuel.",
+          "motionPlan": "Entrée et raccord vers la frame suivante."
+        },
+        {
+          "order": 2,
+          "path": "production/design-frames/scene-01/frame-02.png",
+          "intent": "Montrer le sujet sous un autre angle.",
+          "visualRationale": "Faire évoluer la composition.",
+          "motionPlan": "Déplacement court depuis la frame 1."
+        },
+        {
+          "order": 3,
+          "path": "production/design-frames/scene-01/frame-03.png",
+          "intent": "Mettre en évidence un détail.",
+          "visualRationale": "Guider le regard vers l’élément principal.",
+          "motionPlan": "Rapprochement contrôlé."
+        },
+        {
+          "order": 4,
+          "path": "production/design-frames/scene-01/frame-04.png",
+          "intent": "Présenter une variation de cadrage.",
+          "visualRationale": "Créer une étape visuelle distincte.",
+          "motionPlan": "Coupe franche sur le nouveau cadrage."
+        },
+        {
+          "order": 5,
+          "path": "production/design-frames/scene-01/frame-05.png",
+          "intent": "Faire avancer l’action.",
+          "visualRationale": "Préparer le prochain temps du récit.",
+          "motionPlan": "Transition brève et lisible."
+        },
+        {
+          "order": 6,
+          "path": "production/design-frames/scene-01/frame-06.png",
+          "intent": "Montrer une nouvelle disposition.",
+          "visualRationale": "Varier les formes et les masses visuelles.",
+          "motionPlan": "Glissement horizontal léger."
+        },
+        {
+          "order": 7,
+          "path": "production/design-frames/scene-01/frame-07.png",
+          "intent": "Renforcer l’idée principale.",
+          "visualRationale": "Garder le message central lisible.",
+          "motionPlan": "Maintien puis apparition de l’élément suivant."
+        },
+        {
+          "order": 8,
+          "path": "production/design-frames/scene-01/frame-08.png",
+          "intent": "Proposer un autre point de vue.",
+          "visualRationale": "Éviter la répétition de la composition.",
+          "motionPlan": "Raccord par le mouvement."
+        },
+        {
+          "order": 9,
+          "path": "production/design-frames/scene-01/frame-09.png",
+          "intent": "Relier l’action à son contexte.",
+          "visualRationale": "Rendre la scène compréhensible seule.",
+          "motionPlan": "Élargissement progressif."
+        },
+        {
+          "order": 10,
+          "path": "production/design-frames/scene-01/frame-10.png",
+          "intent": "Marquer un changement de rythme.",
+          "visualRationale": "Créer un contraste mesuré.",
+          "motionPlan": "Arrêt court, puis reprise."
+        },
+        {
+          "order": 11,
+          "path": "production/design-frames/scene-01/frame-11.png",
+          "intent": "Préparer la conclusion de la scène.",
+          "visualRationale": "Conduire vers une composition plus calme.",
+          "motionPlan": "Ralentissement progressif."
+        },
+        {
+          "order": 12,
+          "path": "production/design-frames/scene-01/frame-12.png",
+          "intent": "Terminer la scène et ouvrir le raccord.",
+          "visualRationale": "Laisser une sortie claire vers la scène suivante.",
+          "motionPlan": "Maintien final puis raccord vers la scène 2."
+        }
+      ]
     }
   ],
   "videos": [

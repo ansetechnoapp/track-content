@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Motion Studio — proposition responsive</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f4f7ef;
+      --surface: #fbfcf9;
+      --surface-muted: #f1f5eb;
+      --line: #ccd6ca;
+      --line-strong: #b8c7b8;
+      --ink: #263336;
+      --muted: #657476;
+      --green: #62843e;
+      --green-soft: #e3edce;
+      --disabled: #a0aaa5;
+      --shadow: 0 1px 2px rgba(26, 38, 32, .05);
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 13px;
+      color: var(--ink);
+      background: var(--page);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 1280px; height: 820px; overflow: hidden; }
+    #window { position: relative; width: 1280px; height: 820px; overflow: hidden; background: var(--page); }
+    #live-shell { position: absolute; inset: 0; width: 1280px; height: 820px; object-fit: fill; }
+    #after-surface {
+      position: absolute;
+      top: 78px;
+      left: 76px;
+      width: 1204px;
+      height: 742px;
+      padding: 8px;
+      overflow: hidden;
+      background: var(--page);
+    }
+    #after-surface.narrow { width: 420px; }
+    .layout {
+      height: 100%;
+      display: grid;
+      grid-template-rows: 66px 42px minmax(300px, 1fr) 104px 79px;
+      gap: 6px;
+    }
+    .page-head {
+      min-width: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: minmax(0, 1fr) 18px;
+      column-gap: 12px;
+      align-items: center;
+      padding: 0 1px 2px;
+    }
+    .title-block { min-width: 0; align-self: center; }
+    .title { font-size: 23px; line-height: 27px; font-weight: 600; letter-spacing: .1px; }
+    .subtitle { color: var(--muted); font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .context {
+      grid-column: 1 / -1;
+      min-width: 0;
+      color: #6c7979;
+      font-size: 9px;
+      line-height: 14px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .template-link {
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: #e8eee0;
+      color: #42563a;
+      padding: 8px 10px;
+      font: inherit;
+      font-size: 11px;
+      white-space: nowrap;
+      box-shadow: var(--shadow);
+    }
+    .toolbar { min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; align-content: center; align-items: center; }
+    .btn, .seg-btn, .select, .library-toggle {
+      min-height: 30px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: #f0f3ed;
+      color: #3b4748;
+      padding: 5px 9px;
+      font: inherit;
+      font-size: 11px;
+      line-height: 18px;
+      white-space: nowrap;
+      box-shadow: var(--shadow);
+    }
+    .btn.primary { background: #e5edda; border-color: #c9d8b7; color: #4f7032; }
+    .btn.disabled { color: var(--disabled); background: #eef0ec; border-color: #d8ded7; }
+    .select { background: #e8ece6; min-width: 68px; }
+    .segments { display: inline-flex; gap: 0; }
+    .seg-btn { border-radius: 0; margin-left: -1px; }
+    .seg-btn:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+    .seg-btn:last-child { border-radius: 0 4px 4px 0; }
+    .seg-btn.selected { color: #527533; background: var(--green-soft); border-color: #c3d2ac; }
+    .library-toggle { display: none; }
+    .workspace { min-width: 0; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 8px; }
+    .card {
+      min-width: 0;
+      min-height: 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .library { display: flex; flex-direction: column; padding: 10px; overflow: hidden; }
+    .card-title { font-size: 15px; line-height: 20px; font-weight: 600; }
+    .search {
+      margin-top: 8px;
+      height: 32px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: #fff;
+      color: #718080;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 9px;
+      font-size: 11px;
+    }
+    .search-icon { color: #768584; font-size: 15px; line-height: 1; }
+    .sequence-list { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 3px; padding-top: 7px; }
+    .sequence-item {
+      min-height: 27px;
+      padding: 5px 7px;
+      border-radius: 4px;
+      color: #364346;
+      font-size: 11px;
+      line-height: 16px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sequence-item:nth-child(even) { background: #f4f6f1; }
+    .sequence-item.selected { background: var(--green-soft); color: #4c6f2d; }
+    .list-footer { margin-top: auto; padding-top: 6px; border-top: 1px solid #e0e6dd; color: var(--muted); font-size: 10px; }
+    .preview-panel { display: flex; flex-direction: column; padding: 9px 11px 10px; overflow: hidden; }
+    .preview-head { min-height: 24px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .preview-heading { font-size: 14px; font-weight: 600; }
+    .ratio-chip { color: #60715d; background: #eff3e9; border: 1px solid #d4decc; border-radius: 4px; padding: 3px 7px; font-size: 10px; }
+    .stage-area {
+      flex: 1;
+      min-height: 0;
+      margin-top: 6px;
+      border: 1px solid #e0e6de;
+      border-radius: 6px;
+      background: #f5f7f2;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+    .canvas {
+      position: relative;
+      width: auto;
+      height: min(100%, 366px);
+      aspect-ratio: 9 / 16;
+      max-width: calc(100% - 24px);
+      border: 1px solid #bbc8b9;
+      border-radius: 5px;
+      background: #edf1e9;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      color: #697776;
+      text-align: center;
+      padding: 18px 12px;
+    }
+    .empty-mark { width: 32px; height: 32px; border: 1px solid #b7c4b6; border-radius: 5px; position: relative; }
+    .empty-mark::before, .empty-mark::after { content: ""; position: absolute; background: #bcc8ba; }
+    .empty-mark::before { width: 15px; height: 1px; left: 8px; top: 15px; }
+    .empty-mark::after { width: 1px; height: 15px; left: 15px; top: 8px; }
+    .empty-title { font-size: 13px; line-height: 18px; font-weight: 600; }
+    .empty-copy { max-width: 165px; font-size: 11px; line-height: 16px; }
+    .inspector { padding: 9px 12px; display: grid; grid-template-columns: 215px minmax(0, 1fr); align-items: center; gap: 12px; }
+    .inspector-title { font-size: 14px; font-weight: 600; }
+    .inspector-copy { margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 14px; }
+    .inspector-state { border-left: 1px solid #e0e6dd; padding-left: 12px; color: #7a8682; font-size: 10px; line-height: 15px; }
+    .support {
+      padding: 5px 9px 6px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fbfcf9;
+    }
+    .support-note { height: 24px; overflow: hidden; color: #6c7978; font-size: 9px; line-height: 12px; }
+    .support-title { font-size: 10px; line-height: 14px; font-weight: 600; color: #475454; }
+    .native-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin-top: 3px; }
+    .native-action {
+      min-width: 0;
+      height: 24px;
+      border: 1px solid #d0d9cf;
+      border-radius: 3px;
+      background: #fff;
+      color: #4b5959;
+      font-size: 8px;
+      line-height: 22px;
+      text-align: center;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: clip;
+    }
+    #after-surface.narrow .layout {
+      grid-template-rows: 82px auto minmax(208px, 1fr) 68px 105px;
+      gap: 5px;
+    }
+    #after-surface.narrow .page-head {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 27px 30px 20px;
+      row-gap: 1px;
+    }
+    #after-surface.narrow .title { font-size: 19px; line-height: 24px; }
+    #after-surface.narrow .subtitle { display: none; }
+    #after-surface.narrow .template-link { width: 100%; padding: 5px 8px; text-align: left; font-size: 10px; }
+    #after-surface.narrow .context { grid-column: 1; font-size: 8px; line-height: 10px; white-space: normal; overflow-wrap: anywhere; }
+    #after-surface.narrow .toolbar { gap: 4px; }
+    #after-surface.narrow .toolbar .btn,
+    #after-surface.narrow .toolbar .seg-btn,
+    #after-surface.narrow .toolbar .select,
+    #after-surface.narrow .toolbar .library-toggle { min-height: 29px; padding: 4px 6px; font-size: 9px; }
+    #after-surface.narrow .library-toggle { display: inline-flex; align-items: center; }
+    #after-surface.narrow .workspace { grid-template-columns: minmax(0, 1fr); }
+    #after-surface.narrow .library { display: none; }
+    #after-surface.narrow .preview-panel { padding: 7px 8px; }
+    #after-surface.narrow .stage-area { margin-top: 4px; }
+    #after-surface.narrow .canvas { height: min(100%, 300px); max-height: 100%; }
+    #after-surface.narrow .empty-mark { width: 24px; height: 24px; }
+    #after-surface.narrow .empty-mark::before { width: 11px; left: 6px; top: 11px; }
+    #after-surface.narrow .empty-mark::after { height: 11px; left: 11px; top: 6px; }
+    #after-surface.narrow .empty-title { font-size: 11px; line-height: 15px; }
+    #after-surface.narrow .empty-copy { font-size: 9px; line-height: 12px; }
+    #after-surface.narrow .inspector { grid-template-columns: 155px minmax(0, 1fr); gap: 7px; padding: 6px 8px; }
+    #after-surface.narrow .inspector-title { font-size: 11px; line-height: 14px; }
+    #after-surface.narrow .inspector-copy,
+    #after-surface.narrow .inspector-state { font-size: 8px; line-height: 11px; }
+    #after-surface.narrow .inspector-state { padding-left: 7px; }
+    #after-surface.narrow .support { padding: 4px 6px; }
+    #after-surface.narrow .support-note { height: 35px; font-size: 8px; line-height: 11px; }
+    #after-surface.narrow .support-title { font-size: 9px; line-height: 12px; }
+    #after-surface.narrow .native-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; margin-top: 2px; }
+    #after-surface.narrow .native-action { height: 18px; font-size: 7px; line-height: 16px; }
+  </style>
+</head>
+<body>
+  <div id="window">
+    <img id="live-shell" alt="">
+    <main id="after-surface">
+      <div class="layout">
+        <header class="page-head">
+          <div class="title-block">
+            <div class="title">Motion Studio</div>
+            <div class="subtitle">Éditeur natif · brouillon isolé par projectId · 53 séquences · médias conservés dans Desktop</div>
+          </div>
+          <button class="template-link">Ouvrir les 123 templates vidéo HyperFrames &gt;</button>
+          <div class="context">projectId : projet-3f424433-6d23-4ac7-8b78-56d34be295d7 · draftId CapCut : 94D1C057-99FA-46FE-B50-E5D052FBC705</div>
+        </header>
+        <nav class="toolbar" aria-label="Commandes Motion">
+          <button class="library-toggle">Bibliothèque · 53</button>
+          <button class="btn">Preset pro · Maison 5 s</button>
+          <div class="segments">
+            <button class="seg-btn selected">Éditeur de séquence</button>
+            <button class="seg-btn">Montage · 0</button>
+          </div>
+          <button class="select">9:16&nbsp; ▾</button>
+          <button class="btn">Importer une configuration</button>
+          <button class="btn">Exporter la configuration</button>
+          <button class="btn disabled">Préparer un rendu WebM…</button>
+        </nav>
+        <section class="workspace">
+          <aside class="card library">
+            <div class="card-title">Bibliothèque · 53</div>
+            <div class="search"><span class="search-icon">⌕</span><span>Rechercher une animation</span></div>
+            <div class="sequence-list">
+              <div class="sequence-item">Bonus</div>
+              <div class="sequence-item">Carte témoignage · étoiles</div>
+              <div class="sequence-item">Split image / texte</div>
+              <div class="sequence-item">Cartes</div>
+              <div class="sequence-item">Carte animée · néon</div>
+              <div class="sequence-item">Carte animée · soft</div>
+              <div class="sequence-item">Data</div>
+              <div class="sequence-item">Versus A / B</div>
+              <div class="sequence-item">Versus A / B · split</div>
+              <div class="sequence-item">Graphique en barres</div>
+              <div class="sequence-item">Courbe animée</div>
+            </div>
+            <div class="list-footer">53 séquences · liste défilante</div>
+          </aside>
+          <section class="card preview-panel">
+            <div class="preview-head">
+              <span class="preview-heading">Aperçu</span>
+              <span class="ratio-chip">Format 9:16</span>
+            </div>
+            <div class="stage-area">
+              <div class="canvas">
+                <span class="empty-mark" aria-hidden="true"></span>
+                <span class="empty-title">Aucune séquence active</span>
+                <span class="empty-copy">Recherchez dans la bibliothèque puis choisissez l’une des 53 animations.</span>
+              </div>
+            </div>
+          </section>
+        </section>
+        <section class="card inspector">
+          <div>
+            <div class="inspector-title">Réglages de la séquence</div>
+            <div class="inspector-copy">Sélectionnez une animation pour afficher ses réglages.</div>
+          </div>
+          <div class="inspector-state">Aucune séquence sélectionnée</div>
+        </section>
+        <footer class="support">
+          <div class="support-note">Les 53 séquences Motion disposent d’un précontrôle et d’un rendu WebM HyperFrames approuvé, avec validation du reçu et historique SQLite. Les 123 templates HyperFrames sont disponibles dans leur écran dédié; les commandes d’overlay restent accessibles ci-dessous.</div>
+          <div class="support-title">Actions natives déjà raccordées</div>
+          <div class="native-actions">
+            <div class="native-action">video.motion-template-preflight</div>
+            <div class="native-action">video.motion-template-render</div>
+            <div class="native-action">video.overlay-render</div>
+            <div class="native-action">video.overlay-preview</div>
+          </div>
+        </footer>
+      </div>
+    </main>
+  </div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const visible = params.get('panel') === 'visible';
+    document.getElementById('live-shell').src = visible ? 'before-panel-visible-live.png' : 'before-panel-hidden-live.png';
+    if (visible) document.getElementById('after-surface').classList.add('narrow');
+  </script>
+</body>
+</html>

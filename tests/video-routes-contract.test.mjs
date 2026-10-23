@@ -3,15 +3,19 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("video proxy routes require the authenticated workspace user", async () => {
-  const routes = await Promise.all([
+  const [routes, productionHttp] = await Promise.all([
+    Promise.all([
     readFile(new URL("../app/api/video/render/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/video/contact-sheet/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/video/local-source/route.ts", import.meta.url), "utf8"),
+    ]),
+    readFile(new URL("../app/server/production-http.ts", import.meta.url), "utf8"),
   ]);
   for (const route of routes) {
     assert.match(route, /requireRequestUser/);
-    assert.match(route, /status: 401/);
+    assert.ok(/status:\s*401/.test(route) || /productionFailure\(error/.test(route), "la route doit renvoyer 401 directement ou déléguer au gestionnaire partagé");
   }
+  assert.match(productionHttp, /if \(isUnauthorized\(error\)[\s\S]*?status: 401/);
 });
 
 test("local comparison preview is limited to the two registered source keys", async () => {

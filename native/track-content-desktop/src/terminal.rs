@@ -57,11 +57,15 @@ fn work_panel_terminal_layout(
 fn toolbar_icon_button(
     ui: &mut egui::Ui,
     icon: crate::shell_icons::Icon,
+    accessibility_label: &str,
     tooltip: &str,
     icon_color: egui::Color32,
 ) -> egui::Response {
     let response = ui.add(egui::Button::new("").min_size(egui::vec2(28.0, 26.0)));
     crate::shell_icons::paint(ui.painter(), response.rect.shrink(6.0), icon, icon_color);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessibility_label)
+    });
     response.on_hover_text(tooltip)
 }
 const SCROLLBACK_LINES: usize = 8_000;
@@ -279,8 +283,10 @@ impl Session {
         ctx: &egui::Context,
         hide_panel: &mut bool,
         show_hide_button: bool,
+        panel_expanded: Option<bool>,
         theme_aware_header: bool,
-    ) {
+    ) -> bool {
+        let mut toggle_panel_focus = false;
         ui.add_space(5.0);
         ui.horizontal(|ui| {
             let (title_color, status_color) = if theme_aware_header {
@@ -305,6 +311,7 @@ impl Session {
                     && toolbar_icon_button(
                         ui,
                         crate::shell_icons::Icon::Hide,
+                        "Masquer le panneau",
                         "Masquer le panneau sans arrêter la session",
                         title_color,
                     )
@@ -319,6 +326,7 @@ impl Session {
                         ui,
                         crate::shell_icons::Icon::Stop,
                         "Arrêter la session PowerShell",
+                        "Arrêter la session PowerShell",
                         title_color,
                     )
                     .clicked()
@@ -331,15 +339,35 @@ impl Session {
                         ui,
                         crate::shell_icons::Icon::Play,
                         "Démarrer ou redémarrer la session PowerShell",
+                        "Démarrer ou redémarrer la session PowerShell",
                         title_color,
                     )
                     .clicked()
                 {
                     self.start_if_needed(ctx);
                 }
+                if let Some(panel_expanded) = panel_expanded {
+                    let (icon, label, tooltip) = if panel_expanded {
+                        (
+                            crate::shell_icons::Icon::RestorePanel,
+                            "Restaurer les dimensions normales du panneau",
+                            "Restaurer les dimensions normales du panneau.",
+                        )
+                    } else {
+                        (
+                            crate::shell_icons::Icon::FocusPanel,
+                            "Agrandir le panneau sur la zone de travail",
+                            "Agrandir le panneau sur la zone de travail.",
+                        )
+                    };
+                    if toolbar_icon_button(ui, icon, label, tooltip, title_color).clicked() {
+                        toggle_panel_focus = true;
+                    }
+                }
                 if toolbar_icon_button(
                     ui,
                     crate::shell_icons::Icon::Clear,
+                    "Effacer le terminal",
                     "Effacer le terminal",
                     title_color,
                 )
@@ -371,6 +399,7 @@ impl Session {
         if self.running {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
+        toggle_panel_focus
     }
 
     fn resize_to(&mut self, rect: egui::Rect, cell_width: f32, line_height: f32) {
@@ -663,7 +692,13 @@ impl Workspace {
         }
     }
 
-    pub fn show_in_work_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub fn show_in_work_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        panel_expanded: bool,
+        show_focus: bool,
+    ) -> bool {
         if !self.open {
             for tab in &mut self.tabs {
                 tab.session.focused = false;
@@ -675,7 +710,7 @@ impl Workspace {
                     );
                 });
             }
-            return;
+            return false;
         }
 
         let sessions = self
@@ -694,6 +729,7 @@ impl Workspace {
         let mut selected = None;
         let mut closed = None;
         let mut add_tab = false;
+        let mut toggle_panel_focus = false;
         if available.x >= WORK_PANEL_TERMINAL_MIN_WIDE_WIDTH {
             let item_spacing = ui.spacing().item_spacing;
             let layout = work_panel_terminal_layout(available, item_spacing);
@@ -861,7 +897,12 @@ impl Workspace {
                     egui::vec2(main_width, column_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        self.show_active_session(ui, ctx, self.active_id);
+                        toggle_panel_focus = self.show_active_session(
+                            ui,
+                            ctx,
+                            self.active_id,
+                            show_focus.then_some(panel_expanded),
+                        );
                         #[cfg(all(windows, feature = "gui-diagnostics"))]
                         {
                             main_content_size = ui.min_size();
@@ -929,8 +970,14 @@ impl Workspace {
             if std::mem::take(&mut add_tab) {
                 self.create_tab(ctx);
             }
-            self.show_active_session(ui, ctx, self.active_id);
+            toggle_panel_focus = self.show_active_session(
+                ui,
+                ctx,
+                self.active_id,
+                show_focus.then_some(panel_expanded),
+            );
         }
+        toggle_panel_focus
     }
 
     #[cfg(all(windows, feature = "gui-diagnostics"))]
@@ -943,15 +990,17 @@ impl Workspace {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         active_id: Option<u64>,
-    ) {
+        panel_expanded: Option<bool>,
+    ) -> bool {
         let mut unused_hide_panel = false;
         if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.id) == active_id) {
             tab.session
-                .show_contents(ui, ctx, &mut unused_hide_panel, false, true);
+                .show_contents(ui, ctx, &mut unused_hide_panel, false, panel_expanded, true)
         } else {
             ui.centered_and_justified(|ui| {
                 ui.label("Aucune session ouverte. Utilise « Nouveau terminal » pour démarrer PowerShell.");
             });
+            false
         }
     }
 

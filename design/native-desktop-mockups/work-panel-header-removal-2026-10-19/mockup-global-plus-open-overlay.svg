@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1028" viewBox="0 0 1920 1028">
+  <rect x="1614" y="44" width="28" height="28" rx="3" fill="#dfeaca" stroke="#a2bd70"/>
+  <g stroke="#344043" stroke-width="1.6" stroke-linecap="round">
+    <line x1="1628" y1="51" x2="1628" y2="65"/>
+    <line x1="1621" y1="58" x2="1635" y2="58"/>
+  </g>
+
+  <rect x="1615" y="74" width="217" height="350" rx="5" fill="#ffffff" stroke="#cbd5d1" stroke-width="1"/>
+  <text x="1627" y="92" font-family="Arial, sans-serif" font-size="9" fill="#85918f">OUTILS LOCAUX</text>
+  <line x1="1622" y1="103" x2="1825" y2="103" stroke="#d6ddda"/>
+  <text x="1629" y="132" font-family="Arial, sans-serif" font-size="13" fill="#303a3b">Agents</text>
+  <rect x="1622" y="145" width="203" height="28" rx="2" fill="#e3edcf"/>
+  <text x="1630" y="164" font-family="Arial, sans-serif" font-size="13" fill="#5b7040">Navigateur intégré</text>
+  <rect x="1622" y="181" width="203" height="28" rx="2" fill="#e3edcf"/>
+  <text x="1630" y="200" font-family="Arial, sans-serif" font-size="13" fill="#5b7040">Terminal</text>
+  <text x="1630" y="236" font-family="Arial, sans-serif" font-size="13" fill="#303a3b">Journal</text>
+  <text x="1630" y="272" font-family="Arial, sans-serif" font-size="13" fill="#303a3b">Ports</text>
+  <text x="1630" y="308" font-family="Arial, sans-serif" font-size="13" fill="#303a3b">Sortie</text>
+  <line x1="1622" y1="328" x2="1825" y2="328" stroke="#d6ddda"/>
+  <text x="1630" y="360" font-family="Arial, sans-serif" font-size="13" fill="#303a3b">Nouveau terminal</text>
+  <text x="1630" y="397" font-family="Arial, sans-serif" font-size="13" fill="#303a3b">Ouvrir une image ou une vidéo…</text>
+</svg>

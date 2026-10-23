@@ -8,6 +8,7 @@ mod native_metrics;
 mod native_viewport;
 mod native_window_guard;
 mod placement;
+mod page_targets;
 mod protocol;
 mod session_contexts;
 

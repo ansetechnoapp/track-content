@@ -16,13 +16,14 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
+use crate::protocol::PresentationPhase;
 
 const SUBCLASS_ID: usize = 0x5443_4345;
 
 #[derive(Clone, Copy)]
 struct Binding {
     viewport: usize,
-    visible: bool,
+    phase: PresentationPhase,
 }
 
 #[derive(Clone, Copy)]
@@ -117,7 +118,7 @@ pub fn bind(
     viewport: HWND,
     owner: HWND,
     owner_pid: u32,
-    visible: bool,
+    phase: PresentationPhase,
 ) -> Result<(), String> {
     let known = STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -132,7 +133,7 @@ pub fn bind(
         };
         *binding = Binding {
             viewport: viewport as usize,
-            visible,
+            phase,
         };
         true
     });
@@ -140,7 +141,7 @@ pub fn bind(
         suspend(window);
         return Err("La fenêtre CEF n’a pas été créée sous la protection de son hôte.".into());
     }
-    if !visible {
+    if phase != PresentationPhase::Visible {
         hide_transients(window);
     }
     Ok(())
@@ -151,7 +152,7 @@ pub fn suspend(window: HWND) {
         if let Some(state) = state.borrow_mut().as_mut()
             && let Some(binding) = state.windows.get_mut(&(window as usize))
         {
-            binding.visible = false;
+            binding.phase = PresentationPhase::Hidden;
         }
     });
     hide_transients(window);
@@ -159,6 +160,17 @@ pub fn suspend(window: HWND) {
     unsafe {
         ShowWindow(window, SW_HIDE);
     }
+}
+
+pub fn phase(window: HWND) -> Option<PresentationPhase> {
+    STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()?
+            .windows
+            .get(&(window as usize))
+            .map(|binding| binding.phase)
+    })
 }
 
 /// Restore native Chromium dialogs only after their browser surface is visible.
@@ -171,7 +183,7 @@ pub fn resume_transients(window: HWND) {
         if !state
             .windows
             .get(&(window as usize))
-            .is_some_and(|binding| binding.visible)
+            .is_some_and(|binding| binding.phase == PresentationPhase::Visible)
         {
             return Vec::new();
         }
@@ -275,7 +287,7 @@ fn may_show(window: HWND) -> bool {
         let state = state.borrow();
         let state = state.as_ref()?;
         if let Some(binding) = state.windows.get(&(window as usize)) {
-            return Some((binding.visible && attached(window), None));
+            return Some((binding.phase != PresentationPhase::Hidden && attached(window), None));
         }
         let transient = state.transients.get(&(window as usize))?;
         let root = root_for_handle(state, transient.owner)?;
@@ -283,7 +295,7 @@ fn may_show(window: HWND) -> bool {
         let root_visible = state
             .windows
             .get(&root)
-            .is_some_and(|binding| binding.visible)
+            .is_some_and(|binding| binding.phase == PresentationPhase::Visible)
             && attached(root_window);
         Some((root_visible, Some(transient.owner as HWND)))
     });
@@ -299,6 +311,24 @@ fn may_show(window: HWND) -> bool {
     } else {
         true
     }
+}
+
+fn may_activate(window: HWND) -> bool {
+    let root = STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref()?;
+        root_for_handle(state, window as usize)
+    });
+    let Some(root) = root else {
+        return false;
+    };
+    STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .and_then(|state| state.windows.get(&root))
+            .is_some_and(|binding| binding.phase == PresentationPhase::Visible)
+    }) && may_show(window)
 }
 
 fn forget(window: HWND) {
@@ -420,7 +450,7 @@ unsafe extern "system" fn before_window(code: i32, wparam: WPARAM, lparam: LPARA
                                     window as usize,
                                     Binding {
                                         viewport: 0,
-                                        visible: false,
+                                        phase: PresentationPhase::Hidden,
                                     },
                                 );
                             }
@@ -472,7 +502,7 @@ unsafe extern "system" fn before_window(code: i32, wparam: WPARAM, lparam: LPARA
                         || state.transients.contains_key(&(window as usize))
                 })
             });
-            if guarded && !may_show(window) {
+            if guarded && !may_activate(window) {
                 STATE.with(|state| {
                     let mut state = state.borrow_mut();
                     if let Some(binding) = state

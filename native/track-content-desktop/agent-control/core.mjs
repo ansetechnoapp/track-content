@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { access, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,9 +12,48 @@ export async function findExecutable(explicit) {
   let update;
   if (!explicit && !injected) {
     try {
-      const record = JSON.parse(await readFile(path.join(desktopRoot, 'target/agent-updates/latest.json'), 'utf8'));
+      const updates = path.join(desktopRoot, 'target/agent-updates');
+      const record = JSON.parse(await readFile(path.join(updates, 'latest.json'), 'utf8'));
       const relative = path.relative(path.join(desktopRoot, 'target/agent-updates'), record.executable);
-      if (record.schema_version !== 1 || !relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) || path.basename(record.executable) !== 'track-content-desktop.exe') throw new Error('Pointeur de mise à jour Desktop invalide.');
+      if (record.schema_version !== 2 || record.protocol_version !== 5
+          || !/^[0-9a-f]{64}$/.test(record.bundle_id || '')
+          || path.basename(path.dirname(record.executable)) !== record.bundle_id
+          || !relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
+          || path.basename(record.executable) !== 'track-content-desktop.exe') {
+        throw new Error('Pointeur de bundle Desktop invalide ou incompatible.');
+      }
+      const bundleDirectory = path.dirname(record.executable);
+      const bundlePath = path.join(bundleDirectory, 'bundle.json');
+      const runtimePath = path.join(bundleDirectory, 'runtime/cef/154.0.34/runtime.json');
+      if (path.resolve(record.bundle_manifest) !== path.resolve(bundlePath)
+          || path.resolve(record.runtime_manifest) !== path.resolve(runtimePath)) {
+        throw new Error('Les chemins du bundle Desktop ne correspondent pas à son manifeste.');
+      }
+      const [bundleBytes, runtimeBytes] = await Promise.all([readFile(bundlePath), readFile(runtimePath)]);
+      const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+      const bundle = JSON.parse(bundleBytes.toString('utf8'));
+      const runtime = JSON.parse(runtimeBytes.toString('utf8'));
+      if (bundle.schema_version !== 1 || bundle.protocol_version !== 5
+          || bundle.bundle_id !== record.bundle_id
+          || bundle.executable?.name !== 'track-content-desktop.exe'
+          || bundle.executable?.sha256 !== record.sha256
+          || bundle.runtime?.path !== 'runtime/cef/154.0.34/runtime.json'
+          || bundle.runtime?.sha256 !== record.runtime_manifest_sha256
+          || hash(bundleBytes) !== record.bundle_manifest_sha256
+          || hash(runtimeBytes) !== record.runtime_manifest_sha256
+          || runtime.schema_version !== 2 || runtime.protocol_version !== 5
+          || runtime.cef !== '154.0.34' || runtime.chromium !== '154.0.8037.98'
+          || !runtime.files?.['track-content-browser.exe']
+          || !runtime.files?.['track-content-browser.dll']
+          || !runtime.files?.['libcef.dll']) {
+        throw new Error('Le manifeste Desktop et le manifeste CEF ne forment pas un bundle compatible.');
+      }
+      await Promise.all([
+        access(record.executable),
+        access(path.join(bundleDirectory, 'runtime/cef/154.0.34/track-content-browser.exe')),
+        access(path.join(bundleDirectory, 'runtime/cef/154.0.34/track-content-browser.dll')),
+        access(path.join(bundleDirectory, 'runtime/cef/154.0.34/libcef.dll')),
+      ]);
       update = record.executable;
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }

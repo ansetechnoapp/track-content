@@ -8,6 +8,8 @@ Date de décision : **3 octobre 2026**. Version du plan : **1.4**, mise à jour 
 
 **Section locale ajoutée le 12 octobre 2026 :** HyperFrames Studio s’ouvre dans sa propre surface WebView2 sur `http://localhost:3002/`, avec profil persistant distinct. Le logiciel vérifie le serveur sans le démarrer ni l’arrêter; la nouvelle destination est exposée dans `browser cdp` seulement lorsqu’elle est ouverte.
 
+**Mise à jour HyperFrames Studio du 22 octobre 2026 :** la commande explicite « Démarrer » peut initialiser l’espace vide `production/hyperframes` du projet canonique actif via le CLI embarqué, puis lancer son aperçu persistant sur le port 3002. Les commandes de navigation et de rafraîchissement restent dans le bandeau natif. Desktop ne termine pas le serveur à la fermeture. Voir la [référence UI](interface-ui-ux-reference.md#hyperframes-studio--commandes-de-navigation-et-démarrage--22-octobre-2026) et la [maquette](../../../design/native-desktop-mockups/hyperframes-studio-controls-2026-10-22/README.md).
+
 Le mandat est de conserver le travail natif, utiliser l’interface `/tools` dans le logiciel Windows et poursuivre les améliorations depuis le dossier de travail unique. L’intégration ne dépend pas de la parité complète des 18 modules ni d’un installateur universel.
 
 Le plan d’évolution de la coque native et des panneaux gauche/droit/bas est détaillé dans [desktop-panel-layout-plan.md](desktop-panel-layout-plan.md). Il complète ce plan sans modifier les contrats de persistance ni les parcours `/tools` et Sites.

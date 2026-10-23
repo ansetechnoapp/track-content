@@ -3,6 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub const LAYOUT_SETTING_KEY: &str = "desktop_layout_v1";
 pub const DEFAULT_NAVIGATION_WIDTH: f32 = 270.0;
 pub const DEFAULT_PANEL_WIDTH: f32 = 500.0;
+pub const DEFAULT_SITES_PANEL_WIDTH: f32 = 390.0;
 pub const DEFAULT_PANEL_HEIGHT: f32 = 300.0;
 pub const MIN_CENTER_WIDTH: f32 = 420.0;
 /// Keeps the Studio's editor navigation and review columns inside the main pane.
@@ -42,6 +43,7 @@ pub struct LayoutPreferences {
     pub panel_dock: DockPosition,
     pub navigation_width: f32,
     pub panel_width: f32,
+    pub sites_panel_width: f32,
     pub panel_height: f32,
     /// Explicit selections, ordered Journal, Output, Ports, Terminal, Browser,
     /// ArtifactPreview, MediaViewer. Older or malformed values reset safely.
@@ -74,6 +76,7 @@ impl Default for LayoutPreferences {
             panel_dock: DockPosition::Bottom,
             navigation_width: DEFAULT_NAVIGATION_WIDTH,
             panel_width: DEFAULT_PANEL_WIDTH,
+            sites_panel_width: DEFAULT_SITES_PANEL_WIDTH,
             panel_height: DEFAULT_PANEL_HEIGHT,
             panel_view_usage: [0; PANEL_VIEW_USAGE_COUNT],
             right_panel_visible: true,
@@ -142,6 +145,12 @@ impl LayoutPreferences {
             MIN_PANEL_WIDTH,
             MAX_RIGHT_PANEL_WIDTH,
         );
+        self.sites_panel_width = finite_clamp(
+            self.sites_panel_width,
+            DEFAULT_SITES_PANEL_WIDTH,
+            MIN_PANEL_WIDTH,
+            MAX_RIGHT_PANEL_WIDTH,
+        );
         self.panel_height = finite_clamp(
             self.panel_height,
             DEFAULT_PANEL_HEIGHT,
@@ -155,6 +164,15 @@ impl LayoutPreferences {
         self.panel_width = finite_clamp(
             width,
             DEFAULT_PANEL_WIDTH,
+            MIN_PANEL_WIDTH,
+            MAX_RIGHT_PANEL_WIDTH,
+        );
+    }
+
+    pub fn set_sites_panel_width(&mut self, width: f32) {
+        self.sites_panel_width = finite_clamp(
+            width,
+            DEFAULT_SITES_PANEL_WIDTH,
             MIN_PANEL_WIDTH,
             MAX_RIGHT_PANEL_WIDTH,
         );
@@ -220,6 +238,11 @@ impl LayoutPreferences {
             (content_width * 0.4).min(surface_center_minimum)
         };
         let max_right_width = (content_width - center_minimum).clamp(0.0, MAX_RIGHT_PANEL_WIDTH);
+        let preferred_panel_width = if surface == LayoutSurface::Sites {
+            self.sites_panel_width
+        } else {
+            self.panel_width
+        };
 
         EffectiveLayout {
             navigation_visible,
@@ -238,7 +261,7 @@ impl LayoutPreferences {
                 if expanded {
                     content_width
                 } else {
-                    self.panel_width.min(max_right_width)
+                    preferred_panel_width.min(max_right_width)
                 }
             } else {
                 0.0

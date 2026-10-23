@@ -1,15 +1,13 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
+import memoryIndex from "../../../../memory/index.md?raw";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   try {
     await requireRequestUser();
-    const content = await readFile(path.join(process.cwd(), "memory", "index.md"), "utf8");
     const download = new URL(request.url).searchParams.get("download") === "1";
-    return new Response(content, {
+    return new Response(memoryIndex, {
       headers: {
         "Content-Type": "text/markdown; charset=utf-8",
         "Content-Disposition": `${download ? "attachment" : "inline"}; filename="memory-index.md"`,

@@ -28,5 +28,24 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "work"]
+  "exclude": [
+    "node_modules",
+    "work",
+    "project",
+    "examples",
+    "analysis",
+    "design",
+    "media",
+    "models",
+    "generated_images",
+    "dist",
+    "target",
+    ".next",
+    ".vinext",
+    ".vite",
+    ".wrangler",
+    "native/**/dist-*",
+    "native/**/target",
+    "native/**/runtime"
+  ]
 }

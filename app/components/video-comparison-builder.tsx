@@ -1098,6 +1098,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
   }
 
   function openNewComparisonDialog() {
+    if (!onCreateStudioProject) return;
     setNewComparisonTitle("");
     setNewComparisonDialogOpen(true);
     setNotice("");
@@ -1240,7 +1241,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
 
   function renderMoreActions() {
     return <div>
-      <button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button>
+      {onCreateStudioProject ? <button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button> : null}
       <button type="button" className="comparison-button" onClick={() => void copyPlan()}>Copier le plan CapCut</button>
       <button type="button" className="comparison-button" onClick={() => downloadTextFile(`${activeProject.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, activeProject.title), "text/markdown")}>Télécharger le plan</button>
       <button type="button" className="comparison-button" onClick={() => void copyMemory()}>Copier memory/index.md</button>
@@ -1296,7 +1297,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
         </div>
         <span className="studio-contextbar-spacer" />
         <div className="studio-contextbar-workflow-actions">
-          <button type="button" className="studio-contextbar-action" onClick={openNewComparisonDialog}>＋ Nouveau montage</button>
+          {onCreateStudioProject ? <button type="button" className="studio-contextbar-action" onClick={openNewComparisonDialog}>＋ Nouveau montage</button> : null}
           <button type="button" className="studio-contextbar-action" onClick={prepareForCapCut} disabled={!canPrepare}>Enregistrer le plan</button>
           <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => void capcutActionHandler()} disabled={capcutActionDisabled}>{capcutAutomation === "saving" ? "Enregistrement…" : capcutPersistencePending ? "Réessayer la liaison" : capcutAutomation === "creating" ? "Création…" : capcutAutomation === "error" ? "Réessayer" : "Créer dans CapCut"}</button>
           <details className="studio-contextbar-menu">
@@ -1308,7 +1309,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
       </StudioContextBarSurface> : null}
       <header className="comparison-builder-header">
         <div><p className="comparison-eyebrow">OUTIL D’ASSEMBLAGE · CAPCUT LOCAL · 0 €</p><h1>Assembler Vidéo A + Vidéo B</h1><p>Prépare un montage unique à partir de deux vidéos choisies par toi dans le dossier Studio lié « {activeProject.title} » ; les deux sources sont identifiées comme Vidéo A et Vidéo B.</p></div>
-        <div className="comparison-header-actions"><button type="button" className="comparison-button comparison-button-primary" onClick={save}>Enregistrer dans le projet actif</button><details className="comparison-more-actions"><summary>Plus d’actions</summary><div><button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button><button type="button" className="comparison-button" onClick={() => void copyPlan()}>Copier le plan CapCut</button><button type="button" className="comparison-button" onClick={() => downloadTextFile(`${activeProject.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, activeProject.title), "text/markdown")}>Télécharger le plan</button><button type="button" className="comparison-button" onClick={() => void copyMemory()}>Copier memory/index.md</button><button type="button" className="comparison-button" onClick={() => void downloadMemory()}>Télécharger memory/index.md</button><a className="comparison-button comparison-button-dark" href="https://www.capcut.com/" target="_blank" rel="noreferrer">Ouvrir CapCut ↗</a></div></details></div>
+        <div className="comparison-header-actions"><button type="button" className="comparison-button comparison-button-primary" onClick={save}>Enregistrer dans le projet actif</button><details className="comparison-more-actions"><summary>Plus d’actions</summary><div>{onCreateStudioProject ? <button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button> : null}<button type="button" className="comparison-button" onClick={() => void copyPlan()}>Copier le plan CapCut</button><button type="button" className="comparison-button" onClick={() => downloadTextFile(`${activeProject.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, activeProject.title), "text/markdown")}>Télécharger le plan</button><button type="button" className="comparison-button" onClick={() => void copyMemory()}>Copier memory/index.md</button><button type="button" className="comparison-button" onClick={() => void downloadMemory()}>Télécharger memory/index.md</button><a className="comparison-button comparison-button-dark" href="https://www.capcut.com/" target="_blank" rel="noreferrer">Ouvrir CapCut ↗</a></div></details></div>
       </header>
 
       <div className="comparison-mobile-status" aria-label="État du montage mobile"><span className={autosaveClassName}>{autosaveLabel}</span><span className="comparison-mobile-controls">{readinessCompleted}/{readinessItems.length} contrôles</span></div>
@@ -1399,7 +1400,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
         </aside>
       </div>
       <div className="comparison-mobile-safety" role="note"><div><span>{operationError ? (capcutPersistencePending ? "LIAISON EN ATTENTE" : capcutError ? "CRÉATION REFUSÉE" : "SYNCHRONISATION EN ATTENTE") : "BROUILLON"}</span><span className={autosaveClassName}>{autosaveLabel}</span></div><p>{projectId ? `Le dossier affiché est le dossier vidéo actif « ${activeProject.title} ».` : "Un dossier Studio lié à CapCut est obligatoire."} « Nouveau montage » ouvre le gestionnaire central avant toute nouvelle création.</p>{operationError ? <strong className="comparison-mobile-error">{operationError}</strong> : notice ? <strong>{notice}</strong> : null}</div>
-      {newComparisonDialogOpen ? <div className="comparison-new-project-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewComparisonDialogOpen(false); }}>
+      {newComparisonDialogOpen && onCreateStudioProject ? <div className="comparison-new-project-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewComparisonDialogOpen(false); }}>
         <section className="comparison-new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="comparison-new-project-title">
           <div className="comparison-new-project-dialog-heading"><div><span className="comparison-eyebrow">NOUVEAU MONTAGE</span><h2 id="comparison-new-project-title">Nommer le nouveau projet</h2></div><button type="button" className="comparison-new-project-close" onClick={() => setNewComparisonDialogOpen(false)} aria-label="Fermer">×</button></div>
           <p>Un nouveau montage crée un nouveau projet Studio. Après validation, ce projet devient automatiquement le projet actif et sera prêt à recevoir Vidéo A et Vidéo B.</p>

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MAX_SOURCE_BYTES: u64 = 200 * 1024 * 1024;
-const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_PREVIEW_DURATION_SECONDS: &str = "300";
+const MAX_PREVIEW_BYTES: u64 = 320 * 1024 * 1024;
+const MAX_PREVIEW_DURATION_SECONDS: &str = "1800";
 
 struct PcmWave {
     bytes: Vec<u8>,
@@ -16,11 +16,13 @@ struct PcmWave {
     block_align: usize,
 }
 
+pub struct PreparedAudioPreview(PcmWave);
+
 fn read_pcm_wave(path: &Path) -> Result<PcmWave, String> {
     let metadata = std::fs::metadata(path)
         .map_err(|error| format!("Le fichier audio temporaire est absent : {error}"))?;
     if !metadata.is_file() || metadata.len() < 44 || metadata.len() > MAX_PREVIEW_BYTES {
-        return Err("L’aperçu WAV dépasse 64 Mio ou ne contient pas de données audio.".to_owned());
+        return Err("L’aperçu WAV dépasse 320 Mio ou ne contient pas de données audio.".to_owned());
     }
     let bytes = std::fs::read(path)
         .map_err(|error| format!("Impossible de lire l’aperçu WAV : {error}"))?;
@@ -102,6 +104,13 @@ fn read_pcm_wave(path: &Path) -> Result<PcmWave, String> {
         bytes_per_second,
         block_align,
     })
+}
+
+pub fn prepare_audio_preview_wave(path: &Path) -> Result<PreparedAudioPreview, String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| format!("Le WAV temporaire est introuvable : {error}"))?;
+    read_pcm_wave(&canonical).map(PreparedAudioPreview)
 }
 
 pub fn prepare_preview(
@@ -249,12 +258,18 @@ impl AudioPlayer {
 
     pub fn open(&mut self, path: &Path) -> Result<u64, String> {
         self.close()?;
-        let canonical = path
-            .canonicalize()
-            .map_err(|error| format!("Le WAV temporaire est introuvable : {error}"))?;
-        let wave = read_pcm_wave(&canonical)?;
+        let wave = prepare_audio_preview_wave(path)?.0;
+        self.open_wave(wave)
+    }
+
+    pub fn open_prepared(&mut self, preview: PreparedAudioPreview) -> Result<u64, String> {
+        self.close()?;
+        self.open_wave(preview.0)
+    }
+
+    fn open_wave(&mut self, wave: PcmWave) -> Result<u64, String> {
         let session = wave_out::open(wave, wave_out_volume_for_percent(self.volume_percent))?;
-        let duration_ms = wave_out::duration_ms(&session).min(300_000);
+        let duration_ms = wave_out::duration_ms(&session).min(1_800_000);
         if duration_ms == 0 {
             if let Err(close_error) = wave_out::close(session) {
                 return Err(format!(
@@ -840,6 +855,12 @@ mod tests {
         assert_eq!(wave_out_volume_for_percent(35), 0x5999_5999);
         assert_eq!(wave_out_volume_for_percent(100), 0xffff_ffff);
         assert_eq!(wave_out_volume_for_percent(u8::MAX), 0xffff_ffff);
+    }
+
+    #[test]
+    fn preview_size_limit_covers_the_advertised_thirty_minutes() {
+        let thirty_minute_stereo_pcm_bytes = 30_u64 * 60 * 44_100 * 2 * 2;
+        assert!(thirty_minute_stereo_pcm_bytes <= super::MAX_PREVIEW_BYTES);
     }
 
     #[cfg(windows)]

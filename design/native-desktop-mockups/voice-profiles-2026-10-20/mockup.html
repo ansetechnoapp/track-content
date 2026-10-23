@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Track Content Desktop — maquette des profils vocaux</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:1280px;height:1000px;overflow:hidden;font-family:"Segoe UI",Arial,sans-serif;color:#374348}
+body{background:url("baseline-projectless-1280x1000.png") no-repeat 0 0;background-size:1280px 1000px}
+.cover{position:absolute;left:75px;top:399px;width:1205px;height:601px;background:#f5f7f0}
+.card{position:absolute;left:84px;top:406px;width:1188px;height:442px;padding:18px 16px 13px;background:#fffef9;border:1px solid #cfdad4;border-radius:12px}
+.heading{display:flex;align-items:center;gap:14px;font-size:17px;font-weight:600}.hint{margin-top:6px;font-size:12px;color:#66767a}
+.row{display:flex;align-items:center;gap:10px;margin-top:13px}.button{border:1px solid #cbd4d1;border-radius:3px;background:#e8ecea;color:#374348;font-size:12px;padding:7px 12px;line-height:1.1}.button.disabled{color:#a6aeab;background:#f1f2ef}
+.empty{font-size:12px;color:#607175;margin-top:9px}.selected{font-size:12px;color:#53666a;margin-top:10px}.rule{height:1px;background:#e2e7e2;margin:14px 0 12px}.label{font-size:12px;font-weight:600;margin-bottom:8px}
+.profiles{display:flex;gap:12px}.profile{position:relative;width:50%;min-height:105px;border:1px solid #aabda9;background:#f9fbf4;border-radius:8px;padding:12px 14px 10px 42px}.check{position:absolute;left:14px;top:14px;width:16px;height:16px;border:1px solid #78985a;border-radius:3px;background:#78984d;color:white;font-size:12px;line-height:14px;text-align:center}.ptitle{font-size:14px;font-weight:600;color:#34464a}.tag{display:inline-block;margin-left:7px;border-radius:9px;background:#edf3e4;color:#5c7b38;padding:2px 8px;font-size:10px;font-weight:600}.desc{margin-top:6px;font-size:11px;color:#657477}.subdesc{margin-top:5px;font-size:10px;color:#879394}
+.bottom{display:flex;justify-content:space-between;align-items:center;margin-top:12px}.safe{font-size:10px;color:#637276}.cta{border:1px solid #cdd5cf;border-radius:4px;background:#e9ece8;color:#9aa39d;padding:9px 15px;font-size:12px;font-weight:600}
+.accordion{position:absolute;left:84px;top:859px;width:1188px;height:29px;padding:6px 10px;border:1px solid #d4ddd7;border-radius:5px;background:#f9faf5;font-size:11px;color:#536267}.tts{position:absolute;left:84px;top:910px;font-size:17px;color:#6a7e7c}.ttshint{position:absolute;left:84px;top:939px;font-size:11px;color:#6d7c80}.badge{margin-left:auto;font-size:10px;letter-spacing:.05em;color:#8b7438;background:#f6f0dd;padding:4px 8px;border-radius:10px}
+.notice{margin-top:11px;padding:7px 10px;border-radius:5px;background:#f4f6ed;font-size:10px;color:#627276}.result-grid{display:flex;gap:12px;margin-top:8px}.result{width:50%;border:1px solid #d4ddd7;background:#fbfcf8;border-radius:6px;padding:8px 10px;display:flex;align-items:center;gap:10px}.rtitle{font-size:11px;font-weight:600;flex:1}.rfile{font-size:10px;color:#718084;margin-top:3px}.play{background:#e8eedf;border:1px solid #b8c6ab;border-radius:4px;padding:6px 10px;font-size:11px;color:#466039}.folder{background:#e8ecea;border:1px solid #cbd4d1;border-radius:4px;padding:7px 10px;font-size:11px;color:#46585d}.results-only{display:none}body.results .empty-only{display:none}body.results .results-only{display:block}body.results .profile{min-height:74px;padding-top:10px}
+</style>
+<body>
+<div class="cover"></div>
+<section class="card">
+  <div class="empty-only">
+    <div class="heading">Créer deux versions de ma voix <span class="badge">PROFILS VALIDÉS</span></div>
+    <div class="hint">Choisis ton enregistrement. Track Content crée deux fichiers MP3 et garde l’original intact.</div>
+    <div class="row"><button class="button">Choisir un fichier audio…</button><button class="button disabled">Choisir le dossier de sortie…</button></div>
+    <div class="empty">Aucun enregistrement sélectionné.</div>
+    <div class="rule"></div>
+    <div class="label">Versions à créer</div>
+    <div class="profiles">
+      <article class="profile"><span class="check">✓</span><div class="ptitle">Voix plus grave <span class="tag">SÉLECTIONNÉE</span></div><div class="desc">Un timbre plus bas et posé, en gardant la durée de ta prise.</div><div class="subdesc">Aucun réglage technique à faire.</div></article>
+      <article class="profile"><span class="check">✓</span><div class="ptitle">Voix plus claire <span class="tag">SÉLECTIONNÉE</span></div><div class="desc">Un timbre plus haut et lumineux, en gardant la durée de ta prise.</div><div class="subdesc">Aucun réglage technique à faire.</div></article>
+    </div>
+    <div class="notice">Les deux profils reprennent les réglages des variantes que tu as validées.</div>
+    <div class="bottom"><div class="safe">MP3 · 192 kbit/s · aucun fichier existant ne sera remplacé</div><button class="cta">Choisis un enregistrement pour continuer</button></div>
+  </div>
+  <div class="results-only">
+    <div class="heading">Deux versions prêtes à écouter <span class="badge" style="color:#566e39;background:#edf3e4">EXEMPLE SYNTHÉTIQUE</span></div>
+    <div class="hint">L’enregistrement original est conservé. Ces noms de fichiers sont fictifs et illustrent l’état après traitement.</div>
+    <div class="row"><button class="button">Changer le fichier</button><span class="selected">Source : narration-test.wav · Dossier : C:\Audio\Sortie</span></div>
+    <div class="rule"></div>
+    <div class="label">Versions créées</div>
+    <div class="profiles">
+      <article class="profile"><span class="check">✓</span><div class="ptitle">Voix plus grave <span class="tag">PRÊTE</span></div><div class="desc">Timbre plus bas et posé.</div></article>
+      <article class="profile"><span class="check">✓</span><div class="ptitle">Voix plus claire <span class="tag">PRÊTE</span></div><div class="desc">Timbre plus haut et lumineux.</div></article>
+    </div>
+    <div class="notice">Les deux fichiers sont enregistrés. Tu peux les écouter ou ouvrir leur dossier.</div>
+    <div class="result-grid">
+      <div class="result"><div class="rtitle">Version grave<div class="rfile">narration-test-voix-grave.mp3</div></div><button class="play">▶ Écouter</button></div>
+      <div class="result"><div class="rtitle">Version claire<div class="rfile">narration-test-voix-claire.mp3</div></div><button class="play">▶ Écouter</button></div>
+    </div>
+    <div class="bottom"><div class="safe">MP3 · 192 kbit/s · rapports techniques disponibles</div><button class="folder">Ouvrir le dossier</button></div>
+  </div>
+</section>
+<div class="accordion">▸ Nettoyer un enregistrement sans changer le timbre · outil avancé</div>
+<div class="tts">Narration Edge TTS</div><div class="ttshint">Le texte reste local jusqu’à la génération confirmée; prépare une demande, vérifie les dépendances puis lance un profil à la fois.</div>
+<script>if(new URLSearchParams(location.search).get("state")==="results")document.body.classList.add("results");</script>
+</body></html>

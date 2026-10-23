@@ -4,12 +4,52 @@
 //! this module owns the Comparison-specific workflow layered on those shared facilities.
 
 use super::{
-    Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonImportMessage,
-    ComparisonLoadMessage, ComparisonProbeMessage, ComparisonProbeTarget, Database,
-    OperationRecord, Ordering, PathBuf, Screen, SystemTime, TrackContentApp, TryRecvError,
-    UNIX_EPOCH, Value, comparison_pick_file, egui, json, local_desktop_artifact_path, mpsc,
-    project_tool_artifacts, worker,
+    Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonFileDialogAction,
+    ComparisonFileDialogMessage, ComparisonImportMessage, ComparisonLoadMessage,
+    ComparisonProbeMessage, ComparisonProbeTarget, Database, OperationRecord, Ordering, PathBuf,
+    Screen, SystemTime, TrackContentApp, TryRecvError, UNIX_EPOCH, Value, egui, json,
+    local_desktop_artifact_path, mpsc, project_tool_artifacts, worker,
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ComparisonStep {
+    #[default]
+    Sources,
+    Sequence,
+    Story,
+    CapCut,
+}
+
+impl ComparisonStep {
+    const ALL: [Self; 4] = [Self::Sources, Self::Sequence, Self::Story, Self::CapCut];
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Sources => 0,
+            Self::Sequence => 1,
+            Self::Story => 2,
+            Self::CapCut => 3,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Sources => "Sources",
+            Self::Sequence => "Séquence",
+            Self::Story => "Données & récit",
+            Self::CapCut => "CapCut & résultats",
+        }
+    }
+
+    const fn detail(self) -> &'static str {
+        match self {
+            Self::Sources => "Associer les vidéos A et B",
+            Self::Sequence => "Modèle et timeline",
+            Self::Story => "Prix, textes et son",
+            Self::CapCut => "Précontrôle et exports",
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(super) enum ComparisonTaskError {
@@ -200,6 +240,39 @@ fn apply_probe_to_source(
     source.container_format = probe.container.clone();
     source.video_codec = probe.video_codec.clone();
     source.extra.insert("desktopMediaProbe".to_owned(), details);
+}
+
+fn comparison_registry_source_selector(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    source_id: &str,
+    source_label: &str,
+    placeholder: &'static str,
+    matches: &[crate::media::ContentMediaRecord],
+) -> Option<crate::media::ContentMediaRecord> {
+    let mut selected = None;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(if source_id.starts_with("comparison-source-") {
+            placeholder
+        } else {
+            source_label
+        })
+        .show_ui(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for media in matches {
+                        let label = format!("{} · {}", media.label, media.media_id);
+                        if ui
+                            .selectable_label(source_id == media.media_id, label)
+                            .clicked()
+                        {
+                            selected = Some(media.clone());
+                        }
+                    }
+                });
+        });
+    selected
 }
 
 fn comparison_probe_summary(details: &Value) -> String {
@@ -1008,6 +1081,12 @@ impl TrackContentApp {
             );
             return;
         }
+        let draft_id = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == project_id)
+            .and_then(|project| project.draft_id.clone());
         let path_buf = PathBuf::from(&path);
         let started_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1080,6 +1159,16 @@ impl TrackContentApp {
                 })?;
                 Ok((probe, sha256, size))
             })();
+            let operation = Self::comparison_probe_operation(
+                &project_id,
+                draft_id,
+                target,
+                &path,
+                started_at_ms,
+                &result,
+            );
+            let history_result = Database::open()
+                .and_then(|mut database| database.save_operation_record(&operation));
             let _ = sender.send(ComparisonProbeMessage::Finished((
                 project_id,
                 target,
@@ -1087,6 +1176,7 @@ impl TrackContentApp {
                 path_buf,
                 started_at_ms,
                 result,
+                history_result,
             )));
         });
     }
@@ -1100,6 +1190,225 @@ impl TrackContentApp {
                 &self.workspaces.comparison.draft.intro_motion.local_path
             }
         }
+    }
+
+    fn start_comparison_file_dialog(
+        &mut self,
+        target: ComparisonProbeTarget,
+        action: ComparisonFileDialogAction,
+    ) {
+        if self
+            .workspaces
+            .comparison_tasks
+            .file_dialog_running
+            .is_some()
+        {
+            return;
+        }
+        let project_id = self.workspaces.comparison.loaded_project_id.clone();
+        if project_id != self.shell.project_id {
+            self.workspaces.comparison.error =
+                Some("Charge le brouillon du projet actif avant de choisir un média.".to_owned());
+            return;
+        }
+        let (title, filter, extensions): (&str, &str, &[&str]) = match (action, target) {
+            (ComparisonFileDialogAction::Select, ComparisonProbeTarget::SourceA) => (
+                "Sélectionner la vidéo A",
+                "Vidéos",
+                &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            ),
+            (ComparisonFileDialogAction::Select, ComparisonProbeTarget::SourceB) => (
+                "Sélectionner la vidéo B",
+                "Vidéos",
+                &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            ),
+            (ComparisonFileDialogAction::Import, ComparisonProbeTarget::SourceA) => (
+                "Importer la source A dans Desktop",
+                "Vidéos",
+                &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            ),
+            (ComparisonFileDialogAction::Import, ComparisonProbeTarget::SourceB) => (
+                "Importer la source B dans Desktop",
+                "Vidéos",
+                &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            ),
+            (ComparisonFileDialogAction::Select, ComparisonProbeTarget::Audio) => (
+                "Sélectionner la piste audio",
+                "Audio",
+                &["wav", "mp3", "m4a", "flac", "ogg", "opus", "aac", "webm"],
+            ),
+            (ComparisonFileDialogAction::Import, ComparisonProbeTarget::Audio) => (
+                "Importer l’audio dans Desktop",
+                "Audio",
+                &["wav", "mp3", "m4a", "flac", "ogg", "opus", "aac", "webm"],
+            ),
+            (ComparisonFileDialogAction::Select, ComparisonProbeTarget::Intro) => (
+                "Sélectionner l’intro motion",
+                "Vidéos",
+                &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            ),
+            (ComparisonFileDialogAction::Import, ComparisonProbeTarget::Intro) => (
+                "Importer l’intro motion dans Desktop",
+                "Vidéos",
+                &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            ),
+        };
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title(title)
+            .add_filter(filter, extensions)
+            .pick_file();
+        let generation = self
+            .workspaces
+            .comparison_tasks
+            .file_dialog_generation
+            .wrapping_add(1);
+        self.workspaces.comparison_tasks.file_dialog_generation = generation;
+        let (sender, receiver) = mpsc::channel();
+        self.workspaces.comparison_tasks.file_dialog_rx = Some(receiver);
+        self.workspaces.comparison_tasks.file_dialog_running =
+            Some((generation, project_id.clone(), target, action));
+        self.workspaces.comparison.notice =
+            Some(format!("Sélection du média pour {}…", target.label()));
+        self.workspaces.comparison.error = None;
+        let worker = std::thread::Builder::new()
+            .name(format!("comparison-file-dialog-{generation}"))
+            .spawn(move || {
+                let path =
+                    super::block_on_file_dialog(dialog).map(|file| file.path().to_path_buf());
+                let _ = sender.send(ComparisonFileDialogMessage::Finished {
+                    generation,
+                    project_id,
+                    target,
+                    action,
+                    path,
+                });
+            });
+        if let Err(error) = worker {
+            self.workspaces.comparison_tasks.file_dialog_rx = None;
+            self.workspaces.comparison_tasks.file_dialog_running = None;
+            self.workspaces.comparison.error = Some(format!(
+                "Impossible de démarrer le sélecteur de fichier : {error}"
+            ));
+        }
+    }
+
+    pub(super) fn poll_comparison_file_dialog(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.workspaces.comparison_tasks.file_dialog_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(ComparisonFileDialogMessage::Finished {
+                generation,
+                project_id,
+                target,
+                action,
+                path,
+            }) => {
+                let expected = self.workspaces.comparison_tasks.file_dialog_running.take();
+                let matches_request = expected.is_some_and(
+                    |(expected_generation, expected_project, expected_target, expected_action)| {
+                        expected_generation == generation
+                            && expected_project == project_id
+                            && expected_target == target
+                            && expected_action == action
+                    },
+                );
+                if !matches_request
+                    || self.shell.project_id != project_id
+                    || self.workspaces.comparison.loaded_project_id != project_id
+                {
+                    return;
+                }
+                if let Some(path) = path {
+                    match action {
+                        ComparisonFileDialogAction::Select => {
+                            self.apply_comparison_file_selection(target, &path);
+                        }
+                        ComparisonFileDialogAction::Import => {
+                            self.start_comparison_import(target, path);
+                        }
+                    }
+                } else {
+                    self.workspaces.comparison.notice =
+                        Some("Sélection de média annulée.".to_owned());
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                self.workspaces.comparison_tasks.file_dialog_rx = Some(receiver);
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.workspaces.comparison_tasks.file_dialog_running = None;
+                self.workspaces.comparison.error = Some(
+                    "Le sélecteur de fichier s’est arrêté sans transmettre de résultat.".to_owned(),
+                );
+            }
+        }
+    }
+
+    fn apply_comparison_file_selection(&mut self, target: ComparisonProbeTarget, path: &PathBuf) {
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let local_path = path.display().to_string();
+        match target {
+            ComparisonProbeTarget::SourceA | ComparisonProbeTarget::SourceB => {
+                let source = if target == ComparisonProbeTarget::SourceA {
+                    &mut self.workspaces.comparison.draft.source_a
+                } else {
+                    &mut self.workspaces.comparison.draft.source_b
+                };
+                source.local_path = local_path;
+                source.file_name = file_name;
+                source.sha256.clear();
+                source.duration_seconds = None;
+                source.width = None;
+                source.height = None;
+                source.frame_rate = None;
+                source.file_size_bytes = None;
+                source.container_format = None;
+                source.video_codec = None;
+                source.extra.remove("desktopMediaProbe");
+            }
+            ComparisonProbeTarget::Audio => {
+                let audio = &mut self.workspaces.comparison.draft.audio;
+                audio.local_path = local_path;
+                audio.file_name = file_name;
+                audio.duration_seconds = None;
+                audio.sha256.clear();
+                audio.file_size_bytes = None;
+                audio.container_format = None;
+                audio.audio_codecs.clear();
+                audio.extra.remove("desktopMediaProbe");
+                audio.enabled = true;
+            }
+            ComparisonProbeTarget::Intro => {
+                let intro = &mut self.workspaces.comparison.draft.intro_motion;
+                intro.local_path = local_path;
+                intro.file_name = file_name;
+                intro.duration_seconds = None;
+                intro.width = None;
+                intro.height = None;
+                intro.frame_rate = None;
+                intro.sha256.clear();
+                intro.file_size_bytes = None;
+                intro.container_format = None;
+                intro.video_codec = None;
+                intro.extra.remove("desktopMediaProbe");
+                intro.enabled = true;
+            }
+        }
+        self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
+        self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
+        self.workspaces.comparison.dirty = true;
+        self.workspaces.comparison.preview = None;
+        self.workspaces.comparison.notice = Some(format!(
+            "{} sélectionné. Lance FFprobe pour valider les pistes et calculer son empreinte.",
+            target.label()
+        ));
+        self.workspaces.comparison.error = None;
     }
 
     fn start_comparison_import(&mut self, target: ComparisonProbeTarget, source: PathBuf) {
@@ -1117,23 +1426,12 @@ impl TrackContentApp {
                 Some("Charge une fiche du projet actif avant d’importer ses médias.".to_owned());
             return;
         }
-        let desktop_root = match crate::desktop_data::root() {
-            Ok(root) => root,
-            Err(error) => {
-                self.workspaces.comparison.error = Some(format!(
-                    "Impossible de localiser le profil Desktop partagé : {error}"
-                ));
-                return;
-            }
-        };
-        let source = match source.canonicalize() {
-            Ok(path) => path,
-            Err(error) => {
-                self.workspaces.comparison.error =
-                    Some(format!("Impossible de résoudre le média choisi : {error}"));
-                return;
-            }
-        };
+        let draft_id = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == project_id)
+            .and_then(|project| project.draft_id.clone());
         let expected_selected_path = self.comparison_target_path(target).to_owned();
         let expected_revision = self.workspaces.comparison.loaded_revision;
         let started_at_ms = SystemTime::now()
@@ -1161,26 +1459,29 @@ impl TrackContentApp {
         self.workspaces.comparison.error = None;
         std::thread::spawn(move || {
             let progress_sender = sender.clone();
-            let result = crate::comparison::import_media_to_desktop(
-                &source,
-                &desktop_root,
-                &project_id,
-                target.media_kind(),
-                &worker_cancelled,
-                |copied_bytes, total_bytes| {
-                    let _ = progress_sender.send(ComparisonImportMessage::Progress {
-                        copied_bytes,
-                        total_bytes,
-                    });
-                },
-            )
-            .map_err(|message| {
-                ComparisonTaskError::from_import_message(
-                    message,
-                    worker_cancelled.load(Ordering::Relaxed),
-                )
-            })
-            .and_then(|media| {
+            let (operation_source, result) =
+                match (crate::desktop_data::root(), source.canonicalize()) {
+                    (Ok(desktop_root), Ok(resolved_source)) => {
+                        let result = crate::comparison::import_media_to_desktop(
+                        &resolved_source,
+                        &desktop_root,
+                        &project_id,
+                        target.media_kind(),
+                        &worker_cancelled,
+                        |copied_bytes, total_bytes| {
+                            let _ = progress_sender.send(ComparisonImportMessage::Progress {
+                                copied_bytes,
+                                total_bytes,
+                            });
+                        },
+                    )
+                    .map_err(|message| {
+                        ComparisonTaskError::from_import_message(
+                            message,
+                            worker_cancelled.load(Ordering::Relaxed),
+                        )
+                    })
+                    .and_then(|media| {
                 if worker_cancelled.load(Ordering::Relaxed) {
                     let cleanup =
                         crate::comparison::remove_imported_media_if_created(&media, &desktop_root)
@@ -1246,7 +1547,40 @@ impl TrackContentApp {
                         ))
                     }
                 }
-            });
+                    });
+                        (resolved_source, result)
+                    }
+                    (Err(error), _) => (
+                        source.clone(),
+                        Err(ComparisonTaskError::MediaImport(format!(
+                            "Impossible de localiser le profil Desktop partagé : {error}"
+                        ))),
+                    ),
+                    (_, Err(error)) => (
+                        source.clone(),
+                        Err(ComparisonTaskError::MediaImport(format!(
+                            "Impossible de résoudre le média choisi : {error}"
+                        ))),
+                    ),
+                };
+            let operation = Self::comparison_import_operation(
+                &project_id,
+                draft_id,
+                target,
+                &operation_source,
+                expected_revision,
+                started_at_ms,
+                &result,
+            );
+            let (current_revision, history_result) = match Database::open() {
+                Ok(mut database) => (
+                    database
+                        .load_project_revision(&project_id)
+                        .map(|(revision, _)| revision),
+                    database.save_operation_record(&operation),
+                ),
+                Err(error) => (Err(error.clone()), Err(error)),
+            };
             let _ = sender.send(ComparisonImportMessage::Finished((
                 project_id,
                 target,
@@ -1255,19 +1589,21 @@ impl TrackContentApp {
                 expected_revision,
                 started_at_ms,
                 result,
+                current_revision,
+                history_result,
             )));
         });
     }
 
-    fn record_comparison_import(
-        &mut self,
+    fn comparison_import_operation(
         project_id: &str,
+        draft_id: Option<String>,
         target: ComparisonProbeTarget,
         source: &PathBuf,
         expected_revision: i64,
         started_at_ms: i64,
         result: &ComparisonImportResult,
-    ) -> Result<(), String> {
+    ) -> OperationRecord {
         let completed_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
@@ -1281,15 +1617,10 @@ impl TrackContentApp {
             }),
             Err(error) => json!({"ready":false,"error":error.to_string()}),
         };
-        let project = self
-            .project_catalog
-            .projects
-            .iter()
-            .find(|project| project.project_id == project_id);
-        let operation = OperationRecord {
+        OperationRecord {
             operation_id: format!("comparison-import-{}", uuid::Uuid::new_v4().simple()),
             project_id: project_id.to_owned(),
-            draft_id: project.and_then(|project| project.draft_id.clone()),
+            draft_id,
             tool_id: "comparison".to_owned(),
             status: if result
                 .as_ref()
@@ -1311,10 +1642,7 @@ impl TrackContentApp {
             started_at_ms: Some(started_at_ms),
             completed_at_ms: Some(completed_at_ms),
             duration_ms: Some(completed_at_ms.saturating_sub(started_at_ms).max(0)),
-        };
-        Database::open()?.save_operation_record(&operation)?;
-        self.refresh_operations();
-        Ok(())
+        }
     }
 
     pub(super) fn poll_comparison_import(&mut self) {
@@ -1333,25 +1661,19 @@ impl TrackContentApp {
             Ok(ComparisonImportMessage::Finished((
                 project_id,
                 target,
-                source,
+                _,
                 expected_selected_path,
                 expected_revision,
-                started_at_ms,
+                _,
                 result,
+                current_revision,
+                history_result,
             ))) => {
                 self.workspaces.comparison_tasks.import_running = None;
                 self.workspaces.comparison_tasks.import_cancel = None;
                 self.workspaces.comparison_tasks.import_progress = None;
-                let history_error = self
-                    .record_comparison_import(
-                        &project_id,
-                        target,
-                        &source,
-                        expected_revision,
-                        started_at_ms,
-                        &result,
-                    )
-                    .err();
+                let history_error = history_result.err();
+                self.refresh_operations();
                 if self.workspaces.comparison.loaded_project_id != project_id
                     || self.workspaces.comparison.loaded_project_id != self.shell.project_id
                 {
@@ -1381,11 +1703,6 @@ impl TrackContentApp {
                 }
                 match result {
                     Ok((media, probe)) => {
-                        let current_revision = Database::open().and_then(|database| {
-                            database
-                                .load_project_revision(&project_id)
-                                .map(|(revision, _)| revision)
-                        });
                         if current_revision.as_ref().ok() != Some(&expected_revision) {
                             self.workspaces.comparison.error = Some(format!(
                                 "La révision SQLite a changé pendant l’import; le résultat est conservé sous Desktop, mais n’a pas été attaché.{}",
@@ -1513,14 +1830,14 @@ impl TrackContentApp {
         }
     }
 
-    fn record_comparison_probe(
-        &mut self,
+    fn comparison_probe_operation(
         project_id: &str,
+        draft_id: Option<String>,
         target: ComparisonProbeTarget,
         path: &str,
         started_at_ms: i64,
         result: &ComparisonProbeResult,
-    ) -> Result<(), String> {
+    ) -> OperationRecord {
         let completed_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
@@ -1532,15 +1849,10 @@ impl TrackContentApp {
             }),
             Err(error) => json!({"ready":false,"error":error.to_string()}),
         };
-        let project = self
-            .project_catalog
-            .projects
-            .iter()
-            .find(|project| project.project_id == project_id);
-        let operation = OperationRecord {
+        OperationRecord {
             operation_id: format!("comparison-inspect-{}", uuid::Uuid::new_v4().simple()),
             project_id: project_id.to_owned(),
-            draft_id: project.and_then(|project| project.draft_id.clone()),
+            draft_id,
             tool_id: "comparison".to_owned(),
             status: if result
                 .as_ref()
@@ -1562,10 +1874,7 @@ impl TrackContentApp {
             started_at_ms: Some(started_at_ms),
             completed_at_ms: Some(completed_at_ms),
             duration_ms: Some(completed_at_ms.saturating_sub(started_at_ms).max(0)),
-        };
-        Database::open()?.save_operation_record(&operation)?;
-        self.refresh_operations();
-        Ok(())
+        }
     }
 
     pub(super) fn poll_comparison_probe(&mut self) {
@@ -1585,21 +1894,15 @@ impl TrackContentApp {
                 target,
                 original_path,
                 path,
-                started_at_ms,
+                _,
                 result,
+                history_result,
             ))) => {
                 self.workspaces.comparison_tasks.probe_running = None;
                 self.workspaces.comparison_tasks.probe_cancel = None;
                 self.workspaces.comparison_tasks.probe_progress = None;
-                let history_error = self
-                    .record_comparison_probe(
-                        &project_id,
-                        target,
-                        &original_path,
-                        started_at_ms,
-                        &result,
-                    )
-                    .err();
+                let history_error = history_result.err();
+                self.refresh_operations();
                 if self.workspaces.comparison.loaded_project_id != project_id
                     || self.workspaces.comparison.loaded_project_id != self.shell.project_id
                 {
@@ -1781,6 +2084,11 @@ impl TrackContentApp {
     }
 
     fn save_comparison_draft(&mut self) {
+        if self.workspaces.comparison_tasks.io_rx.is_some() {
+            self.workspaces.comparison.error =
+                Some("Une opération de comparaison est déjà en cours.".to_owned());
+            return;
+        }
         if self.workspaces.comparison.loaded_project_id.is_empty()
             || self.workspaces.comparison.loaded_revision < 1
         {
@@ -1830,53 +2138,67 @@ impl TrackContentApp {
                 return;
             }
         };
-        let save_result = Database::open().and_then(|mut database| {
-            let (revision, mut content) = database.load_project_revision(&project_id)?;
-            if revision != expected_revision {
-                return Err(format!("Le projet a changé : révision chargée {expected_revision}, révision active {revision}. Tes modifications restent en mémoire."));
-            }
-            let object = content.as_object_mut().ok_or_else(|| "Le contenu du projet n’est pas un objet JSON.".to_owned())?;
-            object.insert("comparison".to_owned(), serialized);
-            database.save_project_revision_and_operation(&project_id, revision, &content, &operation)
-        });
-        match save_result {
-            Ok(revision) => {
-                self.workspaces.comparison.loaded_revision = revision;
-                self.workspaces.comparison.dirty = false;
-                self.workspaces.comparison.error = None;
-                self.workspaces.comparison.notice = Some(format!(
-                    "Fiche comparaison sauvegardée dans la révision locale {revision}."
-                ));
-                self.refresh_projects();
-                self.refresh_operations();
-            }
-            Err(error) => {
-                let mut failed = operation;
-                failed.status = "failed".to_owned();
-                failed.error = Some(error.clone());
-                failed.completed_at_ms = Some(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-                        .unwrap_or(timestamp),
-                );
-                let journal_error = Database::open()
-                    .and_then(|mut database| database.save_operation_record(&failed))
-                    .err();
-                self.workspaces.comparison.error =
-                    Some(if let Some(journal_error) = journal_error {
+        let draft_snapshot = serialized.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.workspaces.comparison_tasks.io_rx = Some(receiver);
+        self.workspaces.comparison_tasks.io_running = Some(super::ComparisonIoKind::SaveDraft);
+        self.workspaces.comparison.notice =
+            Some("Enregistrement de la fiche comparaison en arrière-plan…".to_owned());
+        self.workspaces.comparison.error = None;
+        std::thread::spawn(move || {
+            let save_result = Database::open().and_then(|mut database| {
+                let (revision, mut content) = database.load_project_revision(&project_id)?;
+                if revision != expected_revision {
+                    return Err(format!("Le projet a changé : révision chargée {expected_revision}, révision active {revision}. Tes modifications restent en mémoire."));
+                }
+                let object = content.as_object_mut().ok_or_else(|| {
+                    "Le contenu du projet n’est pas un objet JSON.".to_owned()
+                })?;
+                object.insert("comparison".to_owned(), serialized);
+                database.save_project_revision_and_operation_for_tool(
+                    &project_id,
+                    revision,
+                    &content,
+                    &operation,
+                    "comparison",
+                )
+            });
+            let result = match save_result {
+                Ok(revision) => Ok(revision),
+                Err(error) => {
+                    let mut failed = operation;
+                    failed.status = "failed".to_owned();
+                    failed.error = Some(error.clone());
+                    failed.completed_at_ms = Some(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+                            .unwrap_or(timestamp),
+                    );
+                    let journal_error = Database::open()
+                        .and_then(|mut database| database.save_operation_record(&failed))
+                        .err();
+                    Err(journal_error.map_or(error.clone(), |journal_error| {
                         format!(
                             "{error} · l’échec du journal local est aussi visible : {journal_error}"
                         )
-                    } else {
-                        error
-                    });
-                self.refresh_operations();
-            }
-        }
+                    }))
+                }
+            };
+            let _ = sender.send(super::ComparisonIoMessage::DraftSaved {
+                project_id,
+                draft_snapshot,
+                result,
+            });
+        });
     }
 
     fn export_comparison_plan(&mut self) {
+        if self.workspaces.comparison_tasks.io_rx.is_some() {
+            self.workspaces.comparison.error =
+                Some("Une opération de comparaison est déjà en cours.".to_owned());
+            return;
+        }
         if self.workspaces.comparison.dirty {
             self.workspaces.comparison.error = Some(
                 "Enregistre la fiche dans la révision du projet avant d’exporter son manifeste."
@@ -1890,23 +2212,209 @@ impl TrackContentApp {
             return;
         }
         let project_id = self.workspaces.comparison.loaded_project_id.clone();
-        match crate::comparison::save_outputs(
-            &project_id,
-            self.workspaces.comparison.loaded_revision,
-            &self.workspaces.comparison.draft,
-        ) {
-            Ok(saved) => {
-                self.workspaces.comparison.artifacts = saved.artifacts;
-                self.workspaces.comparison.notice = Some(format!(
-                    "Plan exporté : {} · {} segment(s).",
-                    saved.result_dir.display(),
-                    self.workspaces.comparison.draft.timeline.len()
+        let expected_revision = self.workspaces.comparison.loaded_revision;
+        let draft = self.workspaces.comparison.draft.clone();
+        let draft_snapshot = match serde_json::to_value(&draft) {
+            Ok(value) => value,
+            Err(error) => {
+                self.workspaces.comparison.error = Some(format!(
+                    "Impossible de sérialiser la fiche comparaison : {error}"
                 ));
-                self.workspaces.comparison.error = None;
-                self.refresh_operations();
+                return;
             }
-            Err(error) => self.workspaces.comparison.error = Some(error),
+        };
+        let (sender, receiver) = mpsc::channel();
+        self.workspaces.comparison_tasks.io_rx = Some(receiver);
+        self.workspaces.comparison_tasks.io_running = Some(super::ComparisonIoKind::ExportPlan);
+        self.workspaces.comparison.notice =
+            Some("Export du manifeste de comparaison en arrière-plan…".to_owned());
+        self.workspaces.comparison.error = None;
+        std::thread::spawn(move || {
+            let result = crate::comparison::save_outputs(&project_id, expected_revision, &draft);
+            let _ = sender.send(super::ComparisonIoMessage::PlanExported {
+                project_id,
+                expected_revision,
+                draft_snapshot,
+                result,
+            });
+        });
+    }
+
+    pub(super) fn poll_comparison_io(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.workspaces.comparison_tasks.io_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(message) => {
+                self.workspaces.comparison_tasks.io_running = None;
+                match message {
+                    super::ComparisonIoMessage::DraftSaved {
+                        project_id,
+                        draft_snapshot,
+                        result,
+                    } => match result {
+                        Ok(revision) => {
+                            if self.workspaces.comparison.loaded_project_id == project_id
+                                && self.shell.project_id == project_id
+                            {
+                                self.workspaces.comparison.loaded_revision = revision;
+                                let unchanged =
+                                    serde_json::to_value(&self.workspaces.comparison.draft)
+                                        .is_ok_and(|current| current == draft_snapshot);
+                                self.workspaces.comparison.dirty = !unchanged;
+                                self.workspaces.comparison.error = None;
+                                self.workspaces.comparison.notice = Some(if unchanged {
+                                    format!(
+                                        "Fiche comparaison sauvegardée dans la révision locale {revision}."
+                                    )
+                                } else {
+                                    format!(
+                                        "La révision locale {revision} est sauvegardée; les modifications faites pendant l’enregistrement restent à enregistrer."
+                                    )
+                                });
+                            } else {
+                                self.shell.notice = Some(format!(
+                                    "La comparaison du projectId {project_id} a été sauvegardée dans la révision locale {revision}.",
+                                ));
+                            }
+                            self.refresh_projects();
+                            self.refresh_operations();
+                        }
+                        Err(error) => {
+                            if self.workspaces.comparison.loaded_project_id == project_id
+                                && self.shell.project_id == project_id
+                            {
+                                self.workspaces.comparison.error = Some(error);
+                            } else {
+                                self.shell.error = Some(format!(
+                                    "Enregistrement de la comparaison pour {project_id} impossible : {error}"
+                                ));
+                            }
+                            self.refresh_operations();
+                        }
+                    },
+                    super::ComparisonIoMessage::PlanExported {
+                        project_id,
+                        expected_revision,
+                        draft_snapshot,
+                        result,
+                    } => match result {
+                        Ok(saved) => {
+                            let active_project = self.workspaces.comparison.loaded_project_id
+                                == project_id
+                                && self.shell.project_id == project_id;
+                            if active_project {
+                                self.workspaces.comparison.artifacts.extend(saved.artifacts);
+                                let unchanged =
+                                    serde_json::to_value(&self.workspaces.comparison.draft)
+                                        .is_ok_and(|current| current == draft_snapshot);
+                                self.workspaces.comparison.error = None;
+                                self.workspaces.comparison.notice = Some(if unchanged {
+                                    format!(
+                                        "Plan exporté pour la révision {expected_revision} : {} · {} segment(s).",
+                                        saved.result_dir.display(),
+                                        self.workspaces.comparison.draft.timeline.len()
+                                    )
+                                } else {
+                                    format!(
+                                        "Le plan issu de la révision {expected_revision} est exporté dans {}. Les modifications ultérieures de la fiche ne sont pas incluses.",
+                                        saved.result_dir.display()
+                                    )
+                                });
+                            } else {
+                                self.shell.notice = Some(format!(
+                                    "Le plan du projectId {project_id}, révision {expected_revision}, a été exporté dans {}.",
+                                    saved.result_dir.display()
+                                ));
+                            }
+                            self.refresh_operations();
+                        }
+                        Err(error) => {
+                            if self.workspaces.comparison.loaded_project_id == project_id
+                                && self.shell.project_id == project_id
+                            {
+                                self.workspaces.comparison.error = Some(error);
+                            } else {
+                                self.shell.error = Some(format!(
+                                    "Export de la comparaison pour {project_id} impossible : {error}"
+                                ));
+                            }
+                        }
+                    },
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                self.workspaces.comparison_tasks.io_rx = Some(receiver);
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.workspaces.comparison_tasks.io_running = None;
+                self.workspaces.comparison.error = Some(
+                    "Le worker d’enregistrement ou d’export comparaison s’est arrêté sans résultat."
+                        .to_owned(),
+                );
+            }
         }
+    }
+
+    fn comparison_step_navigation(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let active_step = self.workspaces.comparison_tasks.active_step;
+        if compact {
+            ui.label(
+                egui::RichText::new("PARCOURS")
+                    .small()
+                    .strong()
+                    .color(crate::ui_theme::accent(ui)),
+            );
+            for row in ComparisonStep::ALL.chunks(2) {
+                ui.horizontal(|ui| {
+                    let width =
+                        ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).max(120.0);
+                    for step in row {
+                        let label = match step {
+                            ComparisonStep::Story => "Données &\nrécit",
+                            ComparisonStep::CapCut => "CapCut &\nrésultats",
+                            _ => step.label(),
+                        };
+                        let response = ui.add_sized(
+                            egui::vec2(width, 42.0),
+                            egui::Button::new(format!("{:02}  {label}", step.index() + 1))
+                                .selected(active_step == *step),
+                        );
+                        if response.clicked() {
+                            self.workspaces.comparison_tasks.active_step = *step;
+                        }
+                    }
+                });
+            }
+            return;
+        }
+
+        ui.set_min_width(176.0);
+        ui.set_max_width(176.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(
+                egui::RichText::new("PARCOURS")
+                    .small()
+                    .strong()
+                    .color(crate::ui_theme::accent(ui)),
+            );
+            for step in ComparisonStep::ALL {
+                let response = ui.add_sized(
+                    egui::vec2(ui.available_width(), 62.0),
+                    egui::Button::new(format!(
+                        "{:02}  {}\n{}",
+                        step.index() + 1,
+                        step.label(),
+                        step.detail()
+                    ))
+                    .selected(active_step == step),
+                );
+                if response.clicked() {
+                    self.workspaces.comparison_tasks.active_step = step;
+                }
+            }
+        });
     }
 
     pub(super) fn comparison_module_screen(&mut self, ui: &mut egui::Ui) {
@@ -1921,36 +2429,69 @@ impl TrackContentApp {
         self.invalidate_stale_comparison_audio_preview();
         ui.heading("Comparaison vidéo A + vidéo B");
         ui.label("Prépare la timeline comparative. Le précontrôle et l’ajout CapCut sont des actions séparées : seules les sources déjà présentes dans le brouillon lié peuvent être réutilisées, sans importer de nouveaux médias vidéo.");
+        if let Some(kind) = self.workspaces.comparison_tasks.io_running {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(match kind {
+                    super::ComparisonIoKind::SaveDraft => "Enregistrement de la fiche comparaison…",
+                    super::ComparisonIoKind::ExportPlan => "Export du plan de comparaison…",
+                });
+            });
+        }
+        if let Some((_, _, target, action)) = &self.workspaces.comparison_tasks.file_dialog_running
+        {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(match *action {
+                    ComparisonFileDialogAction::Select => {
+                        format!("Sélection d’un fichier pour {}…", target.label())
+                    }
+                    ComparisonFileDialogAction::Import => {
+                        format!("Sélection d’un import pour {}…", target.label())
+                    }
+                });
+            });
+        }
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Contexte projet").strong());
-            ui.label(format!(
-                "projectId : {} · révision comparaison : {}",
-                if self.workspaces.comparison.loaded_project_id.is_empty() {
-                    "aucun"
-                } else {
-                    &self.workspaces.comparison.loaded_project_id
-                },
-                self.workspaces.comparison.loaded_revision
-            ));
             let loaded =
                 self.project_catalog.projects.iter().find(|project| {
                     project.project_id == self.workspaces.comparison.loaded_project_id
                 });
-            if let Some(project) = loaded {
-                ui.label(format!(
-                    "{} · draftId CapCut lié : {}",
-                    project.title,
-                    project.draft_id.as_deref().unwrap_or("aucune liaison")
-                ));
-            }
-            if self.workspaces.comparison.loaded_project_id != self.shell.project_id
-                && !self.workspaces.comparison.loaded_project_id.is_empty()
-            {
-                ui.colored_label(crate::ui_theme::warning(ui), "Le projet actif a changé. Enregistre l’ancien brouillon ou recharge explicitement le projet actif.");
-            }
-            if ui.button("Changer de projet actif…").clicked() {
-                self.shell.screen = Screen::Projects;
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            loaded
+                                .map(|project| project.title.as_str())
+                                .unwrap_or("Contexte projet"),
+                        )
+                        .strong(),
+                    );
+                    ui.small(format!(
+                        "projectId : {} · révision comparaison : {}",
+                        if self.workspaces.comparison.loaded_project_id.is_empty() {
+                            "aucun"
+                        } else {
+                            &self.workspaces.comparison.loaded_project_id
+                        },
+                        self.workspaces.comparison.loaded_revision
+                    ));
+                    if let Some(project) = loaded {
+                        ui.small(format!(
+                            "draftId CapCut lié : {}",
+                            project.draft_id.as_deref().unwrap_or("aucune liaison")
+                        ));
+                    }
+                    if self.workspaces.comparison.loaded_project_id != self.shell.project_id
+                        && !self.workspaces.comparison.loaded_project_id.is_empty()
+                    {
+                        ui.colored_label(crate::ui_theme::warning(ui), "Le projet actif a changé. Enregistre l’ancien brouillon ou recharge explicitement le projet actif.");
+                    }
+                });
+                if ui.button("Changer de projet actif…").clicked() {
+                    self.shell.screen = Screen::Projects;
+                }
+            });
         });
         if self
             .workspaces
@@ -2078,958 +2619,881 @@ impl TrackContentApp {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
 
-        ui.add_space(8.0);
-        ui.heading("Modèle et format");
-        let mut template_id = self
-            .workspaces
-            .comparison
-            .draft
-            .comparison_template_id
-            .clone()
-            .unwrap_or_else(|| crate::comparison::DEFAULT_TEMPLATE_ID.to_owned());
-        let mut template_changed = false;
-        egui::ComboBox::from_id_salt("comparison-template-selector")
-            .selected_text(
-                self.workspaces
-                    .comparison
-                    .draft
-                    .selected_template()
-                    .map(|template| template.label)
-                    .unwrap_or("Plan manuel personnalisé"),
-            )
-            .show_ui(ui, |ui| {
-                for template in crate::comparison::TEMPLATES {
-                    template_changed |= ui
-                        .selectable_value(&mut template_id, template.id.to_owned(), template.label)
-                        .changed();
-                }
-                template_changed |= ui
-                    .selectable_value(
-                        &mut template_id,
-                        "custom".to_owned(),
-                        "Plan manuel personnalisé",
-                    )
-                    .changed();
+        let active_step = self.workspaces.comparison_tasks.active_step;
+        if ui.available_width() >= 900.0 {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    self.comparison_step_navigation(ui, false);
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    self.comparison_module_step_content(
+                        ui,
+                        active_step,
+                        &project_title,
+                        active_matches,
+                        comparison_registry_ready,
+                    );
+                });
             });
-        if template_changed {
-            self.workspaces.comparison.draft.comparison_template_id = Some(template_id);
-            if self
+        } else {
+            self.comparison_step_navigation(ui, true);
+            ui.add_space(8.0);
+            self.comparison_module_step_content(
+                ui,
+                active_step,
+                &project_title,
+                active_matches,
+                comparison_registry_ready,
+            );
+        }
+    }
+
+    fn comparison_module_step_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        step: ComparisonStep,
+        project_title: &str,
+        active_matches: bool,
+        comparison_registry_ready: bool,
+    ) {
+        let mut changed = false;
+        if step == ComparisonStep::Sequence {
+            ui.add_space(8.0);
+            ui.heading("Modèle et format");
+            let mut template_id = self
                 .workspaces
                 .comparison
                 .draft
                 .comparison_template_id
-                .as_deref()
-                != Some("custom")
-            {
-                self.workspaces.comparison.draft.regenerate_timeline();
-            } else {
-                self.workspaces.comparison.draft.timeline_mode = None;
-            }
-            self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
-            self.workspaces.comparison.dirty = true;
-        }
-        if let Some(template) = self.workspaces.comparison.draft.selected_template() {
-            ui.label(template.description);
-            ui.small(format!(
-                "Séquence : {} · profil CapCut historique : {}",
-                template.sequence_label,
-                self.workspaces
+                .clone()
+                .unwrap_or_else(|| crate::comparison::DEFAULT_TEMPLATE_ID.to_owned());
+            let mut template_changed = false;
+            egui::ComboBox::from_id_salt("comparison-template-selector")
+                .selected_text(
+                    self.workspaces
+                        .comparison
+                        .draft
+                        .selected_template()
+                        .map(|template| template.label)
+                        .unwrap_or("Plan manuel personnalisé"),
+                )
+                .show_ui(ui, |ui| {
+                    for template in crate::comparison::TEMPLATES {
+                        template_changed |= ui
+                            .selectable_value(
+                                &mut template_id,
+                                template.id.to_owned(),
+                                template.label,
+                            )
+                            .changed();
+                    }
+                    template_changed |= ui
+                        .selectable_value(
+                            &mut template_id,
+                            "custom".to_owned(),
+                            "Plan manuel personnalisé",
+                        )
+                        .changed();
+                });
+            if template_changed {
+                self.workspaces.comparison.draft.comparison_template_id = Some(template_id);
+                if self
+                    .workspaces
                     .comparison
                     .draft
-                    .capcut_timeline_profile
+                    .comparison_template_id
                     .as_deref()
-                    .unwrap_or("non défini")
-            ));
+                    != Some("custom")
+                {
+                    self.workspaces.comparison.draft.regenerate_timeline();
+                } else {
+                    self.workspaces.comparison.draft.timeline_mode = None;
+                }
+                self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
+                self.workspaces.comparison.dirty = true;
+            }
+            if let Some(template) = self.workspaces.comparison.draft.selected_template() {
+                ui.label(template.description);
+                ui.small(format!(
+                    "Séquence : {} · profil CapCut historique : {}",
+                    template.sequence_label,
+                    self.workspaces
+                        .comparison
+                        .draft
+                        .capcut_timeline_profile
+                        .as_deref()
+                        .unwrap_or("non défini")
+                ));
+            }
+            changed |= ui
+                .checkbox(
+                    &mut self.workspaces.comparison.draft.enabled,
+                    "Comparateur actif dans la fiche",
+                )
+                .changed();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Format indicatif du plan");
+                changed |= ui
+                    .add_enabled(
+                        false,
+                        egui::DragValue::new(&mut self.workspaces.comparison.draft.width)
+                            .prefix("L ")
+                            .range(1..=3840),
+                    )
+                    .changed();
+                changed |= ui
+                    .add_enabled(
+                        false,
+                        egui::DragValue::new(&mut self.workspaces.comparison.draft.height)
+                            .prefix("H ")
+                            .range(1..=3840),
+                    )
+                    .changed();
+                changed |= ui
+                    .add_enabled(
+                        false,
+                        egui::DragValue::new(&mut self.workspaces.comparison.draft.frame_rate)
+                            .prefix("i/s ")
+                            .range(1..=120),
+                    )
+                    .changed();
+            });
+            ui.small("Ces valeurs décrivent le plan. L’ajout conserve exactement le canevas et la cadence du brouillon CapCut déjà lié.");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Options appliquées aux nouvelles pistes CapCut");
+                changed |= ui
+                    .checkbox(
+                        &mut self
+                            .workspaces
+                            .comparison
+                            .draft
+                            .capcut_settings
+                            .source_audio_muted,
+                        "Couper l’audio des sources",
+                    )
+                    .changed();
+                changed |= ui
+                    .checkbox(
+                        &mut self
+                            .workspaces
+                            .comparison
+                            .draft
+                            .capcut_settings
+                            .add_text_overlays,
+                        "Ajouter les textes",
+                    )
+                    .changed();
+                changed |= ui
+                    .checkbox(
+                        &mut self
+                            .workspaces
+                            .comparison
+                            .draft
+                            .capcut_settings
+                            .open_after_create,
+                        "Ouvrir le brouillon lié après l’ajout",
+                    )
+                    .changed();
+            });
         }
-        let mut changed = false;
-        changed |= ui
-            .checkbox(
-                &mut self.workspaces.comparison.draft.enabled,
-                "Comparateur actif dans la fiche",
-            )
-            .changed();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Format indicatif du plan");
-            changed |= ui
-                .add_enabled(
-                    false,
-                    egui::DragValue::new(&mut self.workspaces.comparison.draft.width)
-                        .prefix("L ")
-                        .range(1..=3840),
-                )
-                .changed();
-            changed |= ui
-                .add_enabled(
-                    false,
-                    egui::DragValue::new(&mut self.workspaces.comparison.draft.height)
-                        .prefix("H ")
-                        .range(1..=3840),
-                )
-                .changed();
-            changed |= ui
-                .add_enabled(
-                    false,
-                    egui::DragValue::new(&mut self.workspaces.comparison.draft.frame_rate)
-                        .prefix("i/s ")
-                        .range(1..=120),
-                )
-                .changed();
-        });
-        ui.small("Ces valeurs décrivent le plan. L’ajout conserve exactement le canevas et la cadence du brouillon CapCut déjà lié.");
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Options appliquées aux nouvelles pistes CapCut");
-            changed |= ui
-                .checkbox(
-                    &mut self
-                        .workspaces
-                        .comparison
-                        .draft
-                        .capcut_settings
-                        .source_audio_muted,
-                    "Couper l’audio des sources",
-                )
-                .changed();
-            changed |= ui
-                .checkbox(
-                    &mut self
-                        .workspaces
-                        .comparison
-                        .draft
-                        .capcut_settings
-                        .add_text_overlays,
-                    "Ajouter les textes",
-                )
-                .changed();
-            changed |= ui
-                .checkbox(
-                    &mut self
-                        .workspaces
-                        .comparison
-                        .draft
-                        .capcut_settings
-                        .open_after_create,
-                    "Ouvrir le brouillon lié après l’ajout",
-                )
-                .changed();
-        });
 
-        ui.add_space(8.0);
-        ui.heading("Sources");
-        ui.small("Choisis une vidéo du registre média du projet ou depuis Windows. L’import crée une copie dans Desktop et ne l’ajoute pas à CapCut; le précontrôle exige ensuite le même fichier, avec son SHA-256, déjà présent dans le brouillon CapCut lié.");
-        let mut selected_registry_source_a = None;
-        let mut selected_registry_source_b = None;
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Registre média du projet actif").strong());
-            if comparison_registry_ready {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.workspaces.comparison_tasks.media_search)
+        if step == ComparisonStep::Sources {
+            ui.add_space(8.0);
+            ui.heading("Sources");
+            ui.small("Choisis une vidéo du registre média du projet ou depuis Windows. L’import crée une copie dans Desktop et ne l’ajoute pas à CapCut; le précontrôle exige ensuite le même fichier, avec son SHA-256, déjà présent dans le brouillon CapCut lié.");
+            let mut selected_registry_source_a = None;
+            let mut selected_registry_source_b = None;
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(egui::RichText::new("Registre média du projet actif").strong());
+                if comparison_registry_ready {
+                    ui.add(
+                        egui::TextEdit::singleline(
+                            &mut self.workspaces.comparison_tasks.media_search,
+                        )
                         .hint_text("Rechercher une vidéo par nom, identifiant ou chemin")
                         .desired_width(f32::INFINITY),
-                );
-                let query = self
-                    .workspaces
-                    .comparison_tasks
-                    .media_search
-                    .trim()
-                    .to_lowercase();
-                let mut matches = self
-                    .media
-                    .records
-                    .iter()
-                    .filter(|media| media.kind == "video")
-                    .filter(|media| {
-                        query.is_empty()
-                            || media.label.to_lowercase().contains(&query)
-                            || media.media_id.to_lowercase().contains(&query)
-                            || media.source_ref.to_lowercase().contains(&query)
-                    })
-                    .take(101)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let truncated = matches.len() > 100;
-                matches.truncate(100);
-                ui.small(if truncated {
+                    );
+                    let query = self
+                        .workspaces
+                        .comparison_tasks
+                        .media_search
+                        .trim()
+                        .to_lowercase();
+                    let mut matches = self
+                        .media
+                        .records
+                        .iter()
+                        .filter(|media| media.kind == "video")
+                        .filter(|media| {
+                            query.is_empty()
+                                || media.label.to_lowercase().contains(&query)
+                                || media.media_id.to_lowercase().contains(&query)
+                                || media.source_ref.to_lowercase().contains(&query)
+                        })
+                        .take(101)
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let truncated = matches.len() > 100;
+                    matches.truncate(100);
+                    ui.small(if truncated {
                     "Plus de 100 vidéos correspondent; précise la recherche pour réduire la liste."
                 } else {
                     "Les choix restent limités aux entrées vidéo de ce projectId."
                 });
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("comparison-registry-source-a")
-                        .selected_text(
-                            if self
-                                .workspaces
-                                .comparison
-                                .draft
-                                .source_a
-                                .source_id
-                                .starts_with("comparison-source-")
-                            {
-                                "Choisir la source A du registre…"
-                            } else {
-                                &self.workspaces.comparison.draft.source_a.label
-                            },
-                        )
-                        .show_ui(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(220.0)
-                                .show(ui, |ui| {
-                                    for media in &matches {
-                                        let label = format!("{} · {}", media.label, media.media_id);
-                                        if ui
-                                            .selectable_label(
-                                                self.workspaces.comparison.draft.source_a.source_id
-                                                    == media.media_id,
-                                                label,
-                                            )
-                                            .clicked()
-                                        {
-                                            selected_registry_source_a = Some(media.clone());
-                                        }
-                                    }
-                                });
+                    let source_a_id = self.workspaces.comparison.draft.source_a.source_id.clone();
+                    let source_a_label = self.workspaces.comparison.draft.source_a.label.clone();
+                    let source_b_id = self.workspaces.comparison.draft.source_b.source_id.clone();
+                    let source_b_label = self.workspaces.comparison.draft.source_b.label.clone();
+                    if ui.available_width() < 700.0 {
+                        ui.vertical(|ui| {
+                            selected_registry_source_a = comparison_registry_source_selector(
+                                ui,
+                                "comparison-registry-source-a",
+                                &source_a_id,
+                                &source_a_label,
+                                "Choisir la source A du registre…",
+                                &matches,
+                            );
+                            selected_registry_source_b = comparison_registry_source_selector(
+                                ui,
+                                "comparison-registry-source-b",
+                                &source_b_id,
+                                &source_b_label,
+                                "Choisir la source B du registre…",
+                                &matches,
+                            );
                         });
-                    egui::ComboBox::from_id_salt("comparison-registry-source-b")
-                        .selected_text(
-                            if self
-                                .workspaces
-                                .comparison
-                                .draft
-                                .source_b
-                                .source_id
-                                .starts_with("comparison-source-")
-                            {
-                                "Choisir la source B du registre…"
-                            } else {
-                                &self.workspaces.comparison.draft.source_b.label
-                            },
-                        )
-                        .show_ui(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(220.0)
-                                .show(ui, |ui| {
-                                    for media in &matches {
-                                        let label = format!("{} · {}", media.label, media.media_id);
-                                        if ui
-                                            .selectable_label(
-                                                self.workspaces.comparison.draft.source_b.source_id
-                                                    == media.media_id,
-                                                label,
-                                            )
-                                            .clicked()
-                                        {
-                                            selected_registry_source_b = Some(media.clone());
-                                        }
-                                    }
-                                });
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            selected_registry_source_a = comparison_registry_source_selector(
+                                ui,
+                                "comparison-registry-source-a",
+                                &source_a_id,
+                                &source_a_label,
+                                "Choisir la source A du registre…",
+                                &matches,
+                            );
+                            selected_registry_source_b = comparison_registry_source_selector(
+                                ui,
+                                "comparison-registry-source-b",
+                                &source_b_id,
+                                &source_b_label,
+                                "Choisir la source B du registre…",
+                                &matches,
+                            );
                         });
-                });
-                if matches.is_empty() {
-                    ui.small("Aucune vidéo correspondante dans le registre. Tu peux choisir un fichier Windows ci-dessous.");
-                }
-            } else if self.media.dirty {
-                ui.colored_label(
+                    }
+                    if matches.is_empty() {
+                        ui.small("Aucune vidéo correspondante dans le registre. Tu peux choisir un fichier Windows ci-dessous.");
+                    }
+                } else if self.media.dirty {
+                    ui.colored_label(
                     crate::ui_theme::warning(ui),
                     "Le registre chargé appartient à un autre projet et contient des changements non enregistrés; enregistre-les ou recharge ce projet avant de choisir une source.",
                 );
-            } else {
-                ui.colored_label(
-                    crate::ui_theme::warning(ui),
-                    self.media
-                        .error
-                        .as_deref()
-                        .unwrap_or("Le registre média du projet n’est pas disponible."),
-                );
-                if ui
-                    .add_enabled(
-                        active_matches,
-                        egui::Button::new("Recharger le registre média"),
-                    )
-                    .clicked()
-                {
-                    self.ensure_media_catalog_loaded();
+                } else {
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        self.media
+                            .error
+                            .as_deref()
+                            .unwrap_or("Le registre média du projet n’est pas disponible."),
+                    );
+                    if ui
+                        .add_enabled(
+                            active_matches,
+                            egui::Button::new("Recharger le registre média"),
+                        )
+                        .clicked()
+                    {
+                        self.ensure_media_catalog_loaded();
+                    }
                 }
-            }
-        });
-        if let Some(media) = selected_registry_source_a {
-            assign_comparison_registry_media(
-                &mut self.workspaces.comparison.draft.source_a,
-                &media,
-            );
-            changed = true;
-        }
-        if let Some(media) = selected_registry_source_b {
-            assign_comparison_registry_media(
-                &mut self.workspaces.comparison.draft.source_b,
-                &media,
-            );
-            changed = true;
-        }
-        let source_a_path_before = self.workspaces.comparison.draft.source_a.local_path.clone();
-        let mut source_a_result = (false, false);
-        let mut source_b_result = (false, false);
-        {
-            let source_a = &mut self.workspaces.comparison.draft.source_a;
-            let source_b = &mut self.workspaces.comparison.draft.source_b;
-            ui.columns(2, |columns| {
-                source_a_result = comparison_source_editor(&mut columns[0], "A", source_a);
-                source_b_result = comparison_source_editor(&mut columns[1], "B", source_b);
             });
-        }
-        let (source_a_changed, duration_a_changed) = source_a_result;
-        if source_a_path_before != self.workspaces.comparison.draft.source_a.local_path {
-            self.workspaces.comparison.draft.source_a.source_id =
-                format!("comparison-source-a-{}", uuid::Uuid::new_v4().simple());
-            self.workspaces.comparison.draft.source_a.file_name =
-                std::path::Path::new(&self.workspaces.comparison.draft.source_a.local_path)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
-            self.workspaces.comparison.draft.source_a.sha256.clear();
-            self.workspaces.comparison.draft.source_a.duration_seconds = None;
-            self.workspaces.comparison.draft.source_a.width = None;
-            self.workspaces.comparison.draft.source_a.height = None;
-            self.workspaces.comparison.draft.source_a.frame_rate = None;
-            self.workspaces.comparison.draft.source_a.file_size_bytes = None;
-            self.workspaces.comparison.draft.source_a.container_format = None;
-            self.workspaces.comparison.draft.source_a.video_codec = None;
-            self.workspaces
-                .comparison
-                .draft
-                .source_a
-                .extra
-                .remove("desktopMediaProbe");
-            self.workspaces
-                .comparison
-                .draft
-                .source_a
-                .extra
-                .remove("mediaRegistryId");
-        }
-        let source_b_path_before = self.workspaces.comparison.draft.source_b.local_path.clone();
-        let (source_b_changed, duration_b_changed) = source_b_result;
-        if source_b_path_before != self.workspaces.comparison.draft.source_b.local_path {
-            self.workspaces.comparison.draft.source_b.source_id =
-                format!("comparison-source-b-{}", uuid::Uuid::new_v4().simple());
-            self.workspaces.comparison.draft.source_b.file_name =
-                std::path::Path::new(&self.workspaces.comparison.draft.source_b.local_path)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
-            self.workspaces.comparison.draft.source_b.sha256.clear();
-            self.workspaces.comparison.draft.source_b.duration_seconds = None;
-            self.workspaces.comparison.draft.source_b.width = None;
-            self.workspaces.comparison.draft.source_b.height = None;
-            self.workspaces.comparison.draft.source_b.frame_rate = None;
-            self.workspaces.comparison.draft.source_b.file_size_bytes = None;
-            self.workspaces.comparison.draft.source_b.container_format = None;
-            self.workspaces.comparison.draft.source_b.video_codec = None;
-            self.workspaces
-                .comparison
-                .draft
-                .source_b
-                .extra
-                .remove("desktopMediaProbe");
-            self.workspaces
-                .comparison
-                .draft
-                .source_b
-                .extra
-                .remove("mediaRegistryId");
-        }
-        changed |= source_a_changed || source_b_changed;
-        let mut selected_source_a = None;
-        let mut selected_source_b = None;
-        let mut selected_import_source_a = None;
-        let mut selected_import_source_b = None;
-        let mut inspect_source_a = false;
-        let mut inspect_source_b = false;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Choisir la vidéo A…").clicked() {
-                selected_source_a = comparison_pick_file(
-                    "Sélectionner la vidéo A",
-                    "Vidéos",
-                    &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            if let Some(media) = selected_registry_source_a {
+                assign_comparison_registry_media(
+                    &mut self.workspaces.comparison.draft.source_a,
+                    &media,
                 );
+                changed = true;
             }
-            if ui.button("Choisir la vidéo B…").clicked() {
-                selected_source_b = comparison_pick_file(
-                    "Sélectionner la vidéo B",
-                    "Vidéos",
-                    &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+            if let Some(media) = selected_registry_source_b {
+                assign_comparison_registry_media(
+                    &mut self.workspaces.comparison.draft.source_b,
+                    &media,
                 );
+                changed = true;
             }
-            let can_import = self.workspaces.comparison_tasks.import_running.is_none()
-                && self.workspaces.comparison_tasks.probe_running.is_none()
-                && active_matches;
-            if ui
-                .add_enabled(can_import, egui::Button::new("Importer A dans Desktop…"))
-                .clicked()
+            let source_a_path_before = self.workspaces.comparison.draft.source_a.local_path.clone();
+            let mut source_a_result = (false, false);
+            let mut source_b_result = (false, false);
             {
-                selected_import_source_a = comparison_pick_file(
-                    "Importer la source A dans Desktop",
-                    "Vidéos",
-                    &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
-                );
-            }
-            if ui
-                .add_enabled(can_import, egui::Button::new("Importer B dans Desktop…"))
-                .clicked()
-            {
-                selected_import_source_b = comparison_pick_file(
-                    "Importer la source B dans Desktop",
-                    "Vidéos",
-                    &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
-                );
-            }
-            let can_probe = self.workspaces.comparison_tasks.probe_running.is_none()
-                && self.workspaces.comparison_tasks.import_running.is_none();
-            inspect_source_a = ui
-                .add_enabled(can_probe, egui::Button::new("Mesurer A avec FFprobe"))
-                .clicked();
-            inspect_source_b = ui
-                .add_enabled(can_probe, egui::Button::new("Mesurer B avec FFprobe"))
-                .clicked();
-        });
-        for (role, selected) in [('A', selected_source_a), ('B', selected_source_b)] {
-            if let Some(path) = selected {
-                match std::fs::metadata(&path) {
-                    Ok(metadata) if metadata.is_file() => {
-                        let source = if role == 'A' {
-                            &mut self.workspaces.comparison.draft.source_a
-                        } else {
-                            &mut self.workspaces.comparison.draft.source_b
-                        };
-                        source.local_path = path.display().to_string();
-                        source.file_name = path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or_default()
-                            .to_owned();
-                        source.sha256.clear();
-                        source.duration_seconds = None;
-                        source.width = None;
-                        source.height = None;
-                        source.frame_rate = None;
-                        source.file_size_bytes = None;
-                        source.container_format = None;
-                        source.video_codec = None;
-                        source.extra.remove("desktopMediaProbe");
-                        changed = true;
-                    }
-                    Ok(_) => {
-                        self.workspaces.comparison.error = Some(format!(
-                            "Le chemin choisi pour la source {role} n’est pas un fichier."
-                        ))
-                    }
-                    Err(error) => {
-                        self.workspaces.comparison.error = Some(format!(
-                            "Impossible de lire la source {role} choisie : {error}"
-                        ))
-                    }
+                let source_a = &mut self.workspaces.comparison.draft.source_a;
+                let source_b = &mut self.workspaces.comparison.draft.source_b;
+                if ui.available_width() >= 700.0 {
+                    ui.columns(2, |columns| {
+                        source_a_result = comparison_source_editor(&mut columns[0], "A", source_a);
+                        source_b_result = comparison_source_editor(&mut columns[1], "B", source_b);
+                    });
+                } else {
+                    ui.vertical(|ui| {
+                        source_a_result = comparison_source_editor(ui, "A", source_a);
+                        source_b_result = comparison_source_editor(ui, "B", source_b);
+                    });
                 }
             }
-        }
-        if let Some(path) = selected_import_source_a {
-            self.start_comparison_import(ComparisonProbeTarget::SourceA, path);
-        } else if let Some(path) = selected_import_source_b {
-            self.start_comparison_import(ComparisonProbeTarget::SourceB, path);
-        }
-        if inspect_source_a {
-            self.start_comparison_probe(
-                ComparisonProbeTarget::SourceA,
-                self.workspaces.comparison.draft.source_a.local_path.clone(),
-            );
-        } else if inspect_source_b {
-            self.start_comparison_probe(
-                ComparisonProbeTarget::SourceB,
-                self.workspaces.comparison.draft.source_b.local_path.clone(),
-            );
-        }
-        if (duration_a_changed || duration_b_changed)
-            && self
-                .workspaces
-                .comparison
-                .draft
-                .comparison_template_id
-                .as_deref()
-                != Some("custom")
-        {
-            self.workspaces.comparison.draft.regenerate_timeline();
-        }
-        for (label, path) in [
-            (
-                "Ouvrir la source A",
-                self.workspaces.comparison.draft.source_a.local_path.clone(),
-            ),
-            (
-                "Ouvrir la source B",
-                self.workspaces.comparison.draft.source_b.local_path.clone(),
-            ),
-        ] {
-            if !path.trim().is_empty() && ui.small_button(label).clicked() {
-                self.reveal_desktop_path(std::path::Path::new(&path), false);
+            let (source_a_changed, duration_a_changed) = source_a_result;
+            if source_a_path_before != self.workspaces.comparison.draft.source_a.local_path {
+                self.workspaces.comparison.draft.source_a.source_id =
+                    format!("comparison-source-a-{}", uuid::Uuid::new_v4().simple());
+                self.workspaces.comparison.draft.source_a.file_name =
+                    std::path::Path::new(&self.workspaces.comparison.draft.source_a.local_path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                self.workspaces.comparison.draft.source_a.sha256.clear();
+                self.workspaces.comparison.draft.source_a.duration_seconds = None;
+                self.workspaces.comparison.draft.source_a.width = None;
+                self.workspaces.comparison.draft.source_a.height = None;
+                self.workspaces.comparison.draft.source_a.frame_rate = None;
+                self.workspaces.comparison.draft.source_a.file_size_bytes = None;
+                self.workspaces.comparison.draft.source_a.container_format = None;
+                self.workspaces.comparison.draft.source_a.video_codec = None;
+                self.workspaces
+                    .comparison
+                    .draft
+                    .source_a
+                    .extra
+                    .remove("desktopMediaProbe");
+                self.workspaces
+                    .comparison
+                    .draft
+                    .source_a
+                    .extra
+                    .remove("mediaRegistryId");
             }
-        }
-        self.invalidate_stale_comparison_preview();
-        let mut preview_target = None;
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Aperçu des vidéos importées").strong());
-            ui.small("L’aperçu intégré vérifie à nouveau le SHA-256 et n’ouvre que les copies gérées dans Track Content Desktop. Importe d’abord le média s’il est encore référencé à son emplacement d’origine.");
-            let can_preview = active_matches && !self.artifacts.jobs.busy();
+            let source_b_path_before = self.workspaces.comparison.draft.source_b.local_path.clone();
+            let (source_b_changed, duration_b_changed) = source_b_result;
+            if source_b_path_before != self.workspaces.comparison.draft.source_b.local_path {
+                self.workspaces.comparison.draft.source_b.source_id =
+                    format!("comparison-source-b-{}", uuid::Uuid::new_v4().simple());
+                self.workspaces.comparison.draft.source_b.file_name =
+                    std::path::Path::new(&self.workspaces.comparison.draft.source_b.local_path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                self.workspaces.comparison.draft.source_b.sha256.clear();
+                self.workspaces.comparison.draft.source_b.duration_seconds = None;
+                self.workspaces.comparison.draft.source_b.width = None;
+                self.workspaces.comparison.draft.source_b.height = None;
+                self.workspaces.comparison.draft.source_b.frame_rate = None;
+                self.workspaces.comparison.draft.source_b.file_size_bytes = None;
+                self.workspaces.comparison.draft.source_b.container_format = None;
+                self.workspaces.comparison.draft.source_b.video_codec = None;
+                self.workspaces
+                    .comparison
+                    .draft
+                    .source_b
+                    .extra
+                    .remove("desktopMediaProbe");
+                self.workspaces
+                    .comparison
+                    .draft
+                    .source_b
+                    .extra
+                    .remove("mediaRegistryId");
+            }
+            changed |= source_a_changed || source_b_changed;
+            let mut file_dialog_request = None;
+            let mut inspect_source_a = false;
+            let mut inspect_source_b = false;
+            let can_choose_media = self
+                .workspaces
+                .comparison_tasks
+                .file_dialog_running
+                .is_none();
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(
-                        can_preview,
-                        egui::Button::new("Prévisualiser A dans Desktop"),
-                    )
+                    .add_enabled(can_choose_media, egui::Button::new("Choisir la vidéo A…"))
                     .clicked()
                 {
-                    preview_target = Some(ComparisonProbeTarget::SourceA);
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::SourceA,
+                        ComparisonFileDialogAction::Select,
+                    ));
                 }
                 if ui
-                    .add_enabled(
-                        can_preview,
-                        egui::Button::new("Prévisualiser B dans Desktop"),
-                    )
+                    .add_enabled(can_choose_media, egui::Button::new("Choisir la vidéo B…"))
                     .clicked()
                 {
-                    preview_target = Some(ComparisonProbeTarget::SourceB);
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::SourceB,
+                        ComparisonFileDialogAction::Select,
+                    ));
+                }
+                let can_import = self.workspaces.comparison_tasks.import_running.is_none()
+                    && self.workspaces.comparison_tasks.probe_running.is_none()
+                    && active_matches
+                    && can_choose_media;
+                if ui
+                    .add_enabled(can_import, egui::Button::new("Importer A dans Desktop…"))
+                    .clicked()
+                {
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::SourceA,
+                        ComparisonFileDialogAction::Import,
+                    ));
                 }
                 if ui
-                    .add_enabled(
-                        can_preview,
-                        egui::Button::new("Prévisualiser l’intro dans Desktop"),
-                    )
+                    .add_enabled(can_import, egui::Button::new("Importer B dans Desktop…"))
                     .clicked()
                 {
-                    preview_target = Some(ComparisonProbeTarget::Intro);
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::SourceB,
+                        ComparisonFileDialogAction::Import,
+                    ));
                 }
-                if self.workspaces.comparison_tasks.preview_pending.is_some()
-                    && ui.button("Annuler l’aperçu").clicked()
-                {
-                    self.artifacts.jobs.cancel();
-                    self.workspaces.comparison_tasks.preview_pending = None;
-                    self.workspaces.comparison.notice =
-                        Some("Préparation de l’aperçu annulée.".to_owned());
-                }
+                let can_probe = self.workspaces.comparison_tasks.probe_running.is_none()
+                    && self.workspaces.comparison_tasks.import_running.is_none();
+                inspect_source_a = ui
+                    .add_enabled(can_probe, egui::Button::new("Mesurer A avec FFprobe"))
+                    .clicked();
+                inspect_source_b = ui
+                    .add_enabled(can_probe, egui::Button::new("Mesurer B avec FFprobe"))
+                    .clicked();
             });
-            if let Some((_, target, _)) = &self.workspaces.comparison_tasks.preview_pending {
-                ui.small(format!(
-                    "Vérification et décodage de la {} en arrière-plan…",
-                    target.label()
-                ));
+            if let Some((target, action)) = file_dialog_request {
+                self.start_comparison_file_dialog(target, action);
             }
-        });
-        if let Some(target) = preview_target {
-            self.start_comparison_preview(target);
-        }
-        let show_comparison_preview = self
-            .workspaces
-            .comparison_tasks
-            .preview_ref
-            .as_ref()
-            .is_some_and(|storage_ref| {
-                self.artifacts.video_preview_project_id
-                    == self.workspaces.comparison.loaded_project_id
-                    && self.comparison_preview_is_current(
-                        &self.workspaces.comparison.loaded_project_id,
-                        if self.workspaces.comparison.draft.source_a.local_path == *storage_ref {
-                            ComparisonProbeTarget::SourceA
-                        } else if self.workspaces.comparison.draft.source_b.local_path
-                            == *storage_ref
-                        {
-                            ComparisonProbeTarget::SourceB
-                        } else {
-                            ComparisonProbeTarget::Intro
-                        },
-                        storage_ref,
-                    )
-            });
-        if show_comparison_preview {
-            self.artifact_video_preview_screen(ui);
-        }
-
-        ui.add_space(8.0);
-        ui.heading("Données comparatives");
-        changed |= comparison_price_editor(ui, "A", &mut self.workspaces.comparison.draft.price_a);
-        changed |= comparison_price_editor(ui, "B", &mut self.workspaces.comparison.draft.price_b);
-
-        ui.add_space(8.0);
-        ui.heading("Textes et son");
-        changed |= comparison_text_area(
-            ui,
-            "Accroche",
-            &mut self.workspaces.comparison.draft.hook,
-            65.0,
-        );
-        changed |= comparison_text_area(
-            ui,
-            "Révélation",
-            &mut self.workspaces.comparison.draft.reveal,
-            65.0,
-        );
-        changed |= comparison_text_area(
-            ui,
-            "Appel à l’action",
-            &mut self.workspaces.comparison.draft.cta,
-            65.0,
-        );
-        changed |= comparison_text_area(
-            ui,
-            "Note de voix off",
-            &mut self.workspaces.comparison.draft.voice_over_note,
-            55.0,
-        );
-        changed |= comparison_text_area(
-            ui,
-            "Note musique",
-            &mut self.workspaces.comparison.draft.music_note,
-            55.0,
-        );
-        let audio_path_before = self.workspaces.comparison.draft.audio.local_path.clone();
-        let intro_path_before = self
-            .workspaces
-            .comparison
-            .draft
-            .intro_motion
-            .local_path
-            .clone();
-        let audio_changed = {
-            let audio = &mut self.workspaces.comparison.draft.audio;
-            comparison_audio_editor(
-                ui,
-                "Audio optionnel",
-                &mut audio.enabled,
-                &mut audio.local_path,
-                &mut audio.file_name,
-                &mut audio.duration_seconds,
-                Some(&mut audio.start_seconds),
-                Some(&mut audio.volume),
-                Some(&mut audio.fade_in_seconds),
-                Some(&mut audio.fade_out_seconds),
-                &mut audio.notes,
-            )
-        };
-        let intro_changed = {
-            let intro = &mut self.workspaces.comparison.draft.intro_motion;
-            comparison_audio_editor(
-                ui,
-                "Intro motion optionnelle",
-                &mut intro.enabled,
-                &mut intro.local_path,
-                &mut intro.file_name,
-                &mut intro.duration_seconds,
-                None,
-                None,
-                None,
-                None,
-                &mut intro.notes,
-            )
-        };
-        if audio_path_before != self.workspaces.comparison.draft.audio.local_path {
-            self.workspaces.comparison.draft.audio.duration_seconds = None;
-            self.workspaces.comparison.draft.audio.sha256.clear();
-            self.workspaces.comparison.draft.audio.file_size_bytes = None;
-            self.workspaces.comparison.draft.audio.container_format = None;
-            self.workspaces.comparison.draft.audio.audio_codecs.clear();
-            self.workspaces
-                .comparison
-                .draft
-                .audio
-                .extra
-                .remove("desktopMediaProbe");
-        }
-        if intro_path_before != self.workspaces.comparison.draft.intro_motion.local_path {
-            self.workspaces
-                .comparison
-                .draft
-                .intro_motion
-                .duration_seconds = None;
-            self.workspaces.comparison.draft.intro_motion.width = None;
-            self.workspaces.comparison.draft.intro_motion.height = None;
-            self.workspaces.comparison.draft.intro_motion.frame_rate = None;
-            self.workspaces.comparison.draft.intro_motion.sha256.clear();
-            self.workspaces
-                .comparison
-                .draft
-                .intro_motion
-                .file_size_bytes = None;
-            self.workspaces
-                .comparison
-                .draft
-                .intro_motion
-                .container_format = None;
-            self.workspaces.comparison.draft.intro_motion.video_codec = None;
-            self.workspaces
-                .comparison
-                .draft
-                .intro_motion
-                .extra
-                .remove("desktopMediaProbe");
-        }
-        changed |= audio_changed || intro_changed;
-        if let Some(details) = self
-            .workspaces
-            .comparison
-            .draft
-            .audio
-            .extra
-            .get("desktopMediaProbe")
-        {
-            ui.small(format!(
-                "Mesure FFprobe audio : {}",
-                comparison_probe_summary(details)
-            ));
-        }
-        if let Some(bytes) = self.workspaces.comparison.draft.audio.file_size_bytes {
-            ui.small(format!(
-                "SHA-256 audio {} · {:.2} Mio",
-                &self.workspaces.comparison.draft.audio.sha256
-                    [..self.workspaces.comparison.draft.audio.sha256.len().min(12)],
-                bytes as f64 / 1_048_576.0
-            ));
-        }
-        if let Some(details) = self
-            .workspaces
-            .comparison
-            .draft
-            .intro_motion
-            .extra
-            .get("desktopMediaProbe")
-        {
-            ui.small(format!(
-                "Mesure FFprobe intro : {}",
-                comparison_probe_summary(details)
-            ));
-        }
-        if let Some(bytes) = self
-            .workspaces
-            .comparison
-            .draft
-            .intro_motion
-            .file_size_bytes
-        {
-            ui.small(format!(
-                "SHA-256 intro {} · {:.2} Mio",
-                &self.workspaces.comparison.draft.intro_motion.sha256[..self
+            if inspect_source_a {
+                self.start_comparison_probe(
+                    ComparisonProbeTarget::SourceA,
+                    self.workspaces.comparison.draft.source_a.local_path.clone(),
+                );
+            } else if inspect_source_b {
+                self.start_comparison_probe(
+                    ComparisonProbeTarget::SourceB,
+                    self.workspaces.comparison.draft.source_b.local_path.clone(),
+                );
+            }
+            if (duration_a_changed || duration_b_changed)
+                && self
                     .workspaces
                     .comparison
                     .draft
-                    .intro_motion
-                    .sha256
-                    .len()
-                    .min(12)],
-                bytes as f64 / 1_048_576.0
-            ));
-        }
-        let mut selected_audio = None;
-        let mut selected_intro = None;
-        let mut selected_import_audio = None;
-        let mut selected_import_intro = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Choisir un fichier audio…").clicked() {
-                selected_audio = comparison_pick_file(
-                    "Sélectionner la piste audio",
-                    "Audio",
-                    &["wav", "mp3", "m4a", "flac", "ogg", "opus", "aac", "webm"],
-                );
-            }
-            if ui.button("Choisir une intro motion…").clicked() {
-                selected_intro = comparison_pick_file(
-                    "Sélectionner l’intro motion",
-                    "Vidéos",
-                    &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
-                );
-            }
-            let can_import = self.workspaces.comparison_tasks.import_running.is_none()
-                && self.workspaces.comparison_tasks.probe_running.is_none()
-                && active_matches;
-            if ui
-                .add_enabled(
-                    can_import,
-                    egui::Button::new("Importer l’audio dans Desktop…"),
-                )
-                .clicked()
+                    .comparison_template_id
+                    .as_deref()
+                    != Some("custom")
             {
-                selected_import_audio = comparison_pick_file(
-                    "Importer l’audio dans Desktop",
-                    "Audio",
-                    &["wav", "mp3", "m4a", "flac", "ogg", "opus", "aac", "webm"],
-                );
+                self.workspaces.comparison.draft.regenerate_timeline();
             }
-            if ui
-                .add_enabled(
-                    can_import,
-                    egui::Button::new("Importer l’intro dans Desktop…"),
-                )
-                .clicked()
-            {
-                selected_import_intro = comparison_pick_file(
-                    "Importer l’intro motion dans Desktop",
-                    "Vidéos",
-                    &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
-                );
-            }
-        });
-        if let Some(path) = selected_audio {
-            match std::fs::metadata(&path) {
-                Ok(metadata) if metadata.is_file() => {
-                    self.workspaces.comparison.draft.audio.local_path = path.display().to_string();
-                    self.workspaces.comparison.draft.audio.file_name = path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    self.workspaces.comparison.draft.audio.duration_seconds = None;
-                    self.workspaces.comparison.draft.audio.sha256.clear();
-                    self.workspaces.comparison.draft.audio.file_size_bytes = None;
-                    self.workspaces.comparison.draft.audio.container_format = None;
-                    self.workspaces.comparison.draft.audio.audio_codecs.clear();
-                    self.workspaces
-                        .comparison
-                        .draft
-                        .audio
-                        .extra
-                        .remove("desktopMediaProbe");
-                    self.workspaces.comparison.draft.audio.enabled = true;
-                    changed = true;
-                }
-                Ok(_) => {
-                    self.workspaces.comparison.error =
-                        Some("Le chemin audio choisi n’est pas un fichier.".to_owned())
-                }
-                Err(error) => {
-                    self.workspaces.comparison.error = Some(format!(
-                        "Impossible de lire le fichier audio choisi : {error}"
-                    ))
+            for (label, path) in [
+                (
+                    "Ouvrir la source A",
+                    self.workspaces.comparison.draft.source_a.local_path.clone(),
+                ),
+                (
+                    "Ouvrir la source B",
+                    self.workspaces.comparison.draft.source_b.local_path.clone(),
+                ),
+            ] {
+                if !path.trim().is_empty() && ui.small_button(label).clicked() {
+                    self.reveal_desktop_path(std::path::Path::new(&path), false);
                 }
             }
-        }
-        if let Some(path) = selected_intro {
-            match std::fs::metadata(&path) {
-                Ok(metadata) if metadata.is_file() => {
-                    self.workspaces.comparison.draft.intro_motion.local_path =
-                        path.display().to_string();
-                    self.workspaces.comparison.draft.intro_motion.file_name = path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    self.workspaces
-                        .comparison
-                        .draft
-                        .intro_motion
-                        .duration_seconds = None;
-                    self.workspaces.comparison.draft.intro_motion.width = None;
-                    self.workspaces.comparison.draft.intro_motion.height = None;
-                    self.workspaces.comparison.draft.intro_motion.frame_rate = None;
-                    self.workspaces.comparison.draft.intro_motion.sha256.clear();
-                    self.workspaces
-                        .comparison
-                        .draft
-                        .intro_motion
-                        .file_size_bytes = None;
-                    self.workspaces
-                        .comparison
-                        .draft
-                        .intro_motion
-                        .container_format = None;
-                    self.workspaces.comparison.draft.intro_motion.video_codec = None;
-                    self.workspaces
-                        .comparison
-                        .draft
-                        .intro_motion
-                        .extra
-                        .remove("desktopMediaProbe");
-                    self.workspaces.comparison.draft.intro_motion.enabled = true;
-                    changed = true;
+            self.invalidate_stale_comparison_preview();
+            let mut preview_target = None;
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(egui::RichText::new("Aperçu des vidéos importées").strong());
+                ui.small("L’aperçu intégré vérifie à nouveau le SHA-256 et n’ouvre que les copies gérées dans Track Content Desktop. Importe d’abord le média s’il est encore référencé à son emplacement d’origine.");
+                let can_preview = active_matches && !self.artifacts.jobs.busy();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            can_preview,
+                            egui::Button::new("Prévisualiser A dans Desktop"),
+                        )
+                        .clicked()
+                    {
+                        preview_target = Some(ComparisonProbeTarget::SourceA);
+                    }
+                    if ui
+                        .add_enabled(
+                            can_preview,
+                            egui::Button::new("Prévisualiser B dans Desktop"),
+                        )
+                        .clicked()
+                    {
+                        preview_target = Some(ComparisonProbeTarget::SourceB);
+                    }
+                    if ui
+                        .add_enabled(
+                            can_preview,
+                            egui::Button::new("Prévisualiser l’intro dans Desktop"),
+                        )
+                        .clicked()
+                    {
+                        preview_target = Some(ComparisonProbeTarget::Intro);
+                    }
+                    if self.workspaces.comparison_tasks.preview_pending.is_some()
+                        && ui.button("Annuler l’aperçu").clicked()
+                    {
+                        self.artifacts.jobs.cancel();
+                        self.workspaces.comparison_tasks.preview_pending = None;
+                        self.workspaces.comparison.notice =
+                            Some("Préparation de l’aperçu annulée.".to_owned());
+                    }
+                });
+                if let Some((_, target, _)) = &self.workspaces.comparison_tasks.preview_pending {
+                    ui.small(format!(
+                        "Vérification et décodage de la {} en arrière-plan…",
+                        target.label()
+                    ));
                 }
-                Ok(_) => {
-                    self.workspaces.comparison.error =
-                        Some("Le chemin d’intro motion choisi n’est pas un fichier.".to_owned())
-                }
-                Err(error) => {
-                    self.workspaces.comparison.error = Some(format!(
-                        "Impossible de lire l’intro motion choisie : {error}"
-                    ))
-                }
+            });
+            if let Some(target) = preview_target {
+                self.start_comparison_preview(target);
+            }
+            let show_comparison_preview = self
+                .workspaces
+                .comparison_tasks
+                .preview_ref
+                .as_ref()
+                .is_some_and(|storage_ref| {
+                    self.artifacts.video_preview_project_id
+                        == self.workspaces.comparison.loaded_project_id
+                        && self.comparison_preview_is_current(
+                            &self.workspaces.comparison.loaded_project_id,
+                            if self.workspaces.comparison.draft.source_a.local_path == *storage_ref
+                            {
+                                ComparisonProbeTarget::SourceA
+                            } else if self.workspaces.comparison.draft.source_b.local_path
+                                == *storage_ref
+                            {
+                                ComparisonProbeTarget::SourceB
+                            } else {
+                                ComparisonProbeTarget::Intro
+                            },
+                            storage_ref,
+                        )
+                });
+            if show_comparison_preview {
+                self.artifact_video_preview_screen(ui);
             }
         }
-        if let Some(path) = selected_import_audio {
-            self.start_comparison_import(ComparisonProbeTarget::Audio, path);
-        } else if let Some(path) = selected_import_intro {
-            self.start_comparison_import(ComparisonProbeTarget::Intro, path);
-        }
-        let mut inspect_audio = false;
-        let mut inspect_intro = false;
-        ui.horizontal_wrapped(|ui| {
-            let can_probe = self.workspaces.comparison_tasks.probe_running.is_none()
-                && self.workspaces.comparison_tasks.import_running.is_none();
-            inspect_audio = ui
-                .add_enabled(can_probe, egui::Button::new("Mesurer l’audio avec FFprobe"))
-                .clicked();
-            inspect_intro = ui
-                .add_enabled(can_probe, egui::Button::new("Mesurer l’intro avec FFprobe"))
-                .clicked();
-        });
-        if inspect_audio {
-            self.start_comparison_probe(
-                ComparisonProbeTarget::Audio,
-                self.workspaces.comparison.draft.audio.local_path.clone(),
+
+        if step == ComparisonStep::Story {
+            ui.add_space(8.0);
+            ui.heading("Données comparatives");
+            changed |=
+                comparison_price_editor(ui, "A", &mut self.workspaces.comparison.draft.price_a);
+            changed |=
+                comparison_price_editor(ui, "B", &mut self.workspaces.comparison.draft.price_b);
+
+            ui.add_space(8.0);
+            ui.heading("Textes et son");
+            changed |= comparison_text_area(
+                ui,
+                "Accroche",
+                &mut self.workspaces.comparison.draft.hook,
+                65.0,
             );
-        } else if inspect_intro {
-            self.start_comparison_probe(
-                ComparisonProbeTarget::Intro,
+            changed |= comparison_text_area(
+                ui,
+                "Révélation",
+                &mut self.workspaces.comparison.draft.reveal,
+                65.0,
+            );
+            changed |= comparison_text_area(
+                ui,
+                "Appel à l’action",
+                &mut self.workspaces.comparison.draft.cta,
+                65.0,
+            );
+            changed |= comparison_text_area(
+                ui,
+                "Note de voix off",
+                &mut self.workspaces.comparison.draft.voice_over_note,
+                55.0,
+            );
+            changed |= comparison_text_area(
+                ui,
+                "Note musique",
+                &mut self.workspaces.comparison.draft.music_note,
+                55.0,
+            );
+            let audio_path_before = self.workspaces.comparison.draft.audio.local_path.clone();
+            let intro_path_before = self
+                .workspaces
+                .comparison
+                .draft
+                .intro_motion
+                .local_path
+                .clone();
+            let audio_changed = {
+                let audio = &mut self.workspaces.comparison.draft.audio;
+                comparison_audio_editor(
+                    ui,
+                    "Audio optionnel",
+                    &mut audio.enabled,
+                    &mut audio.local_path,
+                    &mut audio.file_name,
+                    &mut audio.duration_seconds,
+                    Some(&mut audio.start_seconds),
+                    Some(&mut audio.volume),
+                    Some(&mut audio.fade_in_seconds),
+                    Some(&mut audio.fade_out_seconds),
+                    &mut audio.notes,
+                )
+            };
+            let intro_changed = {
+                let intro = &mut self.workspaces.comparison.draft.intro_motion;
+                comparison_audio_editor(
+                    ui,
+                    "Intro motion optionnelle",
+                    &mut intro.enabled,
+                    &mut intro.local_path,
+                    &mut intro.file_name,
+                    &mut intro.duration_seconds,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &mut intro.notes,
+                )
+            };
+            if audio_path_before != self.workspaces.comparison.draft.audio.local_path {
+                self.workspaces.comparison.draft.audio.duration_seconds = None;
+                self.workspaces.comparison.draft.audio.sha256.clear();
+                self.workspaces.comparison.draft.audio.file_size_bytes = None;
+                self.workspaces.comparison.draft.audio.container_format = None;
+                self.workspaces.comparison.draft.audio.audio_codecs.clear();
+                self.workspaces
+                    .comparison
+                    .draft
+                    .audio
+                    .extra
+                    .remove("desktopMediaProbe");
+            }
+            if intro_path_before != self.workspaces.comparison.draft.intro_motion.local_path {
                 self.workspaces
                     .comparison
                     .draft
                     .intro_motion
-                    .local_path
-                    .clone(),
-            );
-        }
-        let audio_preview_ready = active_matches
-            && self.workspaces.comparison.draft.audio.sha256.len() == 64
-            && self
+                    .duration_seconds = None;
+                self.workspaces.comparison.draft.intro_motion.width = None;
+                self.workspaces.comparison.draft.intro_motion.height = None;
+                self.workspaces.comparison.draft.intro_motion.frame_rate = None;
+                self.workspaces.comparison.draft.intro_motion.sha256.clear();
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .file_size_bytes = None;
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .container_format = None;
+                self.workspaces.comparison.draft.intro_motion.video_codec = None;
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .extra
+                    .remove("desktopMediaProbe");
+            }
+            changed |= audio_changed || intro_changed;
+            if let Some(details) = self
                 .workspaces
                 .comparison
                 .draft
                 .audio
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-            && local_desktop_artifact_path(&self.workspaces.comparison.draft.audio.local_path)
-                .is_ok();
-        if ui
-            .add_enabled(
-                audio_preview_ready,
-                egui::Button::new("Écouter l’audio importé dans Desktop"),
-            )
-            .clicked()
-        {
-            self.start_comparison_audio_preview();
-        }
-        for (label, path) in [
-            (
-                "Ouvrir l’audio",
-                self.workspaces.comparison.draft.audio.local_path.clone(),
-            ),
-            (
-                "Ouvrir l’intro motion",
-                self.workspaces
+                .extra
+                .get("desktopMediaProbe")
+            {
+                ui.small(format!(
+                    "Mesure FFprobe audio : {}",
+                    comparison_probe_summary(details)
+                ));
+            }
+            if let Some(bytes) = self.workspaces.comparison.draft.audio.file_size_bytes {
+                ui.small(format!(
+                    "SHA-256 audio {} · {:.2} Mio",
+                    &self.workspaces.comparison.draft.audio.sha256
+                        [..self.workspaces.comparison.draft.audio.sha256.len().min(12)],
+                    bytes as f64 / 1_048_576.0
+                ));
+            }
+            if let Some(details) = self
+                .workspaces
+                .comparison
+                .draft
+                .intro_motion
+                .extra
+                .get("desktopMediaProbe")
+            {
+                ui.small(format!(
+                    "Mesure FFprobe intro : {}",
+                    comparison_probe_summary(details)
+                ));
+            }
+            if let Some(bytes) = self
+                .workspaces
+                .comparison
+                .draft
+                .intro_motion
+                .file_size_bytes
+            {
+                ui.small(format!(
+                    "SHA-256 intro {} · {:.2} Mio",
+                    &self.workspaces.comparison.draft.intro_motion.sha256[..self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .intro_motion
+                        .sha256
+                        .len()
+                        .min(12)],
+                    bytes as f64 / 1_048_576.0
+                ));
+            }
+            let mut file_dialog_request = None;
+            let can_choose_media = self
+                .workspaces
+                .comparison_tasks
+                .file_dialog_running
+                .is_none();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        can_choose_media,
+                        egui::Button::new("Choisir un fichier audio…"),
+                    )
+                    .clicked()
+                {
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::Audio,
+                        ComparisonFileDialogAction::Select,
+                    ));
+                }
+                if ui
+                    .add_enabled(
+                        can_choose_media,
+                        egui::Button::new("Choisir une intro motion…"),
+                    )
+                    .clicked()
+                {
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::Intro,
+                        ComparisonFileDialogAction::Select,
+                    ));
+                }
+                let can_import = self.workspaces.comparison_tasks.import_running.is_none()
+                    && self.workspaces.comparison_tasks.probe_running.is_none()
+                    && active_matches
+                    && can_choose_media;
+                if ui
+                    .add_enabled(
+                        can_import,
+                        egui::Button::new("Importer l’audio dans Desktop…"),
+                    )
+                    .clicked()
+                {
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::Audio,
+                        ComparisonFileDialogAction::Import,
+                    ));
+                }
+                if ui
+                    .add_enabled(
+                        can_import,
+                        egui::Button::new("Importer l’intro dans Desktop…"),
+                    )
+                    .clicked()
+                {
+                    file_dialog_request = Some((
+                        ComparisonProbeTarget::Intro,
+                        ComparisonFileDialogAction::Import,
+                    ));
+                }
+            });
+            if let Some((target, action)) = file_dialog_request {
+                self.start_comparison_file_dialog(target, action);
+            }
+            let mut inspect_audio = false;
+            let mut inspect_intro = false;
+            ui.horizontal_wrapped(|ui| {
+                let can_probe = self.workspaces.comparison_tasks.probe_running.is_none()
+                    && self.workspaces.comparison_tasks.import_running.is_none();
+                inspect_audio = ui
+                    .add_enabled(can_probe, egui::Button::new("Mesurer l’audio avec FFprobe"))
+                    .clicked();
+                inspect_intro = ui
+                    .add_enabled(can_probe, egui::Button::new("Mesurer l’intro avec FFprobe"))
+                    .clicked();
+            });
+            if inspect_audio {
+                self.start_comparison_probe(
+                    ComparisonProbeTarget::Audio,
+                    self.workspaces.comparison.draft.audio.local_path.clone(),
+                );
+            } else if inspect_intro {
+                self.start_comparison_probe(
+                    ComparisonProbeTarget::Intro,
+                    self.workspaces
+                        .comparison
+                        .draft
+                        .intro_motion
+                        .local_path
+                        .clone(),
+                );
+            }
+            let audio_preview_ready = active_matches
+                && self.workspaces.comparison.draft.audio.sha256.len() == 64
+                && self
+                    .workspaces
                     .comparison
                     .draft
-                    .intro_motion
-                    .local_path
-                    .clone(),
-            ),
-        ] {
-            if !path.trim().is_empty() && ui.small_button(label).clicked() {
-                self.reveal_desktop_path(std::path::Path::new(&path), false);
+                    .audio
+                    .sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+                && local_desktop_artifact_path(&self.workspaces.comparison.draft.audio.local_path)
+                    .is_ok();
+            if ui
+                .add_enabled(
+                    audio_preview_ready,
+                    egui::Button::new("Écouter l’audio importé dans Desktop"),
+                )
+                .clicked()
+            {
+                self.start_comparison_audio_preview();
+            }
+            for (label, path) in [
+                (
+                    "Ouvrir l’audio",
+                    self.workspaces.comparison.draft.audio.local_path.clone(),
+                ),
+                (
+                    "Ouvrir l’intro motion",
+                    self.workspaces
+                        .comparison
+                        .draft
+                        .intro_motion
+                        .local_path
+                        .clone(),
+                ),
+            ] {
+                if !path.trim().is_empty() && ui.small_button(label).clicked() {
+                    self.reveal_desktop_path(std::path::Path::new(&path), false);
+                }
             }
         }
+
         if changed {
             self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
             self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
@@ -3117,347 +3581,355 @@ impl TrackContentApp {
             });
         }
 
-        ui.add_space(10.0);
-        ui.heading("Précontrôle et plan de timeline");
-        let preflight = self.workspaces.comparison.draft.preflight();
-        if preflight.ready {
-            ui.colored_label(
-                crate::ui_theme::success(ui),
-                "Sources présentes et plan cohérent.",
-            );
-        } else {
-            for blocker in &preflight.blockers {
-                ui.colored_label(crate::ui_theme::error(ui), format!("Bloqué : {blocker}"));
+        if step == ComparisonStep::CapCut {
+            ui.add_space(10.0);
+            ui.heading("Précontrôle des sources et du plan");
+            let preflight = self.workspaces.comparison.draft.preflight();
+            if preflight.ready {
+                ui.colored_label(
+                    crate::ui_theme::success(ui),
+                    "Sources présentes et plan cohérent.",
+                );
+            } else {
+                for blocker in &preflight.blockers {
+                    ui.colored_label(crate::ui_theme::error(ui), format!("Bloqué : {blocker}"));
+                }
+            }
+            for warning in &preflight.warnings {
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    format!("À vérifier : {warning}"),
+                );
             }
         }
-        for warning in &preflight.warnings {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                format!("À vérifier : {warning}"),
-            );
-        }
-        ui.label(format!(
-            "{} segment(s) · {:.3} secondes · mode {}",
-            self.workspaces.comparison.draft.timeline.len(),
-            self.workspaces.comparison.draft.target_duration_seconds,
-            self.workspaces
-                .comparison
-                .draft
-                .timeline_mode
-                .as_deref()
-                .unwrap_or("manuel")
-        ));
-        let mut timeline_changed = false;
-        let mut remove_segment = None;
-        let mut add_segment = false;
-        let mut cursor_a = 0.0;
-        let mut cursor_b = 0.0;
-        let before_outro = self
-            .workspaces
-            .comparison
-            .draft
-            .timeline
-            .last()
-            .is_some_and(|segment| segment.layout == crate::comparison::Layout::TextOnly)
-            && self.workspaces.comparison.draft.timeline.len() > 1;
-        let insert_at = if before_outro {
-            self.workspaces.comparison.draft.timeline.len() - 1
-        } else {
-            self.workspaces.comparison.draft.timeline.len()
-        };
-        for segment in self
-            .workspaces
-            .comparison
-            .draft
-            .timeline
-            .iter()
-            .take(insert_at)
-        {
-            if segment.layout == crate::comparison::Layout::TextOnly {
-                continue;
-            }
-            let duration = segment.end_seconds - segment.start_seconds;
-            cursor_a = if crate::comparison::layout_shows_source(segment.layout, true) {
-                segment.source_a_start_seconds + duration
-            } else {
-                segment.source_a_start_seconds
-            };
-            cursor_b = if crate::comparison::layout_shows_source(segment.layout, false) {
-                segment.source_b_start_seconds + duration
-            } else {
-                segment.source_b_start_seconds
-            };
-        }
-        let remaining_a = self
-            .workspaces
-            .comparison
-            .draft
-            .source_a
-            .duration_seconds
-            .map(|duration| (duration - cursor_a).max(0.0))
-            .unwrap_or(0.0);
-        let remaining_b = self
-            .workspaces
-            .comparison
-            .draft
-            .source_b
-            .duration_seconds
-            .map(|duration| (duration - cursor_b).max(0.0))
-            .unwrap_or(0.0);
-        let (add_layout, add_duration) = if remaining_a > 0.000001 && remaining_b > 0.000001 {
-            (
-                crate::comparison::Layout::Split,
-                3.0f64.min(remaining_a).min(remaining_b),
-            )
-        } else if remaining_a > 0.000001 {
-            (
-                crate::comparison::Layout::SourceAFull,
-                3.0f64.min(remaining_a),
-            )
-        } else if remaining_b > 0.000001 {
-            (
-                crate::comparison::Layout::SourceBFull,
-                3.0f64.min(remaining_b),
-            )
-        } else {
-            (crate::comparison::Layout::TextOnly, 0.0)
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Disposition A/B : curseurs indépendants, segments contigus, sources couvertes sans saut.");
-            add_segment = ui.add_enabled(add_duration > 0.000001, egui::Button::new("+ Ajouter le prochain plan source")).clicked();
-            if add_duration <= 0.000001 { ui.small("Les deux sources sont déjà entièrement couvertes."); }
-        });
-        let timeline_count = self.workspaces.comparison.draft.timeline.len();
-        egui::ScrollArea::vertical()
-            .max_height(460.0)
-            .show(ui, |ui| {
-                for (index, segment) in self
-                    .workspaces
+
+        if step == ComparisonStep::Sequence {
+            ui.label(format!(
+                "{} segment(s) · {:.3} secondes · mode {}",
+                self.workspaces.comparison.draft.timeline.len(),
+                self.workspaces.comparison.draft.target_duration_seconds,
+                self.workspaces
                     .comparison
                     .draft
-                    .timeline
-                    .iter_mut()
-                    .enumerate()
-                {
-                    crate::ui_theme::workspace_panel(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(&segment.id);
-                            ui.label("Sortie (s)");
-                            timeline_changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut segment.start_seconds)
-                                        .speed(0.1)
-                                        .range(0.0..=86400.0),
-                                )
-                                .changed();
-                            ui.label("vers");
-                            timeline_changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut segment.end_seconds)
-                                        .speed(0.1)
-                                        .range(0.0..=86400.0),
-                                )
-                                .changed();
-                            egui::ComboBox::from_id_salt(format!(
-                                "comparison-layout-{}",
-                                segment.id
-                            ))
-                            .selected_text(crate::comparison::layout_label(segment.layout))
-                            .show_ui(ui, |ui| {
-                                for layout in crate::comparison::LAYOUTS {
-                                    timeline_changed |= ui
-                                        .selectable_value(
-                                            &mut segment.layout,
-                                            *layout,
-                                            crate::comparison::layout_label(*layout),
-                                        )
-                                        .changed();
-                                }
-                            });
-                            if index > 0
-                                && index + 1 < timeline_count
-                                && ui.small_button("Supprimer").clicked()
-                            {
-                                remove_segment = Some(segment.id.clone());
-                            }
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Départ A / B (s)");
-                            timeline_changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut segment.source_a_start_seconds)
-                                        .speed(0.1)
-                                        .range(0.0..=86400.0),
-                                )
-                                .changed();
-                            timeline_changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut segment.source_b_start_seconds)
-                                        .speed(0.1)
-                                        .range(0.0..=86400.0),
-                                )
-                                .changed();
-                            timeline_changed |= ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut segment.caption)
-                                        .desired_width(280.0)
-                                        .hint_text("Texte / intention du plan"),
-                                )
-                                .changed();
-                        });
-                        timeline_changed |=
-                            comparison_text_area(ui, "Note CapCut", &mut segment.note, 48.0);
-                    });
-                }
-            });
-        if let Some(segment_id) = remove_segment {
-            if let Some(index) = self
+                    .timeline_mode
+                    .as_deref()
+                    .unwrap_or("manuel")
+            ));
+            let mut timeline_changed = false;
+            let mut remove_segment = None;
+            let mut add_segment = false;
+            let mut cursor_a = 0.0;
+            let mut cursor_b = 0.0;
+            let before_outro = self
+                .workspaces
+                .comparison
+                .draft
+                .timeline
+                .last()
+                .is_some_and(|segment| segment.layout == crate::comparison::Layout::TextOnly)
+                && self.workspaces.comparison.draft.timeline.len() > 1;
+            let insert_at = if before_outro {
+                self.workspaces.comparison.draft.timeline.len() - 1
+            } else {
+                self.workspaces.comparison.draft.timeline.len()
+            };
+            for segment in self
                 .workspaces
                 .comparison
                 .draft
                 .timeline
                 .iter()
-                .position(|segment| segment.id == segment_id)
+                .take(insert_at)
             {
-                if index > 0 && index + 1 < self.workspaces.comparison.draft.timeline.len() {
-                    let removed = self.workspaces.comparison.draft.timeline[index].clone();
-                    let duration = removed.end_seconds - removed.start_seconds;
-                    self.workspaces.comparison.draft.timeline.remove(index);
-                    for segment in self
+                if segment.layout == crate::comparison::Layout::TextOnly {
+                    continue;
+                }
+                let duration = segment.end_seconds - segment.start_seconds;
+                cursor_a = if crate::comparison::layout_shows_source(segment.layout, true) {
+                    segment.source_a_start_seconds + duration
+                } else {
+                    segment.source_a_start_seconds
+                };
+                cursor_b = if crate::comparison::layout_shows_source(segment.layout, false) {
+                    segment.source_b_start_seconds + duration
+                } else {
+                    segment.source_b_start_seconds
+                };
+            }
+            let remaining_a = self
+                .workspaces
+                .comparison
+                .draft
+                .source_a
+                .duration_seconds
+                .map(|duration| (duration - cursor_a).max(0.0))
+                .unwrap_or(0.0);
+            let remaining_b = self
+                .workspaces
+                .comparison
+                .draft
+                .source_b
+                .duration_seconds
+                .map(|duration| (duration - cursor_b).max(0.0))
+                .unwrap_or(0.0);
+            let (add_layout, add_duration) = if remaining_a > 0.000001 && remaining_b > 0.000001 {
+                (
+                    crate::comparison::Layout::Split,
+                    3.0f64.min(remaining_a).min(remaining_b),
+                )
+            } else if remaining_a > 0.000001 {
+                (
+                    crate::comparison::Layout::SourceAFull,
+                    3.0f64.min(remaining_a),
+                )
+            } else if remaining_b > 0.000001 {
+                (
+                    crate::comparison::Layout::SourceBFull,
+                    3.0f64.min(remaining_b),
+                )
+            } else {
+                (crate::comparison::Layout::TextOnly, 0.0)
+            };
+            ui.horizontal_wrapped(|ui| {
+            ui.label("Disposition A/B : curseurs indépendants, segments contigus, sources couvertes sans saut.");
+            add_segment = ui.add_enabled(add_duration > 0.000001, egui::Button::new("+ Ajouter le prochain plan source")).clicked();
+            if add_duration <= 0.000001 { ui.small("Les deux sources sont déjà entièrement couvertes."); }
+        });
+            let timeline_count = self.workspaces.comparison.draft.timeline.len();
+            egui::ScrollArea::vertical()
+                .max_height(460.0)
+                .show(ui, |ui| {
+                    for (index, segment) in self
                         .workspaces
                         .comparison
                         .draft
                         .timeline
                         .iter_mut()
-                        .skip(index)
+                        .enumerate()
                     {
-                        segment.start_seconds -= duration;
-                        segment.end_seconds -= duration;
-                        if segment.layout != crate::comparison::Layout::TextOnly {
-                            if crate::comparison::layout_shows_source(removed.layout, true) {
-                                segment.source_a_start_seconds -= duration;
-                            }
-                            if crate::comparison::layout_shows_source(removed.layout, false) {
-                                segment.source_b_start_seconds -= duration;
+                        crate::ui_theme::workspace_panel(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(&segment.id);
+                                ui.label("Sortie (s)");
+                                timeline_changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut segment.start_seconds)
+                                            .speed(0.1)
+                                            .range(0.0..=86400.0),
+                                    )
+                                    .changed();
+                                ui.label("vers");
+                                timeline_changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut segment.end_seconds)
+                                            .speed(0.1)
+                                            .range(0.0..=86400.0),
+                                    )
+                                    .changed();
+                                egui::ComboBox::from_id_salt(format!(
+                                    "comparison-layout-{}",
+                                    segment.id
+                                ))
+                                .selected_text(crate::comparison::layout_label(segment.layout))
+                                .show_ui(ui, |ui| {
+                                    for layout in crate::comparison::LAYOUTS {
+                                        timeline_changed |= ui
+                                            .selectable_value(
+                                                &mut segment.layout,
+                                                *layout,
+                                                crate::comparison::layout_label(*layout),
+                                            )
+                                            .changed();
+                                    }
+                                });
+                                if index > 0
+                                    && index + 1 < timeline_count
+                                    && ui.small_button("Supprimer").clicked()
+                                {
+                                    remove_segment = Some(segment.id.clone());
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Départ A / B (s)");
+                                timeline_changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut segment.source_a_start_seconds)
+                                            .speed(0.1)
+                                            .range(0.0..=86400.0),
+                                    )
+                                    .changed();
+                                timeline_changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut segment.source_b_start_seconds)
+                                            .speed(0.1)
+                                            .range(0.0..=86400.0),
+                                    )
+                                    .changed();
+                                timeline_changed |= ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut segment.caption)
+                                            .desired_width(280.0)
+                                            .hint_text("Texte / intention du plan"),
+                                    )
+                                    .changed();
+                            });
+                            timeline_changed |=
+                                comparison_text_area(ui, "Note CapCut", &mut segment.note, 48.0);
+                        });
+                    }
+                });
+            if let Some(segment_id) = remove_segment {
+                if let Some(index) = self
+                    .workspaces
+                    .comparison
+                    .draft
+                    .timeline
+                    .iter()
+                    .position(|segment| segment.id == segment_id)
+                {
+                    if index > 0 && index + 1 < self.workspaces.comparison.draft.timeline.len() {
+                        let removed = self.workspaces.comparison.draft.timeline[index].clone();
+                        let duration = removed.end_seconds - removed.start_seconds;
+                        self.workspaces.comparison.draft.timeline.remove(index);
+                        for segment in self
+                            .workspaces
+                            .comparison
+                            .draft
+                            .timeline
+                            .iter_mut()
+                            .skip(index)
+                        {
+                            segment.start_seconds -= duration;
+                            segment.end_seconds -= duration;
+                            if segment.layout != crate::comparison::Layout::TextOnly {
+                                if crate::comparison::layout_shows_source(removed.layout, true) {
+                                    segment.source_a_start_seconds -= duration;
+                                }
+                                if crate::comparison::layout_shows_source(removed.layout, false) {
+                                    segment.source_b_start_seconds -= duration;
+                                }
                             }
                         }
+                        timeline_changed = true;
+                    }
+                }
+            }
+            if add_segment {
+                let timeline = &mut self.workspaces.comparison.draft.timeline;
+                let before_outro = timeline
+                    .last()
+                    .is_some_and(|segment| segment.layout == crate::comparison::Layout::TextOnly);
+                let insert_at = if before_outro && timeline.len() > 1 {
+                    timeline.len() - 1
+                } else {
+                    timeline.len()
+                };
+                let start = insert_at
+                    .checked_sub(1)
+                    .and_then(|index| timeline.get(index))
+                    .map(|segment| segment.end_seconds)
+                    .unwrap_or(0.0);
+                if before_outro {
+                    for segment in timeline.iter_mut().skip(insert_at) {
+                        segment.start_seconds += add_duration;
+                        segment.end_seconds += add_duration;
+                    }
+                }
+                if add_duration > 0.000001 {
+                    timeline.insert(
+                        insert_at,
+                        crate::comparison::Segment {
+                            id: format!("comparison-segment-{}", uuid::Uuid::new_v4().simple()),
+                            start_seconds: start,
+                            end_seconds: start + add_duration,
+                            layout: add_layout,
+                            caption: "Nouveau plan".to_owned(),
+                            source_a_start_seconds: 0.0,
+                            source_b_start_seconds: 0.0,
+                            note: String::new(),
+                            extra: Default::default(),
+                        },
+                    );
+                    if let Some(inserted) = timeline.get_mut(insert_at) {
+                        inserted.source_a_start_seconds = cursor_a;
+                        inserted.source_b_start_seconds = cursor_b;
                     }
                     timeline_changed = true;
                 }
             }
-        }
-        if add_segment {
-            let timeline = &mut self.workspaces.comparison.draft.timeline;
-            let before_outro = timeline
-                .last()
-                .is_some_and(|segment| segment.layout == crate::comparison::Layout::TextOnly);
-            let insert_at = if before_outro && timeline.len() > 1 {
-                timeline.len() - 1
-            } else {
-                timeline.len()
-            };
-            let start = insert_at
-                .checked_sub(1)
-                .and_then(|index| timeline.get(index))
-                .map(|segment| segment.end_seconds)
-                .unwrap_or(0.0);
-            if before_outro {
-                for segment in timeline.iter_mut().skip(insert_at) {
-                    segment.start_seconds += add_duration;
-                    segment.end_seconds += add_duration;
-                }
-            }
-            if add_duration > 0.000001 {
-                timeline.insert(
-                    insert_at,
-                    crate::comparison::Segment {
-                        id: format!("comparison-segment-{}", uuid::Uuid::new_v4().simple()),
-                        start_seconds: start,
-                        end_seconds: start + add_duration,
-                        layout: add_layout,
-                        caption: "Nouveau plan".to_owned(),
-                        source_a_start_seconds: 0.0,
-                        source_b_start_seconds: 0.0,
-                        note: String::new(),
-                        extra: Default::default(),
-                    },
-                );
-                if let Some(inserted) = timeline.get_mut(insert_at) {
-                    inserted.source_a_start_seconds = cursor_a;
-                    inserted.source_b_start_seconds = cursor_b;
-                }
-                timeline_changed = true;
+            if timeline_changed {
+                self.workspaces.comparison.draft.comparison_template_id = Some("custom".to_owned());
+                self.workspaces.comparison.draft.timeline_mode = None;
+                self.workspaces.comparison.draft.target_duration_seconds = self
+                    .workspaces
+                    .comparison
+                    .draft
+                    .timeline
+                    .last()
+                    .map(|segment| segment.end_seconds)
+                    .unwrap_or(0.0);
+                self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
+                self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
+                self.workspaces.comparison.dirty = true;
             }
         }
-        if timeline_changed {
-            self.workspaces.comparison.draft.comparison_template_id = Some("custom".to_owned());
-            self.workspaces.comparison.draft.timeline_mode = None;
-            self.workspaces.comparison.draft.target_duration_seconds = self
-                .workspaces
-                .comparison
-                .draft
-                .timeline
-                .last()
-                .map(|segment| segment.end_seconds)
-                .unwrap_or(0.0);
-            self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
-            self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
-            self.workspaces.comparison.dirty = true;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Copier le manifeste JSON").clicked() {
-                let manifest = self.workspaces.comparison.draft.manifest(
-                    &self.workspaces.comparison.loaded_project_id,
-                    &project_title,
-                );
-                ui.ctx()
-                    .copy_text(serde_json::to_string_pretty(&manifest).unwrap_or_default());
-            }
-            if ui.button("Copier le plan Markdown").clicked() {
-                ui.ctx()
-                    .copy_text(self.workspaces.comparison.draft.markdown(&project_title));
-            }
-        });
 
-        ui.add_space(10.0);
-        ui.heading("Résultats récupérables");
-        let comparison_artifacts = project_tool_artifacts(
-            &self.workspaces.comparison.artifacts,
-            &self.workspaces.comparison.loaded_project_id,
-            "comparison",
-        );
-        if comparison_artifacts.is_empty() {
-            ui.label("Aucun manifeste ou plan exporté pour ce projet.");
-        } else {
-            for artifact in &comparison_artifacts {
-                crate::ui_theme::workspace_panel(ui, |ui| {
-                    self.module_artifact_actions(ui, artifact);
-                });
+        if step == ComparisonStep::CapCut {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Copier le manifeste JSON").clicked() {
+                    let manifest = self.workspaces.comparison.draft.manifest(
+                        &self.workspaces.comparison.loaded_project_id,
+                        &project_title,
+                    );
+                    ui.ctx()
+                        .copy_text(serde_json::to_string_pretty(&manifest).unwrap_or_default());
+                }
+                if ui.button("Copier le plan Markdown").clicked() {
+                    ui.ctx()
+                        .copy_text(self.workspaces.comparison.draft.markdown(&project_title));
+                }
+            });
+
+            ui.add_space(10.0);
+            ui.heading("Résultats récupérables");
+            let comparison_artifacts = project_tool_artifacts(
+                &self.workspaces.comparison.artifacts,
+                &self.workspaces.comparison.loaded_project_id,
+                "comparison",
+            );
+            if comparison_artifacts.is_empty() {
+                ui.label("Aucun manifeste ou plan exporté pour ce projet.");
+            } else {
+                for artifact in &comparison_artifacts {
+                    crate::ui_theme::workspace_panel(ui, |ui| {
+                        self.module_artifact_actions(ui, artifact);
+                    });
+                }
             }
-        }
-        let operations: Vec<_> = self
-            .shell
-            .operations
-            .iter()
-            .filter(|operation| {
-                operation.project_id == self.workspaces.comparison.loaded_project_id
-                    && operation.tool_id == "comparison"
-            })
-            .cloned()
-            .collect();
-        if !operations.is_empty() {
-            ui.add_space(8.0);
-            ui.heading("Historique du projet");
-            for operation in operations {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{} · {}", operation.status, operation.operation_id));
-                    if let Some(error) = operation.error {
-                        ui.colored_label(crate::ui_theme::error(ui), error);
-                    }
-                });
+            let operations: Vec<_> = self
+                .shell
+                .operations
+                .iter()
+                .filter(|operation| {
+                    operation.project_id == self.workspaces.comparison.loaded_project_id
+                        && operation.tool_id == "comparison"
+                })
+                .cloned()
+                .collect();
+            if !operations.is_empty() {
+                ui.add_space(8.0);
+                ui.heading("Historique du projet");
+                for operation in operations {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{} · {}", operation.status, operation.operation_id));
+                        if let Some(error) = operation.error {
+                            ui.colored_label(crate::ui_theme::error(ui), error);
+                        }
+                    });
+                }
             }
+            self.artifact_audio_preview_screen(ui);
+            self.render_module_action_shortcuts(ui, "comparison");
         }
-        self.artifact_audio_preview_screen(ui);
-        self.render_module_action_shortcuts(ui, "comparison");
     }
 }

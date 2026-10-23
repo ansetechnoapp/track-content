@@ -50,7 +50,7 @@ impl Database {
         expected_revision: i64,
         content: &Value,
     ) -> Result<i64, String> {
-        self.save_project_revision_inner(project_id, expected_revision, content, None)
+        self.save_project_revision_inner(project_id, expected_revision, content, None, None, true)
     }
 
     pub fn save_project_revision_and_operation(
@@ -60,7 +60,35 @@ impl Database {
         content: &Value,
         operation: &OperationRecord,
     ) -> Result<i64, String> {
-        self.save_project_revision_inner(project_id, expected_revision, content, Some(operation))
+        self.save_project_revision_inner(
+            project_id,
+            expected_revision,
+            content,
+            Some(operation),
+            Some("media"),
+            true,
+        )
+    }
+
+    pub fn save_project_revision_and_operation_for_tool(
+        &mut self,
+        project_id: &str,
+        expected_revision: i64,
+        content: &Value,
+        operation: &OperationRecord,
+        expected_tool_id: &str,
+    ) -> Result<i64, String> {
+        if expected_tool_id.trim().is_empty() {
+            return Err("L’identifiant du module associé à la révision est obligatoire.".to_owned());
+        }
+        self.save_project_revision_inner(
+            project_id,
+            expected_revision,
+            content,
+            Some(operation),
+            Some(expected_tool_id),
+            false,
+        )
     }
 
     fn save_project_revision_inner(
@@ -69,6 +97,8 @@ impl Database {
         expected_revision: i64,
         content: &Value,
         operation: Option<&OperationRecord>,
+        expected_tool_id: Option<&str>,
+        update_media_summary: bool,
     ) -> Result<i64, String> {
         let object = content
             .as_object()
@@ -109,10 +139,16 @@ impl Database {
         }
         if let Some(operation) = operation {
             if operation.project_id != project_id
-                || operation.tool_id != "media"
+                || expected_tool_id.is_some_and(|tool_id| operation.tool_id != tool_id)
                 || operation.status != "completed"
             {
-                return Err("L’opération de catalogue doit appartenir au même projet, au module media et être terminée.".to_owned());
+                return Err(match expected_tool_id {
+                    Some(tool_id) => format!(
+                        "L’opération liée doit appartenir au même projet, au module {tool_id} et être terminée."
+                    ),
+                    None => "L’opération liée doit appartenir au même projet et être terminée."
+                        .to_owned(),
+                });
             }
         }
         let current_value: Value = serde_json::from_str(&current_json)
@@ -137,7 +173,9 @@ impl Database {
             "updatedAt".to_owned(),
             Value::String(crate::media::now_iso8601()),
         );
-        if let Some(media) = next_object.get("media").cloned() {
+        if update_media_summary
+            && let Some(media) = next_object.get("media").cloned()
+        {
             next_object.insert(
                 "classificationSummary".to_owned(),
                 crate::media::project_classification_summary_json(&media),
@@ -191,8 +229,79 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use super::Database;
+    use super::{Database, OperationRecord};
+    use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn comparison_revision_and_operation_are_saved_atomically_for_the_matching_tool() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-comparison-revision-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+        database.connection.execute(
+            "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,'native',1,1)",
+            [],
+        ).unwrap();
+        let original = json!({
+            "schemaVersion": 5,
+            "revision": 1,
+            "updatedAt": "2026-10-20T00:00:00.000Z",
+            "projectId": "project-a",
+            "title": "Projet A",
+            "media": [],
+            "comparison": {"title": "avant"},
+        });
+        database.connection.execute(
+            "INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES('project-a',1,'Projet A',?1,'native',1)",
+            [serde_json::to_string(&original).unwrap()],
+        ).unwrap();
+
+        let mut content = original;
+        content["comparison"]["title"] = json!("après");
+        let operation = OperationRecord {
+            operation_id: "comparison-save-1".to_owned(),
+            project_id: "project-a".to_owned(),
+            draft_id: Some("draft-a".to_owned()),
+            tool_id: "comparison".to_owned(),
+            status: "completed".to_owned(),
+            settings: json!({"timelineMode": "split"}),
+            inputs: json!({"expectedRevision": 1}),
+            outputs: json!({"revision": 2}),
+            error: None,
+            created_at_ms: 20,
+            started_at_ms: Some(20),
+            completed_at_ms: Some(20),
+            duration_ms: Some(0),
+        };
+
+        assert_eq!(
+            database
+                .save_project_revision_and_operation_for_tool(
+                    "project-a",
+                    1,
+                    &content,
+                    &operation,
+                    "comparison",
+                )
+                .unwrap(),
+            2
+        );
+        assert_eq!(database.list_operations("project-a").unwrap().len(), 1);
+        assert_eq!(
+            database
+                .load_project_revision("project-a")
+                .unwrap()
+                .1
+                .pointer("/comparison/title")
+                .and_then(serde_json::Value::as_str),
+            Some("après")
+        );
+
+        drop(database);
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn active_project_with_missing_current_revision_is_distinct_from_absent_or_archived() {

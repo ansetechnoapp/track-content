@@ -5,13 +5,17 @@ use super::super::browser_tabs::PageState;
 use super::windows;
 use eframe::egui;
 use protocol::{Bounds, Command, Config, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore};
+use protocol::{PROTOCOL_VERSION, PresentationPhase};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     os::windows::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -23,41 +27,176 @@ use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     UI::{
         HiDpi::GetDpiForWindow,
-        WindowsAndMessaging::{GetClientRect, GetWindowThreadProcessId, IsWindow},
+        WindowsAndMessaging::{
+            GetClientRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        },
     },
 };
 
 const MAX_QUEUED_EVENTS: usize = 256;
+const STARTUP_IPC_TIMEOUT: Duration = Duration::from_secs(90);
 
-pub(super) fn executable() -> Result<PathBuf, String> {
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut roots = vec![
-        executable
-            .parent()
-            .ok_or("Dossier du logiciel introuvable.")?
-            .join("runtime/cef"),
-    ];
-    if let Ok(distribution) = crate::script_bridge::distribution_root(&executable) {
-        roots.push(distribution.join("runtime/cef"));
-    }
-    for ancestor in executable.ancestors() {
-        if ancestor.join("browser-runtime/Cargo.toml").is_file() {
-            roots.push(ancestor.join("runtime/cef"));
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RuntimeIdentity {
+    pub root: PathBuf,
+    pub cef: String,
+    pub chromium: String,
+    pub protocol_version: u32,
+    pub hashes: std::collections::BTreeMap<String, String>,
+}
+
+static RUNTIME_IDENTITY: std::sync::OnceLock<Result<RuntimeIdentity, String>> =
+    std::sync::OnceLock::new();
+
+fn hash_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path)
+        .map_err(|error| format!("Fichier du runtime navigateur inaccessible : {error}"))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 128 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("Lecture du runtime navigateur impossible : {error}"))?;
+        if count == 0 {
             break;
         }
+        hash.update(&buffer[..count]);
     }
-    for root in roots {
-        let root = root.join("154.0.34");
-        let helper = root.join("track-content-browser.exe");
-        if helper.is_file()
-            && root.join("track-content-browser.dll").is_file()
-            && root.join("libcef.dll").is_file()
-            && root.join("icudtl.dat").is_file()
-        {
-            return helper.canonicalize().map_err(|e| e.to_string());
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn validate_runtime(root: &Path) -> Result<RuntimeIdentity, String> {
+    let manifest_path = root.join("runtime.json");
+    let bytes = fs::read(&manifest_path)
+        .map_err(|error| format!("Manifeste runtime.json absent ou illisible : {error}"))?;
+    if bytes.len() > 64 * 1024 {
+        return Err("Manifeste runtime.json trop volumineux.".into());
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Manifeste runtime.json invalide : {error}"))?;
+    let protocol_version = manifest
+        .get("protocol_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
+    let cef = manifest.get("cef").and_then(serde_json::Value::as_str);
+    let chromium = manifest.get("chromium").and_then(serde_json::Value::as_str);
+    let files = manifest.get("files").and_then(serde_json::Value::as_object);
+    if manifest
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        != Some(2)
+        || protocol_version != Some(PROTOCOL_VERSION)
+        || cef != Some("154.0.34")
+        || chromium != Some("154.0.8037.98")
+        || manifest
+            .get("architecture")
+            .and_then(serde_json::Value::as_str)
+            != Some("x64")
+        || manifest.get("sandbox").and_then(serde_json::Value::as_str) != Some("cef_bootstrap")
+    {
+        return Err(format!(
+            "Runtime CEF incompatible : manifeste {}, protocole attendu {}, CEF 154.0.34 / Chromium 154.0.8037.98.",
+            manifest_path.display(),
+            PROTOCOL_VERSION
+        ));
+    }
+    let files = files.ok_or("Le manifeste du runtime ne contient pas ses empreintes.")?;
+    let mut hashes = std::collections::BTreeMap::new();
+    for name in [
+        "track-content-browser.exe",
+        "track-content-browser.dll",
+        "libcef.dll",
+    ] {
+        let expected = files
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(|| format!("Empreinte {name} absente du manifeste CEF."))?;
+        let actual = hash_file(&root.join(name))?;
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(format!(
+                "Empreinte runtime CEF incorrecte pour {name} : le bundle est incomplet ou mélangé."
+            ));
         }
+        hashes.insert(name.to_owned(), actual);
     }
-    Err("Le composant navigateur Chromium est absent. Reconstruis son runtime avec browser-runtime/build.mjs.".into())
+    Ok(RuntimeIdentity {
+        root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+        cef: cef.unwrap_or_default().to_owned(),
+        chromium: chromium.unwrap_or_default().to_owned(),
+        protocol_version: protocol_version.unwrap_or_default(),
+        hashes,
+    })
+}
+
+pub(super) fn runtime_identity() -> Result<&'static RuntimeIdentity, String> {
+    RUNTIME_IDENTITY
+        .get_or_init(|| {
+            let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+            let directory = executable.parent().ok_or("Dossier du logiciel introuvable.")?;
+            // Published bundles must load their own runtime, even for debug
+            // builds located inside the repository. Never fall back to mutable
+            // development files when a bundle is incomplete or incompatible.
+            if directory.join("bundle.json").is_file() {
+                return validate_runtime(&directory.join("runtime/cef/154.0.34"));
+            }
+            let source_runtime = executable
+                .ancestors()
+                .find(|ancestor| ancestor.join("browser-runtime/Cargo.toml").is_file())
+                .map(|ancestor| ancestor.join("runtime/cef/154.0.34"));
+            let mut roots = Vec::new();
+            // A development binary can outlive a runtime rebuild. Prefer the
+            // repository runtime so stale target/debug copies cannot mask it.
+            if cfg!(debug_assertions) {
+                roots.extend(source_runtime.iter().cloned());
+            }
+            roots.push(
+                executable
+                    .parent()
+                    .ok_or("Dossier du logiciel introuvable.")?
+                    .join("runtime/cef/154.0.34"),
+            );
+            if let Ok(distribution) = crate::script_bridge::distribution_root(&executable) {
+                roots.push(distribution.join("runtime/cef/154.0.34"));
+            }
+            if !cfg!(debug_assertions) {
+                roots.extend(source_runtime);
+            }
+            for root in roots {
+                if root.join("track-content-browser.exe").is_file() {
+                    return validate_runtime(&root);
+                }
+            }
+            Err("Le runtime CEF 154 compatible est absent près du logiciel. Construis et publie le bundle navigateur avec browser-runtime/build.mjs.".into())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// Read the completed verification without starting the potentially expensive
+/// SHA-256 pass. UI state collection must never hash the CEF DLL on its thread.
+pub(super) fn verified_runtime_identity() -> Option<&'static RuntimeIdentity> {
+    RUNTIME_IDENTITY.get()?.as_ref().ok()
+}
+
+pub(super) fn runtime_identity_validation() -> &'static str {
+    match RUNTIME_IDENTITY.get() {
+        None => "pending",
+        Some(Ok(_)) => "verified",
+        Some(Err(_)) => "failed",
+    }
+}
+
+pub(super) fn executable() -> Result<PathBuf, String> {
+    let runtime = runtime_identity()?;
+    let helper = runtime.root.join("track-content-browser.exe");
+    if !runtime.root.join("icudtl.dat").is_file() || !runtime.root.join("resources.pak").is_file() {
+        return Err(
+            "Le bundle CEF validé ne contient pas les ressources Chromium requises.".into(),
+        );
+    }
+    helper.canonicalize().map_err(|error| error.to_string())
 }
 
 pub(super) fn embedded(window: HWND, parent: HWND, pid: u32) -> bool {
@@ -113,6 +252,25 @@ pub(super) fn initial_bounds(
     bounds(parent, rect, pixels_per_point)
 }
 
+pub(super) fn initial_window_bounds(parent: HWND) -> Result<Bounds, String> {
+    let mut client = RECT::default();
+    let dpi = unsafe { GetDpiForWindow(parent) };
+    if dpi == 0 || unsafe { GetClientRect(parent, &mut client) } == 0 {
+        return Err(windows::last_error(
+            "Dimensions initiales de la fenêtre navigateur indisponibles",
+        ));
+    }
+    let scale = dpi as f32 / 96.0;
+    let width = (client.right.max(1) as f32 / scale).round().max(1.0) as i32;
+    let height = (client.bottom.max(1) as f32 / scale).round().max(1.0) as i32;
+    Ok(Bounds {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    })
+}
+
 pub(super) struct Component {
     pub pid: u32,
     pub window: Option<usize>,
@@ -124,12 +282,17 @@ pub(super) struct Component {
     active_page_id: Option<PageId>,
     sender: mpsc::SyncSender<Command>,
     events: mpsc::Receiver<Event>,
-    bookmark_import_results: VecDeque<BookmarkImportResult>,
+    bookmark_operation_results: VecDeque<BookmarkOperationResult>,
     restore_plan: Option<(Vec<PageState>, usize)>,
     restore_sent: bool,
     restore_pending: bool,
     last_bounds: Bounds,
     visible: bool,
+    presentation_revision: u64,
+    presentation_phase: PresentationPhase,
+    presentation_error: Option<String>,
+    last_presentation_request: Instant,
+    attempt_log_directory: PathBuf,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,12 +301,13 @@ pub(in crate::sites) struct PageInfo {
     pub title: String,
     pub url: String,
     pub session_id: String,
+    pub target_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
-pub(in crate::sites) struct BookmarkImportResult {
+pub(in crate::sites) struct BookmarkOperationResult {
     pub request_id: String,
-    pub bookmark_id: Option<String>,
+    pub item_id: Option<String>,
     pub error: Option<String>,
 }
 
@@ -175,6 +339,7 @@ impl Component {
         restore_plan: Option<(Vec<PageState>, usize)>,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         let executable = executable()?;
+        let attempt_log_directory = new_attempt_log_directory(&profile)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let token = format!(
@@ -183,12 +348,13 @@ impl Component {
             uuid::Uuid::new_v4().simple()
         );
         let config = Config {
-            schema_version: 2,
+            schema_version: PROTOCOL_VERSION,
             parent_window,
             parent_process_id: std::process::id(),
             bounds,
             url,
             profile: profile.clone(),
+            log_file: attempt_log_directory.join("cef.log"),
             port: listener.local_addr().map_err(|e| e.to_string())?.port(),
             token: token.clone(),
             controlled,
@@ -214,7 +380,8 @@ impl Component {
         serde_json::to_writer(&mut file, &config).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
-        let log = File::create(profile.join("component.log")).map_err(|e| e.to_string())?;
+        let log =
+            File::create(attempt_log_directory.join("component.log")).map_err(|e| e.to_string())?;
         let (sender, commands) = mpsc::sync_channel(MAX_PAGES + 8);
         let (notify, events) = mpsc::sync_channel(MAX_QUEUED_EVENTS);
         let expected_pid = Arc::new(AtomicU32::new(0));
@@ -271,7 +438,7 @@ impl Component {
                 active_page_id: None,
                 sender,
                 events,
-                bookmark_import_results: VecDeque::new(),
+                bookmark_operation_results: VecDeque::new(),
                 restore_plan,
                 restore_sent: false,
                 restore_pending: false,
@@ -279,6 +446,11 @@ impl Component {
                 // The runtime also starts hidden. Only a Bounds command from
                 // the adopting GUI may expose it in the current viewport.
                 visible: false,
+                presentation_revision: 0,
+                presentation_phase: PresentationPhase::Hidden,
+                presentation_error: None,
+                last_presentation_request: Instant::now(),
+                attempt_log_directory,
             },
             child,
             executable,
@@ -334,6 +506,7 @@ impl Component {
             title: request.title.clone(),
             url: request.url.clone(),
             occurrence: request.occurrence,
+            folder_title: request.folder_title.clone(),
         };
         match self.sender.try_send(command) {
             Ok(()) => Ok(true),
@@ -344,8 +517,26 @@ impl Component {
         }
     }
 
-    pub fn take_bookmark_import_results(&mut self) -> Vec<BookmarkImportResult> {
-        self.bookmark_import_results.drain(..).collect()
+    pub fn ensure_site_content_folder(
+        &self,
+        page_id: PageId,
+        request_id: String,
+    ) -> Result<bool, String> {
+        let command = Command::EnsureSiteContentFolder {
+            page_id,
+            request_id,
+        };
+        match self.sender.try_send(command) {
+            Ok(()) => Ok(true),
+            Err(mpsc::TrySendError::Full(_)) => Ok(false),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                Err("Le canal de commande du navigateur CEF est fermé.".into())
+            }
+        }
+    }
+
+    pub fn take_bookmark_operation_results(&mut self) -> Vec<BookmarkOperationResult> {
+        self.bookmark_operation_results.drain(..).collect()
     }
 
     pub fn pages(&self) -> &[PageInfo] {
@@ -456,6 +647,17 @@ impl Component {
                         .map(|page| page.url.clone())
                         .unwrap_or_default();
                 }
+                Event::PageTarget { page_id, target_id } => {
+                    if let Some(page) = self.pages.iter_mut().find(|page| page.id == page_id) {
+                        page.target_id = Some(target_id);
+                    } else {
+                        self.pages.push(PageInfo {
+                            id: page_id,
+                            target_id: Some(target_id),
+                            ..PageInfo::default()
+                        });
+                    }
+                }
                 Event::PageClosed { page_id, .. } => {
                     self.pages.retain(|page| page.id != page_id);
                     if self.active_page_id == Some(page_id) {
@@ -519,6 +721,7 @@ impl Component {
                                 title
                             },
                             url,
+                            target_id: None,
                         });
                     }
                     if self.active_page_id == Some(page_id) {
@@ -530,21 +733,44 @@ impl Component {
                             .unwrap_or_default();
                     }
                 }
-                Event::BookmarkImportResult {
+                Event::BookmarkOperationResult {
                     request_id,
-                    bookmark_id,
+                    item_id,
                     error,
                 } => {
-                    if self.bookmark_import_results.len() >= 16 {
-                        self.bookmark_import_results.pop_front();
+                    if self.bookmark_operation_results.len() >= 16 {
+                        self.bookmark_operation_results.pop_front();
                     }
-                    self.bookmark_import_results
-                        .push_back(BookmarkImportResult {
+                    self.bookmark_operation_results
+                        .push_back(BookmarkOperationResult {
                             request_id,
-                            bookmark_id,
+                            item_id,
                             error,
                         });
                 }
+                Event::PresentationChanged {
+                    presentation_revision,
+                    phase,
+                } if protocol::is_current_presentation_revision(
+                    self.presentation_revision,
+                    presentation_revision,
+                ) =>
+                {
+                    self.presentation_phase = phase;
+                    self.presentation_error = None;
+                }
+                Event::PresentationError {
+                    presentation_revision,
+                    message,
+                } if protocol::is_current_presentation_revision(
+                    self.presentation_revision,
+                    presentation_revision,
+                ) =>
+                {
+                    self.presentation_phase = PresentationPhase::Hidden;
+                    self.presentation_error = Some(message);
+                }
+                Event::PresentationChanged { .. } | Event::PresentationError { .. } => {}
                 Event::Closed => self.window = None,
                 Event::Error { message } => return Err(message),
                 Event::Hello { .. } => {}
@@ -565,13 +791,39 @@ impl Component {
             self.last_bounds
         };
         let visible = visible && rect.is_some();
-        if next != self.last_bounds || visible != self.visible {
+        // A hidden acknowledgement can arrive during native startup/restore
+        // while the workspace still requests a visible page. Without a fresh
+        // Bounds revision, the old code waited for a resize or route change.
+        // Reassert only for an exposed parent and without a native error; menus,
+        // minimized windows and deliberately hidden viewports keep their mask.
+        let parent = self.parent as HWND;
+        // SAFETY: Read-only queries of the host HWND verified when CEF started.
+        let (parent_visible, parent_minimized) =
+            unsafe { (IsWindowVisible(parent) != 0, IsIconic(parent) != 0) };
+        let reassert = super::presentation::should_reassert(
+            visible,
+            self.presentation_phase == PresentationPhase::Hidden,
+            parent_visible,
+            parent_minimized,
+            self.presentation_error.is_some(),
+            self.last_presentation_request.elapsed(),
+        );
+        if next != self.last_bounds || visible != self.visible || reassert {
+            self.presentation_revision = self.presentation_revision.wrapping_add(1).max(1);
             self.send(Command::Bounds {
                 bounds: next,
                 visible,
+                presentation_revision: self.presentation_revision,
             })?;
             self.last_bounds = next;
             self.visible = visible;
+            self.presentation_phase = if visible {
+                PresentationPhase::Preparing
+            } else {
+                PresentationPhase::Hidden
+            };
+            self.presentation_error = None;
+            self.last_presentation_request = Instant::now();
         }
         if visible && let Some(window) = self.window {
             if !embedded(window as HWND, self.parent as HWND, self.pid) {
@@ -582,6 +834,36 @@ impl Component {
         }
         Ok(())
     }
+
+    pub fn presentation_phase(&self) -> PresentationPhase {
+        self.presentation_phase
+    }
+
+    pub fn take_presentation_error(&mut self) -> Option<String> {
+        self.presentation_error.take()
+    }
+
+    pub fn presentation_revision(&self) -> u64 {
+        self.presentation_revision
+    }
+
+    pub fn attempt_log_directory(&self) -> &Path {
+        &self.attempt_log_directory
+    }
+}
+
+fn new_attempt_log_directory(profile: &Path) -> Result<PathBuf, String> {
+    let root = profile.join("attempt-logs");
+    fs::create_dir_all(&root)
+        .map_err(|error| format!("Dossier des journaux du navigateur inaccessible : {error}"))?;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let directory = root.join(format!("{timestamp}-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&directory)
+        .map_err(|error| format!("Dossier de journal de tentative impossible : {error}"))?;
+    Ok(directory)
 }
 
 impl Drop for Component {
@@ -657,7 +939,7 @@ fn communicate(
                     }
                     hello.push(byte[0]);
                 }
-                if matches!(serde_json::from_slice::<Event>(&hello),Ok(Event::Hello { schema_version:2,token:ref proof,process_id }) if proof == &token && process_id == pid)
+                if matches!(serde_json::from_slice::<Event>(&hello),Ok(Event::Hello { schema_version:PROTOCOL_VERSION,token:ref proof,process_id }) if proof == &token && process_id == pid)
                 {
                     ipc_connected.store(true, Ordering::Release);
                     if close_requested {
@@ -670,9 +952,9 @@ fn communicate(
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e.to_string()),
         }
-        if started.elapsed() > Duration::from_secs(30) {
+        if started.elapsed() > STARTUP_IPC_TIMEOUT {
             return Err(
-                "Le composant Chromium n’a pas établi le canal IPC avec le logiciel dans les 30 secondes."
+                "Le composant Chromium n’a pas établi le canal IPC avec le logiciel dans les 90 secondes."
                     .into(),
             );
         }
@@ -750,8 +1032,12 @@ fn write_command(socket: &mut TcpStream, command: &Command) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Event, communicate};
+    use super::protocol::PROTOCOL_VERSION;
+    use super::{
+        Command, Event, communicate, hash_file, new_attempt_log_directory, validate_runtime,
+    };
     use std::{
+        fs,
         io::{BufRead, BufReader, Write},
         net::{TcpListener, TcpStream},
         sync::{
@@ -762,6 +1048,92 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    #[test]
+    fn each_browser_attempt_gets_a_distinct_preserved_log_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-cef-attempt-log-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let first = new_attempt_log_directory(&root).expect("first attempt directory");
+        let second = new_attempt_log_directory(&root).expect("second attempt directory");
+        assert_ne!(first, second);
+        assert_eq!(first.parent(), second.parent());
+        assert!(
+            first
+                .parent()
+                .is_some_and(|parent| parent.ends_with("attempt-logs"))
+        );
+        fs::remove_dir_all(root).expect("remove synthetic attempt logs");
+    }
+
+    #[test]
+    fn runtime_manifest_checks_versions_and_component_hashes() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-cef-manifest-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).expect("create synthetic runtime");
+        let names = [
+            "track-content-browser.exe",
+            "track-content-browser.dll",
+            "libcef.dll",
+        ];
+        let mut files = serde_json::Map::new();
+        for (index, name) in names.iter().enumerate() {
+            fs::write(root.join(name), format!("synthetic component {index}"))
+                .expect("write synthetic component");
+            files.insert(
+                (*name).to_owned(),
+                serde_json::Value::String(hash_file(&root.join(name)).expect("hash component")),
+            );
+        }
+        let manifest = serde_json::json!({
+            "schema_version": 2,
+            "protocol_version": 5,
+            "cef": "154.0.34",
+            "chromium": "154.0.8037.98",
+            "architecture": "x64",
+            "sandbox": "cef_bootstrap",
+            "files": files,
+        });
+        fs::write(
+            root.join("runtime.json"),
+            serde_json::to_vec(&manifest).expect("encode manifest"),
+        )
+        .expect("write manifest");
+
+        assert!(validate_runtime(&root).is_ok());
+        fs::write(root.join("track-content-browser.dll"), b"mixed component")
+            .expect("change synthetic component");
+        assert!(
+            validate_runtime(&root)
+                .expect_err("mixed component must fail validation")
+                .contains("Empreinte runtime CEF incorrecte")
+        );
+
+        fs::remove_file(root.join("track-content-browser.dll")).expect("remove mixed component");
+        let incompatible = serde_json::json!({
+            "schema_version": 1,
+            "protocol_version": 2,
+            "cef": "154.0.34",
+            "chromium": "154.0.8037.98",
+            "architecture": "x64",
+            "sandbox": "cef_bootstrap",
+            "files": files,
+        });
+        fs::write(
+            root.join("runtime.json"),
+            serde_json::to_vec(&incompatible).expect("encode old manifest"),
+        )
+        .expect("write old manifest");
+        assert!(
+            validate_runtime(&root)
+                .expect_err("old protocol must fail validation")
+                .contains("Runtime CEF incompatible")
+        );
+        fs::remove_dir_all(root).expect("remove synthetic runtime");
+    }
 
     #[test]
     fn close_before_authenticated_hello_waits_for_handshake() {
@@ -810,7 +1182,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(2)))
             .expect("set socket read timeout");
         let hello = serde_json::to_vec(&Event::Hello {
-            schema_version: 2,
+            schema_version: PROTOCOL_VERSION,
             token: "test-auth-token".to_owned(),
             process_id: 42,
         })

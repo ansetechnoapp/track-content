@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostic",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\7235dfe4d315ddc0c4994f875534440056af8a5e8595c398fb018b198cec9396\\track-content-desktop.exe",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-studio-text-audio-RQYfEq",
+  "syntheticOnly": true,
+  "productionDataRead": false,
+  "userDecisionsCreated": false,
+  "captures": [
+    {
+      "surface": "editing-studio-text-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-text-audio-2026-10-19\\post-build\\text-audio-1920x1028.png",
+      "sha256": "7c5dfaa61ac9dc9ee2700ff1f07d3a0342400d12503689c92d1cce40a0ae5100",
+      "width": 1920,
+      "height": 1028,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-text-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-text-audio-2026-10-19\\post-build\\text-audio-980x780.png",
+      "sha256": "0b35bc1c95b5ff8636f713c6a74bfe1b8b158dde25e78f554cb1e5294ba94115",
+      "width": 980,
+      "height": 780,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-text-audio-2026-10-19\\post-build\\frame-selected-1920x1028.png",
+      "sha256": "4e2e76854f82bd69a48fc1010340e86d0044c876ea2ef797bd8664a269d91441",
+      "width": 1920,
+      "height": 1028,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-text-audio-2026-10-19\\post-build\\frame-selected-980x780.png",
+      "sha256": "a5dae3d822c9524a928b5a11e3279092c0d3d11d850487c87a44e140bb40e55f",
+      "width": 980,
+      "height": 780,
+      "commandOutput": ""
+    }
+  ],
+  "visualInspectionComplete": false
+}

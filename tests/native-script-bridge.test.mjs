@@ -67,9 +67,12 @@ test("the desktop bridge hides and rejects legacy CapCut writes without canonica
   const disabledIds = [
     "capcut.split-apply",
     "capcut.remove-apply",
-    "capcut.production-export",
     "capcut.overlay-insert",
   ];
+  const exportInputs = {
+    projectId: "studio-project-1",
+    manifestPath: "project/00000008/production/capcut-manifest.json",
+  };
   const requests = [
     { id: "catalog", command: "catalog" },
     ...disabledIds.map((scriptId, index) => ({
@@ -78,14 +81,22 @@ test("the desktop bridge hides and rejects legacy CapCut writes without canonica
       script_id: scriptId,
       inputs: {},
     })),
+    { id: "plan-export", command: "plan", script_id: "capcut.production-export", project_id: exportInputs.projectId, inputs: exportInputs },
+    { id: "run-export", command: "run", script_id: "capcut.production-export", project_id: exportInputs.projectId, inputs: exportInputs },
   ];
   const responses = await callBridge(requests);
   const catalog = responses[0].result.scripts;
   assert.ok(catalog.length > 20);
+  assert.ok(catalog.some((script) => script.id === "capcut.production-export"));
   for (const [index, scriptId] of disabledIds.entries()) {
     assert.equal(catalog.some((script) => script.id === scriptId), false);
     assert.match(responses[index + 1].error, /projectId\/draftId|projectId et draftId/i);
   }
+  const exportPlan = responses.find((response) => response.id === "plan-export");
+  const exportRun = responses.find((response) => response.id === "run-export");
+  assert.equal(exportPlan.result.requires_human_approval, true);
+  assert.match(exportRun.error, /confirmation humaine récente dans Track Content Desktop/u);
+  assert.equal(exportRun.result, undefined);
 });
 
 test("the desktop bridge requires a matching one-time human approval for writes", async () => {

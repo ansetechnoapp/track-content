@@ -63,6 +63,11 @@ impl ScriptBridge {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
         if bundled_node.is_file() {
             let current_path = std::env::var_os("PATH").unwrap_or_default();
             if let Ok(path) = runtime_search_path(&root, Some(current_path)) {
@@ -336,6 +341,12 @@ fn push_diagnostic_line(tail: &Mutex<VecDeque<String>>, line: String) {
 }
 
 pub(crate) fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
+    if let Some(bundle_root) = executable
+        .parent()
+        .and_then(|directory| read_development_bundle_root(directory).ok().flatten())
+    {
+        return Ok(bundle_root);
+    }
     for candidate in executable.ancestors() {
         if candidate.join("tools/agent-script-registry.mjs").is_file()
             && candidate
@@ -351,7 +362,45 @@ pub(crate) fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     )
 }
 
-fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, String> {
+fn read_development_bundle_root(directory: &Path) -> Result<Option<PathBuf>, String> {
+    let manifest_path = directory.join("bundle.json");
+    let bytes = match std::fs::read(&manifest_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Manifeste du bundle Desktop illisible : {error}")),
+    };
+    if bytes.len() > 64 * 1024 {
+        return Err("Manifeste du bundle Desktop trop volumineux.".into());
+    }
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Manifeste du bundle Desktop invalide : {error}"))?;
+    if value.get("schema_version").and_then(Value::as_u64) != Some(1)
+        || value.get("protocol_version").and_then(Value::as_u64) != Some(5)
+    {
+        return Err("Version de bundle Desktop incompatible avec le pont de scripts.".into());
+    }
+    let Some(root) = value
+        .get("development_distribution_root")
+        .and_then(Value::as_str)
+    else {
+        return Ok(None);
+    };
+    let root = PathBuf::from(root);
+    if !root.is_absolute()
+        || !root.join("tools/agent-script-registry.mjs").is_file()
+        || !root
+            .join("native/track-content-desktop/script-bridge.mjs")
+            .is_file()
+    {
+        return Err(
+            "Le dossier source du bundle Desktop ne contient pas le pont de scripts attendu."
+                .into(),
+        );
+    }
+    Ok(Some(root.canonicalize().unwrap_or(root)))
+}
+
+pub(crate) fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, String> {
     let bundled = root.join("runtime/node.exe");
     if bundled.is_file() {
         return Ok(bundled);

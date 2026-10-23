@@ -68,7 +68,8 @@ test("Stickman render timeout starts after the shared rendering lease is acquire
   const runner = await readFile(new URL("../tools/render-stickman-demo.mjs", import.meta.url), "utf8");
   assert.match(runner, /queueDeadline = Date\.now\(\) \+ 35 \* 60 \* 1000/);
   assert.match(runner, /job\.status === "running" && renderStarted === null/);
-  assert.match(runner, /renderDeadline = now \+ 45 \* 60 \* 1000/);
+  assert.match(runner, /const HYPERFRAMES_RENDER_TIMEOUT_MS = 70 \* 60 \* 1000/);
+  assert.match(runner, /renderDeadline = now \+ HYPERFRAMES_RENDER_TIMEOUT_MS/);
   assert.match(runner, /FFMPEG_TIMEOUT_MS = 30 \* 60 \* 1000/);
   assert.match(runner, /job\.status === "queued" && now >= queueDeadline/);
   assert.match(runner, /job\.status === "running" && renderDeadline && now >= renderDeadline/);

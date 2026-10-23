@@ -61,7 +61,7 @@ test("la vue d'Index.md est contrôlée par l'audit et se régénère par comman
   assert.match(manager, /if \(stripRegistreDate\(expectedIndex\) !== stripRegistreDate\(index\.text\)\)/);
   assert.match(manager, /\|\| isViewStaleError\(error\)/);
   assert.match(manager, /async function refreshIndex\(\)/);
-  assert.match(manager, /options\.command === "index"\) return refreshIndex\(\)/);
+  assert.match(manager, /options\.command === "index"\) return withResourceLease\(PROJECT_INDEX_WRITE_RESOURCES, refreshIndex\)/);
   assert.match(registry, /id: "project\.dossier-index"/);
   // La prose qui vit dans une zone générée doit venir du générateur, sinon la
   // prochaine régénération la détruit et l'audit crie faux.

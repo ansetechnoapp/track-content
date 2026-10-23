@@ -2,7 +2,16 @@
 
 ## Statut du livrable
 
-Le master v2 est rendu et contrôlé. Le master v1 reste conservé comme historique, mais il ne répondait pas au retour de l’utilisateur : la voix parlée s’arrêtait après 42,89 s dans une vidéo de 60 s et les visuels reposaient trop sur le texte.
+Le master v3 a été rendu le 18 octobre 2026, puis rejeté artistiquement par l’utilisateur dans la conversation : il juge seul le B-roll réussi. Le travail de composition et d’animation reste ouvert. La réussite des contrôles techniques et l’approbation antérieure de la planche ne valent pas approbation du MP4. Les sections v1/v2 ci-dessous conservent leur historique.
+
+## Master v3 — retour utilisateur du 18 octobre 2026
+
+- Fichier concerné : [`d071e4d3-cb83-4730-b6ed-e3256536373d-final.mp4`](./canvas-webcodecs/renders/d071e4d3-cb83-4730-b6ed-e3256536373d-final.mp4), 60 s, 1080 × 1920, 30 i/s, 1 800 images, H.264 BT.709 et AAC stéréo 48 kHz. SHA-256 vérifié pendant le rendu : `8842583eb8bc728f3583a78846f4e6502de52278eb186c6b85e10bb945d07990`.
+- Aperçu préalable : `2b65ad86-aa70-445c-bf31-009f2605ef08-preview.mp4`, 540 × 960, 60 s. Les contrôles réalisés étaient techniques et fondés sur des planches contact, des paires d’images et des détails isolés. Une lecture intégrale à vitesse réelle et une écoute subjective du MP4 n’ont pas été effectuées; les mesures de niveau audio ne remplacent pas cette écoute.
+- Retour reçu : l’utilisateur apprécie l’acquisition autonome des B-rolls, mais rejette la pauvreté de la composition. Il demande une animation conçue seconde par seconde, une combinaison de matières et de techniques, des transitions animées et une synchronisation image/son qui maintiennent l’attention sur toute la durée.
+- Diagnostic confirmé dans [composition-v3.mjs](./revision-v3/composition-v3.mjs) : un titre apparaît au début de chacun des cinq segments et s’efface après environ 5,5 s; les autres couches sont les plans filmés, leur léger mouvement de caméra, l’étalonnage et une barre de progression. Le mouvement intrinsèque des clips et du compteur a été accepté à tort comme preuve d’une animation composée suffisante.
+- À préserver comme matière de reprise : les trois B-rolls et leurs informations de provenance, ainsi que les décisions de narration déjà approuvées. Le nouveau découpage doit suivre le [contrat permanent](../../../memory/agents/03-video-capcut-medias.md#animation-composée-seconde-par-seconde) avec la méthode [Chorégraphie](../../../.agents/skills/motion-design/references/choregraphie.md#2-organiser-les-beats), puis être revu sur le média réellement rendu.
+- Cette intervention corrige les consignes, la méthode et le statut documentaire. Elle ne contient aucune preuve d’une animation corrigée; la v3 reste à reprendre.
 
 ## Master v2
 
@@ -48,3 +57,11 @@ Le master v2 est rendu et contrôlé. Le master v1 reste conservé comme histori
 - La composition Canvas/WebCodecs et le manifeste sont présents sous `revision-v3/`. Les cinq PNG exacts à 2 s, 16 s, 29 s, 41 s et 52 s ont été produits dans une iframe temporaire de la WebView2 du logiciel et examinés. Ils sont déposés par scène dans le Studio, avec intention, choix visuels et mouvement. Le cinquième plan montre le retour dans la pièce avec une tasse; sa description de revue a été ajustée à cette image réelle.
 - Les trois MP4 source ont été indexés par le moteur natif : 285, 965 et 847 images à 25 i/s. Les masters v1 et v2 sont deux versions d’un même rendu de bibliothèque : 1 800 images chacun, 60 s. Le lecteur WebView2 a chargé le master v2 avec `readyState:4`, 1080 × 1920 et une durée de 60 s. Les [captures live](./revision-v3/review/studio-frame-live.png), [pixels du lecteur intégré](./revision-v3/review/studio-video-player-live.png), [reçu](./revision-v3/studio-review.json.studio-receipt.json) et [identifiants vérifiés](./revision-v3/review/studio-live-verification.json) sont conservés.
 - L’ancien refus de préparation par conversation est corrigé dans le registre selon la demande utilisateur de déposer les travaux dans le Studio. La préparation et le dépôt sont autorisés; la validation de la planche reste humaine. Aucun MP4 v3 n’a été encodé et CapCut n’a pas été touché.
+
+## Refonte v4 — proposition du 18 octobre 2026
+
+12 scènes, partition seconde par seconde et sons graphiques préparés. Planche Studio révision 20 déposée et observée; validation humaine encore absente au dépôt. Aucun MP4 v4 livré. [Observations et limites](./revision-v4/review/observations.md), [planche contact](./revision-v4/review/contact-sheet.png), [reçu Studio](./revision-v4/studio-review.json.studio-receipt.json).
+
+### Master v4 encodé après validation humaine
+
+Planche 20 approuvée. [Master v4](./canvas-webcodecs/renders/7eb3358a-8979-47b1-90d8-09704f5fd1bb-final.mp4), 60 s, 1080×1920, 30 FPS; SHA-256 7fac034cdb249d822000593a18e2a13e72d4ed957798f86e212d445040513d08. Décodage intégral réussi; 60 images extraites inspectées. Revue intégrale avec écoute non attestée. [Rapport](./revision-v4/review/final-render-report.json).

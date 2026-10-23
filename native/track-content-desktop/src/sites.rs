@@ -29,8 +29,12 @@ mod browser_tabs;
 #[cfg(test)]
 #[path = "sites/dock_ui_tests.rs"]
 mod dock_ui_tests;
+#[path = "sites/favorites_panel.rs"]
+mod favorites_panel;
 #[path = "sites/jobs_poll.rs"]
 mod jobs_poll;
+#[path = "sites/workspace_layout.rs"]
+mod workspace_layout;
 #[cfg(windows)]
 #[path = "sites/navigator_error_feedback.rs"]
 mod navigator_error_feedback;
@@ -61,11 +65,34 @@ const BROWSER_HEADER_ACTIONS_WITH_FLOW_WIDTH: f32 = 490.0;
 const BROWSER_RETURN_BUTTON_WIDTH: f32 = 32.0;
 const BROWSER_RETURN_BUTTON_HEIGHT: f32 = 30.0;
 const BROWSER_RETURN_BUTTON_RIGHT_PADDING: f32 = 12.0;
+#[cfg(windows)]
+const BROWSER_FLOW_TOOLBAR_ACTIONS_WIDTH: f32 = 164.0;
+#[cfg(windows)]
+const BROWSER_FLOW_TOOLBAR_ACTIONS_GAP: f32 = 8.0;
+#[cfg(windows)]
+const BROWSER_FLOW_TOOLBAR_STACK_BREAKPOINT: f32 = 422.0;
+#[cfg(windows)]
+const BROWSER_FLOW_TOOLBAR_SINGLE_ROW_HEIGHT: f32 = 66.0;
+#[cfg(windows)]
+const BROWSER_FLOW_TOOLBAR_STACKED_HEIGHT: f32 = 96.0;
 
 fn append_unique_browser_error(messages: &mut Vec<String>, message: &str) {
     let message = message.trim();
     if !message.is_empty() && !messages.iter().any(|existing| existing == message) {
         messages.push(message.to_owned());
+    }
+}
+
+fn bookmark_operation_error(error: String) -> String {
+    match error.as_str() {
+        "manager_not_open" => "Le gestionnaire Chromium n’est plus ouvert; réessaie.".into(),
+        "bookmark_api_unavailable" => {
+            "L’API Chromium des favoris est indisponible dans ce gestionnaire.".into()
+        }
+        "other_root_missing" => "La racine « Autres favoris » est introuvable.".into(),
+        "invalid_request" => "La demande d’ajout de favori est invalide.".into(),
+        "api_error" => "Chromium n’a pas confirmé cette opération; réessaie.".into(),
+        _ => error,
     }
 }
 
@@ -495,7 +522,7 @@ pub fn catalog() -> Value {
     json!({
         "schema_version": 1,
         "module": {"id": "sites", "title": "Sites et médias", "historical_module_count": 18},
-        "browser": {"embedded": true, "engine": "CEF Chrome style", "window_mode":"cef_set_as_child", "embedding_live_verified":false, "embedding_diagnostic":"browser cdp: chrome_sites.embedding.verified", "profile": "Track Content Desktop separate persistent CEF profile", "browser_extension_required": false, "browser_extensions":"chrome_runtime_support_unverified", "user_navigation": {"schemes": ["http", "https"], "host_restriction": "none", "page_automation": "cdp_in_media_mode"}, "media": {"selection":"click_multiple_displayed_media", "project_import":true,"site_download_capture":true,"zip_media_import":true,"live_verified":false}, "cdp_access": crate::browser_cdp::catalog(), "google_flow": {"manual_sign_in_mode":"no_cdp", "media_mode":"cdp", "google_sign_in_verified": false}, "bookmarks":{"owner":"cef","manager_url":"chrome://bookmarks/","synchronization":"read_persisted_profile_in_background","migration":"sites_favorites_v1_once"}},
+        "browser": {"embedded": true, "engine": "CEF Chrome style", "window_mode":"cef_set_as_child", "embedding_live_verified":false, "embedding_diagnostic":"browser cdp: chrome_sites.embedding.verified", "profile": "Track Content Desktop separate persistent CEF profile", "browser_extension_required": false, "browser_extensions":"chrome_runtime_support_unverified", "user_navigation": {"schemes": ["http", "https"], "host_restriction": "none", "page_automation": "cdp_in_media_mode"}, "media": {"selection":"click_multiple_displayed_media", "project_import":true,"site_download_capture":true,"zip_media_import":true,"live_verified":false}, "cdp_access": crate::browser_cdp::catalog(), "google_flow": {"manual_sign_in_mode":"no_cdp", "media_mode":"cdp", "google_sign_in_verified": false}, "bookmarks":{"owner":"cef","manager_url":"chrome://bookmarks/","synchronization":"read_persisted_profile_in_background","folder":"other/site content","native_add":"chrome.bookmarks_api","legacy_folder_migration":"Track Content -> other/site content","migration":"sites_favorites_v1_once"}},
         "providers": PROVIDERS.iter().map(|provider| {
             let actions = provider.capabilities.iter().map(|action| {
                 let ready = matches!((provider.id, *action),
@@ -2141,6 +2168,11 @@ pub struct Workspace {
     migration_pending_verify: Option<(i64, Value)>,
     migration_last_verified_success_ms: Option<i64>,
     migration_verify_retry_at: std::time::Instant,
+    favorite_add_form: favorites_panel::AddFormState,
+    favorite_add_to_submit: Option<bookmarks::ImportRequest>,
+    favorite_add_in_flight: Option<bookmarks::ImportRequest>,
+    favorite_folder_ensure_pending: Option<String>,
+    favorite_folder_ensure_in_flight: Option<String>,
     address: String,
     address_edited: bool,
     address_focus_requested: bool,
@@ -2148,6 +2180,8 @@ pub struct Workspace {
     search_media_type: String,
     api_key_input: String,
     open_requested: bool,
+    browser_screen_requested: bool,
+    sites_screen_requested: bool,
     pending_navigation: Option<String>,
     jobs: Vec<SiteJob>,
     jobs_project_id: String,
@@ -2203,6 +2237,11 @@ impl Default for Workspace {
             migration_pending_verify: None,
             migration_last_verified_success_ms: None,
             migration_verify_retry_at: std::time::Instant::now(),
+            favorite_add_form: favorites_panel::AddFormState::default(),
+            favorite_add_to_submit: None,
+            favorite_add_in_flight: None,
+            favorite_folder_ensure_pending: None,
+            favorite_folder_ensure_in_flight: None,
             address: String::new(),
             address_edited: false,
             address_focus_requested: false,
@@ -2210,6 +2249,8 @@ impl Default for Workspace {
             search_media_type: "videos".to_owned(),
             api_key_input: String::new(),
             open_requested: false,
+            browser_screen_requested: false,
+            sites_screen_requested: false,
             pending_navigation: None,
             jobs: Vec::new(),
             jobs_project_id: String::new(),
@@ -2649,15 +2690,50 @@ impl Workspace {
             self.migration_verify_retry_at = std::time::Instant::now();
         }
 
-        for result in self.flow_browser.take_bookmark_import_results() {
-            if self.migration_import_pending.as_deref() == Some(result.request_id.as_str()) {
-                self.migration_import_pending = None;
+        for result in self.flow_browser.take_bookmark_operation_results() {
+            if self
+                .favorite_add_in_flight
+                .as_ref()
+                .is_some_and(|request| request.request_id == result.request_id)
+            {
+                if let Some(request) = self.favorite_add_in_flight.take() {
+                    let error = result.error.map(bookmark_operation_error).or_else(|| {
+                        result
+                            .item_id
+                            .is_none()
+                            .then(|| "Le Navigateur n’a pas confirmé le favori.".to_owned())
+                    });
+                    self.favorite_add_form
+                        .finish_submission(&request.url, error);
+                    self.bookmarks_sync.retry();
+                    self.sites_screen_requested = true;
+                }
+            } else if self.favorite_folder_ensure_in_flight.as_deref()
+                == Some(result.request_id.as_str())
+            {
+                self.favorite_folder_ensure_in_flight = None;
+                let error = result.error.map(bookmark_operation_error).or_else(|| {
+                    result
+                        .item_id
+                        .is_none()
+                        .then(|| "Chromium n’a pas confirmé le dossier.".to_owned())
+                });
+                self.favorite_add_form.folder_ensure_result(error);
+                self.bookmarks_sync.retry();
+            } else if result.request_id.starts_with("site-content-") {
+                self.last_error = Some(
+                    "Résultat Chromium reçu pour une préparation de favoris obsolète.".to_owned(),
+                );
+            } else {
+                if self.migration_import_pending.as_deref() == Some(result.request_id.as_str()) {
+                    self.migration_import_pending = None;
+                }
+                self.migration_pending_accept.push_back((
+                    result.request_id,
+                    result.item_id,
+                    result.error.map(bookmark_operation_error),
+                ));
             }
-            self.migration_pending_accept.push_back((
-                result.request_id,
-                result.bookmark_id,
-                result.error,
-            ));
         }
 
         match self.legacy_bookmarks_migration.take_accept_ack() {
@@ -2742,6 +2818,39 @@ impl Workspace {
         ) && self.flow_browser.active_session_id() == Some("default");
         if !on_bookmarks_page {
             return;
+        }
+
+        if let Some(request_id) = self.favorite_folder_ensure_pending.clone() {
+            match self
+                .flow_browser
+                .ensure_site_content_folder(request_id.clone())
+            {
+                Ok(true) => {
+                    self.favorite_folder_ensure_pending = None;
+                    self.favorite_folder_ensure_in_flight = Some(request_id);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    self.favorite_folder_ensure_pending = None;
+                    self.favorite_add_form.folder_ensure_result(Some(error));
+                }
+            }
+        }
+
+        if let Some(request) = self.favorite_add_to_submit.clone() {
+            match self.flow_browser.import_bookmark(&request) {
+                Ok(true) => {
+                    self.favorite_add_to_submit = None;
+                    self.favorite_add_in_flight = Some(request);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    self.favorite_add_to_submit = None;
+                    self.favorite_add_form
+                        .finish_submission(&request.url, Some(error));
+                    self.sites_screen_requested = true;
+                }
+            }
         }
 
         if migration_state == "running"
@@ -3199,7 +3308,7 @@ impl Workspace {
             .show(ui, |ui| {
                 ui.heading("Sites et médias");
                 ui.label("Recherche de vidéos et d’images pour le projet actif.");
-                ui.small("Navigateur, favoris et sélection Flow : panneau droit → Navigateur.");
+                ui.small("Gestion des favoris et sélection Flow : panneau droit → Navigateur.");
                 ui.add_space(8.0);
                 if project_id.trim().is_empty() {
                     ui.colored_label(
@@ -3209,18 +3318,43 @@ impl Workspace {
                     ui.add_space(6.0);
                 }
 
-                if ui.available_width() >= 960.0 {
-                    ui.columns(2, |columns| {
-                        crate::ui_theme::workspace_panel(&mut columns[0], |panel| {
-                            self.search_panel(panel, project_id)
-                        });
-                        crate::ui_theme::workspace_panel(&mut columns[1], |panel| {
-                            self.tasks_panel(panel, project_id)
-                        });
+                if let Some((favorites_width, tasks_width)) =
+                    workspace_layout::column_widths(ui.available_width())
+                {
+                    crate::ui_theme::workspace_panel(ui, |panel| {
+                        self.search_panel(panel, project_id, true)
+                    });
+                    ui.add_space(10.0);
+                    let row_height = (ui.clip_rect().bottom() - ui.cursor().top()).max(360.0);
+                    ui.horizontal_top(|row| {
+                        row.spacing_mut().item_spacing.x = 0.0;
+                        row.allocate_ui_with_layout(
+                            egui::vec2(favorites_width, row_height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |left| {
+                                crate::ui_theme::workspace_panel(left, |panel| {
+                                    self.favorites_panel(panel)
+                                });
+                            },
+                        );
+                        row.add_space(workspace_layout::COLUMN_GAP);
+                        row.allocate_ui_with_layout(
+                            egui::vec2(tasks_width, row_height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |right| {
+                                crate::ui_theme::workspace_panel(right, |panel| {
+                                    self.tasks_panel(panel, project_id)
+                                });
+                            },
+                        );
                     });
                 } else {
                     crate::ui_theme::workspace_panel(ui, |panel| {
-                        self.search_panel(panel, project_id)
+                        self.search_panel(panel, project_id, false)
+                    });
+                    ui.add_space(10.0);
+                    crate::ui_theme::workspace_panel(ui, |panel| {
+                        self.favorites_panel(panel)
                     });
                     ui.add_space(10.0);
                     crate::ui_theme::workspace_panel(ui, |panel| {
@@ -3228,6 +3362,67 @@ impl Workspace {
                     });
                 }
             });
+    }
+
+    fn favorites_panel(&mut self, ui: &mut egui::Ui) {
+        let snapshot = self.bookmarks_sync.snapshot();
+        match favorites_panel::show(ui, &snapshot, &mut self.favorite_add_form) {
+            Some(favorites_panel::Action::Manage) => {
+                self.open_native_bookmark_manager();
+                self.favorite_add_form.begin_folder_ensure();
+                self.favorite_folder_ensure_pending = Some(format!(
+                    "site-content-folder-{}",
+                    uuid::Uuid::new_v4().simple()
+                ));
+                self.favorite_folder_ensure_in_flight = None;
+                self.browser_screen_requested = true;
+            }
+            Some(favorites_panel::Action::Retry) => self.bookmarks_sync.retry(),
+            Some(favorites_panel::Action::Open(url)) => match normalize_navigation_url(&url) {
+                Ok(url) => {
+                    self.address = url.to_string();
+                    self.address_edited = false;
+                    self.open_requested = true;
+                    self.pending_navigation = None;
+                    #[cfg(windows)]
+                    {
+                        self.restore_snapshot_requested = false;
+                        self.pending_address_page_selection = None;
+                        self.pending_address_new_page = false;
+                    }
+                    self.last_error = None;
+                    self.last_notice =
+                        Some("Le site sera ouvert dans le Navigateur intégré.".to_owned());
+                    self.browser_screen_requested = true;
+                }
+                Err(error) => self.last_error = Some(error),
+            },
+            Some(favorites_panel::Action::Submit { title, url }) => {
+                if self.favorite_add_to_submit.is_some() || self.favorite_add_in_flight.is_some() {
+                    self.favorite_add_form
+                        .validation_error("Un ajout de favori est déjà en cours.".to_owned());
+                } else {
+                    match bookmarks::ImportRequest::for_site_content(&title, &url) {
+                        Ok(request) => {
+                            self.favorite_add_form.begin_submission();
+                            self.favorite_add_to_submit = Some(request);
+                            self.open_native_bookmark_manager();
+                            self.browser_screen_requested = true;
+                        }
+                        Err(error) => self.favorite_add_form.validation_error(error),
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub fn take_browser_screen_request(&mut self) -> bool {
+        std::mem::take(&mut self.browser_screen_requested)
+    }
+
+    pub fn take_sites_screen_request(&mut self) -> bool {
+        std::mem::take(&mut self.sites_screen_requested)
     }
 
     fn browser_panel_header_ui(
@@ -3464,7 +3659,7 @@ impl Workspace {
 
         let navigation_enabled = self.navigation_controls_enabled();
         let native_navigation = self.flow_mode && self.flow_browser.native_navigation_ready();
-        let flow_context_enabled = !native_navigation || navigation_enabled;
+        let flow_context_enabled = self.flow_mode && (!native_navigation || navigation_enabled);
         if native_navigation && self.address_focus_requested && !self.pending_address_new_page {
             if let Err(error) = self.flow_browser.focus_native_address() {
                 self.last_error = Some(error);
@@ -3546,11 +3741,17 @@ impl Workspace {
             }
         }
 
+        let stacked_toolbar = main_rect.width() - 40.0 < BROWSER_FLOW_TOOLBAR_STACK_BREAKPOINT;
+        let header_height = if stacked_toolbar {
+            BROWSER_FLOW_TOOLBAR_STACKED_HEIGHT
+        } else {
+            BROWSER_FLOW_TOOLBAR_SINGLE_ROW_HEIGHT
+        };
         let header_rect = egui::Rect::from_min_max(
             main_rect.left_top(),
             egui::pos2(
                 main_rect.right(),
-                (main_rect.top() + 66.0).min(main_rect.bottom()),
+                (main_rect.top() + header_height).min(main_rect.bottom()),
             ),
         );
         let body_rect = egui::Rect::from_min_max(
@@ -3578,6 +3779,7 @@ impl Workspace {
             navigation_enabled,
             flow_context_enabled,
             show_return_to_previous,
+            stacked_toolbar,
         );
 
         let mut transient = ui.new_child(
@@ -3607,7 +3809,7 @@ impl Workspace {
         if !native_navigation {
             transient.add_space(4.0);
             transient.horizontal_wrapped(|row| {
-                row.add_enabled_ui(navigation_enabled, |row| {
+                row.add_enabled_ui(!self.flow_mode || navigation_enabled, |row| {
                     self.browser_navigation_ui(row, host, true)
                 });
             });
@@ -3660,36 +3862,89 @@ impl Workspace {
         navigation_enabled: bool,
         flow_context_enabled: bool,
         show_return_to_previous: bool,
+        stacked_toolbar: bool,
     ) -> bool {
-        let (flow_rect, _) = ui.allocate_exact_size(egui::vec2(66.0, 32.0), egui::Sense::hover());
-        ui.painter()
-            .rect_filled(flow_rect, egui::CornerRadius::same(8), NAVIGATOR_PLUM_PILL);
-        ui.painter().rect_stroke(
-            flow_rect,
-            egui::CornerRadius::same(8),
-            egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().circle_filled(
-            egui::pos2(flow_rect.left() + 14.0, flow_rect.center().y),
-            4.0,
-            egui::Color32::from_rgb(99, 196, 141),
-        );
-        ui.painter().text(
-            egui::pos2(flow_rect.left() + 25.0, flow_rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            "FLOW",
-            egui::FontId::proportional(9.0),
-            egui::Color32::from_rgb(247, 242, 248),
-        );
-        ui.add_space(24.0);
-        let action_width = if show_return_to_previous {
-            164.0
-        } else {
-            120.0
+        let draw_flow_pill = |pill: &mut egui::Ui| {
+            let (flow_rect, _) =
+                pill.allocate_exact_size(egui::vec2(66.0, 32.0), egui::Sense::hover());
+            pill.painter()
+                .rect_filled(flow_rect, egui::CornerRadius::same(8), NAVIGATOR_PLUM_PILL);
+            pill.painter().rect_stroke(
+                flow_rect,
+                egui::CornerRadius::same(8),
+                egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE),
+                egui::StrokeKind::Inside,
+            );
+            pill.painter().circle_filled(
+                egui::pos2(flow_rect.left() + 14.0, flow_rect.center().y),
+                4.0,
+                egui::Color32::from_rgb(99, 196, 141),
+            );
+            pill.painter().text(
+                egui::pos2(flow_rect.left() + 25.0, flow_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "FLOW",
+                egui::FontId::proportional(9.0),
+                egui::Color32::from_rgb(247, 242, 248),
+            );
         };
-        let minimum_target_width = if show_return_to_previous { 150.0 } else { 64.0 };
-        let target_width = (ui.available_width() - action_width).clamp(minimum_target_width, 280.0);
+
+        if stacked_toolbar {
+            ui.vertical(|header| {
+                header.add_space(8.0);
+                header.horizontal(|row| {
+                    draw_flow_pill(row);
+                    row.add_space(24.0);
+                    let target_width = row.available_width().min(280.0);
+                    self.navigator_toolbar_project_target_ui(row, target_width);
+                });
+                header.add_space(4.0);
+                let actions_width = header.available_width();
+                header
+                    .allocate_ui_with_layout(
+                        egui::vec2(actions_width, 32.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |actions| {
+                            self.navigator_toolbar_actions_ui(
+                                actions,
+                                navigation_enabled,
+                                flow_context_enabled,
+                                show_return_to_previous,
+                            )
+                        },
+                    )
+                    .inner
+            })
+            .inner
+        } else {
+            ui.horizontal(|row| {
+                draw_flow_pill(row);
+                row.add_space(24.0);
+                let target_width = (row.available_width()
+                    - BROWSER_FLOW_TOOLBAR_ACTIONS_WIDTH
+                    - BROWSER_FLOW_TOOLBAR_ACTIONS_GAP)
+                    .clamp(160.0, 280.0);
+                self.navigator_toolbar_project_target_ui(row, target_width);
+                row.add_space(BROWSER_FLOW_TOOLBAR_ACTIONS_GAP);
+                row.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |actions| {
+                        self.navigator_toolbar_actions_ui(
+                            actions,
+                            navigation_enabled,
+                            flow_context_enabled,
+                            show_return_to_previous,
+                        )
+                    },
+                )
+                .inner
+            })
+            .inner
+        }
+    }
+
+    #[cfg(windows)]
+    fn navigator_toolbar_project_target_ui(&mut self, ui: &mut egui::Ui, target_width: f32) {
         ui.allocate_ui_with_layout(
             egui::vec2(target_width, 42.0),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -3700,92 +3955,97 @@ impl Workspace {
                 self.flow_browser.browser_screen_project_target_ui(target);
             },
         );
+    }
+
+    #[cfg(windows)]
+    fn navigator_toolbar_actions_ui(
+        &mut self,
+        actions: &mut egui::Ui,
+        navigation_enabled: bool,
+        flow_context_enabled: bool,
+        show_return_to_previous: bool,
+    ) -> bool {
         let mut return_to_previous = false;
         let dock_overlay_open =
             !show_return_to_previous && self.browser_tab_rail.dock_overlay_is_open();
-        ui.with_layout(
-            egui::Layout::right_to_left(egui::Align::Center),
-            |actions| {
-                if show_return_to_previous {
-                    let return_button = actions.add(
-                        egui::Button::new("")
-                            .min_size(egui::vec2(32.0, 32.0))
-                            .fill(NAVIGATOR_PLUM)
-                            .stroke(egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE))
-                            .corner_radius(egui::CornerRadius::same(7)),
-                    );
-                    crate::shell_icons::paint(
-                        actions.painter(),
-                        return_button.rect.shrink(8.0),
-                        crate::shell_icons::Icon::Back,
-                        egui::Color32::from_rgb(245, 237, 247),
-                    );
-                    return_to_previous = return_button
-                        .on_hover_text("Revenir à l’écran précédent")
-                        .clicked();
-                    actions.add_space(12.0);
+        if show_return_to_previous {
+            let return_button = actions.add(
+                egui::Button::new("")
+                    .min_size(egui::vec2(32.0, 32.0))
+                    .fill(NAVIGATOR_PLUM)
+                    .stroke(egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE))
+                    .corner_radius(egui::CornerRadius::same(7)),
+            );
+            crate::shell_icons::paint(
+                actions.painter(),
+                return_button.rect.shrink(8.0),
+                crate::shell_icons::Icon::Back,
+                egui::Color32::from_rgb(245, 237, 247),
+            );
+            return_to_previous = return_button
+                .on_hover_text("Revenir à l’écran précédent")
+                .clicked();
+            actions.add_space(12.0);
+        } else {
+            let sessions_and_tabs = crate::shell_icons::toolbar_icon_button(
+                actions,
+                crate::shell_icons::Icon::Navigation,
+                true,
+                "Sessions et onglets",
+                if dock_overlay_open {
+                    "Fermer les sessions et onglets"
                 } else {
-                    let sessions_and_tabs = crate::shell_icons::toolbar_icon_button(
-                        actions,
-                        crate::shell_icons::Icon::Navigation,
-                        true,
-                        "Sessions et onglets",
-                        if dock_overlay_open {
-                            "Fermer les sessions et onglets"
-                        } else {
-                            "Afficher les sessions et onglets"
-                        },
-                        egui::vec2(32.0, 32.0),
-                        if dock_overlay_open {
-                            egui::Color32::WHITE
-                        } else {
-                            NAVIGATOR_PLUM
-                        },
-                        egui::Stroke::new(
-                            1.0,
-                            if dock_overlay_open {
-                                egui::Color32::from_rgb(229, 223, 231)
-                            } else {
-                                NAVIGATOR_PLUM_EDGE
-                            },
-                        ),
-                        if dock_overlay_open {
-                            NAVIGATOR_PLUM
-                        } else {
-                            egui::Color32::from_rgb(245, 237, 247)
-                        },
-                    );
-                    if sessions_and_tabs.clicked() {
-                        self.browser_tab_rail.toggle_dock_overlay();
-                    }
-                    actions.add_space(12.0);
-                }
-                let favorites = crate::shell_icons::toolbar_icon_button(
-                    actions,
-                    crate::shell_icons::Icon::Bookmark,
-                    navigation_enabled,
-                    "Favoris",
-                    "Ouvrir les favoris gérés par le navigateur",
-                    egui::vec2(32.0, 32.0),
-                    egui::Color32::WHITE,
-                    egui::Stroke::new(1.0, egui::Color32::from_rgb(229, 223, 231)),
-                    if navigation_enabled {
-                        NAVIGATOR_PLUM
+                    "Afficher les sessions et onglets"
+                },
+                egui::vec2(32.0, 32.0),
+                if dock_overlay_open {
+                    egui::Color32::WHITE
+                } else {
+                    NAVIGATOR_PLUM
+                },
+                egui::Stroke::new(
+                    1.0,
+                    if dock_overlay_open {
+                        egui::Color32::from_rgb(229, 223, 231)
                     } else {
-                        NAVIGATOR_MUTED
+                        NAVIGATOR_PLUM_EDGE
                     },
-                );
-                if favorites.clicked() {
-                    self.open_native_bookmark_manager();
-                }
-                actions.add_space(12.0);
-                actions.spacing_mut().item_spacing.x = 12.0;
-                actions.add_enabled_ui(flow_context_enabled, |actions| {
-                    self.flow_browser
-                        .browser_screen_media_toolbar_rtl_ui(actions)
-                });
+                ),
+                if dock_overlay_open {
+                    NAVIGATOR_PLUM
+                } else {
+                    egui::Color32::from_rgb(245, 237, 247)
+                },
+            );
+            if sessions_and_tabs.clicked() {
+                self.browser_tab_rail.toggle_dock_overlay();
+            }
+            actions.add_space(12.0);
+        }
+        let favorites = crate::shell_icons::toolbar_icon_button(
+            actions,
+            crate::shell_icons::Icon::Bookmark,
+            navigation_enabled,
+            "Favoris",
+            "Ouvrir les favoris gérés par le navigateur",
+            egui::vec2(32.0, 32.0),
+            egui::Color32::WHITE,
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(229, 223, 231)),
+            if navigation_enabled {
+                NAVIGATOR_PLUM
+            } else {
+                NAVIGATOR_MUTED
             },
         );
+        if favorites.clicked() {
+            self.open_native_bookmark_manager();
+        }
+        actions.add_space(12.0);
+        actions.spacing_mut().item_spacing.x = 12.0;
+        actions.add_enabled_ui(flow_context_enabled, |actions| {
+            self.flow_browser
+                .browser_screen_media_toolbar_rtl_ui(actions)
+        });
         return_to_previous
     }
 
@@ -3817,7 +4077,7 @@ impl Workspace {
         #[cfg(not(windows))]
         let inline_flow_context = false;
         #[cfg(windows)]
-        let flow_context_enabled = !native_navigation || navigation_enabled;
+        let flow_context_enabled = self.flow_mode && (!native_navigation || navigation_enabled);
         #[cfg(not(windows))]
         let flow_context_enabled = true;
         let return_to_previous = self.browser_panel_header_ui(
@@ -3829,7 +4089,7 @@ impl Workspace {
         );
         #[cfg(windows)]
         if !native_navigation {
-            ui.add_enabled_ui(navigation_enabled, |ui| {
+            ui.add_enabled_ui(!self.flow_mode || navigation_enabled, |ui| {
                 ui.horizontal_wrapped(|ui| self.browser_navigation_ui(ui, host, true));
             });
         }
@@ -4050,6 +4310,7 @@ impl Workspace {
             }
         }
         if let Some(page_id) = actions.close_page {
+            self.flow_mode = true;
             if active_page_id == Some(page_id) {
                 self.address_edited = false;
             }
@@ -4062,7 +4323,60 @@ impl Workspace {
         }
     }
 
-    fn search_panel(&mut self, ui: &mut egui::Ui, project_id: &str) {
+    fn search_panel(&mut self, ui: &mut egui::Ui, project_id: &str, horizontal_band: bool) {
+        if horizontal_band && self.selected_provider == "meta-ai" {
+            let mut selected_provider = self.selected_provider.clone();
+            ui.columns(3, |columns| {
+                columns[0].vertical(|intro| {
+                    intro.heading("Recherche de médias");
+                    intro.label(
+                        "Trouve des vidéos ou des images avec le fournisseur sélectionné.",
+                    );
+                });
+                columns[1].vertical(|provider_ui| {
+                    provider_ui.label("Fournisseur d’agent");
+                    egui::ComboBox::from_id_salt("sites-agent-provider")
+                        .selected_text(
+                            provider(&selected_provider)
+                                .map(|item| item.title)
+                                .unwrap_or("Choisir"),
+                        )
+                        .show_ui(provider_ui, |ui| {
+                            for item in PROVIDERS {
+                                ui.selectable_value(
+                                    &mut selected_provider,
+                                    item.id.to_owned(),
+                                    item.title,
+                                );
+                            }
+                        });
+                    provider_ui.small(
+                        "La navigation et la gestion des favoris sont dans le panneau droit, onglet Navigateur.",
+                    );
+                });
+                columns[2].label(
+                    "Connecte-toi dans le Navigateur du panneau droit. L’envoi de prompts et la récupération des originaux restent désactivés jusqu’à la validation du parcours connecté.",
+                );
+            });
+            if selected_provider != self.selected_provider {
+                self.selected_provider = selected_provider;
+                self.api_key_input.clear();
+            }
+            if let Some(error) = &self.last_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if let Some(error) = &self.database_error_message {
+                if self.last_error.as_deref() != Some(error.as_str()) {
+                    ui.colored_label(crate::ui_theme::error(ui), error);
+                }
+            }
+            if let Some(notice) = &self.last_notice {
+                ui.small(notice);
+            }
+            ui.separator();
+            return;
+        }
+
         ui.heading("Recherche de médias");
         ui.label("Trouve des vidéos ou des images avec le fournisseur sélectionné.");
         let mut selected_provider = self.selected_provider.clone();
@@ -4084,7 +4398,7 @@ impl Workspace {
             self.selected_provider = selected_provider;
             self.api_key_input.clear();
         }
-        ui.small("La navigation et les favoris du navigateur sont dans le panneau droit, onglet Navigateur.");
+        ui.small("La navigation et la gestion des favoris sont dans le panneau droit, onglet Navigateur.");
         match self.selected_provider.as_str() {
             "pexels" | "pixabay" => {
                 let key_status = api_key_saved(&self.selected_provider)
@@ -4319,6 +4633,7 @@ impl Workspace {
     #[cfg(windows)]
     fn should_request_initial_browser_home(&self) -> bool {
         if self.browser.was_opened
+            || self.flow_browser.background_requested()
             || !self.flow_browser.pages().is_empty()
             || self.flow_browser.has_page_view()
             || self.flow_browser.has_pending_startup_contents()
@@ -4331,6 +4646,13 @@ impl Workspace {
 
     #[cfg(windows)]
     fn request_browser_home_if_missing(&mut self) {
+        if self.flow_browser.background_requested() {
+            // Opening the Browser route reveals the session prepared by the
+            // application loop; it must not be mistaken for a missing page and
+            // replaced with another startup request.
+            self.flow_mode = true;
+            return;
+        }
         if self.browser.was_opened
             || !self.flow_browser.pages().is_empty()
             || self.flow_browser.has_page_view()
@@ -4365,12 +4687,14 @@ impl Workspace {
         frame: &eframe::Frame,
         visible: bool,
         rect: Option<egui::Rect>,
+        primary_section_popup_open: bool,
         host: &mut EmbeddedWebViewHost,
     ) {
+        self.flow_browser.request_background_start();
         if !visible {
             self.browser_was_visible = false;
             self.browser.sync(false, None, host, false);
-            if let Err(error) = self.flow_browser.sync(ctx, frame, false, false, None) {
+            if let Err(error) = self.flow_browser.sync(ctx, frame, true, false, false, None) {
                 self.last_error = Some(error);
             }
             return;
@@ -4386,7 +4710,8 @@ impl Workspace {
             .or_else(|| self.open_requested.then_some(self.address.as_str()));
         if let Some(request) = request {
             self.restore_snapshot_requested = false;
-            if let Some(destination) = flow_browser::destination(request) {
+            let destination = flow_browser::destination(request);
+            if let Some(destination) = destination {
                 let previous_page = self
                     .flow_browser
                     .has_page_view()
@@ -4414,9 +4739,7 @@ impl Workspace {
                     None
                 };
             } else {
-                if self.flow_mode
-                    && let Err(error) = normalize_navigation_url(request)
-                {
+                if let Err(error) = normalize_navigation_url(request) {
                     self.pending_navigation = None;
                     self.open_requested = false;
                     self.last_error = Some(error);
@@ -4426,12 +4749,13 @@ impl Workspace {
                 self.flow_mode = false;
             }
         }
-        let popup_open = egui::Popup::is_any_open(ctx)
+        let popup_open = (egui::Popup::is_any_open(ctx) && !primary_section_popup_open)
             || ctx.memory(|memory| memory.top_modal_layer().is_some());
         let hide_viewport_for_overlay = self.browser_tab_rail.should_hide_viewport_for_overlay();
         if let Err(error) = self.flow_browser.sync(
             ctx,
             frame,
+            true,
             self.flow_mode,
             self.flow_mode && !popup_open && !hide_viewport_for_overlay,
             rect,
@@ -4473,7 +4797,9 @@ impl Workspace {
                     self.address_edited = false;
                     self.last_error = None;
                 }
-                Err(error) => self.last_error = Some(error),
+                Err(error) => {
+                    self.last_error = Some(error);
+                }
             }
         }
         if self.open_requested {
@@ -4515,6 +4841,7 @@ impl Workspace {
         _frame: &eframe::Frame,
         _visible: bool,
         _rect: Option<egui::Rect>,
+        _primary_section_popup_open: bool,
         _host: &mut EmbeddedWebViewHost,
     ) {
     }
@@ -4892,7 +5219,7 @@ fn self_dummy_browser_event(
 mod tests {
     use super::{
         SiteJobFailureCode, SiteRequest, SitesPollResult, SupervisorFailurePersist,
-        ValidatedAction, blocked_navigation_message, claim_next_job,
+        ValidatedAction, Workspace, blocked_navigation_message, claim_next_job,
         classify_supervisor_failure_row, cleanup_after_failure, cleanup_partial_downloads,
         clear_recovered_flow_poll_error, combine_secondary_error, enqueue_validated,
         existing_request_response, get_job, hash_existing_download, host_allowed,
@@ -4910,6 +5237,19 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct FailingReader;
+
+    #[cfg(windows)]
+    #[test]
+    fn browser_entry_reveals_the_prepared_session_without_reissuing_home_navigation() {
+        let mut sites = Workspace::default();
+        sites.flow_browser.request_background_start();
+
+        sites.request_browser_home_if_missing();
+
+        assert!(sites.flow_mode);
+        assert!(!sites.open_requested);
+        assert!(!sites.restore_snapshot_requested);
+    }
 
     #[test]
     fn changing_sites_project_invalidates_other_jobs_and_same_project_refresh_keeps_cache() {

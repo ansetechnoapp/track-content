@@ -10,11 +10,40 @@ Ce fichier rassemble l’analyse de la machine et les outils gratuits/open sourc
 - Système : Windows 11 Pro 64 bits
 - Processeur : Intel Core i5-8365U, 4 cœurs / 8 threads
 - Mémoire : environ 32 Go de RAM
-- Carte graphique : Intel UHD Graphics 620, graphique intégré, environ 1 Go de mémoire partagée
-- Stockage visible : environ 85 Go libres sur C: et 33 Go libres sur F:
+- Carte graphique : Intel UHD Graphics 620 intégré, utilisant la mémoire système; le champ WMI `AdapterRAM` de 1 Gio ne mesure pas le budget total de mémoire graphique partagée
+- Stockage visible à la nouvelle lecture : environ 84,51 Go libres sur C: et 50,96 Go libres sur F:
 - Un SSD physique d’environ 954 Go est détecté ; vérifier son volume avant d’y stocker les rushs.
 
-### Logiciels déjà présents
+### Choix du moteur graphique — audit du 19 octobre 2026
+
+Inventaire local relu dans cette session avec `Get-CimInstance` (`Win32_ComputerSystem`, `Win32_Processor`, `Win32_OperatingSystem`, `Win32_VideoController`, `Win32_DiskDrive`, `Win32_LogicalDisk`). Ce relevé décrit le matériel et les ressources disponibles, pas un benchmark de rendu.
+
+| Élément relevé | Capacité et conséquence |
+|---|---|
+| HP ProBook 640 G5, Windows 11 Pro `10.0.26200` | Poste portable Windows; viser un pipeline GPU intégré compatible avec la WebView2 du logiciel |
+| Intel Core i5-8365U, 4 cœurs / 8 processeurs logiques | CPU adapté à l’orchestration et aux compositions modérées; fréquence soutenue et performances sous charge non mesurées |
+| 34 064 990 208 octets de RAM physique, soit 31,73 Gio (classe 32 Go) | Mémoire confortable pour les médias et caches; environ 15 Gio disponibles lors du premier relevé, valeur variable |
+| Intel UHD Graphics 620, pilote `31.0.101.2140` | Seul GPU matériel relevé; les entrées `MS Idd Device` sont des adaptateurs d’affichage et ne prouvent pas un GPU de calcul supplémentaire. Les ressources GPU et CPU partagent la mémoire et la puissance du portable |
+| Fanxiang S101 1 To et SKHynix 256 Go; carte SDXC distincte | Stockage physique identifié; ne pas déduire la correspondance disque/volume sans la relever |
+| C: 84 510 892 032 octets libres; F: 50 960 949 248 | Environ 78,7 Gio et 47,5 Gio libres au relevé; réserver la place des sources et exports avant calcul |
+
+**Choix retenu pour remplacer le dessin principal Canvas 2D : PixiJS 8 avec WebGL 2**, en conservant WebCodecs pour l’encodage. C’est un choix d’architecture adapté au motion design 2D et au GPU intégré, à qualifier dans l’application. La règle exécutoire et les conditions de migration appartiennent uniquement au [fichier 08](memory/agents/08-remotion-hyperframes.md).
+
+| Option comparée | Intérêt visuel et décision pour ce poste |
+|---|---|
+| Canvas 2D direct | Très adapté aux textes, tracés et illustrations simples. Peut produire une excellente image; ses API ne donnent pas directement un graphe de scène et des shaders personnalisés. Conserver les productions existantes comme références |
+| **PixiJS 8 / WebGL 2** | Graphe de scène 2D, sprites, meshes, masques, filtres et traitements GPU. Meilleur compromis retenu pour enrichir les scènes sans imposer un moteur 3D à toutes les vidéos; les effets restent à dimensionner pour l’UHD 620 |
+| PixiJS / WebGPU | Potentiel de calcul GPU moderne, mais le guide officiel consulté recommande encore WebGL en production et classe WebGPU expérimental. Aucun gain mesuré ici; ne pas en faire la base de cette migration |
+| Three.js / WebGL 2 | Pertinent pour une vraie scène 3D avec caméra, géométrie et éclairage. Complément spécialisé possible; peu justifié comme remplacement universel des titres et infographies 2D |
+| Rendu 3D lourd ou path tracing | Peut viser une autre esthétique, avec des temps de calcul potentiellement importants sur ce poste sans GPU dédié. Non retenu comme moteur principal de motion design |
+
+Les avantages visuels recherchés sont les déformations, les révélations par masque, les particules et les filtres composés. Ils ne rendent pas automatiquement une vidéo plus belle : typographie, composition, rythme et direction artistique restent décisifs. Le filtrage, les textures trop grandes et les passes plein écran peuvent saturer l’UHD 620. Réutiliser les textures et limiter les zones filtrées avant d’augmenter les effets.
+
+**Limites vérifiées :** `node native/track-content-desktop/agent-control.mjs status` a renvoyé `running:false`, sans session. La disponibilité effective de WebGL 2, le renderer ANGLE, les limites de textures, l’anticrénelage et le passage WebGL → WebCodecs n’ont donc pas été sondés dans la WebView2 intégrée. PixiJS n’apparaît pas dans `package.json` ou `pnpm-lock.yaml` au relevé. Aucun renderer GPU n’a été installé, aucun benchmark ou rendu comparatif n’a été exécuté. Ce choix ne constitue pas une preuve de gain de vitesse, de qualité, ou de capacité à rendre la livraison en temps réel.
+
+Sources primaires consultées : [renderers PixiJS](https://pixijs.com/8.x/guides/components/renderers), [filtres et modes de fusion](https://pixijs.com/8.x/guides/components/filters), [conseils de performance](https://pixijs.com/8.x/guides/concepts/performance-tips), [Three.js WebGLRenderer](https://threejs.org/docs/pages/WebGLRenderer.html), [WebCodecs W3C](https://www.w3.org/TR/webcodecs/). Le classement ci-dessus est une appréciation d’adéquation au projet à partir de ces capacités et du matériel relevé, pas le résultat d’un essai comparatif.
+
+### Logiciels déjà présents — inventaire historique, non réaudité ici
 
 - Node.js 22.23.2
 - pnpm 10.25.0 (gestionnaire autorisé pour ce projet)
@@ -71,7 +100,7 @@ La limite principale est l’absence de carte graphique dédiée. La RAM est suf
 | Analyse et contrôle média | **FFmpeg**, FFprobe | Convertir les médias et contrôler codecs, résolution, cadence et pistes; jamais monter |
 | Enregistrement d’écran | **OBS Studio** | Capturer l’écran, une webcam ou une présentation |
 | Animation programmée | **Motion Canvas**, Manim Community | Créer des animations avec TypeScript ou Python |
-| Composition vidéo HTML | **HyperFrames** | Générer les séquences de motion design du projet à partir de HTML, CSS/Tailwind et GSAP |
+| Composition graphique vidéo | **PixiJS / WebGL 2 + WebCodecs** (cible, intégration à qualifier) | Voir le [contrat moteur](memory/agents/08-remotion-hyperframes.md); les sources HyperFrames et Canvas 2D restent des références de migration |
 | Sous-titres | **Subtitle Edit** | Créer, corriger et synchroniser les sous-titres |
 | Transcription locale | **whisper.cpp**, Vosk | Transformer la voix en texte sans abonnement |
 | Classification audio | **inaSpeechSegmenter** | Classer localement les zones en parole, musique, bruit ou silence avant la confirmation Whisper ; utiliser un environnement Python 3.13 CPU |

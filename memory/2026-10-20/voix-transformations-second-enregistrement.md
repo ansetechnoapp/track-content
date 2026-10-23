@@ -1,0 +1,7 @@
+# Essai des deux transformations sur le second enregistrement
+
+Après confusion sur la suite, l'agent applique directement le test proposé. Les deux transformations grave/claire v10 sont rendues depuis `audio-2-naturel.wav`, c'est-à-dire la variante nettoyée antérieure du deuxième WhatsApp. Ce test compare les deux changements de hauteur sur la même seconde prise ; il ne constitue pas une validation des deux recettes complètes v8 pour de futures prises.
+
+La v10 grave et claire utilisent PSOLA à une seule passe, formants et durée conservés, +/-3 demi-tons nominaux, EQ légère et gain adapté. Contrôles de pitch/durée/amplitude puis MP3 décodés intégralement ; niveaux de sortie normalisés mesurés environ -22,12 et -22,13 LUFS, crêtes -3,86 et -3,30 dBTP ; LRA 3,4 LU. La première tentative de mesure a comparé le champ loudnorm d'entrée au niveau normalisé ; elle a été arrêtée, puis le validateur a été corrigé pour comparer les champs de sortie. Les fichiers intermédiaires erronés ont été remplacés avec des sorties validées.
+
+Livrables : `work/voice-review-2026-10-20/audio-2-v10-grave.mp3` et `audio-2-v10-claire.mp3`; WAV de même nom. L'utilisateur a validé les deux exemples le 20 octobre 2026 (« ok je valide »). Cette validation autorise leur réemploi comme base des profils, sans garantir par anticipation chaque nouvelle prise. Rapport : `work/voice-review-2026-10-20/audio-2-v10-report.json`.

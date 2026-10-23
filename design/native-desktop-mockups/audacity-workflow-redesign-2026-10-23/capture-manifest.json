@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "captured_date": "2026-10-23",
+  "captured_in": "Track Content Desktop live window",
+  "session_id": "00728961-98a9-4fd8-8b17-db9464773a1b",
+  "destination": "module:audio",
+  "viewport": { "width": 1280, "height": 820, "pixels_per_point": 1 },
+  "project": {
+    "title": "Une minute pour commencer",
+    "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+    "draftId": "94D1C057-99FA-46FE-BF50-E5D052FBC705"
+  },
+  "scope": "egui_framebuffer; embedded CEF page pixels are excluded",
+  "binary_sha256": null,
+  "binary_identity_note": "The live receipt did not include an executable hash; the GUI process had exited before a separate hash could be read.",
+  "captures": [
+    {
+      "file": "before-no-right-panel-live.png",
+      "right_panel_visible": false,
+      "snapshot_sha256": "296bf8c84b787644c1c3e201ded1c3fd300bdadce64222108b75461d9970918d"
+    },
+    {
+      "file": "before-right-panel-live.png",
+      "right_panel_visible": true,
+      "snapshot_sha256": "49b7155488011ad6d339ce367a8936d1b3308974409d83c48d8b733e06035bfc"
+    }
+  ]
+}

@@ -65,6 +65,10 @@ public static class BrowserWindowProbe {
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flag);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachState);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
@@ -88,6 +92,32 @@ public static class BrowserWindowProbe {
     [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool TerminateProcess(IntPtr process, uint exitCode);
     const uint PROCESS_QUERY_LIMITED_INFORMATION=0x1000, SYNCHRONIZE=0x100000, PROCESS_TERMINATE=1, WAIT_TIMEOUT=258;
+    static bool FocusWindow(IntPtr hwnd) {
+        var foreground=GetForegroundWindow();
+        uint targetPid, foregroundPid;
+        uint targetThread=GetWindowThreadProcessId(hwnd,out targetPid);
+        uint foregroundThread=foreground==IntPtr.Zero?0:GetWindowThreadProcessId(foreground,out foregroundPid);
+        uint currentThread=GetCurrentThreadId();
+        bool attachedForeground=false, attachedTarget=false;
+        try {
+            if(foregroundThread!=0 && foregroundThread!=currentThread)
+                attachedForeground=AttachThreadInput(currentThread,foregroundThread,true);
+            if(targetThread!=0 && targetThread!=currentThread && targetThread!=foregroundThread)
+                attachedTarget=AttachThreadInput(currentThread,targetThread,true);
+            for(int attempt=0;attempt<5;attempt++) {
+                if(IsIconic(hwnd))ShowWindow(hwnd,9);
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                SetActiveWindow(hwnd);
+                if(GetForegroundWindow()==hwnd)return true;
+                System.Threading.Thread.Sleep(80);
+            }
+            return GetForegroundWindow()==hwnd;
+        } finally {
+            if(attachedTarget)AttachThreadInput(currentThread,targetThread,false);
+            if(attachedForeground)AttachThreadInput(currentThread,foregroundThread,false);
+        }
+    }
     static readonly List<WindowInfo> pending = new List<WindowInfo>();
     static readonly ConcurrentQueue<EventNotice> eventQueue = new ConcurrentQueue<EventNotice>();
     static readonly ConcurrentQueue<string> callbackErrors = new ConcurrentQueue<string>();
@@ -154,6 +184,28 @@ public static class BrowserWindowProbe {
         }
         return chain.ToArray();
     }
+    static bool HasVerifiedRootAncestry(ProcessInfo candidate, HashSet<int> verifiedRoots) {
+        // ParentProcessId is only a PID, so Windows can report an unrelated
+        // process after that PID has been reused. Validate every live edge by
+        // creation time before adopting a process into the fixture tree.
+        var current=candidate;
+        var seen=new HashSet<int>();
+        for(int i=0;i<64;i++) {
+            if(current==null || !seen.Add(current.pid))return false;
+            long rootBirth;
+            if(verifiedRoots.Contains(current.pid))
+                return rootBirths.TryGetValue(current.pid,out rootBirth)&&current.started_ticks==rootBirth;
+            int parentPid;
+            if(!parents.TryGetValue(current.pid,out parentPid)||parentPid<1||parentPid==current.pid)return false;
+            int grandparentPid;
+            if(!parents.TryGetValue(parentPid,out grandparentPid))grandparentPid=0;
+            ProcessInfo parent;
+            if(!ReadIdentity(parentPid,grandparentPid,out parent)||!parent.alive)return false;
+            if(current.started_ticks<parent.started_ticks)return false;
+            current=parent;
+        }
+        return false;
+    }
     static bool ReadIdentity(IntPtr handle, int pid, int parentPid, out ProcessInfo info) {
         info=null;
         if(handle==IntPtr.Zero || WaitForSingleObject(handle,0)!=WAIT_TIMEOUT)return false;
@@ -201,7 +253,8 @@ public static class BrowserWindowProbe {
             // Win32 reports a disappeared/protected process as a failed query.
             // No ProcessModule getter is used; its .NET implementation raced
             // with short-lived CEF renderers even after a null/HasExited check.
-            if(ReadIdentity(pair.Key,pair.Value,out identity)&&identity.alive)owned[pair.Key]=identity;
+            if(ReadIdentity(pair.Key,pair.Value,out identity)&&identity.alive
+                &&HasVerifiedRootAncestry(identity,verifiedRoots))owned[pair.Key]=identity;
         }
     }
     public static void AddRoot(int pid) {
@@ -296,6 +349,7 @@ public static class BrowserWindowProbe {
         return currentRootWindow;
     }
     public static bool Minimized() { return IsIconic(AppWindow()); }
+    public static object Foreground() { var hwnd=GetForegroundWindow(); uint pid; GetWindowThreadProcessId(hwnd,out pid); return new { hwnd=hwnd.ToInt64(), pid=(int)pid }; }
     public static void Minimize() { ShowWindow(AppWindow(),6); }
     public static void Restore() { ShowWindow(AppWindow(),9); }
     public static void Close() { if(!PostMessage(AppWindow(),0x10,IntPtr.Zero,IntPtr.Zero))throw new Exception("WM_CLOSE failed."); }
@@ -307,20 +361,20 @@ public static class BrowserWindowProbe {
         }
         return green;
     }
-    public static CaptureInfo Capture(string file) {
+    public static CaptureInfo Capture(string file, bool screenOnly = false) {
         if(File.Exists(file))throw new Exception("Capture destination exists.");
         var hwnd=AppWindow(); RECT rect; GetWindowRect(hwnd,out rect);
         int width=rect.right-rect.left,height=rect.bottom-rect.top;
         if(width<1||height<1||width>8192||height>8192||IsIconic(hwnd))throw new Exception("Fixture window is not capturable.");
-        // Capture only the hosted Chrome child from the actual desktop before
+        // Capture only our viewport (Chrome extends beyond it for cropping), before
         // PrintWindow sends WM_PRINT to CEF. Skip it if another app covers the
         // fixture, so this diagnostic never saves unrelated desktop content.
-        SetForegroundWindow(hwnd);
+        if(!FocusWindow(hwnd))throw new Exception("Could not bring fixture app to the foreground for direct screen capture.");
         System.Threading.Thread.Sleep(120);
         var foreground=GetForegroundWindow(); uint foregroundPid; GetWindowThreadProcessId(foreground,out foregroundPid);
         WindowInfo visibleChrome=null;
         EnumChildWindows(hwnd,(child,arg)=>{
-            try { var info=Inspect(child,"capture-screen"); if(info.class_name=="Chrome_WidgetWin_1"&&info.visible)visibleChrome=info; }
+            try { var info=Inspect(child,"capture-screen"); if(info.class_name=="TrackContent.CefNativeViewport"&&info.visible)visibleChrome=info; }
             catch(Exception error) { CallbackError("EnumChildWindows desktop capture",error); }
             return true;
         },IntPtr.Zero);
@@ -330,12 +384,16 @@ public static class BrowserWindowProbe {
         string screenPath=null;
         int screenGreen=0;
         if(visibleChrome!=null && hitRootPid==(uint)currentRoot) {
-            screenPath=Path.ChangeExtension(file,null)+"-screen.png";
+            screenPath=screenOnly ? file : Path.ChangeExtension(file,null)+"-screen.png";
             using(var screen=new Bitmap(visibleChrome.width,visibleChrome.height)) {
                 using(var graphics=Graphics.FromImage(screen)) graphics.CopyFromScreen(visibleChrome.x,visibleChrome.y,0,0,screen.Size);
                 screen.Save(screenPath,ImageFormat.Png);
                 screenGreen=GreenPixels(screen);
             }
+        }
+        if(screenOnly) {
+            if(screenPath==null)throw new Exception("Native viewport is not unobscured; no screen-pixel proof is available.");
+            return new CaptureInfo{path=file,screen_path=screenPath,hwnd=hwnd.ToInt64(),foreground_hwnd=foreground.ToInt64(),foreground_pid=(int)foregroundPid,hit_root_hwnd=hitRoot.ToInt64(),hit_root_pid=(int)hitRootPid,screen_fixture_green_pixels=screenGreen,root_printed=false,width=visibleChrome.width,height=visibleChrome.height,fixture_green_pixels=screenGreen,printed_children=new long[0]};
         }
         var children=new List<long>(); bool printed; Exception captureError=null;
         using(var bitmap=new Bitmap(width,height)) {
@@ -405,12 +463,18 @@ try {
             try {
                 switch ($request.action) {
                     'root' { [BrowserWindowProbe]::AddRoot([int]$request.pid) }
-                    'snapshot' { $reply.windows = @([BrowserWindowProbe]::Windows()); $reply.processes = @([BrowserWindowProbe]::OwnedProcesses()) }
+                    'snapshot' { $reply.windows = @([BrowserWindowProbe]::Windows()); $reply.processes = @([BrowserWindowProbe]::OwnedProcesses()); $reply.foreground = [BrowserWindowProbe]::Foreground() }
                     'capture' {
                         $capturePath = [IO.Path]::GetFullPath([string]$request.path)
                         $outputRoot = [IO.Path]::GetFullPath((Join-Path $Directory '..')) + [IO.Path]::DirectorySeparatorChar
                         if (-not $capturePath.StartsWith($outputRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Capture must remain inside this run output.' }
                         $reply.capture = [BrowserWindowProbe]::Capture($capturePath)
+                    }
+                    'capture-screen' {
+                        $capturePath = [IO.Path]::GetFullPath([string]$request.path)
+                        $outputRoot = [IO.Path]::GetFullPath((Join-Path $Directory '..')) + [IO.Path]::DirectorySeparatorChar
+                        if (-not $capturePath.StartsWith($outputRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Capture must remain inside this run output.' }
+                        $reply.capture = [BrowserWindowProbe]::Capture($capturePath, $true)
                     }
                     'minimize' { [BrowserWindowProbe]::Minimize() }
                     'restore' { [BrowserWindowProbe]::Restore() }

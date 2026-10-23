@@ -1,5 +1,5 @@
 //! The CEF Chrome UI owns navigation, bookmarks and their visibility choice.
-use crate::protocol::Bounds;
+use crate::protocol::{Bounds, PresentationPhase};
 use windows_sys::Win32::Foundation::HWND;
 
 pub fn enabled() -> bool {
@@ -29,6 +29,14 @@ pub fn window_info(bounds: Bounds) -> cef::WindowInfo {
 
 pub fn configure_startup(line: &mut cef::CommandLine) {
     use cef::*;
+    // Chrome otherwise restores profile.last_used from Local State, including a
+    // non-default RequestContext profile. CefSettings.cache_path does not select
+    // that startup profile in Chrome runtime. Keep the global context bound to
+    // Personnel; other sessions retain their explicit RequestContext paths.
+    line.append_switch_with_value(
+        Some(&CefString::from("profile-directory")),
+        Some(&CefString::from("Default")),
+    );
     // CEF owns the run loop rather than Chrome's first-idle/session-restore
     // milestones. Bound M154's native startup fence so its BEST_EFFORT bookmark
     // writer can run while the component is alive. Keep Chromium's own writer.
@@ -59,23 +67,30 @@ pub fn configure_startup(line: &mut cef::CommandLine) {
     );
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookmarkBarPreparation {
+    Pending,
+    Changed,
+    Ready,
+}
+
 pub fn initialize_bookmark_bar(
     profile: &std::path::Path,
     host: &cef::BrowserHost,
-) -> Result<(), String> {
+) -> Result<BookmarkBarPreparation, String> {
     use cef::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.load(Ordering::Relaxed) {
-        return Ok(());
+        return Ok(BookmarkBarPreparation::Ready);
     }
     let marker = profile.join("native-bookmark-bar-initialized-v1");
     if marker.try_exists().map_err(|error| error.to_string())? {
         DONE.store(true, Ordering::Relaxed);
-        return Ok(());
+        return Ok(BookmarkBarPreparation::Ready);
     }
     let Some(insets) = crate::native_metrics::get(host.window_handle().0 as _) else {
-        return Ok(());
+        return Ok(BookmarkBarPreparation::Pending);
     };
     if !insets.bookmark_bar_visible {
         // Resolve and execute Chromium's actual command after its UI exists.
@@ -86,6 +101,8 @@ pub fn initialize_bookmark_bar(
             );
         }
         host.execute_chrome_command(command, WindowOpenDisposition::CURRENT_TAB);
+        crate::native_metrics::invalidate(host.window_handle().0 as _);
+        return Ok(BookmarkBarPreparation::Changed);
     }
     std::fs::write(
         marker,
@@ -93,7 +110,7 @@ pub fn initialize_bookmark_bar(
     )
     .map_err(|error| error.to_string())?;
     DONE.store(true, Ordering::Relaxed);
-    Ok(())
+    Ok(BookmarkBarPreparation::Ready)
 }
 
 pub fn display(
@@ -101,9 +118,9 @@ pub fn display(
     parent_pid: u32,
     chrome: HWND,
     bounds: Bounds,
-    visible: bool,
-) -> Result<(), String> {
-    crate::native_viewport::display(parent, parent_pid, chrome, bounds, visible).map(|_| ())
+    phase: PresentationPhase,
+) -> Result<PresentationPhase, String> {
+    crate::native_viewport::display(parent, parent_pid, chrome, bounds, phase)
 }
 
 pub fn viewport(chrome: HWND) -> Option<HWND> {

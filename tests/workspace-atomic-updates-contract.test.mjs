@@ -32,26 +32,28 @@ test("le remplacement CapCut refuse une liaison source devenue obsolète", async
 });
 
 test("la synchronisation des médias fusionne l’état courant et le classement détecte les conflits de champs", async () => {
-  const [thunks, shell] = await Promise.all([
+  const [thunks, shell, catalogSync] = await Promise.all([
     readFile(thunksPath, "utf8"),
     readFile(shellPath, "utf8"),
+    readFile(new URL("../app/features/studio/use-tool-media-catalog-sync.ts", import.meta.url), "utf8"),
   ]);
 
   assert.match(thunks, /syncToolMediaCatalog[\s\S]*?mergeToolMediaCatalog\(current\.media, payload\.assets/);
   assert.match(thunks, /saveProjectMediaEdits[\s\S]*?mergeEditedMedia\(current\.media, payload\.baseMedia, payload\.editedMedia\)/);
   assert.match(thunks, /JSON\.stringify\(latest\[key\]\) !== JSON\.stringify\(before\[key\]\)[\s\S]*?Actualisez le catalogue avant de réessayer/);
   assert.match(shell, /baseMedia: activeProject\.media,[\s\S]*?editedMedia: nextMedia/);
-  assert.match(shell, /dispatch\(syncToolMediaCatalog\(\{ projectId: activeProject\.projectId/);
+  assert.match(shell, /useToolMediaCatalogSync\(/);
+  assert.match(catalogSync, /dispatch\([\s\S]*?syncToolMediaCatalog\([\s\S]*?projectId: activeProject\.projectId/);
 });
 
 test("l’archivage CapCut revérifie le dernier inventaire avant de détacher le projet", async () => {
-  const [thunks, shell] = await Promise.all([
+  const [thunks, reconciliation] = await Promise.all([
     readFile(thunksPath, "utf8"),
-    readFile(shellPath, "utf8"),
+    readFile(new URL("../app/features/studio/use-capcut-project-reconciliation.ts", import.meta.url), "utf8"),
   ]);
 
   assert.match(thunks, /archiveCapcutDraftIfStillMissing[\s\S]*?payload\.availableDraftIds\.includes\(payload\.draftId\)/);
   assert.match(thunks, /createdTime > inventoryTime\) return projects/);
-  assert.match(shell, /availableDraftIds: \[\.\.\.availableDraftIds\],[\s\S]*?inventoryCheckedAt: capcutInventory\.checkedAt/);
-  assert.match(shell, /dispatch\(archiveCapcutDraftIfStillMissing\(/);
+  assert.match(reconciliation, /availableDraftIds: \[\.\.\.availableDraftIds\],[\s\S]*?inventoryCheckedAt: inventory\.checkedAt/);
+  assert.match(reconciliation, /dispatch\([\s\S]*?archiveCapcutDraftIfStillMissing\(/);
 });

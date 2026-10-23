@@ -26,10 +26,16 @@ mod compilation_ui;
 mod dossier_ui;
 #[path = "app/dynamic_text_ui.rs"]
 mod dynamic_text_ui;
+#[path = "app/editing_studio_composition_ui.rs"]
+mod editing_studio_composition_ui;
 #[path = "app/editing_studio_design_ui.rs"]
 mod editing_studio_design_ui;
 #[path = "app/editing_studio_editor_ui.rs"]
 mod editing_studio_editor_ui;
+#[path = "app/editing_studio_render_ui.rs"]
+mod editing_studio_render_ui;
+#[path = "app/editing_studio_theme.rs"]
+mod editing_studio_theme;
 #[path = "app/editing_studio_ui.rs"]
 mod editing_studio_ui;
 #[path = "app/frame_animation_ui.rs"]
@@ -48,12 +54,16 @@ mod media_viewer_ui;
 mod module_router;
 #[path = "app/motion_ui.rs"]
 mod motion_ui;
+#[path = "app/native_titlebar.rs"]
+mod native_titlebar;
 #[path = "app/production_ui.rs"]
 mod production_ui;
 #[path = "app/project_media_ui.rs"]
 mod project_media_ui;
 #[path = "app/project_state.rs"]
 mod project_state;
+#[path = "app/project_selector_ui.rs"]
+mod project_selector_ui;
 #[path = "app/quiz_video_ui.rs"]
 mod quiz_video_ui;
 #[path = "app/run_state.rs"]
@@ -68,6 +78,8 @@ mod speech_ui;
 mod vectorize_ui;
 #[path = "app/visual_variation_ui.rs"]
 mod visual_variation_ui;
+#[path = "app/voice_tts_editor_ui.rs"]
+mod voice_tts_editor_ui;
 #[path = "app/voice_ui.rs"]
 mod voice_ui;
 #[path = "app/work_panel_ui.rs"]
@@ -147,6 +159,7 @@ enum ComparisonProbeMessage {
             PathBuf,
             i64,
             comparison_ui::ComparisonProbeResult,
+            Result<(), String>,
         ),
     ),
 }
@@ -155,6 +168,22 @@ enum ComparisonLoadMessage {
     Finished {
         project_id: String,
         result: Result<(i64, Value, Vec<ArtifactRecord>), String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ComparisonFileDialogAction {
+    Select,
+    Import,
+}
+
+enum ComparisonFileDialogMessage {
+    Finished {
+        generation: u64,
+        project_id: String,
+        target: ComparisonProbeTarget,
+        action: ComparisonFileDialogAction,
+        path: Option<PathBuf>,
     },
 }
 
@@ -172,15 +201,46 @@ enum ComparisonImportMessage {
             i64,
             i64,
             comparison_ui::ComparisonImportResult,
+            Result<i64, String>,
+            Result<(), String>,
         ),
     ),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ComparisonIoKind {
+    SaveDraft,
+    ExportPlan,
+}
+
+enum ComparisonIoMessage {
+    DraftSaved {
+        project_id: String,
+        draft_snapshot: Value,
+        result: Result<i64, String>,
+    },
+    PlanExported {
+        project_id: String,
+        expected_revision: i64,
+        draft_snapshot: Value,
+        result: Result<crate::comparison::SavedOutputs, String>,
+    },
+}
+
 #[derive(Default)]
 struct ComparisonTaskState {
+    active_step: comparison_ui::ComparisonStep,
     load_rx: Option<Receiver<ComparisonLoadMessage>>,
     loading_project_id: Option<String>,
     load_failed_project_id: Option<String>,
+    file_dialog_rx: Option<Receiver<ComparisonFileDialogMessage>>,
+    file_dialog_running: Option<(
+        u64,
+        String,
+        ComparisonProbeTarget,
+        ComparisonFileDialogAction,
+    )>,
+    file_dialog_generation: u64,
     audio_preview_project_id: String,
     audio_preview_ref: Option<String>,
     audio_preview_sha256: Option<String>,
@@ -195,6 +255,8 @@ struct ComparisonTaskState {
     import_running: Option<(String, ComparisonProbeTarget, PathBuf, String, i64, i64)>,
     import_cancel: Option<Arc<AtomicBool>>,
     import_progress: Option<(u64, u64)>,
+    io_rx: Option<Receiver<ComparisonIoMessage>>,
+    io_running: Option<ComparisonIoKind>,
 }
 
 enum DossierImportMessage {
@@ -726,6 +788,7 @@ pub struct TrackContentApp {
     media: app_state::MediaUiState,
     vectorize: app_state::VectorizeUiState,
     workspaces: app_state::WorkspaceUiState,
+    operations_refresh: run_state::OperationsRefreshState,
     #[cfg(feature = "gui-diagnostics")]
     diagnostic_open_project_picker: bool,
 }
@@ -788,6 +851,30 @@ fn comparison_pick_file(title: &str, filter: &str, extensions: &[&str]) -> Optio
         .pick_file()
 }
 
+fn block_on_file_dialog<F: std::future::Future>(future: F) -> F::Output {
+    struct ThreadWake(std::thread::Thread);
+
+    impl std::task::Wake for ThreadWake {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    let waker = std::task::Waker::from(Arc::new(ThreadWake(std::thread::current())));
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        match std::future::Future::poll(future.as_mut(), &mut context) {
+            std::task::Poll::Ready(output) => return output,
+            std::task::Poll::Pending => std::thread::park(),
+        }
+    }
+}
+
 fn voice_polish_candidate_paths(
     source: &Path,
     output_directory: &Path,
@@ -816,6 +903,105 @@ fn voice_polish_candidate_paths(
         }
     }
     Err("Aucun nom de sortie libre n’a été trouvé dans ce dossier.".to_owned())
+}
+
+fn voice_profile_candidate_paths(
+    source: &Path,
+    output_directory: &Path,
+    include_grave: bool,
+    include_claire: bool,
+) -> Result<(Option<PathBuf>, Option<PathBuf>, PathBuf), String> {
+    if !source.is_file() {
+        return Err("Choisis un fichier audio source existant.".to_owned());
+    }
+    if !output_directory.is_dir() {
+        return Err("Le dossier de sortie doit exister.".to_owned());
+    }
+    if !include_grave && !include_claire {
+        return Err("Sélectionne au moins un profil de voix.".to_owned());
+    }
+    let stem = source
+        .file_stem()
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string_lossy().into_owned())
+        .ok_or_else(|| "Le nom du fichier audio source est invalide.".to_owned())?;
+    for sequence in 1..=10_000 {
+        let suffix = if sequence == 1 {
+            String::new()
+        } else {
+            format!("-{sequence}")
+        };
+        let grave =
+            include_grave.then(|| output_directory.join(format!("{stem}-voix-grave{suffix}.mp3")));
+        let claire = include_claire
+            .then(|| output_directory.join(format!("{stem}-voix-claire{suffix}.mp3")));
+        let report = output_directory.join(format!("{stem}-profils-voix-rapport{suffix}.json"));
+        let candidates = grave
+            .iter()
+            .chain(claire.iter())
+            .chain(std::iter::once(&report));
+        if candidates.into_iter().all(|path| {
+            let source_matches = path
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&source.to_string_lossy());
+            !source_matches && !path.exists()
+        }) {
+            return Ok((grave, claire, report));
+        }
+    }
+    Err("Aucun nom de sortie libre n’a été trouvé dans ce dossier.".to_owned())
+}
+
+#[cfg(test)]
+mod voice_profile_path_tests {
+    use super::voice_profile_candidate_paths;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_directory() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be after epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("track-content-voice-paths-{nonce}"));
+        fs::create_dir_all(&directory).expect("create test directory");
+        directory
+    }
+
+    #[test]
+    fn voice_profile_paths_choose_a_free_group_without_overwriting() {
+        let directory = test_directory();
+        let source = directory.join("prise.mp4");
+        fs::write(&source, b"source").expect("write source");
+        fs::write(directory.join("prise-voix-grave.mp3"), b"keep").expect("write collision");
+
+        let (grave, claire, report) =
+            voice_profile_candidate_paths(&source, &directory, true, true).expect("free paths");
+        let grave = grave.expect("grave selected");
+        let claire = claire.expect("claire selected");
+        assert_eq!(grave.file_name().unwrap(), "prise-voix-grave-2.mp3");
+        assert_eq!(claire.file_name().unwrap(), "prise-voix-claire-2.mp3");
+        assert_eq!(
+            report.file_name().unwrap(),
+            "prise-profils-voix-rapport-2.json"
+        );
+        assert_eq!(
+            fs::read(directory.join("prise-voix-grave.mp3")).unwrap(),
+            b"keep"
+        );
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn voice_profile_paths_require_a_selected_profile() {
+        let directory = test_directory();
+        let source = directory.join("prise.wav");
+        fs::write(&source, b"source").expect("write source");
+        assert!(voice_profile_candidate_paths(&source, &directory, false, false).is_err());
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
 }
 
 fn is_speech_preview_storage_path(path: &Path, project_id: &str) -> bool {
@@ -3158,10 +3344,31 @@ fn paint_motion_preview(
     ui: &mut egui::Ui,
     sequence: &crate::motion::MotionSequence,
     draft: &crate::motion::MotionSceneDraft,
+    format: &str,
     progress: f32,
 ) {
-    let width = ui.available_width().min(650.0).max(300.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, width * 0.56), egui::Sense::hover());
+    let stage_width = ui.available_width().max(1.0);
+    let stage_height = (stage_width * 0.34).clamp(260.0, 300.0);
+    let (stage_rect, _) =
+        ui.allocate_exact_size(egui::vec2(stage_width, stage_height), egui::Sense::hover());
+    let stage_painter = ui.painter_at(stage_rect);
+    stage_painter.rect_filled(stage_rect, 8.0, ui.visuals().faint_bg_color);
+    let aspect_ratio = match format {
+        "16:9" => 16.0 / 9.0,
+        "1:1" => 1.0,
+        _ => 9.0 / 16.0,
+    };
+    let bounds = stage_rect.shrink(10.0);
+    let frame_height = bounds.height().min(bounds.width() / aspect_ratio);
+    let frame_width = frame_height * aspect_ratio;
+    let rect =
+        egui::Rect::from_center_size(stage_rect.center(), egui::vec2(frame_width, frame_height));
+    stage_painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(6),
+        ui.visuals().widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
     let painter = ui.painter_at(rect);
     let background =
         parse_hex_color(&draft.background_color).unwrap_or(egui::Color32::from_rgb(8, 10, 18));
@@ -3376,15 +3583,19 @@ impl eframe::App for TrackContentApp {
         self.poll_artifact_jobs(ctx);
         self.workspaces.panel.terminal.poll(ctx);
         self.workspaces.panel.utility_views.poll(ctx);
-        self.poll_worker();
+        self.poll_worker(ctx);
+        self.poll_operations_refresh(ctx);
         self.poll_script_bridge();
         self.tick_project_registry_sync(ctx);
+        self.poll_settings_io(ctx);
         self.poll_project_media_gallery(ctx);
         self.poll_voice_comparison(ctx);
         self.poll_audacity_comparison(ctx);
         self.poll_comparison_load(ctx);
+        self.poll_comparison_file_dialog(ctx);
         self.poll_comparison_probe();
         self.poll_comparison_import();
+        self.poll_comparison_io(ctx);
         self.poll_media_catalog_load(ctx);
         self.poll_dossier_import();
         if let Some(provider) = self
@@ -3427,7 +3638,7 @@ impl eframe::App for TrackContentApp {
             ctx.request_repaint_after(Duration::from_millis(25));
         }
         if self.shell.selected_tool_id == "compilation" {
-            self.poll_compilation_job();
+            self.poll_compilation_job(ctx);
         }
         let script_active = self
             .scripts
@@ -3454,7 +3665,11 @@ impl eframe::App for TrackContentApp {
         {
             self.toggle_work_panel_visibility(ctx);
         }
-        tools_departure_authorized |= self.menu_bar(ctx);
+        #[cfg(windows)]
+        {
+            tools_departure_authorized |= self.window_titlebar(ctx);
+        }
+        tools_departure_authorized |= self.top_toolbar(ctx);
         let layout_save_error = self
             .shell
             .layout_feedback
@@ -3630,7 +3845,11 @@ impl eframe::App for TrackContentApp {
         if self.shell.screen != Screen::Browser {
             if let Some(panel) = self.render_work_panel(ctx, &mut sites_browser_rect) {
                 if let Some(width) = panel.resized_width {
-                    self.shell.layout_preferences.set_panel_width(width);
+                    if self.shell.screen == Screen::Sites {
+                        self.shell.layout_preferences.set_sites_panel_width(width);
+                    } else {
+                        self.shell.layout_preferences.set_panel_width(width);
+                    }
                     self.mark_layout_preferences_dirty();
                 }
                 if let Some(height) = panel.resized_height {
@@ -3651,7 +3870,7 @@ impl eframe::App for TrackContentApp {
                     .fill(ctx.style().visuals.panel_fill)
                     .inner_margin(egui::Margin::symmetric(16, 13)),
                 Screen::EditingStudio => egui::Frame::new()
-                    .fill(editing_studio_ui::STUDIO_CANVAS)
+                    .fill(editing_studio_theme::STUDIO_CANVAS)
                     .inner_margin(8),
                 _ => egui::Frame::central_panel(&ctx.style()),
             };
@@ -3672,6 +3891,9 @@ impl eframe::App for TrackContentApp {
                     }
                     Screen::Browser => {
                         sites_browser_rect = self.browser_screen(ui);
+                        if self.workspaces.sites_workspace.take_sites_screen_request() {
+                            self.navigate_to_primary(Screen::Sites);
+                        }
                     }
                     Screen::EditingStudio => {
                         (
@@ -3681,12 +3903,22 @@ impl eframe::App for TrackContentApp {
                         ) = self.editing_studio_screen(ui, ctx);
                     }
                     Screen::HyperframesStudio => {
-                        hyperframes_browser_rect = self.workspaces.hyperframes_studio.ui(ui);
+                        hyperframes_browser_rect = self
+                            .workspaces
+                            .hyperframes_studio
+                            .ui(ui, &self.shell.project_id);
                     }
                     Screen::Sites => {
                         self.workspaces
                             .sites_workspace
                             .ui(ui, &self.shell.project_id);
+                        if self
+                            .workspaces
+                            .sites_workspace
+                            .take_browser_screen_request()
+                        {
+                            self.navigate_to_primary(Screen::Browser);
+                        }
                     }
                     Screen::Projects => {
                         egui::ScrollArea::vertical()
@@ -3724,32 +3956,55 @@ impl eframe::App for TrackContentApp {
         if studio_continue_to_agents {
             self.choose_right_panel_tab(RightPanelTab::Agents, ctx);
         }
-        if let Ok(desktop_root) = crate::desktop_data::root() {
-            let workspace = &mut self.workspaces.editing_studio;
-            let media = workspace.current_version().cloned();
-            let studio_visible =
-                self.shell.screen == Screen::EditingStudio && studio_player_rect.is_some();
-            workspace.player.sync(
-                frame,
-                studio_visible,
-                studio_project_picker_open,
-                studio_player_rect,
-                &desktop_root,
-                media.as_ref(),
+        let desktop_root = crate::desktop_data::root().ok();
+        let studio_active = self.shell.screen == Screen::EditingStudio;
+        let workspace = &mut self.workspaces.editing_studio;
+        let version = workspace.current_version().cloned();
+        let editing_composition = studio_active
+            && !self.workspaces.editing_studio_ui.design_board_open
+            && matches!(
+                self.workspaces.editing_studio_ui.view,
+                app_state::EditingStudioView::TextAudio | app_state::EditingStudioView::Timeline
             );
-            if let Some(error) = workspace.player.error() {
-                workspace.player_error = Some(error.to_owned());
-            }
-            if self.shell.screen == Screen::EditingStudio {
-                ctx.request_repaint_after(Duration::from_millis(if workspace.is_playing {
-                    33
-                } else {
-                    500
-                }));
-            }
-        } else if self.shell.screen == Screen::EditingStudio {
-            self.workspaces.editing_studio.player_error =
+        workspace.composition_preview_active = editing_composition;
+        let media = if editing_composition {
+            workspace.composition.active.as_ref().map(|composition| {
+                crate::editing_studio::PlayerMedia::Composition {
+                    composition,
+                    playhead_us: workspace.composition.playhead_us,
+                    playing: workspace.is_playing,
+                }
+            })
+        } else {
+            version
+                .as_ref()
+                .map(crate::editing_studio::PlayerMedia::Review)
+        };
+        workspace.player.sync(
+            frame,
+            studio_active,
+            studio_project_picker_open,
+            studio_player_rect,
+            desktop_root.as_deref(),
+            media,
+        );
+        if let Some(error) = workspace.player.error() {
+            workspace.player_error = Some(error.to_owned());
+        }
+        if !studio_active || media.is_none() {
+            // Clearing the media source invalidates pending player events, including pause.
+            workspace.is_playing = false;
+        }
+        if studio_active && desktop_root.is_none() {
+            workspace.player_error =
                 Some("Le profil Desktop du Studio n’est pas accessible.".to_owned());
+        }
+        if studio_active {
+            ctx.request_repaint_after(Duration::from_millis(if workspace.is_playing {
+                33
+            } else {
+                500
+            }));
         }
         if screen_at_update_start == Screen::Tools && self.shell.screen != Screen::Tools {
             if tools_departure_authorized {
@@ -3772,6 +4027,24 @@ impl eframe::App for TrackContentApp {
         {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+        #[cfg(windows)]
+        self.workspaces.tools_web_workspace.set_project_context(
+            &self.shell.project_id,
+            &self.shell.project_title,
+            &self.shell.draft_id,
+        );
+        #[cfg(windows)]
+        {
+            let overlay_open = self.shell.primary_section_popup_open
+                || self.shell.active_project_selector_popup_open;
+            self.workspaces.tools_web_workspace.set_overlay_open(overlay_open);
+            self.workspaces.hyperframes_studio.set_overlay_open(overlay_open);
+        }
+        #[cfg(windows)]
+        self.workspaces.hyperframes_studio.set_active_project(
+            &self.shell.project_id,
+            &mut self.workspaces.webview_host,
+        );
         self.workspaces.hyperframes_studio.sync_browser(
             ctx,
             frame,
@@ -3779,7 +4052,9 @@ impl eframe::App for TrackContentApp {
             hyperframes_browser_rect,
             &mut self.workspaces.webview_host,
         );
-        let browser_in_right_panel = self.workspaces.panel.browser_open
+        let browser_in_right_panel = self.shell.layout_preferences.panel_visible
+            && self.workspaces.panel.active_tab == RightPanelTab::Browser
+            && self.workspaces.panel.browser_open
             && self.workspaces.panel.is_tab_open(RightPanelTab::Browser)
             && self.shell.screen != Screen::Tools
             && self.shell.screen != Screen::Browser
@@ -3796,6 +4071,7 @@ impl eframe::App for TrackContentApp {
                 frame,
                 true,
                 sites_browser_rect,
+                self.shell.primary_section_popup_open || self.shell.active_project_selector_popup_open,
                 &mut self.workspaces.webview_host,
             );
         } else {
@@ -3810,6 +4086,7 @@ impl eframe::App for TrackContentApp {
                 frame,
                 browser_full_screen,
                 browser_rect,
+                self.shell.primary_section_popup_open || self.shell.active_project_selector_popup_open,
                 &mut self.workspaces.webview_host,
             );
             self.workspaces.tools_web_workspace.sync_browser(

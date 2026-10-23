@@ -1,0 +1,86 @@
+{
+  "format": "track-content-canvas-webcodecs-render",
+  "schemaVersion": 1,
+  "toolId": "video.canvas-webcodecs-manifest-render",
+  "runId": "b9dc1a0f-0bdd-46b1-be88-c72ae5cefad9",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "projectFolder": "00000009",
+  "projectTitle": "Une minute pour commencer",
+  "draftId": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+  "designApproval": {
+    "boardRevision": 20,
+    "approvedAtMs": 1792350641850
+  },
+  "quality": "preview",
+  "manifest": "project/00000009/production/revision-v4/render-manifest.json",
+  "composition": "project/00000009/production/revision-v4/composition-v4.mjs",
+  "compositionSha256": "baca987f2e413e4bae611153f50f2dd2ab564e925dcc187d16bfd7c4ec2c09fc",
+  "audio": {
+    "source": "project/00000009/production/revision-v4/audio/narration-and-motion.wav",
+    "sourceSha256": "b7b8e7ef8b1245d0536c85f561eddb7f43556aa981290cf02840f5c998241834",
+    "codec": "aac",
+    "sampleRate": 48000,
+    "channels": 2
+  },
+  "assets": [
+    {
+      "id": "pexels-cottonbro-4769547",
+      "type": "video",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769547.mp4",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-in-a-chair-in-front-of-a-window-4769547/",
+      "author": "cottonbro studio",
+      "license": "Pexels License — https://www.pexels.com/license/",
+      "sizeBytes": 7572553
+    },
+    {
+      "id": "pexels-cottonbro-4769553",
+      "type": "video",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769553.mp4",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-table-writing-in-a-notebook-4769553/",
+      "author": "cottonbro studio",
+      "license": "Pexels License — https://www.pexels.com/license/",
+      "sizeBytes": 23086788
+    },
+    {
+      "id": "pexels-cottonbro-4769541",
+      "type": "video",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769541.mp4",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-desk-in-a-room-with-a-lot-of-pictures-4769541/",
+      "author": "cottonbro studio",
+      "license": "Pexels License — https://www.pexels.com/license/",
+      "sizeBytes": 22871884
+    }
+  ],
+  "renderEngine": "Canvas 2D + WebCodecs H.264",
+  "browser": "WebView2 intégrée à Track Content Desktop",
+  "browserRuntimeSha256": "faed5220f3af94d3df71a3c4e5d5c36b6950273509f40b9d5babcf75eba87c21",
+  "requestedEncoder": "avc1.640028 / annexb / prefer-hardware requested",
+  "actualHardwareEncoder": "not exposed by this Chrome WebCodecs build; not claimed",
+  "resolution": "540x960",
+  "fps": 30,
+  "frameCount": 1800,
+  "durationSeconds": 60,
+  "color": {
+    "canvas": "sRGB, alpha disabled, device pixel ratio 1",
+    "encodedVideo": "BT.709 limited range; tagged in the MP4"
+  },
+  "renderedVideo": {
+    "codec": "h264",
+    "profile": "High",
+    "bitrate": 877970,
+    "colorSpace": "bt709",
+    "colorPrimaries": "bt709",
+    "colorTransfer": "bt709",
+    "colorRange": "tv",
+    "sizeBytes": 8037937,
+    "sha256": "7dd1dddce126d8ea70e67560ed9e6f10447ac2e9ab09799de74f85ff506d7033"
+  },
+  "projectCopy": "C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\canvas-webcodecs\\renders\\b9dc1a0f-0bdd-46b1-be88-c72ae5cefad9-preview.mp4",
+  "startedAt": "2026-10-18T19:11:48.389Z",
+  "completedAt": "2026-10-18T19:15:38.265Z",
+  "renderDiagnostics": {
+    "encodedH264Bytes": 6581116,
+    "encoderFrameProgress": "1771/1800"
+  },
+  "status": "completed"
+}

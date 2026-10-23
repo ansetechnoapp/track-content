@@ -2,95 +2,221 @@
 
 use super::{
     ArtifactAction, ArtifactRecord, BTreeSet, Database, Digest, Duration, Instant, OpenOptions,
-    Path, PathBuf, Read, Receiver, Screen, Sha256, TrackContentApp, TryRecvError,
-    VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer, VoiceComparisonPreview, Write,
-    comparison_pick_file, egui, is_uuid_v4_identifier, json, local_desktop_artifact_path,
-    local_voice_request_metadata, local_voice_tts_settings, mpsc, saved_voice_auditions,
-    voice_polish_candidate_paths, voice_tts_default_batch_settings, voice_tts_default_settings,
-    voice_tts_preflight_matches, voice_tts_preflight_request_id, voice_tts_profile_settings,
+    Path, PathBuf, Read, Receiver, Sha256, TrackContentApp, TryRecvError, VOICE_TTS_DEFAULT_VOICE,
+    Value, VoiceComparisonPlayer, Write, comparison_pick_file, egui, is_uuid_v4_identifier, json,
+    local_desktop_artifact_path, local_voice_tts_settings, mpsc, saved_voice_auditions,
+    voice_polish_candidate_paths, voice_profile_candidate_paths, voice_tts_default_batch_settings,
+    voice_tts_default_settings, voice_tts_preflight_request_id, voice_tts_profile_settings,
     voice_tts_signature,
 };
 
-impl TrackContentApp {
-    fn ensure_voice_tts_loaded(&mut self) {
-        if self.voice.tts_loaded_project_id == self.shell.project_id {
-            return;
-        }
-        self.close_voice_comparison();
-        self.voice.comparison_selection.clear();
-        self.voice.tts_loaded_project_id = self.shell.project_id.clone();
-        self.voice.tts_text.clear();
-        self.voice.tts_purpose = "audition".to_owned();
-        self.voice.tts_approved_audition_request_id = None;
-        self.voice.tts_language = "auto".to_owned();
-        self.voice.tts_voice = VOICE_TTS_DEFAULT_VOICE.to_owned();
-        self.voice.tts_profile = "natural".to_owned();
-        self.voice.tts_settings = voice_tts_default_settings();
-        self.voice.tts_batch_mode = false;
-        self.voice.tts_batch_settings = voice_tts_default_batch_settings();
-        self.voice.tts_request_path = None;
-        self.voice.tts_request_id.clear();
-        self.voice.tts_request_sha256.clear();
-        self.voice.tts_request_stale = false;
-        self.voice.tts_preflight = None;
-        self.voice.sync_offset_seconds = 0.0;
-        self.voice.sync_request_path = None;
-        self.voice.sync_request_sha256.clear();
-        self.voice.sync_preflight = None;
-        self.voice.tts_result = None;
-        self.voice.tts_audition_result = None;
-        self.voice.tts_audition_history.clear();
-        self.voice.tts_audition_opened_request_id = None;
-        self.voice.tts_approved_signature = None;
-        self.voice.tts_error = None;
-        self.voice.tts_notice = None;
-        if self.shell.project_id.is_empty() {
-            self.voice.tts_artifacts.clear();
-            return;
-        }
-        let loaded = (|| -> Result<(), String> {
-            let database = Database::open()?;
-            let operations = database.list_operations(&self.shell.project_id)?;
-            self.voice.tts_artifacts = database
-                .list_artifacts(&self.shell.project_id)?
-                .into_iter()
-                .filter(|artifact| artifact.tool_id == "voice")
-                .collect();
-            let latest_generation = operations.iter().find(|operation| {
-                operation.tool_id == "voice"
-                    && operation.settings.get("scriptId").and_then(Value::as_str)
-                        == Some("audio.tts-generate")
-                    && operation.status == "completed"
-                    && operation.outputs.get("format").and_then(Value::as_str)
-                        == Some("track-content-voice-tts-result-v1")
-                    && operation.outputs.get("purpose").and_then(Value::as_str) == Some("narration")
-            });
-            if let Some(operation) = latest_generation {
-                self.voice.tts_result = Some(operation.outputs.clone());
-            }
-            self.voice.tts_audition_history = saved_voice_auditions(&operations);
-            self.voice.tts_audition_result = self.voice.tts_audition_history.first().cloned();
-            let Some(operation) = operations.iter().find(|operation| {
-                operation.tool_id == "voice"
-                    && matches!(
-                        operation.settings.get("scriptId").and_then(Value::as_str),
-                        Some("audio.tts-preflight" | "audio.tts-generate")
-                    )
-            }) else {
-                return Ok(());
-            };
-            let Some(request_path) = operation
-                .inputs
-                .get("requestPath")
-                .and_then(Value::as_str)
+/// Background work owned by the Voice surface. Results are keyed by project
+/// and generation before they can update the editor state.
+#[derive(Default)]
+pub(super) struct VoiceUiIoState {
+    next_generation: u64,
+    latest_generation: std::collections::HashMap<VoiceUiIoKind, u64>,
+    tasks: Vec<VoiceUiIoTask>,
+    pending_project_id: Option<String>,
+    failed_project_id: Option<String>,
+    drafts: std::collections::HashMap<String, VoiceTtsDraft>,
+    profile_paths_validation: Option<(String, bool)>,
+    polish_paths_validation: Option<(String, bool)>,
+    output_inspection:
+        std::collections::HashMap<String, Vec<(PathBuf, Result<Option<u64>, String>)>>,
+    cleanup_receivers: Vec<Receiver<Result<Vec<String>, String>>>,
+    operation_error: Option<String>,
+    operation_notice: Option<String>,
+    comparison_prepared_receiver: Option<Receiver<Result<PreparedVoiceComparisonBatch, String>>>,
+    comparison_generation: u64,
+    comparison_project_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum VoiceUiIoKind {
+    LoadTts,
+    SaveTtsRequest,
+    SaveSyncRequest,
+    ChooseProfileSource,
+    ChooseProfileDirectory,
+    ChoosePolishSource,
+    ChoosePolishDirectory,
+    ValidateProfilePaths,
+    ValidatePolishPaths,
+    InspectPolishOutputs,
+    InspectProfileOutputs,
+    OpenDesktopPath,
+}
+
+struct VoiceUiIoTask {
+    generation: u64,
+    project_id: String,
+    draft_id: String,
+    expected_revision: i64,
+    kind: VoiceUiIoKind,
+    validation_signature: Option<String>,
+    request_fingerprint: Option<String>,
+    receiver: Receiver<Result<VoiceUiIoResult, String>>,
+}
+
+enum VoiceUiIoResult {
+    LoadedTts(VoiceTtsLoaded),
+    TtsRequestSaved {
+        path: PathBuf,
+        request_id: String,
+        request_sha256: String,
+        request_fingerprint: String,
+        purpose: String,
+    },
+    SyncRequestSaved {
+        path: PathBuf,
+        request_sha256: String,
+    },
+    ChosenPath(Option<PathBuf>),
+    ProfilePaths {
+        grave: Option<PathBuf>,
+        claire: Option<PathBuf>,
+        report: PathBuf,
+        ready: bool,
+    },
+    PolishPaths {
+        output: PathBuf,
+        report: PathBuf,
+        ready: bool,
+    },
+    OutputInspection(Vec<(PathBuf, Result<Option<u64>, String>)>),
+    DesktopPathOpened {
+        path: PathBuf,
+        audition_request_id: Option<String>,
+    },
+}
+
+#[derive(Clone)]
+enum VoiceOutputStatus {
+    Pending,
+    Missing,
+    Ready(u64),
+    Failed(String),
+}
+
+struct PreparedVoiceComparisonPreview {
+    request_id: String,
+    label: String,
+    wav_path: PathBuf,
+    preview: crate::audio_preview::PreparedAudioPreview,
+}
+
+struct PreparedVoiceComparisonBatch {
+    project_id: String,
+    generation: u64,
+    selected_request_ids: Vec<String>,
+    previews: Vec<PreparedVoiceComparisonPreview>,
+}
+
+fn write_voice_request_file(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("Impossible d’écrire {label} : {error}"))?;
+    if let Err(error) = Write::write_all(&mut file, bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        return match std::fs::remove_file(path) {
+            Ok(()) => Err(format!("Écriture de {label} incomplète : {error}")),
+            Err(cleanup) => Err(format!(
+                "Écriture de {label} incomplète : {error}; le fichier partiel n’a pas pu être supprimé : {cleanup}"
+            )),
+        };
+    }
+    Ok(())
+}
+
+fn voice_output_inspection_signature(
+    script_id: &str,
+    run_id: &str,
+    status: &str,
+    paths: &[PathBuf],
+) -> String {
+    let paths = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let bytes = serde_json::to_vec(&(script_id, run_id, status, paths)).unwrap_or_default();
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+struct VoiceTtsLoaded {
+    artifacts: Vec<ArtifactRecord>,
+    narration_result: Option<Value>,
+    auditions: Vec<Value>,
+    request: Option<VoiceTtsRequest>,
+}
+
+struct VoiceTtsRequest {
+    path: PathBuf,
+    request_id: String,
+    sha256: String,
+    text: String,
+    purpose: String,
+    language: String,
+    voice: String,
+    profile: String,
+    settings: std::collections::BTreeMap<String, i32>,
+    batch_mode: bool,
+    batch_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, i32>>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct VoiceTtsDraft {
+    text: String,
+    purpose: String,
+    language: String,
+    voice: String,
+    profile: String,
+    settings: std::collections::BTreeMap<String, i32>,
+    batch_mode: bool,
+    batch_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, i32>>,
+}
+
+fn load_voice_tts(project_id: &str) -> Result<VoiceTtsLoaded, String> {
+    let database = Database::open()?;
+    let operations = database.list_operations(project_id)?;
+    let artifacts = database
+        .list_artifacts(project_id)?
+        .into_iter()
+        .filter(|artifact| artifact.tool_id == "voice")
+        .collect::<Vec<_>>();
+    let narration_result = operations
+        .iter()
+        .find(|operation| {
+            operation.tool_id == "voice"
+                && operation.settings.get("scriptId").and_then(Value::as_str)
+                    == Some("audio.tts-generate")
+                && operation.status == "completed"
+                && operation.outputs.get("format").and_then(Value::as_str)
+                    == Some("track-content-voice-tts-result-v1")
+                && operation.outputs.get("purpose").and_then(Value::as_str) == Some("narration")
+        })
+        .map(|operation| operation.outputs.clone());
+    let auditions = saved_voice_auditions(&operations);
+
+    let operation = operations.iter().find(|operation| {
+        operation.tool_id == "voice"
+            && matches!(
+                operation.settings.get("scriptId").and_then(Value::as_str),
+                Some("audio.tts-preflight" | "audio.tts-generate")
+            )
+    });
+    let request = if let Some(operation) = operation {
+        if let Some(request_path) = operation
+            .inputs
+            .get("requestPath")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+        {
+            let local_app_data = crate::desktop_data::local_root_os()
                 .map(PathBuf::from)
-            else {
-                return Ok(());
-            };
-            let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from)
-            else {
-                return Ok(());
-            };
+                .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la dernière demande vocale ne peut pas être relue.".to_owned())?;
             let input_root = local_app_data
                 .join("TrackContent")
                 .join("Desktop")
@@ -98,6 +224,12 @@ impl TrackContentApp {
             let canonical_root = input_root
                 .canonicalize()
                 .map_err(|error| format!("Demandes vocales Desktop inaccessibles : {error}"))?;
+            let request_info = std::fs::symlink_metadata(&request_path).map_err(|error| {
+                format!("Métadonnées de la demande vocale indisponibles : {error}")
+            })?;
+            if request_info.file_type().is_symlink() || !request_info.is_file() {
+                return Err("La dernière demande vocale doit être un fichier ordinaire, sans lien symbolique.".to_owned());
+            }
             let canonical_request = request_path
                 .canonicalize()
                 .map_err(|error| format!("Dernière demande vocale introuvable : {error}"))?;
@@ -113,109 +245,681 @@ impl TrackContentApp {
                     "La dernière demande vocale n’est pas un fichier Desktop valide.".to_owned(),
                 );
             }
-            let bytes = std::fs::read(&canonical_request)
+            let mut reader = std::fs::File::open(&canonical_request)
+                .map_err(|error| format!("Ouverture de la demande vocale impossible : {error}"))?
+                .take(512 * 1024 + 1);
+            let mut bytes = Vec::with_capacity(info.len().min(512 * 1024) as usize);
+            reader
+                .read_to_end(&mut bytes)
                 .map_err(|error| format!("Lecture de la demande vocale impossible : {error}"))?;
-            self.voice.tts_request_sha256 = format!("{:x}", sha2::Sha256::digest(&bytes));
+            if bytes.len() > 512 * 1024 {
+                return Err("La dernière demande vocale dépasse la limite de 512 Kio.".to_owned());
+            }
             let request: Value = serde_json::from_slice(&bytes)
                 .map_err(|error| format!("La dernière demande vocale est illisible : {error}"))?;
-            if request.get("project_id").and_then(Value::as_str)
-                != Some(self.shell.project_id.as_str())
-            {
-                return Ok(());
-            }
-            let text = request
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if text.chars().count() > 20_000 {
-                return Err("Le texte de la dernière demande dépasse la limite vocale.".to_owned());
-            }
-            self.voice.tts_text = text.to_owned();
-            self.voice.tts_purpose = request
-                .get("purpose")
-                .and_then(Value::as_str)
-                .unwrap_or("audition")
-                .to_owned();
-            self.voice.tts_language = request
-                .get("language")
-                .and_then(Value::as_str)
-                .unwrap_or("auto")
-                .to_owned();
-            self.voice.tts_voice = request
-                .get("voice")
-                .and_then(Value::as_str)
-                .unwrap_or(VOICE_TTS_DEFAULT_VOICE)
-                .to_owned();
-            self.voice.tts_batch_mode =
-                request.get("schema_version").and_then(Value::as_u64) == Some(2);
-            if self.voice.tts_batch_mode {
-                self.voice.tts_request_id = request
-                    .get("batch_id")
+            if request.get("project_id").and_then(Value::as_str) == Some(project_id) {
+                let text = request
+                    .get("text")
                     .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                self.voice.tts_batch_settings = voice_tts_default_batch_settings();
-                if let Some(profiles) = request.get("profiles").and_then(Value::as_array) {
-                    for entry in profiles {
-                        let Some(profile) = entry.get("profile").and_then(Value::as_str) else {
-                            continue;
+                    .unwrap_or_default();
+                if text.chars().count() > 20_000 {
+                    return Err(
+                        "Le texte de la dernière demande dépasse la limite vocale.".to_owned()
+                    );
+                }
+                let batch_mode = request.get("schema_version").and_then(Value::as_u64) == Some(2);
+                let mut batch_settings = voice_tts_default_batch_settings();
+                let mut profile = "natural".to_owned();
+                let mut settings = voice_tts_default_settings();
+                let request_id = if batch_mode {
+                    if let Some(profiles) = request.get("profiles").and_then(Value::as_array) {
+                        for entry in profiles {
+                            let Some(name) = entry.get("profile").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            if let Some(value) = local_voice_tts_settings(
+                                entry.get("settings").unwrap_or(&Value::Null),
+                            ) {
+                                batch_settings.insert(name.to_owned(), value);
+                            }
+                        }
+                    }
+                    settings = batch_settings
+                        .get("natural")
+                        .cloned()
+                        .unwrap_or_else(voice_tts_default_settings);
+                    request
+                        .get("batch_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                } else {
+                    profile = request
+                        .get("profile")
+                        .and_then(Value::as_str)
+                        .unwrap_or("natural")
+                        .to_owned();
+                    if let Some(value) =
+                        local_voice_tts_settings(request.get("settings").unwrap_or(&Value::Null))
+                    {
+                        settings = value;
+                    }
+                    request
+                        .get("request_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                Some(VoiceTtsRequest {
+                    path: canonical_request,
+                    request_id,
+                    sha256: format!("{:x}", sha2::Sha256::digest(&bytes)),
+                    text: text.to_owned(),
+                    purpose: request
+                        .get("purpose")
+                        .and_then(Value::as_str)
+                        .unwrap_or("audition")
+                        .to_owned(),
+                    language: request
+                        .get("language")
+                        .and_then(Value::as_str)
+                        .unwrap_or("auto")
+                        .to_owned(),
+                    voice: request
+                        .get("voice")
+                        .and_then(Value::as_str)
+                        .unwrap_or(VOICE_TTS_DEFAULT_VOICE)
+                        .to_owned(),
+                    profile,
+                    settings,
+                    batch_mode,
+                    batch_settings,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok(VoiceTtsLoaded {
+        artifacts,
+        narration_result,
+        auditions,
+        request,
+    })
+}
+
+impl TrackContentApp {
+    fn current_voice_context(&self) -> (String, String, i64) {
+        let project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id);
+        (
+            self.shell.project_id.clone(),
+            project
+                .and_then(|project| project.draft_id.clone())
+                .unwrap_or_default(),
+            project
+                .map(|project| project.current_revision)
+                .unwrap_or_default(),
+        )
+    }
+
+    fn current_voice_tts_draft(&self) -> VoiceTtsDraft {
+        VoiceTtsDraft {
+            text: self.voice.tts_text.clone(),
+            purpose: self.voice.tts_purpose.clone(),
+            language: self.voice.tts_language.clone(),
+            voice: self.voice.tts_voice.clone(),
+            profile: self.voice.tts_profile.clone(),
+            settings: self.voice.tts_settings.clone(),
+            batch_mode: self.voice.tts_batch_mode,
+            batch_settings: self.voice.tts_batch_settings.clone(),
+        }
+    }
+
+    fn current_voice_tts_fingerprint(&self) -> Option<String> {
+        serde_json::to_vec(&self.current_voice_tts_draft())
+            .ok()
+            .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+    }
+
+    fn apply_voice_tts_draft(&mut self, draft: VoiceTtsDraft) {
+        self.voice.tts_text = draft.text;
+        self.voice.tts_purpose = draft.purpose;
+        self.voice.tts_language = draft.language;
+        self.voice.tts_voice = draft.voice;
+        self.voice.tts_profile = draft.profile;
+        self.voice.tts_settings = draft.settings;
+        self.voice.tts_batch_mode = draft.batch_mode;
+        self.voice.tts_batch_settings = draft.batch_settings;
+    }
+
+    fn start_voice_io<F>(
+        &mut self,
+        kind: VoiceUiIoKind,
+        project_id: String,
+        draft_id: String,
+        expected_revision: i64,
+        validation_signature: Option<String>,
+        request_fingerprint: Option<String>,
+        repaint: Option<egui::Context>,
+        work: F,
+    ) where
+        F: FnOnce() -> Result<VoiceUiIoResult, String> + Send + 'static,
+    {
+        self.voice.io.next_generation = self.voice.io.next_generation.wrapping_add(1).max(1);
+        let generation = self.voice.io.next_generation;
+        self.voice.io.latest_generation.insert(kind, generation);
+        let (sender, receiver) = mpsc::channel();
+        let task = VoiceUiIoTask {
+            generation,
+            project_id,
+            draft_id,
+            expected_revision,
+            kind,
+            validation_signature,
+            request_fingerprint,
+            receiver,
+        };
+        match std::thread::Builder::new()
+            .name(format!("voice-ui-io-{generation}"))
+            .spawn(move || {
+                let _ = sender.send(work());
+                if let Some(ctx) = repaint {
+                    ctx.request_repaint();
+                }
+            }) {
+            Ok(_) => self.voice.io.tasks.push(task),
+            Err(error) => {
+                if kind == VoiceUiIoKind::LoadTts {
+                    self.voice.io.pending_project_id = None;
+                    self.voice.io.failed_project_id = Some(self.shell.project_id.clone());
+                }
+                self.set_voice_io_error(
+                    kind,
+                    format!("Impossible de démarrer l’opération Voix en arrière-plan : {error}"),
+                );
+            }
+        }
+    }
+
+    fn set_voice_io_error(&mut self, kind: VoiceUiIoKind, error: String) {
+        match kind {
+            VoiceUiIoKind::OpenDesktopPath => self.voice.io.operation_error = Some(error),
+            VoiceUiIoKind::ChooseProfileSource
+            | VoiceUiIoKind::ChooseProfileDirectory
+            | VoiceUiIoKind::ValidateProfilePaths => self.voice.profile_error = Some(error),
+            VoiceUiIoKind::ChoosePolishSource
+            | VoiceUiIoKind::ChoosePolishDirectory
+            | VoiceUiIoKind::ValidatePolishPaths => self.voice.polish_error = Some(error),
+            _ => self.voice.tts_error = Some(error),
+        }
+    }
+
+    fn start_voice_output_inspection(
+        &mut self,
+        kind: VoiceUiIoKind,
+        script_id: &str,
+        run_id: &str,
+        status: &str,
+        paths: Vec<PathBuf>,
+        ctx: egui::Context,
+    ) -> String {
+        let signature = voice_output_inspection_signature(script_id, run_id, status, &paths);
+        if self.voice.io.output_inspection.contains_key(&signature)
+            || self.voice.io.tasks.iter().any(|task| {
+                task.kind == kind && task.validation_signature.as_deref() == Some(&signature)
+            })
+        {
+            return signature;
+        }
+        let (project_id, draft_id, revision) = self.current_voice_context();
+        self.start_voice_io(
+            kind,
+            project_id,
+            draft_id,
+            revision,
+            Some(signature.clone()),
+            None,
+            Some(ctx.clone()),
+            move || {
+                let entries = paths
+                    .into_iter()
+                    .map(|path| {
+                        let inspected = match std::fs::symlink_metadata(&path) {
+                            Ok(metadata)
+                                if metadata.file_type().is_symlink() || !metadata.is_file() =>
+                            {
+                                Err("Le chemin annoncé n’est pas un fichier ordinaire.".to_owned())
+                            }
+                            Ok(metadata) => Ok(Some(metadata.len())),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                            Err(error) => {
+                                Err(format!("Métadonnées du fichier indisponibles : {error}"))
+                            }
                         };
-                        let Some(settings) =
-                            local_voice_tts_settings(entry.get("settings").unwrap_or(&Value::Null))
-                        else {
-                            continue;
-                        };
-                        self.voice
-                            .tts_batch_settings
-                            .insert(profile.to_owned(), settings);
+                        (path, inspected)
+                    })
+                    .collect();
+                Ok(VoiceUiIoResult::OutputInspection(entries))
+            },
+        );
+        signature
+    }
+
+    fn voice_output_status(&self, signature: &str, path: &Path) -> VoiceOutputStatus {
+        self.voice
+            .io
+            .output_inspection
+            .get(signature)
+            .and_then(|entries| entries.iter().find(|(entry_path, _)| entry_path == path))
+            .map_or(VoiceOutputStatus::Pending, |(_, result)| match result {
+                Ok(Some(length)) => VoiceOutputStatus::Ready(*length),
+                Ok(None) => VoiceOutputStatus::Missing,
+                Err(error) => VoiceOutputStatus::Failed(error.clone()),
+            })
+    }
+
+    fn schedule_voice_temp_cleanup(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        match std::thread::Builder::new()
+            .name("voice-preview-cleanup".to_owned())
+            .spawn(move || {
+                let errors = paths
+                    .into_iter()
+                    .filter_map(|path| match std::fs::remove_file(&path) {
+                        Ok(()) => None,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) => Some(format!("{} : {error}", path.display())),
+                    })
+                    .collect();
+                let _ = sender.send(Ok(errors));
+            }) {
+            Ok(_) => self.voice.io.cleanup_receivers.push(receiver),
+            Err(error) => {
+                self.voice.comparison_error = Some(format!(
+                    "Impossible de démarrer le nettoyage des fichiers audio temporaires : {error}"
+                ));
+            }
+        }
+    }
+
+    fn poll_voice_io(&mut self, ctx: &egui::Context) {
+        let tasks = std::mem::take(&mut self.voice.io.tasks);
+        let mut pending = Vec::new();
+        let mut completed = Vec::new();
+        for task in tasks {
+            match task.receiver.try_recv() {
+                Ok(result) => completed.push((task, result)),
+                Err(TryRecvError::Empty) => pending.push(task),
+                Err(TryRecvError::Disconnected) => completed.push((
+                    task,
+                    Err("L’opération Voix s’est arrêtée sans résultat.".to_owned()),
+                )),
+            }
+        }
+        self.voice.io.tasks = pending;
+        let cleanup_receivers = std::mem::take(&mut self.voice.io.cleanup_receivers);
+        let mut pending_cleanup = Vec::new();
+        for receiver in cleanup_receivers {
+            match receiver.try_recv() {
+                Ok(Ok(errors)) if !errors.is_empty() => {
+                    self.voice.comparison_error = Some(format!(
+                        "Certains fichiers audio temporaires n’ont pas pu être supprimés : {}",
+                        errors.join(" · ")
+                    ));
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => self.voice.comparison_error = Some(error),
+                Err(TryRecvError::Empty) => pending_cleanup.push(receiver),
+                Err(TryRecvError::Disconnected) => {
+                    self.voice.comparison_error = Some(
+                        "Le nettoyage des fichiers audio temporaires s’est arrêté sans résultat."
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+        self.voice.io.cleanup_receivers = pending_cleanup;
+        if !self.voice.io.tasks.is_empty() || !self.voice.io.cleanup_receivers.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        for (task, result) in completed {
+            let latest = self.voice.io.latest_generation.get(&task.kind).copied();
+            let active = self.current_voice_context()
+                == (
+                    task.project_id.clone(),
+                    task.draft_id.clone(),
+                    task.expected_revision,
+                );
+            if latest != Some(task.generation) || !active {
+                if task.kind == VoiceUiIoKind::LoadTts
+                    && self.voice.io.pending_project_id.as_deref() == Some(&task.project_id)
+                {
+                    self.voice.io.pending_project_id = None;
+                }
+                continue;
+            }
+            match result {
+                Err(error) => {
+                    if task.kind == VoiceUiIoKind::LoadTts {
+                        self.voice.io.pending_project_id = None;
+                        self.voice.io.failed_project_id = Some(task.project_id);
+                    }
+                    match task.kind {
+                        VoiceUiIoKind::ValidateProfilePaths => {
+                            if let Some(signature) = task.validation_signature.clone() {
+                                self.voice.io.profile_paths_validation = Some((signature, false));
+                            }
+                        }
+                        VoiceUiIoKind::ValidatePolishPaths => {
+                            if let Some(signature) = task.validation_signature.clone() {
+                                self.voice.io.polish_paths_validation = Some((signature, false));
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.set_voice_io_error(task.kind, error);
+                }
+                Ok(VoiceUiIoResult::LoadedTts(loaded)) => {
+                    self.voice.io.pending_project_id = None;
+                    self.voice.io.failed_project_id = None;
+                    let editor_changed_while_loading =
+                        task.request_fingerprint.as_deref().is_some_and(|initial| {
+                            self.current_voice_tts_fingerprint().as_deref() != Some(initial)
+                        });
+                    self.apply_voice_tts_load(
+                        task.project_id,
+                        loaded,
+                        editor_changed_while_loading,
+                    );
+                }
+                Ok(VoiceUiIoResult::TtsRequestSaved {
+                    path,
+                    request_id,
+                    request_sha256,
+                    request_fingerprint,
+                    purpose,
+                }) => {
+                    let editor_unchanged = self
+                        .current_voice_tts_fingerprint()
+                        .is_some_and(|fingerprint| fingerprint == request_fingerprint);
+                    self.voice.tts_request_path = Some(path.clone());
+                    self.voice.tts_request_id = request_id;
+                    self.voice.tts_request_sha256 = request_sha256.clone();
+                    self.voice.tts_request_stale = !editor_unchanged;
+                    self.voice.tts_preflight = None;
+                    if purpose == "narration" && editor_unchanged {
+                        self.voice.tts_result = None;
+                    }
+                    self.shell.module_action_id = "audio.tts-preflight".to_owned();
+                    self.scripts.selected_id = self.shell.module_action_id.clone();
+                    self.scripts.inputs.clear();
+                    self.scripts
+                        .inputs
+                        .insert("requestPath".to_owned(), path.display().to_string());
+                    self.scripts
+                        .inputs
+                        .insert("requestSha256".to_owned(), request_sha256);
+                    self.scripts.plan = None;
+                    self.voice.tts_error = None;
+                    self.voice.tts_notice = Some(if editor_unchanged {
+                        "Demande versionnée enregistrée dans agent-inputs. Lance le précontrôle allowlisté ci-dessous.".to_owned()
+                    } else {
+                        "La demande versionnée a été enregistrée; les modifications de texte ou de réglages faites pendant l’écriture restent dans l’éditeur et nécessitent une nouvelle préparation.".to_owned()
+                    });
+                }
+                Ok(VoiceUiIoResult::SyncRequestSaved {
+                    path,
+                    request_sha256,
+                }) => {
+                    self.voice.sync_request_path = Some(path.clone());
+                    self.voice.sync_request_sha256 = request_sha256.clone();
+                    self.voice.sync_preflight = None;
+                    self.shell.module_action_id = "audio.capcut-sync-preflight".to_owned();
+                    self.scripts.selected_id = self.shell.module_action_id.clone();
+                    self.scripts.inputs.clear();
+                    self.scripts
+                        .inputs
+                        .insert("requestPath".to_owned(), path.display().to_string());
+                    self.scripts
+                        .inputs
+                        .insert("requestSha256".to_owned(), request_sha256);
+                    self.scripts.plan = None;
+                    self.voice.tts_error = None;
+                    self.voice.tts_notice = Some("Demande liée à la narration et à la révision Desktop enregistrée. Lance le précontrôle avant toute écriture CapCut.".to_owned());
+                }
+                Ok(VoiceUiIoResult::ChosenPath(path)) => {
+                    self.apply_voice_chosen_path(task.kind, path);
+                }
+                Ok(VoiceUiIoResult::ProfilePaths {
+                    grave,
+                    claire,
+                    report,
+                    ready,
+                }) => {
+                    let current_signature = self.voice_profile_paths_signature();
+                    if task.validation_signature.as_deref() == Some(current_signature.as_str()) {
+                        self.voice.profile_grave_output_path = grave
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_default();
+                        self.voice.profile_claire_output_path = claire
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_default();
+                        self.voice.profile_report_path = report.display().to_string();
+                        self.voice.io.profile_paths_validation = task
+                            .validation_signature
+                            .map(|signature| (signature, ready));
+                        self.sync_voice_profile_script_inputs();
                     }
                 }
-                self.voice.tts_profile = "natural".to_owned();
-                self.voice.tts_settings = self
-                    .voice
-                    .tts_batch_settings
-                    .get("natural")
-                    .cloned()
-                    .unwrap_or_else(voice_tts_default_settings);
-            } else {
-                self.voice.tts_request_id = request
-                    .get("request_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                self.voice.tts_profile = request
-                    .get("profile")
-                    .and_then(Value::as_str)
-                    .unwrap_or("natural")
-                    .to_owned();
-                if let Some(settings) =
-                    local_voice_tts_settings(request.get("settings").unwrap_or(&Value::Null))
-                {
-                    self.voice.tts_settings = settings;
+                Ok(VoiceUiIoResult::PolishPaths {
+                    output,
+                    report,
+                    ready,
+                }) => {
+                    let current_signature = self.voice_polish_paths_signature();
+                    if task.validation_signature.as_deref() == Some(current_signature.as_str()) {
+                        self.voice.polish_output_path = output.display().to_string();
+                        self.voice.polish_report_path = report.display().to_string();
+                        self.voice.io.polish_paths_validation = task
+                            .validation_signature
+                            .map(|signature| (signature, ready));
+                        self.sync_voice_polish_script_inputs();
+                    }
+                }
+                Ok(VoiceUiIoResult::OutputInspection(entries)) => {
+                    if let Some(signature) = task.validation_signature {
+                        if self.voice.io.output_inspection.len() >= 16 {
+                            self.voice.io.output_inspection.clear();
+                        }
+                        self.voice.io.output_inspection.insert(signature, entries);
+                    }
+                }
+                Ok(VoiceUiIoResult::DesktopPathOpened {
+                    path,
+                    audition_request_id,
+                }) => {
+                    self.voice.io.operation_error = None;
+                    self.voice.io.operation_notice =
+                        Some(format!("Explorateur ouvert sur {}.", path.display()));
+                    if let Some(request_id) = audition_request_id {
+                        self.voice.tts_audition_opened_request_id = Some(request_id);
+                    }
                 }
             }
-            self.voice.tts_request_path = Some(canonical_request);
-            if let Some(request_path) = self.voice.tts_request_path.clone() {
-                self.shell.module_action_id = "audio.tts-preflight".to_owned();
-                self.scripts.selected_id = self.shell.module_action_id.clone();
-                self.scripts.inputs.clear();
+        }
+    }
+
+    fn start_voice_path_open(
+        &mut self,
+        path: PathBuf,
+        audition_request_id: Option<String>,
+        ctx: egui::Context,
+    ) {
+        let (project_id, draft_id, revision) = self.current_voice_context();
+        self.voice.io.operation_error = None;
+        self.voice.io.operation_notice = None;
+        self.start_voice_io(
+            VoiceUiIoKind::OpenDesktopPath,
+            project_id,
+            draft_id,
+            revision,
+            None,
+            None,
+            Some(ctx),
+            move || {
+                std::process::Command::new("explorer.exe")
+                    .arg(&path)
+                    .spawn()
+                    .map_err(|error| {
+                        format!(
+                            "Impossible d’ouvrir l’Explorateur sur {} : {error}",
+                            path.display()
+                        )
+                    })?;
+                Ok(VoiceUiIoResult::DesktopPathOpened {
+                    path,
+                    audition_request_id,
+                })
+            },
+        );
+    }
+
+    fn apply_voice_tts_load(
+        &mut self,
+        project_id: String,
+        loaded: VoiceTtsLoaded,
+        preserve_editor: bool,
+    ) {
+        self.close_voice_comparison();
+        self.voice.comparison_selection.clear();
+        self.voice.tts_loaded_project_id = project_id.clone();
+        self.voice.tts_artifacts = loaded.artifacts;
+        self.voice.tts_result = loaded.narration_result;
+        self.voice.tts_audition_history = loaded.auditions;
+        self.voice.tts_audition_result = self.voice.tts_audition_history.first().cloned();
+        self.voice.tts_approved_audition_request_id = None;
+        self.voice.tts_audition_opened_request_id = None;
+        self.voice.tts_approved_signature = None;
+        self.voice.tts_preflight = None;
+        self.voice.sync_offset_seconds = 0.0;
+        self.voice.sync_request_path = None;
+        self.voice.sync_request_sha256.clear();
+        self.voice.sync_preflight = None;
+        self.voice.tts_error = None;
+        self.voice.tts_notice = None;
+        let saved_request = loaded.request;
+        self.voice.tts_request_path = saved_request.as_ref().map(|request| request.path.clone());
+        self.voice.tts_request_id = saved_request
+            .as_ref()
+            .map(|request| request.request_id.clone())
+            .unwrap_or_default();
+        self.voice.tts_request_sha256 = saved_request
+            .as_ref()
+            .map(|request| request.sha256.clone())
+            .unwrap_or_default();
+        self.voice.tts_request_stale = false;
+        if preserve_editor {
+            let draft = self.current_voice_tts_draft();
+            self.voice.io.drafts.insert(project_id.clone(), draft);
+            self.voice.tts_request_stale = saved_request.is_some();
+            self.voice.tts_notice = Some(
+                "Le brouillon modifié pendant le chargement a été préservé. Prépare une nouvelle demande pour appliquer les changements.".to_owned(),
+            );
+        } else if let Some(draft) = self.voice.io.drafts.get(&project_id).cloned() {
+            self.apply_voice_tts_draft(draft);
+            self.voice.tts_request_stale = saved_request.is_some();
+        } else if let Some(request) = saved_request {
+            self.voice.tts_text = request.text;
+            self.voice.tts_purpose = request.purpose;
+            self.voice.tts_language = request.language;
+            self.voice.tts_voice = request.voice;
+            self.voice.tts_profile = request.profile;
+            self.voice.tts_settings = request.settings;
+            self.voice.tts_batch_mode = request.batch_mode;
+            self.voice.tts_batch_settings = request.batch_settings;
+            self.shell.module_action_id = "audio.tts-preflight".to_owned();
+            self.scripts.selected_id = self.shell.module_action_id.clone();
+            self.scripts.inputs.clear();
+            if let Some(request_path) = self.voice.tts_request_path.as_ref() {
                 self.scripts
                     .inputs
                     .insert("requestPath".to_owned(), request_path.display().to_string());
-                self.scripts.inputs.insert(
-                    "requestSha256".to_owned(),
-                    self.voice.tts_request_sha256.clone(),
-                );
             }
+            self.scripts.inputs.insert(
+                "requestSha256".to_owned(),
+                self.voice.tts_request_sha256.clone(),
+            );
             self.voice.tts_notice = Some(
                 "Dernière demande locale rechargée. Relance le précontrôle avant de générer."
                     .to_owned(),
             );
-            Ok(())
-        })();
-        if let Err(error) = loaded {
-            self.voice.tts_error = Some(error);
+        } else {
+            self.apply_voice_tts_draft(VoiceTtsDraft {
+                text: String::new(),
+                purpose: "audition".to_owned(),
+                language: "auto".to_owned(),
+                voice: VOICE_TTS_DEFAULT_VOICE.to_owned(),
+                profile: "natural".to_owned(),
+                settings: voice_tts_default_settings(),
+                batch_mode: false,
+                batch_settings: voice_tts_default_batch_settings(),
+            });
+            self.shell.module_action_id.clear();
+            self.scripts.selected_id.clear();
+            self.scripts.inputs.clear();
+            self.scripts.plan = None;
         }
+    }
+
+    fn ensure_voice_tts_loaded(&mut self) {
+        if self.voice.tts_loaded_project_id == self.shell.project_id
+            || self.voice.io.pending_project_id.as_deref() == Some(&self.shell.project_id)
+            || self.voice.io.failed_project_id.as_deref() == Some(&self.shell.project_id)
+        {
+            return;
+        }
+        if !self.voice.tts_loaded_project_id.is_empty() {
+            self.voice.io.drafts.insert(
+                self.voice.tts_loaded_project_id.clone(),
+                self.current_voice_tts_draft(),
+            );
+        }
+        let (project_id, draft_id, revision) = self.current_voice_context();
+        self.voice.io.pending_project_id = Some(project_id.clone());
+        let worker_project_id = project_id.clone();
+        let initial_editor_fingerprint = self.current_voice_tts_fingerprint();
+        self.start_voice_io(
+            VoiceUiIoKind::LoadTts,
+            project_id,
+            draft_id,
+            revision,
+            None,
+            initial_editor_fingerprint,
+            None,
+            move || {
+                if worker_project_id.is_empty() {
+                    return Ok(VoiceUiIoResult::LoadedTts(VoiceTtsLoaded {
+                        artifacts: Vec::new(),
+                        narration_result: None,
+                        auditions: Vec::new(),
+                        request: None,
+                    }));
+                }
+                load_voice_tts(&worker_project_id).map(VoiceUiIoResult::LoadedTts)
+            },
+        );
     }
 
     fn voice_audition_candidates(&self) -> Vec<(Value, ArtifactRecord)> {
@@ -462,64 +1166,55 @@ impl TrackContentApp {
         }
     }
 
-    fn start_voice_review_audio_preview(&mut self, artifact: crate::voice_review::ReviewArtifact) {
+    fn start_voice_review_audio_preview(
+        &mut self,
+        artifact: crate::voice_review::ReviewArtifact,
+        ctx: &egui::Context,
+    ) {
         if let Err(error) = self.close_audio_previews() {
             self.artifacts.audio_preview_name = Some(artifact.name.clone());
             self.artifacts.audio_preview_error = Some(error);
             return;
         }
-        self.artifacts.audio_preview_name = Some(artifact.name.clone());
-        self.artifacts.audio_preview_error = None;
-        self.artifacts.audio_preview_notice = None;
-        let ffmpeg = match Self::ffmpeg_executable() {
-            Ok(path) => path,
-            Err(error) => {
-                self.artifacts.audio_preview_error = Some(error);
-                return;
-            }
-        };
         let project_id = self.shell.project_id.clone();
-        let (sender, receiver) = mpsc::channel();
-        self.artifacts.audio_preview_receiver = Some(receiver);
-        self.artifacts.audio_preview_loading = true;
-        std::thread::Builder::new()
-            .name("desktop-voice-review-audio".to_owned())
-            .spawn(move || {
-                let result = (|| {
-                    let source = crate::voice_review::download_audio(&project_id, &artifact)?;
-                    let expected_sha256 = (|| {
-                        let mut file =
-                            std::fs::File::open(&source).map_err(|error| error.to_string())?;
-                        let mut hasher = Sha256::new();
-                        let mut buffer = [0_u8; 64 * 1024];
-                        loop {
-                            let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
-                            if read == 0 {
-                                break;
-                            }
-                            hasher.update(&buffer[..read]);
+        let context_key = artifact.name.clone();
+        let name = context_key.clone();
+        if let Err(error) =
+            self.start_audio_preview_preparation(name, context_key, ctx, move || {
+                let source = crate::voice_review::download_audio(&project_id, &artifact)?;
+                let preview_result = (|| {
+                    let mut file = std::fs::File::open(&source).map_err(|error| {
+                        format!("Impossible d’ouvrir l’audio téléchargé : {error}")
+                    })?;
+                    let mut hasher = Sha256::new();
+                    let mut buffer = [0_u8; 64 * 1024];
+                    loop {
+                        let read = file.read(&mut buffer).map_err(|error| {
+                            format!("Impossible de vérifier l’audio téléchargé : {error}")
+                        })?;
+                        if read == 0 {
+                            break;
                         }
-                        Ok::<String, String>(format!("{:x}", hasher.finalize()))
-                    })();
-                    let expected_sha256 = match expected_sha256 {
-                        Ok(value) => value,
+                        hasher.update(&buffer[..read]);
+                    }
+                    let expected_sha256 = format!("{:x}", hasher.finalize());
+                    let ffmpeg = Self::ffmpeg_executable()?;
+                    let preview_path =
+                        crate::audio_preview::prepare_preview(&source, &expected_sha256, &ffmpeg)?;
+                    match crate::audio_preview::prepare_audio_preview_wave(&preview_path) {
+                        Ok(prepared) => Ok((preview_path, prepared)),
                         Err(error) => {
-                            let _ = std::fs::remove_file(&source);
-                            return Err(format!(
-                                "Impossible de vérifier l’audio téléchargé : {error}"
-                            ));
+                            let _ = std::fs::remove_file(&preview_path);
+                            Err(error)
                         }
-                    };
-                    let preview =
-                        crate::audio_preview::prepare_preview(&source, &expected_sha256, &ffmpeg);
-                    let _ = std::fs::remove_file(&source);
-                    preview
+                    }
                 })();
-                if let Err(std::sync::mpsc::SendError(Ok(path))) = sender.send(result) {
-                    let _ = std::fs::remove_file(path);
-                }
+                let _ = std::fs::remove_file(source);
+                preview_result
             })
-            .ok();
+        {
+            self.artifacts.audio_preview_error = Some(error);
+        }
     }
 
     fn render_voice_review_center(&mut self, ui: &mut egui::Ui) {
@@ -528,9 +1223,11 @@ impl TrackContentApp {
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("À écouter et valider");
-                if ui.small_button("Actualiser").clicked() {
-                    refresh = true;
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Actualiser").clicked() {
+                        refresh = true;
+                    }
+                });
             });
             ui.label("Cet espace natif et l’espace Outils web partagent le même registre de décisions. Une validation dans l’un apparaît automatiquement dans l’autre.");
             if self.voice.review_poll.is_some() {
@@ -585,21 +1282,26 @@ impl TrackContentApp {
         }
         for choice in pending {
             ui.add_space(6.0);
-            crate::ui_theme::workspace_panel(ui, |ui| {
+            let card = crate::ui_theme::workspace_panel(ui, |ui| {
                 let kind = if choice.action == "voice-narration" {
                     "Narration complète"
                 } else {
                     "Audition de voix"
                 };
-                ui.strong(format!("{kind} · {}", choice.title));
+                let kind_prefix = format!("{kind} · ");
+                if choice.title == kind || choice.title.starts_with(&kind_prefix) {
+                    ui.strong(choice.title.as_str());
+                } else {
+                    ui.strong(format!("{kind} · {}", choice.title));
+                }
                 ui.colored_label(crate::ui_theme::warning(ui), "L’agent attend votre choix.");
                 for artifact in &choice.artifacts {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(&artifact.name);
+                        ui.strong(artifact.name.as_str());
                         if let Some(duration) = artifact.duration_seconds {
-                            ui.label(format!("{duration:.2} s"));
+                            ui.weak(format!("{duration:.2} s"));
                         }
-                        if ui.small_button("Écouter dans Desktop").clicked() {
+                        if ui.button("▶  Écouter dans Desktop").clicked() {
                             audio_request = Some(artifact.clone());
                         }
                     });
@@ -639,6 +1341,15 @@ impl TrackContentApp {
                     }
                 });
             });
+            let rect = card.response.rect;
+            let accent = crate::ui_theme::warning(ui);
+            ui.painter().line_segment(
+                [
+                    egui::pos2(rect.left() + 1.5, rect.top() + 8.0),
+                    egui::pos2(rect.left() + 1.5, rect.bottom() - 8.0),
+                ],
+                egui::Stroke::new(3.0, accent),
+            );
         }
 
         if !decided.is_empty() {
@@ -666,7 +1377,7 @@ impl TrackContentApp {
         }
 
         if let Some(artifact) = audio_request {
-            self.start_voice_review_audio_preview(artifact);
+            self.start_voice_review_audio_preview(artifact, ui.ctx());
         }
         if let Some((choice, decision)) = decision_request {
             self.submit_voice_review_decision(choice, decision);
@@ -674,7 +1385,7 @@ impl TrackContentApp {
         self.artifact_audio_preview_screen(ui);
     }
 
-    fn start_voice_comparison(&mut self) {
+    fn start_voice_comparison(&mut self, ctx: &egui::Context) {
         self.close_voice_comparison();
         self.voice.comparison_error = None;
         let candidates = self.voice_audition_candidates();
@@ -691,13 +1402,6 @@ impl TrackContentApp {
             self.voice.comparison_error = Some("Sélectionne de deux à quatre auditions disponibles pour lancer leur lecture simultanée.".to_owned());
             return;
         }
-        let ffmpeg = match Self::ffmpeg_executable() {
-            Ok(path) => path,
-            Err(error) => {
-                self.voice.comparison_error = Some(error);
-                return;
-            }
-        };
         let mut inputs = Vec::new();
         for (result, artifact) in selected {
             let request_id = result
@@ -716,104 +1420,199 @@ impl TrackContentApp {
                     .and_then(Value::as_str)
                     .unwrap_or("profil inconnu")
             );
-            let source = match local_desktop_artifact_path(&artifact.storage_ref) {
-                Ok(path) => path,
-                Err(error) => {
-                    self.voice.comparison_error = Some(error);
-                    return;
-                }
-            };
-            match std::fs::metadata(&source) {
-                Ok(metadata)
-                    if metadata.is_file()
-                        && metadata.len() > 0
-                        && metadata.len() <= 32 * 1024 * 1024 => {}
-                Ok(_) => {
-                    self.voice.comparison_error = Some("Chaque audition doit être un fichier non vide de 32 Mio maximum pour le comparatif simultané.".to_owned());
-                    return;
-                }
-                Err(error) => {
-                    self.voice.comparison_error =
-                        Some(format!("Impossible de lire une audition Desktop : {error}"));
-                    return;
-                }
-            }
-            inputs.push((request_id, label, source, artifact.sha256));
+            inputs.push((request_id, label, artifact.storage_ref, artifact.sha256));
         }
+        self.voice.io.comparison_generation =
+            self.voice.io.comparison_generation.wrapping_add(1).max(1);
+        let generation = self.voice.io.comparison_generation;
+        let project_id = self.shell.project_id.clone();
+        let mut selected_request_ids = inputs
+            .iter()
+            .map(|(request_id, _, _, _)| request_id.clone())
+            .collect::<Vec<_>>();
+        selected_request_ids.sort();
+        self.voice.io.comparison_project_id = Some(project_id.clone());
         let (sender, receiver) = mpsc::channel();
-        self.voice.comparison_receiver = Some(receiver);
+        self.voice.comparison_receiver = None;
+        self.voice.io.comparison_prepared_receiver = Some(receiver);
         self.voice.comparison_loading = true;
-        std::thread::spawn(move || {
-            let mut prepared: Vec<VoiceComparisonPreview> = Vec::new();
-            let mut total_preview_bytes = 0u64;
-            let mut failure = None;
-            for (request_id, label, source, expected_sha256) in inputs {
-                match crate::audio_preview::prepare_preview(&source, &expected_sha256, &ffmpeg) {
-                    Ok(path) => match std::fs::metadata(&path) {
-                        Ok(metadata)
-                            if total_preview_bytes.saturating_add(metadata.len())
-                                <= 64 * 1024 * 1024 =>
-                        {
-                            total_preview_bytes += metadata.len();
-                            prepared.push((request_id, label, path));
-                        }
-                        Ok(_) => {
-                            let _ = std::fs::remove_file(&path);
-                            failure = Some("Le cache audio simultané dépasserait 64 Mio; réduis le nombre ou la durée des auditions.".to_owned());
-                            break;
-                        }
-                        Err(error) => {
-                            let _ = std::fs::remove_file(&path);
-                            failure = Some(format!(
-                                "Impossible de vérifier le cache d’une audition : {error}"
-                            ));
-                            break;
-                        }
-                    },
+        let repaint = ctx.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name("voice-audition-comparison".to_owned())
+            .spawn(move || {
+                let mut prepared_paths: Vec<(String, String, PathBuf)> = Vec::new();
+                let mut total_preview_bytes = 0u64;
+                let mut failure = None;
+                let ffmpeg = match Self::ffmpeg_executable() {
+                    Ok(path) => Some(path),
                     Err(error) => {
                         failure = Some(error);
-                        break;
+                        None
+                    }
+                };
+                if let Some(ffmpeg) = ffmpeg {
+                    for (request_id, label, storage_ref, expected_sha256) in inputs {
+                        let source = match local_desktop_artifact_path(&storage_ref) {
+                            Ok(path) => path,
+                            Err(error) => {
+                                failure = Some(format!("{label} : {error}"));
+                                break;
+                            }
+                        };
+                        match std::fs::symlink_metadata(&source) {
+                            Ok(metadata)
+                                if !metadata.file_type().is_symlink()
+                                    && metadata.is_file()
+                                    && metadata.len() > 0
+                                    && metadata.len() <= 32 * 1024 * 1024 => {}
+                            Ok(_) => {
+                                failure = Some("Chaque audition doit être un fichier ordinaire non vide de 32 Mio maximum pour le comparatif simultané.".to_owned());
+                                break;
+                            }
+                            Err(error) => {
+                                failure = Some(format!("Impossible de vérifier une audition Desktop : {error}"));
+                                break;
+                            }
+                        }
+                        match crate::audio_preview::prepare_preview(&source, &expected_sha256, &ffmpeg) {
+                            Ok(path) => match std::fs::metadata(&path) {
+                                Ok(metadata)
+                                    if total_preview_bytes.saturating_add(metadata.len())
+                                        <= 64 * 1024 * 1024 =>
+                                {
+                                    total_preview_bytes += metadata.len();
+                                    prepared_paths.push((request_id, label, path));
+                                }
+                                Ok(_) => {
+                                    let _ = std::fs::remove_file(&path);
+                                    failure = Some("Le cache audio simultané dépasserait 64 Mio; réduis le nombre ou la durée des auditions.".to_owned());
+                                    break;
+                                }
+                                Err(error) => {
+                                    let _ = std::fs::remove_file(&path);
+                                    failure = Some(format!(
+                                        "Impossible de vérifier le cache d’une audition : {error}"
+                                    ));
+                                    break;
+                                }
+                            },
+                            Err(error) => {
+                                failure = Some(error);
+                                break;
+                            }
+                        }
                     }
                 }
-            }
-            if let Some(error) = failure {
-                for (_, _, path) in prepared {
-                    let _ = std::fs::remove_file(path);
+                let mut prepared = Vec::new();
+                if failure.is_none() {
+                    for (request_id, label, path) in &prepared_paths {
+                        match crate::audio_preview::prepare_audio_preview_wave(path) {
+                            Ok(preview) => prepared.push(PreparedVoiceComparisonPreview {
+                                request_id: request_id.clone(),
+                                label: label.clone(),
+                                wav_path: path.clone(),
+                                preview,
+                            }),
+                            Err(error) => {
+                                failure = Some(format!("Impossible de charger un aperçu audio préparé : {error}"));
+                                break;
+                            }
+                        }
+                    }
                 }
-                let _ = sender.send(Err(error));
-            } else if let Err(std::sync::mpsc::SendError(Ok(prepared))) = sender.send(Ok(prepared))
-            {
-                for (_, _, path) in prepared {
-                    let _ = std::fs::remove_file(path);
+                let mut cleanup_errors = Vec::new();
+                for (_, _, path) in prepared_paths {
+                    if let Err(error) = std::fs::remove_file(&path) {
+                        if error.kind() != std::io::ErrorKind::NotFound {
+                            cleanup_errors.push(format!("{} : {error}", path.display()));
+                        }
+                    }
                 }
-            }
-        });
+                if let Some(error) = failure.as_mut() {
+                    if !cleanup_errors.is_empty() {
+                        error.push_str(&format!(
+                            " Nettoyage temporaire incomplet : {}",
+                            cleanup_errors.join(" · ")
+                        ));
+                    }
+                } else if !cleanup_errors.is_empty() {
+                    failure = Some(format!(
+                        "Nettoyage temporaire incomplet : {}",
+                        cleanup_errors.join(" · ")
+                    ));
+                }
+                if let Some(error) = failure {
+                    let _ = sender.send(Err(error));
+                } else {
+                    let _ = sender.send(Ok(PreparedVoiceComparisonBatch {
+                        project_id,
+                        generation,
+                        selected_request_ids,
+                        previews: prepared,
+                    }));
+                }
+                repaint.request_repaint();
+            });
+        if let Err(error) = spawn_result {
+            self.voice.comparison_loading = false;
+            self.voice.comparison_receiver = None;
+            self.voice.io.comparison_prepared_receiver = None;
+            self.voice.io.comparison_project_id = None;
+            self.voice.comparison_error = Some(format!(
+                "Impossible de démarrer la préparation du comparatif : {error}"
+            ));
+        }
     }
 
     pub(super) fn poll_voice_comparison(&mut self, ctx: &egui::Context) {
         if self.voice.comparison_loading {
             let received = self
                 .voice
-                .comparison_receiver
+                .io
+                .comparison_prepared_receiver
                 .as_ref()
                 .map(Receiver::try_recv);
             match received {
-                Some(Ok(Ok(previews))) => {
-                    self.voice.comparison_receiver = None;
+                Some(Ok(Ok(batch))) => {
+                    let context_matches = batch.project_id == self.shell.project_id
+                        && batch.generation == self.voice.io.comparison_generation;
+                    if !context_matches {
+                        self.close_voice_comparison();
+                        self.voice.comparison_selection.clear();
+                        return;
+                    }
+                    let mut current_request_ids = self
+                        .voice
+                        .comparison_selection
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    current_request_ids.sort();
+                    if current_request_ids != batch.selected_request_ids {
+                        self.voice.io.comparison_prepared_receiver = None;
+                        self.voice.io.comparison_project_id = None;
+                        self.voice.comparison_loading = false;
+                        self.voice.comparison_error = Some(
+                            "La sélection des auditions a changé pendant la préparation; relance le comparatif.".to_owned(),
+                        );
+                        return;
+                    }
+                    self.voice.io.comparison_prepared_receiver = None;
                     self.voice.comparison_loading = false;
-                    let mut pending_previews = previews.into_iter();
+                    let mut pending_previews = batch.previews.into_iter();
                     let mut open_error = None;
-                    while let Some((request_id, label, wav_path)) = pending_previews.next() {
+                    let mut cleanup_paths = Vec::new();
+                    while let Some(preview) = pending_previews.next() {
                         let mut player = crate::audio_preview::AudioPlayer::default();
-                        match player.open(&wav_path) {
+                        match player.open_prepared(preview.preview) {
                             Ok(_) => self.voice.comparison_players.push(VoiceComparisonPlayer {
-                                request_id,
-                                label,
-                                wav_path,
+                                request_id: preview.request_id,
+                                label: preview.label,
+                                wav_path: preview.wav_path,
                                 player,
                             }),
                             Err(error) => {
-                                let _ = std::fs::remove_file(&wav_path);
+                                cleanup_paths.push(preview.wav_path);
                                 open_error = Some(error);
                                 break;
                             }
@@ -821,14 +1620,14 @@ impl TrackContentApp {
                     }
                     if let Some(error) = open_error {
                         let mut close_errors = Vec::new();
-                        for (_, _, wav_path) in pending_previews {
-                            let _ = std::fs::remove_file(wav_path);
+                        for preview in pending_previews {
+                            cleanup_paths.push(preview.wav_path);
                         }
                         for mut candidate in self.voice.comparison_players.drain(..) {
                             if let Err(close_error) = candidate.player.close() {
                                 close_errors.push(close_error);
                             }
-                            let _ = std::fs::remove_file(candidate.wav_path);
+                            cleanup_paths.push(candidate.wav_path);
                         }
                         self.voice.comparison_error = Some(if close_errors.is_empty() {
                             error
@@ -838,13 +1637,14 @@ impl TrackContentApp {
                                 close_errors.join(" · ")
                             )
                         });
+                        self.voice.io.comparison_project_id = None;
                     } else if self.voice.comparison_players.len() < 2 {
                         let mut close_errors = Vec::new();
                         for mut candidate in self.voice.comparison_players.drain(..) {
                             if let Err(error) = candidate.player.close() {
                                 close_errors.push(error);
                             }
-                            let _ = std::fs::remove_file(candidate.wav_path);
+                            cleanup_paths.push(candidate.wav_path);
                         }
                         let message = "Moins de deux lecteurs audio ont pu s’ouvrir; vérifie les auditions puis réessaie.";
                         self.voice.comparison_error = Some(if close_errors.is_empty() {
@@ -855,15 +1655,21 @@ impl TrackContentApp {
                                 close_errors.join(" · ")
                             )
                         });
+                        self.voice.io.comparison_project_id = None;
                     }
+                    self.schedule_voice_temp_cleanup(cleanup_paths);
                 }
                 Some(Ok(Err(error))) => {
                     self.voice.comparison_receiver = None;
+                    self.voice.io.comparison_prepared_receiver = None;
+                    self.voice.io.comparison_project_id = None;
                     self.voice.comparison_loading = false;
                     self.voice.comparison_error = Some(error);
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
                     self.voice.comparison_receiver = None;
+                    self.voice.io.comparison_prepared_receiver = None;
+                    self.voice.io.comparison_project_id = None;
                     self.voice.comparison_loading = false;
                     self.voice.comparison_error = Some(
                         "La préparation des auditions s’est arrêtée sans résultat.".to_owned(),
@@ -924,13 +1730,18 @@ impl TrackContentApp {
 
     pub(super) fn close_voice_comparison(&mut self) {
         self.voice.comparison_receiver = None;
+        self.voice.io.comparison_prepared_receiver = None;
+        self.voice.io.comparison_generation =
+            self.voice.io.comparison_generation.wrapping_add(1).max(1);
+        self.voice.io.comparison_project_id = None;
         self.voice.comparison_loading = false;
         let mut close_errors = Vec::new();
+        let mut cleanup_paths = Vec::new();
         for mut candidate in self.voice.comparison_players.drain(..) {
             if let Err(error) = candidate.player.close() {
                 close_errors.push(error);
             }
-            let _ = std::fs::remove_file(&candidate.wav_path);
+            cleanup_paths.push(candidate.wav_path);
         }
         self.voice.comparison_error = (!close_errors.is_empty()).then(|| {
             format!(
@@ -938,11 +1749,29 @@ impl TrackContentApp {
                 close_errors.join(" · ")
             )
         });
+        self.schedule_voice_temp_cleanup(cleanup_paths);
     }
 
-    fn prepare_voice_tts_request(&mut self) {
+    pub(super) fn prepare_voice_tts_request(&mut self) {
         self.voice.tts_error = None;
         self.voice.tts_notice = None;
+        if self.voice.tts_loaded_project_id != self.shell.project_id {
+            self.voice.tts_error = Some(
+                "Les demandes vocales du projet actif sont encore en cours de chargement; réessaie quand ce chargement est terminé.".to_owned(),
+            );
+            return;
+        }
+        if self
+            .voice
+            .io
+            .tasks
+            .iter()
+            .any(|task| task.kind == VoiceUiIoKind::SaveTtsRequest)
+        {
+            self.voice.tts_error =
+                Some("Une demande vocale est déjà en cours d’écriture.".to_owned());
+            return;
+        }
         if self.scripts.run.as_ref().is_some_and(|run| {
             matches!(
                 run.get("scriptId").and_then(Value::as_str),
@@ -1008,12 +1837,6 @@ impl TrackContentApp {
             self.voice.tts_error = Some("La narration complète utilise un seul profil validé; prépare une demande individuelle après avoir écouté une audition.".to_owned());
             return;
         }
-        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
-            self.voice.tts_error = Some(
-                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande Desktop ne peut pas être créée.".to_owned(),
-            );
-            return;
-        };
         let request_id = uuid::Uuid::new_v4().to_string();
         let settings = json!({
             "rate": self.voice.tts_settings.get("rate").copied().unwrap_or(2),
@@ -1075,11 +1898,6 @@ impl TrackContentApp {
             request["approved_audition_request_id"] =
                 json!(self.voice.tts_approved_audition_request_id.as_deref());
         }
-        let request_dir = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("agent-inputs");
-        let request_path = request_dir.join(format!("voice-tts-{request_id}.json"));
         let request_bytes = match serde_json::to_vec_pretty(&request) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -1090,57 +1908,45 @@ impl TrackContentApp {
             }
         };
         let request_sha256 = format!("{:x}", sha2::Sha256::digest(&request_bytes));
-        let saved = (|| -> Result<(), String> {
-            std::fs::create_dir_all(&request_dir)
-                .map_err(|error| format!("Impossible de préparer agent-inputs : {error}"))?;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&request_path)
-                .map_err(|error| format!("Impossible d’écrire la demande vocale : {error}"))?;
-            std::io::Write::write_all(&mut file, &request_bytes)
-                .and_then(|_| file.sync_all())
-                .map_err(|error| format!("Écriture de la demande vocale incomplète : {error}"))
-        })();
-        match saved {
-            Ok(()) => {
-                self.voice.tts_request_path = Some(request_path.clone());
-                self.voice.tts_request_id = request_id;
-                self.voice.tts_request_sha256 = request_sha256.clone();
-                self.voice.tts_request_stale = false;
-                self.voice.tts_preflight = None;
-                if self.voice.tts_purpose == "narration" {
-                    self.voice.tts_result = None;
-                }
-                self.shell.module_action_id = "audio.tts-preflight".to_owned();
-                self.scripts.selected_id = self.shell.module_action_id.clone();
-                self.scripts.inputs.clear();
-                self.scripts
-                    .inputs
-                    .insert("requestPath".to_owned(), request_path.display().to_string());
-                self.scripts
-                    .inputs
-                    .insert("requestSha256".to_owned(), request_sha256);
-                self.scripts.plan = None;
-                self.voice.tts_notice = Some("Demande versionnée enregistrée dans agent-inputs. Lance le précontrôle allowlisté ci-dessous.".to_owned());
-            }
-            Err(error) => self.voice.tts_error = Some(error),
-        }
+        let request_fingerprint = self.current_voice_tts_fingerprint().unwrap_or_default();
+        let (project_id, draft_id, revision) = self.current_voice_context();
+        let saved_request_id = request_id.clone();
+        let saved_purpose = self.voice.tts_purpose.clone();
+        self.voice.tts_notice = Some("Écriture durable de la demande vocale en cours…".to_owned());
+        self.start_voice_io(
+            VoiceUiIoKind::SaveTtsRequest,
+            project_id,
+            draft_id,
+            revision,
+            None,
+            Some(request_fingerprint.clone()),
+            None,
+            move || {
+                let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from)
+                else {
+                    return Err("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande Desktop ne peut pas être créée.".to_owned());
+                };
+                let request_dir = local_app_data
+                    .join("TrackContent")
+                    .join("Desktop")
+                    .join("agent-inputs");
+                std::fs::create_dir_all(&request_dir)
+                    .map_err(|error| format!("Impossible de préparer agent-inputs : {error}"))?;
+                let request_path = request_dir.join(format!("voice-tts-{saved_request_id}.json"));
+                write_voice_request_file(&request_path, &request_bytes, "la demande vocale")?;
+                Ok(VoiceUiIoResult::TtsRequestSaved {
+                    path: request_path,
+                    request_id: saved_request_id,
+                    request_sha256,
+                    request_fingerprint,
+                    purpose: saved_purpose,
+                })
+            },
+        );
     }
 
-    fn prepare_voice_tts_generation(&mut self) {
-        let ready = self.voice.tts_preflight.as_ref().is_some_and(|preflight| {
-            self.voice
-                .tts_request_path
-                .as_ref()
-                .and_then(|path| local_voice_request_metadata(&path.to_string_lossy()))
-                .is_some_and(|metadata| {
-                    (metadata.schema_version == 2) == self.voice.tts_batch_mode
-                        && metadata.request_id == self.voice.tts_request_id
-                        && metadata.request_sha256 == self.voice.tts_request_sha256
-                        && voice_tts_preflight_matches(preflight, &metadata, &self.shell.project_id)
-                })
-        });
+    pub(super) fn prepare_voice_tts_generation(&mut self) {
+        let ready = self.voice_tts_generation_allowed();
         if self.voice.tts_request_stale || !ready {
             self.voice.tts_error = Some("Prépare une nouvelle demande puis termine son précontrôle avant de lancer Edge TTS.".to_owned());
             return;
@@ -1189,7 +1995,17 @@ impl TrackContentApp {
     }
 
     pub(super) fn voice_tts_generation_allowed(&self) -> bool {
-        if self.voice.tts_request_stale || self.voice.tts_request_path.is_none() {
+        if self.voice.tts_loaded_project_id != self.shell.project_id
+            || self.voice.tts_request_stale
+            || self.voice.tts_request_path.is_none()
+            || self.voice.tts_request_id.is_empty()
+            || self.voice.tts_request_sha256.len() != 64
+            || !self
+                .voice
+                .tts_request_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
             return false;
         }
         let Some(preflight) = self.voice.tts_preflight.as_ref() else {
@@ -1284,45 +2100,26 @@ impl TrackContentApp {
                 Some("Le décalage doit être compris entre 0 et 86 400 secondes.".to_owned());
             return;
         }
-        for artifact in [audio, report] {
-            let path = match local_desktop_artifact_path(&artifact.storage_ref) {
-                Ok(path) => path,
-                Err(error) => {
-                    self.voice.tts_error = Some(error);
-                    return;
-                }
-            };
-            let bytes = match std::fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    self.voice.tts_error = Some(format!(
-                        "Impossible de relire l’artefact {} : {error}",
-                        artifact.name
-                    ));
-                    return;
-                }
-            };
-            if format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
-                self.voice.tts_error = Some(format!(
-                    "L’empreinte de {} ne correspond plus au résultat SQLite.",
-                    artifact.name
-                ));
-                return;
-            }
-        }
-        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
-            self.voice.tts_error = Some("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande de synchronisation Desktop ne peut pas être créée.".to_owned());
+        if self
+            .voice
+            .io
+            .tasks
+            .iter()
+            .any(|task| task.kind == VoiceUiIoKind::SaveSyncRequest)
+        {
+            self.voice.tts_error =
+                Some("Une demande de synchronisation est déjà en cours de préparation.".to_owned());
             return;
-        };
+        }
         let operation_id = format!("voice-sync-{}", uuid::Uuid::new_v4().simple());
         let request = json!({
             "schema_version": 1,
-            "project_id": project.project_id,
-            "draft_id": draft_id,
-            "project_title": project.title,
+            "project_id": project.project_id.clone(),
+            "draft_id": draft_id.to_owned(),
+            "project_title": project.title.clone(),
             "expected_revision": project.current_revision,
-            "audio_artifact_id": audio.artifact_id,
-            "report_artifact_id": report.artifact_id,
+            "audio_artifact_id": audio.artifact_id.clone(),
+            "report_artifact_id": report.artifact_id.clone(),
             "offset_seconds": self.voice.sync_offset_seconds,
             "operation_id": operation_id,
         });
@@ -1336,49 +2133,87 @@ impl TrackContentApp {
             }
         };
         let request_sha256 = format!("{:x}", Sha256::digest(&request_bytes));
-        let request_dir = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("agent-inputs");
-        let request_path = request_dir.join(format!(
-            "capcut-voice-sync-{}.json",
-            request["operation_id"].as_str().unwrap_or_default()
-        ));
-        let saved = (|| -> Result<(), String> {
-            std::fs::create_dir_all(&request_dir)
-                .map_err(|error| format!("Impossible de préparer agent-inputs : {error}"))?;
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&request_path)
-                .map_err(|error| {
-                    format!("Impossible d’écrire la demande de synchronisation : {error}")
-                })?;
-            file.write_all(&request_bytes)
-                .and_then(|_| file.sync_all())
-                .map_err(|error| {
-                    format!("Écriture incomplète de la demande de synchronisation : {error}")
+        let audio_ref = audio.storage_ref.clone();
+        let audio_sha256 = audio.sha256.clone();
+        let audio_name = audio.name.clone();
+        let report_ref = report.storage_ref.clone();
+        let report_sha256 = report.sha256.clone();
+        let report_name = report.name.clone();
+        let (project_id, task_draft_id, task_revision) = self.current_voice_context();
+        self.voice.tts_notice = Some(
+            "Vérification des artefacts et écriture durable de la demande en arrière-plan…"
+                .to_owned(),
+        );
+        self.start_voice_io(
+            VoiceUiIoKind::SaveSyncRequest,
+            project_id,
+            task_draft_id,
+            task_revision,
+            None,
+            None,
+            None,
+            move || {
+                for (artifact_ref, artifact_sha256, artifact_name) in [
+                    (audio_ref, audio_sha256, audio_name),
+                    (report_ref, report_sha256, report_name),
+                ] {
+                    let path = local_desktop_artifact_path(&artifact_ref)?;
+                    let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
+                        format!("Impossible de relire l’artefact {artifact_name} : {error}")
+                    })?;
+                    if metadata.file_type().is_symlink() || !metadata.is_file() {
+                        return Err(format!(
+                            "L’artefact {artifact_name} n’est pas un fichier Desktop ordinaire."
+                        ));
+                    }
+                    let mut file = OpenOptions::new()
+                        .read(true)
+                        .open(&path)
+                        .map_err(|error| {
+                            format!("Impossible d’ouvrir l’artefact {artifact_name} : {error}")
+                        })?;
+                    let mut hasher = Sha256::new();
+                    let mut buffer = [0_u8; 64 * 1024];
+                    loop {
+                        let read = file.read(&mut buffer).map_err(|error| {
+                            format!("Lecture de l’artefact {artifact_name} impossible : {error}")
+                        })?;
+                        if read == 0 {
+                            break;
+                        }
+                        hasher.update(&buffer[..read]);
+                    }
+                    if format!("{:x}", hasher.finalize()) != artifact_sha256 {
+                        return Err(format!(
+                            "L’empreinte de {artifact_name} ne correspond plus au résultat SQLite."
+                        ));
+                    }
+                }
+                let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from)
+                else {
+                    return Err("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande de synchronisation Desktop ne peut pas être créée.".to_owned());
+                };
+                let request_dir = local_app_data
+                    .join("TrackContent")
+                    .join("Desktop")
+                    .join("agent-inputs");
+                std::fs::create_dir_all(&request_dir)
+                    .map_err(|error| format!("Impossible de préparer agent-inputs : {error}"))?;
+                let request_path = request_dir.join(format!(
+                    "capcut-voice-sync-{}.json",
+                    request["operation_id"].as_str().unwrap_or_default()
+                ));
+                write_voice_request_file(
+                    &request_path,
+                    &request_bytes,
+                    "la demande de synchronisation",
+                )?;
+                Ok(VoiceUiIoResult::SyncRequestSaved {
+                    path: request_path,
+                    request_sha256,
                 })
-        })();
-        match saved {
-            Ok(()) => {
-                self.voice.sync_request_path = Some(request_path.clone());
-                self.voice.sync_request_sha256 = request_sha256.clone();
-                self.voice.sync_preflight = None;
-                self.shell.module_action_id = "audio.capcut-sync-preflight".to_owned();
-                self.scripts.selected_id = self.shell.module_action_id.clone();
-                self.scripts.inputs.clear();
-                self.scripts
-                    .inputs
-                    .insert("requestPath".to_owned(), request_path.display().to_string());
-                self.scripts
-                    .inputs
-                    .insert("requestSha256".to_owned(), request_sha256);
-                self.scripts.plan = None;
-                self.voice.tts_notice = Some("Demande liée à la narration et à la révision Desktop enregistrée. Lance le précontrôle avant toute écriture CapCut.".to_owned());
-            }
-            Err(error) => self.voice.tts_error = Some(error),
-        }
+            },
+        );
     }
 
     fn save_voice_tts_copy(&mut self, artifact: &ArtifactRecord) {
@@ -1388,30 +2223,60 @@ impl TrackContentApp {
                 Some("Indique un chemin absolu pour enregistrer la copie du résultat.".to_owned());
             return;
         }
-        if requested.exists() {
-            self.voice.tts_error = Some("Le fichier de destination existe déjà; choisis un nouveau nom pour préserver son contenu.".to_owned());
-            return;
-        }
         self.voice.tts_error = None;
         self.voice.tts_notice = None;
+        // The export worker creates the destination with create_new; checking
+        // existence here would block the UI and still be racy.
         self.start_artifact_job(artifact, ArtifactAction::Export(requested));
     }
 
-    fn refresh_voice_polish_destination(&mut self) {
-        self.voice.polish_error = None;
-        let source = PathBuf::from(self.voice.polish_input_path.trim());
-        let output_directory = PathBuf::from(self.voice.polish_output_directory.trim());
-        match voice_polish_candidate_paths(&source, &output_directory) {
-            Ok((output, report)) => {
-                self.voice.polish_output_path = output.display().to_string();
-                self.voice.polish_report_path = report.display().to_string();
-            }
-            Err(error) => {
-                self.voice.polish_output_path.clear();
-                self.voice.polish_report_path.clear();
-                self.voice.polish_error = Some(error);
-            }
+    fn voice_profile_paths_signature(&self) -> String {
+        let snapshot = (
+            self.voice.polish_input_path.trim(),
+            self.voice.polish_output_directory.trim(),
+            self.voice.profile_grave_selected,
+            self.voice.profile_claire_selected,
+        );
+        format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&snapshot).unwrap_or_default())
+        )
+    }
+
+    fn voice_polish_paths_signature(&self) -> String {
+        let snapshot = (
+            self.voice.polish_input_path.trim(),
+            self.voice.polish_output_directory.trim(),
+        );
+        format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&snapshot).unwrap_or_default())
+        )
+    }
+
+    fn sync_voice_profile_script_inputs(&mut self) {
+        if self.shell.module_action_id == "audio.voice-transform" {
+            self.scripts.plan = None;
+            self.scripts.inputs.insert(
+                "inputAudio".to_owned(),
+                self.voice.polish_input_path.clone(),
+            );
+            self.scripts.inputs.insert(
+                "graveOutput".to_owned(),
+                self.voice.profile_grave_output_path.clone(),
+            );
+            self.scripts.inputs.insert(
+                "claireOutput".to_owned(),
+                self.voice.profile_claire_output_path.clone(),
+            );
+            self.scripts.inputs.insert(
+                "reportPath".to_owned(),
+                self.voice.profile_report_path.clone(),
+            );
         }
+    }
+
+    fn sync_voice_polish_script_inputs(&mut self) {
         if self.shell.module_action_id == "audio.voice-polish" {
             self.scripts.plan = None;
             self.scripts.inputs.insert(
@@ -1429,75 +2294,447 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn voice_polish_paths_ready(&self) -> bool {
-        let input = PathBuf::from(self.voice.polish_input_path.trim());
-        let output = PathBuf::from(self.voice.polish_output_path.trim());
-        let report = PathBuf::from(self.voice.polish_report_path.trim());
-        input.is_file()
-            && output.is_absolute()
-            && report.is_absolute()
-            && output != input
-            && !output.exists()
-            && !report.exists()
-            && output.parent().is_some_and(Path::is_dir)
-            && report.parent().is_some_and(Path::is_dir)
+    fn refresh_voice_profile_destinations(&mut self) {
+        self.voice.profile_error = None;
+        let source = PathBuf::from(self.voice.polish_input_path.trim());
+        let output_directory = PathBuf::from(self.voice.polish_output_directory.trim());
+        let include_grave = self.voice.profile_grave_selected;
+        let include_claire = self.voice.profile_claire_selected;
+        let signature = self.voice_profile_paths_signature();
+        self.voice.io.profile_paths_validation = None;
+        self.voice.profile_grave_output_path.clear();
+        self.voice.profile_claire_output_path.clear();
+        self.voice.profile_report_path.clear();
+        self.sync_voice_profile_script_inputs();
+        if self.voice.polish_input_path.trim().is_empty() {
+            self.voice.io.profile_paths_validation = Some((signature, false));
+            return;
+        }
+        let (project_id, draft_id, revision) = self.current_voice_context();
+        self.start_voice_io(
+            VoiceUiIoKind::ValidateProfilePaths,
+            project_id,
+            draft_id,
+            revision,
+            Some(signature),
+            None,
+            None,
+            move || {
+                let source_info = std::fs::symlink_metadata(&source)
+                    .map_err(|error| format!("Métadonnées de la source audio indisponibles : {error}"))?;
+                if source_info.file_type().is_symlink() || !source_info.is_file() {
+                    return Err("La source audio doit être un fichier ordinaire, sans lien symbolique.".to_owned());
+                }
+                let directory_info = std::fs::symlink_metadata(&output_directory)
+                    .map_err(|error| format!("Métadonnées du dossier de sortie indisponibles : {error}"))?;
+                if directory_info.file_type().is_symlink() || !directory_info.is_dir() {
+                    return Err("Le dossier de sortie doit être un dossier ordinaire, sans lien symbolique.".to_owned());
+                }
+                let (grave, claire, report) = voice_profile_candidate_paths(
+                    &source,
+                    &output_directory,
+                    include_grave,
+                    include_claire,
+                )?;
+                Ok(VoiceUiIoResult::ProfilePaths {
+                    grave,
+                    claire,
+                    report,
+                    ready: include_grave || include_claire,
+                })
+            },
+        );
     }
 
-    fn render_voice_polish_import(&mut self, ui: &mut egui::Ui) {
-        let active = self.scripts.run.as_ref().is_some_and(|run| {
-            run.get("scriptId").and_then(Value::as_str) == Some("audio.voice-polish")
+    pub(super) fn voice_profile_paths_ready(&self) -> bool {
+        self.voice
+            .io
+            .profile_paths_validation
+            .as_ref()
+            .is_some_and(|(signature, ready)| {
+                *ready && signature == &self.voice_profile_paths_signature()
+            })
+    }
+
+    fn start_voice_path_dialog(&mut self, kind: VoiceUiIoKind, ctx: egui::Context) {
+        if self.voice.io.tasks.iter().any(|task| {
+            matches!(
+                task.kind,
+                VoiceUiIoKind::ChooseProfileSource
+                    | VoiceUiIoKind::ChooseProfileDirectory
+                    | VoiceUiIoKind::ChoosePolishSource
+                    | VoiceUiIoKind::ChoosePolishDirectory
+            )
+        }) {
+            return;
+        }
+        let title = match kind {
+            VoiceUiIoKind::ChooseProfileSource | VoiceUiIoKind::ChoosePolishSource => {
+                "Choisir un enregistrement audio"
+            }
+            VoiceUiIoKind::ChooseProfileDirectory => "Choisir le dossier des versions audio",
+            VoiceUiIoKind::ChoosePolishDirectory => {
+                "Choisir le dossier du nouveau WAV et du rapport"
+            }
+            _ => return,
+        };
+        let (project_id, draft_id, revision) = self.current_voice_context();
+        let repaint = ctx.clone();
+        self.start_voice_io(
+            kind,
+            project_id,
+            draft_id,
+            revision,
+            None,
+            None,
+            Some(repaint),
+            move || {
+                let selected = match kind {
+                    VoiceUiIoKind::ChooseProfileSource | VoiceUiIoKind::ChoosePolishSource => {
+                        comparison_pick_file(
+                            title,
+                            "Audio",
+                            &["wav", "flac", "mp3", "m4a", "aac", "ogg", "opus", "wma", "mp4"],
+                        )
+                    }
+                    VoiceUiIoKind::ChooseProfileDirectory
+                    | VoiceUiIoKind::ChoosePolishDirectory => rfd::FileDialog::new()
+                        .set_title(title)
+                        .pick_folder(),
+                    _ => None,
+                };
+                let Some(path) = selected else {
+                    return Ok(VoiceUiIoResult::ChosenPath(None));
+                };
+                let metadata = std::fs::symlink_metadata(&path)
+                    .map_err(|error| format!("Impossible de vérifier le chemin sélectionné : {error}"))?;
+                let expects_directory = matches!(
+                    kind,
+                    VoiceUiIoKind::ChooseProfileDirectory | VoiceUiIoKind::ChoosePolishDirectory
+                );
+                if metadata.file_type().is_symlink()
+                    || if expects_directory { !metadata.is_dir() } else { !metadata.is_file() }
+                {
+                    return Err(if expects_directory {
+                        "Le dossier sélectionné doit être un dossier ordinaire, sans lien symbolique.".to_owned()
+                    } else {
+                        "Le fichier audio sélectionné doit être un fichier ordinaire, sans lien symbolique.".to_owned()
+                    });
+                }
+                let path = path
+                    .canonicalize()
+                    .map_err(|error| format!("Impossible de résoudre le chemin sélectionné : {error}"))?;
+                Ok(VoiceUiIoResult::ChosenPath(Some(path)))
+            },
+        );
+    }
+
+    fn apply_voice_chosen_path(&mut self, kind: VoiceUiIoKind, path: Option<PathBuf>) {
+        let Some(path) = path else { return };
+        match kind {
+            VoiceUiIoKind::ChooseProfileSource | VoiceUiIoKind::ChoosePolishSource => {
+                self.voice.polish_input_path = path.display().to_string();
+                self.voice.polish_output_directory = path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .display()
+                    .to_string();
+                self.refresh_voice_profile_destinations();
+                self.refresh_voice_polish_destination();
+            }
+            VoiceUiIoKind::ChooseProfileDirectory | VoiceUiIoKind::ChoosePolishDirectory => {
+                self.voice.polish_output_directory = path.display().to_string();
+                self.refresh_voice_profile_destinations();
+                self.refresh_voice_polish_destination();
+            }
+            _ => {}
+        }
+    }
+
+    fn voice_import_active(&self) -> bool {
+        self.scripts.run.as_ref().is_some_and(|run| {
+            run.get("scriptId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| matches!(id, "audio.voice-polish" | "audio.voice-transform"))
                 && run
                     .get("status")
                     .and_then(Value::as_str)
                     .is_some_and(|status| matches!(status, "queued" | "running"))
+        })
+    }
+
+    fn render_voice_profiles_import(&mut self, ui: &mut egui::Ui) {
+        let active = self.voice_import_active();
+        let dialog_active = self.voice.io.tasks.iter().any(|task| {
+            matches!(
+                task.kind,
+                VoiceUiIoKind::ChooseProfileSource | VoiceUiIoKind::ChooseProfileDirectory
+            )
+        });
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.heading("Créer deux versions de ma voix");
+            ui.small("Choisis ta prise : Desktop crée les deux MP3 et garde l’original intact. Les réglages sont déjà prêts à partir des exemples que tu as validés.");
+            let mut profiles_changed = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(!active, |ui| {
+                    profiles_changed |= ui
+                        .checkbox(&mut self.voice.profile_grave_selected, "Voix plus grave")
+                        .changed();
+                    profiles_changed |= ui
+                        .checkbox(&mut self.voice.profile_claire_selected, "Voix plus claire")
+                        .changed();
+                });
+            });
+            if profiles_changed {
+                self.refresh_voice_profile_destinations();
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !active && !dialog_active,
+                        egui::Button::new("Choisir un enregistrement…"),
+                    )
+                    .clicked()
+                {
+                    self.start_voice_path_dialog(
+                        VoiceUiIoKind::ChooseProfileSource,
+                        ui.ctx().clone(),
+                    );
+                }
+                if ui
+                    .add_enabled(
+                        !active && !dialog_active && !self.voice.polish_input_path.is_empty(),
+                        egui::Button::new("Choisir le dossier de sortie…"),
+                    )
+                    .clicked()
+                {
+                    self.start_voice_path_dialog(
+                        VoiceUiIoKind::ChooseProfileDirectory,
+                        ui.ctx().clone(),
+                    );
+                }
+            });
+            if dialog_active {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Ouverture du sélecteur de fichiers…");
+                });
+            }
+            if self.voice.polish_input_path.is_empty() {
+                ui.label("Aucun enregistrement sélectionné.");
+            } else {
+                ui.small(format!("Source : {}", self.voice.polish_input_path));
+                ui.small(format!(
+                    "Dossier de sortie : {}",
+                    self.voice.polish_output_directory
+                ));
+                if self.voice.profile_grave_selected {
+                    ui.small(format!(
+                        "Voix plus grave : {}",
+                        self.voice.profile_grave_output_path
+                    ));
+                }
+                if self.voice.profile_claire_selected {
+                    ui.small(format!(
+                        "Voix plus claire : {}",
+                        self.voice.profile_claire_output_path
+                    ));
+                }
+                if !self.voice.profile_report_path.is_empty() {
+                    ui.small(format!("Rapport : {}", self.voice.profile_report_path));
+                }
+            }
+            ui.small("MP3 · 192 kbit/s · pauses et vitesse conservées · aucun fichier existant remplacé.");
+            if active {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Préparation du moteur libre ou création des profils en cours…");
+                });
+            }
+            if let Some(error) = &self.voice.profile_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if self
+                .voice
+                .io
+                .profile_paths_validation
+                .as_ref()
+                .is_none_or(|(signature, _)| signature != &self.voice_profile_paths_signature())
+                && !self.voice.polish_input_path.is_empty()
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Vérification des chemins de sortie…");
+                });
+            }
+            let button_label =
+                if self.voice.profile_grave_selected && self.voice.profile_claire_selected {
+                    "Créer les deux versions"
+                } else {
+                    "Créer la version sélectionnée"
+                };
+            if ui
+                .add_enabled(
+                    !active && self.voice_profile_paths_ready(),
+                    egui::Button::new(button_label),
+                )
+                .clicked()
+            {
+                self.shell.module_action_id = "audio.voice-transform".to_owned();
+                self.scripts.selected_id = self.shell.module_action_id.clone();
+                self.scripts.inputs.clear();
+                self.scripts.inputs.insert(
+                    "inputAudio".to_owned(),
+                    self.voice.polish_input_path.clone(),
+                );
+                self.scripts.inputs.insert(
+                    "graveOutput".to_owned(),
+                    self.voice.profile_grave_output_path.clone(),
+                );
+                self.scripts.inputs.insert(
+                    "claireOutput".to_owned(),
+                    self.voice.profile_claire_output_path.clone(),
+                );
+                self.scripts.inputs.insert(
+                    "reportPath".to_owned(),
+                    self.voice.profile_report_path.clone(),
+                );
+                self.scripts.plan = None;
+                self.voice.profile_error = None;
+            }
+        });
+    }
+
+    fn refresh_voice_polish_destination(&mut self) {
+        self.voice.polish_error = None;
+        let source = PathBuf::from(self.voice.polish_input_path.trim());
+        let output_directory = PathBuf::from(self.voice.polish_output_directory.trim());
+        let signature = self.voice_polish_paths_signature();
+        self.voice.io.polish_paths_validation = None;
+        self.voice.polish_output_path.clear();
+        self.voice.polish_report_path.clear();
+        self.sync_voice_polish_script_inputs();
+        if self.voice.polish_input_path.trim().is_empty() {
+            self.voice.io.polish_paths_validation = Some((signature, false));
+            return;
+        }
+        let (project_id, draft_id, revision) = self.current_voice_context();
+        self.start_voice_io(
+            VoiceUiIoKind::ValidatePolishPaths,
+            project_id,
+            draft_id,
+            revision,
+            Some(signature),
+            None,
+            None,
+            move || {
+                let source_info = std::fs::symlink_metadata(&source)
+                    .map_err(|error| format!("Métadonnées de la source audio indisponibles : {error}"))?;
+                if source_info.file_type().is_symlink() || !source_info.is_file() {
+                    return Err("La source audio doit être un fichier ordinaire, sans lien symbolique.".to_owned());
+                }
+                let directory_info = std::fs::symlink_metadata(&output_directory)
+                    .map_err(|error| format!("Métadonnées du dossier de sortie indisponibles : {error}"))?;
+                if directory_info.file_type().is_symlink() || !directory_info.is_dir() {
+                    return Err("Le dossier de sortie doit être un dossier ordinaire, sans lien symbolique.".to_owned());
+                }
+                let (output, report) = voice_polish_candidate_paths(&source, &output_directory)?;
+                Ok(VoiceUiIoResult::PolishPaths {
+                    output,
+                    report,
+                    ready: true,
+                })
+            },
+        );
+    }
+
+    fn ensure_voice_path_checks(&mut self) {
+        if self.voice.polish_input_path.trim().is_empty() {
+            return;
+        }
+        let profile_signature = self.voice_profile_paths_signature();
+        let profile_validated = self
+            .voice
+            .io
+            .profile_paths_validation
+            .as_ref()
+            .is_some_and(|(signature, _)| signature == &profile_signature);
+        let profile_pending = self.voice.io.tasks.iter().any(|task| {
+            task.kind == VoiceUiIoKind::ValidateProfilePaths
+                && task.validation_signature.as_deref() == Some(profile_signature.as_str())
+        });
+        if !profile_validated && !profile_pending {
+            self.refresh_voice_profile_destinations();
+        }
+        let polish_signature = self.voice_polish_paths_signature();
+        let polish_validated = self
+            .voice
+            .io
+            .polish_paths_validation
+            .as_ref()
+            .is_some_and(|(signature, _)| signature == &polish_signature);
+        let polish_pending = self.voice.io.tasks.iter().any(|task| {
+            task.kind == VoiceUiIoKind::ValidatePolishPaths
+                && task.validation_signature.as_deref() == Some(polish_signature.as_str())
+        });
+        if !polish_validated && !polish_pending {
+            self.refresh_voice_polish_destination();
+        }
+    }
+
+    pub(super) fn voice_polish_paths_ready(&self) -> bool {
+        self.voice
+            .io
+            .polish_paths_validation
+            .as_ref()
+            .is_some_and(|(signature, ready)| {
+                *ready && signature == &self.voice_polish_paths_signature()
+            })
+    }
+
+    fn render_voice_polish_import(&mut self, ui: &mut egui::Ui) {
+        let active = self.voice_import_active();
+        let dialog_active = self.voice.io.tasks.iter().any(|task| {
+            matches!(
+                task.kind,
+                VoiceUiIoKind::ChoosePolishSource | VoiceUiIoKind::ChoosePolishDirectory
+            )
         });
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Nettoyer un enregistrement importé").strong());
             ui.small("Choisis une prise locale. La source reste intacte; Desktop propose un nouveau WAV et un rapport JSON sans remplacer de fichier existant.");
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(!active, egui::Button::new("Choisir un fichier audio…"))
+                    .add_enabled(
+                        !active && !dialog_active,
+                        egui::Button::new("Choisir un fichier audio…"),
+                    )
                     .clicked()
                 {
-                    if let Some(path) = comparison_pick_file(
-                        "Choisir un enregistrement audio",
-                        "Audio",
-                        &["wav", "flac", "mp3", "m4a", "aac", "ogg", "opus", "wma"],
-                    ) {
-                        match path.canonicalize() {
-                            Ok(path) => {
-                                self.voice.polish_input_path = path.display().to_string();
-                                self.voice.polish_output_directory = path
-                                    .parent()
-                                    .unwrap_or_else(|| Path::new("."))
-                                    .display()
-                                    .to_string();
-                                self.refresh_voice_polish_destination();
-                            }
-                            Err(error) => {
-                                self.voice.polish_error = Some(format!(
-                                    "Impossible de résoudre le fichier audio sélectionné : {error}"
-                                ));
-                            }
-                        }
-                    }
+                    self.start_voice_path_dialog(
+                        VoiceUiIoKind::ChoosePolishSource,
+                        ui.ctx().clone(),
+                    );
                 }
                 if ui
                     .add_enabled(
-                        !active && !self.voice.polish_input_path.is_empty(),
+                        !active && !dialog_active && !self.voice.polish_input_path.is_empty(),
                         egui::Button::new("Choisir le dossier de sortie…"),
                     )
                     .clicked()
                 {
-                    if let Some(directory) = rfd::FileDialog::new()
-                        .set_title("Choisir le dossier du nouveau WAV et du rapport")
-                        .pick_folder()
-                    {
-                        self.voice.polish_output_directory = directory.display().to_string();
-                        self.refresh_voice_polish_destination();
-                    }
+                    self.start_voice_path_dialog(
+                        VoiceUiIoKind::ChoosePolishDirectory,
+                        ui.ctx().clone(),
+                    );
                 }
             });
+            if dialog_active {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Ouverture du sélecteur de fichiers…");
+                });
+            }
             if self.voice.polish_input_path.is_empty() {
                 ui.label("Aucun enregistrement sélectionné.");
             } else {
@@ -1527,15 +2764,18 @@ impl TrackContentApp {
             if let Some(error) = &self.voice.polish_error {
                 ui.colored_label(crate::ui_theme::error(ui), error);
             }
-            let destination_conflict = !active
-                && !self.voice.polish_output_path.is_empty()
-                && (Path::new(&self.voice.polish_output_path).exists()
-                    || Path::new(&self.voice.polish_report_path).exists());
-            if destination_conflict {
-                ui.colored_label(crate::ui_theme::warning(ui), "Une sortie vient d’apparaître à cet emplacement. Choisis un autre dossier pour éviter tout remplacement.");
-                if ui.small_button("Proposer un autre nom libre").clicked() {
-                    self.refresh_voice_polish_destination();
-                }
+            if self
+                .voice
+                .io
+                .polish_paths_validation
+                .as_ref()
+                .is_none_or(|(signature, _)| signature != &self.voice_polish_paths_signature())
+                && !self.voice.polish_input_path.is_empty()
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Vérification des chemins de sortie…");
+                });
             }
             if ui
                 .add_enabled(
@@ -1598,6 +2838,26 @@ impl TrackContentApp {
             .get("status")
             .and_then(Value::as_str)
             .unwrap_or("inconnu");
+        let run_id = run
+            .get("runId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let signature = self.start_voice_output_inspection(
+            VoiceUiIoKind::InspectPolishOutputs,
+            "audio.voice-polish",
+            &run_id,
+            status,
+            [output.as_str(), report.as_str()]
+                .into_iter()
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .collect(),
+            ui.ctx().clone(),
+        );
+        let output_status = self.voice_output_status(&signature, Path::new(&output));
+        let report_status = self.voice_output_status(&signature, Path::new(&report));
+        let succeeded = matches!(status, "succeeded" | "completed" | "success");
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Résultats du nettoyage importé").strong());
             ui.small(format!(
@@ -1613,384 +2873,325 @@ impl TrackContentApp {
                     crate::ui_theme::warning(ui),
                     "Le run ne contient pas le chemin de sortie du WAV.",
                 );
-            } else if let Ok(metadata) = std::fs::metadata(&output) {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong("WAV nettoyé");
-                    ui.label(format!("{} · {} octets", output, metadata.len()));
-                    if ui.small_button("Copier le chemin").clicked() {
-                        ui.ctx().copy_text(output.clone());
-                    }
-                    if ui.small_button("Ouvrir / écouter").clicked() {
-                        self.reveal_desktop_path(Path::new(&output), false);
-                    }
-                });
-            } else if matches!(status, "succeeded" | "completed" | "success") {
-                ui.colored_label(
-                    crate::ui_theme::error(ui),
-                    format!(
-                        "Le run est marqué réussi, mais le WAV annoncé est introuvable : {output}"
-                    ),
-                );
             } else {
-                ui.small(format!("WAV prévu : {output}"));
+                match output_status {
+                    VoiceOutputStatus::Ready(length) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("WAV nettoyé");
+                            ui.label(format!("{} · {} octets", output, length));
+                            if ui.small_button("Copier le chemin").clicked() {
+                                ui.ctx().copy_text(output.clone());
+                            }
+                            if ui.small_button("Ouvrir / écouter").clicked() {
+                                self.start_voice_path_open(
+                                    PathBuf::from(&output),
+                                    None,
+                                    ui.ctx().clone(),
+                                );
+                            }
+                        });
+                    }
+                    VoiceOutputStatus::Missing if succeeded => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("Le run est marqué réussi, mais le WAV annoncé est introuvable : {output}"),
+                        );
+                    }
+                    VoiceOutputStatus::Missing => {
+                        ui.small(format!("WAV prévu : {output}"));
+                    }
+                    VoiceOutputStatus::Failed(error) => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("Vérification du WAV impossible : {error}"),
+                        );
+                    }
+                    VoiceOutputStatus::Pending => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Vérification du WAV : {output}"));
+                        });
+                    }
+                }
             }
             if !report.is_empty() {
-                if let Ok(metadata) = std::fs::metadata(&report) {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong("Rapport JSON");
-                        ui.label(format!("{} · {} octets", report, metadata.len()));
-                        if ui.small_button("Copier le chemin du rapport").clicked() {
-                            ui.ctx().copy_text(report.clone());
-                        }
-                        if ui.small_button("Ouvrir le rapport").clicked() {
-                            self.reveal_desktop_path(Path::new(&report), false);
-                        }
-                    });
-                } else if matches!(status, "succeeded" | "completed" | "success") {
-                    ui.colored_label(
-                        crate::ui_theme::error(ui),
-                        format!("Le rapport annoncé est introuvable : {report}"),
-                    );
+                match report_status {
+                    VoiceOutputStatus::Ready(length) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("Rapport JSON");
+                            ui.label(format!("{} · {} octets", report, length));
+                            if ui.small_button("Copier le chemin du rapport").clicked() {
+                                ui.ctx().copy_text(report.clone());
+                            }
+                            if ui.small_button("Ouvrir le rapport").clicked() {
+                                self.start_voice_path_open(
+                                    PathBuf::from(&report),
+                                    None,
+                                    ui.ctx().clone(),
+                                );
+                            }
+                        });
+                    }
+                    VoiceOutputStatus::Missing if succeeded => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("Le rapport annoncé est introuvable : {report}"),
+                        );
+                    }
+                    VoiceOutputStatus::Missing => {
+                        ui.small(format!("Rapport prévu : {report}"));
+                    }
+                    VoiceOutputStatus::Failed(error) => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("Vérification du rapport impossible : {error}"),
+                        );
+                    }
+                    VoiceOutputStatus::Pending => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Vérification du rapport : {report}"));
+                        });
+                    }
                 }
             }
         });
     }
 
-    pub(super) fn voice_module_screen(&mut self, ui: &mut egui::Ui) {
-        self.ensure_voice_tts_loaded();
-        ui.heading("Voix · Nettoyage et narration");
-        ui.label("Nettoie une prise locale sans TTS, ou prépare une narration Edge TTS après son audition confirmée.");
+    fn start_voice_profile_audio_preview(&mut self, file_path: &Path, ctx: &egui::Context) {
+        if let Err(error) = self.close_audio_previews() {
+            self.artifacts.audio_preview_name = file_path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            self.artifacts.audio_preview_error = Some(error);
+            return;
+        }
+        let requested_path = file_path.to_path_buf();
+        let name = requested_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "audio".to_owned());
+        let context_key = requested_path.display().to_string();
+        if let Err(error) = self.start_audio_preview_preparation(
+            name,
+            context_key,
+            ctx,
+            move || {
+                let metadata = std::fs::symlink_metadata(&requested_path).map_err(|error| {
+                    format!("Métadonnées du fichier audio indisponibles : {error}")
+                })?;
+                if metadata.file_type().is_symlink() || !metadata.is_file() {
+                    return Err("Le fichier à écouter doit être un fichier ordinaire, sans lien symbolique.".to_owned());
+                }
+                let source = requested_path
+                    .canonicalize()
+                    .map_err(|error| format!("Le fichier à écouter est introuvable : {error}"))?;
+                let mut file = OpenOptions::new()
+                    .read(true)
+                    .open(&source)
+                    .map_err(|error| format!("Impossible d’ouvrir le fichier audio : {error}"))?;
+                let mut hasher = Sha256::new();
+                let mut buffer = [0_u8; 64 * 1024];
+                loop {
+                    let read = file.read(&mut buffer).map_err(|error| {
+                        format!("Impossible de vérifier le fichier audio : {error}")
+                    })?;
+                    if read == 0 {
+                        break;
+                    }
+                    hasher.update(&buffer[..read]);
+                }
+                let expected_sha256 = format!("{:x}", hasher.finalize());
+                let ffmpeg = Self::ffmpeg_executable()?;
+                let preview_path = crate::audio_preview::prepare_preview(
+                    &source,
+                    &expected_sha256,
+                    &ffmpeg,
+                )?;
+                match crate::audio_preview::prepare_audio_preview_wave(&preview_path) {
+                    Ok(prepared) => Ok((preview_path, prepared)),
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&preview_path);
+                        Err(error)
+                    }
+                }
+            },
+        ) {
+            self.artifacts.audio_preview_error = Some(error);
+        }
+    }
+
+    fn render_voice_profile_result(&mut self, ui: &mut egui::Ui) {
+        let Some(run) = self.scripts.run.clone().filter(|run| {
+            run.get("scriptId").and_then(Value::as_str) == Some("audio.voice-transform")
+        }) else {
+            return;
+        };
+        let inputs = run.get("inputs").cloned().unwrap_or(Value::Null);
+        let grave = inputs
+            .get("graveOutput")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let claire = inputs
+            .get("claireOutput")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let report = inputs
+            .get("reportPath")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let status = run
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("inconnu");
+        let run_id = run
+            .get("runId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let signature = self.start_voice_output_inspection(
+            VoiceUiIoKind::InspectProfileOutputs,
+            "audio.voice-transform",
+            &run_id,
+            status,
+            [grave.as_str(), claire.as_str(), report.as_str()]
+                .into_iter()
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .collect(),
+            ui.ctx().clone(),
+        );
+        let grave_status = self.voice_output_status(&signature, Path::new(&grave));
+        let claire_status = self.voice_output_status(&signature, Path::new(&claire));
+        let report_status = self.voice_output_status(&signature, Path::new(&report));
+        let succeeded = matches!(status, "succeeded" | "completed" | "success");
+        let ctx = ui.ctx().clone();
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Contexte Desktop").strong());
-            ui.label(format!(
-                "projectId : {}",
-                if self.shell.project_id.is_empty() {
-                    "aucun"
-                } else {
-                    &self.shell.project_id
-                }
+            ui.label(egui::RichText::new("Versions de ma voix").strong());
+            ui.small(format!(
+                "Exécution {} · {}",
+                run.get("runId").and_then(Value::as_str).unwrap_or("—"),
+                status
             ));
-            ui.label(format!(
-                "draftId : {}",
-                if self.shell.draft_id.is_empty() {
-                    "aucune liaison"
-                } else {
-                    &self.shell.draft_id
-                }
-            ));
-            if ui.button("Changer le projet actif…").clicked() {
-                self.shell.screen = Screen::Projects;
+            if let Some(error) = run.get("error").and_then(Value::as_str) {
+                ui.colored_label(crate::ui_theme::error(ui), error);
             }
-        });
-        ui.add_space(10.0);
-        self.render_voice_review_center(ui);
-        ui.add_space(10.0);
-        self.render_voice_polish_import(ui);
-        ui.add_space(10.0);
-        ui.heading("Narration Edge TTS");
-        ui.label("Le texte reste local jusqu’à la génération confirmée; prépare une demande, vérifie les dépendances puis lance un profil à la fois.");
-        let mut purpose_changed = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Étape");
-            purpose_changed |= ui
-                .selectable_value(
-                    &mut self.voice.tts_purpose,
-                    "audition".to_owned(),
-                    "Audition courte",
-                )
-                .changed();
-            purpose_changed |= ui
-                .selectable_value(
-                    &mut self.voice.tts_purpose,
-                    "narration".to_owned(),
-                    "Narration complète",
-                )
-                .changed();
-        });
-        let audition_mode = self.voice.tts_purpose == "audition";
-        let mut batch_mode_changed = false;
-        if audition_mode {
-            batch_mode_changed = ui
-                .checkbox(
-                    &mut self.voice.tts_batch_mode,
-                    "Comparer les quatre profils en une seule audition batch",
-                )
-                .changed();
-            if self.voice.tts_batch_mode {
-                ui.small("Les quatre profils sont générés séquentiellement avec le même extrait, la même langue et la même voix. Si un profil échoue, les précédents restent disponibles et les suivants ne sont pas lancés.");
-            }
-        } else if self.voice.tts_batch_mode {
-            self.voice.tts_batch_mode = false;
-            batch_mode_changed = true;
-        }
-        ui.label(
-            egui::RichText::new(if audition_mode {
-                "Texte d’audition représentatif"
-            } else {
-                "Texte de narration complète"
-            })
-            .strong(),
-        );
-        if audition_mode {
-            ui.small("Colle une ouverture et un passage chiffré représentatifs. L’extrait est limité à 1 500 caractères; écoute-le puis valide la voix avant de préparer la narration complète.");
-        } else {
-            ui.small("La narration complète reste verrouillée tant qu’une audition de cette voix, langue, profil et réglages n’a pas été écoutée et validée.");
-        }
-        let text_changed = ui
-            .add(
-                egui::TextEdit::multiline(&mut self.voice.tts_text)
-                    .desired_rows(8)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(if audition_mode {
-                        "Ouverture + passage chiffré à écouter…"
-                    } else {
-                        "Texte complet à faire lire…"
-                    }),
-            )
-            .changed();
-        let character_count = self.voice.tts_text.chars().count();
-        let word_count = self.voice.tts_text.split_whitespace().count();
-        let max_characters = if audition_mode { 1_500 } else { 20_000 };
-        ui.small(format!("{character_count} / {max_characters} caractères · {word_count} mots · le texte est conservé dans la demande Desktop locale."));
-        let mut controls_changed = false;
-        let mut profile_changed = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Langue");
-            egui::ComboBox::from_id_salt("voice-tts-language")
-                .selected_text(self.voice.tts_language.clone())
-                .show_ui(ui, |ui| {
-                    for value in ["auto", "fr", "en", "es", "it", "de", "pt"] {
-                        controls_changed |= ui
-                            .selectable_value(&mut self.voice.tts_language, value.to_owned(), value)
-                            .changed();
-                    }
-                });
-            ui.label("Voix");
-            let show_henri = matches!(self.voice.tts_language.as_str(), "auto" | "fr");
-            egui::ComboBox::from_id_salt("voice-tts-voice")
-                .selected_text(self.voice.tts_voice.clone())
-                .show_ui(ui, |ui| {
-                    for (value, label) in [
-                        ("male", "Masculine"),
-                        ("female", "Féminine"),
-                        ("henri", "Henri · français"),
-                    ]
-                    .into_iter()
-                    .filter(|(value, _)| *value != "henri" || show_henri)
-                    {
-                        controls_changed |= ui
-                            .selectable_value(&mut self.voice.tts_voice, value.to_owned(), label)
-                            .changed();
-                    }
-                });
-            if !self.voice.tts_batch_mode {
-                ui.label("Profil");
-                egui::ComboBox::from_id_salt("voice-tts-profile")
-                    .selected_text(self.voice.tts_profile.clone())
-                    .show_ui(ui, |ui| {
-                        for (value, label) in [
-                            ("natural", "Naturelle"),
-                            ("warm", "Chaleureuse"),
-                            ("clear", "Claire"),
-                            ("dynamic", "Dynamique"),
-                        ] {
-                            profile_changed |= ui
-                                .selectable_value(
-                                    &mut self.voice.tts_profile,
-                                    value.to_owned(),
-                                    label,
-                                )
-                                .changed();
-                        }
-                    });
-            }
-        });
-        if profile_changed {
-            self.voice.tts_settings = voice_tts_profile_settings(&self.voice.tts_profile);
-        }
-        controls_changed |= profile_changed;
-        if !matches!(self.voice.tts_language.as_str(), "auto" | "fr")
-            && self.voice.tts_voice == "henri"
-        {
-            self.voice.tts_voice = VOICE_TTS_DEFAULT_VOICE.to_owned();
-            controls_changed = true;
-        }
-        if self.voice.tts_voice == "henri" && self.voice.tts_language == "auto" {
-            ui.small("Henri n’est disponible que si la détection confirme le français.");
-        }
-        ui.label(
-            egui::RichText::new(if self.voice.tts_batch_mode {
-                "Réglages par profil"
-            } else {
-                "Réglages vocaux"
-            })
-            .strong(),
-        );
-        let setting_controls = [
-            ("rate", "Cadence", -30, 30, "%"),
-            ("pitch", "Tonalité", -40, 40, "Hz"),
-            ("volume", "Volume", -20, 20, "%"),
-            ("bass", "Graves", -6, 6, "dB"),
-            ("presence", "Présence", -6, 6, "dB"),
-            ("brilliance", "Brillance", -6, 6, "dB"),
-        ];
-        if self.voice.tts_batch_mode {
-            for (profile, label) in [
-                ("natural", "Naturelle"),
-                ("warm", "Chaleureuse"),
-                ("clear", "Claire"),
-                ("dynamic", "Dynamique"),
+            for (label, output, output_status) in [
+                ("Voix plus grave", grave, grave_status),
+                ("Voix plus claire", claire, claire_status),
             ] {
-                egui::CollapsingHeader::new(format!("{label} · {profile}"))
-                    .default_open(profile == "natural")
-                    .show(ui, |ui| {
-                        let settings = self
-                            .voice
-                            .tts_batch_settings
-                            .entry(profile.to_owned())
-                            .or_insert_with(|| voice_tts_profile_settings(profile));
-                        for (key, setting_label, min, max, unit) in setting_controls {
-                            let value = settings.entry(key.to_owned()).or_default();
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{setting_label} · {value} {unit}"));
-                                controls_changed |= ui
-                                    .add(egui::DragValue::new(value).range(min..=max).speed(1))
-                                    .changed();
+                if output.is_empty() {
+                    continue;
+                }
+                match output_status {
+                    VoiceOutputStatus::Ready(length) => {
+                        if length == 0 {
+                            if succeeded {
+                                ui.colored_label(
+                                    crate::ui_theme::error(ui),
+                                    format!("La sortie annoncée est vide : {output}"),
+                                );
+                            } else {
+                                ui.small(format!("Sortie prévue : {output}"));
+                            }
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.strong(label);
+                                ui.label(format!("{} · {} octets", output, length));
+                                if ui.small_button("Écouter").clicked() {
+                                    self.start_voice_profile_audio_preview(
+                                        Path::new(&output),
+                                        &ctx,
+                                    );
+                                }
+                                if ui.small_button("Ouvrir le dossier").clicked() {
+                                    if let Some(parent) = Path::new(&output).parent() {
+                                        self.start_voice_path_open(
+                                            parent.to_path_buf(),
+                                            None,
+                                            ui.ctx().clone(),
+                                        );
+                                    }
+                                }
+                                if ui.small_button("Copier le chemin").clicked() {
+                                    ui.ctx().copy_text(output.clone());
+                                }
                             });
                         }
-                    });
-            }
-        } else {
-            for (key, label, min, max, unit) in setting_controls {
-                let value = self.voice.tts_settings.entry(key.to_owned()).or_default();
-                ui.horizontal(|ui| {
-                    ui.label(format!("{label} · {value} {unit}"));
-                    controls_changed |= ui
-                        .add(egui::DragValue::new(value).range(min..=max).speed(1))
-                        .changed();
-                });
-            }
-        }
-        if controls_changed {
-            self.voice.tts_approved_signature = None;
-            self.voice.tts_approved_audition_request_id = None;
-        }
-        if batch_mode_changed || text_changed || controls_changed || purpose_changed {
-            self.voice.tts_request_stale = true;
-            self.voice.tts_preflight = None;
-            self.scripts.plan = None;
-            self.voice.tts_notice = Some(
-                "Les réglages ont changé. Crée une nouvelle demande avant le prochain précontrôle."
-                    .to_owned(),
-            );
-        }
-        let voice_run_active = self.scripts.run.as_ref().is_some_and(|run| {
-            matches!(
-                run.get("scriptId").and_then(Value::as_str),
-                Some(
-                    "audio.tts-preflight"
-                        | "audio.tts-generate"
-                        | "audio.capcut-sync-preflight"
-                        | "audio.capcut-sync-apply"
-                )
-            ) && run
-                .get("status")
-                .and_then(Value::as_str)
-                .is_some_and(|status| matches!(status, "queued" | "running"))
-        });
-        let can_prepare = !self.shell.project_id.is_empty()
-            && character_count > 0
-            && character_count <= max_characters
-            && !voice_run_active;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    can_prepare,
-                    egui::Button::new(if audition_mode {
-                        "Préparer l’audition et le précontrôle"
-                    } else {
-                        "Préparer la narration et le précontrôle"
-                    }),
-                )
-                .clicked()
-            {
-                self.prepare_voice_tts_request();
-            }
-            let ready = self.voice_tts_generation_allowed();
-            if ui
-                .add_enabled(
-                    ready,
-                    egui::Button::new("Passer à la génération Edge TTS >"),
-                )
-                .clicked()
-            {
-                self.prepare_voice_tts_generation();
-            }
-        });
-        if let Some(preflight) = &self.voice.tts_preflight {
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label(egui::RichText::new("Précontrôle Edge TTS prêt").strong());
-                ui.label(format!(
-                    "Moteur {} · voix {} · {}",
-                    preflight
-                        .get("engine")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Edge TTS"),
-                    preflight
-                        .get("voiceId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("—"),
-                    if preflight.get("format").and_then(Value::as_str)
-                        == Some("track-content-voice-tts-batch-preflight-v1")
-                    {
-                        "4 profils · natural / warm / clear / dynamic"
-                    } else {
-                        preflight
-                            .get("profile")
-                            .and_then(Value::as_str)
-                            .unwrap_or("profil inconnu")
                     }
-                ));
-                ui.label(format!(
-                    "Étape : {}",
-                    if preflight.get("purpose").and_then(Value::as_str) == Some("narration") {
-                        "narration complète"
-                    } else {
-                        "audition"
+                    VoiceOutputStatus::Missing if succeeded => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("La sortie annoncée est absente ou vide : {output}"),
+                        );
                     }
-                ));
-                ui.label(format!(
-                    "Espace estimé : {} Mio requis · {} Mio disponibles",
-                    preflight
-                        .pointer("/disk/requiredFreeMiB")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    preflight
-                        .pointer("/disk/availableMiB")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0)
-                ));
-            });
-        }
-        if let Some(error) = &self.voice.tts_error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.voice.tts_notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-        if self.voice.tts_request_stale && !self.voice.tts_request_id.is_empty() {
-            ui.colored_label(crate::ui_theme::warning(ui), "La demande chargée ne correspond plus aux champs visibles. Génération désactivée jusqu’à sa recréation et un nouveau précontrôle.");
-        }
-        if self.voice.tts_purpose == "narration" {
-            if self.voice.tts_approved_signature.is_none() {
-                ui.colored_label(crate::ui_theme::warning(ui), "L’audition doit être générée, écoutée et validée avant de créer une narration complète.");
-            } else if self.voice.tts_preflight.is_some() && !self.voice_tts_generation_allowed() {
-                ui.colored_label(crate::ui_theme::warning(ui), "Le contrôle détecte une autre voix ou langue effective que l’audition validée. Prépare et valide une nouvelle audition pour cette narration.");
+                    VoiceOutputStatus::Missing => {
+                        ui.small(format!("Sortie prévue : {output}"));
+                    }
+                    VoiceOutputStatus::Failed(error) => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("Vérification de la sortie impossible : {error}"),
+                        );
+                    }
+                    VoiceOutputStatus::Pending => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Vérification de la sortie : {output}"));
+                        });
+                    }
+                }
             }
-        }
-        ui.add_space(10.0);
-        self.render_module_action_shortcuts(ui, "voice");
-        self.render_voice_polish_result(ui);
+            if !report.is_empty() {
+                match report_status {
+                    VoiceOutputStatus::Ready(length) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("Rapport de traitement");
+                            ui.label(format!("{} · {} octets", report, length));
+                            if ui.small_button("Ouvrir le dossier").clicked() {
+                                if let Some(parent) = Path::new(&report).parent() {
+                                    self.start_voice_path_open(
+                                        parent.to_path_buf(),
+                                        None,
+                                        ui.ctx().clone(),
+                                    );
+                                }
+                            }
+                            if ui.small_button("Copier le chemin").clicked() {
+                                ui.ctx().copy_text(report.clone());
+                            }
+                        });
+                    }
+                    VoiceOutputStatus::Missing if succeeded => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("Le rapport annoncé est introuvable : {report}"),
+                        );
+                    }
+                    VoiceOutputStatus::Missing => {
+                        ui.small(format!("Rapport prévu : {report}"));
+                    }
+                    VoiceOutputStatus::Failed(error) => {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            format!("Vérification du rapport impossible : {error}"),
+                        );
+                    }
+                    VoiceOutputStatus::Pending => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Vérification du rapport : {report}"));
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    fn render_voice_audition_result(&mut self, ui: &mut egui::Ui) {
         if let Some(audition) = self.voice.tts_audition_result.clone() {
             let audition_id = audition
                 .get("requestId")
@@ -2032,11 +3233,11 @@ impl TrackContentApp {
                         .button("Ouvrir l’audition avec le lecteur associé")
                         .clicked()
                     {
-                        self.reveal_desktop_path(
-                            PathBuf::from(&audio.storage_ref).as_path(),
-                            false,
+                        self.start_voice_path_open(
+                            PathBuf::from(&audio.storage_ref),
+                            Some(audition_id.clone()),
+                            ui.ctx().clone(),
                         );
-                        self.voice.tts_audition_opened_request_id = Some(audition_id.clone());
                     }
                 } else {
                     ui.colored_label(
@@ -2063,6 +3264,111 @@ impl TrackContentApp {
                 }
             });
         }
+    }
+
+    pub(super) fn voice_module_screen(&mut self, ui: &mut egui::Ui) {
+        if self
+            .voice
+            .io
+            .comparison_project_id
+            .as_deref()
+            .is_some_and(|project_id| project_id != self.shell.project_id.as_str())
+        {
+            self.close_voice_comparison();
+            self.voice.comparison_selection.clear();
+        }
+        self.ensure_voice_tts_loaded();
+        self.poll_voice_io(ui.ctx());
+        self.poll_voice_result_io(ui.ctx());
+        self.poll_voice_comparison(ui.ctx());
+        self.ensure_voice_path_checks();
+        self.voice_result_io_status_ui(ui);
+        if let Some(error) = &self.voice.io.operation_error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if let Some(notice) = &self.voice.io.operation_notice {
+            ui.small(notice);
+        }
+        let voice_run_active = self.scripts.run.as_ref().is_some_and(|run| {
+            matches!(
+                run.get("scriptId").and_then(Value::as_str),
+                Some(
+                    "audio.tts-preflight"
+                        | "audio.tts-generate"
+                        | "audio.capcut-sync-preflight"
+                        | "audio.capcut-sync-apply"
+                )
+            ) && run
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|status| matches!(status, "queued" | "running"))
+        });
+        ui.heading("Voix · Nettoyage et narration");
+        ui.label("Nettoie une prise locale sans TTS, ou prépare une narration Edge TTS après son audition confirmée.");
+        if self.voice.tts_loaded_project_id != self.shell.project_id {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.strong("Chargement des données vocales du projet");
+                if self.voice.io.pending_project_id.as_deref() == Some(&self.shell.project_id) {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            "Lecture de l’historique et de la dernière demande en arrière-plan…",
+                        );
+                    });
+                }
+                if let Some(error) = &self.voice.tts_error {
+                    ui.colored_label(crate::ui_theme::error(ui), error);
+                }
+                if self.voice.io.failed_project_id.as_deref() == Some(&self.shell.project_id)
+                    && ui.button("Réessayer le chargement vocal").clicked()
+                {
+                    self.voice.io.failed_project_id = None;
+                    self.voice.tts_error = None;
+                    self.ensure_voice_tts_loaded();
+                }
+            });
+        }
+        ui.add_space(10.0);
+        self.render_voice_review_center(ui);
+        ui.add_space(10.0);
+        self.render_voice_tts_editor(ui);
+        self.render_voice_audition_result(ui);
+        ui.add_space(12.0);
+        ui.label(
+            egui::RichText::new("Traitement d’un enregistrement local")
+                .strong()
+                .size(15.0),
+        );
+        ui.add_space(6.0);
+        let available_width = ui.available_width();
+        if available_width >= 1_280.0 {
+            let gap = ui.spacing().item_spacing.x;
+            let column_width = ((available_width - gap) * 0.5).max(0.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.render_voice_profiles_import(ui),
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        self.render_voice_advanced_cleaning(ui);
+                        ui.add_space(8.0);
+                        self.render_module_action_shortcuts(ui, "voice");
+                    },
+                );
+            });
+        } else {
+            self.render_voice_profiles_import(ui);
+            ui.add_space(8.0);
+            self.render_voice_advanced_cleaning(ui);
+            ui.add_space(8.0);
+            self.render_module_action_shortcuts(ui, "voice");
+        }
+        ui.add_space(10.0);
+        self.render_voice_profile_result(ui);
         let audition_candidates = self.voice_audition_candidates();
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Historique et comparaison simultanée").strong());
@@ -2107,11 +3413,11 @@ impl TrackContentApp {
                             ui.ctx().copy_text(artifact.storage_ref.clone());
                         }
                         if ui.small_button("Ouvrir seul").clicked() {
-                            self.reveal_desktop_path(
-                                PathBuf::from(&artifact.storage_ref).as_path(),
-                                false,
+                            self.start_voice_path_open(
+                                PathBuf::from(&artifact.storage_ref),
+                                Some(request_id.clone()),
+                                ui.ctx().clone(),
                             );
-                            self.voice.tts_audition_opened_request_id = Some(request_id.clone());
                         }
                     });
                     if self.voice.tts_audition_opened_request_id.as_deref()
@@ -2154,7 +3460,7 @@ impl TrackContentApp {
                     )
                     .clicked()
                 {
-                    self.start_voice_comparison();
+                    self.start_voice_comparison(ui.ctx());
                 }
                 if self.voice.comparison_loading {
                     ui.spinner();
@@ -2432,9 +3738,10 @@ impl TrackContentApp {
                         .small_button("Ouvrir avec l’application associée")
                         .clicked()
                     {
-                        self.reveal_desktop_path(
-                            PathBuf::from(&artifact.storage_ref).as_path(),
-                            false,
+                        self.start_voice_path_open(
+                            PathBuf::from(&artifact.storage_ref),
+                            None,
+                            ui.ctx().clone(),
                         );
                     }
                 });
@@ -2477,5 +3784,30 @@ impl TrackContentApp {
                 }
             }
         }
+        if !self.voice.io.tasks.is_empty()
+            || !self.voice.io.cleanup_receivers.is_empty()
+            || self.voice_result_io_pending()
+            || self.voice.comparison_loading
+        {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn render_voice_advanced_cleaning(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(ui.visuals().window_fill())
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(egui::CornerRadius::same(10))
+            .inner_margin(egui::Margin::symmetric(12, 4))
+            .show(ui, |ui| {
+                egui::CollapsingHeader::new(
+                    "Nettoyer un enregistrement sans changer le timbre · outil avancé",
+                )
+                .default_open(false)
+                .show(ui, |ui| {
+                    self.render_voice_polish_import(ui);
+                    self.render_voice_polish_result(ui);
+                });
+            });
     }
 }

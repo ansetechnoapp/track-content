@@ -39,7 +39,7 @@ test("le service encapsule la chaîne validée avec jobs asynchrones persistés"
   // reprise après redémarrage + idempotence + isolation
   assert.match(service, /scanPersistedJobs/);
   assert.match(service, /status: "failed", phase: "Interrompu"/);
-  assert.match(service, /job\.sourceId === sourceId && job\.profile === profile/);
+  assert.match(service, /job\.sourceId === sourceId\s*&& job\.profile === profile/);
   assert.match(service, /meta\.projectId !== projectId \|\| meta\.ownerId !== ownerId/);
   assert.match(service, /job\.ownerId !== ownerId/);
   // rendu HyperFrames isolé + 9 poses + contrôle média

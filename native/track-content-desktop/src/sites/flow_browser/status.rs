@@ -8,16 +8,47 @@ use serde_json::{Value, json};
 pub(super) fn status() -> Value {
     let result = (|| {
         let profile = profile()?;
-        let executable = embed::executable()?;
         let mut value = json!({"id":"chrome_sites","engine":"CEF Chrome style",
             "user_data_dir":profile,"google_sign_in_verified":false,
             "browser_extensions":"chrome_runtime_support_unverified",
             "embedding":{"mode":"cef_native_chrome_viewport","verified":false,"input_live_verified":false},
             "bookmarks":super::super::bookmarks::diagnostic_status(),
+            "runtime_identity":Value::Null,
             "endpoint":Value::Null,"websocket_endpoint":Value::Null});
         let Some(record) = read_record(&profile.join("session.json"))? else {
             value["connection_status"] = json!("browser_not_started");
             return Ok(value);
+        };
+        // The GUI verifies every runtime hash before spawning CEF and records
+        // that proof with the process identity. `browser cdp` runs as a fresh
+        // short-lived CLI process; re-hashing libcef.dll here would add tens of
+        // seconds to a read-only status check.
+        let executable = if let Some(runtime) = &record.runtime_identity {
+            if runtime.protocol_version != embed::protocol::PROTOCOL_VERSION {
+                value["connection_status"] = json!("runtime_protocol_mismatch");
+                value["runtime_identity"] = json!({
+                    "root": runtime.root,
+                    "cef": runtime.cef,
+                    "chromium": runtime.chromium,
+                    "protocol_version": runtime.protocol_version,
+                    "files": runtime.hashes
+                });
+                return Ok(value);
+            }
+            value["runtime_identity"] = json!({
+                "root": runtime.root,
+                "cef": runtime.cef,
+                "chromium": runtime.chromium,
+                "protocol_version": runtime.protocol_version,
+                "files": runtime.hashes
+            });
+            runtime
+                .root
+                .join("track-content-browser.exe")
+                .canonicalize()
+                .unwrap_or_else(|_| runtime.root.join("track-content-browser.exe"))
+        } else {
+            record.executable.clone()
         };
         let process = BrowserProcess::open(record.process_id, &executable)?;
         if record.executable != executable

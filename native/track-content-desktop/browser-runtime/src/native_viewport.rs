@@ -1,11 +1,18 @@
 //! Clips the CEF-owned normal Chrome window inside a CEF-owned child viewport.
 //! Chromium retains its native toolbar, bookmark bar, menus and bookmark model.
-use crate::{native_metrics, protocol::Bounds};
-use std::{cell::RefCell, collections::HashMap, sync::OnceLock};
+use crate::{
+    native_metrics,
+    protocol::{Bounds, PresentationPhase},
+};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 use windows::core::w;
 use windows_sys::Win32::{
     Foundation::{GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM},
-    Graphics::Gdi::SetWindowRgn,
+    Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         HiDpi::{AreDpiAwarenessContextsEqual, GetDpiForWindow, GetWindowDpiAwarenessContext},
@@ -14,6 +21,7 @@ use windows_sys::Win32::{
 };
 
 thread_local! { static VIEWPORTS: RefCell<HashMap<usize, usize>> = RefCell::new(HashMap::new()); }
+thread_local! { static MASKED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new()); }
 static CLASS: OnceLock<Result<(), String>> = OnceLock::new();
 unsafe extern "system" fn window_proc(
     window: HWND,
@@ -43,12 +51,13 @@ pub fn display(
     parent_pid: u32,
     chrome: HWND,
     bounds: Bounds,
-    visible: bool,
-) -> Result<HWND, String> {
-    let result = display_inner(parent, parent_pid, chrome, bounds, visible);
+    requested_phase: PresentationPhase,
+) -> Result<PresentationPhase, String> {
+    let result = display_inner(parent, parent_pid, chrome, bounds, requested_phase);
     if result.is_err() {
         crate::native_window_guard::suspend(chrome);
         if let Some(viewport) = window(chrome) {
+            let _ = mask(viewport);
             // SAFETY: This is the CEF-owned viewport, on its owning UI thread.
             unsafe {
                 ShowWindow(viewport, SW_HIDE);
@@ -63,8 +72,8 @@ fn display_inner(
     parent_pid: u32,
     chrome: HWND,
     bounds: Bounds,
-    visible: bool,
-) -> Result<HWND, String> {
+    requested_phase: PresentationPhase,
+) -> Result<PresentationPhase, String> {
     // SAFETY: Only windows created by this component are mutated. The supplied
     // host's process identity and both DPI contexts are checked before attachment.
     unsafe {
@@ -95,16 +104,27 @@ fn display_inner(
             })
             .clone()?;
         // Destroy only orphaned viewport HWNDs owned by this UI thread.
-        VIEWPORTS.with(|viewports| {
+        let orphaned = VIEWPORTS.with(|viewports| {
+            let mut orphaned = Vec::new();
             viewports.borrow_mut().retain(|chrome, viewport| {
                 if IsWindow(*chrome as HWND) == 0 {
-                    DestroyWindow(*viewport as HWND);
+                    orphaned.push((*chrome, *viewport));
                     false
                 } else {
                     true
                 }
-            })
+            });
+            orphaned
         });
+        for (chrome, viewport) in orphaned {
+            if IsWindow(viewport as HWND) != 0 {
+                DestroyWindow(viewport as HWND);
+            }
+            MASKED.with(|masked| {
+                masked.borrow_mut().remove(&viewport);
+            });
+            native_metrics::invalidate(chrome as HWND);
+        }
         let viewport = if let Some(viewport) = window(chrome) {
             viewport
         } else {
@@ -158,7 +178,14 @@ fn display_inner(
                 DestroyWindow(viewport);
                 return Err(error);
             }
-            SetWindowRgn(chrome, std::ptr::null_mut(), 1);
+            // Keep the verified host mapping before any later operation can
+            // fail. A retry can then finish this same attachment in place.
+            VIEWPORTS.with(|viewports| {
+                viewports
+                    .borrow_mut()
+                    .insert(chrome as usize, viewport as usize)
+            });
+            mask(viewport)?;
             SetWindowPos(
                 chrome,
                 std::ptr::null_mut(),
@@ -168,11 +195,6 @@ fn display_inner(
                 (original_rect.bottom - original_rect.top).max(1),
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_FRAMECHANGED,
             );
-            VIEWPORTS.with(|viewports| {
-                viewports
-                    .borrow_mut()
-                    .insert(chrome as usize, viewport as usize)
-            });
             native_metrics::invalidate(chrome);
             viewport
         };
@@ -185,19 +207,44 @@ fn display_inner(
         }
         let [x, y, width, height] = [bounds.x, bounds.y, bounds.width, bounds.height]
             .map(|value| (value as f64 * dpi as f64 / 96.0).round() as i32);
-        let visible = visible && IsWindowVisible(parent) != 0 && IsIconic(parent) == 0;
+        let parent_visible = IsWindowVisible(parent) != 0 && IsIconic(parent) == 0;
         place(viewport, x, y, width.max(1), height.max(1))?;
-        crate::native_window_guard::bind(chrome, viewport, parent, parent_pid, visible)?;
-        // Chrome's creation style is hidden. It may become visible only as a
-        // verified child, after the viewport has received its current bounds.
-        let chrome_visible = GetWindowLongPtrW(chrome, GWL_STYLE) as u32 & WS_VISIBLE != 0;
-        if chrome_visible != visible {
-            ShowWindow(chrome, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        if requested_phase == PresentationPhase::Hidden {
+            // The host viewport owns clipping. An empty drawing region on
+            // Chrome's own HWND can suppress its compositor after restoration.
+            mask(viewport)?;
+            ShowWindow(viewport, SW_HIDE);
+            crate::native_window_guard::bind(
+                chrome,
+                viewport,
+                parent,
+                parent_pid,
+                PresentationPhase::Hidden,
+            )?;
+            ShowWindow(chrome, SW_HIDE);
+            return Ok(PresentationPhase::Hidden);
         }
-        if (IsWindowVisible(viewport) != 0) != visible {
-            ShowWindow(viewport, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        if !parent_visible {
+            // Let Windows hide this child tree with its minimized/hidden owner.
+            // Explicitly hiding the Chrome HWND here can leave Chrome Runtime's
+            // GPU compositor with a permanently blank WebContents after restore.
+            // Preparing keeps transient menus suspended while preserving the
+            // native window's visibility state for the owner's restore event.
+            crate::native_window_guard::bind(
+                chrome,
+                viewport,
+                parent,
+                parent_pid,
+                PresentationPhase::Preparing,
+            )?;
+            return Ok(PresentationPhase::Hidden);
         }
-        if let Some(insets) = native_metrics::get(chrome) {
+
+        let insets = native_metrics::get(chrome);
+        let already_visible =
+            crate::native_window_guard::phase(chrome) == Some(PresentationPhase::Visible);
+        if requested_phase == PresentationPhase::Preparing && already_visible && insets.is_some() {
+            let insets = insets.expect("checked above");
             place(
                 chrome,
                 -insets.left,
@@ -205,17 +252,96 @@ fn display_inner(
                 width.max(1) + insets.left + insets.right,
                 height.max(1) + insets.top + insets.bottom,
             )?;
-            if (IsWindowVisible(viewport) != 0) != visible {
-                ShowWindow(viewport, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            }
-        } else if native_metrics::timed_out(chrome) {
-            return Err("Les dimensions des commandes natives CEF sont indisponibles via l’accessibilité Windows.".into());
-        }
-        if visible {
+            crate::native_window_guard::bind(
+                chrome,
+                viewport,
+                parent,
+                parent_pid,
+                PresentationPhase::Visible,
+            )?;
+            ShowWindow(chrome, SW_SHOWNOACTIVATE);
+            ShowWindow(viewport, SW_SHOWNOACTIVATE);
             crate::native_window_guard::resume_transients(chrome);
+            return Ok(PresentationPhase::Visible);
         }
-        Ok(viewport)
+
+        if let Some(insets) = insets.filter(|_| requested_phase == PresentationPhase::Visible) {
+            place(
+                chrome,
+                -insets.left,
+                -insets.top,
+                width.max(1) + insets.left + insets.right,
+                height.max(1) + insets.top + insets.bottom,
+            )?;
+            clear_mask(viewport)?;
+            crate::native_window_guard::bind(
+                chrome,
+                viewport,
+                parent,
+                parent_pid,
+                PresentationPhase::Visible,
+            )?;
+            ShowWindow(chrome, SW_SHOWNOACTIVATE);
+            ShowWindow(viewport, SW_SHOWNOACTIVATE);
+            crate::native_window_guard::resume_transients(chrome);
+            return Ok(PresentationPhase::Visible);
+        }
+
+        // Preparing is visible to UI Automation but its empty region prevents
+        // any first-paint pixels from escaping before the Chrome crop is ready.
+        mask(viewport)?;
+        crate::native_window_guard::bind(
+            chrome,
+            viewport,
+            parent,
+            parent_pid,
+            PresentationPhase::Preparing,
+        )?;
+        ShowWindow(chrome, SW_SHOWNOACTIVATE);
+        ShowWindow(viewport, SW_SHOWNOACTIVATE);
+        let _ = native_metrics::get(chrome);
+        if native_metrics::timed_out(chrome) {
+            return Err("Les dimensions des commandes natives CEF n’ont pas été mesurées dans les 10 secondes; la surface reste masquée.".into());
+        }
+        Ok(PresentationPhase::Preparing)
     }
+}
+
+fn mask(chrome: HWND) -> Result<(), String> {
+    if MASKED.with(|masked| masked.borrow().contains(&(chrome as usize))) {
+        return Ok(());
+    }
+    // SAFETY: SetWindowRgn takes ownership of a successfully assigned HRGN.
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if region.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        if SetWindowRgn(chrome, region, 1) == 0 {
+            DeleteObject(region as _);
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+    }
+    MASKED.with(|masked| {
+        masked.borrow_mut().insert(chrome as usize);
+    });
+    Ok(())
+}
+
+fn clear_mask(chrome: HWND) -> Result<(), String> {
+    if !MASKED.with(|masked| masked.borrow().contains(&(chrome as usize))) {
+        return Ok(());
+    }
+    // SAFETY: A null region restores the HWND's default drawing region.
+    unsafe {
+        if SetWindowRgn(chrome, std::ptr::null_mut(), 1) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+    }
+    MASKED.with(|masked| {
+        masked.borrow_mut().remove(&(chrome as usize));
+    });
+    Ok(())
 }
 
 unsafe fn place(window: HWND, x: i32, y: i32, width: i32, height: i32) -> Result<(), String> {

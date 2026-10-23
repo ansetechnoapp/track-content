@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=2560, initial-scale=1">
+<title>Sites et médias — comparaison avec et sans panneau</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 2560px; height: 1724px; overflow: hidden; }
+  body { background: #edf0ea; color: #34413d; font: 14px "Segoe UI", Arial, sans-serif; }
+  section { height: 862px; display: grid; grid-template-rows: 42px 820px; }
+  .labels { display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
+  .label { height: 42px; padding: 0 15px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #ccd5cd; }
+  .before { background: #f7f8f4; }
+  .after { background: #f0f5e7; }
+  b { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+  small { font-size: 12px; color: #697771; }
+  .pair { display: grid; grid-template-columns: 1280px 1280px; }
+  img { display: block; width: 1280px; height: 820px; }
+</style>
+</head>
+<body>
+  <section>
+    <div class="labels">
+      <div class="label before"><b>AVANT · PANNEAU AFFICHÉ</b><small>Capture réelle du build actuel · 1280 × 820</small></div>
+      <div class="label after"><b>APRÈS V2 · PANNEAU AFFICHÉ</b><small>Proposition de composition · 1280 × 820</small></div>
+    </div>
+    <div class="pair">
+      <img src="before-shown-1280x820.png" alt="Avant avec panneau : capture réelle">
+      <img src="after-proposal-v2-1280x820.png" alt="Après avec panneau : proposition V2">
+    </div>
+  </section>
+  <section>
+    <div class="labels">
+      <div class="label before"><b>AVANT · PANNEAU MASQUÉ</b><small>Capture réelle du build actuel · 1280 × 820</small></div>
+      <div class="label after"><b>APRÈS V2 · PANNEAU MASQUÉ</b><small>Proposition de composition · 1280 × 820</small></div>
+    </div>
+    <div class="pair">
+      <img src="before-hidden-1280x820.png" alt="Avant sans panneau : capture réelle">
+      <img src="after-panel-hidden-1280x820.png" alt="Après sans panneau : proposition V2">
+    </div>
+  </section>
+</body>
+</html>
