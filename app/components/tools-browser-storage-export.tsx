@@ -31,7 +31,7 @@ export default function ToolsBrowserStorageExport() {
   return (
     <section aria-label="Export unique du stockage navigateur" style={{ margin: "12px 0", padding: 14, border: "1px solid rgba(120, 136, 170, .35)", borderRadius: 12 }}>
       <strong>Préparer l’import vers Track Content Desktop</strong>
-      <p style={{ margin: "6px 0 10px" }}>Depuis l’ancien poste, télécharge une copie des clés Track Content et des bases IndexedDB, jusqu’à 512 Mio. Les données source restent intactes.</p>
+      <p style={{ margin: "6px 0 10px" }}>Depuis l’ancien poste, télécharge une copie des clés localStorage Track Content et des bases IndexedDB, jusqu’à 512 Mio. Les données source restent intactes.</p>
       <button type="button" onClick={() => void exportStorage()} disabled={busy}>
         {busy ? "Lecture du stockage local…" : "Exporter les données locales pour Desktop"}
       </button>

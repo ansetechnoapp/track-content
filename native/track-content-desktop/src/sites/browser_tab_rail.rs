@@ -18,6 +18,8 @@ const SESSION_RENAME_WIDTH: f32 = 58.0;
 
 #[derive(Default)]
 pub(super) struct Actions {
+    pub select_surface: Option<super::BrowserSurface>,
+    pub toggle_workspace_rail: bool,
     pub create_page: bool,
     pub activate_page: Option<i32>,
     pub close_page: Option<i32>,
@@ -84,6 +86,8 @@ impl BrowserTabRail {
             false,
             false,
             false,
+            None,
+            false,
         )
     }
 
@@ -98,6 +102,8 @@ impl BrowserTabRail {
         catalog_needs_retry: bool,
         catalog_busy: bool,
         locked: bool,
+        active_surface: super::BrowserSurface,
+        workspace_rail_collapsed: bool,
     ) -> (egui::Rect, Actions) {
         if self.dock_overlay_open {
             self.close_dock_overlay();
@@ -115,6 +121,8 @@ impl BrowserTabRail {
             true,
             true,
             false,
+            Some(active_surface),
+            workspace_rail_collapsed,
         )
     }
 
@@ -200,6 +208,8 @@ impl BrowserTabRail {
                     true,
                     true,
                     true,
+                    None,
+                    false,
                 );
                 actions = collected_actions;
 
@@ -255,7 +265,11 @@ impl BrowserTabRail {
         navigator_screen: bool,
         navigator_identity: bool,
         dock_overlay: bool,
+        active_surface: Option<super::BrowserSurface>,
+        workspace_rail_collapsed: bool,
     ) -> (egui::Rect, Actions) {
+        let selectable_surface = active_surface.filter(|_| !dock_overlay);
+        let workspace_rail_collapsed = workspace_rail_collapsed && selectable_surface.is_some();
         let layout_width = if navigator_screen {
             NAVIGATOR_SCREEN_WIDTH
         } else {
@@ -283,7 +297,11 @@ impl BrowserTabRail {
             );
             (true, rail_rect, bounds)
         } else {
-            super::browser_tabs_layout_for_width(bounds, layout_width)
+            super::browser_workspace_layout_for_width(
+                bounds,
+                layout_width,
+                workspace_rail_collapsed,
+            )
         };
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.session_menu_open = false;
@@ -394,7 +412,11 @@ impl BrowserTabRail {
         let (wide_dock, rail_rect, viewport_rect) = if dock_overlay {
             (true, rail_rect, bounds)
         } else {
-            super::browser_tabs_layout_for_width(bounds, updated_layout_width)
+            super::browser_workspace_layout_for_width(
+                bounds,
+                updated_layout_width,
+                workspace_rail_collapsed,
+            )
         };
         let content_right = if wide_dock && !navigator_screen {
             rail_rect.right() - SPLITTER_WIDTH
@@ -457,6 +479,11 @@ impl BrowserTabRail {
             7.0_f32
         })
         .min(rail_rect.height().max(0.0_f32) * 0.5_f32);
+        let toggle_rect =
+            selectable_surface.map(|_| crate::shell_icons::workspace_rail_toggle_rect(rail_rect));
+        let content_bottom = toggle_rect
+            .map(|rect| (rect.top() - 8.0).min(rail_rect.bottom() - vertical_inset))
+            .unwrap_or(rail_rect.bottom() - vertical_inset);
         let content_rect = egui::Rect::from_min_max(
             egui::pos2(
                 rail_rect.left() + horizontal_inset,
@@ -464,7 +491,7 @@ impl BrowserTabRail {
             ),
             egui::pos2(
                 (overlay_right - horizontal_inset).max(rail_rect.left() + horizontal_inset),
-                rail_rect.bottom() - vertical_inset,
+                content_bottom,
             ),
         );
         let mut rail = ui.new_child(
@@ -485,9 +512,17 @@ impl BrowserTabRail {
         );
 
         let mut actions = Actions::default();
-        if navigator_wide_rail {
-            navigator_identity_header(&mut rail);
-            rail.add_space(12.0);
+        if workspace_rail_collapsed {
+            self.close_workspace_popovers();
+        } else if navigator_wide_rail {
+            if let Some(active_surface) = selectable_surface {
+                actions.select_surface =
+                    super::browser_workspace_surface_picker(&mut rail, active_surface);
+                rail.add_space(12.0);
+            } else {
+                navigator_identity_header(&mut rail);
+                rail.add_space(12.0);
+            }
             rail.separator();
             rail.add_space(13.0);
             self.session_controls(
@@ -563,6 +598,13 @@ impl BrowserTabRail {
                     });
             }
         } else if show_tab_labels {
+            if let Some(active_surface) = selectable_surface {
+                actions.select_surface =
+                    super::browser_workspace_surface_picker(&mut rail, active_surface);
+                rail.add_space(7.0);
+                rail.separator();
+                rail.add_space(7.0);
+            }
             rail.horizontal(|header| {
                 header.label(
                     egui::RichText::new("ONGLETS")
@@ -634,6 +676,11 @@ impl BrowserTabRail {
                     });
             }
         } else {
+            if let Some(active_surface) = selectable_surface {
+                actions.select_surface =
+                    super::browser_workspace_surface_picker(&mut rail, active_surface);
+                rail.add_space(5.0);
+            }
             rail.vertical_centered(|header| {
                 actions.create_page = header
                     .add_enabled(
@@ -685,6 +732,14 @@ impl BrowserTabRail {
         }
         if actions.open_page_in_session.is_some() {
             self.open_page_menu = None;
+        }
+        if selectable_surface.is_some() {
+            actions.toggle_workspace_rail = crate::shell_icons::workspace_rail_toggle_button(
+                ui,
+                rail_rect,
+                workspace_rail_collapsed,
+            )
+            .clicked();
         }
         self.hide_viewport_for_overlay = dock_overlay && self.dock_overlay_open;
         self.hide_viewport_for_overlay |=
@@ -1227,6 +1282,12 @@ impl BrowserTabRail {
     pub(super) fn finish_session_edit(&mut self) {
         self.name_editor = None;
         self.session_menu_open = false;
+    }
+
+    pub(super) fn close_workspace_popovers(&mut self) {
+        self.session_menu_open = false;
+        self.name_editor = None;
+        self.open_page_menu = None;
     }
 
     pub(super) fn dock_overlay_is_open(&self) -> bool {

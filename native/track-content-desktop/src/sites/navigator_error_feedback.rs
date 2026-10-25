@@ -1,6 +1,97 @@
 //! Error feedback footer shared by the docked and fullscreen Navigator surfaces.
 use eframe::egui;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IntegratedBrowserErrorSource {
+    Tools,
+    HyperframesStudio,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum BrowserErrorSource {
+    Navigator,
+    Flow,
+    Tools,
+    HyperframesStudio,
+}
+
+impl BrowserErrorSource {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Navigator => "Navigateur",
+            Self::Flow => "Flow",
+            Self::Tools => "Outils web",
+            Self::HyperframesStudio => "HyperFrames Studio",
+        }
+    }
+}
+
+impl From<IntegratedBrowserErrorSource> for BrowserErrorSource {
+    fn from(source: IntegratedBrowserErrorSource) -> Self {
+        match source {
+            IntegratedBrowserErrorSource::Tools => Self::Tools,
+            IntegratedBrowserErrorSource::HyperframesStudio => Self::HyperframesStudio,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BrowserErrorPersistence {
+    Event,
+    Active,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BrowserErrorMessage {
+    pub(super) source: BrowserErrorSource,
+    pub(super) key: String,
+    pub(super) message: String,
+    pub(super) persistence: BrowserErrorPersistence,
+}
+
+impl BrowserErrorMessage {
+    pub(super) fn display_text(&self) -> String {
+        format!("{} · {}", self.source.label(), self.message)
+    }
+}
+
+pub(super) fn append_browser_error(
+    messages: &mut Vec<BrowserErrorMessage>,
+    source: BrowserErrorSource,
+    key: impl Into<String>,
+    message: &str,
+    persistence: BrowserErrorPersistence,
+) {
+    let message = message.trim();
+    if message.is_empty()
+        || messages
+            .iter()
+            .any(|existing| existing.source == source && existing.message == message)
+    {
+        return;
+    }
+    messages.push(BrowserErrorMessage {
+        source,
+        key: key.into(),
+        message: message.to_owned(),
+        persistence,
+    });
+}
+
+pub(super) fn should_show_browser_retry(
+    can_retry_open: bool,
+    retry_errors: &[String],
+    visible: &[BrowserErrorMessage],
+) -> bool {
+    can_retry_open
+        && visible.iter().any(|message| {
+            message.source == BrowserErrorSource::Flow
+                && retry_errors
+                    .iter()
+                    .any(|retry_error| retry_error == &message.message)
+        })
+}
+
 pub(super) fn footer_height(width: f32, messages: &[String], show_retry: bool) -> f32 {
     if messages.is_empty() {
         return 0.0;
@@ -93,7 +184,9 @@ pub(super) fn show(
                 ))
                 .corner_radius(egui::CornerRadius::same(6)),
         )
-        .on_hover_text("Masquer ces messages jusqu’à la disparition du problème.")
+        .on_hover_text(
+            "Fermer les notifications et masquer les erreurs actives jusqu’à leur résolution.",
+        )
         .clicked();
     let retry = if show_retry {
         actions_ui.add_space(6.0);
@@ -108,7 +201,7 @@ pub(super) fn show(
                     ))
                     .corner_radius(egui::CornerRadius::same(6)),
             )
-            .on_hover_text("Relancer le navigateur intégré avec la page demandée.")
+            .on_hover_text("Réessayer l’ouverture de la page Flow dans Navigateur.")
             .clicked()
     } else {
         false

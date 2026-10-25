@@ -36,7 +36,8 @@ public static class BrowserWindowProbe {
     }
     public class CaptureInfo {
         public string path, screen_path;
-        public long hwnd, foreground_hwnd, hit_root_hwnd;
+        public long hwnd, foreground_hwnd, hit_root_hwnd, capture_surface_hwnd;
+        public string capture_surface_class;
         public int foreground_pid, hit_root_pid, screen_fixture_green_pixels;
         public bool root_printed;
         public int width, height, fixture_green_pixels;
@@ -206,6 +207,20 @@ public static class BrowserWindowProbe {
         }
         return false;
     }
+    static bool IsVerifiedOwnedDescendantOfCurrentRoot(int pid) {
+        if(pid<1 || pid==currentRoot)return false;
+        long rootBirth;
+        ProcessInfo root;
+        if(!rootBirths.TryGetValue(currentRoot,out rootBirth)
+            ||!ReadIdentity(currentRoot,0,out root)||!root.alive||root.started_ticks!=rootBirth)return false;
+        ProcessInfo recorded;
+        if(!owned.TryGetValue(pid,out recorded)||!recorded.alive)return false;
+        int parentPid;
+        if(!parents.TryGetValue(pid,out parentPid))return false;
+        ProcessInfo current;
+        if(!ReadIdentity(pid,parentPid,out current)||!current.alive||!SameIdentity(current,recorded))return false;
+        return HasVerifiedRootAncestry(current,new HashSet<int>{currentRoot});
+    }
     static bool ReadIdentity(IntPtr handle, int pid, int parentPid, out ProcessInfo info) {
         info=null;
         if(handle==IntPtr.Zero || WaitForSingleObject(handle,0)!=WAIT_TIMEOUT)return false;
@@ -372,28 +387,54 @@ public static class BrowserWindowProbe {
         if(!FocusWindow(hwnd))throw new Exception("Could not bring fixture app to the foreground for direct screen capture.");
         System.Threading.Thread.Sleep(120);
         var foreground=GetForegroundWindow(); uint foregroundPid; GetWindowThreadProcessId(foreground,out foregroundPid);
-        WindowInfo visibleChrome=null;
+        RefreshProcesses();
+        WindowInfo visibleViewport=null;
         EnumChildWindows(hwnd,(child,arg)=>{
-            try { var info=Inspect(child,"capture-screen"); if(info.class_name=="TrackContent.CefNativeViewport"&&info.visible)visibleChrome=info; }
+            try {
+                var info=Inspect(child,"capture-screen");
+                if(info.class_name=="TrackContent.CefNativeViewport"&&info.visible&&info.child
+                    &&info.parent==hwnd.ToInt64()&&IsVerifiedOwnedDescendantOfCurrentRoot(info.pid))
+                    visibleViewport=info;
+            }
             catch(Exception error) { CallbackError("EnumChildWindows desktop capture",error); }
             return true;
         },IntPtr.Zero);
-        var center=visibleChrome==null ? new POINT{x=rect.left+width/2,y=rect.top+height/2}
-            : new POINT{x=visibleChrome.x+visibleChrome.width/2,y=visibleChrome.y+visibleChrome.height/2};
+        // Chrome-style surfaces (Sites) use the viewport wrapper. Alloy surfaces
+        // (Tools/HyperFrames) use the verified CEF browser HWND directly as a
+        // child of the same host. Prefer the wrapper when present; only use the
+        // direct child when it is visibly attached to this fixture and belongs
+        // to its verified process tree.
+        WindowInfo captureSurface=visibleViewport;
+        if(captureSurface==null) {
+            EnumChildWindows(hwnd,(child,arg)=>{
+                try {
+                    var info=Inspect(child,"capture-screen");
+                    if(info.class_name=="Chrome_WidgetWin_1"&&info.visible&&info.child
+                        &&info.parent==hwnd.ToInt64()&&info.width>0&&info.height>0
+                        &&info.width<=8192&&info.height<=8192
+                        &&IsVerifiedOwnedDescendantOfCurrentRoot(info.pid))
+                        captureSurface=info;
+                }
+                catch(Exception error) { CallbackError("EnumChildWindows direct CEF capture",error); }
+                return true;
+            },IntPtr.Zero);
+        }
+        var center=captureSurface==null ? new POINT{x=rect.left+width/2,y=rect.top+height/2}
+            : new POINT{x=captureSurface.x+captureSurface.width/2,y=captureSurface.y+captureSurface.height/2};
         var hit=WindowFromPoint(center); var hitRoot=GetAncestor(hit,2); uint hitRootPid; GetWindowThreadProcessId(hitRoot,out hitRootPid);
         string screenPath=null;
         int screenGreen=0;
-        if(visibleChrome!=null && hitRootPid==(uint)currentRoot) {
+        if(captureSurface!=null && hitRoot==hwnd && hitRootPid==(uint)currentRoot) {
             screenPath=screenOnly ? file : Path.ChangeExtension(file,null)+"-screen.png";
-            using(var screen=new Bitmap(visibleChrome.width,visibleChrome.height)) {
-                using(var graphics=Graphics.FromImage(screen)) graphics.CopyFromScreen(visibleChrome.x,visibleChrome.y,0,0,screen.Size);
+            using(var screen=new Bitmap(captureSurface.width,captureSurface.height)) {
+                using(var graphics=Graphics.FromImage(screen)) graphics.CopyFromScreen(captureSurface.x,captureSurface.y,0,0,screen.Size);
                 screen.Save(screenPath,ImageFormat.Png);
                 screenGreen=GreenPixels(screen);
             }
         }
         if(screenOnly) {
-            if(screenPath==null)throw new Exception("Native viewport is not unobscured; no screen-pixel proof is available.");
-            return new CaptureInfo{path=file,screen_path=screenPath,hwnd=hwnd.ToInt64(),foreground_hwnd=foreground.ToInt64(),foreground_pid=(int)foregroundPid,hit_root_hwnd=hitRoot.ToInt64(),hit_root_pid=(int)hitRootPid,screen_fixture_green_pixels=screenGreen,root_printed=false,width=visibleChrome.width,height=visibleChrome.height,fixture_green_pixels=screenGreen,printed_children=new long[0]};
+            if(screenPath==null)throw new Exception("Native viewport is not unobscured; no screen-pixel proof is available. viewport="+(visibleViewport==null ? "none" : visibleViewport.hwnd.ToString())+", capture_surface="+(captureSurface==null ? "none" : captureSurface.hwnd.ToString())+", capture_class="+(captureSurface==null ? "none" : captureSurface.class_name)+", hit_root_hwnd="+hitRoot.ToInt64()+", hit_root_pid="+hitRootPid+", app_hwnd="+hwnd.ToInt64()+", app_pid="+currentRoot+", foreground_pid="+foregroundPid);
+            return new CaptureInfo{path=file,screen_path=screenPath,hwnd=hwnd.ToInt64(),foreground_hwnd=foreground.ToInt64(),hit_root_hwnd=hitRoot.ToInt64(),capture_surface_hwnd=captureSurface.hwnd,capture_surface_class=captureSurface.class_name,foreground_pid=(int)foregroundPid,hit_root_pid=(int)hitRootPid,screen_fixture_green_pixels=screenGreen,root_printed=false,width=captureSurface.width,height=captureSurface.height,fixture_green_pixels=screenGreen,printed_children=new long[0]};
         }
         var children=new List<long>(); bool printed; Exception captureError=null;
         using(var bitmap=new Bitmap(width,height)) {
@@ -415,7 +456,7 @@ public static class BrowserWindowProbe {
             if(captureError!=null)throw new Exception("Browser child PrintWindow failed.",captureError);
             int green=GreenPixels(bitmap);
             bitmap.Save(file,ImageFormat.Png);
-            return new CaptureInfo{path=file,screen_path=screenPath,hwnd=hwnd.ToInt64(),foreground_hwnd=foreground.ToInt64(),foreground_pid=(int)foregroundPid,hit_root_hwnd=hitRoot.ToInt64(),hit_root_pid=(int)hitRootPid,screen_fixture_green_pixels=screenGreen,root_printed=printed,width=width,height=height,fixture_green_pixels=green,printed_children=children.ToArray()};
+            return new CaptureInfo{path=file,screen_path=screenPath,hwnd=hwnd.ToInt64(),foreground_hwnd=foreground.ToInt64(),hit_root_hwnd=hitRoot.ToInt64(),capture_surface_hwnd=captureSurface==null ? 0 : captureSurface.hwnd,capture_surface_class=captureSurface==null ? null : captureSurface.class_name,foreground_pid=(int)foregroundPid,hit_root_pid=(int)hitRootPid,screen_fixture_green_pixels=screenGreen,root_printed=printed,width=width,height=height,fixture_green_pixels=green,printed_children=children.ToArray()};
         }
     }
     public static int[] KillRemainingFixtures() {
@@ -458,7 +499,20 @@ try {
         foreach ($item in [BrowserWindowProbe]::Drain()) { $writer.WriteLine(($item | ConvertTo-Json -Depth 6 -Compress)) }
         foreach ($callbackError in [BrowserWindowProbe]::DrainCallbackErrors()) { $callbackErrorWriter.WriteLine((ConvertTo-Json -InputObject $callbackError -Compress)) }
         foreach ($requestFile in Get-ChildItem -LiteralPath $Directory -Filter '*.request.json') {
-            $request = Get-Content -LiteralPath $requestFile.FullName -Raw | ConvertFrom-Json
+            # Windows scanners can briefly deny sharing after the atomic rename.
+            # Retry on the next pump; a transient file lock must not abandon the GUI.
+            $existingReply = Join-Path $Directory ($requestFile.Name.Replace('.request.json', '.result.json'))
+            if (Test-Path -LiteralPath $existingReply) {
+                try { Remove-Item -LiteralPath $requestFile.FullName } catch {
+                    if ($_.Exception.GetBaseException() -isnot [IO.IOException]) { throw }
+                }
+                continue
+            }
+            try { $request = [IO.File]::ReadAllText($requestFile.FullName) | ConvertFrom-Json }
+            catch {
+                if ($_.Exception.GetBaseException() -is [IO.IOException]) { continue }
+                throw
+            }
             $reply = @{ id = $request.id; observed_at = [DateTime]::UtcNow.ToString('o'); ok = $true }
             try {
                 switch ($request.action) {
@@ -486,8 +540,17 @@ try {
                 }
             } catch { $reply.ok = $false; $reply.error = $_.Exception.Message }
             $replyFile = Join-Path $Directory ($request.id + '.result.json')
-            [IO.File]::WriteAllText($replyFile, ($reply | ConvertTo-Json -Depth 10 -Compress), $encoding)
-            Remove-Item -LiteralPath $requestFile.FullName
+            $replyText = $reply | ConvertTo-Json -Depth 10 -Compress
+            for ($replyAttempt = 0; ; $replyAttempt++) {
+                try { [IO.File]::WriteAllText($replyFile, $replyText, $encoding); break }
+                catch {
+                    if ($replyAttempt -ge 49 -or $_.Exception.GetBaseException() -isnot [IO.IOException]) { throw }
+                    Start-Sleep -Milliseconds 20
+                }
+            }
+            try { Remove-Item -LiteralPath $requestFile.FullName } catch {
+                if ($_.Exception.GetBaseException() -isnot [IO.IOException]) { throw }
+            }
         }
         Start-Sleep -Milliseconds 10
     }

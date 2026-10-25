@@ -22,6 +22,18 @@ Use these existing design references instead of creating a competing UI memory:
 
 When sources disagree, use the latest explicit user decision for design intent and the current code for implemented behavior. Mark the mismatch and update the canonical reference; never silently treat an old capture or mockup as current.
 
+## Design knowledge and decision quality
+
+Functional fidelity is necessary but does not establish design quality. Before designing, read [design-reasoning.md](references/design-reasoning.md) for task analysis, composition, visual tokens, desktop interaction and accessibility. When motion or animated components are in scope, also read [interface-motion.md](references/interface-motion.md). For a critique, review or implementation handoff, read [critique-and-evaluation.md](references/critique-and-evaluation.md).
+
+For page layouts, responsive variants, docks, scaling or multiple displays, read [responsive-and-displays.md](references/responsive-and-displays.md). Derive transformations from the local content area and real control requirements; distinguish monitor resolution, physical pixels, logical points, application zoom and embedded web coordinates. Record relevant width/height, DPI, panel and display-transition coverage in the existing page brief. Different monitor sizes alone do not establish responsive correctness.
+
+For mobile-sized content areas, crowded icon rows or long navigation/action menus, also read [compact-navigation-and-actions.md](references/compact-navigation-and-actions.md). Make command priorities and wide-to-compact access explicit; assess discoverability as well as visual density. A narrow desktop layout does not establish mobile-device support or authorize changing the native window minimum.
+
+Apply these references to the actual screen: name the user's task, identify the observed friction, explain the design decision and its tradeoff, and specify how to assess it. Use their external sources for the relevant principle; their example dimensions and timings are proposals, not approved Track Content tokens or measured performance. Inspect the existing theme before choosing values. Keep product facts in the canonical inventory and page-specific decisions in the existing mockup brief; the skill references contain reusable methods only.
+
+Do not equate a dark theme, rounded cards, gradients, or an attractive generated image with professional UI/UX. Judge task clarity, information hierarchy, density, states, keyboard use, window adaptation and restrained motion separately from visual fidelity. Do not claim that adding instructions has proven a better interface: evidence requires a rendered proposal and, for usability claims, an observed task walkthrough.
+
 ## Workflow
 
 ### 1. Establish the requested scope
@@ -36,6 +48,8 @@ Always analyze the existing implementation before proposing a redesign. Read the
 
 **Required code-to-capture comparison:** compare the existing Rust implementation against the current visual capture before producing the redesign mockup. Check both directions: every visible control, label, value, and status in the capture must map to current code and behavior; every control or state expected from the code for that captured state must either appear or have its hidden, disabled, off-screen, or conditional status explained. Confirm that the capture is from the matching build and state; label synthetic fixtures and stale captures clearly. If code and capture disagree, investigate and capture the correct state/build when possible, document the discrepancy in the canonical reference, and do not treat either source as silently overriding the other. If a current capture cannot be obtained, static inventory may continue, but stop before claiming the UI has been visually verified or producing a fidelity-approved mockup or implementation handoff. Record what was not observed.
 
+Without a current capture, a provisional analysis or layout/interaction specification grounded in available code and dated evidence is allowed. Label it provisional, identify the evidence still needed, and do not call it an approved mockup or implementation-ready handoff. Static API availability establishes only potential feasibility; native composition, focus, hit-testing and timing remain runtime questions.
+
 For every page, keep the canonical reference accurate about:
 
 - Stable page/module name, source file or route, and how the user reaches it.
@@ -48,6 +62,8 @@ Keep facts, design recommendations, and unverified claims visibly separate. Do n
 
 ### 3. Design and produce reviewable mockups
 
+Before polishing, describe the primary task, entry point, next action, result and recovery path. Identify what should dominate the screen and what belongs in secondary disclosure without losing access. For a broad or ambiguous redesign, compare materially different compositions with the same real content before selecting one; a narrow fix does not require artificial variants. Reuse the accepted visual system across pages. Include compact/docked layouts and content stress cases relevant to the request, recording logical dimensions and display scaling rather than treating image pixels as egui points.
+
 Improve visual hierarchy, legibility, spacing, alignment, grouping, and consistency while preserving the existing product behavior. Use exact current French labels and controls. Reorganize presentation when useful, but do not invent, remove, or rename actions, settings, pages, data, or states. If an apparent design improvement would require behavior changes, mark it as a separate proposal and do not present it as existing functionality.
 
 For each mockup, identify its page, state, viewport, and source evidence. Preserve the native desktop frame and realistic window constraints. Show the real shell and navigation relevant to that page. Use diagnostic data only when it is labeled synthetic; never fill an empty state with fictional projects, metrics, files, or activity.
@@ -59,6 +75,8 @@ Generated pixels can corrupt labels, duplicate buttons, or invent details. Keep 
 **Required generated-image review:** after generating each mockup, compare that image directly with both (a) the verified existing code and (b) the matching baseline capture. Check every label, option, control, displayed value, status, and empty/result state for omissions, additions, duplication, or changed meaning. The redesign may intentionally improve style and layout; it must not accidentally change the existing feature set or show unsupported behavior. Correct or regenerate any mismatch and repeat the comparison before handing the image to implementation. Record intentional design changes separately from errors, and do not pass an image with unresolved functional/content mismatches as implementation-ready.
 
 For interface motion, specify the trigger, purpose, affected element, approximate timing/easing, and final state. Keep motion brief and informative (for example, to clarify navigation or a state change), preserve immediate access to status and controls, and confirm that the behavior is feasible in the current egui architecture before promising it. Do not add motion just for decoration or imply a reduced-motion setting exists unless the product implements one.
+
+Use the motion reference to specify interruption, reversal, focus and pointer behavior as well as endpoints. A static mockup cannot validate timing. Before handoff, run the design critique in the evaluation reference and resolve defects in task clarity, readability, access to actions and responsive behavior as well as content mismatches. Any new interaction needed to correct a defect must be identified as a proposed behavior change with its authorization status.
 
 ### 4. Hand off and review implementation
 

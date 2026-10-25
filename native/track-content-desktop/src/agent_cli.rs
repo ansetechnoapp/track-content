@@ -71,6 +71,26 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::present(request_path)
         }
+        [command, group, action, project_id]
+            if command == "editing-studio" && group == "timeline" && action == "list" =>
+        {
+            editing_studio::timeline_list(project_id)
+        }
+        [command, group, action, project_id, composition_id]
+            if command == "editing-studio" && group == "timeline" && action == "show" =>
+        {
+            editing_studio::timeline_show(project_id, composition_id)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "create" =>
+        {
+            editing_studio::timeline_create(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "edit" =>
+        {
+            editing_studio::timeline_edit(request_path)
+        }
         [command, action, project_id, version_id, offset, limit]
             if command == "editing-studio" && action == "comments" =>
         {
@@ -759,6 +779,10 @@ fn print_help() {
          editing-studio versions <project-id> <render-id> <offset> <limit>\n\
          editing-studio frames <project-id> <version-id> <offset> <limit>\n\
          editing-studio present <request.json>\n\
+         editing-studio timeline list <project-id>\n\
+         editing-studio timeline show <project-id> <composition-id>\n\
+         editing-studio timeline create <request.json>\n\
+         editing-studio timeline edit <request.json>\n\
          editing-studio comments <project-id> <version-id> <offset> <limit>\n\
          editing-studio corrections list <project-id> <offset> <limit>\n\
          editing-studio corrections show <project-id> <batch-id>\n\
@@ -842,7 +866,7 @@ fn print_help() {
          Project creation uses the canonical dossier coordinator: preview-create checks the next identity and required sources; create --confirm creates or resumes the same project and verifies Desktop synchronization. Project reads preserve the canonical list when services are unavailable and report synchronization.verified=false.\n\
          CLI errors are JSON v1 on stderr; successful command responses are JSON on stdout. Prefix a command with --compact to omit formatting whitespace.\n\
          Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
-         Browser surfaces: local Tools and HyperFrames Studio use WebView2 and CDP; HyperFrames Studio is exposed only while its section is open and uses a dedicated profile for http://localhost:3002/. Sites uses an embedded CEF Chrome-style component. `browser cdp` reports chrome_sites only in media mode; manual Google sign-in mode has no CDP. Browser page control needs no separate approval or site allowlist.\n\
+         Browser surfaces: Tools and HyperFrames Studio use isolated CEF profiles and CDP; Tools is restricted to its verified `/tools` route, and HyperFrames to the active project’s verified loopback port. The editing-studio player continues to use WebView2. Sites uses an embedded CEF Chrome-style component; `browser cdp` reports chrome_sites only in media mode, while manual Google sign-in mode has no CDP. Browser page control needs no separate approval or site allowlist.\n\
          Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
          Studio requests use schema_version: 1 and an explicit project_id. Present requests carry request_id, origin: agent, sha256 and exactly one artifact_id or path. Correction results report each frozen comment revision, explanation and verification frame; agents cannot resolve comments. Claims expire after 15 minutes. Use `agent capabilities editing-studio` for its contract.\n\
          Design requests use schema_version: 1 and the exact project_id. Plan requests declare ordered scenes against expected_board_revision. Present requests carry a local PNG/JPEG/WebP path, SHA-256, scene/frame identities, intention, visual rationale and motion/transition. Corrections are reserved with `design corrections next`, acknowledged before work appears as in progress, and submitted as a new immutable image revision with the exact comment revision and explanation. Events use a durable project-scoped event_id cursor; only the Desktop user can accept corrections or validate the board.\n\

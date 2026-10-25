@@ -105,6 +105,9 @@ export type AgentScriptRun = {
   commandPreview: string[];
   steps: AgentScriptStepRun[];
   logs: AgentScriptLogLine[];
+  logsTruncated?: boolean;
+  droppedLogLines?: number;
+  droppedLogCharacters?: number;
   createdAt: string;
   startedAt?: string;
   completedAt?: string;
@@ -262,6 +265,13 @@ function validateAgentScriptRun(value: unknown, path: string): AgentScriptRun {
     if (!["system", "stdout", "stderr"].includes(log.stream as string)) invalidAgentScriptResponse(`${path}.logs[${index}].stream`);
     requiredScriptString(log.message, `${path}.logs[${index}].message`, true);
   });
+  if (run.logsTruncated !== undefined && typeof run.logsTruncated !== "boolean") invalidAgentScriptResponse(`${path}.logsTruncated`);
+  for (const key of ["droppedLogLines", "droppedLogCharacters"] as const) {
+    const count = run[key];
+    if (count !== undefined && (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)) {
+      invalidAgentScriptResponse(`${path}.${key}`);
+    }
+  }
   validScriptTimestamp(run.createdAt, `${path}.createdAt`);
   for (const key of ["startedAt", "completedAt", "updatedAt"] as const) {
     if (run[key] !== undefined) validScriptTimestamp(run[key], `${path}.${key}`);

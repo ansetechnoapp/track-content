@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import type { StudioEnvironment, StudioRoute, StudioTool } from "../features/studio/studio-session";
-import { environmentMeta, ENVIRONMENTS, TOOL_OPTIONS, type SidebarStatus } from "./studio-shell-configuration";
+import { environmentMeta, ENVIRONMENTS, TOOL_OPTIONS, CURRENT_TOOL_OPTIONS, HISTORICAL_TOOL_OPTIONS, isHistoricalTool, type SidebarStatus } from "./studio-shell-configuration";
 import { toolsHref } from "../features/studio/studio-session";
 
 type NavigationProps = {
@@ -13,6 +13,24 @@ type NavigationProps = {
   onOpenProjectManager: () => void;
   onSelectEnvironment: (environment: StudioEnvironment) => void;
 };
+
+function ToolNavigationItems({ route, toolsDashboard, onNavigate, mobile = false }: Pick<NavigationProps, "route" | "toolsDashboard" | "onNavigate"> & { mobile?: boolean }) {
+  const itemClass = mobile ? "studio-mobile-nav-item" : "studio-nav-item";
+  const renderItem = (item: typeof TOOL_OPTIONS[number]) => (
+    <button key={item.key} type="button" className={`${itemClass} ${!toolsDashboard && route.tool === item.key ? "active" : ""}`} onClick={() => onNavigate({ environment: "tools", tool: item.key })} aria-current={!toolsDashboard && route.tool === item.key ? "page" : undefined}>
+      <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">◌</span>
+      <span><strong>{item.label}</strong><small>{item.detail}</small></span>
+      {!toolsDashboard && route.tool === item.key ? <i aria-hidden="true">●</i> : null}
+    </button>
+  );
+  return <>
+    {CURRENT_TOOL_OPTIONS.map(renderItem)}
+    <details className="studio-tools-history" open={!toolsDashboard && isHistoricalTool(route.tool)}>
+      <summary>Historique · reprendre une réalisation</summary>
+      {HISTORICAL_TOOL_OPTIONS.map(renderItem)}
+    </details>
+  </>;
+}
 
 type MobileNavigationProps = NavigationProps & {
   open: boolean;
@@ -73,13 +91,7 @@ export function StudioMobileNavigation({
                 <span><strong>Vue d’ensemble</strong><small>Les outils locaux</small></span>
                 {toolsDashboard ? <i aria-hidden="true">●</i> : null}
               </button>
-              {TOOL_OPTIONS.map((item) => (
-                <button key={item.key} type="button" className={`studio-mobile-nav-item ${!toolsDashboard && route.tool === item.key ? "active" : ""}`} onClick={() => onNavigate({ environment: "tools", tool: item.key as StudioTool })} aria-current={!toolsDashboard && route.tool === item.key ? "page" : undefined}>
-                  <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">◌</span>
-                  <span><strong>{item.label}</strong><small>{item.detail}</small></span>
-                  {!toolsDashboard && route.tool === item.key ? <i aria-hidden="true">●</i> : null}
-                </button>
-              ))}
+              <ToolNavigationItems route={route} toolsDashboard={toolsDashboard} onNavigate={onNavigate} mobile />
               {projectActionsEnabled ? <><span className="studio-mobile-nav-heading studio-mobile-nav-tools-heading">PARCOURS DU CONTENU</span>
               <button type="button" className="studio-mobile-nav-item" onClick={onOpenProjectManager}>
                 <span className="studio-nav-icon studio-tone-violet" aria-hidden="true">←</span>
@@ -136,10 +148,7 @@ export function StudioSidebarNavigation({
             <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">⌂</span><span><strong>Vue d’ensemble</strong><small>Les outils locaux</small></span>
             {toolsDashboard ? <i aria-hidden="true">●</i> : null}
           </button>
-          {TOOL_OPTIONS.map((item) => <button key={item.key} type="button" className={`studio-nav-item ${!toolsDashboard && route.tool === item.key ? "active" : ""}`} onClick={() => onNavigate({ environment: "tools", tool: item.key as StudioTool })} aria-current={!toolsDashboard && route.tool === item.key ? "page" : undefined}>
-            <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">◌</span><span><strong>{item.label}</strong><small>{item.detail}</small></span>
-            {!toolsDashboard && route.tool === item.key ? <i aria-hidden="true">●</i> : null}
-          </button>)}
+          <ToolNavigationItems route={route} toolsDashboard={toolsDashboard} onNavigate={onNavigate} />
           {projectActionsEnabled ? <><span className="studio-nav-label studio-tools-label">PARCOURS DU CONTENU</span>
           <button type="button" className="studio-nav-item studio-workspace-link" onClick={onOpenProjectManager}>
             <span className="studio-nav-icon studio-tone-violet" aria-hidden="true">＋</span><span><strong>Gérer les projets</strong><small>Créer ou lier un projet CapCut</small></span>
@@ -189,7 +198,12 @@ export function StudioToolContextNavigation({
         value={route.tool}
         onChange={(event) => onNavigate({ environment: "tools", tool: event.target.value as StudioTool })}
       >
-        {TOOL_OPTIONS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+        <optgroup label="Outils de production">
+          {CURRENT_TOOL_OPTIONS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+        </optgroup>
+        <optgroup label="Historique · reprendre une réalisation">
+          {HISTORICAL_TOOL_OPTIONS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+        </optgroup>
       </select>
       <button type="button" className="studio-contextbar-action" onClick={onOpenToolsDashboard}>Vue d’ensemble</button>
       <span className="studio-contextbar-note">{activeTool.detail}</span>

@@ -1,5 +1,11 @@
 # Sites et médias dans Track Content
 
+## Migration d’Outils web et HyperFrames — 24 octobre 2026
+
+**Outils web** et **HyperFrames Studio** s’ouvrent maintenant dans le shell **Navigateur** comme vues internes. Chacune utilise un enfant CEF avec profil persistant distinct (`tools-cef-profile` et `hyperframes-studio-cef-profile`) et un contrôle de navigation appliqué dans CEF. Outils conserve l’accès CDP, son contexte projet natif, les téléchargements et l’accusé `saved` obligatoire avant de changer de vue. HyperFrames conserve son identité de projet, son port loopback, ses téléchargements et son action de démarrage explicite. Les notifications d’erreur et erreurs d’état des trois surfaces s’affichent avec leur provenance dans le pied de page Navigateur déjà fermable. Les notifications restent jusqu’à fermeture; les erreurs d’état disparaissent à la résolution, et leur fermeture les masque seulement jusqu’à cette résolution. **Réessayer** ne s’affiche que pour une erreur Flow que l’action peut reprendre. Le Studio de montage garde WebView2 pour son lecteur; les paragraphes historiques plus bas décrivent l’architecture du 10 octobre, avant cette migration.
+
+**Audit correctif du 24 octobre :** le runtime source `runtime/cef/154.0.34` annonçait encore le protocole 5, alors que le code attend le 6; `latest.json` référençait pourtant un bundle avec le runtime 6. L’ancien runtime source est conservé sous `runtime/cef/154.0.34-protocol5-archive-2026-10-24`; le runtime source courant et le bundle sont maintenant en protocole 6 avec codecs H.264/AAC. Le bundle `8dd9b8b9b1a810df273e5803bd7ec8b1d9783b595828103df19676d2a9135bf2` est référencé par `latest.json`; les manifestes et empreintes du binaire, du helper CEF, de la DLL cliente et de `libcef.dll` concordent. La suite Desktop complète passe **471/471**, avec deux tests ignorés; la suite CEF Release précédente passe 15/15. Le raccourci n’a pas été activé et aucune fenêtre n’a été qualifiée avec ce bundle.
+
 ## Sessions et lecture vidéo — audit du 21 octobre 2026
 
 Le bouton **Compatibilité vidéo** ajouté le 20 octobre est retiré, ainsi que le routage par page vers un profil WebView2 distinct. Ce contournement ne répondait pas au besoin de lecture directe dans la page et la session courantes.
@@ -188,6 +194,14 @@ Le composant est gratuit et repose sur le [cef-rs public](https://github.com/tau
 Le runtime Owl observé dans les fichiers de programme Codex n'est pas traité comme un SDK public disponible. Aucun binaire ou code privé de Codex n'est repris. La connexion OAuth propre à une application ne fournirait pas la session web Flow.
 
 Le smoke v18c qualifie les transitions de fenêtre et le rendu de fixtures HTTP locales dans le CEF hébergé. Sa fermeture pendant `starting` arrive avant que l’état expose un PID CEF; la fermeture après création du processus mais avant sa vue n’a pas encore de cas runtime séparé. Le smoke ne valide pas une connexion Google réelle, Flow, un import réel, les raccourcis clavier/collage, tous les DPI ni toutes les fenêtres de connexion. Ces parcours restent à observer séparément.
+
+#### Runtime source et bundle — état du 24 octobre 2026
+
+Le runtime source canonique `native/track-content-desktop/runtime/cef/154.0.34` utilise maintenant le protocole 6 et le build codecs (`proprietary_codecs=true`, `ffmpeg_branding=Chrome`). L’ancien protocole 5 est conservé dans `runtime/cef/154.0.34-protocol5-archive-2026-10-24`. Le binaire d’application attend le protocole CEF 6; vérifier séparément le chemin source et le manifeste runtime du bundle, car `latest.json` décrit le paquet publié, pas le dossier source.
+
+Les bindings Rust restent ceux du projet public `cef-rs`; le SDK binaire CEF codecs local est conservé sous `runtime/cef-codecs-sdk/cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal`. `browser-runtime/build.mjs` valide cette archive et ses options codecs, puis installe helper, DLL cliente, ressources et manifestes dans `runtime/cef/154.0.34` par défaut. `--output-dir` produit une sortie de préparation sous `target/agent-updates`; elle ne met pas à jour le runtime source. `Build-AgentUpdate.mjs` copie ensuite un runtime validé dans le bundle immuable. Les manifestes et empreintes du source et du bundle courant concordent.
+
+Le bundle diagnostique courant est `8dd9b8b9b1a810df273e5803bd7ec8b1d9783b595828103df19676d2a9135bf2` : protocole bundle 5, protocole CEF 6, codecs activés. La suite Desktop complète passe 471/0/2 et la suite CEF Release validée précédemment passe 15/15. Le raccourci est inchangé et aucune fenêtre n’a été lancée ou qualifiée avec ce build.
 
 ## Sélection et médias du projet
 

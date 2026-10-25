@@ -187,7 +187,20 @@ def default_registry() -> AdapterRegistry:
                 max_app_version=(9, 2),
                 operations=frozenset({"inspect", "split", "remove-ripple", "separate"}),
                 description="CapCut Desktop Windows international, schéma 360000, série 9.2.x.",
-            )
+            ),
+            AdapterSpec(
+                adapter_id="capcut-windows-9.5-cut-repair",
+                app_source="cc",
+                operating_system="windows",
+                schema_versions=frozenset({360000}),
+                min_app_version=(9, 5),
+                max_app_version=(9, 5),
+                operations=frozenset({"inspect", "cut-repair"}),
+                description=(
+                    "CapCut Desktop Windows international 9.5.x, schéma 360000; "
+                    "inspection et réparations de coupe par manifeste uniquement."
+                ),
+            ),
         ]
     )
 

@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toolContextRequirement } from "../domain/tool-catalog";
 import { readableErrorMessage } from "../domain/errors";
 import { activeCapCutLinkRequirementError, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import { capcutReportToMediaRecords, type ContentMediaRecord } from "../domain/content-media";
@@ -141,7 +142,10 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     return workspace === "tools" ? undefined : projects.find((item) => !item.archivedAt);
   }, [route.projectId, projects, workspace]);
   const requestedProjectMissing = hydrated && workspace !== "tools" && Boolean(route.projectId) && !activeProject;
-  const toolsProject = workspace === "tools" && route.tool !== "dossiers" && activeProject && (route.tool === "hyperframes" || route.tool === "motion-hyperframes" || route.tool === "vectorize" || route.tool === "scripts" || !activeCapCutLinkRequirementError(activeProject)) ? activeProject : undefined;
+  const toolRequirement = toolContextRequirement(route.tool);
+  const toolsProject = workspace === "tools" && activeProject
+    && (toolsDashboard || toolRequirement === "none" || toolRequirement === "project" || !activeCapCutLinkRequirementError(activeProject))
+    ? activeProject : undefined;
   const staleToolsProject = workspace === "tools" && Boolean(route.projectId) && !toolsProject;
   const activeProjectForWorkspace = workspace === "tools" ? toolsProject : activeProject;
   const activeProjectId = desktopProjectControlled
@@ -526,14 +530,14 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     const vectorizeTool = route.tool === "vectorize";
     const scriptsTool = route.tool === "scripts";
     const mediaTool = route.tool === "media";
-    const projectlessTool = route.tool === "dossiers";
+    const projectlessTool = toolRequirement === "none";
     if (desktopProjectControlled && desktopProjectContext.result === "rejected") {
       return <section className="studio-empty" role="alert" aria-live="assertive"><strong>Le projet global n’est pas synchronisé avec /tools</strong><span>{desktopProjectContext.failure || "Le logiciel Desktop n’a pas confirmé l’identité du projet. Aucune donnée d’un autre projet n’a été ouverte."}</span></section>;
     }
     if (desktopProjectControlled && !desktopProjectContext.projectId && !projectlessTool) {
       return <section className="studio-empty" role="status"><strong>Aucun projet global sélectionné</strong><span>Choisis le projet dans le sélecteur global du logiciel Track Content Desktop pour ouvrir cet outil.</span></section>;
     }
-    if (!projectlessTool && (!activeProjectId || !activeProject || (!hyperFramesTool && !vectorizeTool && !scriptsTool && !mediaTool && !linkedDraftId))) return <StudioProjectRequired projects={projects} onCreateProject={() => openNewProjectManager()} />;
+    if (!projectlessTool && (!activeProjectId || !activeProject || (toolRequirement === "capcut" && (!linkedDraftId || activeCapCutLinkRequirementError(activeProject))))) return <StudioProjectRequired projects={projects} onCreateProject={() => openNewProjectManager()} />;
     const toolContext = {
       projectId: projectlessTool ? "" : activeProjectId,
       draftId: projectlessTool ? "" : linkedDraftId,

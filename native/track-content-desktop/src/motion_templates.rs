@@ -28,6 +28,15 @@ pub fn template(template_id: &str) -> Result<Value, String> {
         .ok_or_else(|| format!("Template Motion inconnu : {template_id}."))
 }
 
+fn fixed_cadence_image_count(catalog: &Value, duration_seconds: u32) -> usize {
+    catalog
+        .get("images_per_second")
+        .and_then(Value::as_u64)
+        .unwrap_or(2)
+        .max(1) as usize
+        * duration_seconds as usize
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Draft {
@@ -104,11 +113,7 @@ impl Draft {
         if !["fixed-cadence", "provided-images"].contains(&image_mode) {
             return Err("Mode image Motion invalide.".to_owned());
         }
-        let expected = catalog
-            .get("images_per_second")
-            .and_then(Value::as_u64)
-            .unwrap_or(2) as usize
-            * duration_seconds as usize;
+        let expected = fixed_cadence_image_count(&catalog, duration_seconds);
         let count = if image_mode == "provided-images" {
             provided_count.clamp(1, MAX_SLOTS)
         } else {
@@ -177,6 +182,12 @@ impl Draft {
             });
         }
         Ok(draft)
+    }
+
+    fn background_video_ready(&self) -> bool {
+        self.background_mode == "video"
+            && !self.background_video_asset_id.is_empty()
+            && self.background_video_duration_seconds > 0.0
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -268,11 +279,7 @@ impl Draft {
             }
         }
         if self.image_mode == "fixed-cadence" {
-            let expected = document
-                .get("images_per_second")
-                .and_then(Value::as_u64)
-                .unwrap_or(2) as usize
-                * self.duration_seconds as usize;
+            let expected = fixed_cadence_image_count(&document, self.duration_seconds);
             if self.slots.len() != expected {
                 return Err(format!(
                     "Le mode storyboard fixe requiert {expected} images pour {} secondes.",
@@ -285,19 +292,14 @@ impl Draft {
 
     pub fn preflight(&self) -> Result<Preflight, String> {
         self.validate()?;
-        let expected = catalog()?
-            .get("images_per_second")
-            .and_then(Value::as_u64)
-            .unwrap_or(2) as usize
-            * self.duration_seconds as usize;
+        let document = catalog()?;
+        let expected = fixed_cadence_image_count(&document, self.duration_seconds);
         let supplied = self
             .slots
             .iter()
             .filter(|slot| !slot.media_id.is_empty())
             .count();
-        let video_ready = self.background_mode == "video"
-            && !self.background_video_asset_id.is_empty()
-            && self.background_video_duration_seconds > 0.0;
+        let video_ready = self.background_video_ready();
         let mut blockers = Vec::new();
         let mut warnings = Vec::new();
         if self.background_mode == "video" && !video_ready {
@@ -337,7 +339,13 @@ impl Draft {
             ready: blockers.is_empty(),
             blockers,
             warnings,
-            expected_image_count: expected,
+            expected_image_count: if video_ready {
+                0
+            } else if self.image_mode == "provided-images" {
+                supplied
+            } else {
+                expected
+            },
             supplied_image_count: supplied,
         })
     }
@@ -552,13 +560,22 @@ impl Draft {
 
     pub fn manifest(&self) -> Result<Value, String> {
         self.validate()?;
+        let document = catalog()?;
         let template = template(&self.template_id)?;
+        let fixed_cadence_expected = fixed_cadence_image_count(&document, self.duration_seconds);
         Ok(json!({
             "version": self.version, "templateId": self.template_id,
             "templateName": template.get("name"), "format": self.format,
             "dimensions": if self.format == "16:9" { json!({"width":1920,"height":1080}) } else { json!({"width":1080,"height":1920}) },
             "fps": 30, "imageMode": self.image_mode, "durationSeconds": self.duration_seconds,
-            "expectedImageCount": if self.image_mode == "provided-images" { self.slots.iter().filter(|slot| !slot.media_id.is_empty()).count() } else { self.duration_seconds as usize * 2 },
+            "expectedImageCount": if self.image_mode == "provided-images" {
+                self.slots
+                    .iter()
+                    .filter(|slot| !slot.media_id.is_empty())
+                    .count()
+            } else {
+                fixed_cadence_expected
+            },
             "title": self.title, "showSubtitles": self.show_subtitles, "subtitle": self.subtitle,
             "accent": self.accent, "background": self.background, "backgroundMode": self.background_mode,
             "backgroundVideoAssetId": self.background_video_asset_id, "backgroundVideoName": self.background_video_name,

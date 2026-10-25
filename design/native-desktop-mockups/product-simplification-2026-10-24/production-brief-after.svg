@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820">
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #3d4748; }
+      .small { font-size: 10px; fill: #748080; }
+      .body { font-size: 13px; }
+      .muted { fill: #8b9696; }
+      .heading { font-size: 19px; font-weight: 600; fill: #526062; }
+      .panel { fill: #fff; stroke: #d4dad4; stroke-width: 1; }
+      .button { fill: #e6e9e5; stroke: #d0d5d0; stroke-width: 1; }
+    </style>
+  </defs>
+  <rect width="1280" height="820" fill="#fbfcf8"/>
+  <rect width="1280" height="36" fill="#202123"/>
+  <rect x="8" y="7" width="20" height="22" rx="4" fill="#282a2c"/><text x="14" y="23" font-size="14" fill="#f3f3f3" font-weight="700">e</text>
+  <text x="51" y="23" font-size="13" fill="#c7c9ca">Fichier</text><text x="115" y="23" font-size="13" fill="#c7c9ca">Modifier</text><text x="191" y="23" font-size="13" fill="#c7c9ca">Affichage</text><text x="274" y="23" font-size="13" fill="#c7c9ca">Aide</text>
+  <text x="1078" y="22" font-size="13" fill="#c7c9ca">▣</text><text x="1115" y="22" font-size="13" fill="#c7c9ca">◫</text><text x="1151" y="22" font-size="13" fill="#c7c9ca">▣</text><text x="1210" y="22" font-size="14" fill="#c7c9ca">—</text><text x="1240" y="22" font-size="14" fill="#c7c9ca">□</text><text x="1259" y="22" font-size="17" fill="#c7c9ca">×</text>
+  <rect y="36" width="1280" height="42" fill="#f8f9f5"/><line x1="0" y1="78" x2="1280" y2="78" stroke="#d4dad4"/>
+  <rect x="14" y="41" width="157" height="27" rx="2" fill="#edf2e6" stroke="#d0d7c8"/><text x="24" y="59" font-size="12" fill="#6b7b4c">Espace</text><text x="150" y="59" font-size="13" fill="#6b7b4c">▾</text>
+  <rect x="196" y="41" width="270" height="27" rx="2" fill="#e9ece8" stroke="#d0d5d0"/><text x="206" y="59" font-size="12" fill="#475253">Une minute pour commencer</text><text x="444" y="59" font-size="13">▾</text>
+  <rect x="478" y="41" width="27" height="27" rx="2" fill="#e9ece8" stroke="#d0d5d0"/><text x="487" y="60" font-size="16">+</text><text x="535" y="60" font-size="15">▶</text>
+  <text x="568" y="59" font-size="13" fill="#627070">Studio de montage</text><text x="710" y="59" font-size="12" fill="#627070">×</text><text x="755" y="59" font-size="15">⌂</text><text x="787" y="59" font-size="13" fill="#627070">Accueil agents</text><text x="870" y="59" font-size="12" fill="#627070">×</text><text x="944" y="59" font-size="14">◎</text><text x="976" y="59" font-size="13" fill="#627070">Navigateur</text>
+
+  <rect y="78" width="76" height="742" fill="#f4f6f1" stroke="#d4dad4"/>
+  <text x="31" y="121" font-size="17">▣</text><line x1="0" y1="156" x2="76" y2="156" stroke="#d4dad4"/>
+  <text x="30" y="196" font-size="20">⌂</text><text x="29" y="258" font-size="18">▱</text>
+  <rect x="14" y="292" width="48" height="47" rx="8" fill="#e7eedc" stroke="#8fae55"/><text x="30" y="321" font-size="18" fill="#657e38">▤</text>
+  <text x="29" y="383" font-size="18">◷</text><line x1="0" y1="414" x2="76" y2="414" stroke="#d4dad4"/><text x="29" y="455" font-size="19">⚙</text><line x1="0" y1="487" x2="76" y2="487" stroke="#d4dad4"/><text x="29" y="529" font-size="19">◎</text>
+
+  <rect x="76" y="78" width="420" height="742" fill="#fbfcf8"/><line x1="496" y1="78" x2="496" y2="820" stroke="#9aa3a1" stroke-width="2"/>
+  <text x="84" y="96" class="small" font-weight="700">ATELIER NATIF · NOUVELLE PRODUCTION</text>
+  <text x="84" y="123" class="heading">Choisir une recette et préparer son plan</text>
+  <text x="84" y="146" class="body" fill="#657274">Le plan reste lié au projectId actif. Aucune étape de production ne</text><text x="84" y="162" class="body" fill="#657274">démarre depuis cette préparation.</text>
+  <rect x="84" y="184" width="403" height="101" rx="10" class="panel"/>
+  <text x="99" y="205" class="small" font-weight="700">PROJET ACTIF</text><text x="99" y="230" class="body">Une minute pour commencer</text>
+  <line x1="279" y1="197" x2="279" y2="251" stroke="#d6dcd6"/><text x="292" y="204" class="small">projectId</text><text x="292" y="224" font-size="11">projet-3f424433-6d23-4ac7-</text><text x="292" y="240" font-size="11">8b78-56d34be295d7</text>
+  <rect x="99" y="251" width="165" height="28" rx="2" class="button"/><text x="110" y="270" font-size="12">Changer de projet actif…</text>
+  <text x="84" y="337" class="small" font-weight="700">ÉTAPES DE PRODUCTION</text>
+  <rect x="84" y="361" width="116" height="42" rx="2" class="button"/><text x="99" y="387" class="body">01  Profil</text>
+  <rect x="209" y="361" width="134" height="42" rx="2" fill="#e6eed8" stroke="#cfdac4"/><text x="220" y="387" class="body" fill="#6b8538">02  Brief et sources</text>
+  <rect x="352" y="361" width="116" height="42" rx="2" class="button" opacity=".55"/><text x="366" y="387" class="body muted">03  Plan</text>
+  <rect x="84" y="412" width="132" height="42" rx="2" class="button" opacity=".55"/><text x="95" y="438" class="body muted">04  Revue humaine</text>
+  <rect x="84" y="472" width="403" height="268" rx="10" class="panel"/>
+  <text x="99" y="491" class="small" font-weight="700">PROFIL SÉLECTIONNÉ · EXPLICATION DE DONNÉES v3</text>
+  <text x="99" y="521" font-size="18" fill="#526062">Brief de production</text>
+  <text x="99" y="545" class="body" fill="#657274">Explique une idée ou un phénomène avec des données fournies</text><text x="99" y="562" class="body" fill="#657274">et des graphiques calculés par script.</text>
+  <line x1="99" y1="576" x2="472" y2="576" stroke="#d6dcd6"/>
+  <text x="99" y="600" class="small" font-weight="700">RÉSULTAT ATTENDU · OBLIGATOIRE</text>
+  <rect x="99" y="611" width="373" height="92" rx="3" fill="#fff" stroke="#cfd6d0"/>
+  <text x="106" y="631" font-size="13" fill="#98a2a2">Décris ce que le public doit apprendre, comprendre ou voir.</text>
+  <text x="99" y="723" class="small">À l’enregistrement, ce brief sera lié au projectId actif.</text>
+  <rect x="84" y="751" width="403" height="69" rx="10" class="panel"/>
+  <text x="99" y="771" class="small" font-weight="700">SOURCES NÉCESSAIRES</text><text x="99" y="795" class="body">Fichier de données · Obligatoire</text>
+
+  <rect x="498" y="78" width="782" height="742" fill="#fff"/>
+  <rect x="498" y="96" width="782" height="48" fill="#2e2635"/>
+  <rect x="516" y="99" width="66" height="32" rx="9" fill="#53445f" stroke="#76647e"/><circle cx="529" cy="115" r="4" fill="#75cd91"/><text x="538" y="119" font-size="10" fill="#f5f0f6">FLOW</text>
+  <text x="605" y="104" font-size="8" fill="#bdb4c4">PROJET CIBLE</text><text x="605" y="124" font-size="12" fill="#f3edf5">Une minute pour commencer</text><rect x="814" y="107" width="63" height="27" rx="6" fill="#f3f0f5"/><text x="830" y="125" font-size="11">Médias</text>
+  <rect x="1097" y="100" width="31" height="31" rx="7" fill="#51465a" stroke="#70657b"/><text x="1106" y="120" font-size="13" fill="#eee">▧</text><rect x="1141" y="100" width="31" height="31" rx="7" fill="#51465a" stroke="#70657b"/><text x="1151" y="120" font-size="13" fill="#eee">⇩</text><rect x="1184" y="100" width="32" height="31" rx="7" fill="#f3f0f5"/><text x="1194" y="120" font-size="13">▮</text><rect x="1228" y="100" width="32" height="31" rx="7" fill="#51465a" stroke="#70657b"/><text x="1238" y="120" font-size="13" fill="#eee">◫</text>
+  <rect x="498" y="144" width="782" height="32" fill="#f2f1ed"/><text x="518" y="165" font-size="15" fill="#6f7473">‹</text><text x="555" y="165" font-size="15" fill="#6f7473">›</text><text x="591" y="165" font-size="15" fill="#6f7473">↻</text>
+</svg>

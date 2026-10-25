@@ -129,6 +129,18 @@ class CapCutAdapterTests(unittest.TestCase):
         self.assertTrue(decision.supported)
         self.assertEqual(decision.adapter_id, "capcut-windows-9.2.x")
 
+    def test_9_5_adapter_only_enables_inspection_and_manifest_cut_repair(self):
+        registry = default_registry()
+        project = make_project(version="9.5.0")
+        inspect = registry.resolve(project, (9, 5, 0, 4050), operation="inspect")
+        repair = registry.resolve(project, (9, 5, 0, 4050), operation="cut-repair")
+        generic_split = registry.resolve(project, (9, 5, 0, 4050), operation="split")
+
+        self.assertTrue(inspect.supported)
+        self.assertTrue(repair.supported)
+        self.assertEqual(repair.adapter_id, "capcut-windows-9.5-cut-repair")
+        self.assertFalse(generic_split.supported)
+
     def test_registry_allows_v2_remove_ripple_operation(self):
         registry = default_registry()
         decision = registry.resolve(make_project(), (9, 2, 0, 0), operation="remove-ripple")

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "projectId": "projet-777d310e-93ff-4e7c-b546-838c5ce79553",
+  "draftId": "4F048783-0AEA-4825-B93A-A474CA3B9D4C",
+  "title": "Expérience avec une bouteille Mirinda",
+  "sourcePath": "project/00000012/snaptik_7688080020069240086_v3.mp4",
+  "capcut": {
+    "appVersion": "9.5.0",
+    "schemaVersion": 360000,
+    "fps": 30
+  },
+  "expectedDurationUs": 143266666,
+  "appliedDurationUs": 143233332,
+  "expectedMirrorCount": 4,
+  "expectedMirrorSha256": "eadb166437c2a21b8983aded7c2d5178fa6ea16a69009d07b4ef561a619d3932",
+  "expectedTracks": [
+    { "index": 0, "id": "F16E67FD-FC33-4348-9A73-3B50C64FB860" },
+    { "index": 1, "id": "8BEBEA42-2C73-4a94-92E7-267EC71F3565" },
+    { "index": 2, "id": "14B88E27-78D7-4e94-87C0-89F23DEFFD8A" },
+    { "index": 3, "id": "10CB7ADD-AF6C-435d-BBEC-00CDAE7E8FDE" },
+    { "index": 4, "id": "D569869E-CBAC-43d4-811E-4F6010BC91D1" },
+    { "index": 5, "id": "66FEB3B8-2E7A-4025-A055-9BEBD1380E97" },
+    { "index": 6, "id": "4CDCAC44-7A89-4c48-8BD1-84C96B0DB277" },
+    { "index": 7, "id": "4508ACB4-D2A6-4d8b-9FB1-FCDB33D03317" },
+    { "index": 8, "id": "2E505CA4-4BB8-4376-98B8-DFA8D662C251" },
+    { "index": 9, "id": "22DEC3D3-3481-439d-AC83-81AD7F70FA78" }
+  ],
+  "allowedGap": { "beforeTrackIndex": 2, "durationUs": 66666 },
+  "rangeEdits": [
+    {
+      "trackIndex": 1,
+      "segmentId": "D9BD94EC-F945-4314-9375-71E31F4B6AC0",
+      "materialId": "C5FEDA18-6B25-427f-9C8A-D5EA496897A0",
+      "before": { "sourceStartUs": 9000000, "sourceDurationUs": 7533333, "targetStartUs": 8966666, "targetDurationUs": 7533334 },
+      "after": { "sourceStartUs": 9000000, "sourceDurationUs": 8300000 }
+    },
+    {
+      "trackIndex": 2,
+      "segmentId": "1ED19511-F288-4ead-81F0-E4A08FBB69C0",
+      "materialId": "183A5836-B896-44ab-8882-D4AA88B95993",
+      "before": { "sourceStartUs": 16566666, "sourceDurationUs": 3800000, "targetStartUs": 16566666, "targetDurationUs": 3800000 },
+      "after": { "sourceStartUs": 17300000, "sourceDurationUs": 3066666 }
+    }
+  ],
+  "split": {
+    "trackIndex": 8,
+    "segmentId": "78D121B2-D691-4c28-913D-ADDF6E2BB3B5",
+    "expectedSourceStartUs": 105200000,
+    "expectedSourceDurationUs": 40166666,
+    "expectedTargetStartUs": 93100000,
+    "expectedTargetDurationUs": 40166666,
+    "sourceTimeUs": 110000000
+  },
+  "remainOmitted": [
+    { "label": "00:58.900–01:04.000", "startUs": 58900000, "endUs": 64000000 },
+    { "label": "01:38.300–01:45.200", "startUs": 98300000, "endUs": 105200000 }
+  ]
+}

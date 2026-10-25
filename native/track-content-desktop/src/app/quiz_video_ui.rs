@@ -28,8 +28,12 @@ struct QuizVideoIoContext {
 
 enum QuizVideoIoJob {
     LoadDraft,
-    SaveDraft { serialized: String },
-    SaveOutputs { draft: crate::quiz_video::Draft },
+    SaveDraft {
+        serialized: String,
+    },
+    SaveOutputs {
+        draft: crate::quiz_video::Draft,
+    },
     RegisterRender {
         run_id: String,
         receipt: Option<Value>,
@@ -48,16 +52,10 @@ enum QuizVideoIoOutput {
     DraftSaved,
     OutputsSaved {
         saved: crate::quiz_video::SavedOutputs,
-        refreshed: Result<(
-            Vec<OperationRecord>,
-            Vec<crate::storage::ArtifactRecord>,
-        ), String>,
+        refreshed: Result<(Vec<OperationRecord>, Vec<crate::storage::ArtifactRecord>), String>,
     },
     RenderRegistered {
-        refreshed: Result<(
-            Vec<OperationRecord>,
-            Vec<crate::storage::ArtifactRecord>,
-        ), String>,
+        refreshed: Result<(Vec<OperationRecord>, Vec<crate::storage::ArtifactRecord>), String>,
     },
     RenderRejected {
         reason: String,
@@ -125,15 +123,14 @@ fn execute_quiz_video_io(
     match job {
         QuizVideoIoJob::LoadDraft => {
             let database = Database::open()?;
-            let draft = match database
-                .setting_text(&format!("quiz-video-draft:{}", context.project_id))?
-            {
-                Some(serialized) => serde_json::from_str::<crate::quiz_video::Draft>(&serialized)
-                    .map_err(|error| {
-                        format!("Le brouillon Quiz vidéo est illisible : {error}")
-                    })?,
-                None => crate::quiz_video::Draft::default(),
-            };
+            let draft =
+                match database.setting_text(&format!("quiz-video-draft:{}", context.project_id))? {
+                    Some(serialized) => serde_json::from_str::<crate::quiz_video::Draft>(
+                        &serialized,
+                    )
+                    .map_err(|error| format!("Le brouillon Quiz vidéo est illisible : {error}"))?,
+                    None => crate::quiz_video::Draft::default(),
+                };
             let artifacts = database
                 .list_artifacts(&context.project_id)?
                 .into_iter()
@@ -186,9 +183,8 @@ fn execute_quiz_video_io(
                     let record_result = failure_operation
                         .map(|mut operation| {
                             operation.error = Some(reason.clone());
-                            Database::open().and_then(|mut database| {
-                                database.save_operation_record(&operation)
-                            })
+                            Database::open()
+                                .and_then(|mut database| database.save_operation_record(&operation))
                         })
                         .unwrap_or_else(|| {
                             Err("Le projet actif ne permet pas de consigner cet échec.".to_owned())
@@ -196,9 +192,8 @@ fn execute_quiz_video_io(
                     let failure_record_error = record_result.as_ref().err().cloned();
                     let failure_recorded = record_result.is_ok();
                     let operations = failure_recorded.then(|| {
-                        Database::open().and_then(|database| {
-                            database.list_operations(&context.project_id)
-                        })
+                        Database::open()
+                            .and_then(|database| database.list_operations(&context.project_id))
                     });
                     Ok(QuizVideoIoOutput::RenderRejected {
                         reason,
@@ -497,20 +492,27 @@ impl TrackContentApp {
             return;
         }
         if let Some(io) = self.quiz_video.io.as_ref() {
-            if io.render_in_flight.as_ref().is_some_and(|(_, pending_run, _)| {
-                pending_run.get("runId").and_then(Value::as_str) == Some(run_id.as_str())
-            }) {
+            if io
+                .render_in_flight
+                .as_ref()
+                .is_some_and(|(_, pending_run, _)| {
+                    pending_run.get("runId").and_then(Value::as_str) == Some(run_id.as_str())
+                })
+            {
                 return;
             }
             if io.render_in_flight.is_some() {
                 return;
             }
             if !retry
-                && io.render_retry_run.as_ref().is_some_and(|(pending_project, pending_run)| {
-                    pending_project == &project_id
-                        && pending_run.get("runId").and_then(Value::as_str)
-                            == Some(run_id.as_str())
-                })
+                && io
+                    .render_retry_run
+                    .as_ref()
+                    .is_some_and(|(pending_project, pending_run)| {
+                        pending_project == &project_id
+                            && pending_run.get("runId").and_then(Value::as_str)
+                                == Some(run_id.as_str())
+                    })
             {
                 return;
             }
@@ -576,9 +578,8 @@ impl TrackContentApp {
                 io.render_in_flight = Some((context, run.clone(), retryable_receipt));
                 io.render_retry_run = Some((project_id, run.clone()));
                 self.quiz_video.render_loaded_run_id = run_id;
-                self.quiz_video.notice = Some(
-                    "Enregistrement du résultat Quiz vidéo en arrière-plan…".to_owned(),
-                );
+                self.quiz_video.notice =
+                    Some("Enregistrement du résultat Quiz vidéo en arrière-plan…".to_owned());
             }
             Err(error) => {
                 let io = self
@@ -704,11 +705,8 @@ impl TrackContentApp {
                     if self.quiz_video.loaded_project_id == context.project_id {
                         if let Ok(serialized) = serde_json::to_string(&self.quiz_video.draft) {
                             let revision = io.draft_revision.max(context.draft_revision);
-                            io.draft_save_pending = Some((
-                                context.project_id,
-                                revision,
-                                serialized,
-                            ));
+                            io.draft_save_pending =
+                                Some((context.project_id, revision, serialized));
                         }
                     }
                 }
@@ -743,7 +741,11 @@ impl TrackContentApp {
                     .quiz_video
                     .io
                     .get_or_insert_with(QuizVideoIoState::default);
-                if io.load_in_flight.as_ref().is_some_and(|active| active.id == context.id) {
+                if io
+                    .load_in_flight
+                    .as_ref()
+                    .is_some_and(|active| active.id == context.id)
+                {
                     io.load_in_flight = None;
                     true
                 } else {
@@ -755,7 +757,11 @@ impl TrackContentApp {
                     .quiz_video
                     .io
                     .get_or_insert_with(QuizVideoIoState::default);
-                if io.draft_save_in_flight.as_ref().is_some_and(|active| active.id == context.id) {
+                if io
+                    .draft_save_in_flight
+                    .as_ref()
+                    .is_some_and(|active| active.id == context.id)
+                {
                     io.draft_save_in_flight = None;
                     true
                 } else {
@@ -767,7 +773,11 @@ impl TrackContentApp {
                     .quiz_video
                     .io
                     .get_or_insert_with(QuizVideoIoState::default);
-                if io.outputs_in_flight.as_ref().is_some_and(|active| active.id == context.id) {
+                if io
+                    .outputs_in_flight
+                    .as_ref()
+                    .is_some_and(|active| active.id == context.id)
+                {
                     io.outputs_in_flight = None;
                     true
                 } else {
@@ -779,7 +789,11 @@ impl TrackContentApp {
                     .quiz_video
                     .io
                     .get_or_insert_with(QuizVideoIoState::default);
-                if io.render_in_flight.as_ref().is_some_and(|(active, _, _)| active.id == context.id) {
+                if io
+                    .render_in_flight
+                    .as_ref()
+                    .is_some_and(|(active, _, _)| active.id == context.id)
+                {
                     io.render_in_flight = None;
                     true
                 } else {
@@ -818,11 +832,8 @@ impl TrackContentApp {
                             self.quiz_video
                                 .io
                                 .get_or_insert_with(QuizVideoIoState::default)
-                                .draft_save_pending = Some((
-                                context.project_id.clone(),
-                                revision,
-                                serialized,
-                            ));
+                                .draft_save_pending =
+                                Some((context.project_id.clone(), revision, serialized));
                         }
                         self.quiz_video.error = Some(format!(
                             "Brouillon Quiz vidéo non enregistré : {error}. Le texte est conservé; réessaie la sauvegarde."
@@ -853,9 +864,7 @@ impl TrackContentApp {
                     .to_owned();
                 let durably_registered = matches!(
                     &reply.result,
-                    Ok(QuizVideoIoOutput::RenderRegistered {
-                        refreshed: Ok(_),
-                    })
+                    Ok(QuizVideoIoOutput::RenderRegistered { refreshed: Ok(_) })
                 );
                 let failure_durably_recorded = matches!(
                     &reply.result,
@@ -890,8 +899,12 @@ impl TrackContentApp {
                 self.quiz_video.draft = draft;
                 self.quiz_video.loaded_project_id = context.project_id.clone();
                 self.quiz_video.artifacts = artifacts;
-                self.shell.artifacts.retain(|artifact| artifact.tool_id != "quiz-video");
-                self.shell.artifacts.extend(self.quiz_video.artifacts.clone());
+                self.shell
+                    .artifacts
+                    .retain(|artifact| artifact.tool_id != "quiz-video");
+                self.shell
+                    .artifacts
+                    .extend(self.quiz_video.artifacts.clone());
                 let io = self
                     .quiz_video
                     .io
@@ -900,7 +913,8 @@ impl TrackContentApp {
                 io.draft_persisted_revision = 0;
                 io.load_failed_project_id = None;
                 self.quiz_video.error = None;
-                self.quiz_video.notice = Some("Brouillon et résultats Quiz vidéo chargés.".to_owned());
+                self.quiz_video.notice =
+                    Some("Brouillon et résultats Quiz vidéo chargés.".to_owned());
             }
             Ok(QuizVideoIoOutput::OutputsSaved { saved, refreshed })
                 if context.kind == QuizVideoIoKind::SaveOutputs =>
@@ -909,14 +923,18 @@ impl TrackContentApp {
                     Ok((operations, artifacts)) => {
                         self.shell.operations = operations;
                         self.shell.artifacts = artifacts;
-                        self.quiz_video.artifacts = self.shell.artifacts.iter()
+                        self.quiz_video.artifacts = self
+                            .shell
+                            .artifacts
+                            .iter()
                             .filter(|artifact| artifact.tool_id == "quiz-video")
                             .cloned()
                             .collect();
                         self.quiz_video.error = None;
                         self.quiz_video.notice = Some(format!(
                             "{} fichiers enregistrés dans le centre de résultats · {}",
-                            saved.artifacts.len(), saved.result_dir.display()
+                            saved.artifacts.len(),
+                            saved.result_dir.display()
                         ));
                     }
                     Err(error) => {
@@ -942,7 +960,10 @@ impl TrackContentApp {
                     Ok((operations, artifacts)) => {
                         self.shell.operations = operations;
                         self.shell.artifacts = artifacts;
-                        self.quiz_video.artifacts = self.shell.artifacts.iter()
+                        self.quiz_video.artifacts = self
+                            .shell
+                            .artifacts
+                            .iter()
                             .filter(|artifact| artifact.tool_id == "quiz-video")
                             .cloned()
                             .collect();
@@ -1001,35 +1022,33 @@ impl TrackContentApp {
                     });
                 }
             }
-            Err(error) => {
-                match context.kind {
-                    QuizVideoIoKind::LoadDraft => {
-                        self.quiz_video
-                            .io
-                            .get_or_insert_with(QuizVideoIoState::default)
-                            .load_failed_project_id = Some(context.project_id);
-                        self.quiz_video.error = Some(format!(
-                            "Chargement du brouillon Quiz vidéo impossible : {error}. Réessaie le chargement."
-                        ));
-                    }
-                    QuizVideoIoKind::SaveOutputs => {
-                        self.quiz_video.error = Some(format!(
-                            "Enregistrement du manifeste Quiz vidéo impossible : {error}. Le brouillon et les anciens résultats sont conservés; réessaie."
-                        ));
-                    }
-                    QuizVideoIoKind::RegisterRender => {
-                        if let Some((run, _)) = matching_render_run {
-                            if let Some(io) = self.quiz_video.io.as_mut() {
-                                io.render_retry_run = Some((context.project_id, run.clone()));
-                            }
-                        }
-                        self.quiz_video.error = Some(format!(
-                            "Enregistrement du résultat Quiz vidéo impossible : {error}. Réessaie."
-                        ));
-                    }
-                    QuizVideoIoKind::SaveDraft => unreachable!(),
+            Err(error) => match context.kind {
+                QuizVideoIoKind::LoadDraft => {
+                    self.quiz_video
+                        .io
+                        .get_or_insert_with(QuizVideoIoState::default)
+                        .load_failed_project_id = Some(context.project_id);
+                    self.quiz_video.error = Some(format!(
+                        "Chargement du brouillon Quiz vidéo impossible : {error}. Réessaie le chargement."
+                    ));
                 }
-            }
+                QuizVideoIoKind::SaveOutputs => {
+                    self.quiz_video.error = Some(format!(
+                        "Enregistrement du manifeste Quiz vidéo impossible : {error}. Le brouillon et les anciens résultats sont conservés; réessaie."
+                    ));
+                }
+                QuizVideoIoKind::RegisterRender => {
+                    if let Some((run, _)) = matching_render_run {
+                        if let Some(io) = self.quiz_video.io.as_mut() {
+                            io.render_retry_run = Some((context.project_id, run.clone()));
+                        }
+                    }
+                    self.quiz_video.error = Some(format!(
+                        "Enregistrement du résultat Quiz vidéo impossible : {error}. Réessaie."
+                    ));
+                }
+                QuizVideoIoKind::SaveDraft => unreachable!(),
+            },
             Ok(_) => {}
         }
     }
@@ -1129,12 +1148,15 @@ impl TrackContentApp {
                 .quiz_video
                 .io
                 .as_ref()
-                .map(|io| (
-                    io.draft_revision > io.draft_persisted_revision
-                        && !self.quiz_video.loaded_project_id.is_empty(),
-                    io.draft_save_in_flight.is_some(),
-                    io.load_failed_project_id.as_deref() == Some(self.shell.project_id.as_str()),
-                ))
+                .map(|io| {
+                    (
+                        io.draft_revision > io.draft_persisted_revision
+                            && !self.quiz_video.loaded_project_id.is_empty(),
+                        io.draft_save_in_flight.is_some(),
+                        io.load_failed_project_id.as_deref()
+                            == Some(self.shell.project_id.as_str()),
+                    )
+                })
                 .unwrap_or_default();
             if draft_dirty {
                 ui.label(format!(
@@ -1144,7 +1166,10 @@ impl TrackContentApp {
                 if draft_save_in_flight {
                     ui.spinner();
                     ui.label("Sauvegarde du brouillon précédent en cours…");
-                } else if ui.button("Réessayer la sauvegarde du brouillon précédent").clicked() {
+                } else if ui
+                    .button("Réessayer la sauvegarde du brouillon précédent")
+                    .clicked()
+                {
                     self.retry_quiz_video_draft_save();
                 }
             } else if load_failed {
@@ -1152,7 +1177,10 @@ impl TrackContentApp {
                     self.retry_quiz_video_draft_load();
                 }
             } else {
-                ui.label(format!("Chargement du brouillon du projet {}…", self.shell.project_id));
+                ui.label(format!(
+                    "Chargement du brouillon du projet {}…",
+                    self.shell.project_id
+                ));
             }
             return;
         }
@@ -1314,9 +1342,10 @@ impl TrackContentApp {
         if let Some(error) = &self.quiz_video.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
-        let draft_save_retry = self.quiz_video.io.as_ref().is_some_and(|io| {
-            io.draft_save_in_flight.is_none() && io.draft_save_pending.is_some()
-        });
+        let draft_save_retry =
+            self.quiz_video.io.as_ref().is_some_and(|io| {
+                io.draft_save_in_flight.is_none() && io.draft_save_pending.is_some()
+            });
         if draft_save_retry && ui.button("Réessayer la sauvegarde du brouillon").clicked() {
             self.retry_quiz_video_draft_save();
         }
@@ -1331,7 +1360,11 @@ impl TrackContentApp {
                 .io
                 .as_ref()
                 .is_some_and(|io| io.render_in_flight.is_none());
-        if render_retry && ui.button("Réessayer l’enregistrement du résultat de rendu").clicked() {
+        if render_retry
+            && ui
+                .button("Réessayer l’enregistrement du résultat de rendu")
+                .clicked()
+        {
             self.retry_quiz_video_render_registration();
         }
         if let Some(notice) = &self.quiz_video.notice {

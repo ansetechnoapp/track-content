@@ -3,11 +3,11 @@ import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/pro
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAgentScriptCommandPlan, getAgentScript, listAgentScripts, resolveAgentCommand, resolveWorkflowStepInputs, validateAgentScriptInputs } from "./agent-script-registry.mjs";
+import { appendAgentRunLog, MAX_AGENT_RUN_LOG_LINES } from "./agent-run-log.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
 
 const ROOT = path.resolve(process.env.TRACK_AGENT_SCRIPT_RUNS_DIR || fileURLToPath(new URL("../work/agent-script-runs", import.meta.url)));
-const MAX_LOG_LINES = 500;
 const MAX_RUNS = 60;
 const HEAVY_RENDER_RESOURCE_WAIT_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const runs = new Map();
@@ -86,7 +86,7 @@ function publicRun(run) {
   const serializableRun = Object.fromEntries(Object.entries(run).filter(([key]) => key !== "controller"));
   return {
     ...serializableRun,
-    logs: run.logs.slice(-MAX_LOG_LINES),
+    logs: run.logs.slice(-MAX_AGENT_RUN_LOG_LINES),
   };
 }
 
@@ -188,13 +188,7 @@ async function persistRun(run, owner) {
 }
 
 function log(run, stream, message) {
-  const text = String(message || "").trimEnd();
-  if (!text) return;
-  for (const line of text.split(/\r?\n/)) {
-    run.logs.push({ timestamp: new Date().toISOString(), stream, message: line.slice(0, 4000) });
-  }
-  run.logs = run.logs.slice(-MAX_LOG_LINES);
-  run.updatedAt = new Date().toISOString();
+  appendAgentRunLog(run, stream, message);
 }
 
 function allCommandPreviews(script, inputs) {
@@ -470,11 +464,7 @@ function hydrateRun(snapshot) {
       run.error = "Le service local s’est arrêté avant la fin de cette exécution. Relance le script après vérification.";
       run.completedAt = recoveredAt;
       run.updatedAt = recoveredAt;
-      run.logs = [...(Array.isArray(run.logs) ? run.logs : []), {
-        timestamp: recoveredAt,
-        stream: "system",
-        message: run.error,
-      }].slice(-MAX_LOG_LINES);
+      appendAgentRunLog(run, "system", run.error, { now: () => recoveredAt });
     }
   }
   return run;
@@ -581,6 +571,9 @@ export async function startAgentScript({ owner, projectId, scriptId, inputs = {}
     commandPreview,
     steps: (script.steps || []).map((step) => ({ stepId: step.scriptId, label: step.label, status: "queued" })),
     logs: [],
+    logsTruncated: false,
+    droppedLogLines: 0,
+    droppedLogCharacters: 0,
     createdAt: now,
     updatedAt: now,
     controller: null,

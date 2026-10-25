@@ -1,4 +1,4 @@
-//! Sites uses a sandboxed CEF Chrome component; local Tools keeps WebView2.
+//! Sites, Tools, and HyperFrames use isolated surfaces of the sandboxed CEF Chrome component.
 #[path = "flow_browser/cdp.rs"]
 mod cdp;
 #[path = "flow_browser/controller.rs"]
@@ -9,6 +9,8 @@ pub(super) mod embed;
 mod human_verification;
 #[path = "flow_browser/lifecycle.rs"]
 mod lifecycle;
+#[path = "flow_browser/local_surface.rs"]
+mod local_surface;
 #[path = "flow_browser/media_import.rs"]
 mod media_import;
 #[path = "flow_browser/page_recovery.rs"]
@@ -45,6 +47,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+pub(crate) use local_surface::{CefBridgeEvent, CefLocalSurface};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1195,6 +1199,23 @@ impl FlowBrowser {
             && self.closing_started.is_none()
             && (self.startup_retry_used || !self.pages.is_empty())
             && (self.error_feedback.is_some() || self.closing_error.is_some())
+    }
+
+    /// Returns only the startup/close failures that the manual retry can address.
+    pub fn retry_error_feedback_messages(&self) -> Vec<String> {
+        let mut messages: Vec<String> = Vec::new();
+        for error in [
+            self.error_feedback.as_deref(),
+            self.closing_error.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !messages.iter().any(|existing| existing == error) {
+                messages.push(error.to_owned());
+            }
+        }
+        messages
     }
 
     pub fn native_navigation_ready(&self) -> bool {

@@ -2,8 +2,8 @@
 
 use super::project_selector_ui::active_project_selector;
 use super::{
-    ArtifactRecord, Database, Duration, Instant, Path, RightPanelTab, Screen, TrackContentApp,
-    Value, WorkspaceTab, egui,
+    ArtifactRecord, BrowserSurface, Database, Duration, Instant, Path, RightPanelTab, Screen,
+    TrackContentApp, Value, WorkspaceTab, egui,
 };
 use std::sync::mpsc::{self, TryRecvError};
 
@@ -26,7 +26,7 @@ enum NavigationRailEntry {
     Settings,
 }
 
-const NAVIGATION_RAIL_ORDER: [NavigationRailEntry; 11] = [
+const NAVIGATION_RAIL_ORDER: [NavigationRailEntry; 10] = [
     NavigationRailEntry::Library,
     NavigationRailEntry::Separator,
     NavigationRailEntry::Destination {
@@ -38,11 +38,6 @@ const NAVIGATION_RAIL_ORDER: [NavigationRailEntry; 11] = [
         screen: Screen::Projects,
         icon: crate::shell_icons::Icon::Projects,
         tooltip: "Projets",
-    },
-    NavigationRailEntry::Destination {
-        screen: Screen::Import,
-        icon: crate::shell_icons::Icon::Import,
-        tooltip: "Importer les projets",
     },
     NavigationRailEntry::Destination {
         screen: Screen::Production,
@@ -213,9 +208,7 @@ fn primary_section_label(screen: Screen) -> &'static str {
 #[derive(Clone, Copy)]
 enum PrimarySectionAction {
     Native,
-    Tools,
     EditingStudio,
-    HyperframesStudio,
     Browser,
 }
 
@@ -225,6 +218,15 @@ fn primary_section_selector(
     popup_open: &mut bool,
 ) -> Option<PrimarySectionAction> {
     let active_section = primary_section_label(screen);
+    let menu_active_section = match screen {
+        Screen::Tools | Screen::HyperframesStudio => "Navigateur",
+        _ => active_section,
+    };
+    let selector_label = if cfg!(windows) {
+        format!("Espace · {menu_active_section}")
+    } else {
+        menu_active_section.to_owned()
+    };
     let active_tooltip = match active_section {
         "Outils web" => {
             "Ouvre /tools dans cette fenêtre et conserve sa session. Sites et médias reste une destination séparée."
@@ -250,12 +252,8 @@ fn primary_section_selector(
     let selector = ui.scope(|ui| {
         *ui.style_mut() = selector_style;
         egui::ComboBox::from_id_salt("primary-section-selector")
-            .selected_text(if cfg!(windows) {
-                "Espace"
-            } else {
-                active_section
-            })
-            .width(158.0)
+            .selected_text(selector_label)
+            .width(if cfg!(windows) { 210.0 } else { 158.0 })
             .show_ui(ui, |ui| {
                 *ui.style_mut() = base_style.clone();
                 let options = [
@@ -269,26 +267,12 @@ fn primary_section_selector(
                         },
                     ),
                     (
-                        PrimarySectionAction::Tools,
-                        "Outils web",
-                        "Ouvre /tools dans cette fenêtre et conserve sa session. Sites et médias reste une destination séparée.",
-                    ),
-                    (
                         PrimarySectionAction::EditingStudio,
                         "Studio de montage",
                         if from_tools {
                             "Enregistre /tools puis ouvre le Studio de revue des rendus."
                         } else {
                             "Présente les rendus et recueille des commentaires image par image."
-                        },
-                    ),
-                    (
-                        PrimarySectionAction::HyperframesStudio,
-                        "HyperFrames Studio",
-                        if from_tools {
-                            "Enregistre /tools puis ouvre HyperFrames Studio sur localhost:3002."
-                        } else {
-                            "Ouvre le Studio HyperFrames local sur http://localhost:3002/."
                         },
                     ),
                     (
@@ -302,8 +286,14 @@ fn primary_section_selector(
                     ),
                 ];
                 for (action, label, tooltip) in options {
+                    let is_active = menu_active_section == label;
+                    let menu_label = if is_active {
+                        format!("{label} · ACTIF")
+                    } else {
+                        label.to_owned()
+                    };
                     if ui
-                        .selectable_label(active_section == label, label)
+                        .selectable_label(is_active, menu_label)
                         .on_hover_text(tooltip)
                         .clicked()
                     {
@@ -400,6 +390,28 @@ impl TrackContentApp {
             }
     }
 
+    fn is_tools_tab(tab: &WorkspaceTab) -> bool {
+        tab.screen == Screen::Tools
+            || (tab.screen == Screen::Browser && tab.browser_surface == BrowserSurface::Tools)
+    }
+
+    fn is_tools_surface(screen: Screen, surface: BrowserSurface) -> bool {
+        screen == Screen::Tools || (screen == Screen::Browser && surface == BrowserSurface::Tools)
+    }
+
+    pub(super) fn tools_surface_active(&self) -> bool {
+        Self::is_tools_surface(self.shell.screen, self.shell.browser_surface)
+    }
+
+    pub(super) fn restore_tools_surface(&mut self, previous_screen: Screen) {
+        if previous_screen == Screen::Browser {
+            self.shell.screen = Screen::Browser;
+            self.shell.browser_surface = BrowserSurface::Tools;
+        } else {
+            self.shell.screen = Screen::Tools;
+        }
+    }
+
     pub(super) fn sync_active_tab_from_screen(&mut self) {
         if self.shell.screen == Screen::Tools {
             return;
@@ -416,6 +428,7 @@ impl TrackContentApp {
             .min(self.shell.open_tabs.len() - 1);
         self.shell.open_tabs[self.shell.active_tab_index] = WorkspaceTab {
             screen: self.shell.screen,
+            browser_surface: self.shell.browser_surface,
             selected_tool_id: (self.shell.screen == Screen::Module)
                 .then(|| self.shell.selected_tool_id.clone()),
             selected_reference_id: (self.shell.screen == Screen::Reference)
@@ -441,7 +454,8 @@ impl TrackContentApp {
         };
         self.shell.active_tab_index = index;
         self.shell.screen = tab.screen;
-        if self.shell.screen == Screen::Tools {
+        self.shell.browser_surface = tab.browser_surface;
+        if Self::is_tools_tab(&tab) {
             self.workspaces.panel.expanded = false;
         }
         if self.shell.screen == Screen::Browser {
@@ -477,38 +491,40 @@ impl TrackContentApp {
 
     pub(super) fn open_or_focus_tab(&mut self, target: WorkspaceTab) -> bool {
         self.sync_active_tab_from_screen();
+        let target_surface = target.browser_surface;
         let index = if let Some(index) = self.tab_index_for(&target) {
             index
         } else {
             self.shell.open_tabs.push(target);
             self.shell.open_tabs.len() - 1
         };
-        self.request_tab_activation(index)
+        self.request_tab_activation(index, target_surface)
     }
 
     fn open_new_tab(&mut self, target: WorkspaceTab) -> bool {
         self.sync_active_tab_from_screen();
-        if target.screen == Screen::Tools && Self::is_native_mode_screen(self.shell.screen) {
+        if target.screen == Screen::Browser {
+            return self.open_or_focus_tab(target);
+        }
+        if Self::is_tools_tab(&target) && Self::is_native_mode_screen(self.shell.screen) {
             self.shell.last_native_screen = self.shell.screen;
         }
+        let target_surface = target.browser_surface;
         self.shell.open_tabs.push(target);
-        self.request_tab_activation(self.shell.open_tabs.len() - 1)
+        self.request_tab_activation(self.shell.open_tabs.len() - 1, target_surface)
     }
 
     fn open_navigation_destination(&mut self, screen: Screen) {
-        if screen == Screen::Tools {
-            if Self::is_native_mode_screen(self.shell.screen) {
-                self.shell.last_native_screen = self.shell.screen;
-            }
-            self.workspaces.pending_screen_after_tools = None;
-            self.workspaces.pending_tab_after_tools = None;
-            self.workspaces.pending_close_tab_after_tools = None;
+        let target = WorkspaceTab::for_screen(screen);
+        if target.screen == Screen::Browser {
+            self.open_or_focus_tab(target);
+            return;
         }
-        self.open_new_tab(WorkspaceTab::for_screen(screen));
+        self.open_new_tab(target);
     }
 
     fn navigate_current_tab(&mut self, target: WorkspaceTab) {
-        if self.shell.screen == Screen::Tools {
+        if self.tools_surface_active() {
             self.open_or_focus_tab(target);
             return;
         }
@@ -522,27 +538,31 @@ impl TrackContentApp {
                 .min(self.shell.open_tabs.len() - 1);
             self.shell.open_tabs[self.shell.active_tab_index] = target;
         }
-        self.activate_tab(self.shell.active_tab_index);
+        let surface = self.shell.open_tabs[self.shell.active_tab_index].browser_surface;
+        self.request_tab_activation(self.shell.active_tab_index, surface);
     }
 
-    fn request_tab_activation(&mut self, index: usize) -> bool {
+    fn request_tab_activation(&mut self, index: usize, browser_surface: BrowserSurface) -> bool {
         let Some(target) = self.shell.open_tabs.get(index).cloned() else {
             return false;
         };
-        // A queued Tools departure owns its destination; rejected retries must not overwrite Browser's return tab.
-        if self.shell.screen == Screen::Tools
-            && self.workspaces.pending_screen_after_tools.is_some()
-            && target.screen != Screen::Tools
-        {
+        let mut target = target;
+        if target.screen == Screen::Browser {
+            target.browser_surface = browser_surface;
+        }
+        // A queued Tools departure owns its destination until the page confirms the transition.
+        if self.tools_surface_active() && self.workspaces.pending_screen_after_tools.is_some() {
             return false;
         }
         if target.screen == Screen::Browser && self.shell.screen != Screen::Browser {
             self.sync_active_tab_from_screen();
             self.shell.browser_return_tab = Some(self.current_workspace_tab());
         }
-        if self.shell.screen == Screen::Tools && target.screen != Screen::Tools {
+        if self.tools_surface_active() && !Self::is_tools_tab(&target) {
             self.workspaces.pending_screen_after_tools = Some(target.screen);
             self.workspaces.pending_tab_after_tools = Some(index);
+            self.workspaces.pending_browser_surface_after_tools =
+                (target.screen == Screen::Browser).then_some(target.browser_surface);
             if self
                 .workspaces
                 .tools_web_workspace
@@ -550,10 +570,17 @@ impl TrackContentApp {
             {
                 self.workspaces.pending_screen_after_tools = None;
                 self.workspaces.pending_tab_after_tools = None;
+                self.workspaces.pending_browser_surface_after_tools = None;
+                if target.screen == Screen::Browser {
+                    self.shell.open_tabs[index].browser_surface = target.browser_surface;
+                }
                 self.activate_tab(index);
                 return true;
             }
             return false;
+        }
+        if target.screen == Screen::Browser {
+            self.shell.open_tabs[index].browser_surface = target.browser_surface;
         }
         self.activate_tab(index);
         false
@@ -561,7 +588,7 @@ impl TrackContentApp {
 
     pub(super) fn toggle_browser_screen(&mut self) -> bool {
         if self.shell.screen != Screen::Browser {
-            return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser));
+            return self.open_or_focus_tab(WorkspaceTab::browser(BrowserSurface::Navigator));
         }
 
         let target = self.shell.browser_return_tab.take().unwrap_or_else(|| {
@@ -576,7 +603,8 @@ impl TrackContentApp {
             self.shell.open_tabs.push(target);
             self.shell.open_tabs.len() - 1
         });
-        self.request_tab_activation(index)
+        let surface = self.shell.open_tabs[index].browser_surface;
+        self.request_tab_activation(index, surface)
     }
 
     pub(super) fn navigate_to_primary(&mut self, screen: Screen) {
@@ -616,7 +644,7 @@ impl TrackContentApp {
         if index >= self.shell.open_tabs.len() {
             return false;
         }
-        if self.shell.screen == Screen::Tools && index == self.shell.active_tab_index {
+        if self.tools_surface_active() && index == self.shell.active_tab_index {
             if self.workspaces.pending_screen_after_tools.is_some() {
                 return false;
             }
@@ -627,7 +655,7 @@ impl TrackContentApp {
             } else {
                 None
             };
-            if next_index.is_some_and(|next| self.shell.open_tabs[next].screen == Screen::Tools) {
+            if next_index.is_some_and(|next| Self::is_tools_tab(&self.shell.open_tabs[next])) {
                 self.close_tab_now(index);
                 return false;
             }
@@ -638,6 +666,9 @@ impl TrackContentApp {
                     .map(|next| self.shell.open_tabs[next].screen)
                     .unwrap_or(Screen::Home),
             );
+            self.workspaces.pending_browser_surface_after_tools = next_index
+                .filter(|next| self.shell.open_tabs[*next].screen == Screen::Browser)
+                .map(|next| self.shell.open_tabs[next].browser_surface);
             if self
                 .workspaces
                 .tools_web_workspace
@@ -646,6 +677,7 @@ impl TrackContentApp {
                 self.workspaces.pending_close_tab_after_tools = None;
                 self.workspaces.pending_tab_after_tools = None;
                 self.workspaces.pending_screen_after_tools = None;
+                self.workspaces.pending_browser_surface_after_tools = None;
                 self.close_tab_now(index);
                 return true;
             }
@@ -674,17 +706,6 @@ impl TrackContentApp {
         }
     }
 
-    fn switch_to_tools_mode(&mut self) {
-        if Self::is_native_mode_screen(self.shell.screen) {
-            self.shell.last_native_screen = self.shell.screen;
-        }
-        self.workspaces.panel.expanded = false;
-        self.workspaces.pending_screen_after_tools = None;
-        self.workspaces.pending_tab_after_tools = None;
-        self.workspaces.pending_close_tab_after_tools = None;
-        self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
-    }
-
     fn switch_to_native_mode(&mut self) -> bool {
         let destination = Self::native_mode_destination(self.shell.last_native_screen);
         let target = if destination == Screen::Module {
@@ -698,32 +719,20 @@ impl TrackContentApp {
             self.shell.open_tabs.push(target);
             self.shell.open_tabs.len() - 1
         });
-        if self.shell.screen == Screen::Tools {
-            if self.workspaces.pending_screen_after_tools.is_some() {
-                return false;
-            }
-            self.workspaces.pending_screen_after_tools = Some(self.shell.open_tabs[index].screen);
-            self.workspaces.pending_tab_after_tools = Some(index);
-            if self
-                .workspaces
-                .tools_web_workspace
-                .request_prepare_hide(&mut self.workspaces.webview_host)
-            {
-                self.workspaces.pending_screen_after_tools = None;
-                self.workspaces.pending_tab_after_tools = None;
-                self.activate_tab(index);
-                return true;
-            }
-            return false;
-        }
-        self.activate_tab(index);
-        false
+        let surface = self.shell.open_tabs[index].browser_surface;
+        self.request_tab_activation(index, surface)
     }
 
     fn layout_surface(&self) -> crate::layout::LayoutSurface {
         match self.shell.screen {
             Screen::Tools => crate::layout::LayoutSurface::Tools,
-            Screen::Browser => crate::layout::LayoutSurface::Browser,
+            Screen::Browser => match self.shell.browser_surface {
+                BrowserSurface::Navigator => crate::layout::LayoutSurface::Browser,
+                BrowserSurface::Tools => crate::layout::LayoutSurface::Tools,
+                BrowserSurface::HyperframesStudio => {
+                    crate::layout::LayoutSurface::HyperframesStudio
+                }
+            },
             Screen::Sites => crate::layout::LayoutSurface::Sites,
             Screen::EditingStudio => crate::layout::LayoutSurface::EditingStudio,
             Screen::HyperframesStudio => crate::layout::LayoutSurface::HyperframesStudio,
@@ -732,7 +741,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn effective_layout(&self, ctx: &egui::Context) -> crate::layout::EffectiveLayout {
-        let expanded = self.workspaces.panel.expanded && self.shell.screen != Screen::Tools;
+        let expanded = self.workspaces.panel.expanded && !self.tools_surface_active();
         self.shell.layout_preferences.effective(
             self.layout_surface(),
             ctx.viewport_rect().width(),
@@ -865,7 +874,7 @@ impl TrackContentApp {
             .copied()
             .find(|tab| match tab {
                 RightPanelTab::Browser => {
-                    self.workspaces.panel.browser_open && self.shell.screen != Screen::Tools
+                    self.workspaces.panel.browser_open && !self.tools_surface_active()
                 }
                 RightPanelTab::ArtifactPreview => self.artifact_video_preview_available(),
                 RightPanelTab::MediaViewer => self.media_viewer.open,
@@ -938,7 +947,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn open_terminal_tab(&mut self, ctx: &egui::Context) {
-        if self.shell.screen == Screen::Tools {
+        if self.tools_surface_active() {
             return;
         }
         self.shell.layout_preferences.panel_visible = true;
@@ -967,7 +976,7 @@ impl TrackContentApp {
                 self.shell.layout_preferences.panel_visible = true;
                 self.mark_layout_preferences_dirty();
                 self.workspaces.panel.browser_open = true;
-                if self.shell.screen == Screen::Tools {
+                if self.tools_surface_active() {
                     self.workspaces.panel.select(RightPanelTab::Browser);
                     self.workspaces.panel.pending_tab = Some(RightPanelTab::Browser);
                     if self.switch_to_native_mode() {
@@ -1109,7 +1118,6 @@ impl TrackContentApp {
     fn tools_mode_bar(&mut self, ctx: &egui::Context) -> bool {
         let mut return_to_native = false;
         let mut open_studio = false;
-        let mut open_hyperframes_studio = false;
         let mut open_browser = false;
         let mut start_tools_session = false;
         let mut navigate_tools_back = false;
@@ -1132,9 +1140,7 @@ impl TrackContentApp {
                 {
                     match action {
                         PrimarySectionAction::Native => return_to_native = true,
-                        PrimarySectionAction::Tools => {}
                         PrimarySectionAction::EditingStudio => open_studio = true,
-                        PrimarySectionAction::HyperframesStudio => open_hyperframes_studio = true,
                         PrimarySectionAction::Browser => open_browser = true,
                     }
                 }
@@ -1270,8 +1276,6 @@ impl TrackContentApp {
         }
         if open_browser {
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser))
-        } else if open_hyperframes_studio {
-            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio))
         } else if open_studio {
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio))
         } else if return_to_native {
@@ -1625,12 +1629,8 @@ impl TrackContentApp {
                 Some(PrimarySectionAction::Native) => {
                     self.switch_to_native_mode();
                 }
-                Some(PrimarySectionAction::Tools) => self.switch_to_tools_mode(),
                 Some(PrimarySectionAction::EditingStudio) => {
                     self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-                }
-                Some(PrimarySectionAction::HyperframesStudio) => {
-                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio));
                 }
                 _ => {}
             }
@@ -1646,9 +1646,8 @@ impl TrackContentApp {
         let active_project_id = self.shell.project_id.clone();
         #[cfg(windows)]
         let active_project_title = self.shell.project_title.clone();
-        let mut requested_mode = None;
+        let mut return_to_native_mode = false;
         let mut requested_studio = false;
-        let mut requested_hyperframes_studio = false;
         let mut requested_browser = false;
         let mut requested_active_project = None;
         let mut inline_tab_departure_authorized = false;
@@ -1697,12 +1696,8 @@ impl TrackContentApp {
                                 &mut primary_section_popup_open,
                             ) {
                                 match action {
-                                    PrimarySectionAction::Native => requested_mode = Some(true),
-                                    PrimarySectionAction::Tools => requested_mode = Some(false),
+                                    PrimarySectionAction::Native => return_to_native_mode = true,
                                     PrimarySectionAction::EditingStudio => requested_studio = true,
-                                    PrimarySectionAction::HyperframesStudio => {
-                                        requested_hyperframes_studio = true
-                                    }
                                     PrimarySectionAction::Browser => requested_browser = true,
                                 }
                             }
@@ -1755,12 +1750,8 @@ impl TrackContentApp {
                                 &mut primary_section_popup_open,
                             ) {
                                 match action {
-                                    PrimarySectionAction::Native => requested_mode = Some(true),
-                                    PrimarySectionAction::Tools => requested_mode = Some(false),
+                                    PrimarySectionAction::Native => return_to_native_mode = true,
                                     PrimarySectionAction::EditingStudio => requested_studio = true,
-                                    PrimarySectionAction::HyperframesStudio => {
-                                        requested_hyperframes_studio = true
-                                    }
                                     PrimarySectionAction::Browser => requested_browser = true,
                                 }
                             }
@@ -1882,19 +1873,13 @@ impl TrackContentApp {
         if requested_browser {
             return self.toggle_browser_screen();
         }
-        if requested_hyperframes_studio {
-            return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio));
-        }
         if requested_studio {
             return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
         }
-        match requested_mode {
-            Some(true) => self.switch_to_native_mode() || inline_tab_departure_authorized,
-            Some(false) => {
-                self.switch_to_tools_mode();
-                false
-            }
-            None => inline_tab_departure_authorized,
+        if return_to_native_mode {
+            self.switch_to_native_mode() || inline_tab_departure_authorized
+        } else {
+            inline_tab_departure_authorized
         }
     }
 
@@ -1985,7 +1970,8 @@ impl TrackContentApp {
         });
         let mut tools_departure_authorized = false;
         if let Some(index) = activate_tab_index {
-            tools_departure_authorized |= self.request_tab_activation(index);
+            let surface = self.shell.open_tabs[index].browser_surface;
+            tools_departure_authorized |= self.request_tab_activation(index, surface);
         }
         if let Some(index) = close_tab_index {
             tools_departure_authorized |= self.close_tab(index);
@@ -2023,8 +2009,6 @@ impl TrackContentApp {
         #[cfg(windows)]
         let mut open_studio = false;
         #[cfg(windows)]
-        let mut open_hyperframes_studio = false;
-        #[cfg(windows)]
         let mut open_browser = false;
         #[cfg(windows)]
         let mut return_to_native = false;
@@ -2046,11 +2030,7 @@ impl TrackContentApp {
                         ) {
                             match action {
                                 PrimarySectionAction::Native => return_to_native = true,
-                                PrimarySectionAction::Tools => {}
                                 PrimarySectionAction::EditingStudio => open_studio = true,
-                                PrimarySectionAction::HyperframesStudio => {
-                                    open_hyperframes_studio = true
-                                }
                                 PrimarySectionAction::Browser => open_browser = true,
                             }
                         }
@@ -2084,10 +2064,9 @@ impl TrackContentApp {
             self.shell.primary_section_popup_open = primary_section_popup_open;
             self.shell.active_project_selector_popup_open = active_project_selector_popup_open;
             if let Some(tab) = requested_work_panel_tab {
-                let was_tools_screen = self.shell.screen == Screen::Tools;
+                let was_tools_screen = self.tools_surface_active();
                 self.choose_right_panel_tab(tab, ctx);
-                tools_departure_authorized |=
-                    was_tools_screen && self.shell.screen != Screen::Tools;
+                tools_departure_authorized |= was_tools_screen && !self.tools_surface_active();
             }
             if requested_new_terminal {
                 self.workspaces.panel.terminal.create_tab(ctx);
@@ -2107,9 +2086,6 @@ impl TrackContentApp {
             }
             if open_browser {
                 return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser));
-            }
-            if open_hyperframes_studio {
-                return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio));
             }
             if open_studio {
                 return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
@@ -2718,6 +2694,141 @@ impl TrackContentApp {
             });
     }
 
+    pub(super) fn browser_workspace_screen(
+        &mut self,
+        ui: &mut egui::Ui,
+        _ctx: &egui::Context,
+    ) -> (Option<egui::Rect>, Option<egui::Rect>, Option<egui::Rect>) {
+        if self.shell.browser_surface == BrowserSurface::Navigator {
+            return (self.browser_screen(ui), None, None);
+        }
+        let bounds = ui.available_rect_before_wrap();
+        let current_surface = self.shell.browser_surface;
+        let mut requested_surface = None;
+        let mut sites_browser_rect = None;
+        let mut tools_browser_rect = None;
+        let mut hyperframes_browser_rect = None;
+        let rail_collapsed = self
+            .workspaces
+            .sites_workspace
+            .browser_workspace_rail_collapsed();
+        let rail_width = if rail_collapsed {
+            crate::sites::BROWSER_WORKSPACE_COLLAPSED_RAIL_WIDTH
+        } else {
+            (bounds.width() * 0.19).clamp(168.0, 204.0)
+        };
+        let mut toggle_clicked = false;
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bounds)
+                .layout(egui::Layout::left_to_right(egui::Align::Min)),
+            |root| {
+                let rail_rect = root
+                    .allocate_exact_size(
+                        egui::vec2(rail_width, bounds.height()),
+                        egui::Sense::hover(),
+                    )
+                    .0;
+                root.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(rail_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |rail| {
+                        if rail_collapsed {
+                            let visuals = rail.visuals().clone();
+                            let painter = rail.painter_at(rail_rect);
+                            painter.rect_filled(
+                                rail_rect,
+                                egui::CornerRadius::ZERO,
+                                visuals.window_fill,
+                            );
+                            painter.line_segment(
+                                [rail_rect.right_top(), rail_rect.right_bottom()],
+                                visuals.widgets.noninteractive.bg_stroke,
+                            );
+                            toggle_clicked = crate::shell_icons::workspace_rail_toggle_button(
+                                rail, rail_rect, true,
+                            )
+                            .clicked();
+                        } else {
+                            egui::Frame::new()
+                                .fill(rail.visuals().window_fill)
+                                .stroke(rail.visuals().widgets.noninteractive.bg_stroke)
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(10, 12))
+                                .show(rail, |rail| {
+                                    rail.set_min_width(rail_width - 24.0);
+                                    rail.set_min_height(bounds.height() - 2.0);
+                                    requested_surface =
+                                        crate::sites::browser_workspace_surface_picker(
+                                            rail,
+                                            current_surface,
+                                        );
+
+                                    rail.add_space(8.0);
+                                    rail.separator();
+                                    rail.add_space(8.0);
+                                    if self.workspaces.pending_screen_after_tools.is_some() {
+                                        rail.small("Enregistrement de /tools avant la bascule…");
+                                    } else {
+                                        rail.small(
+                                            "Le projet actif reste partagé entre les espaces.",
+                                        );
+                                    }
+                                });
+                            toggle_clicked = crate::shell_icons::workspace_rail_toggle_button(
+                                rail, rail_rect, false,
+                            )
+                            .clicked();
+                        }
+                    },
+                );
+                if !rail_collapsed {
+                    root.add_space(10.0);
+                }
+                let content_rect = root.available_rect_before_wrap();
+                root.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(content_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |content| match current_surface {
+                        BrowserSurface::Navigator => {
+                            sites_browser_rect = self.browser_screen(content);
+                        }
+                        BrowserSurface::Tools => {
+                            tools_browser_rect = self
+                                .workspaces
+                                .tools_web_workspace
+                                .ui(content, &mut self.workspaces.webview_host);
+                        }
+                        BrowserSurface::HyperframesStudio => {
+                            hyperframes_browser_rect = self.workspaces.hyperframes_studio.ui(
+                                content,
+                                &self.shell.project_id,
+                                true,
+                            );
+                        }
+                    },
+                );
+            },
+        );
+
+        if toggle_clicked {
+            self.workspaces
+                .sites_workspace
+                .toggle_browser_workspace_rail();
+        }
+        if let Some(surface) = requested_surface.filter(|surface| *surface != current_surface) {
+            self.open_or_focus_tab(WorkspaceTab::browser(surface));
+        }
+        (
+            sites_browser_rect,
+            tools_browser_rect,
+            hyperframes_browser_rect,
+        )
+    }
+
     fn screen_context_title(&self) -> &'static str {
         match self.shell.screen {
             Screen::Home => "Accueil agents",
@@ -2748,11 +2859,11 @@ mod navigation_rail_order_tests {
             Some(NavigationRailEntry::Library)
         ));
         assert!(matches!(
-            NAVIGATION_RAIL_ORDER.get(8),
+            NAVIGATION_RAIL_ORDER.get(7),
             Some(NavigationRailEntry::Settings)
         ));
         assert!(matches!(
-            NAVIGATION_RAIL_ORDER.get(9),
+            NAVIGATION_RAIL_ORDER.get(8),
             Some(NavigationRailEntry::Separator)
         ));
         assert!(matches!(
@@ -2783,7 +2894,6 @@ mod navigation_rail_order_tests {
                 == [
                     Screen::Home,
                     Screen::Projects,
-                    Screen::Import,
                     Screen::Production,
                     Screen::History,
                     Screen::Sites,

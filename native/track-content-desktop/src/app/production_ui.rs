@@ -1,6 +1,6 @@
 //! Production plan and operation history screens.
 
-use super::{RunPlan, TrackContentApp, Value, egui, format_duration};
+use super::{ProjectRegistrySyncUiState, RunPlan, TrackContentApp, Value, egui, format_duration};
 
 impl TrackContentApp {
     pub(super) fn production_screen(&mut self, ui: &mut egui::Ui) {
@@ -16,13 +16,10 @@ impl TrackContentApp {
         }
         let active_project_title = self
             .project_catalog
-            .projects
+            .registry_projects
             .iter()
-            .find(|project| project.project_id == self.shell.project_id)
+            .find(|project| project.project_id == self.shell.project_id && !project.archived)
             .map(|project| project.title.clone());
-        let project_title_matches = active_project_title
-            .as_deref()
-            .is_some_and(|title| title == self.shell.project_title);
         let (ready_to_build, blockers) = self.production_readiness(&recipe);
 
         ui.label(
@@ -63,12 +60,6 @@ impl TrackContentApp {
                 if ui.button("Changer de projet actif…").clicked() {
                     self.shell.screen = super::Screen::Projects;
                 }
-                if !project_title_matches {
-                    ui.colored_label(
-                        crate::ui_theme::warning(ui),
-                        "Le titre du plan devra correspondre exactement au projet actif.",
-                    );
-                }
             });
         });
         ui.add_space(10.0);
@@ -92,7 +83,6 @@ impl TrackContentApp {
                         self.render_production_stage_content(
                             ui,
                             &recipe,
-                            active_project_title.as_deref(),
                             ready_to_build,
                             &blockers,
                         );
@@ -102,13 +92,7 @@ impl TrackContentApp {
         } else {
             self.render_production_step_rail(ui, plan_exists, false);
             ui.add_space(8.0);
-            self.render_production_stage_content(
-                ui,
-                &recipe,
-                active_project_title.as_deref(),
-                ready_to_build,
-                &blockers,
-            );
+            self.render_production_stage_content(ui, &recipe, ready_to_build, &blockers);
         }
     }
 
@@ -156,19 +140,12 @@ impl TrackContentApp {
         &mut self,
         ui: &mut egui::Ui,
         recipe: &super::RecipeManifest,
-        active_project_title: Option<&str>,
         ready_to_build: bool,
         blockers: &[String],
     ) {
         match self.shell.production_stage {
             0 => self.render_recipe_catalog(ui, recipe),
-            1 => self.render_production_brief(
-                ui,
-                recipe,
-                active_project_title,
-                ready_to_build,
-                blockers,
-            ),
+            1 => self.render_production_brief(ui, recipe, ready_to_build, blockers),
             2 => {
                 if let Some(plan) = self.shell.current_plan.clone() {
                     self.show_plan(ui, &plan);
@@ -194,18 +171,10 @@ impl TrackContentApp {
 
     fn production_readiness(&self, recipe: &super::RecipeManifest) -> (bool, Vec<String>) {
         let mut blockers = Vec::new();
-        let active_project = self
-            .project_catalog
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.shell.project_id);
-        if self.shell.project_id.trim().is_empty()
-            || self.shell.project_id == "desktop-global"
-            || active_project.is_none()
-        {
+        if self.shell.project_id.trim().is_empty() || self.shell.project_id == "desktop-global" {
             blockers.push("Sélectionner un projet actif".to_owned());
-        } else if active_project.is_some_and(|project| project.title != self.shell.project_title) {
-            blockers.push("Confirmer le titre exact du projet actif".to_owned());
+        } else if let Err(blocker) = self.canonical_active_project_title() {
+            blockers.push(blocker.to_owned());
         }
         if self.shell.brief.trim().is_empty() {
             blockers.push("Décrire le résultat attendu".to_owned());
@@ -226,6 +195,49 @@ impl TrackContentApp {
             }
         }
         (blockers.is_empty(), blockers)
+    }
+
+    pub(super) fn canonical_active_project_title(&self) -> Result<&str, &'static str> {
+        if self.project_catalog.registry_refresh_rx.is_some()
+            || self.project_catalog.registry_refresh_requested
+            || self.project_catalog.registry_sync_starting
+            || self.project_catalog.registry_sync_run_id.is_some()
+            || self.project_catalog.registry_sync_receipt.is_some()
+            || self.project_catalog.registry_sync_state == ProjectRegistrySyncUiState::Running
+        {
+            return Err(
+                "La lecture ou la synchronisation du registre Projets est en cours. Attends sa fin avant de créer le plan.",
+            );
+        }
+        if self.project_catalog.registry_refresh_error.is_some() {
+            return Err(
+                "La lecture du registre canonique a échoué. Actualise Projets et résous l’erreur avant de créer le plan.",
+            );
+        }
+        let canonical_project = self
+            .project_catalog
+            .registry_projects
+            .iter()
+            .find(|project| {
+                project.project_id == self.shell.project_id && !project.archived
+            })
+            .ok_or(
+                "Le projet actif est absent du registre canonique. Actualise Projets et résous son identité avant de créer le plan.",
+            )?;
+        let native_project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+            .ok_or(
+                "Le projet actif est absent de la bibliothèque native. Actualise Projets et résous son identité avant de créer le plan.",
+            )?;
+        if canonical_project.title != native_project.title {
+            return Err(
+                "Conflit d’identité : le titre canonique diffère de celui de la bibliothèque native. Résous le conflit dans Projets avant de créer le plan.",
+            );
+        }
+        Ok(canonical_project.title.as_str())
     }
 
     fn render_recipe_catalog(&mut self, ui: &mut egui::Ui, selected: &super::RecipeManifest) {
@@ -379,11 +391,10 @@ impl TrackContentApp {
         &mut self,
         ui: &mut egui::Ui,
         recipe: &super::RecipeManifest,
-        active_project_title: Option<&str>,
         ready_to_build: bool,
         blockers: &[String],
     ) {
-        self.render_brief_editor(ui, recipe, active_project_title);
+        self.render_brief_editor(ui, recipe);
         ui.add_space(8.0);
         self.render_source_inputs(ui, recipe, blockers);
         ui.add_space(8.0);
@@ -418,12 +429,7 @@ impl TrackContentApp {
         });
     }
 
-    fn render_brief_editor(
-        &mut self,
-        ui: &mut egui::Ui,
-        recipe: &super::RecipeManifest,
-        active_project_title: Option<&str>,
-    ) {
+    fn render_brief_editor(&mut self, ui: &mut egui::Ui, recipe: &super::RecipeManifest) {
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(
                 egui::RichText::new(format!(
@@ -436,27 +442,6 @@ impl TrackContentApp {
             ui.heading("Brief de production");
             ui.label(&recipe.summary);
             ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("PROJET ACTIF").small().strong());
-                ui.label(active_project_title.unwrap_or("Aucun projet actif"));
-                if ui.small_button("Changer…").clicked() {
-                    self.shell.screen = super::Screen::Projects;
-                }
-            });
-            ui.small(format!(
-                "projectId : {}",
-                if self.shell.project_id.is_empty() {
-                    "aucun"
-                } else {
-                    &self.shell.project_id
-                }
-            ));
-            ui.label("Titre exact du projet");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.shell.project_title)
-                    .hint_text("Titre du projet actif"),
-            );
-            ui.add_space(8.0);
             ui.label(
                 egui::RichText::new("RÉSULTAT ATTENDU · OBLIGATOIRE")
                     .small()
@@ -468,7 +453,7 @@ impl TrackContentApp {
                     .desired_width(f32::INFINITY)
                     .hint_text("Décris ce que le public doit apprendre, comprendre ou voir."),
             );
-            ui.small("Le brief est enregistré dans le plan natif avec son projectId.");
+            ui.small("À l’enregistrement, ce brief sera lié au projectId actif.");
         });
     }
 

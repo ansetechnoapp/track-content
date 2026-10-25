@@ -1,0 +1,23 @@
+{
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\9496a012db7ac441f5713279ea4be23ff8b71a01ecf01dd578b24b337ba88bac\\track-content-desktop.exe",
+  "process_id": 10368,
+  "session_id": "a4a71b3a-a747-4a47-8203-588c6e87c0c8",
+  "composition_id": "cf1e439b-6c9c-4f64-81d3-66bff70a1419",
+  "revision": 21,
+  "metrics": {
+    "ready": true,
+    "time": 17.3,
+    "paused": true,
+    "cursor": 17300000,
+    "playing": false,
+    "width": 576,
+    "height": 1024,
+    "nonBackground": 393774,
+    "viewportWidth": 57,
+    "viewportHeight": 101
+  },
+  "stable": {
+    "time": 17.3,
+    "paused": true
+  }
+}

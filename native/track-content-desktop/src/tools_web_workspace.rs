@@ -14,11 +14,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(windows, test))]
 use std::time::{Duration, Instant};
-#[cfg(windows)]
-use wry::WebViewBuilderExtWindows;
 
 const TOOLS_URL: &str = "http://127.0.0.1:3100/tools?tool=reuse";
 const TOOLS_SESSION_URL: &str = "http://127.0.0.1:3100/api/desktop/session";
+#[cfg(windows)]
+const TOOLS_IPC_BRIDGE_SCRIPT: &str = "(()=>{try{Object.defineProperty(window,'ipc',{configurable:true,value:{postMessage(value){globalThis.trackContentPostMessage(String(value))}}})}catch{}})();";
 #[cfg(any(windows, test))]
 const LIFECYCLE_ACK_TIMEOUT: Duration = Duration::from_secs(25);
 #[cfg(any(windows, test))]
@@ -542,18 +542,12 @@ fn tools_download_name(suggested: &Path, downloads: &Path) -> Option<PathBuf> {
     )))
 }
 
-fn tools_download_rejection(suggested: &Path) -> String {
-    match suggested.extension().and_then(|value| value.to_str()) {
-        Some(extension) => format!(
-            "l’extension .{} n’est pas autorisée",
-            extension.to_ascii_lowercase()
-        ),
-        None => "le fichier proposé n’a pas d’extension reconnue".to_owned(),
-    }
+fn tools_download_rejection() -> String {
+    "la source, le format ou le dossier d’export est refusé ou indisponible".to_owned()
 }
 
 #[cfg(windows)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusSeverity {
     Info,
     Success,
@@ -565,11 +559,11 @@ enum StatusSeverity {
 pub struct Workspace {
     project_context: project_context::ProjectContext,
     overlay_open: bool,
-    context: Option<wry::WebContext>,
     event_tx: std::sync::mpsc::Sender<BrowserEvent>,
     event_rx: std::sync::mpsc::Receiver<BrowserEvent>,
     status: String,
     status_severity: StatusSeverity,
+    pending_browser_error_feedback: Vec<String>,
     current_url: String,
     open_requested: bool,
     session_requested: bool,
@@ -587,6 +581,7 @@ pub struct Workspace {
     recovery_confirmation: bool,
     pending_lifecycle: Option<PendingLifecycle>,
     close_ready: bool,
+    close_when_loaded: bool,
     surface_change_result: Option<bool>,
     last_download: Option<PathBuf>,
     session_log_path: Option<PathBuf>,
@@ -641,14 +636,14 @@ impl Default for Workspace {
         Self {
             project_context: Default::default(),
             overlay_open: false,
-            context: None,
             event_tx,
             event_rx,
             status: String::new(),
             status_severity: StatusSeverity::Info,
+            pending_browser_error_feedback: Vec::new(),
             current_url: String::new(),
             open_requested: false,
-            session_requested: false,
+            session_requested: true,
             first_open_attempted: false,
             session_ready: false,
             session_instance_id: None,
@@ -663,6 +658,7 @@ impl Default for Workspace {
             recovery_confirmation: false,
             pending_lifecycle: None,
             close_ready: false,
+            close_when_loaded: false,
             surface_change_result: None,
             last_download: None,
             session_log_path: None,
@@ -679,6 +675,16 @@ impl Default for Workspace {
 
 #[cfg(windows)]
 impl Workspace {
+    pub fn readiness(&self) -> serde_json::Value {
+        serde_json::json!({
+            "session_ready": self.session_ready,
+            "document_loaded": self.document_load_finished,
+            "project_context_resolved": self.project_context.is_resolved(),
+            "url": self.current_url, "status": self.status,
+            "session_probe": self.session_probe_status
+        })
+    }
+
     pub fn header_visible(&self) -> bool {
         self.header_visible
     }
@@ -710,8 +716,13 @@ impl Workspace {
     }
 
     pub fn navigate_back(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
-        let (severity, message) = match host.view(crate::webview_host::Surface::Tools) {
-            Some(view) => match view.go_back() {
+        let (severity, message) = if !host.has_view(crate::webview_host::Surface::Tools) {
+            (
+                StatusSeverity::Error,
+                "La vue /tools n’est pas encore créée.".to_owned(),
+            )
+        } else {
+            match host.navigate_back(crate::webview_host::Surface::Tools) {
                 Ok(()) => (
                     StatusSeverity::Success,
                     "Page précédente ouverte.".to_owned(),
@@ -720,28 +731,25 @@ impl Workspace {
                     StatusSeverity::Error,
                     format!("Impossible de revenir à la page précédente : {error}"),
                 ),
-            },
-            None => (
-                StatusSeverity::Error,
-                "La vue /tools n’est pas encore créée.".to_owned(),
-            ),
+            }
         };
         self.set_status(severity, message);
     }
 
     pub fn navigate_forward(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
-        let (severity, message) = match host.view(crate::webview_host::Surface::Tools) {
-            Some(view) => match view.go_forward() {
+        let (severity, message) = if !host.has_view(crate::webview_host::Surface::Tools) {
+            (
+                StatusSeverity::Error,
+                "La vue /tools n’est pas encore créée.".to_owned(),
+            )
+        } else {
+            match host.navigate_forward(crate::webview_host::Surface::Tools) {
                 Ok(()) => (StatusSeverity::Success, "Page suivante ouverte.".to_owned()),
                 Err(error) => (
                     StatusSeverity::Error,
                     format!("Impossible d’avancer dans l’historique /tools : {error}"),
                 ),
-            },
-            None => (
-                StatusSeverity::Error,
-                "La vue /tools n’est pas encore créée.".to_owned(),
-            ),
+            }
         };
         self.set_status(severity, message);
     }
@@ -828,8 +836,28 @@ impl Workspace {
     }
 
     fn set_status(&mut self, severity: StatusSeverity, message: impl Into<String>) {
-        self.status = message.into();
+        let message = message.into();
+        if matches!(severity, StatusSeverity::Warning | StatusSeverity::Error)
+            && (self.status_severity != severity || self.status != message)
+            && !self
+                .pending_browser_error_feedback
+                .iter()
+                .any(|existing| existing == &message)
+        {
+            self.pending_browser_error_feedback.push(message.clone());
+        }
+        self.status = message;
         self.status_severity = severity;
+    }
+
+    pub fn take_browser_error_feedback(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_browser_error_feedback)
+    }
+
+    /// Returns source-state errors that remain active until the underlying
+    /// diagnostic recovers. Event feedback stays in `take_browser_error_feedback`.
+    pub fn current_browser_state_errors(&self) -> Vec<String> {
+        self.session_log_error.iter().cloned().collect()
     }
 
     fn request_session_auto_restart(&mut self) -> Result<u8, String> {
@@ -895,7 +923,7 @@ impl Workspace {
         let path = logs.join("tools-session-diagnostic.log");
         std::fs::write(
             &path,
-            "[diagnostic] Fixture synthétique du panneau de journal /tools.\n[diagnostic] Aucun serveur local, projet ou brouillon CapCut n’a été ouvert.\n[diagnostic] L’application attribue à la WebView le rectangle restant sous ce panneau.\n",
+            "[diagnostic] Fixture synthétique du panneau de journal /tools.\n[diagnostic] Aucun serveur local, projet ou brouillon CapCut n’a été ouvert.\n[diagnostic] L’application attribue à la vue CEF intégrée le rectangle restant sous ce panneau.\n",
         )
         .map_err(|error| error.to_string())?;
         self.session_log_path = Some(path);
@@ -1021,7 +1049,7 @@ impl Workspace {
                     StatusSeverity::Warning,
                     "La vue ne peut pas être recréée pendant un contrôle de sauvegarde.",
                 );
-            } else if host.suspend(crate::webview_host::Surface::Tools) {
+            } else if host.close_cef(crate::webview_host::Surface::Tools) {
                 self.document_load_finished = false;
                 self.lifecycle_recovery_available = false;
                 self.view_suspended = true;
@@ -1076,14 +1104,14 @@ impl Workspace {
             painter.text(
                 egui::pos2(card.center().x, card.top() + 91.0),
                 egui::Align2::CENTER_CENTER,
-                "Votre espace de production web",
+                "Préparation de votre espace de production",
                 egui::FontId::proportional(20.0),
                 egui::Color32::from_rgb(15, 23, 42),
             );
             let description = if self.session_ready {
-                "La session locale est prête. Ouvrez /tools pour reprendre votre travail."
+                "Chargement automatique des Outils web…"
             } else {
-                "Vérifiez le service local pour ouvrir /tools dans cette fenêtre."
+                "Démarrage et vérification automatiques du service local…"
             };
             painter.text(
                 egui::pos2(card.center().x, card.top() + 123.0),
@@ -1098,39 +1126,37 @@ impl Workspace {
 
     pub fn sync_browser(
         &mut self,
+        ctx: &egui::Context,
         frame: &eframe::Frame,
         visible: bool,
         rect: Option<egui::Rect>,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
+        self.poll_cef_events(host);
+        self.poll_bridge_events(host);
         self.poll_events(host);
+        if self.close_when_loaded && self.document_load_finished && self.pending_lifecycle.is_none()
+        {
+            self.close_when_loaded = false;
+            self.request_lifecycle("close", host);
+        }
         self.publish_project_context(host);
         self.poll_manager();
+        if let Some(error) = host.cef_failure(crate::webview_host::Surface::Tools) {
+            self.set_status(StatusSeverity::Error, error.to_owned());
+        }
         if self.session_requested {
             self.session_requested = false;
+            if host.cef_failure(crate::webview_host::Surface::Tools).is_some() {
+                // This flag is set by the explicit session toolbar action (or
+                // initial startup), never by the per-frame preparation loop.
+                host.close_cef(crate::webview_host::Surface::Tools);
+                self.document_load_finished = false;
+                self.view_suspended = true;
+            }
             if let Err(error) = self.start_session() {
                 self.set_status(StatusSeverity::Error, error);
             }
-        }
-        if !visible {
-            if self.first_open_attempted {
-                if let Some(view) = host.view(crate::webview_host::Surface::Tools) {
-                    match view.url() {
-                        Ok(url) => self.current_url = url,
-                        Err(error) => {
-                            self.set_status(StatusSeverity::Error, format!(
-                                "Impossible de mémoriser l’URL /tools avant le changement d’écran : {error}"
-                            ));
-                        }
-                    }
-                    host.suspend(crate::webview_host::Surface::Tools);
-                    self.project_context.invalidate();
-                }
-                self.document_load_finished = false;
-                self.lifecycle_recovery_available = false;
-                self.view_suspended = true;
-            }
-            return;
         }
         if self.session_ready && !self.first_open_attempted {
             self.first_open_attempted = true;
@@ -1141,47 +1167,54 @@ impl Workspace {
         }
         if self.open_requested && self.session_ready {
             self.open_requested = false;
-            let result = match rect {
-                Some(rect) => self.open(frame, rect, host),
-                None => Err("La zone de la vue intégrée n’a pas pu être calculée.".to_owned()),
-            };
+            let bounds = rect.unwrap_or_else(|| ctx.content_rect());
+            let result = self.open(ctx, frame, bounds, host);
             if let Err(error) = result {
                 self.set_status(StatusSeverity::Error, error);
             } else {
                 self.view_suspended = false;
             }
         }
-        if let Some(view) = host.view(crate::webview_host::Surface::Tools) {
-            if let Some(rect) = rect {
-                if let Err(error) = view.set_bounds(crate::webview_host::browser_bounds(rect)) {
+        if host.has_view(crate::webview_host::Surface::Tools) {
+            if visible && let Err(error) = host.activate_cef(crate::webview_host::Surface::Tools) {
+                self.set_status(StatusSeverity::Error, error);
+            }
+            let visible = visible
+                && !self.recovery_confirmation
+                && !self.overlay_open
+                && self.project_context.is_resolved();
+            {
+                if let Err(error) = host.sync_cef(
+                    crate::webview_host::Surface::Tools,
+                    ctx,
+                    visible,
+                    rect,
+                    ctx.pixels_per_point(),
+                ) {
                     self.set_status(
                         StatusSeverity::Error,
-                        format!("Impossible d’ajuster la taille de la WebView Tools : {error}"),
+                        format!("Impossible d’ajuster la vue CEF Tools : {error}"),
                     );
                 }
-            } else {
-                self.set_status(
-                    StatusSeverity::Warning,
-                    "La géométrie de l’écran /tools est indisponible; la WebView conserve ses dernières dimensions.",
-                );
             }
-            if let Err(error) = view.set_visible(
-                !self.recovery_confirmation
-                    && !self.overlay_open
-                    && self.project_context.is_resolved(),
-            ) {
-                self.set_status(
-                    StatusSeverity::Error,
-                    format!("Impossible d’ajuster la visibilité de la WebView Tools : {error}"),
-                );
+            if let Some(url) = host.url(crate::webview_host::Surface::Tools) {
+                self.current_url = url;
             }
-            match view.url() {
-                Ok(url) => self.current_url = url,
-                Err(error) => self.set_status(
-                    StatusSeverity::Error,
-                    format!("Impossible de lire l’URL courante de la WebView Tools : {error}"),
-                ),
+            if host
+                .url(crate::webview_host::Surface::Tools)
+                .is_some_and(|url| tools_lifecycle_url(&url))
+            {
+                if let Err(error) = host.ensure_ipc_bridge(
+                    crate::webview_host::Surface::Tools,
+                    "http://127.0.0.1:3100",
+                    TOOLS_IPC_BRIDGE_SCRIPT,
+                ) {
+                    self.set_status(StatusSeverity::Error, error);
+                }
             }
+            self.poll_bridge_events(host);
+            self.poll_cef_events(host);
+            self.publish_project_context(host);
         }
     }
 
@@ -1193,9 +1226,10 @@ impl Workspace {
             return true;
         }
         if !self.document_load_finished {
+            self.close_when_loaded = true;
             self.set_status(
-                StatusSeverity::Warning,
-                "Le document /tools n’a pas fini de charger; la fermeture reste bloquée.",
+                StatusSeverity::Info,
+                "La fermeture sera reprise automatiquement après le chargement et la sauvegarde de /tools.",
             );
             return false;
         }
@@ -1204,7 +1238,9 @@ impl Workspace {
     }
 
     pub fn take_close_ready(&mut self) -> bool {
-        std::mem::take(&mut self.close_ready)
+        // Egui delivers the Close command as a close_requested event on the
+        // next frame. Keep the save permission latched until the window exits.
+        self.close_ready
     }
 
     /// Returns `true` only when the Tools view can be hidden immediately. For
@@ -1243,7 +1279,7 @@ impl Workspace {
     }
 
     pub fn needs_polling(&self) -> bool {
-        self.manager.is_some() || self.pending_lifecycle.is_some()
+        self.manager.is_some() || self.pending_lifecycle.is_some() || self.close_when_loaded
     }
 
     pub fn show_task_journal_ui(&mut self, ui: &mut egui::Ui) {
@@ -1638,6 +1674,80 @@ impl Workspace {
         }
     }
 
+    fn poll_cef_events(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
+        for event in host.take_cef_events(crate::webview_host::Surface::Tools) {
+            match event {
+                crate::sites::CefSurfaceEvent::NavigationState { is_loading, .. } => {
+                    if is_loading {
+                        self.document_load_finished = false;
+                        self.project_context.invalidate();
+                    } else if let Some(url) = host.url(crate::webview_host::Surface::Tools) {
+                        let _ = self.event_tx.send(BrowserEvent::Navigated(url));
+                    }
+                }
+                crate::sites::CefSurfaceEvent::NavigationBlocked { target } => {
+                    let _ = self
+                        .event_tx
+                        .send(BrowserEvent::NavigationBlocked(safe_url_label(&target)));
+                }
+                crate::sites::CefSurfaceEvent::PopupBlocked { target } => {
+                    let _ = self
+                        .event_tx
+                        .send(BrowserEvent::Popup(safe_url_label(&target)));
+                }
+                crate::sites::CefSurfaceEvent::DownloadStarted { filename } => {
+                    let _ = self.event_tx.send(BrowserEvent::DownloadStarted(filename));
+                }
+                crate::sites::CefSurfaceEvent::DownloadRejected { .. } => {
+                    let reason = tools_download_rejection();
+                    let _ = self
+                        .event_tx
+                        .send(BrowserEvent::DownloadBlocked("Outils web".into(), reason));
+                }
+                crate::sites::CefSurfaceEvent::DownloadCompleted { filename, success } => {
+                    let path = tools_download_directory()
+                        .map(|directory| directory.join(filename).display().to_string());
+                    let _ = self.event_tx.send(BrowserEvent::Download(
+                        TOOLS_URL.to_owned(),
+                        path,
+                        success,
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn poll_bridge_events(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
+        for event in host.take_bridge_events(crate::webview_host::Surface::Tools) {
+            match event {
+                crate::sites::CefBridgeEvent::Connected => {}
+                crate::sites::CefBridgeEvent::Message { url, body } => {
+                    if let Some(event) = project_context::parse_message(&url, &body) {
+                        let _ = self.event_tx.send(event);
+                        continue;
+                    }
+                    let received_at = Instant::now();
+                    let Some(message) = parse_web_lifecycle_message(&url, &body) else {
+                        continue;
+                    };
+                    let _ = self.event_tx.send(BrowserEvent::LifecycleResult(
+                        message.session_id,
+                        message.request_id,
+                        message.operation,
+                        message.status,
+                        message.pending_count,
+                        received_at,
+                    ));
+                }
+                crate::sites::CefBridgeEvent::Failed(error) => self.set_status(
+                    StatusSeverity::Error,
+                    format!("Pont CDP des Outils web indisponible : {error}"),
+                ),
+            }
+        }
+    }
+
     fn poll_events(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
         while let Ok(event) = self.event_rx.try_recv() {
             match event {
@@ -1797,7 +1907,7 @@ impl Workspace {
                 BrowserEvent::DownloadStarted(url) => {
                     self.set_status(
                         StatusSeverity::Info,
-                        format!("Téléchargement démarré depuis {url}."),
+                        format!("Téléchargement démarré : {url}."),
                     );
                 }
                 BrowserEvent::Download(url, path, success) => {
@@ -1816,7 +1926,7 @@ impl Workspace {
                         (true, None) => (
                             StatusSeverity::Error,
                             format!(
-                                "Téléchargement terminé depuis {}, mais WebView2 n’a pas fourni le chemin local; consulte le journal.",
+                                "Téléchargement terminé depuis {}, mais CEF n’a pas fourni le chemin local; consulte le journal.",
                                 safe_url_label(&url)
                             ),
                         ),
@@ -1862,11 +1972,12 @@ impl Workspace {
                                 "Les documents sont synchronisés dans D1; fermeture sûre.",
                             );
                         } else if operation == "reload" {
-                            if let Some(view) = host.view(crate::webview_host::Surface::Tools) {
-                                if let Err(error) = view.reload() {
+                            if host.has_view(crate::webview_host::Surface::Tools) {
+                                if let Err(error) = host.reload(crate::webview_host::Surface::Tools)
+                                {
                                     self.lifecycle_recovery_available = true;
                                     self.set_status(StatusSeverity::Error, format!(
-                                        "Les documents sont protégés, mais le rechargement WebView2 a échoué : {error}"
+                                        "Les documents sont protégés, mais le rechargement CEF a échoué : {error}"
                                     ));
                                     continue;
                                 }
@@ -1927,7 +2038,7 @@ impl Workspace {
     fn request_lifecycle(
         &mut self,
         operation: &'static str,
-        host: &crate::webview_host::EmbeddedWebViewHost,
+        host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
         if self.pending_lifecycle.is_some() {
             self.set_status(
@@ -1936,7 +2047,7 @@ impl Workspace {
             );
             return;
         }
-        let Some(view) = host.view(crate::webview_host::Surface::Tools) else {
+        if !host.has_view(crate::webview_host::Surface::Tools) {
             match operation {
                 "close" => self.close_ready = true,
                 "surface-change" => self.surface_change_result = Some(true),
@@ -1950,7 +2061,7 @@ impl Workspace {
                 ),
             }
             return;
-        };
+        }
         if !self.document_load_finished {
             self.set_status(
                 StatusSeverity::Warning,
@@ -1992,7 +2103,20 @@ impl Workspace {
             "window.dispatchEvent(new CustomEvent('track-content:desktop-lifecycle',{{detail:{detail}}}));"
         );
         let started = Instant::now();
-        match view.evaluate_script(&script) {
+        if !host
+            .url(crate::webview_host::Surface::Tools)
+            .is_some_and(|url| tools_lifecycle_url(&url))
+        {
+            self.set_status(
+                StatusSeverity::Error,
+                "Le contrôle de sauvegarde est limité à la route locale /tools.",
+            );
+            if operation == "surface-change" {
+                self.surface_change_result = Some(false);
+            }
+            return;
+        }
+        match host.evaluate_script(crate::webview_host::Surface::Tools, &script) {
             Ok(()) => {
                 self.pending_lifecycle = Some(PendingLifecycle {
                     request_id,
@@ -2019,130 +2143,52 @@ impl Workspace {
 
     fn open(
         &mut self,
+        ctx: &egui::Context,
         frame: &eframe::Frame,
         rect: egui::Rect,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Result<(), String> {
         self.project_context.invalidate();
-        let runtime_version = wry::webview_version().map_err(|error| {
-            format!("Runtime Microsoft Edge WebView2 absent ou indisponible : {error}. Il doit être installé séparément.")
-        })?;
         let restore_url = if self.current_url.is_empty() {
             TOOLS_URL
         } else {
             self.current_url.as_str()
         };
         let initial_url = tools_navigation_url(restore_url)?;
-        let local_app_data = crate::desktop_data::local_root_os()
-            .map(PathBuf::from)
-            .ok_or_else(|| {
-                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le profil Tools ne peut pas être créé.".to_owned()
-            })?;
-        let profile = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("tools-profile");
-        std::fs::create_dir_all(&profile).map_err(|error| {
-            format!(
-                "Impossible de créer le profil Tools {} : {error}",
-                profile.display()
-            )
-        })?;
         let downloads = tools_download_directory().ok_or_else(|| {
             "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le dossier de téléchargement Tools ne peut pas être créé."
                 .to_owned()
         })?;
         std::fs::create_dir_all(&downloads)
             .map_err(|error| format!("Dossier de téléchargements Tools indisponible : {error}"))?;
-        let mut context = self
-            .context
-            .take()
-            .unwrap_or_else(|| wry::WebContext::new(Some(profile)));
-        let nav_tx = self.event_tx.clone();
-        let blocked_tx = self.event_tx.clone();
-        let popup_tx = self.event_tx.clone();
-        let download_tx = self.event_tx.clone();
-        let download_complete_tx = self.event_tx.clone();
-        let lifecycle_tx = self.event_tx.clone();
-        let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
-            .with_visible(false)
-            .with_initialization_script(&self.project_context.script())
-            .with_additional_browser_args(crate::browser_cdp::WEBVIEW2_BROWSER_ARGUMENTS)
-            .with_url(initial_url.as_str())
-            .with_bounds(crate::webview_host::browser_bounds(rect))
-            .with_focused(true)
-            .with_clipboard(true)
-            .with_navigation_handler(move |target| {
-                if tools_navigation_url(&target).is_ok() {
-                    true
-                } else {
-                    let _ =
-                        blocked_tx.send(BrowserEvent::NavigationBlocked(safe_url_label(&target)));
-                    false
-                }
-            })
-            .with_on_page_load_handler(move |event, target| {
-                if matches!(event, wry::PageLoadEvent::Finished) {
-                    let _ = nav_tx.send(BrowserEvent::Navigated(target));
-                }
-            })
-            .with_ipc_handler(move |request| {
-                if let Some(event) =
-                    project_context::parse_message(&request.uri().to_string(), request.body())
-                {
-                    let _ = lifecycle_tx.send(event);
-                    return;
-                }
-                let received_at = Instant::now();
-                let Some(message) =
-                    parse_web_lifecycle_message(&request.uri().to_string(), request.body())
-                else {
-                    return;
-                };
-                let _ = lifecycle_tx.send(BrowserEvent::LifecycleResult(
-                    message.session_id,
-                    message.request_id,
-                    message.operation,
-                    message.status,
-                    message.pending_count,
-                    received_at,
-                ));
-            })
-            .with_new_window_req_handler(move |target, _features| {
-                let _ = popup_tx.send(BrowserEvent::Popup(safe_url_label(&target)));
-                wry::NewWindowResponse::Deny
-            })
-            .with_download_started_handler(move |target, suggested| {
-                let Some(path) = tools_download_name(suggested, &downloads) else {
-                    let _ = download_tx.send(BrowserEvent::DownloadBlocked(
-                        safe_url_label(&target),
-                        tools_download_rejection(suggested),
-                    ));
-                    return false;
-                };
-                *suggested = path;
-                let _ = download_tx.send(BrowserEvent::DownloadStarted(safe_url_label(&target)));
-                true
-            })
-            .with_download_completed_handler(move |target, path, success| {
-                let _ = download_complete_tx.send(BrowserEvent::Download(
-                    target,
-                    path.map(|value| value.display().to_string()),
-                    success,
-                ));
-            });
-        let built = builder.build_as_child(frame);
-        self.context = Some(context);
-        let view = built.map_err(|error| {
-            format!("WebView2 n’a pas pu ouvrir /tools dans son profil dédié : {error}")
-        })?;
-        host.install(crate::webview_host::Surface::Tools, view);
+        let policy = crate::sites::CefSurfacePolicy {
+            navigation_origins: None,
+            download_directory: downloads,
+            allowed_download_extensions: TOOLS_DOWNLOAD_EXTENSIONS
+                .iter()
+                .map(|extension| (*extension).to_owned())
+                .collect(),
+            filename_prefix: "tools".to_owned(),
+            allow_data_downloads: true,
+            allow_blob_downloads: true,
+            download_origins: None,
+        };
+        host.prepare_cef(
+            ctx,
+            frame,
+            crate::webview_host::Surface::Tools,
+            rect,
+            ctx.pixels_per_point(),
+            "tools-cef-profile",
+            initial_url.to_string(),
+            policy,
+        )?;
         self.current_url = initial_url.to_string();
         self.document_load_finished = false;
         self.lifecycle_recovery_available = false;
         self.set_status(
             StatusSeverity::Info,
-            format!("Chargement de /tools (WebView2 {runtime_version}); CDP access toujours activé, endpoint via `browser cdp`."),
+            "Chargement de /tools dans son profil CEF dédié; CDP access toujours activé, endpoint via `browser cdp`.",
         );
         Ok(())
     }
@@ -2164,6 +2210,15 @@ mod lifecycle_ack_tests {
         format!(
             r#"{{"schema_version":1,"session_id":"{SESSION_ID}","request_id":"{REQUEST_ID}","operation":"reload","status":"saved","pending_count":0}}"#
         )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saved_close_permission_survives_the_next_viewport_close_event() {
+        let mut workspace = super::Workspace::default();
+        workspace.close_ready = true;
+        assert!(workspace.take_close_ready());
+        assert!(workspace.take_close_ready());
     }
 
     #[test]
@@ -2364,6 +2419,14 @@ impl Workspace {
 
     pub fn show_panel_status_ui(&mut self, _ui: &mut egui::Ui) {}
 
+    pub fn take_browser_error_feedback(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn current_browser_state_errors(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -2372,7 +2435,7 @@ impl Workspace {
         if self.header_visible {
             ui.heading("Outils web");
             ui.centered_and_justified(|ui| {
-                ui.label("La vue intégrée WebView2 est disponible sur la cible Windows.");
+                ui.label("La vue intégrée CEF est disponible sur la cible Windows.");
             });
         }
         None
@@ -2380,6 +2443,7 @@ impl Workspace {
 
     pub fn sync_browser(
         &mut self,
+        _ctx: &egui::Context,
         _frame: &eframe::Frame,
         _visible: bool,
         _rect: Option<egui::Rect>,
@@ -2436,6 +2500,56 @@ mod tests {
         tools_navigation_url, tools_session_http_response_diagnostic,
     };
     use std::path::Path;
+
+    #[cfg(windows)]
+    #[test]
+    fn warning_status_is_forwarded_once_to_the_shared_browser_error_panel() {
+        use super::{StatusSeverity, Workspace};
+
+        let mut tools = Workspace::default();
+        let message = "Téléchargement refusé depuis Outils web.".to_owned();
+
+        tools.set_status(StatusSeverity::Warning, message.clone());
+        assert_eq!(tools.take_browser_error_feedback(), [message.clone()]);
+
+        tools.set_status(StatusSeverity::Warning, message.clone());
+        assert!(tools.take_browser_error_feedback().is_empty());
+
+        tools.set_status(StatusSeverity::Info, "Le statut a changé.");
+        tools.set_status(StatusSeverity::Warning, message.clone());
+        assert_eq!(tools.take_browser_error_feedback(), [message]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn status_event_remains_pending_after_status_recovers_to_info() {
+        use super::{StatusSeverity, Workspace};
+
+        let mut tools = Workspace::default();
+        let event = "Le superviseur tente une relance.".to_owned();
+
+        tools.set_status(StatusSeverity::Warning, event.clone());
+        tools.set_status(StatusSeverity::Info, "La vérification reprend.");
+
+        assert_eq!(tools.take_browser_error_feedback(), [event]);
+        assert!(tools.take_browser_error_feedback().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn session_log_error_snapshot_tracks_the_active_read_error() {
+        use super::Workspace;
+
+        let mut tools = Workspace::default();
+        tools.session_log_error = Some("Journal de session illisible.".to_owned());
+        assert_eq!(
+            tools.current_browser_state_errors(),
+            ["Journal de session illisible."]
+        );
+
+        tools.session_log_error = None;
+        assert!(tools.current_browser_state_errors().is_empty());
+    }
 
     #[test]
     fn late_session_events_are_ignored_after_cancel_or_retry() {

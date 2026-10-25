@@ -397,7 +397,34 @@ fn read_development_bundle_root(directory: &Path) -> Result<Option<PathBuf>, Str
                 .into(),
         );
     }
-    Ok(Some(root.canonicalize().unwrap_or(root)))
+    Ok(Some(external_process_path(
+        &root.canonicalize().unwrap_or(root),
+    )))
+}
+
+/// Node 22 cannot resolve its main module from Windows verbatim paths.
+/// Keep canonical paths for identity checks and normalize only process inputs.
+pub(crate) fn external_process_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut components = path.components();
+        if let Some(Component::Prefix(prefix)) = components.next() {
+            let mut normal = match prefix.kind() {
+                Prefix::VerbatimDisk(letter) => PathBuf::from(format!("{}:\\", letter as char)),
+                Prefix::VerbatimUNC(server, share) => {
+                    let mut unc = PathBuf::from(r"\\");
+                    unc.push(server);
+                    unc.push(share);
+                    unc
+                }
+                _ => return path.to_path_buf(),
+            };
+            normal.extend(components);
+            return normal;
+        }
+    }
+    path.to_path_buf()
 }
 
 pub(crate) fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, String> {
@@ -648,5 +675,28 @@ mod tests {
             Some(chrome.as_os_str())
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(all(test, windows))]
+mod process_path_tests {
+    use super::external_process_path;
+    use std::path::Path;
+
+    #[test]
+    fn node_process_paths_preserve_drive_unc_and_unicode() {
+        for (input, expected) in [
+            (r"C:\Users\équipe\script.mjs", r"C:\Users\équipe\script.mjs"),
+            (
+                r"\\?\C:\Users\équipe\script.mjs",
+                r"C:\Users\équipe\script.mjs",
+            ),
+            (
+                r"\\?\UNC\server\share\équipe\script.mjs",
+                r"\\server\share\équipe\script.mjs",
+            ),
+        ] {
+            assert_eq!(external_process_path(Path::new(input)), Path::new(expected));
+        }
     }
 }

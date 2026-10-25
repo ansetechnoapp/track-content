@@ -1,8 +1,8 @@
 //! Application construction, project selection, and durable workspace state.
 
 use super::{
-    Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, ComparisonTaskState, Database,
-    DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
+    Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface, ComparisonTaskState,
+    Database, DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
     ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
     StickmanPlayer, TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer,
     VoiceComparisonPreview, WorkspaceTab, audacity_comparison_ui, builtin_compilation_templates,
@@ -14,6 +14,7 @@ pub(super) struct ShellUiState {
     pub(super) selected_recipe: usize,
     pub(super) production_stage: usize,
     pub(super) screen: Screen,
+    pub(super) browser_surface: BrowserSurface,
     pub(super) last_native_screen: Screen,
     pub(super) browser_return_tab: Option<WorkspaceTab>,
     pub(super) ui_density: crate::ui_theme::Density,
@@ -610,6 +611,7 @@ pub(super) struct WorkspaceUiState {
     pub(super) pending_screen_after_tools: Option<Screen>,
     pub(super) pending_tab_after_tools: Option<usize>,
     pub(super) pending_close_tab_after_tools: Option<usize>,
+    pub(super) pending_browser_surface_after_tools: Option<BrowserSurface>,
     pub(super) panel: crate::work_panel::Workspace,
 }
 
@@ -622,6 +624,7 @@ impl TrackContentApp {
                     selected_recipe: 0,
                     production_stage: 0,
                     screen: Screen::EditingStudio,
+                    browser_surface: BrowserSurface::Navigator,
                     last_native_screen: Screen::EditingStudio,
                     browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
@@ -1117,6 +1120,7 @@ impl TrackContentApp {
                     pending_screen_after_tools: None,
                     pending_tab_after_tools: None,
                     pending_close_tab_after_tools: None,
+                    pending_browser_surface_after_tools: None,
                     panel: crate::work_panel::Workspace::default(),
                 },
                 operations_refresh: super::run_state::OperationsRefreshState::default(),
@@ -1129,6 +1133,7 @@ impl TrackContentApp {
                     selected_recipe: 0,
                     production_stage: 0,
                     screen: Screen::EditingStudio,
+                    browser_surface: BrowserSurface::Navigator,
                     last_native_screen: Screen::EditingStudio,
                     browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
@@ -1624,6 +1629,7 @@ impl TrackContentApp {
                     pending_screen_after_tools: None,
                     pending_tab_after_tools: None,
                     pending_close_tab_after_tools: None,
+                    pending_browser_surface_after_tools: None,
                     panel: crate::work_panel::Workspace::default(),
                 },
                 operations_refresh: super::run_state::OperationsRefreshState::default(),
@@ -1778,7 +1784,15 @@ impl TrackContentApp {
 
     #[cfg(feature = "gui-diagnostics")]
     pub fn diagnostic_surface(surface: &str) -> Result<Self, String> {
+        let surface = surface.strip_suffix("-hover").unwrap_or(surface);
+        let workspace_panel_collapsed = surface.ends_with("-panel-collapsed");
+        let surface = surface.strip_suffix("-panel-collapsed").unwrap_or(surface);
         let mut app = Self::new();
+        if workspace_panel_collapsed {
+            app.workspaces
+                .sites_workspace
+                .set_browser_workspace_rail_collapsed_for_diagnostic();
+        }
         let diagnostic_sites_dock_width =
             std::env::var("TRACK_CONTENT_GUI_DIAGNOSTIC_SITES_DOCK_WIDTH")
                 .ok()
@@ -1939,6 +1953,10 @@ impl TrackContentApp {
             | "sites-bookmarks-dock"
             | "sites-flow-dock"
             | "sites-flow" => Screen::Sites,
+            "browser-workspace-navigator"
+            | "browser-workspace-tools"
+            | "browser-workspace-hyperframes-studio"
+            | "browser-workspace-hyperframes-studio-primary-section-open" => Screen::Browser,
             "tools" | "tools-recovery" | "tools-terminal" | "tools-panel-bottom"
             | "tools-panel-right" => Screen::Tools,
             "hyperframes-studio" => Screen::HyperframesStudio,
@@ -1970,6 +1988,24 @@ impl TrackContentApp {
             }
             _ => return Err("Surface de diagnostic inconnue.".to_owned()),
         };
+        if let Some(browser_surface) = match surface {
+            "browser-workspace-navigator" => Some(BrowserSurface::Navigator),
+            "browser-workspace-tools" => Some(BrowserSurface::Tools),
+            "browser-workspace-hyperframes-studio"
+            | "browser-workspace-hyperframes-studio-primary-section-open" => {
+                Some(BrowserSurface::HyperframesStudio)
+            }
+            _ => None,
+        } {
+            app.shell.browser_surface = browser_surface;
+            app.shell.open_tabs = vec![WorkspaceTab::browser(browser_surface)];
+            app.shell.active_tab_index = 0;
+            if browser_surface == BrowserSurface::Tools {
+                app.workspaces
+                    .tools_web_workspace
+                    .prepare_diagnostic_log(false)?;
+            }
+        }
         if surface == "production-brief" {
             app.shell.production_stage = 1;
         }

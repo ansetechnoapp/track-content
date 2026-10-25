@@ -3,7 +3,7 @@ use crate::{
     ipc,
     protocol::{
         Bounds, Command, Config, DEFAULT_HOME_URL, Event, MAX_MESSAGE, MAX_PAGES,
-        PresentationPhase, valid_session_id,
+        PresentationPhase, SurfacePolicy, valid_session_id,
     },
 };
 use cef::*;
@@ -21,6 +21,7 @@ struct State {
     // CEF shutdown must also await rejected/restored browsers that never join
     // the shell's admitted pages or session catalogue.
     live_browsers: HashMap<i32, Browser>,
+    unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst,
     page_order: Vec<i32>,
     page_sessions: HashMap<i32, String>,
     contexts: crate::session_contexts::SessionContexts,
@@ -187,8 +188,11 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     if !parent_alive(&config) {
         return Err("Fenêtre propriétaire du composant CEF indisponible.".into());
     }
-    if !valid_url(&config.url) {
+    if !navigation_allowed(&config.url, config.surface_policy.as_ref()) {
         return Err("Destination refusée par le routeur CEF.".into());
+    }
+    if let Some(policy) = &config.surface_policy {
+        validate_surface_policy(policy)?;
     }
     if config
         .startup_restore
@@ -201,12 +205,14 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         .map(|restore| (restore.active_index, restore.page_count));
     std::fs::create_dir_all(&config.profile).map_err(|e| e.to_string())?;
     let events = ipc::start(&config);
+    crate::native_chrome::set_hidden(config.hide_chrome);
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
             config: config.clone(),
             events,
             browsers: Vec::new(),
             live_browsers: HashMap::new(),
+            unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst::default(),
             page_order: Vec::new(),
             page_sessions: HashMap::new(),
             contexts: crate::session_contexts::SessionContexts::default(),
@@ -233,14 +239,12 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     };
     // Keep this thread's guard installed through CEF shutdown. Chrome may show
     // its root HWND before a posted WindowReady task can attach it to Desktop.
-    let _window_guard = if crate::native_chrome::enabled() {
-        Some(crate::native_window_guard::Guard::install(
-            config.parent_window as _,
-            config.parent_process_id,
-        )?)
-    } else {
-        None
-    };
+    // Hidden application toolbars do not disable Chrome's own startup/restore
+    // windows. Guard those HWNDs before their first show in every surface.
+    let _window_guard = crate::native_window_guard::Guard::install(
+        config.parent_window as _,
+        config.parent_process_id,
+    )?;
     let mut app = BrowserApp::new(config.controlled);
     if initialize(
         Some(&main_args),
@@ -290,6 +294,154 @@ fn valid_url(url: &str) -> bool {
 
 fn valid_navigation_url(url: &str) -> bool {
     url != "about:blank" && valid_url(url)
+}
+
+fn navigation_allowed(url: &str, policy: Option<&SurfacePolicy>) -> bool {
+    let Some(policy) = policy else {
+        return valid_navigation_url(url);
+    };
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return false;
+    }
+    let origin = parsed.origin().ascii_serialization();
+    policy
+        .navigation_origins
+        .as_ref()
+        .is_none_or(|origins| origins.iter().any(|allowed| allowed == &origin))
+}
+
+fn download_allowed(url: &str, policy: &SurfacePolicy) -> bool {
+    if url.starts_with("data:") {
+        return policy.allow_data_downloads;
+    }
+    if url.starts_with("blob:") {
+        if !policy.allow_blob_downloads {
+            return false;
+        }
+        let Ok(parsed) = url::Url::parse(url) else {
+            return false;
+        };
+        let origin = parsed.origin().ascii_serialization();
+        return policy
+            .download_origins
+            .as_ref()
+            .is_none_or(|origins| origins.iter().any(|allowed| allowed == &origin));
+    }
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return false;
+    }
+    let origin = parsed.origin().ascii_serialization();
+    policy
+        .download_origins
+        .as_ref()
+        .is_none_or(|origins| origins.iter().any(|allowed| allowed == &origin))
+}
+
+fn download_rejection_filename(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.path_segments()?.last().map(str::to_owned))
+        .filter(|filename| !filename.is_empty())
+        .map(|filename| filename.chars().take(160).collect())
+        .unwrap_or_else(|| "export".to_owned())
+}
+
+fn download_blocked_event(url: &str, policy: &SurfacePolicy) -> Option<Event> {
+    (!download_allowed(url, policy)).then(|| Event::DownloadRejected {
+        filename: download_rejection_filename(url),
+    })
+}
+
+fn validate_surface_policy(policy: &SurfacePolicy) -> Result<(), String> {
+    if policy.filename_prefix.is_empty()
+        || policy.filename_prefix.len() > 24
+        || !policy
+            .filename_prefix
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        || policy.allowed_download_extensions.is_empty()
+        || policy.allowed_download_extensions.len() > 64
+    {
+        return Err("Politique CEF locale invalide.".into());
+    }
+    for origin in policy
+        .navigation_origins
+        .iter()
+        .flatten()
+        .chain(policy.download_origins.iter().flatten())
+    {
+        let Ok(parsed) = url::Url::parse(origin) else {
+            return Err("Origine autorisée CEF invalide.".into());
+        };
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.path() != "/"
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || parsed.origin().ascii_serialization() != *origin
+        {
+            return Err("Origine autorisée CEF invalide.".into());
+        }
+    }
+    std::fs::create_dir_all(&policy.download_directory)
+        .map_err(|error| format!("Dossier d’exports CEF local indisponible : {error}"))
+}
+
+fn surface_download_path(suggested: &str, policy: &SurfacePolicy) -> Option<std::path::PathBuf> {
+    let filename = std::path::Path::new(suggested).file_name()?.to_str()?;
+    let extension = std::path::Path::new(filename)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    if !policy
+        .allowed_download_extensions
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&extension))
+    {
+        return None;
+    }
+    let stem = std::path::Path::new(filename)
+        .file_stem()?
+        .to_string_lossy();
+    let safe_stem: String = stem
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .take(72)
+        .collect();
+    Some(policy.download_directory.join(format!(
+        "{}-{}-{}.{}",
+        policy.filename_prefix,
+        uuid::Uuid::new_v4().simple(),
+        if safe_stem.is_empty() {
+            "export"
+        } else {
+            &safe_stem
+        },
+        extension
+    )))
+}
+
+fn current_surface_policy() -> Option<SurfacePolicy> {
+    STATE.with(|state| state.borrow().as_ref()?.config.surface_policy.clone())
 }
 
 fn rect(bounds: Bounds) -> Rect {
@@ -449,7 +601,7 @@ fn create_browser_with_focus(
     let Some(config) = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone())) else {
         return false;
     };
-    if !valid_url(url) {
+    if !navigation_allowed(url, config.surface_policy.as_ref()) {
         emit(Event::Error {
             message: "Adresse de page refusée par le routeur CEF.".into(),
         });
@@ -1078,11 +1230,36 @@ wrap_task! {
                     }
                     if let Some(host) = target.host() { host.close_browser(0); }
                 }
-                Command::Navigate { page_id, url } if valid_navigation_url(url) => {
-                    if let Some(browser) = page(*page_id)
-                        && let Some(frame) = browser.main_frame()
-                    {
-                        frame.load_url(Some(&CefString::from(url.as_str())));
+                Command::Navigate { page_id, url } => {
+                    let policy = current_surface_policy();
+                    if navigation_allowed(url, policy.as_ref()) {
+                        if let Some(browser) = page(*page_id)
+                            && let Some(frame) = browser.main_frame()
+                        {
+                            frame.load_url(Some(&CefString::from(url.as_str())));
+                        }
+                    } else {
+                        emit(Event::NavigationBlocked { target: url.clone() });
+                    }
+                }
+                Command::ExecuteJavaScript { page_id, script } => {
+                    let allowed = current_surface_policy().is_some()
+                        && !script.is_empty()
+                        && script.len() <= MAX_MESSAGE / 2;
+                    if allowed {
+                        if let Some(browser) = page(*page_id)
+                            && let Some(frame) = browser.main_frame()
+                        {
+                            frame.execute_java_script(
+                                Some(&CefString::from(script.as_str())),
+                                Some(&CefString::from(&frame.url())),
+                                0,
+                            );
+                        }
+                    } else {
+                        emit(Event::Error {
+                            message: "Script refusé par le routeur CEF local.".into(),
+                        });
                     }
                 }
                 Command::EnsureSiteContentFolder { page_id, request_id }
@@ -1198,7 +1375,10 @@ wrap_browser_process_handler! {
     struct ProcessHandler;
     impl BrowserProcessHandler {
         fn default_client(&self) -> Option<Client> {
-            crate::native_chrome::enabled().then(|| BrowserClient::new(false, false, None, false))
+            // CEF may create Chrome browsers outside our explicit create call,
+            // even for a toolbar-less local page. Always receive their lifetime
+            // callbacks so unrequested pages can be closed and never escape.
+            Some(BrowserClient::new(false, false, None, false))
         }
         fn on_context_initialized(&self) {
             let config = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()));
@@ -1231,9 +1411,140 @@ wrap_client! {
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifetime::new(self.select_new, self.explicit_creation, self.restore_index, self.focus_address)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new()) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(PageLoading::new()) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(PageFocus::new()) }
         fn command_handler(&self) -> Option<CommandHandler> { Some(crate::native_commands::Commands::new()) }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(crate::native_commands::ContextCommands::new()) }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            current_surface_policy().map(|_| SurfaceRequest::new())
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            current_surface_policy().map(|_| SurfaceDownloads::new())
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PageLoading;
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            browser: Option<&mut Browser>,
+            is_loading: i32,
+            can_go_back: i32,
+            can_go_forward: i32,
+        ) {
+            if let Some(browser) = browser {
+                emit(Event::NavigationState {
+                    page_id: browser.identifier(),
+                    is_loading: is_loading != 0,
+                    can_go_back: can_go_back != 0,
+                    can_go_forward: can_go_forward != 0,
+                });
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct SurfaceRequest;
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            let Some(frame) = frame else { return 0; };
+            if frame.is_main() == 0 { return 0; }
+            let Some(request) = request else { return 1; };
+            let target = CefString::from(&request.url()).to_string();
+            if current_surface_policy().as_ref().is_some_and(|policy| {
+                !navigation_allowed(&target, Some(policy))
+            }) {
+                emit(Event::NavigationBlocked { target });
+                1
+            } else {
+                0
+            }
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct SurfaceDownloads;
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> i32 {
+            let Some(policy) = current_surface_policy() else { return 0; };
+            let Some(url) = url else { return 0; };
+            if let Some(event) = download_blocked_event(&url.to_string(), &policy) {
+                emit(event);
+                0
+            } else {
+                1
+            }
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> i32 {
+            let Some(policy) = current_surface_policy() else { return 0; };
+            let (Some(item), Some(suggested_name), Some(callback)) =
+                (download_item, suggested_name, callback) else { return 0; };
+            let target = CefString::from(&item.url()).to_string();
+            let suggested = suggested_name.to_string();
+            if !download_allowed(&target, &policy) {
+                emit(Event::DownloadRejected { filename: suggested });
+                return 0;
+            }
+            let Some(path) = surface_download_path(&suggested, &policy) else {
+                emit(Event::DownloadRejected { filename: suggested });
+                return 0;
+            };
+            let Some(parent) = path.parent() else { return 0; };
+            if std::fs::create_dir_all(parent).is_err() {
+                emit(Event::DownloadRejected { filename: suggested });
+                return 0;
+            }
+            let filename = path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
+            emit(Event::DownloadStarted { filename });
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            _callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else { return; };
+            if item.is_complete() == 0 && item.is_interrupted() == 0 && item.is_canceled() == 0 {
+                return;
+            }
+            let filename = CefString::from(&item.full_path()).to_string();
+            let filename = std::path::Path::new(&filename)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            emit(Event::DownloadCompleted {
+                filename,
+                success: item.is_complete() != 0,
+            });
+        }
     }
 }
 
@@ -1428,6 +1739,14 @@ wrap_life_span_handler! {
             _user_gesture: i32, _popup_features: Option<&PopupFeatures>, window_info: Option<&mut WindowInfo>,
             client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>, _no_javascript_access: Option<&mut i32>) -> i32 {
+            if current_surface_policy().is_some() {
+                if let Some(target) = target_url {
+                    emit(Event::PopupBlocked {
+                        target: target.to_string(),
+                    });
+                }
+                return 1;
+            }
             if browsers().len() >= MAX_PAGES
                 || STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.restore_target.is_some()))
                 || target_url.is_some_and(|target| {
@@ -1484,7 +1803,17 @@ wrap_life_span_handler! {
             if admission == BrowserAdmission::IgnoreUnrequested {
                 // The shell owns tab restoration. Do not expose Chromium's
                 // independent profile restore as an extra browser tab.
-                if let Some(host) = browser.host() { host.close_browser(1); }
+                let within_budget = STATE.with(|state| {
+                    state.borrow_mut().as_mut().is_some_and(|state| {
+                        state.unexpected_creations.accept(std::time::Instant::now())
+                    })
+                });
+                if within_budget {
+                    if let Some(host) = browser.host() { host.close_browser(1); }
+                } else {
+                    emit(Event::Error { message: "Créations Chromium non sollicitées répétées : le composant a été arrêté pour empêcher une multiplication de fenêtres.".into() });
+                    close_runtime(true);
+                }
                 return;
             }
             let mut request_context = browser.host().and_then(|host| host.request_context());
@@ -1615,9 +1944,46 @@ wrap_life_span_handler! {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeginRestoreOutcome, BrowserAdmission, RestoreProgress, assign_restore_slot, begin_restore,
-        classify_browser_creation,
+        BeginRestoreOutcome, BrowserAdmission, Event, RestoreProgress, SurfacePolicy,
+        assign_restore_slot, begin_restore, classify_browser_creation, download_blocked_event,
     };
+
+    fn hyperframes_download_policy() -> SurfacePolicy {
+        SurfacePolicy {
+            navigation_origins: Some(vec!["http://localhost:13002".to_owned()]),
+            download_directory: std::env::temp_dir(),
+            allowed_download_extensions: vec!["mp4".to_owned()],
+            filename_prefix: "hyperframes".to_owned(),
+            allow_data_downloads: true,
+            allow_blob_downloads: true,
+            download_origins: Some(vec!["http://localhost:13002".to_owned()]),
+        }
+    }
+
+    #[test]
+    fn denied_download_emits_feedback_before_cef_cancels_it() {
+        let event = download_blocked_event(
+            "http://localhost:55555/export.mp4",
+            &hyperframes_download_policy(),
+        )
+        .expect("off-project download must produce a rejection event");
+
+        assert!(matches!(
+            event,
+            Event::DownloadRejected { ref filename } if filename == "export.mp4"
+        ));
+    }
+
+    #[test]
+    fn allowed_surface_download_does_not_produce_a_rejection_event() {
+        assert!(
+            download_blocked_event(
+                "http://localhost:13002/export.mp4",
+                &hyperframes_download_policy(),
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn prearmed_restore_ignores_cef_profile_pages_before_the_shell_snapshot() {

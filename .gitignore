@@ -173,3 +173,6 @@ tools/.codex-temp-*
 # Bytecode Python partout (les environnements sont déjà couverts par /.venv-*/)
 __pycache__/
 *.pyc
+
+# Persistent HyperFrames startup locks coordinate local workers, not project content.
+project/**/.track-content-preview.lock

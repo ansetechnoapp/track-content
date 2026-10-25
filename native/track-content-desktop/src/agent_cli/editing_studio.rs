@@ -7,6 +7,11 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{fs, path::Path};
 
+mod timeline;
+pub use timeline::{
+    create as timeline_create, edit as timeline_edit, list as timeline_list, show as timeline_show,
+};
+
 pub const COMMANDS: &[&str] = &[
     "editing-studio renders <project-id> <offset> <limit>",
     "editing-studio versions <project-id> <render-id> <offset> <limit>",
@@ -29,6 +34,10 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio design corrections acknowledge <project-id> <claim-id> <agent-id>",
     "editing-studio design corrections renew <project-id> <claim-id> <agent-id>",
     "editing-studio design corrections release <project-id> <claim-id> <agent-id>",
+    "editing-studio timeline list <project-id>",
+    "editing-studio timeline show <project-id> <composition-id>",
+    "editing-studio timeline create <request.json>",
+    "editing-studio timeline edit <request.json>",
 ];
 
 pub fn catalog() -> serde_json::Value {
@@ -41,6 +50,21 @@ pub fn catalog() -> serde_json::Value {
         "required_design_frames_per_scene": 12,
         "design_frame_sequence": "1..=12",
         "claim_lease_minutes": 15,
+        "timeline": {
+            "time_unit": "microseconds",
+            "source_mapping": "source_in_us + (timeline_time_us - start_us)",
+            "video_overlap": "rejected",
+            "actions": [
+                {"action":"split","fields":["clip_id","at_us"]},
+                {"action":"trim","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]},
+                {"action":"set_bounds","fields":["clip_id","start_us","source_in_us","duration_us"],"applies_to":["video","audio"]},
+                {"action":"move","fields":["clip_id","start_us"]},
+                {"action":"delete","fields":["clip_id","ripple"],"ripple_default":false},
+                {"action":"keep_range","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]}
+            ],
+            "create_request": {"project_id":"...","name":"Montage principal","source_path":"C:/media/source.mp4"},
+            "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"split","clip_id":"...","at_us":1000000}]}
+        },
         "commands": COMMANDS,
         "json_schema_version": SCHEMA_VERSION,
     })

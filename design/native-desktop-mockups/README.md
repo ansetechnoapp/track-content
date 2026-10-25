@@ -1,8 +1,36 @@
 # Maquettes de Track Content Desktop
 
+## Montage des rushs — 25 octobre 2026
+
+La [fiche du Studio de montage](studio-rush-editing-2026-10-25/README.md) rassemble la capture live initiale, la maquette avant code et les contrats de coupe, suppression avec raccord et navigation temporelle. La maquette présente des rushs synthétiques; elle est distincte des preuves du binaire.
+
+## Panneau repliable — Navigateur, Outils web et HyperFrames Studio — 24 octobre 2026
+
+Le contrôle discret au bas du panneau permet de le réduire en rail de 40 points et de le réafficher depuis ce rail. Le même état est partagé par les trois surfaces. La [comparaison code/capture, les six états post-build et les limites CEF](browser-workspace-panel-toggle-2026-10-24/README.md) distinguent les propositions pré-code des captures diagnostiques.
+
+## Menu principal « Espace » — choix actifs clarifiés — 24 octobre 2026
+
+La [fiche et la spécification](primary-selector-trim-2026-10-24/README.md) documentent le menu principal à trois destinations et le suivi demandé pour afficher le choix actif dans le bouton **Espace** et le menu. Elles réunissent la capture diagnostique source, la maquette pré-code et les captures natives après changement, avec les limites du runner et du framebuffer CEF.
+
+## Navigateur unifié — implémentation et bundle de diagnostic — 24 octobre 2026
+
+Les trois vues **Navigateur**, **Outils web** et **HyperFrames Studio** sont maintenant intégrées sous l’écran Navigateur; Outils et HyperFrames utilisent des profils CEF dédiés. Le bundle de diagnostic a été construit et publié dans `latest.json`, sans activer le raccourci Windows ni qualifier la fenêtre. Le lecteur du Studio de montage conserve WebView2. La [fiche de comparaison, les visuels et les conditions techniques](browser-workspace-unification-2026-10-24/README.md) distinguent les maquettes des captures de l’application.
+
+## Sélecteur des trois espaces au survol — implémenté et capturé — 24 octobre 2026
+
+La [proposition, les captures avant/après et la spécification](browser-workspace-selector-hover-2026-10-24/README.md) remplacent la liste **ESPACES** toujours visible par un contrôle commun qui révèle les trois surfaces au survol et se ferme à la sortie de la zone. Les six captures après viennent du build source diagnostique et montrent le menu fermé/ouvert sur les trois vues; les captures utilisateur 1 et 2 montrent l’ancien shell, tandis que la capture 3 montre l’ancien bloc Navigateur dont le build reste inconnu. Le framebuffer egui n’inclut pas les pixels CEF.
+
+## Simplification produit — tranche native et preuves live — 24 octobre 2026
+
+Le dossier [maquettes, captures avant/après et décisions](product-simplification-2026-10-24/README.md) documente le retrait du raccourci Importer du rail, le panneau repliable **Données existantes** et le contexte projet unique dans le brief. Les maquettes pré-code distinguent les données synthétiques; les captures finales proviennent du bundle compilé.
+
 ## Motion Studio — refonte responsive implémentée et preuves live — 23 octobre 2026
 
 La [comparaison avant/après des captures natives](motion-studio-refonte-2026-10-23/README.md) montre clairement le dock droit masqué puis affiché. Le bundle `704225ad…` remplace les longues rangées coupées par une bibliothèque verticale, un aperçu au ratio `9:16`, des réglages sous l’aperçu et une disposition compacte lorsque le dock réduit l’espace. La fenêtre après avec dock affiché montre un avertissement CEF dû au profil partagé déjà utilisé; la preuve porte sur la disposition native, pas le contenu WebView2.
+
+## Motion Templates — repli compact implémenté; preuve courante partielle — 24 octobre 2026
+
+La [preuve de code/capture et les propositions](motion-convergence-2026-10-24/templates-compact-reflow/README.md) traitent **Templates vidéo · 123**. Les trois captures à environ `420 pt` viennent du bundle historique `91d58ddf…`; la capture plus récente issue de `e5f35c4d…` montre le catalogue et le début des réglages à environ `790 pt`, sans le storyboard. Le dernier build `6f7501ca…` compile également le wrap des noms média longs, mais n’a pas été ouvert en fenêtre. Les seuils exacts, le clavier, le focus, les cas médias et les mesures de ressources restent à qualifier; ce lot ne permet pas de retirer Motion web.
 
 ## Comparaison vidéo A + B — implémentation et preuves live avant/après — 23 octobre 2026
 
@@ -507,3 +535,7 @@ La [comparaison avant/après avec captures live du bundle reconstruit](capture-v
 ## Convertir les légendes CapCut — disposition implémentée et preuves live — 23 octobre 2026
 
 La [preuve visuelle en quatre états](caption-conversion-redesign-2026-10-23/README.md) montre les captures natives avant/après du bundle compilé, avec le panneau droit masqué puis affiché. L’écran `reuse` aligne le contexte, les actions et le résultat en trois colonnes quand l’espace le permet; le dock rétréci les empile et place les actions côte à côte. Le pied de page conserve l’inventaire fermé et déplace le bouton de copie sous celui-ci à largeur étroite. Aucun bouton métier n’a été déclenché.
+
+## Motion web ↔ Motion natif — convergence des 53 séquences et 123 templates — 24 octobre 2026
+
+L’[audit comparatif et ses maquettes](motion-convergence-2026-10-24/README.md) recensent les deux catalogues natifs, les écarts de parcours/rendu/données et les portes à fermer avant de retirer Motion web. Le build final a une capture post-build du mode Séquences; Templates garde son baseline live et une proposition statique compacte, avec son reflow principal encore ouvert.

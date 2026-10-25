@@ -1,4 +1,4 @@
-import { knownTrackContentStorageKeys } from "./local-cache-reset.ts";
+import { knownTrackContentLocalStorageKeys } from "./local-cache-reset.ts";
 
 export type ExportValue = null | boolean | number | string | ExportValue[] | { [key: string]: ExportValue };
 const MAX_EXPORT_BYTES = 512 * 1024 * 1024;
@@ -442,7 +442,7 @@ export async function createBrowserStorageExport(): Promise<{ blob: Blob; databa
   const budget = new JsonExportBudget(origin, exportedAt);
   let localStorageKeys: string[];
   try {
-    localStorageKeys = knownTrackContentStorageKeys({ strictLocal: true }).local;
+    localStorageKeys = knownTrackContentLocalStorageKeys({ strict: true });
   } catch {
     throw new Error("Les clés du stockage local Track Content n’ont pas toutes pu être énumérées; aucun export incomplet n’a été téléchargé.");
   }

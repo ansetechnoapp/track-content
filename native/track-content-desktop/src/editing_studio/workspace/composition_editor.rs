@@ -10,7 +10,7 @@ use eframe::egui;
 
 use crate::editing_studio::{
     AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, StudioStore,
-    TextAlignment, TextClip, Version, VideoClip, import_composition_asset,
+    TextAlignment, TextClip, TimelineEdit, Version, VideoClip, import_composition_asset,
 };
 
 const MAX_UNDO_STEPS: usize = 100;
@@ -44,6 +44,8 @@ pub struct CompositionEditorState {
     waveform_textures: HashMap<String, egui::TextureHandle>,
     waveform_attempted: HashSet<String>,
     waveform_rx: Option<Receiver<WaveformPreviewMessage>>,
+    sync_rx: Option<(u64, Receiver<CompositionLoadMessage>)>,
+    sync_at: Instant,
 }
 
 #[derive(Clone, Copy)]
@@ -126,6 +128,8 @@ impl Default for CompositionEditorState {
             waveform_textures: HashMap::new(),
             waveform_attempted: HashSet::new(),
             waveform_rx: None,
+            sync_rx: None,
+            sync_at: Instant::now(),
         }
     }
 }
@@ -200,6 +204,8 @@ impl CompositionEditorState {
         self.waveform_textures.clear();
         self.waveform_attempted.clear();
         self.waveform_rx = None;
+        self.sync_rx = None;
+        self.sync_at = Instant::now();
     }
 
     pub fn prepare_project_change(&mut self) -> Result<(), String> {
@@ -227,6 +233,7 @@ impl CompositionEditorState {
     }
 
     pub fn poll_workers(&mut self, ctx: &egui::Context) {
+        self.poll_external_compositions(ctx);
         self.poll_waveform(ctx);
         self.poll_file_dialog(ctx);
         self.poll_asset_import(ctx);
@@ -317,6 +324,92 @@ impl CompositionEditorState {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
             }
         }
+    }
+
+    fn poll_external_compositions(&mut self, ctx: &egui::Context) {
+        if let Some((revision, rx)) = &self.sync_rx {
+            match rx.try_recv() {
+                Ok(message) => {
+                    if message.project_id == self.project_id
+                        && *revision == self.edit_revision
+                        && !self.dirty
+                        && !self.saving
+                        && self.timeline_drag.is_none()
+                        && let Ok(compositions) = message.result
+                    {
+                        let next = self
+                            .active
+                            .as_ref()
+                            .and_then(|active| {
+                                compositions
+                                    .iter()
+                                    .find(|item| item.composition_id == active.composition_id)
+                            })
+                            .cloned()
+                            .or_else(|| {
+                                if self.active.is_none() {
+                                    compositions.first().cloned()
+                                } else {
+                                    None
+                                }
+                            });
+                        let changed = match (&self.active, &next) {
+                            (Some(a), Some(b)) => a.revision != b.revision,
+                            (None, Some(_)) => true,
+                            _ => false,
+                        };
+                        self.compositions = compositions;
+                        if changed {
+                            let playhead = self.playhead_us;
+                            let selection = self.selected_clip_id.clone();
+                            self.set_active_after_load(next);
+                            self.selected_clip_id = selection;
+                            self.clear_stale_selection();
+                            self.set_playhead_us(playhead);
+                            self.notice =
+                                Some("Montage actualisé depuis les modifications externes.".into());
+                        }
+                    }
+                    self.sync_rx = None;
+                    self.sync_at = Instant::now();
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.sync_rx = None;
+                    self.sync_at = Instant::now();
+                }
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(150));
+                }
+            }
+        }
+        if self.sync_rx.is_none()
+            && !self.loading
+            && !self.load_failed
+            && !self.dirty
+            && !self.saving
+            && !self.media_import_pending()
+            && self.timeline_drag.is_none()
+            && !self.project_id.is_empty()
+            && self.loaded_project_id == self.project_id
+            && self.sync_at.elapsed() >= Duration::from_secs(2)
+        {
+            let project_id = self.project_id.clone();
+            let (tx, rx) = mpsc::channel();
+            if thread::Builder::new()
+                .name("studio-timeline-sync".into())
+                .spawn(move || {
+                    let result =
+                        StudioStore::open().and_then(|store| store.list_compositions(&project_id));
+                    let _ = tx.send(CompositionLoadMessage { project_id, result });
+                })
+                .is_ok()
+            {
+                self.sync_rx = Some((self.edit_revision, rx));
+            }
+            self.sync_at = Instant::now();
+        }
+        ctx.request_repaint_after(Duration::from_secs(2));
     }
 
     pub fn retry_save(&mut self) {
@@ -570,139 +663,76 @@ impl CompositionEditorState {
         Some(clip_id)
     }
 
-    pub fn split_selected(&mut self) -> bool {
-        let Some(selected_id) = self.selected_clip_id.clone() else {
+    pub fn can_split_selected(&self) -> bool {
+        let Some(id) = self.selected_clip_id.as_deref() else {
             return false;
         };
-        let Some(composition) = self.active.as_ref() else {
+        self.active.as_ref().is_some_and(|c| {
+            c.video_clips
+                .iter()
+                .map(|v| (&v.clip_id, v.start_us, v.duration_us))
+                .chain(
+                    c.text_clips
+                        .iter()
+                        .map(|v| (&v.clip_id, v.start_us, v.duration_us)),
+                )
+                .chain(
+                    c.audio_clips
+                        .iter()
+                        .map(|v| (&v.clip_id, v.start_us, v.duration_us)),
+                )
+                .any(|(clip_id, start, duration)| {
+                    clip_id == id && self.playhead_us > start && self.playhead_us < start + duration
+                })
+        })
+    }
+
+    pub fn apply_edit(&mut self, edit: TimelineEdit) -> bool {
+        self.apply_edits(&[edit])
+    }
+
+    pub fn apply_edits(&mut self, edits: &[TimelineEdit]) -> bool {
+        let Some(mut updated) = self.active.clone() else {
             return false;
         };
-        let split_at = self.playhead_us;
-        let mut replacement = None;
-        if let Some(clip) = composition
-            .text_clips
-            .iter()
-            .find(|clip| clip.clip_id == selected_id)
-        {
-            let offset = split_at.saturating_sub(clip.start_us);
-            if offset > 0 && offset < clip.duration_us {
-                let mut second = clip.clone();
-                second.clip_id = uuid::Uuid::new_v4().to_string();
-                second.start_us = split_at;
-                second.duration_us = clip.duration_us - offset;
-                replacement = Some((ClipType::Text, offset, ClipData::Text(second)));
-            }
-        } else if let Some(clip) = composition
-            .audio_clips
-            .iter()
-            .find(|clip| clip.clip_id == selected_id)
-        {
-            let offset = split_at.saturating_sub(clip.start_us);
-            if offset > 0 && offset < clip.duration_us {
-                let mut second = clip.clone();
-                second.clip_id = uuid::Uuid::new_v4().to_string();
-                second.start_us = split_at;
-                second.source_in_us = clip.source_in_us + offset;
-                second.duration_us = clip.duration_us - offset;
-                second.fade_in_us = 0;
-                replacement = Some((ClipType::Audio, offset, ClipData::Audio(second)));
-            }
-        } else if let Some(clip) = composition
-            .video_clips
-            .iter()
-            .find(|clip| clip.clip_id == selected_id)
-        {
-            let offset = split_at.saturating_sub(clip.start_us);
-            if offset > 0 && offset < clip.duration_us {
-                let mut second = clip.clone();
-                second.clip_id = uuid::Uuid::new_v4().to_string();
-                second.start_us = split_at;
-                second.source_in_us = clip.source_in_us + offset;
-                second.duration_us = clip.duration_us - offset;
-                replacement = Some((ClipType::Video, offset, ClipData::Video(second)));
+        let mut selected = self.selected_clip_id.clone();
+        for edit in edits {
+            match updated.apply_timeline_edit(edit) {
+                Ok(id) => selected = id,
+                Err(error) => {
+                    self.error = Some(error);
+                    return false;
+                }
             }
         }
-        let Some((kind, offset, second)) = replacement else {
-            return false;
-        };
         self.snapshot_undo();
-        if let Some(active) = &mut self.active {
-            match (kind, second) {
-                (ClipType::Text, ClipData::Text(second)) => {
-                    if let Some(first) = active
-                        .text_clips
-                        .iter_mut()
-                        .find(|clip| clip.clip_id == selected_id)
-                    {
-                        first.duration_us = offset;
-                    }
-                    active.text_clips.push(second);
-                }
-                (ClipType::Audio, ClipData::Audio(second)) => {
-                    if let Some(first) = active
-                        .audio_clips
-                        .iter_mut()
-                        .find(|clip| clip.clip_id == selected_id)
-                    {
-                        first.duration_us = offset;
-                        first.fade_out_us = first.fade_out_us.min(offset);
-                    }
-                    self.selected_clip_id = Some(second.clip_id.clone());
-                    active.audio_clips.push(second);
-                }
-                (ClipType::Video, ClipData::Video(second)) => {
-                    if let Some(first) = active
-                        .video_clips
-                        .iter_mut()
-                        .find(|clip| clip.clip_id == selected_id)
-                    {
-                        first.duration_us = offset;
-                    }
-                    self.selected_clip_id = Some(second.clip_id.clone());
-                    active.video_clips.push(second);
-                }
-                _ => return false,
-            }
-        }
+        self.active = Some(updated);
+        self.selected_clip_id = selected;
+        self.clear_stale_selection();
+        self.set_playhead_us(self.playhead_us);
         self.mark_changed();
         true
     }
 
+    pub fn split_selected(&mut self) -> bool {
+        let Some(clip_id) = self.selected_clip_id.clone() else {
+            return false;
+        };
+        self.apply_edit(TimelineEdit::Split {
+            clip_id,
+            at_us: self.playhead_us,
+        })
+    }
+
     pub fn remove_selected(&mut self) -> bool {
-        let Some(selected_id) = self.selected_clip_id.clone() else {
+        self.remove_selected_with_ripple(false)
+    }
+
+    pub fn remove_selected_with_ripple(&mut self, ripple: bool) -> bool {
+        let Some(clip_id) = self.selected_clip_id.clone() else {
             return false;
         };
-        let Some(active) = &self.active else {
-            return false;
-        };
-        let changed = active
-            .video_clips
-            .iter()
-            .any(|clip| clip.clip_id == selected_id)
-            || active
-                .text_clips
-                .iter()
-                .any(|clip| clip.clip_id == selected_id)
-            || active
-                .audio_clips
-                .iter()
-                .any(|clip| clip.clip_id == selected_id);
-        if !changed {
-            return false;
-        }
-        self.snapshot_undo();
-        if let Some(active) = &mut self.active {
-            active
-                .video_clips
-                .retain(|clip| clip.clip_id != selected_id);
-            active.text_clips.retain(|clip| clip.clip_id != selected_id);
-            active
-                .audio_clips
-                .retain(|clip| clip.clip_id != selected_id);
-        }
-        self.selected_clip_id = None;
-        self.mark_changed();
-        true
+        self.apply_edit(TimelineEdit::Delete { clip_id, ripple })
     }
 
     pub fn select_clip(&mut self, clip_id: Option<String>) {
@@ -749,6 +779,13 @@ impl CompositionEditorState {
     }
 
     pub fn update_timeline_drag(&mut self, delta_us: i64) {
+        let delta_us = self.active.as_ref().map_or(delta_us, |c| {
+            let frames = (delta_us as f64 * c.fps_num as f64
+                / (1_000_000.0 * c.fps_den.max(1) as f64))
+                .round();
+            (frames * 1_000_000.0 * c.fps_den.max(1) as f64 / c.fps_num.max(1) as f64).round()
+                as i64
+        });
         let Some(drag) = self.timeline_drag.as_ref().map(|drag| TimelineDrag {
             clip_id: drag.clip_id.clone(),
             mode: drag.mode,
@@ -1177,19 +1214,6 @@ impl CompositionEditorState {
     }
 }
 
-#[derive(Clone, Copy)]
-enum ClipType {
-    Video,
-    Text,
-    Audio,
-}
-
-enum ClipData {
-    Video(crate::editing_studio::VideoClip),
-    Text(TextClip),
-    Audio(AudioClip),
-}
-
 trait TimelineMutableClip {
     fn set_timeline_values(&mut self, start_us: i64, source_in_us: i64, duration_us: i64);
 }
@@ -1461,6 +1485,65 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeline_external_refresh_preserves_selection_and_playhead() {
+        let mut editor = CompositionEditorState::default();
+        let mut original = Composition::blank("project", "Before");
+        original.revision = 1;
+        original.text_clips.push(TextClip {
+            clip_id: "text".into(),
+            start_us: 0,
+            duration_us: 5_000_000,
+            text: "Before".into(),
+            font_size_px: 32.0,
+            color_hex: "#ffffff".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        editor.project_id = "project".into();
+        editor.set_active_after_load(Some(original.clone()));
+        editor.selected_clip_id = Some("text".into());
+        editor.playhead_us = 2_000_000;
+        let mut updated = original;
+        updated.revision = 2;
+        updated.name = "From agent".into();
+        let (tx, rx) = mpsc::channel();
+        tx.send(CompositionLoadMessage {
+            project_id: "project".into(),
+            result: Ok(vec![updated]),
+        })
+        .unwrap();
+        editor.sync_rx = Some((editor.edit_revision, rx));
+        editor.poll_external_compositions(&egui::Context::default());
+        assert_eq!(editor.active.as_ref().unwrap().revision, 2);
+        assert_eq!(editor.playhead_us, 2_000_000);
+        assert_eq!(editor.selected_clip_id.as_deref(), Some("text"));
+    }
+
+    #[test]
+    fn timeline_external_refresh_does_not_overwrite_unsaved_local_edits() {
+        let mut editor = CompositionEditorState::default();
+        let original = Composition::blank("project", "Local edit");
+        editor.project_id = "project".into();
+        editor.set_active_after_load(Some(original.clone()));
+        editor.dirty = true;
+        let mut remote = original;
+        remote.name = "External".into();
+        remote.revision = 2;
+        let (tx, rx) = mpsc::channel();
+        tx.send(CompositionLoadMessage {
+            project_id: "project".into(),
+            result: Ok(vec![remote]),
+        })
+        .unwrap();
+        editor.sync_rx = Some((editor.edit_revision, rx));
+        editor.poll_external_compositions(&egui::Context::default());
+        assert_eq!(editor.active.as_ref().unwrap().name, "Local edit");
+        assert!(editor.dirty);
+    }
 
     #[test]
     fn rapid_inspector_edits_are_one_undo_step() {

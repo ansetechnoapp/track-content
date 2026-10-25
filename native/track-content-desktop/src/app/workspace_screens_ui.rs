@@ -25,14 +25,23 @@ impl TrackContentApp {
         let (horizontal, vertical) = browser_screen_insets(ui.available_size());
         let mut browser_rect = None;
         let mut return_to_previous = false;
+        let mut selected_surface = None;
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(horizontal, vertical))
             .show(ui, |ui| {
-                (browser_rect, return_to_previous) = self
-                    .workspaces
-                    .sites_workspace
-                    .navigator_browser_ui(ui, &mut self.workspaces.webview_host, None);
+                (browser_rect, return_to_previous, selected_surface) =
+                    self.workspaces.sites_workspace.navigator_browser_ui(
+                        ui,
+                        &mut self.workspaces.webview_host,
+                        None,
+                        self.shell.browser_surface,
+                    );
             });
+        if let Some(surface) =
+            selected_surface.filter(|surface| *surface != self.shell.browser_surface)
+        {
+            self.open_or_focus_tab(super::WorkspaceTab::browser(surface));
+        }
         if return_to_previous {
             self.toggle_browser_screen();
             None
@@ -544,7 +553,7 @@ impl TrackContentApp {
                 self.shell.error = None;
             }
         });
-        ui.label("Les projets sont lus directement depuis le registre project/. Leur synchronisation est vérifiée automatiquement.");
+        ui.label("Liste du registre local project/. État de liaison indiqué ci-dessous.");
 
         let sync_color = match self.project_catalog.registry_sync_state {
             ProjectRegistrySyncUiState::Pending => ui.visuals().weak_text_color(),
@@ -576,6 +585,22 @@ impl TrackContentApp {
                     sync_color,
                     "Projets du registre local affichés; la correspondance avec Studio/D1 et CapCut n’est pas encore vérifiée.",
                 );
+            }
+        });
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            let response = egui::CollapsingHeader::new("Données existantes")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.label("Migrer un ancien D1 ou un export de stockage local vers Desktop");
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Ouvrir l’import de données…").clicked() {
+                            self.shell.screen = Screen::Import;
+                        }
+                        ui.small("Aperçu avant toute écriture.");
+                    });
+                });
+            if response.body_returned.is_none() {
+                ui.small("Import ponctuel · aperçu avant écriture.");
             }
         });
         if !self.project_catalog.gallery_project_id.is_empty() {

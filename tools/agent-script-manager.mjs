@@ -15,6 +15,7 @@ import {
   waitForAgentScriptRun,
 } from "./agent-script-run-wait.mjs";
 import { startAgentScriptWorker } from "./agent-script-worker-client.mjs";
+import { recoverAgentRunSnapshot } from "./agent-run-recovery.mjs";
 
 const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
 
@@ -154,9 +155,12 @@ async function main() {
   if (options.command === "status") {
     if (!options.scriptId) throw new Error("Indique le run à consulter : status <run-id>.");
     const runContext = await resolveRunContext();
-    const { getAgentScriptRun } = await loadRunner(runContext);
-    const run = await getAgentScriptRun({ owner: runContext.owner, projectId: options.projectId, runId: options.scriptId });
-    if (!run) throw new Error(`Le journal d’exécution du run ${options.scriptId} est introuvable.`);
+    // Offline lookup is a local snapshot inspection, never an adopted identity.
+    const run = !runContext.sharedDesktop
+      ? await recoverAgentRunSnapshot({ projectId: options.projectId, runId: options.scriptId })
+      : await (await loadRunner(runContext)).getAgentScriptRun({ owner: runContext.owner, projectId: options.projectId, runId: options.scriptId });
+    if (!run) throw new Error(`Le journal d’exécution du run ${options.scriptId} n’est pas disponible dans les historiques consultés; cela ne prouve pas l’absence d’effet.`);
+    if (run.recovery) console.error("Lecture locale d’un journal enregistré, propriétaire de session non confirmé. Le statut persisté ne vérifie ni le worker ni ses effets et n’autorise aucune reprise automatique.");
     console.log(JSON.stringify(run, null, 2));
     return;
   }

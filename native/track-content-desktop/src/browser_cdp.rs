@@ -4,8 +4,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-/// Wry replaces its default browser arguments when this is set, so preserve its
-/// default feature flags while enabling a per-WebView CDP port.
+/// The editing-studio media player is the remaining WebView2 surface.
 pub const WEBVIEW2_BROWSER_ARGUMENTS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=0";
 
@@ -17,9 +16,9 @@ pub fn catalog() -> Value {
         "endpoint_discovery_command": "browser cdp",
         "port_assignment": "automatic_per_surface",
         "surfaces": ["tools", "editing_studio", "hyperframes_studio", "chrome_sites"],
-        "tools": {"mode":"always_on","engine":"WebView2"},
+        "tools": {"mode":"always_on","engine":"CEF Chrome style","profile":"tools-cef-profile","route":"/tools"},
         "editing_studio": {"mode":"when_open","engine":"WebView2","profile":"dedicated"},
-        "hyperframes_studio": {"mode":"when_open","engine":"WebView2","profile":"hyperframes-studio-profile","url_assignment":"canonical_folder_port","port_base":13002,"identity_probe":"/__hyperframes_config"},
+        "hyperframes_studio": {"mode":"active_project_background","engine":"CEF Chrome style","profile":"hyperframes-studio-cef-profile","url_assignment":"canonical_folder_port","port_base":13002,"identity_probe":"/__hyperframes_config"},
         "chrome_sites": {"mode":"explicit_media_mode","manual_sign_in":"cdp_disabled"}
     })
 }
@@ -32,16 +31,33 @@ pub fn status() -> Result<Value, String> {
         "enabled": true,
         "mode": "per_surface",
         "surfaces": [
-            surface_status(&data_dir, "tools", "tools-profile"),
-            surface_status(&data_dir, "editing_studio", "editing-studio-profile"),
-            surface_status(&data_dir, "hyperframes_studio", "hyperframes-studio-profile"),
+            surface_status(&data_dir, "tools", "tools-cef-profile", "CEF Chrome style", true),
+            surface_status(&data_dir, "editing_studio", "editing-studio-profile", "WebView2", false),
+            surface_status(
+                &data_dir,
+                "hyperframes_studio",
+                "hyperframes-studio-cef-profile",
+                "CEF Chrome style",
+                true,
+            ),
             crate::sites::chrome_browser_status()
         ]
     }))
 }
 
-fn surface_status(data_dir: &Path, id: &str, profile: &str) -> Value {
-    let user_data_dir = data_dir.join(profile).join("EBWebView");
+fn surface_status(
+    data_dir: &Path,
+    id: &str,
+    profile: &str,
+    engine: &str,
+    cef_profile: bool,
+) -> Value {
+    let profile_dir = data_dir.join(profile);
+    let user_data_dir = if cef_profile {
+        profile_dir
+    } else {
+        profile_dir.join("EBWebView")
+    };
     let active_port_file = user_data_dir.join("DevToolsActivePort");
     let contents = fs::read_to_string(&active_port_file);
     let parsed = contents.ok().and_then(|contents| {
@@ -58,6 +74,7 @@ fn surface_status(data_dir: &Path, id: &str, profile: &str) -> Value {
         Some((port, websocket_path)) if cdp_endpoint_is_live(port, websocket_path.as_deref()) => {
             json!({
                 "id": id,
+                "engine": engine,
                 "cdp_access": "enabled",
                 "connection_status": "available",
                 "endpoint": format!("http://127.0.0.1:{port}"),
@@ -69,8 +86,9 @@ fn surface_status(data_dir: &Path, id: &str, profile: &str) -> Value {
         }
         _ => json!({
             "id": id,
+            "engine": engine,
             "cdp_access": "enabled",
-            "connection_status": "webview_not_started",
+            "connection_status": "browser_not_started",
             "endpoint": Value::Null,
             "port": Value::Null,
             "websocket_path": Value::Null,

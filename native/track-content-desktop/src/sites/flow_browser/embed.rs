@@ -4,7 +4,9 @@ pub(crate) mod protocol;
 use super::super::browser_tabs::PageState;
 use super::windows;
 use eframe::egui;
-use protocol::{Bounds, Command, Config, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore};
+use protocol::{
+    Bounds, Command, Config, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore, SurfacePolicy,
+};
 use protocol::{PROTOCOL_VERSION, PresentationPhase};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -81,6 +83,9 @@ fn validate_runtime(root: &Path) -> Result<RuntimeIdentity, String> {
         .and_then(|value| u32::try_from(value).ok());
     let cef = manifest.get("cef").and_then(serde_json::Value::as_str);
     let chromium = manifest.get("chromium").and_then(serde_json::Value::as_str);
+    let codec_distribution = manifest
+        .get("cef_distribution")
+        .and_then(serde_json::Value::as_str);
     let files = manifest.get("files").and_then(serde_json::Value::as_object);
     if manifest
         .get("schema_version")
@@ -94,9 +99,22 @@ fn validate_runtime(root: &Path) -> Result<RuntimeIdentity, String> {
             .and_then(serde_json::Value::as_str)
             != Some("x64")
         || manifest.get("sandbox").and_then(serde_json::Value::as_str) != Some("cef_bootstrap")
+        || manifest
+            .get("proprietary_codecs")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+        || manifest
+            .get("ffmpeg_branding")
+            .and_then(serde_json::Value::as_str)
+            != Some("Chrome")
+        || !codec_distribution.is_some_and(|distribution| {
+            distribution.starts_with(
+                "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal",
+            )
+        })
     {
         return Err(format!(
-            "Runtime CEF incompatible : manifeste {}, protocole attendu {}, CEF 154.0.34 / Chromium 154.0.8037.98.",
+            "Runtime CEF incompatible ou sans codecs H.264/AAC : manifeste {}, protocole attendu {}, CEF 154.0.34 / Chromium 154.0.8037.98.",
             manifest_path.display(),
             PROTOCOL_VERSION
         ));
@@ -279,10 +297,12 @@ pub(super) struct Component {
     ipc_connected: Arc<AtomicBool>,
     pub page: String,
     pages: Vec<PageInfo>,
+    navigation_states: std::collections::HashMap<PageId, (bool, bool, bool)>,
     active_page_id: Option<PageId>,
     sender: mpsc::SyncSender<Command>,
     events: mpsc::Receiver<Event>,
     bookmark_operation_results: VecDeque<BookmarkOperationResult>,
+    surface_events: VecDeque<Event>,
     restore_plan: Option<(Vec<PageState>, usize)>,
     restore_sent: bool,
     restore_pending: bool,
@@ -338,6 +358,53 @@ impl Component {
         controlled: bool,
         restore_plan: Option<(Vec<PageState>, usize)>,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
+        Self::start_with_options(
+            parent_window,
+            bounds,
+            profile,
+            url,
+            initial_session_id,
+            session_ids,
+            controlled,
+            restore_plan,
+            false,
+            None,
+        )
+    }
+
+    pub fn start_for_surface(
+        parent_window: u64,
+        bounds: Bounds,
+        profile: PathBuf,
+        url: String,
+        surface_policy: SurfacePolicy,
+    ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
+        Self::start_with_options(
+            parent_window,
+            bounds,
+            profile,
+            url,
+            "default".to_owned(),
+            vec!["default".to_owned()],
+            true,
+            None,
+            true,
+            Some(surface_policy),
+        )
+    }
+
+    fn start_with_options(
+        parent_window: u64,
+        bounds: Bounds,
+        profile: PathBuf,
+        url: String,
+        initial_session_id: String,
+        session_ids: Vec<String>,
+        controlled: bool,
+        restore_plan: Option<(Vec<PageState>, usize)>,
+        hide_chrome: bool,
+        surface_policy: Option<SurfacePolicy>,
+    ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         let executable = executable()?;
         let attempt_log_directory = new_attempt_log_directory(&profile)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
@@ -369,6 +436,8 @@ impl Component {
                     page_count: pages.len(),
                     active_index: *active_index,
                 }),
+            hide_chrome,
+            surface_policy,
         };
         let config_path = profile.join(format!("component-{}.json", uuid::Uuid::new_v4()));
         let mut file = OpenOptions::new()
@@ -435,10 +504,12 @@ impl Component {
                 ipc_connected,
                 page: String::new(),
                 pages: Vec::new(),
+                navigation_states: std::collections::HashMap::new(),
                 active_page_id: None,
                 sender,
                 events,
                 bookmark_operation_results: VecDeque::new(),
+                surface_events: VecDeque::new(),
                 restore_plan,
                 restore_sent: false,
                 restore_pending: false,
@@ -539,12 +610,28 @@ impl Component {
         self.bookmark_operation_results.drain(..).collect()
     }
 
+    pub fn take_surface_events(&mut self) -> Vec<Event> {
+        self.surface_events.drain(..).collect()
+    }
+
     pub fn pages(&self) -> &[PageInfo] {
         &self.pages
     }
 
     pub fn active_page_id(&self) -> Option<PageId> {
         self.active_page_id
+    }
+
+    pub fn navigation_state(&self, page_id: PageId) -> Option<(bool, bool, bool)> {
+        self.navigation_states.get(&page_id).copied()
+    }
+
+    pub fn active_target_id(&self) -> Option<&str> {
+        let active = self.active_page_id?;
+        self.pages
+            .iter()
+            .find(|page| page.id == active)
+            .and_then(|page| page.target_id.as_deref())
     }
 
     pub fn restore_pending(&self) -> bool {
@@ -733,6 +820,19 @@ impl Component {
                             .unwrap_or_default();
                     }
                 }
+                event @ Event::NavigationState {
+                    page_id,
+                    is_loading,
+                    can_go_back,
+                    can_go_forward,
+                } => {
+                    self.navigation_states
+                        .insert(page_id, (is_loading, can_go_back, can_go_forward));
+                    if self.surface_events.len() >= 64 {
+                        self.surface_events.pop_front();
+                    }
+                    self.surface_events.push_back(event);
+                }
                 Event::BookmarkOperationResult {
                     request_id,
                     item_id,
@@ -747,6 +847,16 @@ impl Component {
                             item_id,
                             error,
                         });
+                }
+                event @ (Event::NavigationBlocked { .. }
+                | Event::PopupBlocked { .. }
+                | Event::DownloadStarted { .. }
+                | Event::DownloadRejected { .. }
+                | Event::DownloadCompleted { .. }) => {
+                    if self.surface_events.len() >= 64 {
+                        self.surface_events.pop_front();
+                    }
+                    self.surface_events.push_back(event);
                 }
                 Event::PresentationChanged {
                     presentation_revision,
@@ -1090,11 +1200,14 @@ mod tests {
         }
         let manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 5,
+            "protocol_version": 6,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",
             "sandbox": "cef_bootstrap",
+            "proprietary_codecs": true,
+            "ffmpeg_branding": "Chrome",
+            "cef_distribution": "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal",
             "files": files,
         });
         fs::write(

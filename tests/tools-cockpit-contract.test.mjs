@@ -63,7 +63,7 @@ test("orphan recovery lists owner-wide blockers and opens archived projects in t
   assert.match(manager, /const \[filter, setFilter\] = useState<ProjectFilter>\(initialFilter\)/);
 });
 
-test("the tools home groups every module card exactly once from the typed catalog", async () => {
+test("the tools home separates historical tools while preserving the complete route catalog", async () => {
   const [dashboard, configuration, catalog] = await Promise.all([
     source("app/components/studio-tools-dashboard.tsx"),
     source("app/components/studio-shell-configuration.tsx"),
@@ -72,7 +72,8 @@ test("the tools home groups every module card exactly once from the typed catalo
   const optionsBlock = configuration.match(/const TOOL_OPTION_DETAILS: Record<StudioTool,[\s\S]*?\n};/)?.[0] || "";
   const groupsBlock = dashboard.match(/const groups:[\s\S]*?\n {4}\];/)?.[0] || "";
   const declared = [...optionsBlock.matchAll(/^\s*(?:"([^"]+)"|([a-z][a-z-]*))\s*:/gm)].map((match) => match[1] || match[2]);
-  const catalogIds = [...catalog.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  const catalogBlock = catalog.match(/export const TOOL_IDS = \[([\s\S]*?)\] as const;/)?.[1] || "";
+  const catalogIds = [...catalogBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
   const grouped = [...groupsBlock.matchAll(/keys:\s*\[([^\]]*)\]/g)]
     .flatMap((group) => [...group[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
 
@@ -80,8 +81,13 @@ test("the tools home groups every module card exactly once from the typed catalo
   assert.equal(new Set(declared).size, declared.length, "tool identifiers are unique");
   assert.deepEqual(declared, catalogIds, "every catalog ID has exactly one UI label in catalog order");
   assert.match(configuration, /TOOL_OPTIONS: Array[\s\S]*?TOOL_IDS\.map\(\(key\)/);
-  assert.equal(grouped.length, declared.length);
-  assert.deepEqual([...grouped].sort(), [...declared].sort());
+  const historical = ["hyperframes", "motion-hyperframes"];
+  assert.equal(grouped.length, declared.length - historical.length);
+  assert.equal(new Set(grouped).size, grouped.length);
+  assert.deepEqual([...grouped, ...historical].sort(), [...declared].sort());
+  assert.match(configuration, /return key === "hyperframes" \|\| key === "motion-hyperframes"/);
+  assert.match(dashboard, /HISTORICAL_TOOL_OPTIONS\.map/);
+  assert.ok(dashboard.indexOf('<summary>Maintenance') > dashboard.indexOf('tools-dashboard-groups'));
   assert.ok(grouped.includes("audio"));
   assert.ok(grouped.includes("media"));
 });

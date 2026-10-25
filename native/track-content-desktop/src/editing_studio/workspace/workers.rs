@@ -329,10 +329,16 @@ impl Workspace {
                         }
                     }
                 }
-                PlayerEvent::Error { code, .. } => {
-                    self.player_error = Some(format!(
-                        "Le lecteur n’a pas pu décoder cette version (code {code})."
-                    ))
+                PlayerEvent::Error { code, message, .. } => {
+                    self.player_error = Some(
+                        message
+                            .filter(|value| !value.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "Le lecteur n’a pas pu décoder cette version (code {code})."
+                                )
+                            }),
+                    )
                 }
                 PlayerEvent::Ended { media_time, .. } => {
                     self.current_time_seconds = media_time;

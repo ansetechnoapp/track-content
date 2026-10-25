@@ -34,6 +34,8 @@ mod editing_studio_design_ui;
 mod editing_studio_editor_ui;
 #[path = "app/editing_studio_render_ui.rs"]
 mod editing_studio_render_ui;
+#[path = "app/editing_studio_rush_ui.rs"]
+mod editing_studio_rush_ui;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
 #[path = "app/editing_studio_ui.rs"]
@@ -60,10 +62,10 @@ mod native_titlebar;
 mod production_ui;
 #[path = "app/project_media_ui.rs"]
 mod project_media_ui;
-#[path = "app/project_state.rs"]
-mod project_state;
 #[path = "app/project_selector_ui.rs"]
 mod project_selector_ui;
+#[path = "app/project_state.rs"]
+mod project_state;
 #[path = "app/quiz_video_ui.rs"]
 mod quiz_video_ui;
 #[path = "app/run_state.rs"]
@@ -653,17 +655,35 @@ enum Screen {
     Import,
 }
 
+pub(crate) use crate::sites::BrowserSurface;
+
 #[derive(Clone)]
 struct WorkspaceTab {
     screen: Screen,
+    browser_surface: BrowserSurface,
     selected_tool_id: Option<String>,
     selected_reference_id: Option<String>,
 }
 
 impl WorkspaceTab {
     fn for_screen(screen: Screen) -> Self {
+        let (screen, browser_surface) = match screen {
+            Screen::Tools => (Screen::Browser, BrowserSurface::Tools),
+            Screen::HyperframesStudio => (Screen::Browser, BrowserSurface::HyperframesStudio),
+            screen => (screen, BrowserSurface::Navigator),
+        };
         Self {
             screen,
+            browser_surface,
+            selected_tool_id: None,
+            selected_reference_id: None,
+        }
+    }
+
+    fn browser(surface: BrowserSurface) -> Self {
+        Self {
+            screen: Screen::Browser,
+            browser_surface: surface,
             selected_tool_id: None,
             selected_reference_id: None,
         }
@@ -672,6 +692,7 @@ impl WorkspaceTab {
     fn module(tool_id: &str) -> Self {
         Self {
             screen: Screen::Module,
+            browser_surface: BrowserSurface::Navigator,
             selected_tool_id: Some(tool_id.to_owned()),
             selected_reference_id: None,
         }
@@ -680,6 +701,7 @@ impl WorkspaceTab {
     fn reference(reference_id: &str) -> Self {
         Self {
             screen: Screen::Reference,
+            browser_surface: BrowserSurface::Navigator,
             selected_tool_id: None,
             selected_reference_id: Some(reference_id.to_owned()),
         }
@@ -3516,6 +3538,7 @@ impl eframe::App for TrackContentApp {
         self.shell.ui_appearance.apply(ctx);
         crate::ui_theme::configure(ctx, self.shell.ui_density);
         let screen_at_update_start = self.shell.screen;
+        let tools_surface_at_update_start = self.tools_surface_active();
         let mut tools_departure_authorized = false;
         if let Some(ready) = self
             .workspaces
@@ -3523,28 +3546,38 @@ impl eframe::App for TrackContentApp {
             .take_surface_change_result()
         {
             if let Some(destination) = self.workspaces.pending_screen_after_tools.take() {
+                let pending_browser_surface =
+                    self.workspaces.pending_browser_surface_after_tools.take();
                 if ready {
                     if let Some(index) = self.workspaces.pending_close_tab_after_tools.take() {
                         self.workspaces.pending_tab_after_tools = None;
                         self.close_tab_now(index);
                     } else if let Some(index) = self.workspaces.pending_tab_after_tools.take() {
+                        if self.shell.open_tabs[index].screen == Screen::Browser {
+                            if let Some(surface) = pending_browser_surface {
+                                self.shell.open_tabs[index].browser_surface = surface;
+                            }
+                        }
                         self.activate_tab(index);
                     } else {
-                        self.open_or_focus_tab(WorkspaceTab::for_screen(destination));
+                        let target = pending_browser_surface
+                            .map(WorkspaceTab::browser)
+                            .unwrap_or_else(|| WorkspaceTab::for_screen(destination));
+                        self.open_or_focus_tab(target);
                     }
                     if let Some(tab) = self.workspaces.panel.pending_tab.take() {
                         self.workspaces.panel.activate(tab);
                     }
                     tools_departure_authorized = true;
                 } else {
-                    self.shell.screen = Screen::Tools;
+                    self.restore_tools_surface(screen_at_update_start);
                     self.workspaces.panel.pending_tab = None;
                     self.workspaces.pending_tab_after_tools = None;
                     self.workspaces.pending_close_tab_after_tools = None;
                 }
             }
         }
-        if self.shell.screen == Screen::Tools
+        if self.tools_surface_active()
             && self.workspaces.panel.active_tab == RightPanelTab::Browser
             && self.workspaces.panel.pending_tab != Some(RightPanelTab::Browser)
         {
@@ -3734,7 +3767,7 @@ impl eframe::App for TrackContentApp {
         {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        if self.shell.screen == Screen::Tools
+        if self.tools_surface_active()
             || (self.workspaces.panel.expanded
                 && (!self.shell.layout_preferences.panel_visible
                     || !self.right_panel_has_content()))
@@ -3748,7 +3781,7 @@ impl eframe::App for TrackContentApp {
             Screen::Tools | Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
         ) {
             self.navigation_rail(ctx);
-            if self.shell.screen != Screen::Tools && effective_layout.navigation_visible {
+            if !self.tools_surface_active() && effective_layout.navigation_visible {
                 if let Some(width) =
                     self.sidebar(ctx, self.shell.layout_preferences.navigation_width)
                 {
@@ -3890,7 +3923,11 @@ impl eframe::App for TrackContentApp {
                             .ui(ui, &mut self.workspaces.webview_host);
                     }
                     Screen::Browser => {
-                        sites_browser_rect = self.browser_screen(ui);
+                        (
+                            sites_browser_rect,
+                            tools_browser_rect,
+                            hyperframes_browser_rect,
+                        ) = self.browser_workspace_screen(ui, ctx);
                         if self.workspaces.sites_workspace.take_sites_screen_request() {
                             self.navigate_to_primary(Screen::Sites);
                         }
@@ -3903,10 +3940,11 @@ impl eframe::App for TrackContentApp {
                         ) = self.editing_studio_screen(ui, ctx);
                     }
                     Screen::HyperframesStudio => {
-                        hyperframes_browser_rect = self
-                            .workspaces
-                            .hyperframes_studio
-                            .ui(ui, &self.shell.project_id);
+                        hyperframes_browser_rect = self.workspaces.hyperframes_studio.ui(
+                            ui,
+                            &self.shell.project_id,
+                            false,
+                        );
                     }
                     Screen::Sites => {
                         self.workspaces
@@ -4006,11 +4044,11 @@ impl eframe::App for TrackContentApp {
                 500
             }));
         }
-        if screen_at_update_start == Screen::Tools && self.shell.screen != Screen::Tools {
+        if tools_surface_at_update_start && !self.tools_surface_active() {
             if tools_departure_authorized {
                 // The pending destination was applied only after a positive Tools lifecycle receipt.
             } else if self.workspaces.pending_screen_after_tools.is_some() {
-                self.shell.screen = Screen::Tools;
+                self.restore_tools_surface(screen_at_update_start);
             } else if self
                 .workspaces
                 .tools_web_workspace
@@ -4019,7 +4057,7 @@ impl eframe::App for TrackContentApp {
                 // The departure is safe immediately when no Tools view exists.
             } else {
                 self.workspaces.pending_screen_after_tools = Some(self.shell.screen);
-                self.shell.screen = Screen::Tools;
+                self.restore_tools_surface(screen_at_update_start);
             }
         }
         if self.workspaces.tools_web_workspace.needs_polling()
@@ -4035,20 +4073,29 @@ impl eframe::App for TrackContentApp {
         );
         #[cfg(windows)]
         {
-            let overlay_open = self.shell.primary_section_popup_open
-                || self.shell.active_project_selector_popup_open;
-            self.workspaces.tools_web_workspace.set_overlay_open(overlay_open);
-            self.workspaces.hyperframes_studio.set_overlay_open(overlay_open);
+            // The primary "Espace" selector stays in the shell header, outside
+            // the CEF viewport. Match Navigator and hide these views only for
+            // the project picker, which can cover embedded page content.
+            let overlay_open = self.shell.active_project_selector_popup_open;
+            self.workspaces
+                .tools_web_workspace
+                .set_overlay_open(overlay_open);
+            self.workspaces
+                .hyperframes_studio
+                .set_overlay_open(overlay_open);
         }
         #[cfg(windows)]
-        self.workspaces.hyperframes_studio.set_active_project(
-            &self.shell.project_id,
-            &mut self.workspaces.webview_host,
-        );
+        self.workspaces
+            .hyperframes_studio
+            .set_active_project(&self.shell.project_id, &mut self.workspaces.webview_host);
+        self.workspaces.webview_host.poll_all_cef(ctx);
         self.workspaces.hyperframes_studio.sync_browser(
             ctx,
             frame,
-            self.shell.screen == Screen::HyperframesStudio && !self.workspaces.panel.expanded,
+            (self.shell.screen == Screen::HyperframesStudio
+                || (self.shell.screen == Screen::Browser
+                    && self.shell.browser_surface == BrowserSurface::HyperframesStudio))
+                && !self.workspaces.panel.expanded,
             hyperframes_browser_rect,
             &mut self.workspaces.webview_host,
         );
@@ -4056,11 +4103,12 @@ impl eframe::App for TrackContentApp {
             && self.workspaces.panel.active_tab == RightPanelTab::Browser
             && self.workspaces.panel.browser_open
             && self.workspaces.panel.is_tab_open(RightPanelTab::Browser)
-            && self.shell.screen != Screen::Tools
+            && !self.tools_surface_active()
             && self.shell.screen != Screen::Browser
             && self.shell.screen != Screen::HyperframesStudio;
         if browser_in_right_panel {
             self.workspaces.tools_web_workspace.sync_browser(
+                ctx,
                 frame,
                 false,
                 None,
@@ -4071,11 +4119,13 @@ impl eframe::App for TrackContentApp {
                 frame,
                 true,
                 sites_browser_rect,
-                self.shell.primary_section_popup_open || self.shell.active_project_selector_popup_open,
+                self.shell.primary_section_popup_open
+                    || self.shell.active_project_selector_popup_open,
                 &mut self.workspaces.webview_host,
             );
         } else {
-            let browser_full_screen = self.shell.screen == Screen::Browser;
+            let browser_full_screen = self.shell.screen == Screen::Browser
+                && self.shell.browser_surface == BrowserSurface::Navigator;
             let browser_rect = if browser_full_screen {
                 sites_browser_rect
             } else {
@@ -4086,15 +4136,58 @@ impl eframe::App for TrackContentApp {
                 frame,
                 browser_full_screen,
                 browser_rect,
-                self.shell.primary_section_popup_open || self.shell.active_project_selector_popup_open,
+                self.shell.primary_section_popup_open
+                    || self.shell.active_project_selector_popup_open,
                 &mut self.workspaces.webview_host,
             );
             self.workspaces.tools_web_workspace.sync_browser(
+                ctx,
                 frame,
-                self.shell.screen == Screen::Tools,
+                self.tools_surface_active(),
                 tools_browser_rect,
                 &mut self.workspaces.webview_host,
             );
+        }
+        let tools_error_events = self
+            .workspaces
+            .tools_web_workspace
+            .take_browser_error_feedback();
+        let hyperframes_error_events = self
+            .workspaces
+            .hyperframes_studio
+            .take_browser_error_feedback();
+        let tools_state_errors = self
+            .workspaces
+            .tools_web_workspace
+            .current_browser_state_errors();
+        let hyperframes_state_errors = self
+            .workspaces
+            .hyperframes_studio
+            .current_browser_state_errors();
+        let sites_workspace = &mut self.workspaces.sites_workspace;
+        let mut browser_feedback_changed = false;
+        for message in tools_error_events {
+            browser_feedback_changed |= sites_workspace.push_integrated_browser_error_event(
+                crate::sites::IntegratedBrowserErrorSource::Tools,
+                message,
+            );
+        }
+        for message in hyperframes_error_events {
+            browser_feedback_changed |= sites_workspace.push_integrated_browser_error_event(
+                crate::sites::IntegratedBrowserErrorSource::HyperframesStudio,
+                message,
+            );
+        }
+        browser_feedback_changed |= sites_workspace.replace_integrated_browser_error_state(
+            crate::sites::IntegratedBrowserErrorSource::Tools,
+            tools_state_errors,
+        );
+        browser_feedback_changed |= sites_workspace.replace_integrated_browser_error_state(
+            crate::sites::IntegratedBrowserErrorSource::HyperframesStudio,
+            hyperframes_state_errors,
+        );
+        if browser_feedback_changed {
+            ctx.request_repaint();
         }
         let audio_workspace_open = self.shell.screen == Screen::Module
             && self.shell.selected_tool_id == "audio"

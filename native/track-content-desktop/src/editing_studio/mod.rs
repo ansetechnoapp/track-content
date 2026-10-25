@@ -7,6 +7,7 @@ mod media;
 mod media_server;
 mod player;
 mod store;
+mod timeline_edit;
 mod workspace;
 
 pub use composition::{
@@ -26,6 +27,7 @@ pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,
 };
+pub use timeline_edit::TimelineEdit;
 pub use workspace::TimelineDragMode;
 pub use workspace::{
     CompositionEditorState, CorrectionReview, DesignAnchorTool, ReviewFilter, Workspace,

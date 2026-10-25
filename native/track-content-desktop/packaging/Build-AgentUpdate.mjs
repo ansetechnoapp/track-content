@@ -30,6 +30,7 @@ if (runtimeDirectory && !runtimeDirectory.toLowerCase().startsWith(`${updatesRoo
   throw new Error('--runtime-dir doit rester sous native/track-content-desktop/target/agent-updates/.');
 }
 const protocolVersion = 5;
+const cefRuntimeProtocolVersion = 6;
 const runtimeStorageFormat = 'copy-isolated-v1';
 
 async function sha256(file) {
@@ -45,10 +46,10 @@ async function validateRuntime(directory, requireCodecBuild = false) {
   } catch (error) {
     throw new Error(`Runtime CEF absent ou illisible dans ${directory} : ${error.message}`);
   }
-  if (manifest.schema_version !== 2 || manifest.protocol_version !== protocolVersion
+  if (manifest.schema_version !== 2 || manifest.protocol_version !== cefRuntimeProtocolVersion
       || manifest.cef !== '154.0.34' || manifest.chromium !== '154.0.8037.98'
       || manifest.architecture !== 'x64' || manifest.sandbox !== 'cef_bootstrap') {
-    throw new Error(`Runtime CEF incompatible dans ${directory}; protocole ${protocolVersion} et manifeste schema 2 requis.`);
+    throw new Error(`Runtime CEF incompatible dans ${directory}; protocole ${cefRuntimeProtocolVersion} et manifeste schema 2 requis.`);
   }
   if (requireCodecBuild && (manifest.proprietary_codecs !== true || manifest.ffmpeg_branding !== 'Chrome'
       || !String(manifest.cef_distribution || '').startsWith('cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal'))) {

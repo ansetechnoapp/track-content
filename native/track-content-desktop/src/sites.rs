@@ -33,15 +33,25 @@ mod dock_ui_tests;
 mod favorites_panel;
 #[path = "sites/jobs_poll.rs"]
 mod jobs_poll;
-#[path = "sites/workspace_layout.rs"]
-mod workspace_layout;
-#[cfg(windows)]
 #[path = "sites/navigator_error_feedback.rs"]
 mod navigator_error_feedback;
+pub use navigator_error_feedback::IntegratedBrowserErrorSource;
+use navigator_error_feedback::{
+    BrowserErrorMessage, BrowserErrorPersistence, BrowserErrorSource, append_browser_error,
+    should_show_browser_retry,
+};
+#[path = "sites/workspace_layout.rs"]
+mod workspace_layout;
 use bookmarks::normalize_navigation_url;
 #[cfg(windows)]
 #[path = "sites/flow_browser.rs"]
 mod flow_browser;
+#[cfg(windows)]
+pub(crate) use flow_browser::embed::protocol::{
+    Event as CefSurfaceEvent, SurfacePolicy as CefSurfacePolicy,
+};
+#[cfg(windows)]
+pub(crate) use flow_browser::{CefBridgeEvent, CefLocalSurface};
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
@@ -59,6 +69,346 @@ const NAVIGATOR_PLUM_PILL: egui::Color32 = egui::Color32::from_rgb(69, 53, 75);
 const NAVIGATOR_CORAL: egui::Color32 = egui::Color32::from_rgb(239, 127, 112);
 const NAVIGATOR_TEXT: egui::Color32 = egui::Color32::from_rgb(49, 39, 53);
 const NAVIGATOR_MUTED: egui::Color32 = egui::Color32::from_rgb(112, 101, 114);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BrowserSurface {
+    #[default]
+    Navigator,
+    Tools,
+    HyperframesStudio,
+}
+
+pub(crate) fn browser_workspace_surface_picker(
+    ui: &mut egui::Ui,
+    active_surface: BrowserSurface,
+) -> Option<BrowserSurface> {
+    let items = [
+        (
+            BrowserSurface::Navigator,
+            crate::shell_icons::Icon::Browser,
+            "Navigateur",
+            "Web et sessions",
+            "Profils, onglets, favoris et navigation web.",
+        ),
+        (
+            BrowserSurface::Tools,
+            crate::shell_icons::Icon::Tools,
+            "Outils web",
+            "Production web",
+            "Supervision locale et interface /tools.",
+        ),
+        (
+            BrowserSurface::HyperframesStudio,
+            crate::shell_icons::Icon::Play,
+            "HyperFrames Studio",
+            "Composition vidéo",
+            "Studio de composition du projet actif.",
+        ),
+    ];
+    let label = items
+        .iter()
+        .find(|(surface, ..)| *surface == active_surface)
+        .map(|(_, _, label, ..)| *label)
+        .unwrap_or("Navigateur");
+    let trigger_width = ui.available_width().max(0.0);
+    let compact_trigger = trigger_width < 110.0;
+    let (trigger_rect, trigger_response) =
+        ui.allocate_exact_size(egui::vec2(trigger_width, 42.0), egui::Sense::click());
+    let trigger_response = trigger_response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("Choisir un écran — {label}"));
+    trigger_response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(
+            egui::WidgetType::ComboBox,
+            ui.is_enabled(),
+            "Sélecteur d’écran",
+        );
+        info.current_text_value = Some(label.to_owned());
+        info
+    });
+    let hovered = trigger_response.hovered();
+    let keyboard_focused = trigger_response.has_focus();
+    let selected_fill = ui.visuals().selection.bg_fill;
+    let selected_stroke = ui.visuals().selection.stroke;
+    let text_color = ui.visuals().text_color();
+    let weak_text_color = ui.visuals().weak_text_color();
+    let relative_luminance = |color: egui::Color32| {
+        let channel = |value: u8| {
+            let srgb = f32::from(value) / 255.0;
+            if srgb <= 0.04045 {
+                srgb / 12.92
+            } else {
+                ((srgb + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    };
+    let fill_luminance = relative_luminance(selected_fill);
+    let stroke_luminance = relative_luminance(selected_stroke.color);
+    let selected_text_color = if (stroke_luminance.max(fill_luminance) + 0.05)
+        / (stroke_luminance.min(fill_luminance) + 0.05)
+        >= 4.5
+    {
+        selected_stroke.color
+    } else if fill_luminance < 0.5 {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::BLACK
+    };
+    let trigger_fill = if hovered {
+        ui.visuals().widgets.hovered.bg_fill
+    } else if keyboard_focused {
+        ui.visuals().widgets.active.bg_fill
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let trigger_stroke = if hovered || keyboard_focused {
+        selected_stroke
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    let painter = ui.painter();
+    painter.rect_filled(trigger_rect, egui::CornerRadius::same(7), trigger_fill);
+    painter.rect_stroke(
+        trigger_rect,
+        egui::CornerRadius::same(7),
+        trigger_stroke,
+        egui::StrokeKind::Inside,
+    );
+
+    let icon_rect = if compact_trigger {
+        egui::Rect::from_center_size(
+            egui::pos2(trigger_rect.center().x, trigger_rect.top() + 16.0),
+            egui::vec2(22.0, 22.0),
+        )
+    } else {
+        egui::Rect::from_min_size(
+            egui::pos2(trigger_rect.left() + 6.0, trigger_rect.center().y - 13.0),
+            egui::vec2(26.0, 26.0),
+        )
+    };
+    painter.rect_filled(
+        icon_rect,
+        egui::CornerRadius::same(7),
+        egui::Color32::from_rgb(83, 119, 70),
+    );
+    if let Some((_, icon, ..)) = items
+        .iter()
+        .find(|(surface, ..)| *surface == active_surface)
+    {
+        crate::shell_icons::paint(
+            painter,
+            icon_rect.shrink(if compact_trigger { 4.0 } else { 5.0 }),
+            *icon,
+            egui::Color32::WHITE,
+        );
+    }
+    if !compact_trigger {
+        let title_rect = egui::Rect::from_min_max(
+            egui::pos2(icon_rect.right() + 7.0, trigger_rect.top()),
+            egui::pos2(trigger_rect.right() - 26.0, trigger_rect.bottom()),
+        );
+        let font_id = egui::FontId::proportional(11.8);
+        let labels: &[&str] = match active_surface {
+            BrowserSurface::Navigator => &["Navigateur", "Nav."],
+            BrowserSurface::Tools => &["Outils web", "Outils", "Web"],
+            BrowserSurface::HyperframesStudio => {
+                &["HyperFrames Studio", "HyperFrames", "HF Studio", "HF"]
+            }
+        };
+        let display_label = labels.iter().find(|candidate| {
+            painter
+                .layout_no_wrap(candidate.to_string(), font_id.clone(), text_color)
+                .size()
+                .x
+                <= title_rect.width()
+        });
+        if let Some(display_label) = display_label {
+            painter.with_clip_rect(title_rect).text(
+                title_rect.left_center(),
+                egui::Align2::LEFT_CENTER,
+                *display_label,
+                font_id,
+                text_color,
+            );
+        }
+    }
+    let chevron_rect = if compact_trigger {
+        egui::Rect::from_center_size(
+            egui::pos2(trigger_rect.center().x, trigger_rect.bottom() - 6.0),
+            egui::vec2(10.0, 8.0),
+        )
+    } else {
+        egui::Rect::from_center_size(
+            egui::pos2(trigger_rect.right() - 14.0, trigger_rect.center().y),
+            egui::vec2(13.0, 13.0),
+        )
+    };
+    crate::shell_icons::paint(
+        painter,
+        chevron_rect,
+        crate::shell_icons::Icon::ChevronDown,
+        ui.visuals().weak_text_color(),
+    );
+
+    let ctx = ui.ctx().clone();
+    let popup_rect_id = egui::Id::new("browser-workspace-surface-picker-popup-rect");
+    let keyboard_open_id = egui::Id::new("browser-workspace-surface-picker-keyboard-open");
+    let dismissed_id = egui::Id::new("browser-workspace-surface-picker-dismissed");
+    let previous_popup_rect = ctx.data(|data| data.get_temp::<egui::Rect>(popup_rect_id));
+    let pointer_inside_menu = ctx
+        .pointer_hover_pos()
+        .is_some_and(|position| previous_popup_rect.is_some_and(|rect| rect.contains(position)));
+    let mut dismissed = ctx
+        .data(|data| data.get_temp::<bool>(dismissed_id))
+        .unwrap_or(false);
+    if !hovered && !pointer_inside_menu {
+        dismissed = false;
+    }
+    let mut keyboard_open = ctx
+        .data(|data| data.get_temp::<bool>(keyboard_open_id))
+        .unwrap_or(false);
+    if keyboard_focused
+        && ctx.input(|input| {
+            input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space)
+        })
+    {
+        keyboard_open = !keyboard_open;
+    }
+    let escape_pressed = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    if escape_pressed {
+        keyboard_open = false;
+        dismissed = true;
+    }
+    if trigger_response.clicked() {
+        dismissed = false;
+    }
+    let menu_open = !dismissed
+        && (hovered || pointer_inside_menu || trigger_response.clicked() || keyboard_open);
+    if !menu_open {
+        ctx.data_mut(|data| {
+            data.remove::<egui::Rect>(popup_rect_id);
+            data.insert_temp(keyboard_open_id, false);
+            data.insert_temp(dismissed_id, dismissed);
+        });
+        return None;
+    }
+
+    let menu_width = if compact_trigger {
+        trigger_rect.width()
+    } else {
+        trigger_rect.width() + 10.0
+    };
+    let mut requested = None;
+    let mut menu_has_focus = false;
+    let popup = egui::Area::new(egui::Id::new("browser-workspace-surface-picker-menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(trigger_rect.left_bottom())
+        .movable(false)
+        .interactable(true)
+        .constrain(true)
+        .default_width(menu_width)
+        .show(&ctx, |menu| {
+            egui::Frame::popup(menu.style())
+                .inner_margin(egui::Margin::same(5))
+                .show(menu, |options| {
+                    options.set_min_width((menu_width - 10.0).max(0.0));
+                    options.set_max_width((menu_width - 10.0).max(0.0));
+                    options.spacing_mut().item_spacing = egui::vec2(0.0, 3.0);
+                    for (surface, icon, label, subtitle, description) in items {
+                        let row_width = options.available_width().max(0.0);
+                        let (row_rect, response) = options
+                            .allocate_exact_size(egui::vec2(row_width, 42.0), egui::Sense::click());
+                        let response = response
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(format!("{label} — {subtitle}\n{description}"));
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::SelectableLabel,
+                                options.is_enabled(),
+                                active_surface == surface,
+                                label,
+                            )
+                        });
+                        menu_has_focus |= response.has_focus();
+                        let selected = active_surface == surface;
+                        let fill = if selected {
+                            selected_fill
+                        } else if response.hovered() || response.has_focus() {
+                            options.visuals().widgets.hovered.bg_fill
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        };
+                        if fill != egui::Color32::TRANSPARENT {
+                            options.painter().rect_filled(
+                                row_rect,
+                                egui::CornerRadius::same(5),
+                                fill,
+                            );
+                        }
+                        if selected {
+                            options.painter().rect_stroke(
+                                row_rect,
+                                egui::CornerRadius::same(5),
+                                selected_stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        let color = if selected {
+                            selected_text_color
+                        } else {
+                            text_color
+                        };
+                        let item_icon_rect = egui::Rect::from_center_size(
+                            if compact_trigger {
+                                row_rect.center()
+                            } else {
+                                egui::pos2(row_rect.left() + 16.0, row_rect.center().y)
+                            },
+                            egui::vec2(18.0, 18.0),
+                        );
+                        crate::shell_icons::paint(options.painter(), item_icon_rect, icon, color);
+                        let text_left = item_icon_rect.right() + 7.0;
+                        let title_color = color;
+                        let subtitle_color = if selected {
+                            color.gamma_multiply(0.78)
+                        } else {
+                            weak_text_color
+                        };
+                        if !compact_trigger {
+                            options.painter().text(
+                                egui::pos2(text_left, row_rect.top() + 13.0),
+                                egui::Align2::LEFT_CENTER,
+                                label,
+                                egui::FontId::proportional(11.5),
+                                title_color,
+                            );
+                            options.painter().text(
+                                egui::pos2(text_left, row_rect.top() + 29.0),
+                                egui::Align2::LEFT_CENTER,
+                                subtitle,
+                                egui::FontId::proportional(9.5),
+                                subtitle_color,
+                            );
+                        }
+                        if response.clicked() {
+                            requested = Some(surface);
+                        }
+                    }
+                });
+        });
+    keyboard_open = !escape_pressed
+        && requested.is_none()
+        && ((keyboard_open && trigger_response.has_focus()) || menu_has_focus);
+    ctx.data_mut(|data| {
+        data.insert_temp(popup_rect_id, popup.response.rect);
+        data.insert_temp(keyboard_open_id, keyboard_open);
+        data.insert_temp(dismissed_id, dismissed);
+    });
+    requested
+}
+
+pub(crate) const BROWSER_WORKSPACE_COLLAPSED_RAIL_WIDTH: f32 = 40.0;
 #[cfg(windows)]
 const BROWSER_FLOW_CONTEXT_INLINE_WIDTH: f32 = 1200.0;
 const BROWSER_HEADER_ACTIONS_WITH_FLOW_WIDTH: f32 = 490.0;
@@ -75,13 +425,6 @@ const BROWSER_FLOW_TOOLBAR_STACK_BREAKPOINT: f32 = 422.0;
 const BROWSER_FLOW_TOOLBAR_SINGLE_ROW_HEIGHT: f32 = 66.0;
 #[cfg(windows)]
 const BROWSER_FLOW_TOOLBAR_STACKED_HEIGHT: f32 = 96.0;
-
-fn append_unique_browser_error(messages: &mut Vec<String>, message: &str) {
-    let message = message.trim();
-    if !message.is_empty() && !messages.iter().any(|existing| existing == message) {
-        messages.push(message.to_owned());
-    }
-}
 
 fn bookmark_operation_error(error: String) -> String {
     match error.as_str() {
@@ -191,6 +534,24 @@ fn browser_tabs_layout_for_width(
     );
     let viewport = egui::Rect::from_min_max(egui::pos2(tabs.right(), rect.top()), rect.max);
     (wide, tabs, viewport)
+}
+
+fn browser_workspace_layout_for_width(
+    rect: egui::Rect,
+    preferred_width: f32,
+    workspace_rail_collapsed: bool,
+) -> (bool, egui::Rect, egui::Rect) {
+    if !workspace_rail_collapsed {
+        return browser_tabs_layout_for_width(rect, preferred_width);
+    }
+
+    let rail_width = rect.width().min(BROWSER_WORKSPACE_COLLAPSED_RAIL_WIDTH);
+    let rail_rect = egui::Rect::from_min_max(
+        rect.min,
+        egui::pos2(rect.left() + rail_width, rect.bottom()),
+    );
+    let viewport_rect = egui::Rect::from_min_max(rail_rect.right_top(), rect.max);
+    (true, rail_rect, viewport_rect)
 }
 
 #[cfg(windows)]
@@ -2197,8 +2558,10 @@ pub struct Workspace {
     last_database_error: Option<(String, String, std::time::Instant)>,
     last_notice: Option<String>,
     last_error: Option<String>,
-    dismissed_browser_errors: Vec<String>,
+    integrated_browser_errors: Vec<BrowserErrorMessage>,
+    dismissed_browser_errors: Vec<BrowserErrorMessage>,
     database_error_message: Option<String>,
+    browser_workspace_rail_collapsed: bool,
     #[cfg(windows)]
     browser: EmbeddedBrowser,
     #[cfg(windows)]
@@ -2266,8 +2629,10 @@ impl Default for Workspace {
             last_database_error: None,
             last_notice: None,
             last_error: None,
+            integrated_browser_errors: Vec::new(),
             dismissed_browser_errors: Vec::new(),
             database_error_message: None,
+            browser_workspace_rail_collapsed: false,
             #[cfg(windows)]
             browser: EmbeddedBrowser::default(),
             #[cfg(windows)]
@@ -2293,18 +2658,163 @@ impl Default for Workspace {
 }
 
 impl Workspace {
-    fn browser_error_messages(&self) -> Vec<String> {
+    pub(crate) fn browser_workspace_rail_collapsed(&self) -> bool {
+        self.browser_workspace_rail_collapsed
+    }
+
+    pub(crate) fn toggle_browser_workspace_rail(&mut self) {
+        self.browser_workspace_rail_collapsed = !self.browser_workspace_rail_collapsed;
+        #[cfg(windows)]
+        self.browser_tab_rail.close_workspace_popovers();
+    }
+
+    #[cfg(feature = "gui-diagnostics")]
+    pub(crate) fn set_browser_workspace_rail_collapsed_for_diagnostic(&mut self) {
+        self.browser_workspace_rail_collapsed = true;
+    }
+
+    pub fn push_integrated_browser_error_event(
+        &mut self,
+        source: IntegratedBrowserErrorSource,
+        message: impl Into<String>,
+    ) -> bool {
+        let message = message.into();
+        let source = BrowserErrorSource::from(source);
+        if self.integrated_browser_errors.iter().any(|existing| {
+            existing.source == source
+                && existing.message == message
+                && existing.persistence == BrowserErrorPersistence::Active
+        }) {
+            return false;
+        }
+        let before = self.integrated_browser_errors.len();
+        append_browser_error(
+            &mut self.integrated_browser_errors,
+            source,
+            message.clone(),
+            &message,
+            BrowserErrorPersistence::Event,
+        );
+        if self.integrated_browser_errors.len() == before {
+            return false;
+        }
+        if self.integrated_browser_errors.len() > 24 {
+            while self.integrated_browser_errors.len() > 24 {
+                let Some(index) = self
+                    .integrated_browser_errors
+                    .iter()
+                    .position(|entry| entry.persistence == BrowserErrorPersistence::Event)
+                else {
+                    break;
+                };
+                self.integrated_browser_errors.remove(index);
+            }
+        }
+        true
+    }
+
+    pub fn replace_integrated_browser_error_state(
+        &mut self,
+        source: IntegratedBrowserErrorSource,
+        messages: impl IntoIterator<Item = String>,
+    ) -> bool {
+        let source = BrowserErrorSource::from(source);
+        let previous = self
+            .integrated_browser_errors
+            .iter()
+            .filter(|entry| {
+                entry.source == source && entry.persistence == BrowserErrorPersistence::Active
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut current = Vec::new();
+        for message in messages {
+            append_browser_error(
+                &mut current,
+                source,
+                message.clone(),
+                &message,
+                BrowserErrorPersistence::Active,
+            );
+        }
+        self.integrated_browser_errors.retain(|entry| {
+            entry.source != source || entry.persistence != BrowserErrorPersistence::Active
+        });
+        for active in &current {
+            self.integrated_browser_errors.retain(|entry| {
+                !(entry.source == source
+                    && entry.persistence == BrowserErrorPersistence::Event
+                    && entry.message == active.message)
+            });
+        }
+        self.integrated_browser_errors
+            .extend(current.iter().cloned());
+        self.prune_dismissed_browser_errors();
+        previous != current
+    }
+
+    fn dismiss_browser_errors(&mut self, messages: &[BrowserErrorMessage]) {
+        for message in messages {
+            match message.persistence {
+                BrowserErrorPersistence::Event => self
+                    .integrated_browser_errors
+                    .retain(|entry| entry != message),
+                BrowserErrorPersistence::Active => {
+                    if !self.dismissed_browser_errors.contains(message) {
+                        self.dismissed_browser_errors.push(message.clone());
+                    }
+                }
+            }
+        }
+        self.prune_dismissed_browser_errors();
+    }
+
+    fn browser_error_messages(&self) -> Vec<BrowserErrorMessage> {
         let mut messages = Vec::new();
         if let Some(error) = self.last_error.as_deref() {
-            append_unique_browser_error(&mut messages, error);
+            #[cfg(windows)]
+            let flow_owned = self
+                .flow_browser
+                .error_feedback_messages()
+                .iter()
+                .any(|flow_error| flow_error == error);
+            #[cfg(not(windows))]
+            let flow_owned = false;
+            if !flow_owned {
+                append_browser_error(
+                    &mut messages,
+                    BrowserErrorSource::Navigator,
+                    format!("navigator:last-error:{error}"),
+                    error,
+                    BrowserErrorPersistence::Active,
+                );
+            }
+        }
+        for error in &self.integrated_browser_errors {
+            append_browser_error(
+                &mut messages,
+                error.source,
+                error.key.clone(),
+                &error.message,
+                error.persistence,
+            );
         }
         let bookmarks = self.bookmarks_sync.snapshot();
         if let Some(error) = bookmarks.last_error.as_deref() {
-            append_unique_browser_error(&mut messages, error);
-        } else if matches!(bookmarks.state, "stale" | "unavailable") {
-            append_unique_browser_error(
+            append_browser_error(
                 &mut messages,
+                BrowserErrorSource::Navigator,
+                "navigator:bookmarks".to_owned(),
+                error,
+                BrowserErrorPersistence::Active,
+            );
+        } else if matches!(bookmarks.state, "stale" | "unavailable") {
+            append_browser_error(
+                &mut messages,
+                BrowserErrorSource::Navigator,
+                "navigator:bookmarks".to_owned(),
                 "Les favoris du navigateur sont en retard ou indisponibles.",
+                BrowserErrorPersistence::Active,
             );
         }
 
@@ -2314,41 +2824,82 @@ impl Workspace {
             && let Some(error) = migration["error"].as_str()
             && !error.trim().is_empty()
         {
-            append_unique_browser_error(&mut messages, error);
-        } else if migration_state == "needs_attention" {
-            append_unique_browser_error(
+            append_browser_error(
                 &mut messages,
+                BrowserErrorSource::Navigator,
+                "navigator:bookmark-migration".to_owned(),
+                error,
+                BrowserErrorPersistence::Active,
+            );
+        } else if migration_state == "needs_attention" {
+            append_browser_error(
+                &mut messages,
+                BrowserErrorSource::Navigator,
+                "navigator:bookmark-migration".to_owned(),
                 "Le transfert des anciens favoris demande une intervention.",
+                BrowserErrorPersistence::Active,
             );
         }
         #[cfg(windows)]
         {
             for error in self.flow_browser.error_feedback_messages() {
-                append_unique_browser_error(&mut messages, &error);
+                append_browser_error(
+                    &mut messages,
+                    BrowserErrorSource::Flow,
+                    format!("flow:{error}"),
+                    &error,
+                    BrowserErrorPersistence::Active,
+                );
             }
             if let Some(error) = self.browser.status_problem.as_deref() {
-                append_unique_browser_error(&mut messages, error);
+                append_browser_error(
+                    &mut messages,
+                    BrowserErrorSource::Navigator,
+                    "navigator:browser-status".to_owned(),
+                    error,
+                    BrowserErrorPersistence::Active,
+                );
             }
             if self.browser.automation_suspended {
-                append_unique_browser_error(
+                append_browser_error(
                     &mut messages,
+                    BrowserErrorSource::Navigator,
+                    "navigator:automation-suspended".to_owned(),
                     "Navigation de page détectée; le contrôle automatisé est suspendu.",
+                    BrowserErrorPersistence::Active,
                 );
             }
         }
         messages
     }
 
-    fn visible_browser_error_messages(&mut self) -> (Vec<String>, bool) {
-        let messages = self.browser_error_messages();
+    fn prune_dismissed_browser_errors(&mut self) {
+        let active = self
+            .browser_error_messages()
+            .into_iter()
+            .filter(|message| message.persistence == BrowserErrorPersistence::Active)
+            .collect::<Vec<_>>();
         self.dismissed_browser_errors
-            .retain(|dismissed| messages.contains(dismissed));
+            .retain(|dismissed| active.contains(dismissed));
+    }
+
+    fn visible_browser_error_messages(&mut self) -> (Vec<BrowserErrorMessage>, bool) {
+        let messages = self.browser_error_messages();
+        self.dismissed_browser_errors.retain(|dismissed| {
+            messages.iter().any(|message| {
+                message.persistence == BrowserErrorPersistence::Active && message == dismissed
+            })
+        });
         let visible = messages
             .into_iter()
             .filter(|message| !self.dismissed_browser_errors.contains(message))
             .collect::<Vec<_>>();
         #[cfg(windows)]
-        let show_retry_browser = self.flow_browser.can_retry_open() && !visible.is_empty();
+        let show_retry_browser = should_show_browser_retry(
+            self.flow_browser.can_retry_open(),
+            &self.flow_browser.retry_error_feedback_messages(),
+            &visible,
+        );
         #[cfg(not(windows))]
         let show_retry_browser = false;
         (visible, show_retry_browser)
@@ -2356,7 +2907,7 @@ impl Workspace {
 
     #[cfg(windows)]
     fn retry_browser_after_feedback(&mut self) {
-        let flow_errors = self.flow_browser.error_feedback_messages();
+        let flow_errors = self.flow_browser.retry_error_feedback_messages();
         if self
             .last_error
             .as_ref()
@@ -2364,17 +2915,24 @@ impl Workspace {
         {
             self.last_error = None;
         }
-        self.dismissed_browser_errors.clear();
+        self.dismissed_browser_errors.retain(|dismissed| {
+            dismissed.source != BrowserErrorSource::Flow
+                || !flow_errors.iter().any(|error| error == &dismissed.message)
+        });
         self.request_browser_open();
     }
 
-    /// Shows Navigator problems in a dismissible footer that also reserves
-    /// space below the native CEF child window.
+    /// Shows integrated browser errors in a dismissible footer that also
+    /// reserves space below the native CEF child window.
     pub fn browser_error_panel_ui(&mut self, ctx: &egui::Context) {
         let (visible, show_retry_browser) = self.visible_browser_error_messages();
         if visible.is_empty() && !show_retry_browser {
             return;
         }
+        let visible_text = visible
+            .iter()
+            .map(BrowserErrorMessage::display_text)
+            .collect::<Vec<_>>();
 
         let mut dismiss = false;
         #[cfg(windows)]
@@ -2399,7 +2957,7 @@ impl Workspace {
                                     ))
                                     .corner_radius(egui::CornerRadius::same(6)),
                             )
-                            .on_hover_text("Relancer le navigateur intégré avec la page demandée.")
+                            .on_hover_text("Réessayer l’ouverture de la page Flow dans Navigateur.")
                             .clicked();
                         ui.add_space(6.0);
                     }
@@ -2414,9 +2972,7 @@ impl Workspace {
                                     ))
                                     .corner_radius(egui::CornerRadius::same(6)),
                             )
-                            .on_hover_text(
-                                "Masquer ces messages jusqu’à la disparition du problème.",
-                            )
+                            .on_hover_text("Fermer les notifications et masquer les erreurs actives jusqu’à leur résolution.")
                             .clicked();
                     }
                     egui::ScrollArea::vertical()
@@ -2444,7 +3000,7 @@ impl Workspace {
                                         );
                                         row.add_space(8.0);
                                         row.vertical(|messages_ui| {
-                                            for message in &visible {
+                                            for message in &visible_text {
                                                 messages_ui.colored_label(
                                                     egui::Color32::from_rgb(144, 83, 29),
                                                     message,
@@ -2458,7 +3014,7 @@ impl Workspace {
                 });
             });
         if dismiss {
-            self.dismissed_browser_errors.extend(visible);
+            self.dismiss_browser_errors(&visible);
         }
         #[cfg(windows)]
         if retry_browser {
@@ -3613,15 +4169,18 @@ impl Workspace {
         ui: &mut egui::Ui,
         host: &mut EmbeddedWebViewHost,
         reserve_resize_grip: Option<crate::layout::DockPosition>,
-    ) -> (Option<egui::Rect>, bool) {
+        active_surface: BrowserSurface,
+    ) -> (Option<egui::Rect>, bool, Option<BrowserSurface>) {
         #[cfg(windows)]
         {
             let _ = reserve_resize_grip;
-            self.navigator_browser_screen_ui(ui, host)
+            self.navigator_browser_screen_ui(ui, host, active_surface)
         }
         #[cfg(not(windows))]
         {
-            self.compact_browser_ui_impl(ui, host, reserve_resize_grip, true, true)
+            let (browser_rect, return_to_previous) =
+                self.compact_browser_ui_impl(ui, host, reserve_resize_grip, true, true);
+            (browser_rect, return_to_previous, None)
         }
     }
 
@@ -3630,8 +4189,9 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         host: &mut EmbeddedWebViewHost,
-    ) -> (Option<egui::Rect>, bool) {
-        self.navigator_browser_layout_ui(ui, host, true, None, false)
+        active_surface: BrowserSurface,
+    ) -> (Option<egui::Rect>, bool, Option<BrowserSurface>) {
+        self.navigator_browser_layout_ui(ui, host, true, None, false, active_surface)
     }
 
     #[cfg(windows)]
@@ -3641,8 +4201,15 @@ impl Workspace {
         host: &mut EmbeddedWebViewHost,
         reserve_resize_grip: Option<crate::layout::DockPosition>,
     ) -> Option<egui::Rect> {
-        self.navigator_browser_layout_ui(ui, host, false, reserve_resize_grip, true)
-            .0
+        self.navigator_browser_layout_ui(
+            ui,
+            host,
+            false,
+            reserve_resize_grip,
+            true,
+            BrowserSurface::Navigator,
+        )
+        .0
     }
 
     #[cfg(windows)]
@@ -3653,7 +4220,8 @@ impl Workspace {
         show_return_to_previous: bool,
         reserve_resize_grip: Option<crate::layout::DockPosition>,
         show_dock_error_footer: bool,
-    ) -> (Option<egui::Rect>, bool) {
+        active_surface: BrowserSurface,
+    ) -> (Option<egui::Rect>, bool, Option<BrowserSurface>) {
         self.ensure_browser_home_on_entry();
         configure_navigator_visuals(ui);
 
@@ -3673,10 +4241,14 @@ impl Workspace {
         } else {
             (Vec::new(), false)
         };
+        let dock_error_text = dock_errors
+            .iter()
+            .map(BrowserErrorMessage::display_text)
+            .collect::<Vec<_>>();
         let footer_height = if show_dock_error_footer {
             navigator_error_feedback::footer_height(
                 full_bounds.width(),
-                &dock_errors,
+                &dock_error_text,
                 show_retry_browser,
             )
         } else {
@@ -3699,6 +4271,7 @@ impl Workspace {
         let active_session_id = self.flow_browser.active_session_id().map(str::to_owned);
         let catalog_needs_retry = self.flow_browser.browser_sessions_need_retry();
         let catalog_busy = self.flow_browser.browser_sessions_busy();
+        let browser_workspace_rail_collapsed = self.browser_workspace_rail_collapsed;
         let (main_rect, actions) = if show_dock_error_footer {
             self.browser_tab_rail.show_navigator_dock(
                 ui,
@@ -3722,8 +4295,14 @@ impl Workspace {
                 catalog_needs_retry,
                 catalog_busy,
                 tabs_locked,
+                active_surface,
+                browser_workspace_rail_collapsed,
             )
         };
+        let selected_surface = actions.select_surface;
+        if actions.toggle_workspace_rail {
+            self.toggle_browser_workspace_rail();
+        }
         self.apply_browser_tab_actions(actions, &pages, active_page_id, ui.ctx());
         if let Some(result) = self.flow_browser.take_catalog_action_result() {
             match result {
@@ -3842,17 +4421,20 @@ impl Workspace {
                 egui::pos2(full_bounds.left(), bounds.bottom()),
                 full_bounds.right_bottom(),
             );
-            let (dismiss, retry) =
-                navigator_error_feedback::show(ui, footer_rect, &dock_errors, show_retry_browser);
+            let (dismiss, retry) = navigator_error_feedback::show(
+                ui,
+                footer_rect,
+                &dock_error_text,
+                show_retry_browser,
+            );
             if dismiss {
-                self.dismissed_browser_errors
-                    .extend(dock_errors.iter().cloned());
+                self.dismiss_browser_errors(&dock_errors);
             }
             if retry {
                 self.retry_browser_after_feedback();
             }
         }
-        (Some(browser_rect), return_to_previous)
+        (Some(browser_rect), return_to_previous, selected_surface)
     }
 
     #[cfg(windows)]
@@ -5218,16 +5800,17 @@ fn self_dummy_browser_event(
 #[cfg(test)]
 mod tests {
     use super::{
-        SiteJobFailureCode, SiteRequest, SitesPollResult, SupervisorFailurePersist,
-        ValidatedAction, Workspace, blocked_navigation_message, claim_next_job,
-        classify_supervisor_failure_row, cleanup_after_failure, cleanup_partial_downloads,
-        clear_recovered_flow_poll_error, combine_secondary_error, enqueue_validated,
-        existing_request_response, get_job, hash_existing_download, host_allowed,
-        normalize_navigation_url, read_search_result, recover_interrupted,
+        BrowserErrorMessage, BrowserErrorPersistence, BrowserErrorSource,
+        IntegratedBrowserErrorSource, SiteJobFailureCode, SiteRequest, SitesPollResult,
+        SupervisorFailurePersist, ValidatedAction, Workspace, blocked_navigation_message,
+        claim_next_job, classify_supervisor_failure_row, cleanup_after_failure,
+        cleanup_partial_downloads, clear_recovered_flow_poll_error, combine_secondary_error,
+        enqueue_validated, existing_request_response, get_job, hash_existing_download,
+        host_allowed, normalize_navigation_url, read_search_result, recover_interrupted,
         reset_jobs_for_project_change, row_to_site_job, runtime_status, safe_media_url,
-        safe_url_label, site_project_exists, sites_job_claim_allowed, sites_poll_matches_project,
-        supervisor_failure_is_recorded, transition_job_in_database, validate_action,
-        write_stream_to_staging,
+        safe_url_label, should_show_browser_retry, site_project_exists, sites_job_claim_allowed,
+        sites_poll_matches_project, supervisor_failure_is_recorded, transition_job_in_database,
+        validate_action, write_stream_to_staging,
     };
     use crate::storage::Database;
     use serde_json::json;
@@ -5237,6 +5820,119 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct FailingReader;
+
+    #[test]
+    fn integrated_surface_feedback_keeps_source_and_resolution_semantics() {
+        let mut sites = Workspace::default();
+        let message = "Téléchargement refusé depuis Outils web.".to_owned();
+
+        sites.push_integrated_browser_error_event(
+            IntegratedBrowserErrorSource::Tools,
+            message.clone(),
+        );
+        assert!(!sites.push_integrated_browser_error_event(
+            IntegratedBrowserErrorSource::Tools,
+            message.clone(),
+        ));
+        sites.replace_integrated_browser_error_state(
+            IntegratedBrowserErrorSource::HyperframesStudio,
+            [message.clone()],
+        );
+        assert_eq!(
+            sites
+                .browser_error_messages()
+                .iter()
+                .filter(|candidate| candidate.message == message)
+                .count(),
+            2,
+            "identical text from separate surfaces must preserve both sources"
+        );
+
+        let visible = sites.visible_browser_error_messages().0;
+        assert!(
+            visible
+                .iter()
+                .any(|entry| entry.display_text().starts_with("Outils web"))
+        );
+        assert!(
+            visible
+                .iter()
+                .any(|entry| entry.display_text().starts_with("HyperFrames Studio"))
+        );
+        sites.dismiss_browser_errors(&visible);
+        assert!(
+            !sites
+                .visible_browser_error_messages()
+                .0
+                .iter()
+                .any(|entry| {
+                    matches!(
+                        entry.source,
+                        BrowserErrorSource::Tools | BrowserErrorSource::HyperframesStudio
+                    )
+                })
+        );
+
+        sites.push_integrated_browser_error_event(
+            IntegratedBrowserErrorSource::Tools,
+            message.clone(),
+        );
+        assert!(
+            sites
+                .visible_browser_error_messages()
+                .0
+                .iter()
+                .any(|entry| entry.source == BrowserErrorSource::Tools)
+        );
+
+        sites.replace_integrated_browser_error_state(
+            IntegratedBrowserErrorSource::HyperframesStudio,
+            Vec::new(),
+        );
+        sites.replace_integrated_browser_error_state(
+            IntegratedBrowserErrorSource::HyperframesStudio,
+            [message],
+        );
+        assert!(
+            sites
+                .visible_browser_error_messages()
+                .0
+                .iter()
+                .any(|entry| entry.source == BrowserErrorSource::HyperframesStudio)
+        );
+    }
+
+    #[test]
+    fn browser_retry_is_offered_only_for_visible_retryable_flow_errors() {
+        let tools_error = BrowserErrorMessage {
+            source: BrowserErrorSource::Tools,
+            key: "tools-event".to_owned(),
+            message: "Session /tools interrompue.".to_owned(),
+            persistence: BrowserErrorPersistence::Event,
+        };
+        let flow_error = BrowserErrorMessage {
+            source: BrowserErrorSource::Flow,
+            key: "flow-start".to_owned(),
+            message: "Le navigateur Flow ne peut pas démarrer.".to_owned(),
+            persistence: BrowserErrorPersistence::Active,
+        };
+
+        assert!(!should_show_browser_retry(
+            true,
+            std::slice::from_ref(&flow_error.message),
+            std::slice::from_ref(&tools_error),
+        ));
+        assert!(should_show_browser_retry(
+            true,
+            std::slice::from_ref(&flow_error.message),
+            std::slice::from_ref(&flow_error),
+        ));
+        assert!(!should_show_browser_retry(
+            false,
+            std::slice::from_ref(&flow_error.message),
+            std::slice::from_ref(&flow_error),
+        ));
+    }
 
     #[cfg(windows)]
     #[test]

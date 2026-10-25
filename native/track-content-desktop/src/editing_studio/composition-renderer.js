@@ -126,6 +126,11 @@
     let textSprites = [];
     let disposed = false;
     let videoLoadPromise = null;
+    let previewGeneration = 0;
+    let previewShouldPlay = false;
+    let pendingPreview = null;
+    let previewDrainActive = false;
+    let previewDrainPromise = Promise.resolve();
 
     function containVideo() {
       if (!composition || !videoSprite || video.videoWidth < 1 || video.videoHeight < 1) return;
@@ -140,7 +145,8 @@
 
     function addVideoTexture() {
       if (!videoTexture && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        videoTexture = PIXI.Texture.from(video);
+        videoTexture = PIXI.Texture.from({ resource: video, autoPlay: false });
+        video.pause();
         videoTexture.source.autoGenerateMipmaps = false;
         videoSprite = new PIXI.Sprite(videoTexture);
         videoSprite.visible = false;
@@ -156,6 +162,9 @@
 
     function setComposition(source, timeUs = lastTimeUs) {
       const nextComposition = normalizeComposition(source);
+      previewGeneration += 1;
+      previewShouldPlay = false;
+      pendingPreview = null;
       const currentClip = composition && activeAt(composition.videoClips, lastTimeUs);
       const nextTimeUs = Math.max(0, Math.min(nextComposition.durationUs, Number(timeUs) || 0));
       const nextClip = activeAt(nextComposition.videoClips, nextTimeUs);
@@ -204,13 +213,15 @@
       });
     }
 
-    async function loadVideo(clip, timeUs) {
+    async function loadVideo(clip) {
       if (!clip || !clip.url) throw new Error("Le clip vidéo n’a pas d’URL média.");
-      if (activeVideoId === clip.id && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-        return;
-      }
       if (activeVideoId === clip.id && videoLoadPromise) {
         await videoLoadPromise;
+        return;
+      }
+      if (activeVideoId === clip.id
+        && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        && videoTexture) {
         return;
       }
       const generation = ++videoLoadGeneration;
@@ -232,10 +243,7 @@
         if (disposed || generation !== videoLoadGeneration) return;
         addVideoTexture();
         containVideo();
-        const target = Math.max(0, (clip.sourceInUs + Math.max(0, timeUs - clip.startUs)) / 1000000);
-        await seekVideo(target);
-        if (disposed || generation !== videoLoadGeneration) return;
-        if (videoSprite) videoSprite.visible = true;
+        if (videoTexture) videoTexture.source.update();
       }).finally(() => {
         if (generation === videoLoadGeneration) videoLoadPromise = null;
       });
@@ -250,55 +258,152 @@
       }
     }
 
-    async function seekVideo(targetSeconds) {
+    async function seekVideo(targetSeconds, beforeSeek) {
       if (video.seeking) {
         await waitFor(video, "seeked", 15000, "La recherche d’image vidéo a dépassé 15 secondes.");
       }
       if (Math.abs(video.currentTime - targetSeconds) > 0.0005) {
         const sought = waitFor(video, "seeked", 15000, "La recherche d’image vidéo a dépassé 15 secondes.");
+        beforeSeek?.();
         video.currentTime = targetSeconds;
         await sought;
+        return true;
       }
+      return false;
+    }
+
+    function isCurrentPreview(request) {
+      return !disposed
+        && request.generation === previewGeneration
+        && request.shouldPlay === previewShouldPlay;
+    }
+
+    function previewTargetSeconds(clip, timeUs) {
+      return Math.max(0, (clip.sourceInUs + Math.max(0, timeUs - clip.startUs)) / 1000000);
+    }
+
+    function renderPreviewFrame(timeUs) {
+      updateText(timeUs);
+      if (videoTexture && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        videoTexture.source.update();
+      }
+      app.renderer.render(stage);
+    }
+
+    async function renderPreviewRequest(request) {
+      const requestedTimeUs = request.shouldPlay ? lastTimeUs : request.timeUs;
+      const clip = activeAt(composition.videoClips, requestedTimeUs);
+      if (!clip) {
+        if (!video.paused) video.pause();
+        if (videoSprite) videoSprite.visible = false;
+        if (isCurrentPreview(request)) renderPreviewFrame(requestedTimeUs);
+        return;
+      }
+
+      if (!request.shouldPlay && !video.paused) video.pause();
+      await loadVideo(clip);
+      if (!isCurrentPreview(request)) return;
+
+      const latestTimeUs = request.shouldPlay ? lastTimeUs : request.timeUs;
+      const latestClip = activeAt(composition.videoClips, latestTimeUs);
+      if (!latestClip || latestClip.id !== clip.id || latestClip.url !== clip.url) return;
+      let target = previewTargetSeconds(clip, latestTimeUs);
+      if (request.shouldPlay) {
+        if (video.paused) {
+          await seekVideo(target);
+          if (!isCurrentPreview(request)) return;
+          target = previewTargetSeconds(clip, lastTimeUs);
+          if (Math.abs(video.currentTime - target) > 0.08) {
+            await seekVideo(target);
+            if (!isCurrentPreview(request)) return;
+          }
+          try {
+            await video.play();
+          } catch (error) {
+            if (isCurrentPreview(request)) options.onError?.(error);
+          }
+        } else if (Math.abs(video.currentTime - target) > 0.22) {
+          video.currentTime = target;
+        }
+      } else {
+        if (!video.paused) video.pause();
+        await seekVideo(target);
+        if (!isCurrentPreview(request)) return;
+        video.pause();
+      }
+
+      if (!isCurrentPreview(request)) return;
+      if (videoTexture) videoTexture.source.update();
+      containVideo();
+      if (videoSprite) videoSprite.visible = true;
+      renderPreviewFrame(request.shouldPlay ? lastTimeUs : request.timeUs);
+    }
+
+    function schedulePreviewDrain() {
+      if (previewDrainActive) return previewDrainPromise;
+      previewDrainActive = true;
+      previewDrainPromise = (async () => {
+        while (pendingPreview && !disposed) {
+          const request = pendingPreview;
+          pendingPreview = null;
+          try {
+            await renderPreviewRequest(request);
+          } catch (error) {
+            if (isCurrentPreview(request)) options.onError?.(error);
+          }
+        }
+      })().finally(() => {
+        previewDrainActive = false;
+        if (pendingPreview && !disposed) return schedulePreviewDrain();
+      });
+      return previewDrainPromise;
     }
 
     function preview(timeUs, shouldPlay) {
-      if (!composition || disposed) return;
+      if (!composition || disposed) return Promise.resolve();
       lastTimeUs = Math.max(0, Math.min(composition.durationUs, Number(timeUs) || 0));
-      const clip = activeAt(composition.videoClips, lastTimeUs);
-      if (!clip) {
-        if (videoSprite) videoSprite.visible = false;
-        if (!video.paused) video.pause();
-      } else if (activeVideoId !== clip.id || video.readyState < HTMLMediaElement.HAVE_METADATA) {
-        void loadVideo(clip, lastTimeUs).catch((error) => options.onError?.(error));
-      } else {
-        const target = Math.max(0, (clip.sourceInUs + Math.max(0, lastTimeUs - clip.startUs)) / 1000000);
-        if (Math.abs(video.currentTime - target) > 0.22) video.currentTime = target;
-        if (videoSprite) videoSprite.visible = true;
-        containVideo();
-        if (shouldPlay && video.paused) void video.play().catch((error) => options.onError?.(error));
-        if (!shouldPlay && !video.paused) video.pause();
-      }
+      const isPlaying = Boolean(shouldPlay);
+      if (!isPlaying || !previewShouldPlay) previewGeneration += 1;
+      previewShouldPlay = isPlaying;
+      pendingPreview = {
+        generation: previewGeneration,
+        timeUs: lastTimeUs,
+        shouldPlay: isPlaying,
+      };
       updateText(lastTimeUs);
-      app.renderer.render(stage);
+      return schedulePreviewDrain();
     }
 
     async function seekAndRender(timeUs) {
       if (!composition || disposed) throw new Error("Le moteur PixiJS n’a pas de montage chargé.");
       lastTimeUs = Math.max(0, Math.min(composition.durationUs, Number(timeUs) || 0));
+      previewGeneration += 1;
+      previewShouldPlay = false;
+      pendingPreview = null;
+      await previewDrainPromise.catch(() => {});
+      if (disposed) throw new Error("Le moteur PixiJS a été fermé pendant le rendu.");
       const clip = activeAt(composition.videoClips, lastTimeUs);
       if (clip) {
-        await loadVideo(clip, lastTimeUs);
+        await loadVideo(clip);
         video.pause();
-        const target = Math.max(0, (clip.sourceInUs + Math.max(0, lastTimeUs - clip.startUs)) / 1000000);
-        await seekVideo(target);
-        if (typeof video.requestVideoFrameCallback === "function") {
-          const mediaTime = await new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error("La vidéo source n’a pas présenté l’image recherchée.")), 10000);
-            video.requestVideoFrameCallback((_now, metadata) => {
+        const target = previewTargetSeconds(clip, lastTimeUs);
+        let presentedFrame = null;
+        const didSeek = await seekVideo(target, () => {
+          if (typeof video.requestVideoFrameCallback !== "function") return;
+          presentedFrame = new Promise((resolve, reject) => {
+            let callbackId = null;
+            const timer = setTimeout(() => {
+              if (callbackId !== null) video.cancelVideoFrameCallback?.(callbackId);
+              reject(new Error("La vidéo source n’a pas présenté l’image recherchée."));
+            }, 10000);
+            callbackId = video.requestVideoFrameCallback((_now, metadata) => {
               clearTimeout(timer);
               resolve(metadata.mediaTime);
             });
           });
+        });
+        if (didSeek && presentedFrame) {
+          const mediaTime = await presentedFrame;
           const sourceFrameDuration = clip.sourceFpsNum > 0 && clip.sourceFpsDen > 0
             ? clip.sourceFpsDen / clip.sourceFpsNum
             : Number(options.sourceFrameDurationSeconds || (1 / 24));
@@ -336,6 +441,9 @@
       seekAndRender,
       destroy() {
         disposed = true;
+        previewGeneration += 1;
+        previewShouldPlay = false;
+        pendingPreview = null;
         videoLoadGeneration += 1;
         video.pause();
         video.removeAttribute("src");

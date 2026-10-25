@@ -4,14 +4,14 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-10-19
+## État du registre — 2026-10-25
 
 | Mesure | Résultat observé |
 |---|---:|
-| Dossiers-projets à la racine | 11 |
-| Projets Studio dans la base D1 locale | 11 |
-| Projets CapCut trouvés sur le PC | 29 |
-| Dossiers dont la correspondance Studio est documentée | 11 |
+| Dossiers-projets à la racine | 12 |
+| Projets Studio dans la base D1 locale | 12 |
+| Projets CapCut trouvés sur le PC | 30 |
+| Dossiers dont la correspondance Studio est documentée | 12 |
 | Dossiers dont le type de contenu est confirmé | 5 |
 
 La parité consignée est de 6 dossiers pour 6 projets Studio. Les correspondances des deux premiers dossiers ont été attribuées une seule fois par ordre de création Studio, car leurs fichiers étaient vides; cette convention de migration ne prouve pas un ancien lien. Les dossiers `00000003` et `00000004` ont été créés avec leur projet Studio et leur brouillon CapCut sous le même titre exact, puis les identifiants ont été relus dans les services locaux. Le 26 septembre 2026, l’audit a confirmé 5 dossiers ↔ 5 projets Studio sans erreur.
@@ -37,6 +37,7 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | [00000009](./00000009/Info.md) | `Une minute pour commencer` | Non classé | `projet-3f424433-6d23-4ac7-8b78-56d34be295d7` | `94D1C057-99FA-46FE-BF50-E5D052FBC705` | les `projectId` et `draftId` canoniques ont été conservés; l’audit du registre du 2026-10-12 confirme la synchronisation globale et `projects list` indique `verified: true`. |
 | [00000010](./00000010/Info.md) | `Le poisson qui produit de la foudre` | Non classé | `projet-caa5e6a8-846d-4cde-973d-711446f8faae` | `9D0FD859-5389-488C-A0AE-F95CBC786442` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000011](./00000011/Info.md) | `Une minute pour prendre soin de soi` | Non classé | `projet-06f032ea-6442-4af3-a2f4-1b32d7269746` | `D168F97A-4F41-4FC4-ACD2-04D873B8D806` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000012](./00000012/Info.md) | `Expérience avec une bouteille Mirinda` | Non classé | `projet-777d310e-93ff-4e7c-b546-838c5ce79553` | `4F048783-0AEA-4825-B93A-A474CA3B9D4C` | Studio ↔ CapCut vérifiée; création locale par script |
 
 ## Répertoire par type
 
@@ -48,7 +49,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | Transformation avant / après |  | [00000002](./00000002/Info.md), [00000003](./00000003/Info.md) |
 | Tutoriel |  | [00000004](./00000004/Info.md) |
 | Vidéo explainer avec illustrations et animations synchronisées au discours |  | [00000005](./00000005/Info.md) |
-| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md), [00000008](./00000008/Info.md), [00000009](./00000009/Info.md), [00000010](./00000010/Info.md), [00000011](./00000011/Info.md) |
+| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md), [00000008](./00000008/Info.md), [00000009](./00000009/Info.md), [00000010](./00000010/Info.md), [00000011](./00000011/Info.md), [00000012](./00000012/Info.md) |
 
 ## Projets Studio et CapCut observés dans la base locale
 
@@ -58,6 +59,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | `0925` | `projet-2152ed50-75a9-479e-91f4-1517190770c9` | `AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD` | Actif |
 | `0927` | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Actif |
 | `A calm product promo animation for Claude- a Fable 5.5 video` | `projet-7364f9b0-7114-43cd-87ce-2e768c5039eb` | `297D66A0-CA21-447D-818A-5EA881DC02EB` | Actif |
+| `Expérience avec une bouteille Mirinda` | `projet-777d310e-93ff-4e7c-b546-838c5ce79553` | `4F048783-0AEA-4825-B93A-A474CA3B9D4C` | Actif |
 | `Formation Codex — prise en main en 1 minute` | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Archivé |
 | `La discipline bat la motivation` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Actif |
 | `Le buffet du raton laveur` | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Actif |
@@ -72,8 +74,8 @@ Après toute modification, vérifier que chaque dossier apparaît une seule fois
 
 ## Compteur de dossiers
 
-- Dernier identifiant attribué : `00000011`
-- Prochain identifiant : `00000012`
+- Dernier identifiant attribué : `00000012`
+- Prochain identifiant : `00000013`
 
 Calcul : `prochain = max(dernier identifiant attribué, plus grand identifiant de dossier existant) + 1`. Le compteur ne baisse jamais, même si un dossier manque; les numéros archivés restent réservés.
 

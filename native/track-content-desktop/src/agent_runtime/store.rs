@@ -237,8 +237,16 @@ impl Store {
             .map(|r| serde_json::from_str::<Value>(&r))
             .transpose()
             .map_err(|e| e.to_string())?;
+        let session_live = self.is_live(&session)?;
+        let effect_verification_required =
+            !session_live && matches!(status.as_str(), "queued" | "running");
+        let result_state = if effect_verification_required {
+            "effect_indeterminate"
+        } else {
+            status.as_str()
+        };
         Ok(
-            json!({"schema_version":1,"request_id":id,"session_id":session,"status":status,"requested_at_ms":requested,"expires_at_ms":expires,"started_at_ms":started,"completed_at_ms":completed,"session_live":self.is_live(&session)?,"result":result}),
+            json!({"schema_version":1,"request_id":id,"session_id":session,"status":status,"result_state":result_state,"effect_verification_required":effect_verification_required,"requested_at_ms":requested,"expires_at_ms":expires,"started_at_ms":started,"completed_at_ms":completed,"session_live":session_live,"result":result}),
         )
     }
 

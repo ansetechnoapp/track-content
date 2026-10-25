@@ -1895,8 +1895,7 @@ impl TrackContentApp {
                 });
                 ui.small(format!(
                     "projectId : {} · draftId : {}",
-                    project_id_label,
-                    draft_id_label
+                    project_id_label, draft_id_label
                 ));
                 if let Some(project) = &active {
                     ui.small(format!(
@@ -2271,11 +2270,7 @@ impl TrackContentApp {
         });
     }
 
-    fn frame_animation_source_column_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        invalidate_jobs: &mut bool,
-    ) {
+    fn frame_animation_source_column_ui(&mut self, ui: &mut egui::Ui, invalidate_jobs: &mut bool) {
         self.frame_animation_capture_controls_ui(ui, invalidate_jobs);
         ui.add_space(8.0);
         self.frame_animation_video_selection_ui(ui, invalidate_jobs);
@@ -2399,7 +2394,6 @@ impl TrackContentApp {
                 });
             }
         });
-
     }
 
     fn frame_animation_template_settings_ui(
@@ -2607,15 +2601,10 @@ impl TrackContentApp {
                     background.g(),
                     background.b()
                 );
-                self.frame_animation.template.accent = format!(
-                    "#{:02x}{:02x}{:02x}",
-                    accent.r(),
-                    accent.g(),
-                    accent.b()
-                );
+                self.frame_animation.template.accent =
+                    format!("#{:02x}{:02x}{:02x}", accent.r(), accent.g(), accent.b());
                 if !self.frame_animation.template.id.starts_with("custom-") {
-                    self.frame_animation.template.id =
-                        format!("custom-{}", uuid::Uuid::new_v4());
+                    self.frame_animation.template.id = format!("custom-{}", uuid::Uuid::new_v4());
                 }
                 self.frame_animation.template.clamp();
                 if let Some(existing) = self

@@ -1,9 +1,8 @@
 use super::app_state::{DesignBoardColumns, EditingStudioView};
 use crate::editing_studio::Workspace as StudioWorkspace;
 use crate::editing_studio::{
-    DesignAnchor, DesignAnchorTool, DesignBoard, DesignComment,
-    DesignCommentKind, DesignFrame, DesignRevision, DesignScene,
-    REQUIRED_DESIGN_FRAMES_PER_SCENE,
+    DesignAnchor, DesignAnchorTool, DesignBoard, DesignComment, DesignCommentKind, DesignFrame,
+    DesignRevision, DesignScene, REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
 use eframe::egui;
 
@@ -47,14 +46,9 @@ fn design_error_controls(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(
                 egui::Color32::from_rgb(227, 147, 114),
-                format!(
-                    "Échec de sauvegarde du brouillon : {error}. Le texte est conservé."
-                ),
+                format!("Échec de sauvegarde du brouillon : {error}. Le texte est conservé."),
             );
-            if ui
-                .small_button("Réessayer l’enregistrement")
-                .clicked()
-            {
+            if ui.small_button("Réessayer l’enregistrement").clicked() {
                 workspace.retry_design_draft_save();
             }
         });

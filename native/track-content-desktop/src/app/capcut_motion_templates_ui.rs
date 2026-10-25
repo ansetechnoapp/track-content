@@ -9,6 +9,9 @@ use std::sync::{Arc, Mutex};
 const MOTION_TEMPLATE_MANIFEST_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const MOTION_TEMPLATE_MEDIA_METADATA_MAX_BYTES: u64 = 64 * 1024;
 const MOTION_TEMPLATE_MEDIA_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const MOTION_TEMPLATE_COMPACT_CONTROLS_WIDTH: f32 = 760.0;
+const MOTION_TEMPLATE_COMPACT_EDITOR_WIDTH: f32 = 1040.0;
+const MOTION_TEMPLATE_COMPACT_SLOT_WIDTH: f32 = 600.0;
 
 fn read_motion_template_bytes_bounded(
     path: &std::path::Path,
@@ -328,6 +331,211 @@ fn save_motion_template_ui_export(
         artifact,
         result_dir,
     })
+}
+
+fn motion_template_category_combo(
+    ui: &mut egui::Ui,
+    categories: &[Value],
+    category_id: &mut String,
+    width: Option<f32>,
+) {
+    let selected_text = if category_id.is_empty() {
+        "Toutes les catégories"
+    } else {
+        categories
+            .iter()
+            .find(|category| {
+                category.get("id").and_then(Value::as_str) == Some(category_id.as_str())
+            })
+            .and_then(|category| category.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("Catégorie")
+    };
+    let mut combo = egui::ComboBox::from_id_salt("motion-template-category");
+    if let Some(width) = width {
+        combo = combo.width(width);
+    }
+    combo.selected_text(selected_text).show_ui(ui, |ui| {
+        ui.selectable_value(category_id, String::new(), "Toutes les catégories");
+        for category in categories {
+            let id = category
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let name = category.get("name").and_then(Value::as_str).unwrap_or(id);
+            ui.selectable_value(category_id, id.to_owned(), name);
+        }
+    });
+}
+
+fn motion_template_import_buttons(
+    ui: &mut egui::Ui,
+    import_media: &mut Option<(&'static str, Option<usize>)>,
+    compact: bool,
+) {
+    let import_images = if compact {
+        ui.small_button("Importer plusieurs images…")
+    } else {
+        ui.button("Importer plusieurs images…")
+    };
+    if import_images.clicked() {
+        *import_media = Some(("image", None));
+    }
+    let import_video = if compact {
+        ui.small_button("Vidéo de fond…")
+    } else {
+        ui.button("Vidéo de fond…")
+    };
+    if import_video.clicked() {
+        *import_media = Some(("video", None));
+    }
+    let import_audio = if compact {
+        ui.small_button("Audio / narration…")
+    } else {
+        ui.button("Audio / narration…")
+    };
+    if import_audio.clicked() {
+        *import_media = Some(("audio", None));
+    }
+}
+
+fn motion_template_catalog_controls(
+    ui: &mut egui::Ui,
+    search: &mut String,
+    category_id: &mut String,
+    categories: &[Value],
+    import_media: &mut Option<(&'static str, Option<usize>)>,
+    compact: bool,
+) {
+    if compact {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("Rechercher");
+                ui.add(
+                    egui::TextEdit::singleline(search)
+                        .id(egui::Id::new("motion-template-search"))
+                        .hint_text("nom, catégorie, usage, tags…")
+                        .desired_width(ui.available_width()),
+                );
+            });
+            let width = ui.available_width();
+            motion_template_category_combo(ui, categories, category_id, Some(width));
+            ui.horizontal_wrapped(|ui| {
+                motion_template_import_buttons(ui, import_media, true);
+            });
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Rechercher");
+            ui.add(
+                egui::TextEdit::singleline(search)
+                    .id(egui::Id::new("motion-template-search"))
+                    .hint_text("nom, catégorie, usage, tags…")
+                    .desired_width(260.0),
+            );
+            motion_template_category_combo(ui, categories, category_id, None);
+            motion_template_import_buttons(ui, import_media, false);
+        });
+    }
+}
+
+fn motion_template_picker(
+    ui: &mut egui::Ui,
+    all_templates: &[Value],
+    draft: &mut crate::motion_templates::Draft,
+    category_id: &str,
+    catalog_mode: &str,
+    query: &str,
+    error: &mut Option<String>,
+    full_width: bool,
+) -> bool {
+    let selected_text = crate::motion_templates::template(&draft.template_id)
+        .ok()
+        .and_then(|item| item.get("name").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| draft.template_id.clone());
+    let mut combo = egui::ComboBox::from_id_salt("motion-template-picker");
+    if full_width {
+        combo = combo.width(ui.available_width());
+    }
+    let mut changed = false;
+    combo.selected_text(selected_text).show_ui(ui, |ui| {
+        for item in all_templates.iter().filter(|item| {
+            let same_category = category_id.is_empty()
+                || item.get("categoryId").and_then(Value::as_str) == Some(category_id);
+            let is_pipeline = item.get("pipeline").is_some_and(Value::is_object);
+            let same_collection =
+                catalog_mode == "all" || (catalog_mode == "specialized") == is_pipeline;
+            let description = serde_json::to_string(item)
+                .unwrap_or_default()
+                .to_lowercase();
+            same_category && same_collection && (query.is_empty() || description.contains(query))
+        }) {
+            let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+            let name = item.get("name").and_then(Value::as_str).unwrap_or(id);
+            if ui.selectable_label(draft.template_id == id, name).clicked()
+                && draft.template_id != id
+            {
+                match draft.switch_template(id) {
+                    Ok(()) => changed = true,
+                    Err(message) => *error = Some(message),
+                }
+            }
+        }
+    });
+    changed
+}
+
+fn motion_template_slot_actions(
+    ui: &mut egui::Ui,
+    slot: &mut crate::motion_templates::MediaSlot,
+    slot_index: usize,
+    total_slots: usize,
+    image_mode: &str,
+    changed: &mut bool,
+    import_media: &mut Option<(&'static str, Option<usize>)>,
+    export_media_slot: &mut Option<usize>,
+    move_slot: &mut Option<(usize, isize)>,
+    remove_slot_index: &mut Option<usize>,
+) {
+    if ui.small_button("Choisir image").clicked() {
+        *import_media = Some(("image", Some(slot_index)));
+    }
+    if !slot.media_id.is_empty() && ui.small_button("Enregistrer copie…").clicked() {
+        *export_media_slot = Some(slot_index);
+    }
+    if ui
+        .small_button("↑")
+        .on_hover_text("Déplacer cette image vers le haut")
+        .clicked()
+        && slot_index > 0
+    {
+        *move_slot = Some((slot_index, -1));
+    }
+    if ui
+        .small_button("↓")
+        .on_hover_text("Déplacer cette image vers le bas")
+        .clicked()
+        && slot_index + 1 < total_slots
+    {
+        *move_slot = Some((slot_index, 1));
+    }
+    if image_mode == "provided-images" && ui.small_button("Retirer").clicked() {
+        *remove_slot_index = Some(slot_index);
+    }
+    egui::ComboBox::from_id_salt(("motion-template-crop", slot.index))
+        .selected_text(&slot.crop_mode)
+        .show_ui(ui, |ui| {
+            *changed |= ui
+                .selectable_value(&mut slot.crop_mode, "cover".to_owned(), "cover · remplir")
+                .changed();
+            *changed |= ui
+                .selectable_value(
+                    &mut slot.crop_mode,
+                    "contain".to_owned(),
+                    "contain · tout voir",
+                )
+                .changed();
+        });
 }
 
 impl TrackContentApp {
@@ -1253,12 +1461,6 @@ impl TrackContentApp {
         self.poll_capcut_io(ui.ctx());
         self.capcut_io_status_ui(ui);
         self.ensure_motion_template_draft_loaded();
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Retour à Motion · 53 séquences").clicked() {
-                self.workspaces.motion_template_workspace.active = false;
-            }
-            ui.heading("Templates vidéo HyperFrames");
-        });
         ui.label(format!(
             "{} templates · projectId {} · draftId CapCut {}",
             crate::motion_templates::templates()
@@ -1364,79 +1566,28 @@ impl TrackContentApp {
         let mut move_slot: Option<(usize, isize)> = None;
         let mut export_media_slot: Option<usize> = None;
         let mut import_media: Option<(&'static str, Option<usize>)> = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Rechercher");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.workspaces.motion_template_workspace.search)
-                    .hint_text("nom, catégorie, usage, tags…")
-                    .desired_width(260.0),
-            );
-            egui::ComboBox::from_id_salt("motion-template-category")
-                .selected_text(
-                    if self
-                        .workspaces
-                        .motion_template_workspace
-                        .category_id
-                        .is_empty()
-                    {
-                        "Toutes les catégories"
-                    } else {
-                        categories
-                            .iter()
-                            .find(|category| {
-                                category.get("id").and_then(Value::as_str)
-                                    == Some(
-                                        self.workspaces
-                                            .motion_template_workspace
-                                            .category_id
-                                            .as_str(),
-                                    )
-                            })
-                            .and_then(|category| category.get("name"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("Catégorie")
-                    },
-                )
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.workspaces.motion_template_workspace.category_id,
-                        String::new(),
-                        "Toutes les catégories",
-                    );
-                    for category in &categories {
-                        let id = category
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let name = category.get("name").and_then(Value::as_str).unwrap_or(id);
-                        ui.selectable_value(
-                            &mut self.workspaces.motion_template_workspace.category_id,
-                            id.to_owned(),
-                            name,
-                        );
-                    }
-                });
-            if self.workspaces.motion_template_workspace.category_id == "multi-tool-pipeline" {
-                self.workspaces.motion_template_workspace.catalog_mode = "specialized".to_owned();
-            } else if !self
-                .workspaces
-                .motion_template_workspace
-                .category_id
-                .is_empty()
-                && self.workspaces.motion_template_workspace.catalog_mode == "specialized"
-            {
-                self.workspaces.motion_template_workspace.catalog_mode = "motion".to_owned();
-            }
-            if ui.button("Importer plusieurs images…").clicked() {
-                import_media = Some(("image", None));
-            }
-            if ui.button("Vidéo de fond…").clicked() {
-                import_media = Some(("video", None));
-            }
-            if ui.button("Audio / narration…").clicked() {
-                import_media = Some(("audio", None));
-            }
-        });
+        let available_width = ui.available_width();
+        let compact_controls = available_width < MOTION_TEMPLATE_COMPACT_CONTROLS_WIDTH;
+        let compact_editor = available_width < MOTION_TEMPLATE_COMPACT_EDITOR_WIDTH;
+        motion_template_catalog_controls(
+            ui,
+            &mut self.workspaces.motion_template_workspace.search,
+            &mut self.workspaces.motion_template_workspace.category_id,
+            &categories,
+            &mut import_media,
+            compact_controls,
+        );
+        if self.workspaces.motion_template_workspace.category_id == "multi-tool-pipeline" {
+            self.workspaces.motion_template_workspace.catalog_mode = "specialized".to_owned();
+        } else if !self
+            .workspaces
+            .motion_template_workspace
+            .category_id
+            .is_empty()
+            && self.workspaces.motion_template_workspace.catalog_mode == "specialized"
+        {
+            self.workspaces.motion_template_workspace.catalog_mode = "motion".to_owned();
+        }
         let query = self
             .workspaces
             .motion_template_workspace
@@ -1448,73 +1599,80 @@ impl TrackContentApp {
             .motion_template_workspace
             .category_id
             .clone();
-        let catalog_mode = self
-            .workspaces
-            .motion_template_workspace
-            .catalog_mode
-            .clone();
         let pipeline_count = all_templates
             .iter()
             .filter(|item| item.get("pipeline").is_some_and(Value::is_object))
             .count();
         let classic_count = all_templates.len().saturating_sub(pipeline_count);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.workspaces.motion_template_workspace.catalog_mode,
-                "motion".to_owned(),
-                format!("Templates Motion classiques · {classic_count}"),
-            );
-            ui.selectable_value(
-                &mut self.workspaces.motion_template_workspace.catalog_mode,
-                "specialized".to_owned(),
-                format!("Chaînes multi-outils · {pipeline_count}"),
-            );
-            ui.selectable_value(
-                &mut self.workspaces.motion_template_workspace.catalog_mode,
-                "all".to_owned(),
-                format!("Tout · {}", all_templates.len()),
-            );
-        });
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("motion-template-picker")
-                .selected_text(
-                    crate::motion_templates::template(&draft.template_id)
-                        .ok()
-                        .and_then(|item| {
-                            item.get("name").and_then(Value::as_str).map(str::to_owned)
-                        })
-                        .unwrap_or_else(|| draft.template_id.clone()),
-                )
-                .show_ui(ui, |ui| {
-                    for item in all_templates.iter().filter(|item| {
-                        let same_category = category_id.is_empty()
-                            || item.get("categoryId").and_then(Value::as_str)
-                                == Some(category_id.as_str());
-                        let is_pipeline = item.get("pipeline").is_some_and(Value::is_object);
-                        let same_collection =
-                            catalog_mode == "all" || (catalog_mode == "specialized") == is_pipeline;
-                        let description = serde_json::to_string(item)
-                            .unwrap_or_default()
-                            .to_lowercase();
-                        same_category
-                            && same_collection
-                            && (query.is_empty() || description.contains(&query))
-                    }) {
-                        let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
-                        let name = item.get("name").and_then(Value::as_str).unwrap_or(id);
-                        if ui.selectable_label(draft.template_id == id, name).clicked()
-                            && draft.template_id != id
-                        {
-                            match draft.switch_template(id) {
-                                Ok(()) => changed = true,
-                                Err(error) => {
-                                    self.workspaces.motion_template_workspace.error = Some(error)
-                                }
-                            }
-                        }
-                    }
+        if compact_controls {
+            ui.vertical(|ui| {
+                ui.selectable_value(
+                    &mut self.workspaces.motion_template_workspace.catalog_mode,
+                    "motion".to_owned(),
+                    format!("Templates Motion classiques · {classic_count}"),
+                );
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut self.workspaces.motion_template_workspace.catalog_mode,
+                        "specialized".to_owned(),
+                        format!("Chaînes multi-outils · {pipeline_count}"),
+                    );
+                    ui.selectable_value(
+                        &mut self.workspaces.motion_template_workspace.catalog_mode,
+                        "all".to_owned(),
+                        format!("Tout · {}", all_templates.len()),
+                    );
                 });
-        });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(
+                    &mut self.workspaces.motion_template_workspace.catalog_mode,
+                    "motion".to_owned(),
+                    format!("Templates Motion classiques · {classic_count}"),
+                );
+                ui.selectable_value(
+                    &mut self.workspaces.motion_template_workspace.catalog_mode,
+                    "specialized".to_owned(),
+                    format!("Chaînes multi-outils · {pipeline_count}"),
+                );
+                ui.selectable_value(
+                    &mut self.workspaces.motion_template_workspace.catalog_mode,
+                    "all".to_owned(),
+                    format!("Tout · {}", all_templates.len()),
+                );
+            });
+        }
+        let active_catalog_mode = self
+            .workspaces
+            .motion_template_workspace
+            .catalog_mode
+            .clone();
+        if compact_controls {
+            changed |= motion_template_picker(
+                ui,
+                &all_templates,
+                draft,
+                &category_id,
+                &active_catalog_mode,
+                &query,
+                &mut self.workspaces.motion_template_workspace.error,
+                true,
+            );
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                changed |= motion_template_picker(
+                    ui,
+                    &all_templates,
+                    draft,
+                    &category_id,
+                    &active_catalog_mode,
+                    &query,
+                    &mut self.workspaces.motion_template_workspace.error,
+                    false,
+                );
+            });
+        }
         if let Ok(template) = crate::motion_templates::template(&draft.template_id) {
             ui.label(
                 template
@@ -1586,26 +1744,42 @@ impl TrackContentApp {
                             .and_then(Value::as_u64)
                             .unwrap_or(0)
                     ));
-                    ui.columns(3, |columns| {
-                        for (column, key, heading) in [
-                            (0, "inputs", "Entrées"),
-                            (1, "outputs", "Sorties automatiques"),
-                            (2, "parameters", "Paramètres"),
-                        ] {
-                            columns[column].vertical(|ui| {
-                                ui.strong(heading);
-                                for item in automation
-                                    .get(key)
-                                    .and_then(Value::as_array)
-                                    .into_iter()
-                                    .flatten()
-                                    .filter_map(Value::as_str)
-                                {
-                                    ui.label(format!("• {item}"));
-                                }
-                            });
+                    let sections = [
+                        ("inputs", "Entrées"),
+                        ("outputs", "Sorties automatiques"),
+                        ("parameters", "Paramètres"),
+                    ];
+                    if compact_controls {
+                        for (key, heading) in sections {
+                            ui.strong(heading);
+                            for item in automation
+                                .get(key)
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                            {
+                                ui.label(format!("• {item}"));
+                            }
                         }
-                    });
+                    } else {
+                        ui.columns(3, |columns| {
+                            for (column, (key, heading)) in sections.into_iter().enumerate() {
+                                columns[column].vertical(|ui| {
+                                    ui.strong(heading);
+                                    for item in automation
+                                        .get(key)
+                                        .and_then(Value::as_array)
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(Value::as_str)
+                                    {
+                                        ui.label(format!("• {item}"));
+                                    }
+                                });
+                            }
+                        });
+                    }
                 });
             }
             if let Some(pipeline) = template.get("pipeline") {
@@ -1629,39 +1803,55 @@ impl TrackContentApp {
                         .flatten()
                         .enumerate()
                     {
-                        ui.small(format!(
-                            "{:02}. {} · {} -> {} · {}",
-                            index + 1,
-                            stage
-                                .get("label")
-                                .and_then(Value::as_str)
-                                .unwrap_or("Outil"),
-                            stage
-                                .get("role")
-                                .and_then(Value::as_str)
-                                .unwrap_or("Rôle non renseigné"),
-                            stage
-                                .get("output")
-                                .and_then(Value::as_str)
-                                .unwrap_or("Sortie non renseignée"),
-                            if stage.get("activation").and_then(Value::as_str) == Some("toujours") {
-                                "toujours actif"
-                            } else {
-                                "selon module"
-                            }
-                        ));
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!(
+                                    "{:02}. {} · {} -> {} · {}",
+                                    index + 1,
+                                    stage
+                                        .get("label")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("Outil"),
+                                    stage
+                                        .get("role")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("Rôle non renseigné"),
+                                    stage
+                                        .get("output")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("Sortie non renseignée"),
+                                    if stage.get("activation").and_then(Value::as_str)
+                                        == Some("toujours")
+                                    {
+                                        "toujours actif"
+                                    } else {
+                                        "selon module"
+                                    }
+                                ))
+                                .small(),
+                            )
+                            .wrap(),
+                        );
                     }
-                    ui.colored_label(crate::ui_theme::warning(ui), "La chaîne décrit les outils et sorties attendus; chaque moteur spécialisé doit être précontrôlé séparément avant exécution.");
+                    let warning_color = crate::ui_theme::warning(ui);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new("La chaîne décrit les outils et sorties attendus; chaque moteur spécialisé doit être précontrôlé séparément avant exécution.")
+                                .color(warning_color),
+                        )
+                        .wrap(),
+                    );
                 });
             }
         }
-        ui.columns(2, |columns| {
+        ui.columns(if compact_editor { 1 } else { 2 }, |columns| {
             columns[0].group(|ui| {
                 ui.heading("Réglages de production");
                 ui.label("Titre");
                 changed |= ui
                     .add(
                         egui::TextEdit::singleline(&mut draft.title)
+                            .id(egui::Id::new("motion-template-title"))
                             .char_limit(160)
                             .desired_width(f32::INFINITY),
                     )
@@ -1676,7 +1866,7 @@ impl TrackContentApp {
                         Err(error) => self.workspaces.motion_template_workspace.error = Some(error),
                     }
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     egui::ComboBox::from_id_salt("motion-template-format")
                         .selected_text(&draft.format)
                         .show_ui(ui, |ui| {
@@ -1742,6 +1932,7 @@ impl TrackContentApp {
                 changed |= ui
                     .add(
                         egui::TextEdit::singleline(&mut draft.subtitle)
+                            .id(egui::Id::new("motion-template-subtitle"))
                             .char_limit(600)
                             .desired_width(f32::INFINITY),
                     )
@@ -1749,37 +1940,67 @@ impl TrackContentApp {
                 ui.horizontal(|ui| {
                     ui.label("Accent");
                     changed |= ui
-                        .add(egui::TextEdit::singleline(&mut draft.accent).desired_width(100.0))
+                        .add(
+                            egui::TextEdit::singleline(&mut draft.accent)
+                                .id(egui::Id::new("motion-template-accent"))
+                                .desired_width(100.0),
+                        )
                         .changed();
                     ui.label("Fond");
                     changed |= ui
-                        .add(egui::TextEdit::singleline(&mut draft.background).desired_width(100.0))
+                        .add(
+                            egui::TextEdit::singleline(&mut draft.background)
+                                .id(egui::Id::new("motion-template-background"))
+                                .desired_width(100.0),
+                        )
                         .changed();
                 });
                 ui.label("Texte d’automatisation");
                 changed |= ui
                     .add(
                         egui::TextEdit::singleline(&mut draft.automation_text)
+                            .id(egui::Id::new("motion-template-automation-text"))
                             .char_limit(180)
                             .desired_width(f32::INFINITY),
                     )
                     .changed();
-                ui.horizontal(|ui| {
-                    ui.label("Repère");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut draft.automation_anchor)
-                                .char_limit(180)
-                                .desired_width(170.0),
-                        )
-                        .changed();
+                if compact_editor {
+                    ui.horizontal(|ui| {
+                        ui.label("Repère");
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut draft.automation_anchor)
+                                    .id(egui::Id::new("motion-template-automation-anchor"))
+                                    .char_limit(180)
+                                    .desired_width(ui.available_width()),
+                            )
+                            .changed();
+                    });
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut draft.automation_variant, 1..=3)
                                 .text("Variante"),
                         )
                         .changed();
-                });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("Repère");
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut draft.automation_anchor)
+                                    .id(egui::Id::new("motion-template-automation-anchor"))
+                                    .char_limit(180)
+                                    .desired_width(170.0),
+                            )
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut draft.automation_variant, 1..=3)
+                                    .text("Variante"),
+                            )
+                            .changed();
+                    });
+                }
                 if draft.background_mode == "video" {
                     ui.label(format!(
                         "Vidéo : {}",
@@ -1803,7 +2024,10 @@ impl TrackContentApp {
                     ui.label(format!("Audio : {}", draft.voice_name));
                 }
             });
-            columns[1].group(|ui| {
+            let storyboard_column_index = if compact_editor { 0 } else { 1 };
+            columns[storyboard_column_index].group(|ui| {
+                let compact_slot_controls =
+                    compact_editor || ui.available_width() < MOTION_TEMPLATE_COMPACT_SLOT_WIDTH;
                 ui.heading(format!("Storyboard · {} emplacement(s)", draft.slots.len()));
                 ui.small(if draft.image_mode == "fixed-cadence" {
                     format!(
@@ -1814,7 +2038,8 @@ impl TrackContentApp {
                 } else {
                     "Les images fournies sont réparties sur la durée.".to_owned()
                 });
-                if draft.image_mode == "provided-images"
+                let image_mode = draft.image_mode.clone();
+                if image_mode == "provided-images"
                     && ui.button("Ajouter un emplacement image").clicked()
                 {
                     do_add_slot = true;
@@ -1824,72 +2049,79 @@ impl TrackContentApp {
                     .max_height(370.0)
                     .show(ui, |ui| {
                         for (slot_index, slot) in draft.slots.iter_mut().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{:03} · {}", slot.index, slot.role));
-                                if slot.media_name.is_empty() {
-                                    ui.colored_label(
-                                        crate::ui_theme::warning(ui),
-                                        "image manquante",
-                                    );
-                                } else {
-                                    ui.label(&slot.media_name);
-                                }
-                                if ui.small_button("Choisir image").clicked() {
-                                    import_media = Some(("image", Some(slot_index)));
-                                }
-                                if !slot.media_id.is_empty()
-                                    && ui.small_button("Enregistrer copie…").clicked()
-                                {
-                                    export_media_slot = Some(slot_index);
-                                }
-                                if ui
-                                    .small_button("↑")
-                                    .on_hover_text("Déplacer cette image vers le haut")
-                                    .clicked()
-                                    && slot_index > 0
-                                {
-                                    move_slot = Some((slot_index, -1));
-                                }
-                                if ui
-                                    .small_button("↓")
-                                    .on_hover_text("Déplacer cette image vers le bas")
-                                    .clicked()
-                                    && slot_index + 1 < total_slots
-                                {
-                                    move_slot = Some((slot_index, 1));
-                                }
-                                if draft.image_mode == "provided-images"
-                                    && ui.small_button("Retirer").clicked()
-                                {
-                                    remove_slot_index = Some(slot_index);
-                                }
-                                egui::ComboBox::from_id_salt(("motion-template-crop", slot.index))
-                                    .selected_text(&slot.crop_mode)
-                                    .show_ui(ui, |ui| {
-                                        changed |= ui
-                                            .selectable_value(
-                                                &mut slot.crop_mode,
-                                                "cover".to_owned(),
-                                                "cover · remplir",
-                                            )
-                                            .changed();
-                                        changed |= ui
-                                            .selectable_value(
-                                                &mut slot.crop_mode,
-                                                "contain".to_owned(),
-                                                "contain · tout voir",
-                                            )
-                                            .changed();
+                            let caption_id =
+                                egui::Id::new(("motion-template-slot-caption", slot.id.clone()));
+                            if compact_slot_controls {
+                                ui.vertical(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(format!("{:03} · {}", slot.index, slot.role));
+                                        if slot.media_name.is_empty() {
+                                            ui.colored_label(
+                                                crate::ui_theme::warning(ui),
+                                                "image manquante",
+                                            );
+                                        } else {
+                                            ui.add(egui::Label::new(&slot.media_name).wrap());
+                                        }
                                     });
-                            });
-                            changed |= ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut slot.caption)
-                                        .char_limit(240)
-                                        .hint_text("Légende de cette image")
-                                        .desired_width(f32::INFINITY),
-                                )
-                                .changed();
+                                    ui.horizontal_wrapped(|ui| {
+                                        motion_template_slot_actions(
+                                            ui,
+                                            slot,
+                                            slot_index,
+                                            total_slots,
+                                            &image_mode,
+                                            &mut changed,
+                                            &mut import_media,
+                                            &mut export_media_slot,
+                                            &mut move_slot,
+                                            &mut remove_slot_index,
+                                        );
+                                    });
+                                    changed |= ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut slot.caption)
+                                                .id(caption_id)
+                                                .char_limit(240)
+                                                .hint_text("Légende de cette image")
+                                                .desired_width(f32::INFINITY),
+                                        )
+                                        .changed();
+                                });
+                            } else {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(format!("{:03} · {}", slot.index, slot.role));
+                                    if slot.media_name.is_empty() {
+                                        ui.colored_label(
+                                            crate::ui_theme::warning(ui),
+                                            "image manquante",
+                                        );
+                                    } else {
+                                        ui.add(egui::Label::new(&slot.media_name).wrap());
+                                    }
+                                    motion_template_slot_actions(
+                                        ui,
+                                        slot,
+                                        slot_index,
+                                        total_slots,
+                                        &image_mode,
+                                        &mut changed,
+                                        &mut import_media,
+                                        &mut export_media_slot,
+                                        &mut move_slot,
+                                        &mut remove_slot_index,
+                                    );
+                                });
+                                changed |= ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut slot.caption)
+                                            .id(caption_id)
+                                            .char_limit(240)
+                                            .hint_text("Légende de cette image")
+                                            .desired_width(f32::INFINITY),
+                                    )
+                                    .changed();
+                            }
                         }
                     });
             });
@@ -1902,10 +2134,26 @@ impl TrackContentApp {
                     } else {
                         "Précontrôle local · à compléter"
                     });
-                    ui.label(format!(
-                        "{} image(s) reçue(s) · cible {} · 30 fps",
-                        preflight.supplied_image_count, preflight.expected_image_count
-                    ));
+                    let video_ready = draft.background_mode == "video"
+                        && !draft.background_video_asset_id.is_empty()
+                        && draft.background_video_duration_seconds > 0.0;
+                    let image_summary = if video_ready {
+                        format!(
+                            "Fond vidéo fourni · images facultatives · {} s · 30 fps",
+                            draft.duration_seconds
+                        )
+                    } else if draft.image_mode == "provided-images" {
+                        format!(
+                            "{} image(s) fournie(s) · durée répartie · {} s · 30 fps",
+                            preflight.supplied_image_count, draft.duration_seconds
+                        )
+                    } else {
+                        format!(
+                            "{} image(s) reçue(s) · cible {} · 30 fps",
+                            preflight.supplied_image_count, preflight.expected_image_count
+                        )
+                    };
+                    ui.label(image_summary);
                     for blocker in preflight.blockers {
                         ui.colored_label(crate::ui_theme::error(ui), blocker);
                     }

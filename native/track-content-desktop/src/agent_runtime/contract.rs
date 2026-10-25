@@ -41,6 +41,18 @@ pub enum Command {
         #[serde(default = "default_studio_view")]
         view: String,
     },
+    StudioTimeline {
+        project_id: String,
+        composition_id: String,
+        #[serde(default)]
+        clip_id: Option<String>,
+        #[serde(default)]
+        playhead_us: Option<i64>,
+        #[serde(default)]
+        zoom: Option<f32>,
+        #[serde(default)]
+        start_seconds: Option<f64>,
+    },
     Panel {
         tab: String,
     },
@@ -207,6 +219,27 @@ impl Request {
                     return Err("Vue Studio inconnue : design, frame, video ou timeline.".into());
                 }
             }
+            Command::StudioTimeline {
+                project_id,
+                composition_id,
+                clip_id,
+                playhead_us,
+                zoom,
+                start_seconds,
+            } => {
+                validate_id(project_id, "project_id")?;
+                validate_id(composition_id, "composition_id")?;
+                if let Some(id) = clip_id {
+                    validate_id(id, "clip_id")?;
+                }
+                if playhead_us.is_some_and(|v| !(0..=21_600_000_000).contains(&v))
+                    || zoom.is_some_and(|v| !v.is_finite() || !(1.0..=1_000_000.0).contains(&v))
+                    || start_seconds
+                        .is_some_and(|v| !v.is_finite() || !(0.0..=21_600.0).contains(&v))
+                {
+                    return Err("Paramètres de vue timeline hors limites.".into());
+                }
+            }
             Command::Panel { tab } => validate_id(tab, "tab")?,
             Command::Input {
                 expected_destination,
@@ -267,7 +300,7 @@ pub fn capabilities() -> Value {
     json!({
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
-        "actions":["navigate","select_project","studio_reveal","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
+        "actions":["navigate","select_project","studio_reveal","studio_timeline","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
         "studio":{"reveal":"project_id canonique; view design|frame|video|timeline","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],

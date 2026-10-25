@@ -19,6 +19,8 @@ pub enum Icon {
     RestorePanel,
     Terminal,
     Navigation,
+    CollapseSidebar,
+    ExpandSidebar,
     Bookmark,
     ChevronUp,
     ChevronDown,
@@ -325,6 +327,20 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             line(painter, rect, &[(0.19, 0.49), (0.30, 0.49)], stroke);
             line(painter, rect, &[(0.19, 0.64), (0.30, 0.64)], stroke);
         }
+        Icon::CollapseSidebar | Icon::ExpandSidebar => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.12, 0.16), point(rect, 0.88, 0.84)),
+                stroke,
+            );
+            line(painter, rect, &[(0.38, 0.17), (0.38, 0.83)], stroke);
+            let points = if matches!(icon, Icon::ExpandSidebar) {
+                &[(0.58, 0.36), (0.72, 0.50), (0.58, 0.64)]
+            } else {
+                &[(0.76, 0.36), (0.62, 0.50), (0.76, 0.64)]
+            };
+            line(painter, rect, points, stroke);
+        }
         Icon::ChevronUp => line(
             painter,
             rect,
@@ -527,6 +543,59 @@ pub fn icon_button(
     });
     paint(ui.painter(), response.rect.shrink(6.0), icon, color);
     response.on_hover_text(tooltip)
+}
+
+pub fn workspace_rail_toggle_rect(rail_rect: egui::Rect) -> egui::Rect {
+    const BUTTON_SIZE: f32 = 28.0;
+    let horizontal_inset = if rail_rect.width() <= 44.0 {
+        (rail_rect.width() - BUTTON_SIZE) * 0.5
+    } else {
+        rail_rect.width() - BUTTON_SIZE - 8.0
+    };
+    let top = (rail_rect.bottom() - 70.0)
+        .max(rail_rect.top() + 8.0)
+        .min(rail_rect.bottom() - BUTTON_SIZE);
+    egui::Rect::from_min_size(
+        egui::pos2(rail_rect.left() + horizontal_inset, top),
+        egui::vec2(BUTTON_SIZE, BUTTON_SIZE),
+    )
+}
+
+pub fn workspace_rail_toggle_button(
+    ui: &mut egui::Ui,
+    rail_rect: egui::Rect,
+    collapsed: bool,
+) -> egui::Response {
+    let label = if collapsed {
+        "Afficher le panneau"
+    } else {
+        "Masquer le panneau"
+    };
+    let icon = if collapsed {
+        Icon::ExpandSidebar
+    } else {
+        Icon::CollapseSidebar
+    };
+    let rect = workspace_rail_toggle_rect(rail_rect);
+    let response = ui
+        .put(
+            rect,
+            egui::Button::new("")
+                .min_size(rect.size())
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::same(4)),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label);
+    let color = if response.hovered() || response.has_focus() {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    paint(ui.painter(), response.rect.shrink(4.0), icon, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response
 }
 
 pub fn text_icon_button(

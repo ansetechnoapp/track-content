@@ -86,6 +86,72 @@ fn commands_for_a_previous_window_never_move_to_its_replacement() {
 }
 
 #[test]
+fn unconfirmed_sessions_mark_pending_effects_without_changing_receipt_status() {
+    let mut store = store();
+
+    store.register("queued-window").unwrap();
+    store.enqueue(&request("queued", "queued-window")).unwrap();
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE desktop_agent_sessions SET updated_at_ms=0 WHERE session_id='queued-window'",
+            [],
+        )
+        .unwrap();
+    let queued = store.result("queued").unwrap();
+    assert_eq!(queued["status"], "queued");
+    assert_eq!(queued["session_live"], false);
+    assert_eq!(queued["result_state"], "effect_indeterminate");
+    assert_eq!(queued["effect_verification_required"], true);
+
+    store.register("running-window").unwrap();
+    store
+        .enqueue(&request("running", "running-window"))
+        .unwrap();
+    assert!(store.take_next("running-window").unwrap().is_some());
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE desktop_agent_sessions SET updated_at_ms=0 WHERE session_id='running-window'",
+            [],
+        )
+        .unwrap();
+    let running = store.result("running").unwrap();
+    assert_eq!(running["status"], "running");
+    assert_eq!(running["session_live"], false);
+    assert_eq!(running["result_state"], "effect_indeterminate");
+    assert_eq!(running["effect_verification_required"], true);
+
+    store.register("completed-window").unwrap();
+    store
+        .enqueue(&request("completed", "completed-window"))
+        .unwrap();
+    let (completed_request, _) = store.take_next("completed-window").unwrap().unwrap();
+    store
+        .complete(&completed_request, Ok(json!({"disposition":"applied"})))
+        .unwrap();
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE desktop_agent_sessions SET updated_at_ms=0 WHERE session_id='completed-window'",
+            [],
+        )
+        .unwrap();
+    let completed = store.result("completed").unwrap();
+    assert_eq!(completed["status"], "completed");
+    assert_eq!(completed["result_state"], "completed");
+    assert_eq!(completed["effect_verification_required"], false);
+
+    store.register("replacement-window").unwrap();
+    assert!(store.take_next("replacement-window").unwrap().is_none());
+    assert_eq!(store.result("queued").unwrap()["status"], "queued");
+    assert_eq!(store.result("running").unwrap()["status"], "running");
+}
+
+#[test]
 fn event_cursor_is_lossless_across_pages_and_other_window_events() {
     let store = store();
     store.register("one").unwrap();
@@ -230,4 +296,30 @@ fn cancellation_is_atomic_and_completion_retries_do_not_duplicate_events() {
             .count(),
         2
     );
+}
+
+#[test]
+fn timeline_view_command_rejects_invalid_numeric_ranges() {
+    let mut req = request("timeline-view", "window-a");
+    req.command = Command::StudioTimeline {
+        project_id: "project".into(),
+        composition_id: "composition".into(),
+        clip_id: None,
+        playhead_us: Some(17_300_000),
+        zoom: Some(16.0),
+        start_seconds: Some(16.0),
+    };
+    assert!(req.validate().is_ok());
+    if let Command::StudioTimeline { zoom, .. } = &mut req.command {
+        *zoom = Some(f32::NAN);
+    }
+    assert!(req.validate().is_err());
+    if let Command::StudioTimeline {
+        zoom, playhead_us, ..
+    } = &mut req.command
+    {
+        *zoom = Some(1.0);
+        *playhead_us = Some(-1);
+    }
+    assert!(req.validate().is_err());
 }

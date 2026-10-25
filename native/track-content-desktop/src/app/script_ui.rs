@@ -121,12 +121,7 @@ impl TrackContentApp {
         self.send_script_request_inner(id, command, payload);
     }
 
-    fn send_script_request_inner(
-        &mut self,
-        id: &str,
-        command: &str,
-        mut payload: Value,
-    ) {
+    fn send_script_request_inner(&mut self, id: &str, command: &str, mut payload: Value) {
         let Some(bridge) = &self.scripts.bridge else {
             if command == "approve" {
                 self.clear_pending_script_approval();
@@ -375,9 +370,8 @@ impl TrackContentApp {
         self.scripts.artifact_io.status_project_id = context.project_id.clone();
         self.scripts.artifact_io.status_run_id = None;
         self.workspaces.motion_workspace.error = None;
-        self.scripts.artifact_io.status = Some(Ok(
-            "Vérification de la demande Motion en cours…".to_owned(),
-        ));
+        self.scripts.artifact_io.status =
+            Some(Ok("Vérification de la demande Motion en cours…".to_owned()));
         self.workspaces.motion_workspace.notice =
             Some("Vérification asynchrone de la demande Motion en cours…".to_owned());
         self.scripts.artifact_io.motion_validation_retry = None;
@@ -478,9 +472,8 @@ impl TrackContentApp {
         if self.scripts.artifact_io.worker_rx.is_some()
             || self.scripts.artifact_io.dialog_rx.is_some()
         {
-            self.scripts.artifact_io.status = Some(Err(
-                "Une opération de fichier est déjà en cours.".to_owned(),
-            ));
+            self.scripts.artifact_io.status =
+                Some(Err("Une opération de fichier est déjà en cours.".to_owned()));
             self.scripts.artifact_io.status_project_id = self.shell.project_id.clone();
             return;
         }
@@ -539,7 +532,8 @@ impl TrackContentApp {
             Ok(receiver) => {
                 self.scripts.artifact_io.dialog_request = Some(request);
                 self.scripts.artifact_io.dialog_rx = Some(receiver);
-                self.scripts.artifact_io.status = Some(Ok("Choix de destination en cours…".to_owned()));
+                self.scripts.artifact_io.status =
+                    Some(Ok("Choix de destination en cours…".to_owned()));
             }
             Err(error) => {
                 self.scripts.artifact_io.status = Some(Err(error));
@@ -580,12 +574,7 @@ impl TrackContentApp {
     }
 
     fn retry_script_artifact_io(&mut self, ctx: &egui::Context) {
-        if let Some(context) = self
-            .scripts
-            .artifact_io
-            .motion_validation_retry
-            .clone()
-        {
+        if let Some(context) = self.scripts.artifact_io.motion_validation_retry.clone() {
             self.retry_motion_request_validation(context);
             return;
         }
@@ -618,11 +607,7 @@ impl TrackContentApp {
         match motion_result {
             Some(Ok(reply)) => {
                 self.scripts.artifact_io.motion_validation_rx = None;
-                let active = self
-                    .scripts
-                    .artifact_io
-                    .motion_validation_active
-                    .take();
+                let active = self.scripts.artifact_io.motion_validation_active.take();
                 if active.as_ref() != Some(&reply.context) {
                     return;
                 }
@@ -636,14 +621,12 @@ impl TrackContentApp {
                     Ok(()) => {
                         self.scripts.artifact_io.status_project_id =
                             reply.context.project_id.clone();
-                        self.scripts.artifact_io.status = Some(Ok(
-                            "Demande Motion vérifiée; envoi au moteur…".to_owned(),
-                        ));
+                        self.scripts.artifact_io.status =
+                            Some(Ok("Demande Motion vérifiée; envoi au moteur…".to_owned()));
                         self.scripts.artifact_io.motion_validation_retry = None;
                         self.workspaces.motion_workspace.error = None;
-                        self.workspaces.motion_workspace.notice = Some(
-                            "Demande Motion vérifiée; envoi au moteur…".to_owned(),
-                        );
+                        self.workspaces.motion_workspace.notice =
+                            Some("Demande Motion vérifiée; envoi au moteur…".to_owned());
                         self.send_script_request_inner(
                             &reply.context.id,
                             &reply.context.command,
@@ -661,20 +644,14 @@ impl TrackContentApp {
                         self.scripts.artifact_io.status_project_id =
                             reply.context.project_id.clone();
                         if self.motion_validation_context_is_current(&reply.context) {
-                            self.scripts.artifact_io.motion_validation_retry =
-                                Some(reply.context);
+                            self.scripts.artifact_io.motion_validation_retry = Some(reply.context);
                         }
                     }
                 }
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.scripts.artifact_io.motion_validation_rx = None;
-                if let Some(context) = self
-                    .scripts
-                    .artifact_io
-                    .motion_validation_active
-                    .take()
-                {
+                if let Some(context) = self.scripts.artifact_io.motion_validation_active.take() {
                     let error =
                         "Le worker de validation Motion s’est arrêté sans résultat.".to_owned();
                     if context.command == "approve" {
@@ -697,11 +674,7 @@ impl TrackContentApp {
         match audacity_result {
             Some(Ok(reply)) => {
                 self.scripts.artifact_io.audacity_validation_rx = None;
-                let active = self
-                    .scripts
-                    .artifact_io
-                    .audacity_validation_active
-                    .take();
+                let active = self.scripts.artifact_io.audacity_validation_active.take();
                 if active.as_ref() == Some(&reply.context)
                     && self.audacity_validation_context_is_current(&reply.context)
                 {
@@ -711,16 +684,13 @@ impl TrackContentApp {
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.scripts.artifact_io.audacity_validation_rx = None;
-                if let Some(context) = self
-                    .scripts
-                    .artifact_io
-                    .audacity_validation_active
-                    .take()
-                {
+                if let Some(context) = self.scripts.artifact_io.audacity_validation_active.take() {
                     self.scripts.artifact_io.audacity_validation_result = Some((
                         context,
-                        Err("Le worker de vérification Audacity s’est arrêté sans résultat."
-                            .to_owned()),
+                        Err(
+                            "Le worker de vérification Audacity s’est arrêté sans résultat."
+                                .to_owned(),
+                        ),
                     ));
                 }
             }
@@ -807,17 +777,13 @@ impl TrackContentApp {
                         self.scripts.artifact_io.retry_request = Some(reply.request);
                     }
                     Ok(ScriptArtifactIoOutput::Opened) => {
-                        self.scripts.artifact_io.status = Some(Ok(format!(
-                            "Ouverture demandée : {}",
-                            reply.request.name
-                        )));
+                        self.scripts.artifact_io.status =
+                            Some(Ok(format!("Ouverture demandée : {}", reply.request.name)));
                         self.scripts.artifact_io.retry_request = None;
                     }
                     Ok(ScriptArtifactIoOutput::Exported(path)) => {
-                        self.scripts.artifact_io.status = Some(Ok(format!(
-                            "Copie enregistrée : {}",
-                            path.display()
-                        )));
+                        self.scripts.artifact_io.status =
+                            Some(Ok(format!("Copie enregistrée : {}", path.display())));
                         self.scripts.artifact_io.retry_request = None;
                     }
                     Ok(ScriptArtifactIoOutput::Text(contents)) => {
@@ -911,7 +877,12 @@ impl TrackContentApp {
         selected_run
             .and_then(|run| {
                 script_stdout_json(run)
-                    .and_then(|result| result.get("runId").and_then(Value::as_str).map(str::to_owned))
+                    .and_then(|result| {
+                        result
+                            .get("runId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
                     .or_else(|| run.get("runId").and_then(Value::as_str).map(str::to_owned))
             })
             .or_else(|| {
@@ -941,8 +912,7 @@ impl TrackContentApp {
             .filter(|result| {
                 result.get("format").and_then(Value::as_str)
                     == Some("track-content-audacity-run-files-v1")
-                    && result.get("runId").and_then(Value::as_str)
-                        == Some(request.run_id.as_str())
+                    && result.get("runId").and_then(Value::as_str) == Some(request.run_id.as_str())
             })
             .or_else(|| {
                 self.audacity
@@ -1104,11 +1074,8 @@ impl TrackContentApp {
                 ui.label("Vérification du fichier de projet Audacity…");
             });
         }
-        if let Some((result_context, result)) = self
-            .scripts
-            .artifact_io
-            .audacity_validation_result
-            .clone()
+        if let Some((result_context, result)) =
+            self.scripts.artifact_io.audacity_validation_result.clone()
         {
             let same_context = result_context.project_id == context.project_id
                 && result_context.project_path == context.project_path
@@ -4279,12 +4246,14 @@ fn validate_motion_request_file(context: &MotionValidationContext) -> Result<(),
         && request.expected_revision == context.expected_revision
         && serde_json::to_value(&request.snapshot).ok() == context.snapshot;
     if !request_matches {
-        return Err("La demande ne correspond plus au projet, à la révision ou au brouillon Motion actif.".to_owned());
+        return Err(
+            "La demande ne correspond plus au projet, à la révision ou au brouillon Motion actif."
+                .to_owned(),
+        );
     }
     let preflight_matches = context.script_id == "video.motion-sequence-preflight"
         || context.preflight.as_ref().is_some_and(|preflight| {
-            crate::motion::validate_sequence_preflight(&request, &request_sha256, preflight)
-                .is_ok()
+            crate::motion::validate_sequence_preflight(&request, &request_sha256, preflight).is_ok()
         });
     if !preflight_matches {
         return Err("Le précontrôle Motion ne correspond plus à la demande active.".to_owned());
@@ -4292,9 +4261,7 @@ fn validate_motion_request_file(context: &MotionValidationContext) -> Result<(),
     Ok(())
 }
 
-fn validate_audacity_project_file(
-    context: &AudacityFileValidationContext,
-) -> Result<(), String> {
+fn validate_audacity_project_file(context: &AudacityFileValidationContext) -> Result<(), String> {
     let path = Path::new(&context.project_path);
     if !path.is_file() {
         return Err("Le fichier .aup3 sélectionné est absent ou inaccessible.".to_owned());
@@ -4311,7 +4278,10 @@ fn validate_audacity_project_file(
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default();
     if file_title != context.project_title {
-        return Err("Le nom du fichier Audacity doit correspondre exactement au titre du projet actif.".to_owned());
+        return Err(
+            "Le nom du fichier Audacity doit correspondre exactement au titre du projet actif."
+                .to_owned(),
+        );
     }
     if !matches!(context.app_version.as_str(), "3.7.x" | "4.x") {
         return Err("La version Audacity doit être 3.7.x ou 4.x.".to_owned());
@@ -4332,15 +4302,13 @@ fn execute_script_artifact_io(
                 .map_err(|error| format!("Impossible d’ouvrir le résultat : {error}"))?;
             Ok(ScriptArtifactIoOutput::Opened)
         }
-        ScriptArtifactIoAction::CopyText => crate::artifact_access::text(&path, &request.sha256)
-            .map(ScriptArtifactIoOutput::Text),
+        ScriptArtifactIoAction::CopyText => {
+            crate::artifact_access::text(&path, &request.sha256).map(ScriptArtifactIoOutput::Text)
+        }
         ScriptArtifactIoAction::Export(Some(destination)) => {
-            crate::artifact_access::export_controlled(
-                &path,
-                &request.sha256,
-                destination,
-                || Ok(()),
-            )?;
+            crate::artifact_access::export_controlled(&path, &request.sha256, destination, || {
+                Ok(())
+            })?;
             Ok(ScriptArtifactIoOutput::Exported(destination.clone()))
         }
         ScriptArtifactIoAction::Export(None) => {

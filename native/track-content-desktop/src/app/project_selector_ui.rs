@@ -12,9 +12,7 @@ pub(super) fn active_project_selector(
         .iter()
         .find(|project| project.project_id == active_project_id && !project.archived)
         .map(|project| project.title.clone())
-        .or_else(|| {
-            (!active_project_title.is_empty()).then(|| active_project_title.to_owned())
-        })
+        .or_else(|| (!active_project_title.is_empty()).then(|| active_project_title.to_owned()))
         .unwrap_or_else(|| "Choisir un projet…".to_owned());
     let response = egui::ComboBox::from_id_salt("active-project-selector")
         .selected_text(selected_title)
@@ -41,9 +39,7 @@ pub(super) fn active_project_selector(
     let selected_project = (selected_project_id != active_project_id).then(|| {
         projects
             .iter()
-            .find(|project| {
-                project.project_id == selected_project_id && !project.archived
-            })
+            .find(|project| project.project_id == selected_project_id && !project.archived)
             .cloned()
     });
     (selected_project.flatten(), popup_open)

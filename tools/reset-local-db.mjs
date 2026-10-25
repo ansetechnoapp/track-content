@@ -8,9 +8,7 @@
  * 4. Vérifie que les tables sont vides.
  * 5. Ne touche ni au D1 distant, ni à CapCut, ni à work/.
  *
- * Option : --caches pour vider aussi les caches applicatifs navigateur
- * (instructions copiables depuis l'interface /tools, jamais de suppression
- * arbitraire du stockage d'autres applications).
+ * Ce script n'accepte aucune option et ne touche pas aux stockages navigateur.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -42,6 +40,10 @@ const TRACK_CONTENT_TABLES = [
 function fail(message) {
   console.error(`[db:reset:local] ${message}`);
   process.exit(1);
+}
+
+if (process.argv.slice(2).length) {
+  fail(`Option non prise en charge : ${process.argv.slice(2).join(" ")}. Ce script ne vide que le D1 Miniflare local.`);
 }
 
 /** Garde-fou principal : refuse toute base hors du dépôt courant. */
@@ -133,4 +135,4 @@ if (remaining.length) {
 }
 console.log(`[db:reset:local] Vérification : ${tablesKept} table(s) Track Content vides, schéma conservé.`);
 console.log("[db:reset:local] Aucun effet sur le D1 distant, les projets CapCut ou work/.");
-console.log("[db:reset:local] Caches navigateur : ouvre /tools et utilise le bouton « Réinitialiser les caches locaux » pour effacer IndexedDB, localStorage et sessionStorage applicatifs.");
+console.log("[db:reset:local] Aucun stockage navigateur modifié : localStorage, sessionStorage et IndexedDB restent intacts.");

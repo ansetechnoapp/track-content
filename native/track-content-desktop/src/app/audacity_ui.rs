@@ -1327,13 +1327,22 @@ impl TrackContentApp {
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Projet Desktop actif").strong());
             if let Some(project) = &active_project {
-                ui.label(format!("{} · projectId {}", project.title, project.project_id));
-                ui.label(format!("draftId CapCut : {}", project.draft_id.as_deref().unwrap_or("aucune liaison")));
+                ui.label(format!(
+                    "{} · projectId {}",
+                    project.title, project.project_id
+                ));
+                ui.label(format!(
+                    "draftId CapCut : {}",
+                    project.draft_id.as_deref().unwrap_or("aucune liaison")
+                ));
                 if project.capcut_title.as_deref() != Some(project.title.as_str()) {
                     ui.colored_label(crate::ui_theme::warning(ui), "Le titre CapCut doit être exactement identique au titre du projet Desktop avant toute écriture.");
                 }
             } else {
-                ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne un projet Desktop avant de lier Audacity.");
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Sélectionne un projet Desktop avant de lier Audacity.",
+                );
             }
             if ui.button("Choisir le projet Desktop…").clicked() {
                 self.shell.screen = Screen::Projects;
@@ -1396,8 +1405,20 @@ impl TrackContentApp {
                 egui::ComboBox::from_id_salt("audacity-app-version")
                     .selected_text(&self.audacity.app_version)
                     .show_ui(ui, |ui| {
-                        if ui.selectable_value(&mut self.audacity.app_version, "3.7.x".to_owned(), "3.7.x").changed()
-                            || ui.selectable_value(&mut self.audacity.app_version, "4.x".to_owned(), "4.x").changed()
+                        if ui
+                            .selectable_value(
+                                &mut self.audacity.app_version,
+                                "3.7.x".to_owned(),
+                                "3.7.x",
+                            )
+                            .changed()
+                            || ui
+                                .selectable_value(
+                                    &mut self.audacity.app_version,
+                                    "4.x".to_owned(),
+                                    "4.x",
+                                )
+                                .changed()
                         {
                             self.audacity.project_info = None;
                             self.audacity.link_preflight = None;
@@ -1428,12 +1449,22 @@ impl TrackContentApp {
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(file_exists && exact_audacity_title, egui::Button::new("Lire les pistes et l’empreinte"))
-                    .clicked() {
+                if ui
+                    .add_enabled(
+                        file_exists && exact_audacity_title,
+                        egui::Button::new("Lire les pistes et l’empreinte"),
+                    )
+                    .clicked()
+                {
                     action_to_select = Some("audacity.project-info".to_owned());
                 }
-                if ui.add_enabled(file_exists && exact_audacity_title, egui::Button::new("Précontrôler le lien"))
-                    .clicked() {
+                if ui
+                    .add_enabled(
+                        file_exists && exact_audacity_title,
+                        egui::Button::new("Précontrôler le lien"),
+                    )
+                    .clicked()
+                {
                     action_to_select = Some("audacity.link-preflight".to_owned());
                 }
             });
@@ -1444,9 +1475,19 @@ impl TrackContentApp {
                     .cloned()
                     .unwrap_or_default();
                 ui.separator();
-                ui.label(format!("{} piste(s) audio trouvée(s) · empreinte {}", tracks.len(), project_info.get("fingerprint").and_then(Value::as_str).unwrap_or("indisponible")));
+                ui.label(format!(
+                    "{} piste(s) audio trouvée(s) · empreinte {}",
+                    tracks.len(),
+                    project_info
+                        .get("fingerprint")
+                        .and_then(Value::as_str)
+                        .unwrap_or("indisponible")
+                ));
                 if tracks.is_empty() {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Aucune piste audio sélectionnable n’a été renvoyée par Audacity.");
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Aucune piste audio sélectionnable n’a été renvoyée par Audacity.",
+                    );
                 } else {
                     let selected_track = tracks.iter().find(|track| {
                         track.get("trackId").and_then(Value::as_str)
@@ -1461,38 +1502,87 @@ impl TrackContentApp {
                         .selected_text(selected_text)
                         .show_ui(ui, |ui| {
                             for track in &tracks {
-                                let id = track.get("trackId").and_then(Value::as_str).unwrap_or_default();
-                                let name = track.get("name").and_then(Value::as_str).unwrap_or("Piste sans nom");
-                                let start = track.get("startSeconds").and_then(Value::as_f64).unwrap_or(0.0);
-                                let end = track.get("endSeconds").and_then(Value::as_f64).unwrap_or(0.0);
-                                ui.selectable_value(&mut self.audacity.selected_track_id, id.to_owned(), format!("{name} · {}–{} s", start.round() as u64, end.round() as u64));
+                                let id = track
+                                    .get("trackId")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                let name = track
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("Piste sans nom");
+                                let start = track
+                                    .get("startSeconds")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.0);
+                                let end = track
+                                    .get("endSeconds")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.0);
+                                ui.selectable_value(
+                                    &mut self.audacity.selected_track_id,
+                                    id.to_owned(),
+                                    format!(
+                                        "{name} · {}–{} s",
+                                        start.round() as u64,
+                                        end.round() as u64
+                                    ),
+                                );
                             }
                         });
                     if self.audacity_link_preflight_matches_current() {
                         ui.small("Précontrôle du fichier prêt. La liaison revalide le fichier, l’empreinte, la piste et le titre avant sauvegarde.");
                     }
-                    ui.checkbox(&mut self.audacity.replace_existing, "Remplacer une liaison Audacity existante");
+                    ui.checkbox(
+                        &mut self.audacity.replace_existing,
+                        "Remplacer une liaison Audacity existante",
+                    );
                     if self.audacity.replace_existing {
-                        let current_fingerprint = self.audacity.link_status
+                        let current_fingerprint = self
+                            .audacity
+                            .link_status
                             .as_ref()
                             .and_then(|status| status.pointer("/link/fingerprint"))
                             .and_then(Value::as_str)
                             .unwrap_or("aucune liaison chargée");
-                        ui.small(format!("Empreinte attendue pour le remplacement : {current_fingerprint}"));
+                        ui.small(format!(
+                            "Empreinte attendue pour le remplacement : {current_fingerprint}"
+                        ));
                     }
-                    if ui.add_enabled(
-                        file_exists && exact_audacity_title && !self.audacity.selected_track_id.is_empty()
-                            && self.audacity_link_preflight_matches_current(),
-                        egui::Button::new("Lier ce projet et cette piste…"),
-                    ).clicked() {
+                    if ui
+                        .add_enabled(
+                            file_exists
+                                && exact_audacity_title
+                                && !self.audacity.selected_track_id.is_empty()
+                                && self.audacity_link_preflight_matches_current(),
+                            egui::Button::new("Lier ce projet et cette piste…"),
+                        )
+                        .clicked()
+                    {
                         action_to_select = Some("audacity.link-save".to_owned());
                     }
                 }
             }
-            if let Some(link) = self.audacity.link_status.as_ref().and_then(|status| status.get("link")).filter(|link| !link.is_null()) {
+            if let Some(link) = self
+                .audacity
+                .link_status
+                .as_ref()
+                .and_then(|status| status.get("link"))
+                .filter(|link| !link.is_null())
+            {
                 ui.separator();
                 ui.label(egui::RichText::new("Liaison enregistrée").strong());
-                ui.small(format!("{} · piste {} · draftId {}", link.get("projectPath").and_then(Value::as_str).unwrap_or("chemin absent"), link.get("selectedTrackName").and_then(Value::as_str).unwrap_or("piste inconnue"), link.get("draftId").and_then(Value::as_str).unwrap_or("aucun")));
+                ui.small(format!(
+                    "{} · piste {} · draftId {}",
+                    link.get("projectPath")
+                        .and_then(Value::as_str)
+                        .unwrap_or("chemin absent"),
+                    link.get("selectedTrackName")
+                        .and_then(Value::as_str)
+                        .unwrap_or("piste inconnue"),
+                    link.get("draftId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("aucun")
+                ));
             }
         });
 
@@ -1656,9 +1746,7 @@ impl TrackContentApp {
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter(|variant| {
-                    variant.get("state").and_then(Value::as_str) == Some("ready")
-                })
+                .filter(|variant| variant.get("state").and_then(Value::as_str) == Some("ready"))
                 .filter_map(|variant| {
                     variant
                         .get("profile")
@@ -1678,12 +1766,19 @@ impl TrackContentApp {
                     })
                     .show_ui(ui, |ui| {
                         for variant in &ready_variants {
-                            ui.selectable_value(&mut self.audacity.variant_profile, variant.clone(), variant.as_str());
+                            ui.selectable_value(
+                                &mut self.audacity.variant_profile,
+                                variant.clone(),
+                                variant.as_str(),
+                            );
                         }
                     });
             });
             if ready_variants.is_empty() {
-                ui.colored_label(crate::ui_theme::warning(ui), "Aucune variante n’est encore prête pour cette prise.");
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Aucune variante n’est encore prête pour cette prise.",
+                );
             }
             if self.audacity.variant_profile != previous_variant {
                 self.audacity.approved_variant_profile.clear();
@@ -1691,12 +1786,24 @@ impl TrackContentApp {
                 self.audacity.capcut_preflight = None;
                 self.scripts.plan = None;
             }
-            ui.checkbox(&mut self.audacity.audio_approved, "J’ai écouté et j’approuve l’audio de cette variante");
+            ui.checkbox(
+                &mut self.audacity.audio_approved,
+                "J’ai écouté et j’approuve l’audio de cette variante",
+            );
             if transcription_complete {
-                ui.checkbox(&mut self.audacity.transcription_approved, "J’approuve séparément la transcription complète");
+                ui.checkbox(
+                    &mut self.audacity.transcription_approved,
+                    "J’approuve séparément la transcription complète",
+                );
             } else {
                 self.audacity.transcription_approved = false;
-                ui.add_enabled(false, egui::Checkbox::new(&mut self.audacity.transcription_approved, "Transcription incomplète : pas d’approbation de texte possible"));
+                ui.add_enabled(
+                    false,
+                    egui::Checkbox::new(
+                        &mut self.audacity.transcription_approved,
+                        "Transcription incomplète : pas d’approbation de texte possible",
+                    ),
+                );
             }
             if self.audacity_selected_run_approved()
                 && self.audacity.approved_variant_profile.is_empty()
@@ -1709,13 +1816,16 @@ impl TrackContentApp {
                 ui.small("Approbation précédente retrouvée dans Opérations et résultats pour cette prise et cette variante.");
             }
             ui.small("L’approbation transcription n’est transmise que si elle est cochée; l’action conserve en plus la confirmation Desktop avant écriture.");
-            if ui.add_enabled(
-                !self.audacity.selected_run_id.is_empty()
-                    && self.audacity.audio_approved
-                    && ready_variants.contains(&self.audacity.variant_profile)
-                    && self.audacity_selected_run_awaits_validation(),
-                egui::Button::new("Enregistrer ces décisions…"),
-            ).clicked() {
+            if ui
+                .add_enabled(
+                    !self.audacity.selected_run_id.is_empty()
+                        && self.audacity.audio_approved
+                        && ready_variants.contains(&self.audacity.variant_profile)
+                        && self.audacity_selected_run_awaits_validation(),
+                    egui::Button::new("Enregistrer ces décisions…"),
+                )
+                .clicked()
+            {
                 action_to_select = Some("audacity.run-approve".to_owned());
             }
             if self.audacity.run_files_result.is_some() {

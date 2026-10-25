@@ -75,13 +75,13 @@ const TOOL_OPTION_DETAILS: Record<StudioTool, { label: string; detail: string }>
   reuse: { label: "Convertir les légendes CapCut", detail: "Créer une copie avec des textes standards" },
   comparison: { label: "Assembler Vidéo A + Vidéo B", detail: "Préparer un montage à partir de deux vidéos" },
   motion: { label: "Motion", detail: "Créer des séquences et overlays animés" },
-  "motion-hyperframes": { label: "Motion HyperFrames", detail: "Les mêmes recettes Motion avec rendu HyperFrames local" },
+  "motion-hyperframes": { label: "Motion HyperFrames · historique", detail: "Reprendre une réalisation Motion HyperFrames existante" },
   "dynamic-text": { label: "Texte dynamique", detail: "Créer des textes synchronisés et animés" },
   "quiz-video": { label: "Quiz vidéo", detail: "Créer un quiz spécifique et animé" },
   "frame-animation": { label: "Animation des captures CapCut", detail: "Capturer les plans, créer un MP4 et l’insérer" },
   "visual-variation": { label: "Variations visuelles", detail: "Miroir horizontal surveillé et filtres MP4" },
   compilation: { label: "Compilation rapide", detail: "Assembler plusieurs plans avec un template réutilisable" },
-  hyperframes: { label: "HyperFrames", detail: "Créer et contrôler une composition HTML vidéo locale" },
+  hyperframes: { label: "HyperFrames · historique", detail: "Reprendre une composition HTML vidéo existante" },
   vectorize: { label: "Vectoriser une illustration", detail: "Image plate → SVG groupé → animation 5 s → MP4" },
   scripts: { label: "Scripts agents", detail: "Tâches, workflows et templates exécutés localement" },
   dossiers: { label: "Dossiers et prompts", detail: "Lire le plan, copier les prompts et noter tes retours" },
@@ -92,6 +92,13 @@ export const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: strin
   key,
   ...TOOL_OPTION_DETAILS[key],
 }));
+
+export function isHistoricalTool(key: StudioTool): boolean {
+  return key === "hyperframes" || key === "motion-hyperframes";
+}
+
+export const CURRENT_TOOL_OPTIONS = TOOL_OPTIONS.filter((item) => !isHistoricalTool(item.key));
+export const HISTORICAL_TOOL_OPTIONS = TOOL_OPTIONS.filter((item) => isHistoricalTool(item.key));
 
 export function isToolsDashboardSearch(search: URLSearchParams): boolean {
   const requestedTool = search.get("tool");

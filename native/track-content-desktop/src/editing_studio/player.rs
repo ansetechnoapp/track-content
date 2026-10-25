@@ -64,6 +64,8 @@ pub enum PlayerEvent {
     Error {
         #[serde(default)]
         code: u32,
+        #[serde(default)]
+        message: Option<String>,
         generation: u64,
     },
     RenderProgress {
@@ -832,6 +834,34 @@ mod tests {
         assert!(
             matches!(frame, PlayerEvent::Presented { media_time, generation: 4 } if media_time == 1.25)
         );
+    }
+
+    #[test]
+    fn webview_error_messages_are_preserved() {
+        let error: PlayerEvent = serde_json::from_str(
+            r#"{"type":"error","code":0,"message":"Current environment does not allow unsafe-eval","generation":4}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            error,
+            PlayerEvent::Error {
+                code: 0,
+                message: Some(message),
+                generation: 4
+            } if message == "Current environment does not allow unsafe-eval"
+        ));
+    }
+
+    #[test]
+    fn pixi_player_csp_allows_dynamic_shader_helpers() {
+        let player_html = include_str!("player.html");
+        let csp = player_html
+            .split("Content-Security-Policy\" content=\"")
+            .nth(1)
+            .and_then(|value| value.split('\"').next())
+            .expect("player.html declares its local CSP");
+        assert!(csp.contains("script-src 'unsafe-inline' 'unsafe-eval'"));
+        assert!(csp.contains("default-src 'none'"));
     }
 
     #[test]

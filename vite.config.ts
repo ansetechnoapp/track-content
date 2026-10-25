@@ -1,6 +1,7 @@
 import { sites } from "@openai/sites-vite-plugin";
 import vinext from "vinext";
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { defineConfig } from "vite";
 import hostingConfig from "./.openai/hosting.json" with { type: "json" };
 
@@ -157,6 +158,19 @@ export default defineConfig(async () => {
   return {
     server: serverConfig,
     plugins: [
+      {
+        name: "track-memory-index-text",
+        enforce: "pre",
+        async load(id: string) {
+          // Vinext's RSC invalidation also loads this dependency without ?raw.
+          // Both module IDs must keep the same Markdown-as-text contract.
+          const [file, query = ""] = id.split("?", 2);
+          if (new URLSearchParams(query).has("url")
+            || path.resolve(file) !== path.join(projectRoot, "memory", "index.md")) return null;
+          const content = await readFile(path.join(projectRoot, "memory", "index.md"), "utf8");
+          return `export default ${JSON.stringify(content)};`;
+        },
+      },
       vinext(),
       sites(),
       cloudflare({

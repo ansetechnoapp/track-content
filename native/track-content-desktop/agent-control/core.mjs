@@ -7,6 +7,61 @@ import { fileURLToPath } from 'node:url';
 const desktopRoot = fileURLToPath(new URL('../', import.meta.url));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const PROJECT_CONTEXT_POLICY = Object.freeze({
+  navigate: 'global',
+  select_project: 'explicit-project',
+  studio_reveal: 'explicit-project',
+  studio_timeline: 'explicit-project',
+  panel: 'global',
+  browser_navigate: 'global',
+  browser_navigate_in_session: 'explicit-browser-session',
+  browser_mode: 'global',
+  refresh: 'global',
+  snapshot: 'global',
+  input: 'current-project',
+  message: 'global',
+});
+
+export function withExpectedProjectContext(input, sessionState) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Une demande JSON objet est requise.');
+  const action = input.command?.action;
+  // A message is deliberately global; its optional project_id labels that event.
+  // Studio/project selection and browser-session commands already carry an
+  // explicit target. Only native input acts on the currently displayed UI.
+  const policy = Object.hasOwn(PROJECT_CONTEXT_POLICY, action) ? PROJECT_CONTEXT_POLICY[action] : undefined;
+  if (!policy) throw new Error('Commande Desktop sans politique de contexte connue.');
+  if (policy !== 'current-project') return input;
+
+  if (Object.prototype.hasOwnProperty.call(input, 'expected_project_id')) {
+    if (input.expected_project_id === null || input.expected_project_id === undefined) {
+      throw new Error('Une commande input contextuelle ne peut pas désactiver expected_project_id.');
+    }
+    if (typeof input.expected_project_id !== 'string') throw new Error('expected_project_id doit être une chaîne.');
+    return input;
+  }
+
+  if (!sessionState || typeof sessionState !== 'object' || Array.isArray(sessionState)
+      || !Object.prototype.hasOwnProperty.call(sessionState, 'project_id')) {
+    throw new Error('Contexte projet absent du snapshot de session; commande input refusée.');
+  }
+  const projectId = sessionState.project_id;
+  if (projectId === null || projectId === '') return { ...input, expected_project_id: '' };
+  if (typeof projectId !== 'string' || !projectId.trim()) {
+    throw new Error('Contexte projet invalide dans le snapshot de session; commande input refusée.');
+  }
+  return { ...input, expected_project_id: projectId };
+}
+
+export function unconfirmedSessionEffectError(receipt) {
+  if (!receipt || receipt.session_live !== false || !['queued', 'running'].includes(receipt.status)) return null;
+  const requestLabel = receipt.request_id ? ` ${receipt.request_id}` : '';
+  const error = new Error(
+    `Session Desktop non confirmée; la commande${requestLabel} reste ${receipt.status} et son effet est indéterminé. Vérifier le reçu, les événements et l’état avant toute reprise.`,
+  );
+  error.receipt = receipt;
+  return error;
+}
+
 export async function findExecutable(explicit) {
   const injected = process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE || process.env.TRACK_CONTENT_DESKTOP_EXE;
   let update;
@@ -41,8 +96,10 @@ export async function findExecutable(explicit) {
           || bundle.runtime?.sha256 !== record.runtime_manifest_sha256
           || hash(bundleBytes) !== record.bundle_manifest_sha256
           || hash(runtimeBytes) !== record.runtime_manifest_sha256
-          || runtime.schema_version !== 2 || runtime.protocol_version !== 5
+          || runtime.schema_version !== 2 || runtime.protocol_version !== 6
           || runtime.cef !== '154.0.34' || runtime.chromium !== '154.0.8037.98'
+          || runtime.proprietary_codecs !== true || runtime.ffmpeg_branding !== 'Chrome'
+          || !String(runtime.cef_distribution || '').startsWith('cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal')
           || !runtime.files?.['track-content-browser.exe']
           || !runtime.files?.['track-content-browser.dll']
           || !runtime.files?.['libcef.dll']) {
@@ -124,7 +181,15 @@ export async function submit(executable, input, options = {}) {
   if (input.command?.action === 'studio_reveal' && !session.state.studio) {
     throw new Error('Cette fenêtre doit charger la mise à jour Studio avant sa révélation pilotée; les dépôts métier restent disponibles.');
   }
-  const request = { schema_version: 1, request_id: randomUUID(), timeout_ms: 15_000, agent_id: options.agentId || 'local-agent', ...input, session_id: session.session_id };
+  const contextualInput = withExpectedProjectContext(input, session.state);
+  const request = {
+    schema_version: 1,
+    request_id: randomUUID(),
+    timeout_ms: 15_000,
+    agent_id: options.agentId || 'local-agent',
+    ...contextualInput,
+    session_id: session.session_id,
+  };
   const dataRoot = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || (process.env.USERPROFILE && path.join(process.env.USERPROFILE, '.track-content/TrackContent/Desktop'));
   if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('Profil Desktop local introuvable.');
   const directory = path.join(dataRoot, 'agent-requests'); await mkdir(directory, { recursive: true });
@@ -137,6 +202,8 @@ export async function submit(executable, input, options = {}) {
   finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw new Error(`${primaryError ? `${primaryError.message}; ` : ''}Nettoyage du fichier de commande ${temporary} : ${error.message}`, { cause: primaryError || error }); }); }
   const deadline = Date.now() + request.timeout_ms + 2_000;
   while (['queued', 'running'].includes(receipt.status)) {
+    const sessionError = unconfirmedSessionEffectError(receipt);
+    if (sessionError) throw sessionError;
     if (Date.now() > deadline) {
       const error = new Error(`Commande ${request.request_id} sans accusé final; relire desktop result avant toute reprise.`);
       error.receipt = receipt; throw error;

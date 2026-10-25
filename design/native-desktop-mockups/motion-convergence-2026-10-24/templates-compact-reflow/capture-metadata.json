@@ -1,0 +1,143 @@
+{
+  "date": "2026-10-24",
+  "viewport": {
+    "width": 1280,
+    "height": 820
+  },
+  "logicalViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "pixelsPerPoint": 1,
+  "compactMotionPaneWidthPoints": 790,
+  "breakpoints": {
+    "catalogControlsCompactBelowPoints": 760,
+    "editorColumnsCompactBelowPoints": 1040,
+    "slotActionsWrapBelowColumnPoints": 600,
+    "slotActionsCompactWhenEditorStacked": true
+  },
+  "bundleId": "6f7501ca0c3fa7983458b2d417c6d28f5a19344c6b38d4a2db15af1f15679b54",
+  "executableSha256": "f7a214852b6a048831fc4cc360674da7dfa4b0a8587ba00e4b7aa0c421b09d8b",
+  "latestBuildEvidence": {
+    "warnings": 47,
+    "automatedTestsRun": false,
+    "applicationLaunchedAfterBuild": false,
+    "note": "Le build 6f7501ca ajoute uniquement le reflow des noms média longs dans la branche large; aucune nouvelle capture n’a été prise après ce build."
+  },
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "draftId": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+  "mode": "Templates vidéo · 123",
+  "selectedTemplate": "Récit chronologique · images manuelles",
+  "draftState": "30 s · 9:16 · Storyboard à 2 images/s · Série d’images · sous-titre actif et vide · 60 emplacements, 0 image reçue",
+  "baselineImages": [
+    {
+      "source": "baseline/templates-docked-top-bundle-13ce.png",
+      "sha256": "4a49cd4489ae9b2dc91b5b291e4291a8d23bbf48ee6d9384cecd89d26b6e4955",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "source": "baseline/templates-docked-settings-bundle-13ce.png",
+      "sha256": "7d40f88050003aa16ae82cd0e9ca054d08081fb505c6e9d5ae09da8b4c4c23c6",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "source": "baseline/templates-docked-settings-bundle-13ce.png",
+      "sha256": "7d40f88050003aa16ae82cd0e9ca054d08081fb505c6e9d5ae09da8b4c4c23c6",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "proposalImages": [
+    {
+      "output": "proposal/templates-compact-top-proposal.png",
+      "sha256": "518fd494f15fb4c5e2aba9936013964824a632a03e85aba8eefd46a39aa1528c",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "output": "proposal/templates-compact-editor-proposal.png",
+      "sha256": "2e1d0b5994f406725141cab880ec3e1f749764259f5a4b9ea2a708a2bd6c31df",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "output": "proposal/templates-compact-provided-images-stress-proposal.png",
+      "sha256": "cec1406512760b19ac7aa8887a63c82905adaabf4ff6f834ba697da1a3ad6f8b",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "limitations": [
+    "Les captures source sont des snapshots natifs egui; le panneau CEF à droite est conservé mais ses pixels ne sont pas une preuve du rendu web.",
+    "Les propositions sont des composites statiques à partir des captures live et ne prouvent ni les clics, ni le focus, ni le reflow réel.",
+    "Aucun élément de brouillon ou média n’a été modifié.",
+    "La capture du bundle courant couvre un panneau Motion d’environ 790 pt; elle montre le haut de Templates et le début des réglages pleine largeur, pas le storyboard ni une transition de breakpoint.",
+    "Les trois captures à environ 420 pt sont historiques et viennent du bundle 91d58d, antérieur aux seuils 1040/600 et aux identifiants explicites de widgets.",
+    "Les seuils 760/1040/600, le panneau pleine largeur, le clavier et la continuité de focus pendant un redimensionnement ne sont pas validés visuellement sur le bundle courant.",
+    "Le panneau CEF est exclu du framebuffer egui et ne fournit aucune preuve d'exécution ou de parité de /tools.",
+    "Le cas Images fournies avec média long et l'état fond vidéo validé restent illustrés par analyse/maquette; ils n'ont pas été exercés en live.",
+    "Aucun rendu, import de média, export CapCut, benchmark ou test automatisé n'a été effectué."
+  ],
+  "status": "latest-source-compiled; 790pt-capture-from-prior-e5-bundle; 420pt-captures-historical",
+  "postBuildSessionId": "43fa032a-bc2c-4994-a877-2b7e627982f8",
+  "postBuildRuntimeEvidence": {
+    "automatedTestsRun": false,
+    "buildWarnings": 47,
+    "draftState": "30 s · 9:16 · cadence 2 images/s · sous-titre actif et vide · 60 emplacements vides · 0 image reçue",
+    "mode": "Templates vidéo · 123",
+    "captures": [
+      {
+        "sha256": "b9baa391ad760bac403f130e11bd9107b694823e45c22bdb03f62978de91e01e",
+        "view": "catalogue Templates et début de Réglages de production; largeur du panneau Motion approximative de 790 pt",
+        "file": "post-build/templates-compact-wide-bundle-e5f35c4d.png",
+        "bundleId": "e5f35c4d622c62e99f86471fa6c2eaa0f858d601fadca130feefaeef691768c4",
+        "executableSha256": "fb6f067c3ef9df1770b04e57698d6bd7b993eb4bac0adc9418ec589970abfd73",
+        "width": 1280,
+        "height": 820,
+        "scope": "egui_framebuffer",
+        "visibleLimit": "Le storyboard est plus bas que le viewport; le panneau CEF est exclu."
+      }
+    ],
+    "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+    "draftId": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+    "viewport": {
+      "dock": "right",
+      "height": 820,
+      "width": 1280,
+      "motionPaneApproxWidthPoints": 790,
+      "pixelsPerPoint": 1
+    }
+  },
+  "historicalPostBuildEvidence": {
+    "bundleId": "91d58ddfc9d3ec839f14d120c512601322babdfd7397ec29088c52461901a1cf",
+    "executableSha256": "9dfbfd472b72a9a6d1783637136362fa64727dd6874f8a3b323021c036dd5528",
+    "viewport": {
+      "dock": "right",
+      "height": 820,
+      "width": 1280,
+      "motionPaneApproxWidthPoints": 420,
+      "pixelsPerPoint": 1
+    },
+    "captures": [
+      "post-build/templates-compact-top-bundle-91d58d.png",
+      "post-build/templates-compact-editor-bundle-91d58d.png",
+      "post-build/templates-compact-preflight-bundle-91d58d.png"
+    ],
+    "limitation": "Ces captures précèdent les breakpoints 1040/600 et les IDs explicites du bundle e5; elles restent une preuve historique du repli à 420 pt, pas une capture du binaire courant."
+  },
+  "resourceObservation": {
+    "desktopWindowsOpenedForThisAudit": 1,
+    "desktopClosedNormally": true,
+    "restoredCefPagesDuringRun": 6,
+    "cefProcessPresentAfterClose": false,
+    "headlessShellProcessesObservedAfterClose": 8,
+    "headlessShellRuntime": "native/track-content-desktop/runtime/hyperframes/chrome/chrome-headless-shell.exe",
+    "headlessShellRootScripts": ["hyperframes.mjs", "hyperframes.mjs"],
+    "headlessShellCreatedBeforeDesktopRun": true,
+    "resourceSampleWorkingSetMiBSum": 31.1,
+    "resourceSampleCpuSecondsSum": 29.8,
+    "measurementLimit": "Instantané de processus; origine des deux sessions HyperFrames et état d’un rendu actif non établis. Aucun processus n’a été arrêté manuellement."
+  }
+}

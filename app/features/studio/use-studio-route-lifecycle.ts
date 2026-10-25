@@ -74,7 +74,6 @@ export function useStudioRouteLifecycle({
 }: Options): void {
   const desktopContextControlled = workspace === "tools" && desktopProjectContext?.controlled === true;
   const desktopContextReady = !desktopContextControlled || desktopProjectContext?.ready === true;
-  const desktopContextApplied = desktopContextControlled && desktopProjectContext?.result === "applied";
   const desktopProjectId = desktopProjectContext?.projectId || "";
 
   useEffect(() => {
@@ -231,25 +230,23 @@ export function useStudioRouteLifecycle({
   ]);
 
   useEffect(() => {
+    // Desktop snapshots already apply the controlled route. This delayed
+    // reconciliation is only for browser-owned routes and could commit a stale
+    // project captured before a rapid A → B switch.
+    if (desktopContextControlled) return;
     if (
       !workspaceHydrated ||
       !sessionBootstrapReadyRef.current ||
-      requestedProjectMissing ||
-      !desktopContextReady
+      requestedProjectMissing
     )
       return;
     const keepSpeechProjectExplicit =
       route.environment === "tools" &&
       route.tool === "speech" &&
       !route.projectId;
-    const nextProjectId = desktopContextControlled
-      ? desktopProjectId
-      : keepSpeechProjectExplicit
-        ? ""
-        : activeProject?.projectId || "";
-    const nextIdeaId = desktopContextControlled
-      ? desktopContextApplied ? activeIdeaId : ""
-      : activeIdeaId;
+    const nextProjectId = keepSpeechProjectExplicit
+      ? ""
+      : activeProject?.projectId || "";
     // The persisted Studio ↔ CapCut link remains authoritative over older URL draft IDs.
     const canonicalToolsDraftId =
       workspace === "tools"
@@ -257,19 +254,15 @@ export function useStudioRouteLifecycle({
           toolsProject?.comparison?.capcutDraftId ||
           ""
         : "";
-    const nextCapcutDraftId = desktopContextControlled
-      ? desktopContextApplied ? canonicalToolsDraftId : ""
-      : staleToolsProject
-        ? ""
-        : workspace === "tools"
-          ? canonicalToolsDraftId
-          : route.capcutDraftId;
-    const nextCapcutMediaId = desktopContextControlled
-      ? desktopContextApplied ? route.capcutMediaId : ""
-      : staleToolsProject ? "" : route.capcutMediaId;
+    const nextCapcutDraftId = staleToolsProject
+      ? ""
+      : workspace === "tools"
+        ? canonicalToolsDraftId
+        : route.capcutDraftId;
+    const nextCapcutMediaId = staleToolsProject ? "" : route.capcutMediaId;
     if (
       route.projectId === nextProjectId &&
-      route.ideaId === nextIdeaId &&
+      route.ideaId === activeIdeaId &&
       route.capcutDraftId === nextCapcutDraftId &&
       route.capcutMediaId === nextCapcutMediaId
     ) {
@@ -278,7 +271,7 @@ export function useStudioRouteLifecycle({
     const next = {
       ...route,
       projectId: nextProjectId,
-      ideaId: nextIdeaId,
+      ideaId: activeIdeaId,
       capcutDraftId: nextCapcutDraftId,
       capcutMediaId: nextCapcutMediaId,
     };
@@ -306,9 +299,6 @@ export function useStudioRouteLifecycle({
     workspace,
     workspaceHydrated,
     desktopContextControlled,
-    desktopContextReady,
-    desktopContextApplied,
-    desktopProjectId,
   ]);
 
   useEffect(() => {

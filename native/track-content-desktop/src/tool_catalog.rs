@@ -1395,6 +1395,7 @@ mod tests {
             "capcut.comparison-append",
             "audio.voice-audition",
             "audio.voice-polish",
+            "audio.voice-transform",
             "audio.kokoro-fr",
             "audio.tts-preflight",
             "audio.tts-generate",

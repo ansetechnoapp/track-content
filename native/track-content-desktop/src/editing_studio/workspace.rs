@@ -531,7 +531,7 @@ mod draft_save_tests {
             .prepare_project_change("project-two")
             .expect_err("a draft without a revision cannot be persisted");
 
-        assert!(error.contains("n’a pas de révision cible"));
+        assert!(error.contains("n’a pas encore de révision cible"));
         assert_eq!(workspace.project_id, "project-one");
         assert_eq!(workspace.design.draft_text, "Conserver ce commentaire");
         assert!(workspace.design.draft_dirty);

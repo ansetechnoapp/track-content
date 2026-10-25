@@ -1,9 +1,17 @@
 //! The CEF Chrome UI owns navigation, bookmarks and their visibility choice.
 use crate::protocol::{Bounds, PresentationPhase};
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::HWND;
 
+static HIDE_CHROME: AtomicBool = AtomicBool::new(false);
+
+pub fn set_hidden(hidden: bool) {
+    HIDE_CHROME.store(hidden, Ordering::Release);
+}
+
 pub fn enabled() -> bool {
-    std::env::var_os("TRACK_CONTENT_CEF_LEGACY_CHILD").is_none_or(|value| value != "1")
+    !HIDE_CHROME.load(Ordering::Acquire)
+        && std::env::var_os("TRACK_CONTENT_CEF_LEGACY_CHILD").is_none_or(|value| value != "1")
 }
 
 pub fn window_info(bounds: Bounds) -> cef::WindowInfo {

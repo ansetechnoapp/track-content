@@ -90,10 +90,12 @@ foreach ($cefFile in $cefFiles) {
 }
 $cefManifestPath = Join-Path $cefRuntimeRoot 'runtime.json'
 $cefManifest = Get-Content -LiteralPath $cefManifestPath -Raw | ConvertFrom-Json
-if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 5 -or
+if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 6 -or
     $cefManifest.cef -ne $cefVersion -or $cefManifest.chromium -ne '154.0.8037.98' -or
-    $cefManifest.architecture -ne 'x64' -or $cefManifest.sandbox -ne 'cef_bootstrap') {
-    throw "Manifeste CEF incompatible : protocole 5 et runtime schema 2 requis dans $cefManifestPath."
+    $cefManifest.architecture -ne 'x64' -or $cefManifest.sandbox -ne 'cef_bootstrap' -or
+    $cefManifest.proprietary_codecs -ne $true -or $cefManifest.ffmpeg_branding -ne 'Chrome' -or
+    ([string]$cefManifest.cef_distribution) -notlike 'cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal*') {
+    throw "Manifeste CEF incompatible : protocole 6, runtime schema 2 et codecs H.264/AAC requis dans $cefManifestPath."
 }
 foreach ($cefName in @('track-content-browser.exe', 'track-content-browser.dll', 'libcef.dll')) {
     $expectedHash = [string]$cefManifest.files.$cefName

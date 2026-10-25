@@ -56,15 +56,15 @@ Le cas de reprise de la v3 vers la v4 est consigné dans [la mémoire du 18 octo
 ### Éditeur et ressources
 
 - Pour trouver et acquérir des B-rolls, tracer les licences, repérer une référence YouTube/Clip.Cafe ou établir des coupes timecodées, appliquer aussi le guide propriétaire [Recherche de médias, B-roll et repérage timecodé](./10-recherche-medias-broll.md). Il distingue les fournisseurs d’acquisition réellement actifs des sites utilisables comme références seulement.
-- Utiliser exclusivement CapCut comme éditeur de montage vidéo.
-- Kdenlive est interdit dans ce projet : ne pas l’installer, le configurer, le vérifier, le proposer ni développer de workflow autour de lui. CapCut est l’éditeur actuellement retenu.
+- Décision utilisateur du 25 octobre 2026 : le Studio de montage natif doit aussi permettre aux utilisateurs et aux agents d’importer, découper, rogner, déplacer et supprimer des extraits, avec zoom temporel précis. Lorsqu’il est choisi, le montage se réalise dans ce Studio et ses services partagés; le passage par CapCut n’est pas un préalable. CapCut reste disponible pour les productions qui le demandent, avec son contrat d’identité et d’écriture inchangé.
+- Kdenlive est interdit dans ce projet : ne pas l’installer, le configurer, le vérifier, le proposer ni développer de workflow autour de lui. CapCut reste l’éditeur externe retenu.
 - Si une décision future oriente le projet vers Kdenlive, supprimer du dépôt toutes les références, commandes, scripts et intégrations Kdenlive avant d’appliquer ce changement.
-- Ne pas proposer un autre logiciel comme éditeur de montage pour ce projet.
+- Ne pas introduire d’autre éditeur externe dans ce workflow; le Studio natif et CapCut suivent le choix de production explicite.
 - La stratégie visuelle se décide après analyse rythmique et émotionnelle de l'audio et du texte validés (tons, rythmes, moments forts), selon le contrat [Animation composée seconde par seconde](#animation-composée-seconde-par-seconde). Ce contrat définit la palette, la progression attendue et les motifs de reprise pour toute production du projet.
 - Les ressources déjà présentes dans le projet CapCut sélectionné restent la base par défaut ; l'import de médias externes est autorisé pour un moment choisi, à condition que chaque média externe documente sa source et son repérage exact (instant) dans le dossier de production.
 - Pour la recherche de B-roll et les références, appliquer le [guide propriétaire](./10-recherche-medias-broll.md) et [07 — collaboration et navigateur autorisé](./07-logiciel-de-bureau.md#collaboration-dans-le-studio-et-navigateur-autorisé). Une clé API absente ne bloque que cette route API.
 - Pour publier, créer ses propres images : le texte incrusté dans les pixels d’une vidéo d’un autre créateur n’est pas une ressource du projet, et une source étrangère ne se nettoie pas pour devenir un livrable.
-- Les outils externes peuvent servir à générer ou convertir des éléments avant le montage, mais le montage final doit être réalisé dans CapCut.
+- Les outils externes peuvent générer ou convertir les médias avant leur montage dans l’éditeur retenu selon la décision ci-dessus.
 
 ### Export dans le projet courant
 
@@ -106,7 +106,7 @@ Le cas de reprise de la v3 vers la v4 est consigné dans [la mémoire du 18 octo
 - Pour une formation à un logiciel, privilégier une combinaison de démonstration réelle, d’annotations animées dans CapCut et de schémas simples. Garder la génération vidéo comme option pour les plans où elle apporte une valeur claire, pas comme hypothèse pour tout le montage.
 - Les 12 prompts image et le prompt vidéo par clip décrivent le dossier de préproduction; ils n’imposent pas de générer toutes les images ni toute la vidéo avec l’IA.
 - Si le concept s’y prête, retenir 5 à 10 clips image-vers-vidéo de quelques secondes à partir des images originales du projet; sinon, retenir une approche mêlant démonstration, images et animation native dans CapCut. Ce mode se prépare ici et s’exécute selon les chemins du la section « Références techniques et chemins exécutables » de ce document : l’agent livre l’image originale et son prompt, la génération reste une action de l’utilisateur.
-- Réaliser le montage final dans CapCut au format confirmé dans le plan de production; ne pas imposer le 9:16 si le brief ou le canal n’en demande pas.
+- Réaliser le montage final dans l’éditeur retenu selon la section « Éditeur et ressources », au format confirmé dans le plan de production; ne pas imposer le 9:16 si le brief ou le canal n’en demande pas.
 - Utiliser FFmpeg uniquement pour les conversions ou les contrôles techniques, jamais comme éditeur de montage.
 - Utiliser uniquement une musique de la bibliothèque TikTok ou une piste dont la licence autorise l’usage.
 

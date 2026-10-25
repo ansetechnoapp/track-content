@@ -104,12 +104,12 @@ fn render_view_navigation(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiStat
         .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
             ui.set_min_width((navigation_width - 16.0).max(0.0));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (view, label, detail) in [
                     (
                         EditingStudioView::TextAudio,
-                        "Texte/Audio",
-                        "Montage · titres · son",
+                        "Montage vidéo",
+                        "Rushs · coupes · titres · son",
                     ),
                     (
                         EditingStudioView::FrameReview,

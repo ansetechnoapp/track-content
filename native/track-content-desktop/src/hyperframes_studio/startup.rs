@@ -43,6 +43,9 @@ pub(super) fn start_hyperframes_studio(
         .ok()
         .and_then(|folder| 13002u16.checked_add(folder))
         .ok_or("Le dossier canonique ne permet pas d’attribuer un port HyperFrames unique.")?;
+    // Serialize creation as well as service startup. A superseded worker may
+    // still be finishing when the user returns to this project.
+    let _project_start_lock = lock_workspace_start(&project_dir)?;
     let workspace = project_dir.join("production").join("hyperframes");
     if let Some(canonical_workspace) = existing_directory_inside(&workspace, &project_dir)? {
         if !canonical_workspace.starts_with(&project_dir) {
@@ -120,10 +123,8 @@ fn lock_workspace_start(workspace: &Path) -> Result<std::fs::File, String> {
         .truncate(false)
         .open(workspace.join(".track-content-preview.lock"))
         .map_err(|error| format!("Verrou de démarrage HyperFrames inaccessible : {error}"))?;
-    file.try_lock().map_err(|error| {
-        format!(
-            "Un démarrage HyperFrames est déjà en cours ou son verrou est inaccessible : {error}"
-        )
+    file.lock().map_err(|error| {
+        format!("Le verrou de démarrage HyperFrames est inaccessible : {error}")
     })?;
     Ok(file)
 }
@@ -223,6 +224,8 @@ fn run_hyperframes_cli(
     working_directory: &Path,
     args: &[&str],
 ) -> Result<(), String> {
+    let runtime_root = crate::script_bridge::external_process_path(runtime_root);
+    let runtime_root = runtime_root.as_path();
     let node = crate::script_bridge::node_executable(runtime_root, cfg!(debug_assertions))?;
     let cli = runtime_root.join("runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs");
     if !cli.is_file() {
@@ -239,7 +242,9 @@ fn run_hyperframes_cli(
     command
         .arg(&cli)
         .args(args)
-        .current_dir(working_directory)
+        .current_dir(crate::script_bridge::external_process_path(
+            working_directory,
+        ))
         .env("PATH", runtime_path)
         .env("HYPERFRAMES_NO_TELEMETRY", "1")
         .env("HYPERFRAMES_SKIP_SKILLS", "1")

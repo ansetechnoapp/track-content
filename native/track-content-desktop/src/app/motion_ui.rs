@@ -2701,7 +2701,32 @@ impl TrackContentApp {
         }
     }
 
+    fn motion_workspace_mode_switcher(&mut self, ui: &mut egui::Ui) {
+        static TEMPLATE_COUNT: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+        let sequence_count = crate::motion::catalog().sequences.len();
+        let template_count = TEMPLATE_COUNT.get_or_init(|| {
+            crate::motion_templates::templates()
+                .ok()
+                .map(|templates| templates.len())
+        });
+        let template_label = template_count
+            .map(|count| format!("Templates vidéo · {count}"))
+            .unwrap_or_else(|| "Templates vidéo · indisponibles".to_owned());
+        let mut templates_active = self.workspaces.motion_template_workspace.active;
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Motion");
+            ui.selectable_value(
+                &mut templates_active,
+                false,
+                format!("Séquences · {sequence_count}"),
+            );
+            ui.selectable_value(&mut templates_active, true, template_label);
+        });
+        self.workspaces.motion_template_workspace.active = templates_active;
+    }
+
     pub(super) fn motion_module_screen(&mut self, ui: &mut egui::Ui) {
+        self.motion_workspace_mode_switcher(ui);
         if self.workspaces.motion_template_workspace.active {
             self.motion_templates_screen(ui);
             return;
@@ -2722,20 +2747,7 @@ impl TrackContentApp {
         let mut pick_media: Option<&'static str> = None;
         let mut copy_export: Option<PathBuf> = None;
         let mut open_export_folder: Option<PathBuf> = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Motion Studio");
-            if ui
-                .button("Ouvrir les 123 templates vidéo HyperFrames >")
-                .clicked()
-            {
-                self.workspaces.motion_template_workspace.active = true;
-                self.ensure_motion_template_draft_loaded();
-            }
-        });
         ui.label("Éditeur natif · brouillon isolé par projectId · 53 séquences · médias conservés dans Desktop");
-        if self.workspaces.motion_template_workspace.active {
-            return;
-        }
         let has_active_project = self
             .project_catalog
             .projects

@@ -75,6 +75,7 @@ function postContextResult(
   } catch {
     // The native surface reports a missing acknowledgement as a context sync failure.
   }
+  window.dispatchEvent(new Event("track-content:desktop-project-context-settled"));
 }
 
 function linkedDraftId(project: ContentProductionProject): string {

@@ -198,7 +198,7 @@ if (result.code !== 0) { process.exitCode=result.code; } else {
   await install(path.join(release,'bootstrap.exe'),path.join(output,'track-content-browser.exe'));
   await install(path.join(cefPath,'CREDITS.html'),path.join(output,'CREDITS.html'));
   const sha256 = async name => createHash('sha256').update(await readFile(path.join(output,name))).digest('hex');
-  const manifest={schema_version:2,protocol_version:5,cef:'154.0.34',chromium:'154.0.8037.98',architecture:'x64',sandbox:'cef_bootstrap',source:customCefPath?'https://github.com/chromiumembedded/cef':'https://github.com/tauri-apps/cef-rs',...(customCefPath?{proprietary_codecs:true,ffmpeg_branding:'Chrome',cef_distribution:codecArchiveName}:{}),startedAt,completedAt:new Date().toISOString(),files:{}};
+  const manifest={schema_version:2,protocol_version:6,cef:'154.0.34',chromium:'154.0.8037.98',architecture:'x64',sandbox:'cef_bootstrap',source:customCefPath?'https://github.com/chromiumembedded/cef':'https://github.com/tauri-apps/cef-rs',...(customCefPath?{proprietary_codecs:true,ffmpeg_branding:'Chrome',cef_distribution:codecArchiveName}:{}),startedAt,completedAt:new Date().toISOString(),files:{}};
   for (const name of ['track-content-browser.exe','track-content-browser.dll','libcef.dll']) manifest.files[name]=await sha256(name);
   await writeFile(path.join(output,'runtime.json'),JSON.stringify(manifest,null,2)+'\n');
   console.log(`Runtime installé : ${output}`);

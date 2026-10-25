@@ -151,12 +151,19 @@ impl TrackContentApp {
             self.shell.error = Some("Sélectionne d’abord un projet actif dans « Projets » pour lier le plan à son projectId.".to_owned());
             return;
         };
+        let project_title = match self.canonical_active_project_title() {
+            Ok(title) => title.to_owned(),
+            Err(blocker) => {
+                self.shell.error = Some(blocker.to_owned());
+                return;
+            }
+        };
+        self.shell.project_title = project_title.clone();
         let Some(recipe) = self.selected_recipe() else {
             self.shell.error = Some("Le catalogue ne contient aucune recette.".to_owned());
             return;
         };
         let recipe_id = recipe.id.clone();
-        let project_title = self.shell.project_title.clone();
         let brief = self.shell.brief.clone();
         let inputs = self.shell.input_values.clone();
         let plan = match planner::build_plan(&recipe, &project_id, &project_title, &brief, &inputs)
@@ -185,17 +192,47 @@ impl TrackContentApp {
             "Validation et enregistrement du plan…",
             move || {
                 let mut database = Database::open()?;
-                let project = database
-                    .list_projects()?
+                let canonical_projects = crate::project_registry_sync::read_canonical_projects(
+                    &database.list_project_registry(false)?,
+                )?;
+                let canonical_project = canonical_projects
                     .into_iter()
                     .find(|project| project.project_id == project_id)
                     .ok_or_else(|| {
-                        "Le projet actif n’existe plus ou est archivé. Actualise la bibliothèque avant de créer un plan."
-                            .to_owned()
+                        "Le projectId n’existe plus dans le registre canonique. Actualise Projets et résous le conflit d’identité avant de réessayer.".to_owned()
                     })?;
+                if canonical_project.archived {
+                    return Err(
+                        "Le projet est archivé dans le registre canonique. Actualise Projets et active un projet disponible avant de réessayer."
+                            .to_owned(),
+                    );
+                }
+                if canonical_project.title != project_title {
+                    return Err(format!(
+                        "Le titre canonique a changé depuis le chargement du brief (titre actuel : « {} »). Actualise Projets et résous le conflit d’identité avant de réessayer.",
+                        canonical_project.title
+                    ));
+                }
+                let active_project = database
+                    .list_projects()?
+                    .into_iter()
+                    .find(|project| project.project_id == project_id);
+                let archived_project = database
+                    .list_archived_projects()?
+                    .into_iter()
+                    .find(|project| project.project_id == project_id);
+                if archived_project.is_some() {
+                    return Err(
+                        "Le projet est archivé dans la bibliothèque native. Actualise Projets et active un projet disponible avant de réessayer."
+                            .to_owned(),
+                    );
+                }
+                let project = active_project.ok_or_else(|| {
+                    "Le projectId n’existe plus dans la bibliothèque native. Actualise Projets et résous le conflit d’identité avant de réessayer.".to_owned()
+                })?;
                 if project.title != project_title {
                     return Err(format!(
-                        "Le titre doit correspondre exactement au projet actif « {} ».",
+                        "Le titre natif a changé depuis le chargement du brief (titre actuel : « {} »). Actualise Projets et résous le conflit d’identité avant de réessayer.",
                         project.title
                     ));
                 }

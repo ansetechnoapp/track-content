@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 pub type PageId = i32;
 
 #[allow(dead_code)] // Used by the shell; this shared protocol file is also compiled into the CEF host.
@@ -71,6 +71,34 @@ pub struct Config {
     pub session_ids: Vec<String>,
     #[serde(default)]
     pub startup_restore: Option<StartupRestore>,
+    #[serde(default)]
+    pub hide_chrome: bool,
+    #[serde(default)]
+    pub surface_policy: Option<SurfacePolicy>,
+}
+
+/// Runtime restrictions for local application pages embedded without the
+/// browser's own toolbar. These policies are checked inside CEF, not only by
+/// native toolbar actions, so redirects and page initiated navigations follow
+/// the same rules.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurfacePolicy {
+    /// Exact HTTP origins allowed for top-level navigation. `None` preserves
+    /// the Tools surface's current HTTP/HTTPS navigation behavior.
+    #[serde(default)]
+    pub navigation_origins: Option<Vec<String>>,
+    pub download_directory: PathBuf,
+    pub allowed_download_extensions: Vec<String>,
+    pub filename_prefix: String,
+    #[serde(default)]
+    pub allow_data_downloads: bool,
+    #[serde(default)]
+    pub allow_blob_downloads: bool,
+    /// Exact HTTP origins accepted for blob downloads. Data downloads are
+    /// separately controlled by `allow_data_downloads`.
+    #[serde(default)]
+    pub download_origins: Option<Vec<String>>,
 }
 
 /// Arms a multi-page restore before CEF creates the first Browser. Page URLs
@@ -150,7 +178,7 @@ mod tests {
         let value = serde_json::to_value(command).expect("encode bounds");
         assert_eq!(value["presentation_revision"], 7);
         assert_eq!(value["visible"], true);
-        assert_eq!(PROTOCOL_VERSION, 5);
+        assert_eq!(PROTOCOL_VERSION, 6);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -204,6 +232,10 @@ pub enum Command {
     Navigate {
         page_id: PageId,
         url: String,
+    },
+    ExecuteJavaScript {
+        page_id: PageId,
+        script: String,
     },
     EnsureSiteContentFolder {
         page_id: PageId,
@@ -277,10 +309,32 @@ pub enum Event {
         title: String,
         url: String,
     },
+    NavigationState {
+        page_id: PageId,
+        is_loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
     BookmarkOperationResult {
         request_id: String,
         item_id: Option<String>,
         error: Option<String>,
+    },
+    NavigationBlocked {
+        target: String,
+    },
+    PopupBlocked {
+        target: String,
+    },
+    DownloadStarted {
+        filename: String,
+    },
+    DownloadRejected {
+        filename: String,
+    },
+    DownloadCompleted {
+        filename: String,
+        success: bool,
     },
     Error {
         message: String,

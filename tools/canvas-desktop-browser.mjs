@@ -21,7 +21,7 @@ async function discovery(context) {
   const result = await native(context.executable, ['browser', 'cdp']);
   // The editing_studio surface is the media player (/player), whose strict
   // CSP intentionally blocks the task-owned renderer iframe. Canvas rendering
-  // therefore uses the integrated Outils web WebView2 surface only.
+  // therefore uses the integrated Outils web CEF surface only.
   for (const id of ['tools']) {
     const surface = result.surfaces?.find((candidate) => candidate.id === id);
     if (surface?.endpoint && ['available', 'recorded_endpoint_process_verified'].includes(surface.connection_status)) {
@@ -99,7 +99,7 @@ class Connection {
   close() { this.fail(new Error('Contexte de rendu terminé.')); this.socket.close(); }
 }
 
-/** The app owns WebView2. The job owns only an invisible local rendering iframe. */
+/** The app owns CEF. The job owns only an invisible local rendering iframe. */
 export async function openDesktopCanvasPage(context, address) {
   localUrl(address, ['http:']);
   const options = { sessionId: context.sessionId, agentId: 'canvas-renderer' };
@@ -116,7 +116,7 @@ export async function openDesktopCanvasPage(context, address) {
   const frameId = `track-content-canvas-${randomUUID()}`;
   try {
     const inventory = (await jsonAt(browser.endpoint, '/json/list')).filter((target) => target.type === 'page');
-    if (inventory.length !== 1) throw new Error('La WebView2 du logiciel ne contient pas une page unique vérifiable.');
+    if (inventory.length !== 1) throw new Error('La surface CEF du logiciel ne contient pas une page unique vérifiable.');
     const target = inventory[0];
     localUrl(target.url, ['http:']);
     page = await Connection.open(target.webSocketDebuggerUrl);
@@ -125,7 +125,7 @@ export async function openDesktopCanvasPage(context, address) {
       returnByValue: true,
     });
     if (!capabilities.result?.value?.h264 || !capabilities.result?.value?.encoder) {
-      throw new Error('La WebView2 intégrée doit prendre en charge H.264 et WebCodecs avant le rendu.');
+      throw new Error('La surface CEF intégrée doit prendre en charge H.264 et WebCodecs avant le rendu.');
     }
     const injected = await page.call('Runtime.evaluate', {
       expression: `(()=>{const frame=document.createElement("iframe");frame.id=${JSON.stringify(frameId)};frame.src=${JSON.stringify(address)};frame.setAttribute("aria-hidden","true");frame.style.cssText="position:fixed;left:-10000px;top:0;width:1080px;height:1920px;opacity:0;pointer-events:none;border:0";document.body.appendChild(frame);return frame.id;})()`,
@@ -133,7 +133,7 @@ export async function openDesktopCanvasPage(context, address) {
     });
     if (injected.exceptionDetails || injected.result?.value !== frameId) throw new Error('La page temporaire de rendu n’a pas été créée dans le logiciel.');
     return {
-      description: `WebView2 intégrée à Track Content Desktop (${browser.surface.id})`, targetId: target.id,
+      description: `Surface CEF intégrée à Track Content Desktop (${browser.surface.id})`, targetId: target.id,
       assertAlive() { if (page.closed) throw new Error('La page de rendu du logiciel a été fermée.'); },
       async close() {
         try {

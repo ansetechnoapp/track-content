@@ -119,7 +119,7 @@ impl Workspace {
 
     pub(super) fn publish_project_context(
         &mut self,
-        host: &crate::webview_host::EmbeddedWebViewHost,
+        host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
         if self
             .project_context
@@ -135,10 +135,16 @@ impl Workspace {
         if !self.project_context.dirty || !self.document_load_finished {
             return;
         }
-        let Some(view) = host.view(crate::webview_host::Surface::Tools) else {
+        if !host
+            .url(crate::webview_host::Surface::Tools)
+            .is_some_and(|url| tools_lifecycle_url(&url))
+        {
             return;
-        };
-        match view.evaluate_script(&self.project_context.script()) {
+        }
+        match host.evaluate_script(
+            crate::webview_host::Surface::Tools,
+            &self.project_context.script(),
+        ) {
             Ok(()) => {
                 self.project_context.dirty = false;
                 self.project_context.awaiting_since = Some(Instant::now());
@@ -148,5 +154,39 @@ impl Workspace {
                 format!("Transmission du projet global aux Outils web impossible : {error}"),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn applied(context: &ProjectContext) -> Value {
+        let mut message = context.snapshot.clone();
+        message["type"] = json!("desktop-project-context-result");
+        message["project_id"] = context.snapshot["project"]["project_id"].clone();
+        message["status"] = json!("applied");
+        message
+    }
+
+    #[test]
+    fn background_context_ignores_old_project_acknowledgements() {
+        let mut workspace = Workspace::default();
+        assert!(workspace.session_requested);
+        workspace.set_project_context("project-a", "A", "draft-a");
+        let acknowledgement_a = applied(&workspace.project_context);
+        workspace.receive_project_context_message(acknowledgement_a.clone());
+        assert!(workspace.project_context.is_resolved());
+
+        workspace.set_project_context("project-b", "B", "draft-b");
+        assert!(!workspace.project_context.is_resolved());
+        workspace.receive_project_context_message(acknowledgement_a);
+        assert!(!workspace.project_context.is_resolved());
+        workspace.receive_project_context_message(applied(&workspace.project_context));
+        assert!(workspace.project_context.is_resolved());
+        assert_eq!(
+            workspace.project_context.snapshot["project"]["project_id"],
+            "project-b"
+        );
     }
 }

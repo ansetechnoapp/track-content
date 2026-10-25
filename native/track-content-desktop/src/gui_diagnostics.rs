@@ -52,6 +52,16 @@ fn is_known_surface(surface: &str) -> bool {
             | "sites-bookmarks-dock"
             | "sites-flow-dock"
             | "sites-flow"
+            | "browser-workspace-navigator"
+            | "browser-workspace-navigator-hover"
+            | "browser-workspace-navigator-panel-collapsed"
+            | "browser-workspace-tools"
+            | "browser-workspace-tools-hover"
+            | "browser-workspace-tools-panel-collapsed"
+            | "browser-workspace-hyperframes-studio"
+            | "browser-workspace-hyperframes-studio-hover"
+            | "browser-workspace-hyperframes-studio-panel-collapsed"
+            | "browser-workspace-hyperframes-studio-primary-section-open"
             | "project-media-gallery"
             | "settings"
             | "tools"
@@ -152,8 +162,15 @@ struct SnapshotApp {
 
 impl eframe::App for SnapshotApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        raw.events
-            .retain(|event| matches!(event, egui::Event::Screenshot { .. }));
+        let hover_fixture = self.surface.ends_with("-hover");
+        raw.events.retain(|event| {
+            matches!(event, egui::Event::Screenshot { .. })
+                || (hover_fixture && matches!(event, egui::Event::PointerMoved(_)))
+        });
+        if hover_fixture {
+            raw.events
+                .push(egui::Event::PointerMoved(egui::pos2(100.0, 104.0)));
+        }
         self.app.raw_input_hook(ctx, raw);
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -196,17 +213,22 @@ impl eframe::App for SnapshotApp {
         }
         // Neutralize native pointer/keyboard state before showing the real UI.
         if !self.app.agent_input_active() {
+            let hover_fixture = self.surface.ends_with("-hover");
             ctx.input_mut(|input| {
-                input.pointer = Default::default();
+                if !hover_fixture {
+                    input.pointer = Default::default();
+                }
                 input.keys_down.clear();
                 input.modifiers = Default::default();
-                input
-                    .events
-                    .retain(|event| matches!(event, egui::Event::Screenshot { .. }));
+                input.events.retain(|event| {
+                    matches!(event, egui::Event::Screenshot { .. })
+                        || (hover_fixture && matches!(event, egui::Event::PointerMoved(_)))
+                });
             });
         }
         self.app.update(ctx, frame);
-        if self.surface == "primary-section-open"
+        if (self.surface == "primary-section-open"
+            || self.surface.ends_with("-primary-section-open"))
             && let Some(popup_id) = ctx.data(|data| {
                 data.get_temp::<egui::Id>(egui::Id::new(
                     "diagnostic-primary-section-selector-popup",

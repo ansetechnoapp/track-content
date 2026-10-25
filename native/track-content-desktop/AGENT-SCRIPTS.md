@@ -83,6 +83,31 @@ track-content-desktop.exe editing-studio design corrections acknowledge <project
 track-content-desktop.exe editing-studio design require-approved <project-id>
 ```
 
+Les compositions de la timeline native se lisent et se modifient par `editing-studio timeline`. Les temps sont en microsecondes. `timeline create` accepte `project_id`, un `name` optionnel et un `source_path` optionnel; une source vidéo locale est importée par le service média du Studio. `timeline edit` reçoit un `project_id`, un `composition_id`, la `expected_revision` lue dans `timeline show`, puis une liste ordonnée d’opérations. La liste est validée avant une seule sauvegarde avec contrôle de révision; une révision périmée exige de relire la composition.
+
+```powershell
+track-content-desktop.exe editing-studio timeline list <project-id>
+track-content-desktop.exe editing-studio timeline show <project-id> <composition-id>
+track-content-desktop.exe editing-studio timeline create <request.json>
+track-content-desktop.exe editing-studio timeline edit <request.json>
+```
+
+Exemple de requête de modification :
+
+```json
+{
+  "project_id": "project-id",
+  "composition_id": "composition-id",
+  "expected_revision": 3,
+  "operations": [
+    { "action": "split", "clip_id": "clip-id", "at_us": 2500000 },
+    { "action": "delete", "clip_id": "other-clip-id", "ripple": false }
+  ]
+}
+```
+
+Les actions disponibles sont `split` (`clip_id`, `at_us`), `trim` (`clip_id`, `source_in_us`, `duration_us`), `set_bounds` (`clip_id`, `start_us`, `source_in_us`, `duration_us`), `move` (`clip_id`, `start_us`), `delete` (`clip_id`, `ripple`, faux par défaut) et `keep_range` (`clip_id`, `source_in_us`, `duration_us`). `trim` et `keep_range` changent la plage source sans déplacer le clip; `set_bounds` fixe ses trois bornes audio/vidéo dans une seule validation. Les clips vidéo ne peuvent pas se chevaucher. Une suppression ripple retire l’intervalle choisi de toutes les pistes : elle supprime les clips entièrement contenus, garde les parties avant/après des clips traversants en les scindant au besoin, ajuste leur offset source pour l’audio/vidéo et rapproche d’une même durée tout ce qui suit. Elle conserve les médias importés et coupe les fondus sur les nouvelles jointures. Les fichiers de requête sont limités à 1 Mio.
+
 Les demandes JSON de plan et de présentation sont limitées à 256 Kio, versionnées et liées au `projectId` actif. L’agent fournit des PNG, JPEG ou WebP locaux, leurs descriptions (`intent`, `visual_rationale`, `motion_plan`) et leur SHA-256; Desktop conserve les versions dans `project/<id>/production/design-frames/`. Les commentaires ciblent une révision d’image, pas un numéro de frame vidéo. Les événements durables reprennent depuis leur curseur SQLite, et l’agent réserve les corrections avec un bail renouvelable avant de les accuser réception. Il remet ensuite une nouvelle révision; seul l’utilisateur accepte ou redemande une correction. `require-approved` revalide la révision exacte et toutes les empreintes des images avant une animation.
 
 ## Synchronisation du registre projet

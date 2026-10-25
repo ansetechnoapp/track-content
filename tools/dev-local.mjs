@@ -7,6 +7,7 @@ import { createConnection } from "node:net";
 import path from "node:path";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
+import { startDevelopmentRuntime } from "./dev-local-startup.mjs";
 
 const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
@@ -20,6 +21,7 @@ const serviceStartupTimeoutMs = Math.max(
   Number.parseInt(process.env.TRACK_SERVICE_STARTUP_TIMEOUT_MS || "90000", 10),
 );
 const appLockPath = path.join(process.cwd(), ".vinext", "dev", "lock.json");
+const optionalServicesAbortController = new AbortController();
 
 function diagnostic(code, stage, transient, message, details = undefined) {
   return { code, stage, transient, message, ...(details ? { details } : {}) };
@@ -226,7 +228,7 @@ async function localServiceIsCurrent(port, route, requiredString) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const response = await fetch(`http://127.0.0.1:${port}${route}`, { signal: controller.signal, cache: "no-store" });
+    const response = await fetch(`http://127.0.0.1:${port}${route}`, { signal: AbortSignal.any([controller.signal, optionalServicesAbortController.signal]), cache: "no-store" });
     if (!response.ok) return false;
     return (await response.text()).includes(requiredString);
   } catch {
@@ -243,7 +245,7 @@ async function httpServiceIsAvailable(port, pathname, requireReady = false) {
   // peut dépasser cinq secondes même quand le service fonctionne.
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(`http://127.0.0.1:${port}${pathname}`, { signal: controller.signal, cache: "no-store" });
+    const response = await fetch(`http://127.0.0.1:${port}${pathname}`, { signal: AbortSignal.any([controller.signal, optionalServicesAbortController.signal]), cache: "no-store" });
     if (!response.ok) return false;
     if (!requireReady) return true;
     const payload = await response.json().catch(() => null);
@@ -350,80 +352,94 @@ if (appPortOccupied) {
   process.exit(1);
 }
 
-console.log("[superviseur] vérification des services locaux facultatifs…");
-const speechCurrent = await localServiceIsCurrent(speechPort, "/api/audio-pipeline/status", "\"concurrencyLimit\"");
-const projectDossierCurrent = await localServiceIsCurrent(projectDossierPort, "/health", "project-dossier-v1");
-const rendererAlreadyAvailable = await httpServiceIsAvailable(videoPort, "/health", true);
-const speechAlreadyAvailable = await httpServiceIsAvailable(speechPort, "/health", true) && speechCurrent;
-const projectDossierAlreadyAvailable = projectDossierCurrent;
-const rendererPortOccupied = !rendererAlreadyAvailable && await localPortIsOccupied(videoPort);
-const speechPortOccupied = !speechAlreadyAvailable && await localPortIsOccupied(speechPort);
-const projectDossierPortOccupied = !projectDossierAlreadyAvailable && await localPortIsOccupied(projectDossierPort);
-if (!desktopManaged && speechPortOccupied && !speechCurrent) {
-  console.error(diagnosticLine(diagnostic("SPEECH_SERVICE_STALE", "service-preflight", false, `Le port ${speechPort} est occupé par une instance qui ne répond pas avec le contrat courant.`)));
-  console.error(`[speech-remove] le port ${speechPort} est occupé par une instance obsolète du serveur local (elle ne répond pas avec le code actuel). Arrête ce processus puis relance : « netstat -ano | findstr :${speechPort} » puis « taskkill /PID <pid> ».`);
-  process.exit(1);
+async function inspectOptionalServices() {
+  console.log("[superviseur] vérification des services locaux facultatifs…");
+  const speechCurrent = await localServiceIsCurrent(speechPort, "/api/audio-pipeline/status", "\"concurrencyLimit\"");
+  const projectDossierCurrent = await localServiceIsCurrent(projectDossierPort, "/health", "project-dossier-v1");
+  const rendererAlreadyAvailable = await httpServiceIsAvailable(videoPort, "/health", true);
+  const speechAlreadyAvailable = await httpServiceIsAvailable(speechPort, "/health", true) && speechCurrent;
+  const projectDossierAlreadyAvailable = projectDossierCurrent;
+  const rendererPortOccupied = !rendererAlreadyAvailable && await localPortIsOccupied(videoPort);
+  const speechPortOccupied = !speechAlreadyAvailable && await localPortIsOccupied(speechPort);
+  const projectDossierPortOccupied = !projectDossierAlreadyAvailable && await localPortIsOccupied(projectDossierPort);
+  if (!desktopManaged && speechPortOccupied && !speechCurrent) {
+    console.error(diagnosticLine(diagnostic("SPEECH_SERVICE_STALE", "service-preflight", false, `Le port ${speechPort} est occupé par une instance qui ne répond pas avec le contrat courant.`)));
+    console.error(`[speech-remove] le port ${speechPort} est occupé par une instance obsolète du serveur local (elle ne répond pas avec le code actuel). Arrête ce processus puis relance : « netstat -ano | findstr :${speechPort} » puis « taskkill /PID <pid> ».`);
+    process.exit(1);
+  }
+  if (!desktopManaged && projectDossierPortOccupied) {
+    console.error(diagnosticLine(diagnostic("PROJECT_DOSSIER_PORT_OWNERSHIP_UNKNOWN", "service-preflight", false, `Le port ${projectDossierPort} est occupé par un service non reconnu.`)));
+    console.error(`[project-dossiers] le port ${projectDossierPort} est occupé par un service non reconnu; aucun processus n’a été arrêté.`);
+    process.exit(1);
+  }
+  return { speechCurrent, rendererAlreadyAvailable, speechAlreadyAvailable, projectDossierAlreadyAvailable, rendererPortOccupied, speechPortOccupied, projectDossierPortOccupied };
 }
-if (!desktopManaged && projectDossierPortOccupied) {
-  console.error(diagnosticLine(diagnostic("PROJECT_DOSSIER_PORT_OWNERSHIP_UNKNOWN", "service-preflight", false, `Le port ${projectDossierPort} est occupé par un service non reconnu.`)));
-  console.error(`[project-dossiers] le port ${projectDossierPort} est occupé par un service non reconnu; aucun processus n’a été arrêté.`);
-  process.exit(1);
-}
+
 const serviceEnv = {
   ...process.env,
   TRACK_AGENT_SCRIPT_RUNS_DIR: path.join(desktopDataRoot(), "agent-script-runs"),
   TRACK_ALLOWED_ORIGINS: process.env.TRACK_ALLOWED_ORIGINS || `http://localhost:${appPort},http://127.0.0.1:${appPort}`,
 };
-let renderer = rendererAlreadyAvailable
-  ? null
-  : rendererPortOccupied
-    ? null
-    : spawn(process.execPath, ["tools/video-render-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
-let speech = speechAlreadyAvailable
-  ? null
-  : speechPortOccupied
-    ? null
-    : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
-let projectDossiers = projectDossierAlreadyAvailable
-  ? null
-  : spawn(process.execPath, ["tools/project-dossier-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+let renderer = null;
+let speech = null;
+let projectDossiers = null;
 
-if (rendererAlreadyAvailable) console.log(`[video-render] serveur déjà disponible sur http://127.0.0.1:${videoPort}`);
-if (speechAlreadyAvailable) console.log(`[speech-remove] serveur déjà disponible sur http://127.0.0.1:${speechPort}`);
-if (projectDossierAlreadyAvailable) console.log(`[project-dossiers] serveur déjà disponible sur http://127.0.0.1:${projectDossierPort}`);
-if (desktopManaged) {
-  if (rendererPortOccupied) {
-    console.error(`[video-render] service indisponible en mode dégradé : le port ${videoPort} est occupé par une instance non vérifiée; elle reste intacte.`);
-  } else if (renderer) {
-    console.log(`[video-render] démarrage supervisé sur ${videoPort}; /tools affichera sa disponibilité.`);
-  }
-  if (speechPortOccupied && !speechCurrent) {
-    console.error(`[speech-remove] service indisponible en mode dégradé : le port ${speechPort} est occupé par une instance obsolète; elle reste intacte.`);
-  } else if (speech) {
-    console.log(`[speech-remove] démarrage supervisé sur ${speechPort}; /tools affichera sa disponibilité.`);
-  }
-  if (projectDossierPortOccupied) {
-    console.error(`[project-dossiers] service indisponible en mode dégradé : le port ${projectDossierPort} est occupé par un service non reconnu; il reste intact.`);
-  } else if (projectDossiers) {
-    console.log(`[project-dossiers] démarrage supervisé sur ${projectDossierPort}; /tools affichera sa disponibilité.`);
-  }
-} else {
-  if ((renderer || rendererPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true), serviceStartupTimeoutMs))) {
-    console.error(`[video-render] impossible de démarrer le moteur local sur http://127.0.0.1:${videoPort}`);
-    await terminateOwnedChildren([renderer]);
-    process.exit(1);
-  }
-  if ((speech || speechPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true), serviceStartupTimeoutMs))) {
-    console.error(`[speech-remove] impossible de démarrer le moteur local sur http://127.0.0.1:${speechPort}`);
-    await terminateOwnedChildren([speech, renderer]);
-    process.exit(1);
-  }
-  if (projectDossiers && !(await waitForService(() => localServiceIsCurrent(projectDossierPort, "/health", "project-dossier-v1"), serviceStartupTimeoutMs))) {
-    console.error(`[project-dossiers] impossible de démarrer le service local sur http://127.0.0.1:${projectDossierPort}`);
-    await terminateOwnedChildren([projectDossiers, speech, renderer]);
-    process.exit(1);
+async function startOptionalServices({ speechCurrent, rendererAlreadyAvailable, speechAlreadyAvailable, projectDossierAlreadyAvailable, rendererPortOccupied, speechPortOccupied, projectDossierPortOccupied }) {
+  renderer = rendererAlreadyAvailable
+    ? null
+    : rendererPortOccupied
+      ? null
+      : spawn(process.execPath, ["tools/video-render-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+  watchRequiredProcess(renderer, "video-render", !desktopManaged);
+  speech = speechAlreadyAvailable
+    ? null
+    : speechPortOccupied
+      ? null
+      : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+  watchRequiredProcess(speech, "speech-remove", !desktopManaged);
+  projectDossiers = projectDossierAlreadyAvailable
+    ? null
+    : spawn(process.execPath, ["tools/project-dossier-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+  watchRequiredProcess(projectDossiers, "project-dossiers", !desktopManaged);
+
+  if (rendererAlreadyAvailable) console.log(`[video-render] serveur déjà disponible sur http://127.0.0.1:${videoPort}`);
+  if (speechAlreadyAvailable) console.log(`[speech-remove] serveur déjà disponible sur http://127.0.0.1:${speechPort}`);
+  if (projectDossierAlreadyAvailable) console.log(`[project-dossiers] serveur déjà disponible sur http://127.0.0.1:${projectDossierPort}`);
+  if (desktopManaged) {
+    if (rendererPortOccupied) {
+      console.error(`[video-render] service indisponible en mode dégradé : le port ${videoPort} est occupé par une instance non vérifiée; elle reste intacte.`);
+    } else if (renderer) {
+      console.log(`[video-render] démarrage supervisé sur ${videoPort}; /tools affichera sa disponibilité.`);
+    }
+    if (speechPortOccupied && !speechCurrent) {
+      console.error(`[speech-remove] service indisponible en mode dégradé : le port ${speechPort} est occupé par une instance obsolète; elle reste intacte.`);
+    } else if (speech) {
+      console.log(`[speech-remove] démarrage supervisé sur ${speechPort}; /tools affichera sa disponibilité.`);
+    }
+    if (projectDossierPortOccupied) {
+      console.error(`[project-dossiers] service indisponible en mode dégradé : le port ${projectDossierPort} est occupé par un service non reconnu; il reste intact.`);
+    } else if (projectDossiers) {
+      console.log(`[project-dossiers] démarrage supervisé sur ${projectDossierPort}; /tools affichera sa disponibilité.`);
+    }
+  } else {
+    if ((renderer || rendererPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true), serviceStartupTimeoutMs))) {
+      console.error(`[video-render] impossible de démarrer le moteur local sur http://127.0.0.1:${videoPort}`);
+      await terminateOwnedChildren([renderer]);
+      process.exit(1);
+    }
+    if ((speech || speechPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true), serviceStartupTimeoutMs))) {
+      console.error(`[speech-remove] impossible de démarrer le moteur local sur http://127.0.0.1:${speechPort}`);
+      await terminateOwnedChildren([speech, renderer]);
+      process.exit(1);
+    }
+    if (projectDossiers && !(await waitForService(() => localServiceIsCurrent(projectDossierPort, "/health", "project-dossier-v1"), serviceStartupTimeoutMs))) {
+      console.error(`[project-dossiers] impossible de démarrer le service local sur http://127.0.0.1:${projectDossierPort}`);
+      await terminateOwnedChildren([projectDossiers, speech, renderer]);
+      process.exit(1);
+    }
   }
 }
+
 function launchApp() {
   if (appAlreadyAvailable) return null;
   console.log(`[app] lancement du serveur web sur 127.0.0.1:${appPortNumber}…`);
@@ -434,7 +450,7 @@ function launchApp() {
     : spawn("pnpm", ["run", "dev:app", "--", "--hostname", "127.0.0.1", "--port", String(appPortNumber)], { stdio: "inherit", env: serviceEnv });
 }
 
-let app = launchApp();
+let app = null;
 let shuttingDown = false;
 const maxAppRestarts = 2;
 let appRestartCount = 0;
@@ -522,6 +538,7 @@ function watchRequiredProcess(child, label, required = true) {
 async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  optionalServicesAbortController.abort();
   console.log("[superviseur] arrêt des seuls processus enfants lancés par cette session…");
   const results = await Promise.all([
     terminateOwnedProcessTree(renderer),
@@ -538,7 +555,6 @@ async function shutdown(code = 0) {
 
 process.once("SIGINT", () => void shutdown(0));
 process.once("SIGTERM", () => void shutdown(0));
-watchAppProcess(app);
 if (desktopManaged) {
   const control = createInterface({ input: process.stdin, crlfDelay: Infinity });
   control.on("line", (line) => {
@@ -555,6 +571,20 @@ if (desktopManaged) {
     }
   });
 }
-watchRequiredProcess(renderer, "video-render", !desktopManaged);
-watchRequiredProcess(speech, "speech-remove", !desktopManaged);
-watchRequiredProcess(projectDossiers, "project-dossiers", !desktopManaged);
+void startDevelopmentRuntime({
+  desktopManaged,
+  startApp: () => {
+    app = launchApp();
+    watchAppProcess(app);
+  },
+  inspectServices: inspectOptionalServices,
+  startServices: startOptionalServices,
+  isStopping: () => shuttingDown,
+  onOptionalError: (error) => {
+    console.error(diagnosticLine(diagnostic("OPTIONAL_SERVICE_STARTUP_FAILED", "service-preflight", true, "Le démarrage des services facultatifs a échoué; le serveur web reste disponible.")));
+    console.error(error instanceof Error ? error.message : String(error));
+  },
+}).catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  void shutdown(1);
+});

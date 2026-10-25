@@ -21,3 +21,16 @@ export const TOOL_IDS = [
 ] as const;
 
 export type ToolId = typeof TOOL_IDS[number];
+
+/** Opening a tool is distinct from validating an action inside it. */
+export function toolContextRequirement(tool: ToolId): "none" | "project" | "capcut" {
+  switch (tool) {
+    case "dossiers": return "none";
+    case "media":
+    case "scripts":
+    case "vectorize":
+    case "hyperframes":
+    case "motion-hyperframes": return "project";
+    default: return "capcut";
+  }
+}
