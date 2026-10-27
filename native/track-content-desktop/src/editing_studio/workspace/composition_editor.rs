@@ -6,21 +6,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::timeline_tools::{RecordingEvent, TimelineToolsState};
 use eframe::egui;
 
+use crate::editing_studio::composition::DEFAULT_TRACK_ID;
 use crate::editing_studio::{
-    AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, StudioStore,
-    TextAlignment, TextClip, TimelineEdit, Version, VideoClip, import_composition_asset,
+    AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, ImageClip,
+    StudioStore, TextAlignment, TextClip, TimelineEdit, Version, VideoClip,
+    import_composition_asset,
 };
 
 const MAX_UNDO_STEPS: usize = 100;
 const DEFAULT_TEXT_DURATION_US: i64 = 3_000_000;
+const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
 
 pub struct CompositionEditorState {
     pub project_id: String,
     pub compositions: Vec<Composition>,
     pub active: Option<Composition>,
     pub selected_clip_id: Option<String>,
+    pub selected_track_id: Option<String>,
     pub playhead_us: i64,
     pub dirty: bool,
     pub saving: bool,
@@ -41,6 +46,12 @@ pub struct CompositionEditorState {
     undo_edit_deadline: Option<Instant>,
     undo_edit_key: Option<String>,
     timeline_drag: Option<TimelineDrag>,
+    timeline_tools: TimelineToolsState,
+    timeline_drag_history: Option<TimelineDragHistory>,
+    video_preview_textures: HashMap<String, egui::TextureHandle>,
+    video_preview_attempted: HashSet<String>,
+    video_preview_errors: HashMap<String, String>,
+    video_preview_rx: Option<Receiver<VideoPreviewMessage>>,
     waveform_textures: HashMap<String, egui::TextureHandle>,
     waveform_attempted: HashSet<String>,
     waveform_rx: Option<Receiver<WaveformPreviewMessage>>,
@@ -59,16 +70,32 @@ struct TimelineDrag {
     clip_id: String,
     mode: TimelineDragMode,
     original: TimelineClipData,
+    linked_originals: Vec<TimelineClipData>,
+}
+
+struct TimelineDragHistory {
+    dirty_before: bool,
+    edit_revision_before: u64,
+    selected_clip_before: Option<String>,
+    selected_track_before: Option<String>,
+    error_before: Option<String>,
+    redo_before: Vec<Composition>,
 }
 
 #[derive(Clone)]
 enum TimelineClipData {
     Video(VideoClip),
+    Image(ImageClip),
     Text(TextClip),
     Audio(AudioClip),
 }
 
 struct WaveformPreviewMessage {
+    asset_id: String,
+    result: Result<egui::ColorImage, String>,
+}
+
+struct VideoPreviewMessage {
     asset_id: String,
     result: Result<egui::ColorImage, String>,
 }
@@ -87,6 +114,7 @@ struct CompositionSaveMessage {
 
 #[derive(Clone, Copy)]
 enum ImportIntent {
+    Image,
     Video,
     Audio(AudioClipKind),
 }
@@ -95,6 +123,7 @@ struct AssetImportMessage {
     project_id: String,
     composition_id: String,
     intent: ImportIntent,
+    insert_start_us: Option<i64>,
     result: Result<CompositionAsset, String>,
 }
 
@@ -105,6 +134,7 @@ impl Default for CompositionEditorState {
             compositions: Vec::new(),
             active: None,
             selected_clip_id: None,
+            selected_track_id: None,
             playhead_us: 0,
             dirty: false,
             saving: false,
@@ -125,6 +155,12 @@ impl Default for CompositionEditorState {
             undo_edit_deadline: None,
             undo_edit_key: None,
             timeline_drag: None,
+            timeline_tools: TimelineToolsState::default(),
+            timeline_drag_history: None,
+            video_preview_textures: HashMap::new(),
+            video_preview_attempted: HashSet::new(),
+            video_preview_errors: HashMap::new(),
+            video_preview_rx: None,
             waveform_textures: HashMap::new(),
             waveform_attempted: HashSet::new(),
             waveform_rx: None,
@@ -135,8 +171,14 @@ impl Default for CompositionEditorState {
 }
 
 impl CompositionEditorState {
+    pub fn loaded_for(&self, project_id: &str) -> bool {
+        !project_id.trim().is_empty() && self.loaded_project_id == project_id
+    }
+
     pub fn media_import_pending(&self) -> bool {
-        self.file_dialog_rx.is_some() || self.import_rx.is_some()
+        self.file_dialog_rx.is_some()
+            || self.import_rx.is_some()
+            || self.timeline_tools.recording_active()
     }
 
     pub fn ensure_loaded(&mut self, project_id: &str, ctx: &egui::Context) {
@@ -177,10 +219,13 @@ impl CompositionEditorState {
     }
 
     pub fn switch_project(&mut self, project_id: &str) {
+        let _ = self.timeline_tools.stop_recording();
+        self.timeline_tools.cancel_link();
         self.project_id = project_id.to_owned();
         self.compositions.clear();
         self.active = None;
         self.selected_clip_id = None;
+        self.selected_track_id = None;
         self.playhead_us = 0;
         self.dirty = false;
         self.saving = false;
@@ -201,6 +246,11 @@ impl CompositionEditorState {
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
         self.timeline_drag = None;
+        self.timeline_drag_history = None;
+        self.video_preview_textures.clear();
+        self.video_preview_attempted.clear();
+        self.video_preview_errors.clear();
+        self.video_preview_rx = None;
         self.waveform_textures.clear();
         self.waveform_attempted.clear();
         self.waveform_rx = None;
@@ -215,6 +265,12 @@ impl CompositionEditorState {
         }
         if self.saving {
             return Err("Le montage est encore en cours de sauvegarde. Attends sa confirmation avant de changer de projet.".into());
+        }
+        if self.timeline_tools.recording_active() {
+            return Err(
+                "L’enregistrement micro est encore en cours. Arrête-le avant de changer de projet."
+                    .into(),
+            );
         }
         if self.file_dialog_rx.is_some() || self.import_rx.is_some() {
             return Err("L’import d’un média est encore en cours. Attends sa fin avant de changer de projet.".into());
@@ -234,8 +290,10 @@ impl CompositionEditorState {
 
     pub fn poll_workers(&mut self, ctx: &egui::Context) {
         self.poll_external_compositions(ctx);
+        self.poll_video_preview(ctx);
         self.poll_waveform(ctx);
         self.poll_file_dialog(ctx);
+        self.poll_recording(ctx);
         self.poll_asset_import(ctx);
         if let Some(rx) = &self.load_rx {
             match rx.try_recv() {
@@ -423,6 +481,10 @@ impl CompositionEditorState {
         self.request_file_import(ImportIntent::Video, ctx);
     }
 
+    pub fn request_image_import(&mut self, ctx: &egui::Context) {
+        self.request_file_import(ImportIntent::Image, ctx);
+    }
+
     pub fn request_audio_import(&mut self, kind: AudioClipKind, ctx: &egui::Context) {
         self.request_file_import(ImportIntent::Audio(kind), ctx);
     }
@@ -483,13 +545,23 @@ impl CompositionEditorState {
         true
     }
 
-    pub fn set_active(&mut self, composition: Composition, persist: bool) {
+    pub fn set_active(&mut self, mut composition: Composition, persist: bool) {
+        composition.normalize_linked_clip_groups();
+        self.timeline_tools.cancel_link();
         self.selected_clip_id = None;
+        self.selected_track_id = composition
+            .tracks
+            .first()
+            .map(|track| track.track_id.clone());
         self.playhead_us = 0;
         self.undo.clear();
         self.redo.clear();
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
+        self.video_preview_textures.clear();
+        self.video_preview_attempted.clear();
+        self.video_preview_errors.clear();
+        self.video_preview_rx = None;
         self.active = Some(composition.clone());
         if !self
             .compositions
@@ -504,6 +576,20 @@ impl CompositionEditorState {
         if persist {
             self.start_save();
         }
+    }
+
+    #[cfg(feature = "gui-diagnostics")]
+    pub fn set_diagnostic_composition(&mut self, composition: Composition) -> Result<(), String> {
+        composition.validate()?;
+        self.project_id = composition.project_id.clone();
+        self.compositions.clear();
+        self.set_active(composition, false);
+        self.loaded_project_id = self.project_id.clone();
+        self.selected_clip_id = Some("mixed-text".to_owned());
+        self.playhead_us = 9_000_000;
+        self.dirty = false;
+        self.sync_at = Instant::now() + Duration::from_secs(60);
+        Ok(())
     }
 
     pub fn snapshot_undo(&mut self) {
@@ -566,6 +652,28 @@ impl CompositionEditorState {
     }
 
     fn clear_stale_selection(&mut self) {
+        if self.selected_track_id.as_deref().is_some_and(|track_id| {
+            self.active
+                .as_ref()
+                .is_none_or(|composition| composition.track_index(track_id).is_none())
+        }) {
+            self.selected_track_id = self
+                .active
+                .as_ref()
+                .and_then(|composition| composition.tracks.first())
+                .map(|track| track.track_id.clone());
+        }
+        if self
+            .timeline_tools
+            .pending_link_source()
+            .is_some_and(|clip_id| {
+                self.active
+                    .as_ref()
+                    .is_none_or(|composition| !composition.clip_exists(clip_id))
+            })
+        {
+            self.timeline_tools.cancel_link();
+        }
         let Some(selected_id) = self.selected_clip_id.as_deref() else {
             return;
         };
@@ -574,6 +682,10 @@ impl CompositionEditorState {
                 .video_clips
                 .iter()
                 .any(|clip| clip.clip_id == selected_id)
+                || composition
+                    .image_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == selected_id)
                 || composition
                     .text_clips
                     .iter()
@@ -596,6 +708,10 @@ impl CompositionEditorState {
         !self.redo.is_empty()
     }
 
+    pub fn edit_revision(&self) -> u64 {
+        self.edit_revision
+    }
+
     pub fn mark_changed(&mut self) {
         let Some(active) = &mut self.active else {
             return;
@@ -609,6 +725,7 @@ impl CompositionEditorState {
 
     pub fn add_text_clip(&mut self) -> Option<String> {
         let active = self.active.as_ref()?;
+        let track_id = self.active_track_id()?;
         let start_us = self.playhead_us.min(active.duration_us()).max(0);
         let remaining = active.duration_us().saturating_sub(start_us);
         let duration_us = if remaining > 0 {
@@ -620,6 +737,7 @@ impl CompositionEditorState {
         let clip_id = uuid::Uuid::new_v4().to_string();
         self.active.as_mut()?.text_clips.push(TextClip {
             clip_id: clip_id.clone(),
+            track_id,
             start_us,
             duration_us,
             text: "Votre texte".into(),
@@ -643,11 +761,13 @@ impl CompositionEditorState {
         if asset.kind != CompositionAssetKind::Audio {
             return None;
         }
+        let track_id = self.active_track_id()?;
         self.snapshot_undo();
         let clip_id = uuid::Uuid::new_v4().to_string();
         let audio = AudioClip {
             clip_id: clip_id.clone(),
             asset_id: asset.asset_id.clone(),
+            track_id,
             kind,
             start_us: self.playhead_us.max(0),
             source_in_us: 0,
@@ -671,6 +791,11 @@ impl CompositionEditorState {
             c.video_clips
                 .iter()
                 .map(|v| (&v.clip_id, v.start_us, v.duration_us))
+                .chain(
+                    c.image_clips
+                        .iter()
+                        .map(|v| (&v.clip_id, v.start_us, v.duration_us)),
+                )
                 .chain(
                     c.text_clips
                         .iter()
@@ -739,6 +864,368 @@ impl CompositionEditorState {
         self.selected_clip_id = clip_id;
     }
 
+    pub fn select_timeline_clip(&mut self, clip_id: &str) {
+        let Some(source_id) = self.timeline_tools.pending_link_source().map(str::to_owned) else {
+            self.select_clip(Some(clip_id.to_owned()));
+            return;
+        };
+        self.timeline_tools.cancel_link();
+        self.selected_clip_id = Some(clip_id.to_owned());
+        if source_id == clip_id {
+            self.notice = Some("Liaison annulée : choisis un autre clip cible.".into());
+            return;
+        }
+        if !self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.clip_exists(&source_id) && active.clip_exists(clip_id))
+        {
+            self.error = Some("Un des clips à lier n’existe plus dans ce montage.".into());
+            return;
+        }
+        self.snapshot_undo();
+        let Some(active) = &mut self.active else {
+            self.error = Some("Aucun montage n’est actif.".into());
+            return;
+        };
+        let result = active.link_clips(&source_id, clip_id);
+        match result {
+            Ok(()) => {
+                self.mark_changed();
+                self.notice = Some("Clips liés : ils se déplaceront ensemble.".into());
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub fn toggle_snap(&mut self) -> bool {
+        self.timeline_tools.toggle_snap()
+    }
+
+    pub fn snap_enabled(&self) -> bool {
+        self.timeline_tools.snap_enabled()
+    }
+
+    pub fn cancel_pending_link(&mut self) {
+        self.timeline_tools.cancel_link();
+        self.notice = Some("Sélection normale activée.".into());
+    }
+
+    pub fn link_pending(&self) -> bool {
+        self.timeline_tools.pending_link_source().is_some()
+    }
+
+    pub fn selected_clip_is_linked(&self) -> bool {
+        self.selected_clip_id.as_deref().is_some_and(|clip_id| {
+            self.active
+                .as_ref()
+                .and_then(|composition| composition.linked_clip_group(clip_id))
+                .is_some()
+        })
+    }
+
+    pub fn toggle_link_selected(&mut self) {
+        if self.timeline_tools.pending_link_source().is_some() {
+            self.timeline_tools.cancel_link();
+            self.notice = Some("Liaison annulée.".into());
+            return;
+        }
+        let Some(clip_id) = self.selected_clip_id.clone() else {
+            self.error = Some("Sélectionne un clip avant de le lier.".into());
+            return;
+        };
+        let is_linked = self.selected_clip_is_linked();
+        if is_linked {
+            self.snapshot_undo();
+            if let Some(active) = &mut self.active {
+                active.unlink_clip(&clip_id);
+            }
+            self.mark_changed();
+            self.notice = Some("Clip détaché du groupe.".into());
+        } else if self
+            .active
+            .as_ref()
+            .is_some_and(|composition| composition.clip_exists(&clip_id))
+        {
+            self.timeline_tools.set_pending_link_source(Some(clip_id));
+            self.notice = Some("Choisis le second clip à lier.".into());
+        } else {
+            self.error = Some("Le clip sélectionné n’existe plus dans ce montage.".into());
+        }
+    }
+
+    pub fn recording_active(&self) -> bool {
+        self.timeline_tools.recording_active()
+    }
+
+    pub fn recording_is_capturing(&self) -> bool {
+        self.timeline_tools.recording_is_capturing()
+    }
+
+    pub fn toggle_voiceover_recording(
+        &mut self,
+        ffmpeg: Result<PathBuf, String>,
+        ctx: &egui::Context,
+    ) {
+        if self.timeline_tools.recording_active() {
+            if let Err(error) = self.timeline_tools.stop_recording() {
+                self.error = Some(error);
+            } else {
+                self.notice = Some("Finalisation de la voix off…".into());
+            }
+            return;
+        }
+        if self.file_dialog_rx.is_some() || self.import_rx.is_some() {
+            self.error = Some("Attends la fin de l’import en cours avant d’enregistrer.".into());
+            return;
+        }
+        let Some(composition) = &self.active else {
+            self.error = Some("Ouvre un montage avant d’enregistrer une voix off.".into());
+            return;
+        };
+        let ffmpeg = match ffmpeg {
+            Ok(ffmpeg) => ffmpeg,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        match self.timeline_tools.start_recording(
+            ffmpeg,
+            self.project_id.clone(),
+            composition.composition_id.clone(),
+            self.playhead_us,
+            ctx,
+        ) {
+            Ok(()) => {
+                self.error = None;
+                self.notice = Some("Recherche d’un micro…".into());
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub fn select_track(&mut self, track_id: &str) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|composition| composition.track_index(track_id).is_some())
+        {
+            self.selected_track_id = Some(track_id.to_owned());
+        }
+    }
+
+    pub fn add_track(&mut self) -> Option<String> {
+        if self.active.as_ref().is_none_or(|composition| {
+            composition.tracks.len() >= crate::editing_studio::composition::MAX_COMPOSITION_TRACKS
+        }) {
+            return None;
+        }
+        self.snapshot_undo();
+        let track_id = self.active.as_mut()?.add_track()?;
+        self.selected_track_id = Some(track_id.clone());
+        self.mark_changed();
+        Some(track_id)
+    }
+
+    fn active_track_id(&self) -> Option<String> {
+        let composition = self.active.as_ref()?;
+        if let Some(track_id) = self.selected_track_id.as_deref()
+            && composition.track_index(track_id).is_some()
+        {
+            return Some(track_id.to_owned());
+        }
+        composition
+            .tracks
+            .first()
+            .map(|track| track.track_id.clone())
+    }
+
+    pub fn timeline_drag_active(&self) -> bool {
+        self.timeline_drag.is_some()
+    }
+
+    pub fn preview_asset_drop(
+        &self,
+        asset_id: &str,
+        target_track_id: Option<&str>,
+        requested_start_us: i64,
+    ) -> Option<(i64, i64)> {
+        let composition = self.active.as_ref()?;
+        let asset = composition.asset(asset_id)?;
+        let duration_us = if asset.kind == CompositionAssetKind::Image {
+            DEFAULT_IMAGE_DURATION_US
+        } else {
+            asset.duration_us
+        };
+        if duration_us <= 0 {
+            return None;
+        }
+        let (fps_num, fps_den) = asset_drop_frame_rate(composition, asset);
+        let start_us = snap_to_frame(requested_start_us.max(0), fps_num, fps_den).min(
+            crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                .saturating_sub(duration_us),
+        );
+        let start_us = if asset.kind == CompositionAssetKind::Video {
+            if let Some(track_id) = target_track_id {
+                let same_track_clips = composition
+                    .video_clips
+                    .iter()
+                    .filter(|clip| clip.track_id == track_id)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                nearest_video_start(&same_track_clips, start_us, duration_us)?
+            } else {
+                start_us
+            }
+        } else {
+            start_us
+        };
+        Some((
+            start_us,
+            duration_us.min(
+                crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                    .saturating_sub(start_us),
+            ),
+        ))
+    }
+
+    pub fn drop_asset_on_track(
+        &mut self,
+        asset_id: &str,
+        track_id: &str,
+        requested_start_us: i64,
+    ) -> bool {
+        self.drop_asset(asset_id, Some(track_id), requested_start_us)
+    }
+
+    pub fn drop_asset_on_new_track(&mut self, asset_id: &str, requested_start_us: i64) -> bool {
+        self.drop_asset(asset_id, None, requested_start_us)
+    }
+
+    fn drop_asset(
+        &mut self,
+        asset_id: &str,
+        target_track_id: Option<&str>,
+        requested_start_us: i64,
+    ) -> bool {
+        let Some(composition) = self.active.as_ref() else {
+            return false;
+        };
+        let Some(asset) = composition.asset(asset_id).cloned() else {
+            return false;
+        };
+        let creates_track = target_track_id.is_none();
+        if let Some(track_id) = target_track_id
+            && composition.track_index(track_id).is_none()
+        {
+            return false;
+        }
+        if creates_track
+            && composition.tracks.len()
+                >= crate::editing_studio::composition::MAX_COMPOSITION_TRACKS
+        {
+            self.error = Some("La composition a atteint sa limite de 32 pistes.".into());
+            return false;
+        }
+        let (fps_num, fps_den) = asset_drop_frame_rate(composition, &asset);
+        let snapped_start_us = snap_to_frame(requested_start_us.max(0), fps_num, fps_den);
+        let Some((start_us, clip_duration_us)) =
+            self.preview_asset_drop(asset_id, target_track_id, requested_start_us)
+        else {
+            if asset.kind == CompositionAssetKind::Video {
+                self.error = Some(
+                    "Aucun espace libre ne peut accueillir cette vidéo dans les six heures autorisées.".into(),
+                );
+            }
+            return false;
+        };
+        let video_shifted = asset.kind == CompositionAssetKind::Video
+            && target_track_id.is_some()
+            && start_us != snapped_start_us;
+        if clip_duration_us <= 0 {
+            return false;
+        }
+
+        self.snapshot_undo();
+        let clip_id = uuid::Uuid::new_v4().to_string();
+        let track_id = if let Some(track_id) = target_track_id {
+            track_id.to_owned()
+        } else if let Some(track_id) = self.active.as_mut().and_then(Composition::add_track) {
+            track_id
+        } else {
+            self.undo.pop();
+            self.error = Some("La composition a atteint sa limite de 32 pistes.".into());
+            return false;
+        };
+        if let Some(composition) = &mut self.active {
+            match asset.kind {
+                CompositionAssetKind::Image => {
+                    if composition.video_clips.is_empty() && composition.image_clips.is_empty() {
+                        (composition.width, composition.height) =
+                            crate::editing_studio::composition_canvas_size(
+                                asset.width,
+                                asset.height,
+                            );
+                    }
+                    composition.image_clips.push(ImageClip {
+                        clip_id: clip_id.clone(),
+                        asset_id: asset.asset_id,
+                        track_id: track_id.clone(),
+                        start_us,
+                        duration_us: clip_duration_us,
+                    });
+                }
+                CompositionAssetKind::Video => {
+                    if composition.video_clips.is_empty() && composition.image_clips.is_empty() {
+                        (composition.width, composition.height) =
+                            crate::editing_studio::composition_canvas_size(
+                                asset.width,
+                                asset.height,
+                            );
+                        (composition.fps_num, composition.fps_den) =
+                            crate::editing_studio::composition_frame_rate(
+                                asset.fps_num,
+                                asset.fps_den,
+                            );
+                    }
+                    composition.video_clips.push(VideoClip {
+                        clip_id: clip_id.clone(),
+                        asset_id: asset.asset_id,
+                        track_id: track_id.clone(),
+                        start_us,
+                        source_in_us: 0,
+                        duration_us: clip_duration_us,
+                    });
+                }
+                CompositionAssetKind::Audio => composition.audio_clips.push(AudioClip {
+                    clip_id: clip_id.clone(),
+                    asset_id: asset.asset_id,
+                    track_id: track_id.clone(),
+                    kind: AudioClipKind::Voiceover,
+                    start_us,
+                    source_in_us: 0,
+                    duration_us: clip_duration_us,
+                    gain: 1.0,
+                    fade_in_us: 0,
+                    fade_out_us: 0,
+                    narration_text: String::new(),
+                }),
+            }
+        }
+        self.selected_track_id = Some(track_id);
+        self.selected_clip_id = Some(clip_id);
+        self.mark_changed();
+        self.notice = Some(if video_shifted {
+            "La vidéo chevauchait un clip existant; elle a été placée au créneau libre le plus proche.".into()
+        } else if creates_track {
+            "Piste créée et média ajouté à la position du dépôt.".into()
+        } else {
+            "Clip ajouté à la piste".into()
+        });
+        true
+    }
+
     pub fn set_playhead_us(&mut self, playhead_us: i64) {
         let duration_us = self.active.as_ref().map_or(0, Composition::duration_us);
         self.playhead_us = playhead_us.clamp(0, duration_us.max(0));
@@ -746,39 +1233,50 @@ impl CompositionEditorState {
 
     pub fn begin_timeline_drag(&mut self, clip_id: &str, mode: TimelineDragMode) {
         let Some(active) = &self.active else { return };
-        let original = active
-            .video_clips
-            .iter()
-            .find(|clip| clip.clip_id == clip_id)
-            .cloned()
-            .map(TimelineClipData::Video)
-            .or_else(|| {
-                active
-                    .text_clips
-                    .iter()
-                    .find(|clip| clip.clip_id == clip_id)
-                    .cloned()
-                    .map(TimelineClipData::Text)
-            })
-            .or_else(|| {
-                active
-                    .audio_clips
-                    .iter()
-                    .find(|clip| clip.clip_id == clip_id)
-                    .cloned()
-                    .map(TimelineClipData::Audio)
-            });
+        let original = timeline_clip_data(active, clip_id);
         let Some(original) = original else { return };
+        let linked_originals = if matches!(mode, TimelineDragMode::Move) {
+            active
+                .linked_clip_group(clip_id)
+                .into_iter()
+                .flat_map(|group| group.iter())
+                .filter(|member| member.as_str() != clip_id)
+                .filter_map(|member| timeline_clip_data(active, member))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let history = TimelineDragHistory {
+            dirty_before: self.dirty,
+            edit_revision_before: self.edit_revision,
+            selected_clip_before: self.selected_clip_id.clone(),
+            selected_track_before: self.selected_track_id.clone(),
+            error_before: self.error.clone(),
+            redo_before: std::mem::take(&mut self.redo),
+        };
         self.snapshot_undo();
+        self.timeline_drag_history = Some(history);
         self.selected_clip_id = Some(clip_id.to_owned());
         self.timeline_drag = Some(TimelineDrag {
             clip_id: clip_id.to_owned(),
             mode,
             original,
+            linked_originals,
         });
     }
 
-    pub fn update_timeline_drag(&mut self, delta_us: i64) {
+    pub fn update_timeline_drag(&mut self, delta_us: i64, target_track_id: Option<&str>) {
+        self.update_timeline_drag_with_snap(delta_us, target_track_id, false, 0, self.playhead_us);
+    }
+
+    pub fn update_timeline_drag_with_snap(
+        &mut self,
+        delta_us: i64,
+        target_track_id: Option<&str>,
+        snap_enabled: bool,
+        snap_tolerance_us: i64,
+        playhead_us: i64,
+    ) {
         let delta_us = self.active.as_ref().map_or(delta_us, |c| {
             let frames = (delta_us as f64 * c.fps_num as f64
                 / (1_000_000.0 * c.fps_den.max(1) as f64))
@@ -786,97 +1284,350 @@ impl CompositionEditorState {
             (frames * 1_000_000.0 * c.fps_den.max(1) as f64 / c.fps_num.max(1) as f64).round()
                 as i64
         });
+        let minimum_duration_us = self.active.as_ref().map_or(1, |composition| {
+            frame_duration_us(composition.fps_num, composition.fps_den)
+        });
         let Some(drag) = self.timeline_drag.as_ref().map(|drag| TimelineDrag {
             clip_id: drag.clip_id.clone(),
             mode: drag.mode,
             original: drag.original.clone(),
+            linked_originals: drag.linked_originals.clone(),
         }) else {
             return;
         };
         let Some(active) = &mut self.active else {
             return;
         };
-        match &drag.original {
-            TimelineClipData::Video(original) => {
-                let other_clips = active
-                    .video_clips
-                    .iter()
-                    .filter(|clip| clip.clip_id != drag.clip_id)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let source_duration_us = active
-                    .asset(&original.asset_id)
-                    .map(|asset| asset.duration_us);
-                if let Some(clip) = active
-                    .video_clips
-                    .iter_mut()
-                    .find(|clip| clip.clip_id == drag.clip_id)
-                {
-                    apply_video_timeline_change(
-                        clip,
-                        original,
-                        &other_clips,
-                        drag.mode,
-                        delta_us,
-                        source_duration_us,
-                    );
+        let target_track_id =
+            target_track_id.filter(|track_id| active.track_index(track_id).is_some());
+        let delta_us = if snap_enabled {
+            snap_timeline_drag_delta(active, &drag, delta_us, playhead_us, snap_tolerance_us)
+        } else {
+            delta_us
+        };
+
+        let mut move_applied = true;
+        if matches!(drag.mode, TimelineDragMode::Move) && !drag.linked_originals.is_empty() {
+            move_applied = move_linked_group(active, &drag, delta_us, target_track_id);
+        } else {
+            match &drag.original {
+                TimelineClipData::Video(original) => {
+                    let collision_track_id = if matches!(drag.mode, TimelineDragMode::Move) {
+                        target_track_id.unwrap_or(&original.track_id)
+                    } else {
+                        &original.track_id
+                    };
+                    let other_clips = active
+                        .video_clips
+                        .iter()
+                        .filter(|clip| {
+                            clip.clip_id != drag.clip_id && clip.track_id == collision_track_id
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let source_duration_us = active
+                        .asset(&original.asset_id)
+                        .map(|asset| asset.duration_us);
+                    if let Some(clip) = active
+                        .video_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == drag.clip_id)
+                    {
+                        move_applied = apply_video_timeline_change(
+                            clip,
+                            original,
+                            &other_clips,
+                            drag.mode,
+                            delta_us,
+                            source_duration_us,
+                            minimum_duration_us,
+                        );
+                    }
                 }
-            }
-            TimelineClipData::Text(original) => {
-                if let Some(clip) = active
-                    .text_clips
-                    .iter_mut()
-                    .find(|clip| clip.clip_id == drag.clip_id)
-                {
-                    apply_timeline_change(
-                        clip,
-                        original.start_us,
-                        0,
-                        original.duration_us,
-                        drag.mode,
-                        delta_us,
-                        None,
-                    );
+                TimelineClipData::Image(original) => {
+                    if let Some(clip) = active
+                        .image_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == drag.clip_id)
+                    {
+                        apply_timeline_change(
+                            clip,
+                            original.start_us,
+                            0,
+                            original.duration_us,
+                            drag.mode,
+                            delta_us,
+                            None,
+                            minimum_duration_us,
+                        );
+                    }
                 }
-            }
-            TimelineClipData::Audio(original) => {
-                let source_duration_us = active
-                    .asset(&original.asset_id)
-                    .map(|asset| asset.duration_us);
-                if let Some(clip) = active
-                    .audio_clips
-                    .iter_mut()
-                    .find(|clip| clip.clip_id == drag.clip_id)
-                {
-                    apply_timeline_change(
-                        clip,
-                        original.start_us,
-                        original.source_in_us,
-                        original.duration_us,
-                        drag.mode,
-                        delta_us,
-                        source_duration_us,
-                    );
-                    clip.fade_in_us = clip.fade_in_us.min(clip.duration_us);
-                    clip.fade_out_us = clip.fade_out_us.min(clip.duration_us);
+                TimelineClipData::Text(original) => {
+                    if let Some(clip) = active
+                        .text_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == drag.clip_id)
+                    {
+                        apply_timeline_change(
+                            clip,
+                            original.start_us,
+                            0,
+                            original.duration_us,
+                            drag.mode,
+                            delta_us,
+                            None,
+                            minimum_duration_us,
+                        );
+                    }
+                }
+                TimelineClipData::Audio(original) => {
+                    let source_duration_us = active
+                        .asset(&original.asset_id)
+                        .map(|asset| asset.duration_us);
+                    if let Some(clip) = active
+                        .audio_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == drag.clip_id)
+                    {
+                        apply_timeline_change(
+                            clip,
+                            original.start_us,
+                            original.source_in_us,
+                            original.duration_us,
+                            drag.mode,
+                            delta_us,
+                            source_duration_us,
+                            minimum_duration_us,
+                        );
+                        clip.fade_in_us = clip.fade_in_us.min(clip.duration_us);
+                        clip.fade_out_us = clip.fade_out_us.min(clip.duration_us);
+                    }
                 }
             }
         }
-        active.updated_at_ms = now_ms();
-        self.dirty = true;
-        self.error = None;
-        self.edit_revision = self.edit_revision.wrapping_add(1);
+        if matches!(drag.mode, TimelineDragMode::Move)
+            && move_applied
+            && let Some(target_track_id) = target_track_id
+            && active.track_index(target_track_id).is_some()
+        {
+            self.selected_track_id = Some(target_track_id.to_owned());
+            if let Some(clip) = active
+                .video_clips
+                .iter_mut()
+                .find(|clip| clip.clip_id == drag.clip_id)
+            {
+                clip.track_id = target_track_id.to_owned();
+            } else if let Some(clip) = active
+                .image_clips
+                .iter_mut()
+                .find(|clip| clip.clip_id == drag.clip_id)
+            {
+                clip.track_id = target_track_id.to_owned();
+            } else if let Some(clip) = active
+                .text_clips
+                .iter_mut()
+                .find(|clip| clip.clip_id == drag.clip_id)
+            {
+                clip.track_id = target_track_id.to_owned();
+            } else if let Some(clip) = active
+                .audio_clips
+                .iter_mut()
+                .find(|clip| clip.clip_id == drag.clip_id)
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+        let changed = match &drag.original {
+            TimelineClipData::Video(original) => active
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == drag.clip_id)
+                .is_some_and(|clip| clip != original),
+            TimelineClipData::Image(original) => active
+                .image_clips
+                .iter()
+                .find(|clip| clip.clip_id == drag.clip_id)
+                .is_some_and(|clip| clip != original),
+            TimelineClipData::Text(original) => active
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == drag.clip_id)
+                .is_some_and(|clip| clip != original),
+            TimelineClipData::Audio(original) => active
+                .audio_clips
+                .iter()
+                .find(|clip| clip.clip_id == drag.clip_id)
+                .is_some_and(|clip| clip != original),
+        };
+        if changed {
+            active.updated_at_ms = now_ms();
+            self.dirty = true;
+            self.error = None;
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+        }
     }
 
     pub fn finish_timeline_drag(&mut self) {
-        self.timeline_drag = None;
+        if self.timeline_drag.take().is_none() {
+            return;
+        }
+        let unchanged = self
+            .active
+            .as_ref()
+            .zip(self.undo.last())
+            .is_some_and(|(active, before)| active == before);
+        if unchanged {
+            self.undo.pop();
+            if let Some(history) = self.timeline_drag_history.take() {
+                self.redo = history.redo_before;
+                self.dirty = history.dirty_before;
+                self.edit_revision = history.edit_revision_before;
+                self.error = history.error_before;
+            }
+            return;
+        }
+        self.timeline_drag_history = None;
         if self.dirty && !self.saving {
             self.start_save();
         }
     }
 
+    pub fn cancel_timeline_drag(&mut self) {
+        if self.timeline_drag.take().is_none() {
+            return;
+        }
+        if let Some(before) = self.undo.pop() {
+            self.active = Some(before);
+        }
+        if let Some(history) = self.timeline_drag_history.take() {
+            self.redo = history.redo_before;
+            self.dirty = history.dirty_before;
+            self.edit_revision = history.edit_revision_before;
+            self.selected_clip_id = history.selected_clip_before;
+            self.selected_track_id = history.selected_track_before;
+            self.error = history.error_before;
+        }
+    }
+
     pub fn waveform_texture(&self, asset_id: &str) -> Option<&egui::TextureHandle> {
         self.waveform_textures.get(asset_id)
+    }
+
+    pub fn video_preview_texture(&self, preview_id: &str) -> Option<&egui::TextureHandle> {
+        self.video_preview_textures.get(preview_id)
+    }
+
+    pub fn video_preview_error(&self, preview_id: &str) -> Option<&str> {
+        self.video_preview_errors
+            .get(preview_id)
+            .map(String::as_str)
+    }
+
+    pub fn request_video_preview(
+        &mut self,
+        preview_id: &str,
+        path: &str,
+        frame_index: u64,
+        ctx: &egui::Context,
+    ) {
+        if self.video_preview_attempted.contains(preview_id)
+            || self.video_preview_errors.contains_key(preview_id)
+            || self.video_preview_rx.is_some()
+        {
+            return;
+        }
+        let preview_id = preview_id.to_owned();
+        let path = PathBuf::from(path);
+        let (tx, rx) = mpsc::channel();
+        self.video_preview_rx = Some(rx);
+        self.video_preview_attempted.insert(preview_id.clone());
+        let worker_preview_id = preview_id.clone();
+        let ctx = ctx.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("studio-video-thumbnail".into())
+            .spawn(move || {
+                let result = read_video_preview(&path, frame_index);
+                let _ = tx.send(VideoPreviewMessage {
+                    asset_id: worker_preview_id,
+                    result,
+                });
+                ctx.request_repaint();
+            })
+        {
+            self.video_preview_rx = None;
+            self.video_preview_attempted.remove(&preview_id);
+            self.video_preview_errors.insert(
+                preview_id,
+                format!("Impossible de préparer la vignette vidéo : {error}"),
+            );
+        }
+    }
+
+    pub fn request_image_preview(&mut self, asset_id: &str, path: &str, ctx: &egui::Context) {
+        if self.video_preview_attempted.contains(asset_id)
+            || self.video_preview_errors.contains_key(asset_id)
+            || self.video_preview_rx.is_some()
+        {
+            return;
+        }
+        let asset_id = asset_id.to_owned();
+        let path = PathBuf::from(path);
+        let (tx, rx) = mpsc::channel();
+        self.video_preview_rx = Some(rx);
+        self.video_preview_attempted.insert(asset_id.clone());
+        let worker_asset_id = asset_id.clone();
+        let ctx = ctx.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("studio-image-thumbnail".into())
+            .spawn(move || {
+                let result = read_image_preview(&path);
+                let _ = tx.send(VideoPreviewMessage {
+                    asset_id: worker_asset_id,
+                    result,
+                });
+                ctx.request_repaint();
+            })
+        {
+            self.video_preview_rx = None;
+            self.video_preview_attempted.remove(&asset_id);
+            self.video_preview_errors.insert(
+                asset_id,
+                format!("Impossible de préparer la vignette image : {error}"),
+            );
+        }
+    }
+
+    fn poll_video_preview(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.video_preview_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(message) => {
+                self.video_preview_rx = None;
+                match message.result {
+                    Ok(image) => {
+                        self.video_preview_errors.remove(&message.asset_id);
+                        self.video_preview_textures.insert(
+                            message.asset_id,
+                            ctx.load_texture(
+                                "studio-video-thumbnail",
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            ),
+                        );
+                    }
+                    Err(error) => {
+                        self.video_preview_errors.insert(message.asset_id, error);
+                    }
+                }
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.video_preview_rx = None;
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+        }
     }
 
     pub fn request_waveform_preview(&mut self, asset_id: &str, path: &str, ctx: &egui::Context) {
@@ -977,7 +1728,8 @@ impl CompositionEditorState {
     }
 
     fn request_file_import(&mut self, intent: ImportIntent, ctx: &egui::Context) {
-        if self.file_dialog_rx.is_some() || self.import_rx.is_some() {
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
             return;
         }
         if self.project_id.trim().is_empty() {
@@ -992,10 +1744,14 @@ impl CompositionEditorState {
             .name("studio-composition-file-dialog".into())
             .spawn(move || {
                 let dialog = rfd::FileDialog::new().set_title(match intent {
+                    ImportIntent::Image => "Ajouter une image fixe au montage",
                     ImportIntent::Video => "Ajouter une vidéo au montage",
                     ImportIntent::Audio(_) => "Ajouter un média audio au montage",
                 });
                 let picked = match intent {
+                    ImportIntent::Image => dialog
+                        .add_filter("Images fixes", &["jpg", "jpeg", "png", "webp"])
+                        .pick_file(),
                     ImportIntent::Video => {
                         dialog.add_filter("Vidéo MP4 H.264", &["mp4"]).pick_file()
                     }
@@ -1048,7 +1804,21 @@ impl CompositionEditorState {
     }
 
     fn start_asset_import(&mut self, path: PathBuf, intent: ImportIntent, ctx: &egui::Context) {
+        self.start_asset_import_at(path, intent, None, false, ctx);
+    }
+
+    fn start_asset_import_at(
+        &mut self,
+        path: PathBuf,
+        intent: ImportIntent,
+        insert_start_us: Option<i64>,
+        delete_source_after_import: bool,
+        ctx: &egui::Context,
+    ) {
         let Some(composition) = self.active.as_ref() else {
+            if delete_source_after_import {
+                let _ = std::fs::remove_file(path);
+            }
             return;
         };
         let project_id = self.project_id.clone();
@@ -1056,12 +1826,14 @@ impl CompositionEditorState {
         let worker_project_id = project_id.clone();
         let worker_composition_id = composition_id.clone();
         let kind = match intent {
+            ImportIntent::Image => CompositionAssetKind::Image,
             ImportIntent::Video => CompositionAssetKind::Video,
             ImportIntent::Audio(_) => CompositionAssetKind::Audio,
         };
         let (tx, rx) = mpsc::channel();
         self.import_rx = Some(rx);
         let ctx = ctx.clone();
+        let cleanup_path = path.clone();
         let spawned = thread::Builder::new()
             .name("studio-composition-media-import".into())
             .spawn(move || {
@@ -1071,17 +1843,73 @@ impl CompositionEditorState {
                     &path,
                     kind,
                 );
+                if delete_source_after_import {
+                    let _ = std::fs::remove_file(&path);
+                }
                 let _ = tx.send(AssetImportMessage {
                     project_id,
                     composition_id,
                     intent,
+                    insert_start_us,
                     result,
                 });
                 ctx.request_repaint();
             });
         if let Err(error) = spawned {
             self.import_rx = None;
+            if delete_source_after_import {
+                let _ = std::fs::remove_file(cleanup_path);
+            }
             self.error = Some(format!("Impossible de lancer l’import du média : {error}"));
+        }
+    }
+
+    fn poll_recording(&mut self, ctx: &egui::Context) {
+        let Some(event) = self.timeline_tools.poll_recording(ctx) else {
+            return;
+        };
+        match event {
+            RecordingEvent::Started(device) => {
+                self.notice = Some(format!("Enregistrement en cours · {device}"));
+            }
+            RecordingEvent::Finished {
+                project_id,
+                composition_id,
+                start_us,
+                result,
+            } => match result {
+                Ok(Some(path))
+                    if project_id == self.project_id
+                        && self
+                            .active
+                            .as_ref()
+                            .is_some_and(|active| active.composition_id == composition_id) =>
+                {
+                    if self.import_rx.is_some() || self.file_dialog_rx.is_some() {
+                        let _ = std::fs::remove_file(path);
+                        self.error = Some(
+                            "La voix off a été enregistrée, mais un autre import est en cours."
+                                .into(),
+                        );
+                    } else {
+                        self.start_asset_import_at(
+                            path,
+                            ImportIntent::Audio(AudioClipKind::Voiceover),
+                            Some(start_us),
+                            true,
+                            ctx,
+                        );
+                    }
+                }
+                Ok(Some(path)) => {
+                    let _ = std::fs::remove_file(path);
+                }
+                Ok(None) => self.notice = None,
+                Err(error) => {
+                    self.notice = None;
+                    self.error = Some(error);
+                }
+            },
         }
     }
 
@@ -1119,18 +1947,82 @@ impl CompositionEditorState {
                                 None
                             };
                             self.snapshot_undo();
-                            let playhead_us = self.playhead_us;
+                            let playhead_us =
+                                message.insert_start_us.unwrap_or(self.playhead_us).clamp(
+                                    0,
+                                    crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                                        .saturating_sub(1),
+                                );
+                            let track_id = self
+                                .active_track_id()
+                                .unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
                             let selected_clip_id = match message.intent {
-                                ImportIntent::Video => {
+                                ImportIntent::Image => {
+                                    let maximum_duration_us =
+                                        crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
+                                    let frame_duration_us =
+                                        self.active.as_ref().map_or(33_334, |active| {
+                                            let fps_num = i64::from(active.fps_num.max(1));
+                                            let fps_den = i64::from(active.fps_den.max(1));
+                                            (1_000_000_i64
+                                                .saturating_mul(fps_den)
+                                                .saturating_add(fps_num - 1)
+                                                / fps_num)
+                                                .clamp(1, maximum_duration_us)
+                                        });
+                                    let image_duration_us = DEFAULT_IMAGE_DURATION_US
+                                        .max(frame_duration_us)
+                                        .min(maximum_duration_us);
+                                    let requested_start_us =
+                                        playhead_us.min(maximum_duration_us.saturating_sub(1));
+                                    let remaining_us =
+                                        maximum_duration_us.saturating_sub(requested_start_us);
+                                    let (image_start_us, image_duration_us) = if remaining_us
+                                        >= frame_duration_us
+                                    {
+                                        (requested_start_us, image_duration_us.min(remaining_us))
+                                    } else {
+                                        (
+                                            maximum_duration_us.saturating_sub(frame_duration_us),
+                                            frame_duration_us,
+                                        )
+                                    };
                                     let clip_id = uuid::Uuid::new_v4().to_string();
                                     if let Some(active) = &mut self.active {
                                         active.assets.push(asset.clone());
-                                        if active.video_clips.is_empty() {
+                                        if active.video_clips.is_empty()
+                                            && active.image_clips.is_empty()
+                                        {
                                             (active.width, active.height) =
                                                 crate::editing_studio::composition_canvas_size(
                                                     asset.width,
                                                     asset.height,
                                                 );
+                                        }
+                                        active.image_clips.push(ImageClip {
+                                            clip_id: clip_id.clone(),
+                                            asset_id: asset.asset_id,
+                                            track_id,
+                                            start_us: image_start_us,
+                                            duration_us: image_duration_us,
+                                        });
+                                    }
+                                    clip_id
+                                }
+                                ImportIntent::Video => {
+                                    let clip_id = uuid::Uuid::new_v4().to_string();
+                                    if let Some(active) = &mut self.active {
+                                        active.assets.push(asset.clone());
+                                        if active.video_clips.is_empty()
+                                            && active.image_clips.is_empty()
+                                        {
+                                            (active.width, active.height) =
+                                                crate::editing_studio::composition_canvas_size(
+                                                    asset.width,
+                                                    asset.height,
+                                                );
+                                        }
+                                        if active.video_clips.is_empty() {
                                             (active.fps_num, active.fps_den) =
                                                 crate::editing_studio::composition_frame_rate(
                                                     asset.fps_num,
@@ -1140,6 +2032,7 @@ impl CompositionEditorState {
                                         active.video_clips.push(crate::editing_studio::VideoClip {
                                             clip_id: clip_id.clone(),
                                             asset_id: asset.asset_id,
+                                            track_id,
                                             start_us: video_start_us.unwrap_or(playhead_us),
                                             source_in_us: 0,
                                             duration_us: asset.duration_us,
@@ -1154,6 +2047,7 @@ impl CompositionEditorState {
                                         active.audio_clips.push(AudioClip {
                                             clip_id: clip_id.clone(),
                                             asset_id: asset.asset_id,
+                                            track_id,
                                             kind,
                                             start_us: playhead_us,
                                             source_in_us: 0,
@@ -1201,8 +2095,15 @@ impl CompositionEditorState {
     }
 
     fn set_active_after_load(&mut self, composition: Option<Composition>) {
+        self.timeline_drag = None;
+        self.timeline_drag_history = None;
         self.active = composition;
         self.selected_clip_id = None;
+        self.selected_track_id = self
+            .active
+            .as_ref()
+            .and_then(|composition| composition.tracks.first())
+            .map(|track| track.track_id.clone());
         self.playhead_us = 0;
         self.dirty = false;
         self.edit_revision = 0;
@@ -1211,7 +2112,341 @@ impl CompositionEditorState {
         self.redo.clear();
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
+        self.video_preview_textures.clear();
+        self.video_preview_attempted.clear();
+        self.video_preview_errors.clear();
+        self.video_preview_rx = None;
     }
+}
+
+fn timeline_clip_data(composition: &Composition, clip_id: &str) -> Option<TimelineClipData> {
+    composition
+        .video_clips
+        .iter()
+        .find(|clip| clip.clip_id == clip_id)
+        .cloned()
+        .map(TimelineClipData::Video)
+        .or_else(|| {
+            composition
+                .image_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .cloned()
+                .map(TimelineClipData::Image)
+        })
+        .or_else(|| {
+            composition
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .cloned()
+                .map(TimelineClipData::Text)
+        })
+        .or_else(|| {
+            composition
+                .audio_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .cloned()
+                .map(TimelineClipData::Audio)
+        })
+}
+
+fn timeline_clip_id(clip: &TimelineClipData) -> &str {
+    match clip {
+        TimelineClipData::Video(clip) => &clip.clip_id,
+        TimelineClipData::Image(clip) => &clip.clip_id,
+        TimelineClipData::Text(clip) => &clip.clip_id,
+        TimelineClipData::Audio(clip) => &clip.clip_id,
+    }
+}
+
+fn timeline_clip_bounds(clip: &TimelineClipData) -> (i64, i64) {
+    match clip {
+        TimelineClipData::Video(clip) => (clip.start_us, clip.duration_us),
+        TimelineClipData::Image(clip) => (clip.start_us, clip.duration_us),
+        TimelineClipData::Text(clip) => (clip.start_us, clip.duration_us),
+        TimelineClipData::Audio(clip) => (clip.start_us, clip.duration_us),
+    }
+}
+
+fn snap_timeline_drag_delta(
+    composition: &Composition,
+    drag: &TimelineDrag,
+    delta_us: i64,
+    playhead_us: i64,
+    tolerance_us: i64,
+) -> i64 {
+    if tolerance_us <= 0 {
+        return delta_us;
+    }
+    let (start_us, duration_us) = timeline_clip_bounds(&drag.original);
+    let edges = match drag.mode {
+        TimelineDragMode::Move => [Some(start_us), Some(start_us.saturating_add(duration_us))],
+        TimelineDragMode::TrimStart => [Some(start_us), None],
+        TimelineDragMode::TrimEnd => [Some(start_us.saturating_add(duration_us)), None],
+    };
+    let mut dragged_ids = drag
+        .linked_originals
+        .iter()
+        .map(|clip| timeline_clip_id(clip).to_owned())
+        .collect::<HashSet<_>>();
+    dragged_ids.insert(drag.clip_id.clone());
+    let mut targets = vec![playhead_us.max(0)];
+    for clip in composition
+        .video_clips
+        .iter()
+        .map(|clip| (clip.clip_id.as_str(), clip.start_us, clip.duration_us))
+        .chain(
+            composition
+                .image_clips
+                .iter()
+                .map(|clip| (clip.clip_id.as_str(), clip.start_us, clip.duration_us)),
+        )
+        .chain(
+            composition
+                .text_clips
+                .iter()
+                .map(|clip| (clip.clip_id.as_str(), clip.start_us, clip.duration_us)),
+        )
+        .chain(
+            composition
+                .audio_clips
+                .iter()
+                .map(|clip| (clip.clip_id.as_str(), clip.start_us, clip.duration_us)),
+        )
+    {
+        if !dragged_ids.contains(clip.0) {
+            targets.push(clip.1.max(0));
+            targets.push(clip.1.saturating_add(clip.2).max(0));
+        }
+    }
+    let best = edges
+        .iter()
+        .flatten()
+        .flat_map(|source_edge| {
+            targets.iter().map(move |target| {
+                let edge = source_edge.saturating_add(delta_us);
+                (edge.abs_diff(*target), *source_edge, *target)
+            })
+        })
+        .filter(|(distance, _, _)| *distance <= tolerance_us as u64)
+        .min_by_key(|(distance, _, target)| (*distance, *target));
+    let Some((_, source_edge, target)) = best else {
+        return delta_us;
+    };
+    let target = snap_to_frame(target, composition.fps_num, composition.fps_den);
+    quantize_delta_to_frame(
+        target.saturating_sub(source_edge),
+        composition.fps_num,
+        composition.fps_den,
+    )
+}
+
+fn move_linked_group(
+    composition: &mut Composition,
+    drag: &TimelineDrag,
+    requested_delta_us: i64,
+    target_track_id: Option<&str>,
+) -> bool {
+    let Some(delta_us) =
+        linked_group_move_delta(composition, drag, requested_delta_us, target_track_id)
+    else {
+        return false;
+    };
+    for original in std::iter::once(&drag.original).chain(drag.linked_originals.iter()) {
+        let (start_us, _) = timeline_clip_bounds(original);
+        let clip_id = timeline_clip_id(original);
+        let new_start_us = start_us.saturating_add(delta_us);
+        if let Some(clip) = composition
+            .video_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            clip.start_us = new_start_us;
+        } else if let Some(clip) = composition
+            .image_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            clip.start_us = new_start_us;
+        } else if let Some(clip) = composition
+            .text_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            clip.start_us = new_start_us;
+        } else if let Some(clip) = composition
+            .audio_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            clip.start_us = new_start_us;
+        }
+    }
+    true
+}
+
+fn linked_group_move_delta(
+    composition: &Composition,
+    drag: &TimelineDrag,
+    requested_delta_us: i64,
+    target_track_id: Option<&str>,
+) -> Option<i64> {
+    use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
+
+    let members = std::iter::once(&drag.original)
+        .chain(drag.linked_originals.iter())
+        .collect::<Vec<_>>();
+    let mut minimum_delta_us = i64::MIN;
+    let mut maximum_delta_us = i64::MAX;
+    for member in &members {
+        let (start_us, duration_us) = timeline_clip_bounds(member);
+        minimum_delta_us = minimum_delta_us.max(start_us.saturating_neg());
+        maximum_delta_us = maximum_delta_us.min(
+            MAX_COMPOSITION_DURATION_US
+                .saturating_sub(start_us)
+                .saturating_sub(duration_us),
+        );
+    }
+    if minimum_delta_us > maximum_delta_us {
+        return None;
+    }
+    let requested_delta_us = requested_delta_us.clamp(minimum_delta_us, maximum_delta_us);
+    let frame_us = frame_duration_us(composition.fps_num, composition.fps_den);
+    let linked_ids = members
+        .iter()
+        .map(|member| timeline_clip_id(member).to_owned())
+        .collect::<HashSet<_>>();
+    let mut candidates = vec![
+        requested_delta_us,
+        0_i64.clamp(minimum_delta_us, maximum_delta_us),
+        minimum_delta_us,
+        maximum_delta_us,
+    ];
+    for member in &members {
+        let TimelineClipData::Video(video) = member else {
+            continue;
+        };
+        let collision_track_id = if video.clip_id == drag.clip_id {
+            target_track_id.unwrap_or(video.track_id.as_str())
+        } else {
+            video.track_id.as_str()
+        };
+        for obstacle in composition.video_clips.iter().filter(|obstacle| {
+            obstacle.track_id == collision_track_id && !linked_ids.contains(&obstacle.clip_id)
+        }) {
+            let member_end_us = video.start_us.saturating_add(video.duration_us);
+            let boundaries = [
+                obstacle.start_us.saturating_sub(member_end_us),
+                obstacle
+                    .start_us
+                    .saturating_add(obstacle.duration_us)
+                    .saturating_sub(video.start_us),
+            ];
+            for boundary in boundaries {
+                for frame_offset in [-frame_us, 0, frame_us] {
+                    candidates.push(
+                        quantize_delta_to_frame(
+                            boundary.saturating_add(frame_offset),
+                            composition.fps_num,
+                            composition.fps_den,
+                        )
+                        .clamp(minimum_delta_us, maximum_delta_us),
+                    );
+                }
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+    candidates
+        .into_iter()
+        .filter(|delta| {
+            let videos = members
+                .iter()
+                .filter_map(|member| match member {
+                    TimelineClipData::Video(video) => Some((
+                        video,
+                        video.start_us.saturating_add(*delta),
+                        video.duration_us,
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let group_video_ids = members
+                .iter()
+                .filter_map(|member| match member {
+                    TimelineClipData::Video(video) => Some(video.clip_id.as_str()),
+                    _ => None,
+                })
+                .collect::<HashSet<_>>();
+            let group_videos_do_not_overlap =
+                videos
+                    .iter()
+                    .enumerate()
+                    .all(|(index, (video, start_us, duration_us))| {
+                        let track_id = if video.clip_id == drag.clip_id {
+                            target_track_id.unwrap_or(video.track_id.as_str())
+                        } else {
+                            video.track_id.as_str()
+                        };
+                        videos.iter().skip(index + 1).all(
+                            |(other, other_start_us, other_duration_us)| {
+                                let other_track_id = if other.clip_id == drag.clip_id {
+                                    target_track_id.unwrap_or(other.track_id.as_str())
+                                } else {
+                                    other.track_id.as_str()
+                                };
+                                track_id != other_track_id
+                                    || start_us.saturating_add(*duration_us) <= *other_start_us
+                                    || other_start_us.saturating_add(*other_duration_us)
+                                        <= *start_us
+                            },
+                        )
+                    });
+            group_videos_do_not_overlap
+                && videos.iter().all(|(video, start_us, duration_us)| {
+                    let collision_track_id = if video.clip_id == drag.clip_id {
+                        target_track_id.unwrap_or(video.track_id.as_str())
+                    } else {
+                        video.track_id.as_str()
+                    };
+                    let end_us = (*start_us).saturating_add(*duration_us);
+                    composition
+                        .video_clips
+                        .iter()
+                        .filter(|obstacle| {
+                            obstacle.track_id == collision_track_id
+                                && !group_video_ids.contains(obstacle.clip_id.as_str())
+                        })
+                        .all(|obstacle| {
+                            end_us <= obstacle.start_us
+                                || *start_us
+                                    >= obstacle.start_us.saturating_add(obstacle.duration_us)
+                        })
+                })
+        })
+        .min_by_key(|delta| (delta.abs_diff(requested_delta_us), delta.abs_diff(0)))
+}
+
+fn frame_duration_us(fps_num: u32, fps_den: u32) -> i64 {
+    if fps_num == 0 || fps_den == 0 {
+        return 33_334;
+    }
+    (1_000_000_i64.saturating_mul(i64::from(fps_den)))
+        .saturating_add(i64::from(fps_num) - 1)
+        .checked_div(i64::from(fps_num))
+        .unwrap_or(1)
+        .max(1)
+}
+
+fn quantize_delta_to_frame(delta_us: i64, fps_num: u32, fps_den: u32) -> i64 {
+    if fps_num == 0 || fps_den == 0 {
+        return delta_us;
+    }
+    let frame = (delta_us as f64 * fps_num as f64 / (1_000_000.0 * fps_den.max(1) as f64)).round();
+    (frame * 1_000_000.0 * fps_den.max(1) as f64 / fps_num.max(1) as f64).round() as i64
 }
 
 trait TimelineMutableClip {
@@ -1241,6 +2476,21 @@ impl TimelineMutableClip for AudioClip {
     }
 }
 
+impl TimelineMutableClip for ImageClip {
+    fn set_timeline_values(&mut self, start_us: i64, _source_in_us: i64, duration_us: i64) {
+        self.start_us = start_us;
+        self.duration_us = duration_us;
+    }
+}
+
+fn snap_to_frame(time_us: i64, fps_num: u32, fps_den: u32) -> i64 {
+    if fps_num == 0 || fps_den == 0 {
+        return time_us.max(0);
+    }
+    let frame = (time_us.max(0) as f64 * fps_num as f64 / (1_000_000.0 * fps_den as f64)).round();
+    (frame * 1_000_000.0 * fps_den as f64 / fps_num as f64).round() as i64
+}
+
 fn apply_timeline_change<T: TimelineMutableClip>(
     clip: &mut T,
     original_start_us: i64,
@@ -1249,7 +2499,9 @@ fn apply_timeline_change<T: TimelineMutableClip>(
     mode: TimelineDragMode,
     delta_us: i64,
     source_duration_us: Option<i64>,
+    minimum_duration_us: i64,
 ) {
+    let minimum_duration_us = minimum_duration_us.max(1).min(original_duration_us.max(1));
     let (start_us, source_in_us, duration_us) = match mode {
         TimelineDragMode::Move => (
             original_start_us.saturating_add(delta_us).clamp(
@@ -1264,8 +2516,10 @@ fn apply_timeline_change<T: TimelineMutableClip>(
             let minimum_delta = source_duration_us.map_or(-original_start_us, |_| {
                 -original_start_us.min(original_source_in_us)
             });
-            let actual_delta =
-                delta_us.clamp(minimum_delta, original_duration_us.saturating_sub(1));
+            let actual_delta = delta_us.clamp(
+                minimum_delta,
+                original_duration_us.saturating_sub(minimum_duration_us),
+            );
             (
                 original_start_us.saturating_add(actual_delta),
                 if source_duration_us.is_some() {
@@ -1273,7 +2527,7 @@ fn apply_timeline_change<T: TimelineMutableClip>(
                 } else {
                     0
                 },
-                original_duration_us.saturating_sub(actual_delta).max(1),
+                original_duration_us.saturating_sub(actual_delta),
             )
         }
         TimelineDragMode::TrimEnd => {
@@ -1284,13 +2538,14 @@ fn apply_timeline_change<T: TimelineMutableClip>(
                 maximum_duration =
                     maximum_duration.min(source_duration_us.saturating_sub(original_source_in_us));
             }
-            (
-                original_start_us,
-                original_source_in_us,
+            let duration_us = if maximum_duration >= minimum_duration_us {
                 original_duration_us
                     .saturating_add(delta_us)
-                    .clamp(1, maximum_duration.max(1)),
-            )
+                    .clamp(minimum_duration_us, maximum_duration)
+            } else {
+                original_duration_us
+            };
+            (original_start_us, original_source_in_us, duration_us)
         }
     };
     clip.set_timeline_values(start_us, source_in_us, duration_us);
@@ -1303,9 +2558,11 @@ fn apply_video_timeline_change(
     mode: TimelineDragMode,
     delta_us: i64,
     source_duration_us: Option<i64>,
-) {
+    minimum_duration_us: i64,
+) -> bool {
     use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
 
+    let minimum_duration_us = minimum_duration_us.max(1).min(original.duration_us.max(1));
     let original_end_us = original.start_us.saturating_add(original.duration_us);
     match mode {
         TimelineDragMode::Move => {
@@ -1314,9 +2571,12 @@ fn apply_video_timeline_change(
                 .start_us
                 .saturating_add(delta_us)
                 .clamp(0, maximum_start);
-            let start_us = nearest_video_start(other_clips, requested, original.duration_us)
-                .unwrap_or(original.start_us);
+            let Some(start_us) = nearest_video_start(other_clips, requested, original.duration_us)
+            else {
+                return false;
+            };
             clip.set_timeline_values(start_us, original.source_in_us, original.duration_us);
+            true
         }
         TimelineDragMode::TrimStart => {
             let previous_end = other_clips
@@ -1327,7 +2587,7 @@ fn apply_video_timeline_change(
                 .unwrap_or(0);
             let earliest_source_time = original.start_us.saturating_sub(original.source_in_us);
             let minimum_start = previous_end.max(earliest_source_time);
-            let maximum_start = original_end_us.saturating_sub(1);
+            let maximum_start = original_end_us.saturating_sub(minimum_duration_us);
             let start_us = if minimum_start <= maximum_start {
                 original
                     .start_us
@@ -1342,8 +2602,9 @@ fn apply_video_timeline_change(
             clip.set_timeline_values(
                 start_us,
                 source_in_us,
-                original_end_us.saturating_sub(start_us).max(1),
+                original_end_us.saturating_sub(start_us),
             );
+            true
         }
         TimelineDragMode::TrimEnd => {
             let next_start = other_clips
@@ -1361,15 +2622,16 @@ fn apply_video_timeline_change(
                 );
             }
             let maximum_duration = maximum_end.saturating_sub(original.start_us);
-            let duration_us = if maximum_duration >= 1 {
+            let duration_us = if maximum_duration >= minimum_duration_us {
                 original
                     .duration_us
                     .saturating_add(delta_us)
-                    .clamp(1, maximum_duration)
+                    .clamp(minimum_duration_us, maximum_duration)
             } else {
                 original.duration_us
             };
             clip.set_timeline_values(original.start_us, original.source_in_us, duration_us);
+            true
         }
     }
 }
@@ -1474,6 +2736,52 @@ fn read_waveform_preview(path: &std::path::Path) -> Result<egui::ColorImage, Str
     ))
 }
 
+fn read_video_preview(
+    path: &std::path::Path,
+    frame_index: u64,
+) -> Result<egui::ColorImage, String> {
+    let studio_root = crate::desktop_data::root()?
+        .join("editing-studio")
+        .canonicalize()
+        .map_err(|error| format!("Le dossier des médias du Studio est inaccessible : {error}"))?;
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("Le média vidéo est inaccessible : {error}"))?;
+    if !path.is_file() || !path.starts_with(&studio_root) {
+        return Err("Le média vidéo se trouve hors du dossier Desktop du Studio.".into());
+    }
+    let bytes = crate::editing_studio::extract_frame_png(&path, frame_index)?;
+    let image = image::load_from_memory(&bytes)
+        .map_err(|error| format!("La vignette vidéo est illisible : {error}"))?
+        .thumbnail(320, 180)
+        .to_rgba8();
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+
+fn read_image_preview(path: &std::path::Path) -> Result<egui::ColorImage, String> {
+    let studio_root = crate::desktop_data::root()?
+        .join("editing-studio")
+        .canonicalize()
+        .map_err(|error| format!("Le dossier des médias du Studio est inaccessible : {error}"))?;
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("Le média image est inaccessible : {error}"))?;
+    if !path.is_file() || !path.starts_with(&studio_root) {
+        return Err("Le média image se trouve hors du dossier Desktop du Studio.".into());
+    }
+    let image = image::open(&path)
+        .map_err(|error| format!("La vignette image est illisible : {error}"))?
+        .thumbnail(320, 180)
+        .to_rgba8();
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1482,9 +2790,147 @@ fn now_ms() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
+fn asset_drop_frame_rate(composition: &Composition, asset: &CompositionAsset) -> (u32, u32) {
+    if asset.kind == CompositionAssetKind::Video
+        && composition.video_clips.is_empty()
+        && composition.image_clips.is_empty()
+    {
+        crate::editing_studio::composition_frame_rate(asset.fps_num, asset.fps_den)
+    } else {
+        (composition.fps_num, composition.fps_den)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_tool_pairs_selected_clips_and_undo_restores_the_group() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.text_clips.push(TextClip {
+            clip_id: "title".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 1_000_000,
+            text: "Titre".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        composition.audio_clips.push(AudioClip {
+            clip_id: "voice".into(),
+            asset_id: "audio-asset".into(),
+            track_id: "track-1".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 1_000_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: String::new(),
+        });
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.selected_clip_id = Some("title".into());
+
+        editor.toggle_link_selected();
+        assert!(editor.link_pending());
+        editor.select_timeline_clip("voice");
+        assert!(!editor.link_pending());
+        assert!(editor.selected_clip_is_linked());
+        assert_eq!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .linked_clip_group("voice")
+                .unwrap()
+                .len(),
+            2
+        );
+
+        editor.undo();
+        assert!(!editor.selected_clip_is_linked());
+        editor.redo();
+        assert!(editor.selected_clip_is_linked());
+        editor.toggle_link_selected();
+        assert!(!editor.selected_clip_is_linked());
+    }
+
+    #[test]
+    fn selection_tool_cancels_an_unfinished_link_pairing() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.text_clips.push(TextClip {
+            clip_id: "title".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 1_000_000,
+            text: "Titre".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.selected_clip_id = Some("title".into());
+        editor.toggle_link_selected();
+        assert!(editor.link_pending());
+
+        editor.cancel_pending_link();
+
+        assert!(!editor.link_pending());
+    }
+
+    #[test]
+    fn dropping_video_on_another_track_preserves_cross_track_overlap() {
+        let mut composition = Composition::blank("project", "Timeline mixte");
+        let second_track_id = composition.add_track().unwrap();
+        let video_asset = |asset_id: &str| CompositionAsset {
+            asset_id: asset_id.into(),
+            kind: CompositionAssetKind::Video,
+            name: format!("{asset_id}.mp4"),
+            path: format!("C:/fixture/{asset_id}.mp4"),
+            sha256: "a".repeat(64),
+            duration_us: 5_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        composition.assets.push(video_asset("existing"));
+        composition.assets.push(video_asset("incoming"));
+        composition.video_clips.push(VideoClip {
+            clip_id: "existing-clip".into(),
+            asset_id: "existing".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 5_000_000,
+        });
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+
+        assert!(editor.drop_asset_on_track("incoming", &second_track_id, 0));
+
+        let composition = editor.active.as_ref().unwrap();
+        let incoming = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id != "existing-clip")
+            .unwrap();
+        assert_eq!(incoming.track_id, second_track_id);
+        assert_eq!(incoming.start_us, 0);
+        assert!(composition.validate().is_ok());
+    }
 
     #[test]
     fn timeline_external_refresh_preserves_selection_and_playhead() {
@@ -1493,6 +2939,7 @@ mod tests {
         original.revision = 1;
         original.text_clips.push(TextClip {
             clip_id: "text".into(),
+            track_id: "track-1".into(),
             start_us: 0,
             duration_us: 5_000_000,
             text: "Before".into(),
@@ -1572,6 +3019,58 @@ mod tests {
     }
 
     #[test]
+    fn text_audio_content_is_restored_by_composition_undo_and_redo() {
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(Composition::blank("project", "Texte"));
+        editor.snapshot_undo_coalesced("text-audio-passage");
+        let active = editor.active.as_mut().unwrap();
+        active.text_audio.script = "Écoutez… ça change !".into();
+        active
+            .text_audio
+            .passages
+            .push(crate::editing_studio::TextPassage {
+                passage_id: "passage-1".into(),
+                text: "ça change !".into(),
+                script_start_char: Some(9),
+                script_end_char: Some(20),
+                start_us: 1_000_000,
+                end_us: 2_000_000,
+                timing_source: crate::editing_studio::TimingSource::Estimated,
+                intent: "Révéler le changement".into(),
+                accents: vec![],
+                placement_notes: "Haut gauche".into(),
+                review_state: crate::editing_studio::PassageReviewState::InProgress,
+                linked_clip_ids: vec!["title-1".into()],
+                tokens: vec![],
+                source_outdated: false,
+                timeline_outdated: false,
+                timeline_changed_clip_ids: vec![],
+            });
+
+        editor.undo();
+        assert!(editor.active.as_ref().unwrap().text_audio.script.is_empty());
+        assert!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .text_audio
+                .passages
+                .is_empty()
+        );
+        assert!(editor.can_redo());
+
+        editor.redo();
+        let restored = editor.active.as_ref().unwrap();
+        assert_eq!(restored.text_audio.script, "Écoutez… ça change !");
+        assert_eq!(restored.text_audio.passages[0].passage_id, "passage-1");
+        assert_eq!(
+            restored.text_audio.passages[0].review_state.label(),
+            "En travail"
+        );
+    }
+
+    #[test]
     fn undo_and_redo_keep_the_latest_persisted_revision() {
         let mut editor = CompositionEditorState::default();
         let mut previous = Composition::blank("project", "Before");
@@ -1602,6 +3101,7 @@ mod tests {
         let mut edited = before.clone();
         edited.text_clips.push(TextClip {
             clip_id: "new-clip".into(),
+            track_id: "track-1".into(),
             start_us: 0,
             duration_us: 1_000_000,
             text: "Titre".into(),
@@ -1670,6 +3170,7 @@ mod tests {
         let mut clip = AudioClip {
             clip_id: "audio".into(),
             asset_id: "asset".into(),
+            track_id: "track-1".into(),
             kind: AudioClipKind::Voiceover,
             start_us: 2_000_000,
             source_in_us: 500_000,
@@ -1690,6 +3191,7 @@ mod tests {
             TimelineDragMode::TrimStart,
             -1_000_000,
             Some(5_000_000),
+            33_334,
         );
 
         assert_eq!(clip.start_us, 1_500_000);
@@ -1702,6 +3204,7 @@ mod tests {
         let mut clip = AudioClip {
             clip_id: "audio".into(),
             asset_id: "asset".into(),
+            track_id: "track-1".into(),
             kind: AudioClipKind::Voiceover,
             start_us: 0,
             source_in_us: 2_000_000,
@@ -1722,6 +3225,7 @@ mod tests {
             TimelineDragMode::TrimEnd,
             5_000_000,
             Some(5_000_000),
+            33_334,
         );
 
         assert_eq!(clip.duration_us, 3_000_000);
@@ -1732,6 +3236,7 @@ mod tests {
         let original = VideoClip {
             clip_id: "video".into(),
             asset_id: "asset-a".into(),
+            track_id: "track-1".into(),
             start_us: 0,
             source_in_us: 0,
             duration_us: 4_000_000,
@@ -1739,23 +3244,298 @@ mod tests {
         let other = VideoClip {
             clip_id: "other".into(),
             asset_id: "asset-b".into(),
+            track_id: "track-1".into(),
             start_us: 6_000_000,
             source_in_us: 0,
             duration_us: 3_000_000,
         };
         let mut moved = original.clone();
 
-        apply_video_timeline_change(
+        assert!(apply_video_timeline_change(
             &mut moved,
             &original,
             &[other],
             TimelineDragMode::Move,
             4_000_000,
             Some(4_000_000),
-        );
+            33_334,
+        ));
 
         assert_eq!(moved.start_us, 2_000_000);
         assert!(moved.start_us + moved.duration_us <= 6_000_000);
+    }
+
+    #[test]
+    fn moving_video_clip_to_another_track_uses_that_tracks_free_slots() {
+        let mut composition = Composition::blank("project", "Timeline mixte");
+        let target_track_id = composition.add_track().unwrap();
+        composition.video_clips.push(VideoClip {
+            clip_id: "moving".into(),
+            asset_id: "asset-a".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "target-obstacle".into(),
+            asset_id: "asset-b".into(),
+            track_id: target_track_id.clone(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("moving", TimelineDragMode::Move);
+
+        editor.update_timeline_drag(0, Some(&target_track_id));
+
+        let composition = editor.active.as_ref().unwrap();
+        let moving = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "moving")
+            .unwrap();
+        assert_eq!(moving.track_id, target_track_id);
+        assert_eq!(moving.start_us, 2_000_000);
+    }
+
+    #[test]
+    fn moving_video_to_a_full_track_keeps_its_original_track_and_position() {
+        use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
+
+        let mut composition = Composition::blank("project", "Timeline mixte");
+        let target_track_id = composition.add_track().unwrap();
+        composition.video_clips.push(VideoClip {
+            clip_id: "moving".into(),
+            asset_id: "asset-a".into(),
+            track_id: "track-1".into(),
+            start_us: 1_000_000,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "target-obstacle".into(),
+            asset_id: "asset-b".into(),
+            track_id: target_track_id.clone(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: MAX_COMPOSITION_DURATION_US,
+        });
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("moving", TimelineDragMode::Move);
+
+        editor.update_timeline_drag(4_000_000, Some(&target_track_id));
+
+        let composition = editor.active.as_ref().unwrap();
+        let moving = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "moving")
+            .unwrap();
+        assert_eq!(moving.track_id, "track-1");
+        assert_eq!(moving.start_us, 1_000_000);
+    }
+
+    #[test]
+    fn stale_target_track_uses_source_track_collision_checks() {
+        let mut composition = Composition::blank("project", "Timeline mixte");
+        composition.video_clips.push(VideoClip {
+            clip_id: "moving".into(),
+            asset_id: "asset-a".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "obstacle".into(),
+            asset_id: "asset-b".into(),
+            track_id: "track-1".into(),
+            start_us: 3_000_000,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("moving", TimelineDragMode::Move);
+
+        editor.update_timeline_drag(3_000_000, Some("deleted-track"));
+
+        let composition = editor.active.as_ref().unwrap();
+        let moving = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "moving")
+            .unwrap();
+        let obstacle = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "obstacle")
+            .unwrap();
+        assert_eq!(moving.track_id, "track-1");
+        assert_eq!(moving.start_us, 1_000_000);
+        assert!(moving.start_us + moving.duration_us <= obstacle.start_us);
+    }
+
+    #[test]
+    fn moving_linked_video_to_a_full_track_keeps_the_group_unchanged() {
+        use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
+
+        let mut composition = Composition::blank("project", "Timeline mixte");
+        let target_track_id = composition.add_track().unwrap();
+        composition.video_clips.push(VideoClip {
+            clip_id: "moving".into(),
+            asset_id: "asset-a".into(),
+            track_id: "track-1".into(),
+            start_us: 1_000_000,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "target-obstacle".into(),
+            asset_id: "asset-b".into(),
+            track_id: target_track_id.clone(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: MAX_COMPOSITION_DURATION_US,
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "linked-title".into(),
+            track_id: "track-1".into(),
+            start_us: 5_000_000,
+            duration_us: 1_000_000,
+            text: "Titre lié".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        composition.link_clips("moving", "linked-title").unwrap();
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("moving", TimelineDragMode::Move);
+
+        editor.update_timeline_drag(4_000_000, Some(&target_track_id));
+
+        let composition = editor.active.as_ref().unwrap();
+        let moving = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "moving")
+            .unwrap();
+        let title = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == "linked-title")
+            .unwrap();
+        assert_eq!(moving.track_id, "track-1");
+        assert_eq!(moving.start_us, 1_000_000);
+        assert_eq!(title.start_us, 5_000_000);
+    }
+
+    #[test]
+    fn moving_linked_video_onto_an_overlapping_linked_video_is_rejected() {
+        let mut composition = Composition::blank("project", "Timeline mixte");
+        let target_track_id = composition.add_track().unwrap();
+        composition.video_clips.push(VideoClip {
+            clip_id: "moving".into(),
+            asset_id: "asset-a".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "target-linked".into(),
+            asset_id: "asset-b".into(),
+            track_id: target_track_id.clone(),
+            start_us: 1_000_000,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        composition.link_clips("moving", "target-linked").unwrap();
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("moving", TimelineDragMode::Move);
+
+        editor.update_timeline_drag(0, Some(&target_track_id));
+
+        let composition = editor.active.as_ref().unwrap();
+        let moving = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "moving")
+            .unwrap();
+        let linked = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "target-linked")
+            .unwrap();
+        assert_eq!(moving.track_id, "track-1");
+        assert_eq!(moving.start_us, 0);
+        assert_eq!(linked.track_id, target_track_id);
+        assert_eq!(linked.start_us, 1_000_000);
+    }
+
+    #[test]
+    fn audio_trims_keep_at_least_one_frame_of_the_clip() {
+        let mut clip = AudioClip {
+            clip_id: "audio".into(),
+            asset_id: "asset".into(),
+            track_id: "track-1".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: String::new(),
+        };
+
+        apply_timeline_change(
+            &mut clip,
+            0,
+            0,
+            2_000_000,
+            TimelineDragMode::TrimEnd,
+            -1_999_999,
+            Some(5_000_000),
+            33_334,
+        );
+
+        assert_eq!(clip.duration_us, 33_334);
+    }
+
+    #[test]
+    fn video_trims_keep_at_least_one_frame_of_the_clip() {
+        let original = VideoClip {
+            clip_id: "video".into(),
+            asset_id: "asset".into(),
+            track_id: "track-1".into(),
+            start_us: 1_000_000,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        };
+        let mut trimmed = original.clone();
+
+        assert!(apply_video_timeline_change(
+            &mut trimmed,
+            &original,
+            &[],
+            TimelineDragMode::TrimStart,
+            1_999_999,
+            Some(5_000_000),
+            33_334,
+        ));
+
+        assert_eq!(trimmed.duration_us, 33_334);
+        assert_eq!(trimmed.start_us, 2_966_666);
     }
 
     #[test]
@@ -1763,6 +3543,7 @@ mod tests {
         let existing = VideoClip {
             clip_id: "video".into(),
             asset_id: "asset".into(),
+            track_id: "track-1".into(),
             start_us: 0,
             source_in_us: 0,
             duration_us: 5_000_000,
@@ -1771,6 +3552,82 @@ mod tests {
         assert_eq!(
             video_insert_start(&[existing], 2_000_000, 2_000_000),
             Some(5_000_000)
+        );
+    }
+
+    #[test]
+    fn snapping_moves_a_clip_edge_to_the_playhead_within_pixel_tolerance() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.text_clips.push(TextClip {
+            clip_id: "title".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 1_000_000,
+            text: "Titre".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("title", TimelineDragMode::Move);
+
+        editor.update_timeline_drag_with_snap(1_966_667, None, true, 50_000, 2_000_000);
+
+        assert_eq!(
+            editor.active.as_ref().unwrap().text_clips[0].start_us,
+            2_000_000
+        );
+    }
+
+    #[test]
+    fn moving_a_linked_mixed_group_preserves_offsets_and_avoids_video_overlap() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.video_clips.push(VideoClip {
+            clip_id: "video".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "obstacle".into(),
+            asset_id: "obstacle-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 3_000_000,
+            source_in_us: 0,
+            duration_us: 1_000_000,
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "title".into(),
+            track_id: "track-1".into(),
+            start_us: 5_000_000,
+            duration_us: 1_000_000,
+            text: "Titre".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        composition.link_clips("video", "title").unwrap();
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.begin_timeline_drag("video", TimelineDragMode::Move);
+
+        editor.update_timeline_drag(2_000_000, None);
+
+        let composition = editor.active.as_ref().unwrap();
+        assert_eq!(composition.video_clips[0].start_us, 1_000_000);
+        assert_eq!(composition.text_clips[0].start_us, 6_000_000);
+        assert!(
+            composition.video_clips[0].start_us + composition.video_clips[0].duration_us
+                <= 3_000_000
         );
     }
 }

@@ -5,9 +5,11 @@ use super::editing_studio_theme::STUDIO_CANVAS;
 use super::{Screen, TrackContentApp, egui};
 use crate::editing_studio::{AudioClipKind, Workspace as StudioWorkspace};
 
-const COMPACT_HEADER_WIDTH: f32 = 1400.0;
+const COMPACT_HEADER_WIDTH: f32 = 1000.0;
 const STACKED_HEADER_WIDTH: f32 = 520.0;
-const COMPACT_HEADER_SUBTITLE_WIDTH: f32 = 1100.0;
+const COMPACT_HEADER_SUBTITLE_WIDTH: f32 = 780.0;
+const INLINE_HEADER_MIN_WIDTH: f32 = 1400.0;
+const INLINE_HEADER_HEIGHT: f32 = 30.0;
 
 impl TrackContentApp {
     pub(super) fn editing_studio_screen(
@@ -37,6 +39,7 @@ impl TrackContentApp {
                 editor_ui.view,
                 super::app_state::EditingStudioView::TextAudio
                     | super::app_state::EditingStudioView::Timeline
+                    | super::app_state::EditingStudioView::TextAudioWorkshop
             );
         if workspace.composition_preview_active != composition_preview_active {
             workspace.player_error = None;
@@ -58,6 +61,7 @@ impl TrackContentApp {
                 workspace.refresh(true);
             }
         }
+        workspace.ensure_design_board_loaded_for_availability();
         #[cfg(not(windows))]
         let mut selected_project = workspace.project_id.clone();
         #[cfg(not(windows))]
@@ -65,17 +69,25 @@ impl TrackContentApp {
         #[cfg(windows)]
         let project_picker_open = self.shell.active_project_selector_popup_open;
         let page_width = ui.available_width().max(1.0);
+        let header_item_spacing_y = ui.spacing().item_spacing.y;
+        if page_width >= INLINE_HEADER_MIN_WIDTH {
+            ui.spacing_mut().item_spacing.y = 0.0;
+        }
         let compact = page_width < COMPACT_HEADER_WIDTH;
         let editing_view_active = matches!(
             editor_ui.view,
             super::app_state::EditingStudioView::TextAudio
                 | super::app_state::EditingStudioView::Timeline
+                | super::app_state::EditingStudioView::TextAudioWorkshop
         );
         let subtitle = match editor_ui.view {
             super::app_state::EditingStudioView::TextAudio => {
                 "Montage vidéo · pistes texte et audio"
             }
             super::app_state::EditingStudioView::Timeline => "Montage vidéo · timeline",
+            super::app_state::EditingStudioView::TextAudioWorkshop => {
+                "Texte & audio · atelier de narration, mouvement et son"
+            }
             _ if workspace.current_version().is_some() => "Espace de travail · rendu sélectionné",
             _ => "Espace de travail · aucun rendu sélectionné",
         };
@@ -134,7 +146,7 @@ impl TrackContentApp {
                     studio_action_bar(
                         ui,
                         workspace,
-                        &mut editor_ui.library_drawer_open,
+                        editor_ui,
                         ctx,
                         editing_view_active,
                         StudioActionOrder::Compact,
@@ -147,7 +159,7 @@ impl TrackContentApp {
                     studio_action_bar(
                         ui,
                         workspace,
-                        &mut editor_ui.library_drawer_open,
+                        editor_ui,
                         ctx,
                         editing_view_active,
                         StudioActionOrder::Compact,
@@ -155,6 +167,40 @@ impl TrackContentApp {
                     );
                 });
             }
+        } else if page_width >= INLINE_HEADER_MIN_WIDTH {
+            ui.allocate_ui_with_layout(
+                egui::vec2(page_width, INLINE_HEADER_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add_space(14.0);
+                    ui.heading("Studio de montage");
+                    ui.label(egui::RichText::new(subtitle).weak().small());
+                    #[cfg(not(windows))]
+                    {
+                        ui.add_space(24.0);
+                        ui.vertical(|ui| {
+                            ui.small("PROJET ACTIF");
+                            project_picker_open = editing_studio_project_picker(
+                                ui,
+                                &projects,
+                                &mut selected_project,
+                                ctx,
+                                &mut force_open_project_picker,
+                                (page_width * 0.24).clamp(185.0, 380.0),
+                            );
+                        });
+                    }
+                    studio_action_bar(
+                        ui,
+                        workspace,
+                        editor_ui,
+                        ctx,
+                        editing_view_active,
+                        StudioActionOrder::Wide,
+                        false,
+                    );
+                },
+            );
         } else {
             ui.horizontal(|ui| {
                 ui.add_space(14.0);
@@ -162,35 +208,25 @@ impl TrackContentApp {
                     ui.heading("Studio de montage");
                     ui.label(egui::RichText::new(subtitle).weak());
                 });
-                ui.add_space((page_width * 0.095).clamp(96.0, 150.0));
                 #[cfg(not(windows))]
-                ui.vertical(|ui| {
-                    ui.small("PROJET ACTIF");
-                    project_picker_open = editing_studio_project_picker(
-                        ui,
-                        &projects,
-                        &mut selected_project,
-                        ctx,
-                        &mut force_open_project_picker,
-                        (page_width * 0.24).clamp(185.0, 380.0),
-                    );
-                });
-                ui.add_space(24.0);
-                egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(27, 75, 64))
-                    .corner_radius(egui::CornerRadius::same(7))
-                    .inner_margin(egui::Margin::symmetric(12, 7))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new("Éditeur de montage")
-                                .strong()
-                                .color(egui::Color32::from_rgb(177, 243, 224)),
+                {
+                    ui.add_space(24.0);
+                    ui.vertical(|ui| {
+                        ui.small("PROJET ACTIF");
+                        project_picker_open = editing_studio_project_picker(
+                            ui,
+                            &projects,
+                            &mut selected_project,
+                            ctx,
+                            &mut force_open_project_picker,
+                            (page_width * 0.24).clamp(185.0, 380.0),
                         );
                     });
+                }
                 studio_action_bar(
                     ui,
                     workspace,
-                    &mut editor_ui.library_drawer_open,
+                    editor_ui,
                     ctx,
                     editing_view_active,
                     StudioActionOrder::Wide,
@@ -198,8 +234,13 @@ impl TrackContentApp {
                 );
             });
         }
-        ui.add_space(8.0);
-        ui.separator();
+        if page_width >= INLINE_HEADER_MIN_WIDTH {
+            ui.separator();
+        } else {
+            ui.add_space(8.0);
+            ui.separator();
+        }
+        ui.spacing_mut().item_spacing.y = header_item_spacing_y;
 
         #[cfg(not(windows))]
         if selected_project != workspace.project_id {
@@ -250,7 +291,13 @@ impl TrackContentApp {
         }
 
         let (reader_rect, choose_file, continue_to_agents) =
-            super::editing_studio_editor_ui::render_editor_workspace(ui, ctx, workspace, editor_ui);
+            super::editing_studio_editor_ui::render_editor_workspace(
+                ui,
+                ctx,
+                workspace,
+                editor_ui,
+                studio_content_rect,
+            );
         if choose_file {
             workspace.request_import_file(ctx);
         }
@@ -323,7 +370,22 @@ impl TrackContentApp {
             }
         });
         if let Some(action) = action {
-            apply_studio_action(&mut self.workspaces.editing_studio, action);
+            let composition_preview_active = {
+                let editor = &self.workspaces.editing_studio_ui;
+                !editor.design_board_open
+                    && matches!(
+                        editor.view,
+                        super::app_state::EditingStudioView::TextAudio
+                            | super::app_state::EditingStudioView::Timeline
+                            | super::app_state::EditingStudioView::TextAudioWorkshop
+                    )
+            };
+            if composition_preview_active && matches!(action, StudioAction::PlayPause) {
+                let workspace = &mut self.workspaces.editing_studio;
+                workspace.is_playing = !workspace.is_playing;
+            } else {
+                apply_studio_action(&mut self.workspaces.editing_studio, action);
+            }
             ctx.request_repaint();
         }
     }
@@ -374,7 +436,7 @@ enum StudioActionOrder {
 fn studio_action_bar(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
-    library_drawer_open: &mut bool,
+    editor_ui: &mut super::app_state::EditingStudioUiState,
     ctx: &egui::Context,
     editing_view_active: bool,
     order: StudioActionOrder,
@@ -391,14 +453,33 @@ fn studio_action_bar(
             }),
         |ui| {
             if matches!(order, StudioActionOrder::Wide) {
-                toggle_studio_library(ui, project_available, library_drawer_open, false);
-            }
-            composition_export_button(ui, workspace, editing_view_active);
-            ui.add_enabled_ui(project_available, |ui| {
-                composition_import_menu(ui, workspace, ctx);
-            });
-            if matches!(order, StudioActionOrder::Compact) {
-                toggle_studio_library(ui, project_available, library_drawer_open, true);
+                composition_export_button(ui, workspace, editing_view_active);
+                toggle_studio_library(
+                    ui,
+                    project_available,
+                    &mut editor_ui.library_drawer_open,
+                    false,
+                );
+                ui.add_enabled_ui(project_available, |ui| {
+                    composition_import_menu(ui, workspace, ctx);
+                });
+                super::editing_studio_editor_ui::studio_view_visibility_control(
+                    ui, ctx, workspace, editor_ui,
+                );
+            } else {
+                composition_export_button(ui, workspace, editing_view_active);
+                toggle_studio_library(
+                    ui,
+                    project_available,
+                    &mut editor_ui.library_drawer_open,
+                    true,
+                );
+                ui.add_enabled_ui(project_available, |ui| {
+                    composition_import_menu(ui, workspace, ctx);
+                });
+                super::editing_studio_editor_ui::studio_view_visibility_control(
+                    ui, ctx, workspace, editor_ui,
+                );
             }
         },
     );
@@ -490,43 +571,61 @@ fn composition_export_button(
 }
 
 fn review_status_ui(ui: &mut egui::Ui, error: Option<&str>, pending: bool) -> bool {
-    let slot_height =
-        ui.spacing().interact_size.y.max(
-            ui.text_style_height(&egui::TextStyle::Small) + 2.0 * ui.spacing().button_padding.y,
-        );
-    // Reserve the parent rectangle even when the child has no status to draw.
-    // allocate_ui_with_layout only reserves its children's actual min_rect.
-    let (slot_rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), slot_height),
-        egui::Sense::hover(),
-    );
-    let mut row = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("studio-review-status")
-            .max_rect(slot_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    row.set_clip_rect(ui.clip_rect().intersect(slot_rect));
-    if let Some(error) = error {
-        let error_color = crate::ui_theme::error(&row);
-        let error_label_width = (row.available_width() - 96.0).max(0.0);
-        row.add_sized(
-            egui::vec2(error_label_width, slot_height),
-            egui::Label::new(egui::RichText::new(error).color(error_color)).truncate(),
-        )
-        .on_hover_text(error);
-        row.small_button("Réessayer").clicked()
-    } else {
-        if pending {
-            row.add(
-                egui::Label::new(
-                    egui::RichText::new("Actualisation des données du Studio…").small(),
-                )
-                .truncate(),
-            );
-        }
-        false
+    if error.is_none() && !pending {
+        return false;
     }
+
+    let ctx = ui.ctx().clone();
+    let studio_rect = ui.clip_rect();
+    let error = error.map(str::to_owned);
+    let max_toast_width = (studio_rect.width() - 8.0).clamp(112.0, 180.0);
+    let toast_position = studio_rect.right_bottom() - egui::vec2(4.0, 4.0);
+    let mut retry_requested = false;
+    // Keep the asynchronous status out of the layout and inside the Studio viewport.
+    egui::Area::new(egui::Id::new("studio-review-status-toast"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::RIGHT_BOTTOM)
+        .fixed_pos(toast_position)
+        .default_size(egui::vec2(140.0, 28.0))
+        .constrain_to(studio_rect)
+        .interactable(error.is_some())
+        .show(&ctx, |ui| {
+            ui.set_max_width(max_toast_width);
+            let status_color = error
+                .as_deref()
+                .map(|_| crate::ui_theme::error(ui))
+                .unwrap_or_else(|| crate::ui_theme::accent(ui));
+            egui::Frame::popup(ui.style())
+                .stroke(egui::Stroke::new(1.0, status_color))
+                .inner_margin(egui::Margin::symmetric(6, 3))
+                .show(ui, |ui| {
+                    ui.set_max_width(max_toast_width - 12.0);
+                    ui.horizontal(|ui| {
+                        if let Some(error) = error.as_deref() {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new("Erreur").small().color(status_color),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(error);
+                            retry_requested = ui
+                                .small_button("Réessayer")
+                                .on_hover_text("Réessayer la lecture du Studio")
+                                .clicked();
+                        } else {
+                            ui.add(egui::Spinner::new().size(10.0).color(status_color));
+                            ui.add(
+                                egui::Label::new(egui::RichText::new("Actualisation…").small())
+                                    .truncate(),
+                            )
+                            .on_hover_text("Actualisation des données du Studio…");
+                        }
+                    });
+                });
+        });
+
+    retry_requested
 }
 
 #[cfg(not(windows))]

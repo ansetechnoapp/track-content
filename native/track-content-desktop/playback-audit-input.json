@@ -1,0 +1,7 @@
+{
+  "command": {
+    "action": "input",
+    "expected_destination": "editing-studio",
+    "event": { "type": "click", "x": 40, "y": 600 }
+  }
+}

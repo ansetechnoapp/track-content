@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Rendu Studio PixiJS</title>
+    <style>
+      html, body, #stage { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #080d0f; }
+      #stage { position: relative; }
+      #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+      #status { position: fixed; left: 8px; bottom: 8px; color: #fff; font: 12px sans-serif; }
+    </style>
+  </head>
+  <body>
+    <div id="stage" aria-label="Rendu de composition"></div>
+    <div id="status" role="status">Préparation du moteur CEF…</div>
+    <script src="/pixi.js?token=__TOKEN__"></script>
+    <script src="/composition-renderer.js?token=__TOKEN__"></script>
+    <script src="/studio-composition-render-client.js?token=__TOKEN__"></script>
+  </body>
+</html>

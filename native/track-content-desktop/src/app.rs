@@ -36,6 +36,8 @@ mod editing_studio_editor_ui;
 mod editing_studio_render_ui;
 #[path = "app/editing_studio_rush_ui.rs"]
 mod editing_studio_rush_ui;
+#[path = "app/editing_studio_text_audio_ui.rs"]
+mod editing_studio_text_audio_ui;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
 #[path = "app/editing_studio_ui.rs"]
@@ -813,6 +815,8 @@ pub struct TrackContentApp {
     operations_refresh: run_state::OperationsRefreshState,
     #[cfg(feature = "gui-diagnostics")]
     diagnostic_open_project_picker: bool,
+    #[cfg(feature = "gui-diagnostics")]
+    diagnostic_skip_composition_player: bool,
 }
 
 fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
@@ -3533,6 +3537,7 @@ impl eframe::App for TrackContentApp {
         self.inject_agent_input(ctx, raw);
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.advance_studio_render(ctx);
         self.receive_agent_snapshot(ctx);
         self.poll_agent_runtime(ctx);
         self.shell.ui_appearance.apply(ctx);
@@ -3693,6 +3698,8 @@ impl eframe::App for TrackContentApp {
         }
         self.sync_active_tab_from_screen();
         if !self.workspaces.panel.terminal.has_focus()
+            && !ctx.wants_keyboard_input()
+            && !self.shell.active_project_selector_popup_open
             && self.shell.screen != Screen::Browser
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::J))
         {
@@ -3703,6 +3710,62 @@ impl eframe::App for TrackContentApp {
             tools_departure_authorized |= self.window_titlebar(ctx);
         }
         tools_departure_authorized |= self.top_toolbar(ctx);
+        let pending_preview = self.workspaces.pending_studio_preview.is_some();
+        let pending_full_render = self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .has_pending_full_render();
+        let render_status = self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .status
+            .clone();
+        let render_active = self.workspaces.editing_studio.composition_render.running();
+        let mut cancel_studio_render = false;
+        if self.tools_surface_active() && (render_active || pending_preview) {
+            egui::TopBottomPanel::top("studio-render-control")
+                .frame(
+                    egui::Frame::new()
+                        .fill(ctx.style().visuals.panel_fill)
+                        .inner_margin(egui::Margin::symmetric(12, 5)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            render_status
+                                .as_ref()
+                                .map(|status| status.message.as_str())
+                                .unwrap_or("Préparation du preview Studio…"),
+                        );
+                        if render_status.as_ref().is_some_and(|status| status.running) {
+                            ui.add(
+                                egui::ProgressBar::new(
+                                    render_status
+                                        .as_ref()
+                                        .map_or(0.0, |status| status.progress)
+                                        .clamp(0.0, 1.0),
+                                )
+                                .desired_width(180.0)
+                                .show_percentage(),
+                            );
+                        }
+                        cancel_studio_render = ui.small_button("Annuler le rendu").clicked();
+                    });
+                });
+        }
+        if cancel_studio_render {
+            if pending_preview || pending_full_render {
+                self.cancel_deferred_studio_render(
+                    "Le rendu a été annulé avant le démarrage du moteur.".into(),
+                    ctx,
+                );
+            } else {
+                self.workspaces.editing_studio.cancel_composition_render();
+            }
+        }
         let layout_save_error = self
             .shell
             .layout_feedback
@@ -3998,11 +4061,18 @@ impl eframe::App for TrackContentApp {
         let studio_active = self.shell.screen == Screen::EditingStudio;
         let workspace = &mut self.workspaces.editing_studio;
         let version = workspace.current_version().cloned();
+        #[cfg(feature = "gui-diagnostics")]
+        let diagnostic_skip_composition_player = self.diagnostic_skip_composition_player;
+        #[cfg(not(feature = "gui-diagnostics"))]
+        let diagnostic_skip_composition_player = false;
         let editing_composition = studio_active
             && !self.workspaces.editing_studio_ui.design_board_open
+            && !diagnostic_skip_composition_player
             && matches!(
                 self.workspaces.editing_studio_ui.view,
-                app_state::EditingStudioView::TextAudio | app_state::EditingStudioView::Timeline
+                app_state::EditingStudioView::TextAudio
+                    | app_state::EditingStudioView::Timeline
+                    | app_state::EditingStudioView::TextAudioWorkshop
             );
         workspace.composition_preview_active = editing_composition;
         let media = if editing_composition {
@@ -4221,6 +4291,7 @@ impl eframe::App for TrackContentApp {
             self.close_voice_comparison();
         }
         self.flush_layout_preferences(ctx);
+        self.prepare_studio_render_surface(ctx);
         self.sync_active_tab_from_screen();
     }
 }

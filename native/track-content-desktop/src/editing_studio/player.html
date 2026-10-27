@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' http://127.0.0.1:*; style-src 'unsafe-inline'; media-src http://127.0.0.1:*; connect-src http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' http://127.0.0.1:*; style-src 'unsafe-inline'; img-src http://127.0.0.1:*; media-src http://127.0.0.1:*; connect-src http://127.0.0.1:*">
   <style>
     html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080d0f}
     body{display:flex;align-items:center;justify-content:center}
@@ -19,12 +19,12 @@
     const stage=document.getElementById('stage');
     let renderer=null,video=null,generation=0,composition=null,compositionCursor=0,compositionPlaying=false;
     let lastTick=performance.now(),lastPost=0,frameCount=0,pendingSource=null;
-    let rendering=false,renderAbort=false,activeRenderRun='',pendingAfterRender=null;
     const audioPlayers=new Map();
-    let audioContext=null,audioMaster=null,videoSourceNode=null,videoGainNode=null,masterVolume=1,masterMuted=false;
+    const videoAudioPlayers=new Map();
+    let audioContext=null,audioMaster=null,masterVolume=1,masterMuted=false;
     function post(message){message.generation=generation;try{window.chrome.webview.postMessage(JSON.stringify(message))}catch(_){}}
     function seconds(value){return Math.max(0,Number(value)||0)/1000000}
-    function activeVideoAt(timeUs){return composition?.videoClips.find(clip=>timeUs>=clip.startUs&&timeUs<clip.startUs+clip.durationUs)||null}
+    function activeVideoAt(timeUs){return composition?.videoClips.filter(clip=>timeUs>=clip.startUs&&timeUs<clip.startUs+clip.durationUs).reduce((topmost,clip)=>(!topmost||clip.trackIndex>topmost.trackIndex?clip:topmost),null)||null}
     function ensureAudioContext(){
       if(audioContext)return audioContext;
       const AudioContextType=window.AudioContext||window.webkitAudioContext;
@@ -42,25 +42,55 @@
     function updateAudioMaster(){
       const level=Math.max(0,Math.min(1,masterVolume));
       if(audioMaster)audioMaster.gain.value=masterMuted?0:level;
-      if(videoGainNode)videoGainNode.gain.value=1;
-      else if(video){video.muted=masterMuted;video.volume=level}
+      for(const entry of videoAudioPlayers.values()){
+        if(entry.gainNode){entry.gainNode.gain.value=1;entry.video.muted=true;entry.video.volume=1}
+        else{entry.video.muted=masterMuted;entry.video.volume=level}
+      }
       for(const entry of audioPlayers.values()){
         if(entry.gainNode)entry.gainNode.gain.value=entry.clipGain;
         else{entry.audio.muted=masterMuted;entry.audio.volume=Math.max(0,Math.min(1,entry.clipGain*level))}
       }
     }
-    function attachVideoAudio(){
-      if(videoSourceNode||!video)return;
+    function attachVideoAudio(clipId,video){
+      if(videoAudioPlayers.has(clipId))return;
+      const entry={video,sourceNode:null,gainNode:null};
       const context=ensureAudioContext();
-      if(!context)return;
-      try{
-        videoSourceNode=context.createMediaElementSource(video);
-        videoGainNode=context.createGain();
-        videoGainNode.gain.value=1;
-        videoSourceNode.connect(videoGainNode);videoGainNode.connect(audioMaster);
-        video.muted=true;video.volume=1;
-        updateAudioMaster();
-      }catch(_){videoSourceNode=null;videoGainNode=null;video.muted=masterMuted;video.volume=Math.max(0,Math.min(1,masterVolume))}
+      if(context){
+        try{
+          entry.sourceNode=context.createMediaElementSource(video);
+          entry.gainNode=context.createGain();
+          entry.gainNode.gain.value=1;
+          entry.sourceNode.connect(entry.gainNode);entry.gainNode.connect(audioMaster);
+          video.muted=true;video.volume=1;
+        }catch(_){entry.sourceNode?.disconnect();entry.gainNode?.disconnect();entry.sourceNode=null;entry.gainNode=null}
+      }
+      videoAudioPlayers.set(clipId,entry);
+      updateAudioMaster();
+    }
+    function detachVideoAudio(clipId,video){
+      const entry=videoAudioPlayers.get(clipId);
+      if(!entry)return;
+      entry.sourceNode?.disconnect();entry.gainNode?.disconnect();
+      videoAudioPlayers.delete(clipId);
+      video.muted=masterMuted;video.volume=Math.max(0,Math.min(1,masterVolume));
+    }
+    function watchVideoRuntime(clipId,element){
+      if(renderer?.activeVideoId===clipId)video=element;
+      attachVideoAudio(clipId,element);
+      element.addEventListener('ended',()=>{if(!compositionPlaying&&renderer?.activeVideoId===clipId)post({type:'ended',mediaTime:element.currentTime,presentedFrames:frameCount})});
+      element.addEventListener('playing',()=>{if((!composition||compositionPlaying)&&renderer?.activeVideoId===clipId)post({type:'playing'})});
+      element.addEventListener('pause',()=>{if((!composition||!compositionPlaying)&&renderer?.activeVideoId===clipId)post({type:'paused'})});
+      element.addEventListener('error',()=>post({type:'error',code:element.error?.code||0}));
+      element.addEventListener('loadedmetadata',()=>{
+        if(clipId==='review-source'&&composition?.videoClips[0]?.url===element.src&&element.videoWidth&&element.videoHeight){
+          const cursor=compositionCursor;
+          composition.width=element.videoWidth;composition.height=element.videoHeight;composition.durationUs=Math.round(element.duration*1000000);
+          composition.videoClips[0].durationUs=composition.durationUs;
+          renderer.setComposition(composition,compositionCursor);
+          renderer.preview(cursor,false);
+        }
+        if(renderer?.activeVideoId===clipId)post({type:'metadata',duration:element.duration,videoWidth:element.videoWidth,videoHeight:element.videoHeight});
+      });
     }
     function makeAudioPlayer(clip){
       const audio=document.createElement('audio');
@@ -78,6 +108,39 @@
       if(!gainNode)audio.muted=masterMuted;
       return{audio,url:clip.url,sourceNode,gainNode,clipGain:1};
     }
+    function envelopeGainAt(treatment,timeUs){
+      const points=treatment?.envelope||[];
+      if(!points.length)return 1;
+      if(timeUs<=points[0].timeUs)return points[0].gain;
+      for(let index=0;index<points.length-1;index++){
+        const left=points[index],right=points[index+1];
+        if(timeUs<=right.timeUs){
+          const progress=(timeUs-left.timeUs)/Math.max(1,right.timeUs-left.timeUs);
+          return left.gain+(right.gain-left.gain)*progress;
+        }
+      }
+      return points[points.length-1].gain;
+    }
+    function duckGainAt(treatment,clip,timeUs){
+      const ducking=treatment?.ducking;
+      if(!ducking)return 1;
+      const gains=[];
+      for(const voiceId of ducking.voiceClipIds||[]){
+        const voice=composition.audioClips.find(item=>item.id===voiceId);
+        if(!voice)continue;
+        const start=voice.startUs,end=start+voice.durationUs;
+        const attack=Math.max(0,ducking.attackUs),release=Math.max(0,ducking.releaseUs);
+        const target=Math.max(0,Math.min(1,ducking.targetGain));
+        const attackDuration=Math.min(attack,end-start),attackEnd=start+attackDuration;
+        const reached=attack>0?1+(target-1)*attackDuration/attack:target;
+        let gain=1;
+        if(timeUs>=start&&timeUs<attackEnd&&attackDuration>0)gain=1+(target-1)*(timeUs-start)/attack;
+        else if(timeUs>=attackEnd&&timeUs<end)gain=target;
+        else if(timeUs>=end&&timeUs<end+release&&release>0)gain=reached+(1-reached)*(timeUs-end)/release;
+        gains.push(gain);
+      }
+      return gains.length?Math.min(...gains):1;
+    }
     function syncAudio(timeUs,shouldPlay){
       const used=new Set();
       for(const clip of (composition?.audioClips||[])){
@@ -89,7 +152,9 @@
           const offset=timeUs-clip.startUs;
           const target=seconds(clip.sourceInUs+offset);
           if(audio.readyState>=1&&Math.abs(audio.currentTime-target)>(shouldPlay?0.08:0.01))audio.currentTime=target;
+          const treatment=composition.textAudio.audio.find(item=>item.clipId===clip.id);
           let gain=Math.max(0,Math.min(4,Number(clip.gain)||0));
+          gain*=envelopeGainAt(treatment,timeUs)*duckGainAt(treatment,clip,timeUs);
           if(clip.fadeInUs>0&&offset<clip.fadeInUs)gain*=offset/clip.fadeInUs;
           const remaining=clip.startUs+clip.durationUs-timeUs;
           if(clip.fadeOutUs>0&&remaining<clip.fadeOutUs)gain*=remaining/clip.fadeOutUs;
@@ -106,13 +171,15 @@
       if(!composition||rendering)return;
       compositionCursor=Math.max(0,Math.min(composition.durationUs,timeUs));
       renderer?.preview(compositionCursor,shouldPlay);
+      video=renderer?.video||null;
       syncAudio(compositionCursor,shouldPlay);
     }
     function tick(now){
       const elapsed=Math.max(0,now-lastTick);lastTick=now;
       if(composition&&compositionPlaying&&!rendering){
-        const clip=activeVideoAt(compositionCursor);
-        if(clip&&renderer?.activeVideoId===clip.id&&!video.paused)compositionCursor=clip.startUs+(video.currentTime*1000000-clip.sourceInUs);
+        const clip=activeVideoAt(compositionCursor),clockVideo=renderer?.video;
+        video=clockVideo||null;
+        if(clip&&renderer?.activeVideoId===clip.id&&clockVideo&&!clockVideo.paused)compositionCursor=clip.startUs+(clockVideo.currentTime*1000000-clip.sourceInUs);
         else compositionCursor+=elapsed*1000;
         syncComposition(compositionCursor,true);
         if(now-lastPost>32){post({type:'presented',mediaTime:compositionCursor/1000000,presentedFrames:++frameCount});lastPost=now}
@@ -134,65 +201,20 @@
       };
       renderer.setComposition(composition,compositionCursor);
       renderer.preview(Math.max(0,time||0)*1000000,false);
-      const currentGeneration=generation;
-      video.addEventListener('loadedmetadata',()=>{
-        if(generation!==currentGeneration||!video.videoWidth||!video.videoHeight)return;
-        const cursor=compositionCursor;
-        composition.width=video.videoWidth;composition.height=video.videoHeight;composition.durationUs=Math.round(video.duration*1000000);
-        composition.videoClips[0].durationUs=composition.durationUs;
-        renderer.setComposition(composition,compositionCursor);
-        renderer.preview(cursor,false);
-      },{once:true});
+      video=renderer.video||null;
     }
     function applyPendingSource(){
       if(!renderer||!pendingSource)return;
       const source=pendingSource;pendingSource=null;
       setReviewSource(source.url,source.time);
     }
-    function applyPendingAfterRender(){
-      if(pendingAfterRender){
-        const pending=pendingAfterRender;pendingAfterRender=null;
-        generation=pending.generation;
-        if(pending.type==='source'){compositionPlaying=false;clearAudio();setReviewSource(pending.url,pending.time)}
-        else if(pending.type==='clear'){composition=null;compositionPlaying=false;clearAudio();renderer.setComposition({width:1920,height:1080,durationUs:0,videoClips:[],textClips:[],audioClips:[]})}
-        else{composition=window.TCCompositionRenderer.normalizeComposition(pending.manifest);compositionPlaying=Boolean(pending.playing);compositionCursor=Math.max(0,Math.min(composition.durationUs,Number(pending.time)*1000000||0));renderer.setComposition(composition,compositionCursor);syncComposition(compositionCursor,compositionPlaying)}
-        return;
-      }
-      if(composition){renderer.setComposition(composition,compositionCursor);syncComposition(compositionCursor,false)}
-      else applyPendingSource();
-    }
-    async function startCompositionRender(manifest,uploadUrl,runId,nextGeneration){
-      if(rendering){post({type:'render_error',runId,message:'Un rendu est déjà en cours.'});return}
-      if(!renderer){post({type:'render_error',runId,message:'Le moteur PixiJS n’est pas prêt.'});return}
-      generation=nextGeneration;activeRenderRun=runId;rendering=true;renderAbort=false;compositionPlaying=false;
-      const previewCursor=compositionCursor;
-      if(video)video.pause();
-      for(const entry of audioPlayers.values())entry.audio.pause();
-      try{
-        const result=await window.TCCompositionRenderer.encodeComposition(renderer,manifest,uploadUrl,{
-          shouldCancel:()=>renderAbort,
-          onProgress:(frame,frames)=>post({type:'render_progress',runId,frame,frames}),
-        });
-        post({type:'render_complete',runId,frameCount:result.frameCount,width:result.width,height:result.height,fpsNum:result.fpsNum,fpsDen:result.fpsDen,pixiVersion:result.pixiVersion,backend:result.backend,encoder:result.codec,hardwareAccelerationRequested:result.hardwareAccelerationRequested,hardwareAccelerationSelected:result.hardwareAccelerationSelected});
-      }catch(error){
-        const message=String(error?.message||error);
-        post({type:'render_error',runId,message});
-      }finally{
-        rendering=false;activeRenderRun='';renderAbort=false;
-        compositionCursor=previewCursor;
-        applyPendingAfterRender();
-      }
-    }
     async function initialize(){
       try{
-        renderer=await window.TCCompositionRenderer.createCompositionRenderer(stage,{onError:error=>post({type:'error',code:0,message:String(error)})});
-        video=renderer.video;
-        attachVideoAudio();
-        video.addEventListener('ended',()=>{if(!compositionPlaying)post({type:'ended',mediaTime:video.currentTime,presentedFrames:frameCount})});
-        video.addEventListener('playing',()=>{if(!composition||compositionPlaying)post({type:'playing'})});
-        video.addEventListener('pause',()=>{if(!composition||!compositionPlaying)post({type:'paused'})});
-        video.addEventListener('error',()=>post({type:'error',code:video.error?.code||0}));
-        video.addEventListener('loadedmetadata',()=>post({type:'metadata',duration:video.duration,videoWidth:video.videoWidth,videoHeight:video.videoHeight}));
+        renderer=await window.TCCompositionRenderer.createCompositionRenderer(stage,{
+          onError:error=>post({type:'error',code:0,message:String(error)}),
+          onVideoRuntime:watchVideoRuntime,
+          onVideoRuntimeRemoved:detachVideoAudio,
+        });
         if(composition){renderer.setComposition(composition,compositionCursor);syncComposition(compositionCursor,compositionPlaying)}
         else applyPendingSource();
         requestAnimationFrame(tick);
@@ -203,13 +225,11 @@
     initialize();
 
     window.tcSetSource=(url,time,nextGeneration)=>{
-      if(rendering){pendingAfterRender={type:'source',url,time,generation:nextGeneration};window.tcCancelRender(activeRenderRun);return}
       generation=nextGeneration;compositionPlaying=false;clearAudio();
       pendingSource={url,time};
       applyPendingSource();
     };
     window.tcSetComposition=(manifest,time,shouldPlay,nextGeneration)=>{
-      if(rendering){pendingAfterRender={type:'composition',manifest,time,playing:shouldPlay,generation:nextGeneration};return}
       generation=nextGeneration;composition=window.TCCompositionRenderer.normalizeComposition(manifest);compositionPlaying=Boolean(shouldPlay);
       compositionCursor=Math.max(0,Math.min(composition.durationUs,Number(time)*1000000||0));
       if(compositionPlaying)resumeAudio();
@@ -217,12 +237,9 @@
       lastTick=performance.now();syncComposition(compositionCursor,compositionPlaying);
     };
     window.tcClearSource=(nextGeneration)=>{
-      if(rendering){pendingAfterRender={type:'clear',generation:nextGeneration};window.tcCancelRender(activeRenderRun);return}
       generation=nextGeneration;composition=null;compositionPlaying=false;clearAudio();
       if(renderer)renderer.setComposition({width:1920,height:1080,durationUs:0,videoClips:[],textClips:[],audioClips:[]});
     };
-    window.tcStartCompositionRender=startCompositionRender;
-    window.tcCancelRender=(runId)=>{if(rendering&&activeRenderRun===runId)renderAbort=true};
     function resumeAudio(){if(audioContext&&audioContext.state==='suspended')void audioContext.resume().catch(()=>{})}
     window.tcCommand=(name,value)=>{
       if(composition){

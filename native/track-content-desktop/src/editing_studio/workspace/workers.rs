@@ -207,7 +207,6 @@ impl Workspace {
             self.start_draft_save();
         }
         self.poll_player();
-        self.poll_composition_render(ctx);
     }
     fn start_draft_save(&mut self) {
         let Some(draft) = self.comment_draft_for_current_state() else {
@@ -294,7 +293,6 @@ impl Workspace {
     }
     fn poll_player(&mut self) {
         for event in self.player.take_events() {
-            self.handle_composition_render_player_event(&event);
             match event {
                 PlayerEvent::Presented { media_time, .. } => {
                     if !media_time.is_finite() {
@@ -350,9 +348,6 @@ impl Workspace {
                 }
                 PlayerEvent::Playing { .. } => self.is_playing = true,
                 PlayerEvent::Paused { .. } => self.is_playing = false,
-                PlayerEvent::RenderProgress { .. }
-                | PlayerEvent::RenderComplete { .. }
-                | PlayerEvent::RenderError { .. } => {}
             }
         }
     }

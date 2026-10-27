@@ -13,7 +13,6 @@ use std::{
 use wry::WebViewBuilderExtWindows;
 
 use super::composition::{Composition, CompositionAsset};
-use super::media_server::RenderUploadHandle;
 use super::media_server::{MediaRegistrationHandle, MediaServer};
 use super::store::Version;
 
@@ -68,31 +67,6 @@ pub enum PlayerEvent {
         message: Option<String>,
         generation: u64,
     },
-    RenderProgress {
-        run_id: String,
-        frame: u64,
-        frames: u64,
-        generation: u64,
-    },
-    RenderComplete {
-        run_id: String,
-        frame_count: u64,
-        width: u32,
-        height: u32,
-        fps_num: u32,
-        fps_den: u32,
-        pixi_version: String,
-        backend: String,
-        encoder: String,
-        hardware_acceleration_requested: String,
-        hardware_acceleration_selected: String,
-        generation: u64,
-    },
-    RenderError {
-        run_id: String,
-        message: String,
-        generation: u64,
-    },
 }
 
 impl PlayerEvent {
@@ -103,10 +77,7 @@ impl PlayerEvent {
             | Self::Playing { generation }
             | Self::Paused { generation }
             | Self::Ended { generation, .. }
-            | Self::Error { generation, .. }
-            | Self::RenderProgress { generation, .. }
-            | Self::RenderComplete { generation, .. }
-            | Self::RenderError { generation, .. } => *generation,
+            | Self::Error { generation, .. } => *generation,
         }
     }
 }
@@ -114,14 +85,7 @@ impl PlayerEvent {
 fn events_for_generation(events: Vec<PlayerEvent>, generation: u64) -> Vec<PlayerEvent> {
     events
         .into_iter()
-        .filter(|event| {
-            matches!(
-                event,
-                PlayerEvent::RenderProgress { .. }
-                    | PlayerEvent::RenderComplete { .. }
-                    | PlayerEvent::RenderError { .. }
-            ) || event.generation() == generation
-        })
+        .filter(|event| event.generation() == generation)
         .collect()
 }
 
@@ -136,6 +100,7 @@ pub struct Player {
     media_composition_id: Option<String>,
     composition_asset_urls: HashMap<String, (String, String)>,
     composition_stamp: Option<(String, u64, i64)>,
+    composition_playback_state: Option<bool>,
     composition_registration_rx: Option<Receiver<CompositionRegistrationMessage>>,
     composition_registration_stamp: Option<(String, u64, i64)>,
     composition_failed_stamp: Option<(String, u64, i64)>,
@@ -164,6 +129,7 @@ impl Default for Player {
             media_composition_id: None,
             composition_asset_urls: HashMap::new(),
             composition_stamp: None,
+            composition_playback_state: None,
             composition_registration_rx: None,
             composition_registration_stamp: None,
             composition_failed_stamp: None,
@@ -219,6 +185,7 @@ impl Player {
         self.media_composition_id = None;
         self.composition_asset_urls.clear();
         self.composition_stamp = None;
+        self.composition_playback_state = None;
         self.composition_failed_stamp = None;
         self.error = None;
         Ok(())
@@ -239,6 +206,7 @@ impl Player {
             self.composition_asset_urls.clear();
             self.media_version_id = None;
             self.composition_stamp = None;
+            self.composition_playback_state = None;
             self.composition_failed_stamp = None;
             self.media_composition_id = Some(composition.composition_id.clone());
             let generation = self
@@ -273,6 +241,10 @@ impl Player {
                     .iter()
                     .any(|clip| clip.asset_id == asset.asset_id)
                     || composition
+                        .image_clips
+                        .iter()
+                        .any(|clip| clip.asset_id == asset.asset_id)
+                    || composition
                         .audio_clips
                         .iter()
                         .any(|clip| clip.asset_id == asset.asset_id)
@@ -299,6 +271,10 @@ impl Player {
             return Ok(());
         }
         if self.composition_stamp.as_ref() == Some(&stamp) {
+            if self.composition_playback_state != Some(playing) {
+                self.command(if playing { "play" } else { "pause" }, None)?;
+                self.composition_playback_state = Some(playing);
+            }
             return Ok(());
         }
 
@@ -313,6 +289,8 @@ impl Player {
             "fpsNum": composition.fps_num,
             "fpsDen": composition.fps_den,
             "durationUs": composition.duration_us(),
+            "keyframes": &composition.keyframes,
+            "textAudio": &composition.text_audio,
             "videoClips": composition.video_clips.iter().filter_map(|clip| {
                 let asset = composition.asset(&clip.asset_id)?;
                 Some(serde_json::json!({
@@ -321,6 +299,7 @@ impl Player {
                     "startUs": clip.start_us,
                     "sourceInUs": clip.source_in_us,
                     "durationUs": clip.duration_us,
+                    "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default(),
                     "sourceFpsNum": asset.fps_num,
                     "sourceFpsDen": asset.fps_den
                 }))
@@ -330,6 +309,7 @@ impl Player {
                 "text": clip.text,
                 "startUs": clip.start_us,
                 "durationUs": clip.duration_us,
+                "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default(),
                 "fontSizePx": clip.font_size_px,
                 "color": clip.color_hex,
                 "xPercent": clip.x_percent,
@@ -346,12 +326,29 @@ impl Player {
                 Some(serde_json::json!({
                     "id": clip.clip_id,
                     "url": asset_url(asset)?,
-                    "startUs": clip.start_us,
+                    "startUs": composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
                     "sourceInUs": clip.source_in_us,
                     "durationUs": clip.duration_us,
+                    "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default(),
+                    "kind": match clip.kind {
+                        super::composition::AudioClipKind::Voiceover => "voiceover",
+                        super::composition::AudioClipKind::Music => "music",
+                        super::composition::AudioClipKind::Effect => "effect",
+                    },
                     "gain": clip.gain,
                     "fadeInUs": clip.fade_in_us,
                     "fadeOutUs": clip.fade_out_us
+                }))
+            }).collect::<Vec<_>>(),
+            "imageClips": composition.image_clips.iter().filter_map(|clip| {
+                let asset = composition.asset(&clip.asset_id)?;
+                Some(serde_json::json!({
+                    "id": clip.clip_id,
+                    "assetId": clip.asset_id,
+                    "url": asset_url(asset)?,
+                    "startUs": clip.start_us,
+                    "durationUs": clip.duration_us,
+                    "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default()
                 }))
             }).collect::<Vec<_>>()
         });
@@ -373,139 +370,9 @@ impl Player {
         self.media_version_id = None;
         self.media_composition_id = Some(composition.composition_id.clone());
         self.composition_stamp = Some(stamp);
+        self.composition_playback_state = Some(playing);
         self.error = None;
         Ok(())
-    }
-
-    pub fn begin_render_upload(&self, path: &Path) -> Result<RenderUploadHandle, String> {
-        self.server
-            .as_ref()
-            .ok_or("Le serveur local du Studio n’est pas démarré.")?
-            .begin_render_upload(path)
-    }
-
-    pub fn start_composition_render(
-        &mut self,
-        composition: &Composition,
-        upload_url: &str,
-        run_id: &str,
-    ) -> Result<(), String> {
-        let view = self
-            .view
-            .as_ref()
-            .ok_or("Le lecteur intégré du Studio n’est pas prêt pour le rendu.")?;
-        let referenced_assets = composition
-            .assets
-            .iter()
-            .filter(|asset| {
-                composition
-                    .video_clips
-                    .iter()
-                    .any(|clip| clip.asset_id == asset.asset_id)
-                    || composition
-                        .audio_clips
-                        .iter()
-                        .any(|clip| clip.asset_id == asset.asset_id)
-            })
-            .collect::<Vec<_>>();
-        let missing = referenced_assets.iter().find(|asset| {
-            !self
-                .composition_asset_urls
-                .get(&asset.asset_id)
-                .is_some_and(|(sha, _)| sha.eq_ignore_ascii_case(&asset.sha256))
-        });
-        if let Some(asset) = missing {
-            return Err(format!(
-                "Le média « {} » est encore en préparation dans l’aperçu.",
-                asset.name
-            ));
-        }
-
-        let asset_url = |asset: &CompositionAsset| {
-            self.composition_asset_urls
-                .get(&asset.asset_id)
-                .map(|(_, url)| url.as_str())
-        };
-        let manifest = serde_json::json!({
-            "width": composition.width,
-            "height": composition.height,
-            "fpsNum": composition.fps_num,
-            "fpsDen": composition.fps_den,
-            "durationUs": composition.duration_us(),
-            "videoClips": composition.video_clips.iter().filter_map(|clip| {
-                let asset = composition.asset(&clip.asset_id)?;
-                Some(serde_json::json!({
-                    "id": clip.clip_id,
-                    "assetId": clip.asset_id,
-                    "url": asset_url(asset)?,
-                    "startUs": clip.start_us,
-                    "sourceInUs": clip.source_in_us,
-                    "durationUs": clip.duration_us,
-                    "sourceFpsNum": asset.fps_num,
-                    "sourceFpsDen": asset.fps_den
-                }))
-            }).collect::<Vec<_>>(),
-            "textClips": composition.text_clips.iter().map(|clip| serde_json::json!({
-                "id": clip.clip_id,
-                "text": clip.text,
-                "startUs": clip.start_us,
-                "durationUs": clip.duration_us,
-                "fontSizePx": clip.font_size_px,
-                "color": clip.color_hex,
-                "xPercent": clip.x_percent,
-                "yPercent": clip.y_percent,
-                "alignment": match clip.alignment {
-                    super::composition::TextAlignment::Left => "left",
-                    super::composition::TextAlignment::Center => "center",
-                    super::composition::TextAlignment::Right => "right",
-                },
-                "bold": clip.bold
-            })).collect::<Vec<_>>(),
-            "audioClips": composition.audio_clips.iter().filter_map(|clip| {
-                let asset = composition.asset(&clip.asset_id)?;
-                Some(serde_json::json!({
-                    "id": clip.clip_id,
-                    "assetId": clip.asset_id,
-                    "url": asset_url(asset)?,
-                    "startUs": clip.start_us,
-                    "sourceInUs": clip.source_in_us,
-                    "durationUs": clip.duration_us,
-                    "gain": clip.gain,
-                    "fadeInUs": clip.fade_in_us,
-                    "fadeOutUs": clip.fade_out_us
-                }))
-            }).collect::<Vec<_>>()
-        });
-        let generation = self
-            .generation
-            .fetch_add(1, Ordering::SeqCst)
-            .saturating_add(1);
-        let manifest = serde_json::to_string(&manifest).map_err(|error| error.to_string())?;
-        let upload_url = serde_json::to_string(upload_url).map_err(|error| error.to_string())?;
-        let run_id = serde_json::to_string(run_id).map_err(|error| error.to_string())?;
-        let script = format!(
-            "(()=>{{const started=Date.now();const apply=()=>{{if(typeof window.tcStartCompositionRender==='function')window.tcStartCompositionRender({manifest},{upload_url},{run_id},{generation});else if(Date.now()-started<30000)setTimeout(apply,100);else window.chrome.webview.postMessage(JSON.stringify({{type:'render_error',runId:{run_id},message:'Le moteur de rendu du lecteur n’a pas démarré.',generation:{generation}}}));}};apply()}})();"
-        );
-        view.evaluate_script(&script).map_err(|error| {
-            format!("Impossible de démarrer le rendu dans le lecteur intégré : {error}")
-        })?;
-        self.error = None;
-        Ok(())
-    }
-
-    pub fn cancel_composition_render(&mut self, run_id: &str) {
-        let Ok(run_id) = serde_json::to_string(run_id) else {
-            return;
-        };
-        if let Some(view) = &self.view {
-            let _ = view.evaluate_script(&format!("window.tcCancelRender({run_id});"));
-        }
-    }
-
-    pub fn remove_render_upload(&self, handle: &RenderUploadHandle, remove_file: bool) {
-        if let Some(server) = &self.server {
-            server.remove_render_upload(handle, remove_file);
-        }
     }
 
     fn start_composition_registration(
@@ -580,13 +447,12 @@ impl Player {
 
     pub fn command(&mut self, name: &str, value: Option<f64>) -> Result<(), String> {
         if let Some(view) = &self.view {
+            let name = serde_json::to_string(name).map_err(|e| e.to_string())?;
             let value = value
                 .map(|value| serde_json::to_string(&value).unwrap_or_else(|_| "0".into()))
                 .unwrap_or_else(|| "null".into());
             let script = format!(
-                "window.tcCommand({},{});",
-                serde_json::to_string(name).map_err(|e| e.to_string())?,
-                value
+                "(()=>{{const name={name};const value={value};let attempts=0;const apply=()=>{{if(typeof window.tcCommand==='function')window.tcCommand(name,value);else if(attempts++<200)setTimeout(apply,50)}};apply()}})();"
             );
             view.evaluate_script(&script)
                 .map_err(|error| format!("Commande du lecteur impossible : {error}"))?;
@@ -614,6 +480,7 @@ impl Player {
         }
         self.composition_asset_urls.clear();
         self.composition_stamp = None;
+        self.composition_playback_state = None;
         self.composition_failed_stamp = None;
     }
 
@@ -631,6 +498,7 @@ impl Player {
             self.media_composition_id = None;
             self.composition_asset_urls.clear();
             self.composition_stamp = None;
+            self.composition_playback_state = None;
             self.composition_failed_stamp = None;
             self.reader_was_active = false;
             self.generation.fetch_add(1, Ordering::SeqCst);
@@ -764,13 +632,6 @@ impl Player {
             self.error = Some(error)
         }
     }
-}
-
-#[cfg(not(windows))]
-impl Player {
-    pub fn remove_render_upload(&self, _handle: &RenderUploadHandle, _remove_file: bool) {}
-
-    pub fn cancel_composition_render(&mut self, _run_id: &str) {}
 }
 
 #[cfg(windows)]

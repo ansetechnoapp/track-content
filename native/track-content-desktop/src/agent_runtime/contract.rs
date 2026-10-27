@@ -53,6 +53,15 @@ pub enum Command {
         #[serde(default)]
         start_seconds: Option<f64>,
     },
+    StudioPreview {
+        project_id: String,
+        composition_id: String,
+        expected_revision: u64,
+        start_us: i64,
+        end_us: i64,
+        #[serde(default)]
+        frame_times_us: Vec<i64>,
+    },
     Panel {
         tab: String,
     },
@@ -215,8 +224,16 @@ impl Request {
             Command::SelectProject { project_id } => validate_id(project_id, "project_id")?,
             Command::StudioReveal { project_id, view } => {
                 validate_id(project_id, "project_id")?;
-                if !matches!(view.as_str(), "design" | "frame" | "video" | "timeline") {
-                    return Err("Vue Studio inconnue : design, frame, video ou timeline.".into());
+                if !matches!(
+                    view.as_str(),
+                    "design"
+                        | "frame"
+                        | "video"
+                        | "timeline"
+                        | "text_audio"
+                        | "text_audio_workbench"
+                ) {
+                    return Err("Vue Studio inconnue : design, frame, video, timeline, text_audio ou text_audio_workbench.".into());
                 }
             }
             Command::StudioTimeline {
@@ -238,6 +255,27 @@ impl Request {
                         .is_some_and(|v| !v.is_finite() || !(0.0..=21_600.0).contains(&v))
                 {
                     return Err("Paramètres de vue timeline hors limites.".into());
+                }
+            }
+            Command::StudioPreview {
+                project_id,
+                composition_id,
+                start_us,
+                end_us,
+                frame_times_us,
+                ..
+            } => {
+                validate_id(project_id, "project_id")?;
+                validate_id(composition_id, "composition_id")?;
+                if *start_us < 0
+                    || *end_us <= *start_us
+                    || end_us.saturating_sub(*start_us) > 30_000_000
+                    || frame_times_us.len() > 120
+                    || frame_times_us
+                        .iter()
+                        .any(|time| *time < *start_us || *time >= *end_us)
+                {
+                    return Err("Plage du preview ou images ciblées hors limites.".into());
                 }
             }
             Command::Panel { tab } => validate_id(tab, "tab")?,
@@ -300,8 +338,8 @@ pub fn capabilities() -> Value {
     json!({
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
-        "actions":["navigate","select_project","studio_reveal","studio_timeline","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
-        "studio":{"reveal":"project_id canonique; view design|frame|video|timeline","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
+        "actions":["navigate","select_project","studio_reveal","studio_timeline","studio_preview","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
+        "studio":{"reveal":"project_id canonique; view design|frame|video|timeline|text_audio_workbench","preview":"composition_id, expected_revision, start_us/end_us et jusqu’à 120 frame_times_us via la surface CEF Outils web/WebGL2","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],
         "poll_interval_ms":250,"session_ttl_ms":SESSION_TTL_MS,

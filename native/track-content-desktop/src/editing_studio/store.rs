@@ -1046,7 +1046,7 @@ mod tests {
     use super::*;
     use crate::{
         editing_studio::{
-            SCHEMA_VERSION,
+            Composition, SCHEMA_VERSION, TextAudioEdit,
             media::{FrameIndex, FramePoint, MediaInfo, hash_file},
         },
         storage::Database,
@@ -1058,6 +1058,7 @@ mod tests {
         connection.execute_batch(
             "CREATE TABLE project_registry(folder_id TEXT,project_id TEXT,title TEXT,draft_id TEXT,archived INTEGER,link_status TEXT,observed_capcut_title TEXT,link_issue TEXT);
              INSERT INTO project_registry VALUES('fixture','studio-fixture','Fixture',NULL,0,'missing',NULL,NULL);
+             CREATE TABLE studio_compositions(composition_id TEXT PRIMARY KEY,project_id TEXT,revision INTEGER,payload_json TEXT,created_at_ms INTEGER,updated_at_ms INTEGER);
              CREATE TABLE studio_renders(render_id TEXT PRIMARY KEY,project_id TEXT,name TEXT,created_at_ms INTEGER);
              CREATE TABLE studio_versions(version_id TEXT PRIMARY KEY,render_id TEXT,version_number INTEGER,previous_version_id TEXT,storage_path TEXT,sha256 TEXT,duration_us INTEGER,width INTEGER,height INTEGER,frame_count INTEGER,fps_num INTEGER,fps_den INTEGER,time_base_num INTEGER,time_base_den INTEGER,codec TEXT,origin TEXT,artifact_id TEXT,request_id TEXT,correction_batch_id TEXT,created_at_ms INTEGER,UNIQUE(render_id,version_number));
              CREATE TABLE studio_comments(comment_id TEXT PRIMARY KEY,version_id TEXT,frame_index INTEGER,pts INTEGER,time_base_num INTEGER,time_base_den INTEGER,timestamp_us INTEGER,proof_path TEXT,proof_sha256 TEXT,body TEXT,status TEXT,revision INTEGER,selected_for_batch INTEGER,created_at_ms INTEGER,updated_at_ms INTEGER);
@@ -1108,6 +1109,55 @@ mod tests {
             agent_id: Some("agent-test".into()),
             correction_batch_id: batch,
         }
+    }
+
+    #[test]
+    fn composition_text_audio_survives_save_reload_and_rejects_stale_revision() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-studio-text-audio-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = test_store(&root);
+        let mut composition = Composition::blank("studio-fixture", "Atelier texte audio");
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::SetScript {
+                text: "Écoutez…\nle mot important !".into(),
+            }])
+            .unwrap();
+        let saved = store.save_composition(&composition).unwrap();
+        assert_eq!(saved.revision, 1);
+
+        let loaded = store.list_compositions("studio-fixture").unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].revision, 1);
+        assert_eq!(loaded[0].text_audio.script, "Écoutez…\nle mot important !");
+        assert_eq!(
+            loaded[0].schema_version,
+            crate::editing_studio::composition::COMPOSITION_SCHEMA_VERSION
+        );
+
+        let mut fresh = loaded[0].clone();
+        let mut stale = loaded[0].clone();
+        fresh
+            .apply_text_audio_edits(&[TextAudioEdit::SetScript {
+                text: "Le script est corrigé.".into(),
+            }])
+            .unwrap();
+        assert_eq!(store.save_composition(&fresh).unwrap().revision, 2);
+        stale
+            .apply_text_audio_edits(&[TextAudioEdit::SetScript {
+                text: "Une ancienne version.".into(),
+            }])
+            .unwrap();
+        assert!(store.save_composition(&stale).is_err());
+        assert_eq!(
+            store.list_compositions("studio-fixture").unwrap()[0]
+                .text_audio
+                .script,
+            "Le script est corrigé."
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

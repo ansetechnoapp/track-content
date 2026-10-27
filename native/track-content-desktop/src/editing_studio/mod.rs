@@ -1,5 +1,6 @@
 //! Revue durable de rendus présentés par les agents ou ajoutés localement.
 
+mod animation;
 mod composition;
 mod composition_store;
 mod design;
@@ -7,25 +8,38 @@ mod media;
 mod media_server;
 mod player;
 mod store;
+mod text_audio;
 mod timeline_edit;
 mod workspace;
 
+pub use animation::{
+    AnimationProperty, CompositionKeyframe, KeyframeInterpolation, MAX_COMPOSITION_KEYFRAMES,
+    evaluate_property, frame_to_us, max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
+};
 pub use composition::{
     AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
-    MAX_COMPOSITION_DURATION_US, TextAlignment, TextClip, VideoClip, composition_canvas_size,
-    composition_frame_rate, import_composition_asset, parse_color,
+    CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
+    TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
+    import_composition_asset, parse_color,
 };
 pub use design::{
     DesignAnchor, DesignBoard, DesignComment, DesignCommentDraft, DesignCommentKind,
     DesignEventsPage, DesignFrame, DesignPlanRequest, DesignPresentRequest, DesignRevision,
     DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
+pub(crate) use media::extract_frame_png;
 pub use media::{FrameIndex, MediaInfo, hash_file, inspect_media, present_media};
-pub use media_server::RenderUploadHandle;
 pub use player::{Player, PlayerEvent, PlayerMedia};
 pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,
+};
+pub use text_audio::{
+    AudioAnchor, AudioAnchorKind, AudioTreatment, BackgroundStyle, DuckingSettings, FrameStyle,
+    GainPoint, OutlineStyle, PassageReviewState, ReviewIssue, ReviewRecord, ShadowStyle,
+    TEXT_AUDIO_SCHEMA_VERSION, TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty,
+    TextAnimationTarget, TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind,
+    TextPassage, TextRecipe, TextRole, TextToken, TextTreatment, TimingSource,
 };
 pub use timeline_edit::TimelineEdit;
 pub use workspace::TimelineDragMode;

@@ -74,6 +74,7 @@ fn is_known_surface(surface: &str) -> bool {
             | "editing-studio-project-picker"
             | "editing-studio-design"
             | "editing-studio-text-audio"
+            | "editing-studio-text-audio-compact"
             | "editing-studio-frame"
             | "editing-studio-video"
             | "editing-studio-timeline"
@@ -312,6 +313,8 @@ mod tests {
         assert!(is_known_surface("tools-recovery"));
         assert!(is_known_surface("tools-terminal"));
         assert!(is_known_surface("editing-studio-design"));
+        assert!(is_known_surface("editing-studio-text-audio"));
+        assert!(is_known_surface("editing-studio-text-audio-compact"));
         assert!(is_known_surface("tools-panel-bottom"));
         assert!(is_known_surface("tools-panel-right"));
         assert!(!is_known_surface("shell"));

@@ -3,6 +3,8 @@
 import { findExecutable, native, readJson, selectSession, submit, watch } from './agent-control/core.mjs';
 import { call, targets, screenshot } from './agent-control/cdp.mjs';
 import { runBrollCommand } from './agent-control/broll-commands.mjs';
+import { inspectFlow } from './agent-control/flow-commands.mjs';
+import { buildFlowBatchPlan } from './agent-control/flow-batch-plan.mjs';
 
 const options = {}, args = [];
 for (let index = 2; index < process.argv.length; index++) {
@@ -16,8 +18,12 @@ for (let index = 2; index < process.argv.length; index++) {
 
 async function run() {
   if (options.parseError) throw new Error(options.parseError);
-  const executable = await findExecutable(options.executable);
   const [action, ...values] = args;
+  if (action === 'flow-batch-plan') {
+    if (values.length !== 1) throw new Error('flow-batch-plan <lot.json>.');
+    return buildFlowBatchPlan(await readJson(values[0]));
+  }
+  const executable = await findExecutable(options.executable);
   const command = (command) => submit(executable, { command }, options);
   switch (action) {
     case 'status': case 'capabilities': if (values.length) break; return native(executable, ['desktop', action]);
@@ -29,6 +35,7 @@ async function run() {
     case 'select-project': if (values.length !== 1) break; return command({ action: 'select_project', project_id: values[0] });
     case 'studio': if (values.length < 1 || values.length > 2) break; return command({ action: 'studio_reveal', project_id: values[0], view: values[1] || 'design' });
     case 'browser': if (values.length !== 1) break; return command({ action: 'browser_navigate', url: values[0] });
+    case 'flow-inspect': if (values.length > 1) break; return inspectFlow(executable, values[0], options);
     case 'broll-catalog': case 'broll-search': case 'broll-open': case 'broll-results':
     case 'broll-inspect': case 'broll-collect': case 'broll-resume':
       return runBrollCommand(executable, action, values, options);
@@ -40,7 +47,7 @@ async function run() {
     case 'targets': if (values.length !== 1) break; return targets(executable, values[0]);
     case 'cdp': if (values.length !== 1) break; return call(executable, await readJson(values[0]));
     case 'screenshot': if (![2,3].includes(values.length)) break; return screenshot(executable, ...values);
-    case undefined: case 'help': return { schema_version: 1, commands: ['status', 'capabilities', 'call <request.json>', 'result <request_id>', 'cancel <request_id>', 'navigate <destination>', 'panel <tab>', 'select-project <project_id>', 'studio <project_id> [design|frame|video|timeline]', 'browser <url>', 'broll-search <pexels|pixabay|mixkit|coverr|openverse> <query> [--orientation horizontal|vertical|square] [--resolution 4k]', 'broll-catalog', 'broll-results <site> [target_id]', 'broll-collect <site> [target_id] [--scrolls 0..5]', 'broll-open <site> <observed_asset_url>', 'broll-inspect <site> [target_id]', 'broll-resume <site> [target_id]', 'browser-mode controlled|manual', 'message <text>', 'refresh', 'snapshot', 'watch [after_event_id] [--once]', 'targets <surface>', 'cdp <request.json>', 'screenshot <surface> <absolute.png>'], options: ['--agent-id', '--session-id|--window-session-id', '--browser-profile', '--orientation', '--resolution', '--limit', '--scrolls', '--output <new.json>', '--summary', '--executable'], guide: 'native/track-content-desktop/docs/agent-first/live-control.md' };
+    case undefined: case 'help': return { schema_version: 1, commands: ['status', 'capabilities', 'call <request.json>', 'result <request_id>', 'cancel <request_id>', 'navigate <destination>', 'panel <tab>', 'select-project <project_id>', 'studio <project_id> [design|frame|video|timeline|text_audio_workbench]', 'browser <url>', 'broll-search <pexels|pixabay|mixkit|coverr|openverse> <query> [--orientation horizontal|vertical|square] [--resolution 4k]', 'broll-catalog', 'broll-results <site> [target_id]', 'broll-collect <site> [target_id] [--scrolls 0..5]', 'broll-open <site> <observed_asset_url>', 'broll-inspect <site> [target_id]', 'broll-resume <site> [target_id]', 'flow-inspect [target_id] [--browser-profile Personnel] [--output new.json] [--summary]', 'flow-batch-plan <lot.json>', 'browser-mode controlled|manual', 'message <text>', 'refresh', 'snapshot', 'watch [after_event_id] [--once]', 'targets <surface>', 'cdp <request.json>', 'screenshot <surface> <absolute.png>'], options: ['--agent-id', '--session-id|--window-session-id', '--browser-profile', '--orientation', '--resolution', '--limit', '--scrolls', '--output <new.json>', '--summary', '--executable'], guide: 'native/track-content-desktop/docs/agent-first/live-control.md' };
   }
   throw new Error('Arguments invalides; consulter agent-control.mjs help.');
 }

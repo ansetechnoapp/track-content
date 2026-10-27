@@ -1,5 +1,7 @@
 # Sites et médias dans Track Content
 
+Pour la génération d’images Google Flow par l’interface CEF, suivre le [guide images Flow](google-flow-images.md) et le [skill des agents](../../../.agents/skills/google-flow-images/SKILL.md). Les paragraphes historiques d’indisponibilité des adaptateurs API ne décrivent pas ce parcours navigateur.
+
 ## Migration d’Outils web et HyperFrames — 24 octobre 2026
 
 **Outils web** et **HyperFrames Studio** s’ouvrent maintenant dans le shell **Navigateur** comme vues internes. Chacune utilise un enfant CEF avec profil persistant distinct (`tools-cef-profile` et `hyperframes-studio-cef-profile`) et un contrôle de navigation appliqué dans CEF. Outils conserve l’accès CDP, son contexte projet natif, les téléchargements et l’accusé `saved` obligatoire avant de changer de vue. HyperFrames conserve son identité de projet, son port loopback, ses téléchargements et son action de démarrage explicite. Les notifications d’erreur et erreurs d’état des trois surfaces s’affichent avec leur provenance dans le pied de page Navigateur déjà fermable. Les notifications restent jusqu’à fermeture; les erreurs d’état disparaissent à la résolution, et leur fermeture les masque seulement jusqu’à cette résolution. **Réessayer** ne s’affiche que pour une erreur Flow que l’action peut reprendre. Le Studio de montage garde WebView2 pour son lecteur; les paragraphes historiques plus bas décrivent l’architecture du 10 octobre, avant cette migration.

@@ -1597,6 +1597,7 @@ impl TrackContentApp {
             let mut project_open = false;
             let mut selected = None;
             let mut section = None;
+            let project_selector_was_open = self.shell.project_selector_popup_was_open;
             egui::TopBottomPanel::top("browser-global-project")
                 .frame(
                     egui::Frame::new()
@@ -1612,12 +1613,15 @@ impl TrackContentApp {
                             &self.project_catalog.registry_projects,
                             &self.shell.project_id,
                             &self.shell.project_title,
+                            &mut self.shell.project_selector_search_query,
+                            project_selector_was_open,
                             false,
                         );
                     });
                 });
             self.shell.primary_section_popup_open = primary_open;
             self.shell.active_project_selector_popup_open = project_open;
+            self.shell.project_selector_popup_was_open = project_open;
             if let Some(project) = selected {
                 self.activate_project_identity(
                     &project.project_id,
@@ -1646,6 +1650,8 @@ impl TrackContentApp {
         let active_project_id = self.shell.project_id.clone();
         #[cfg(windows)]
         let active_project_title = self.shell.project_title.clone();
+        #[cfg(windows)]
+        let project_selector_was_open = self.shell.project_selector_popup_was_open;
         let mut return_to_native_mode = false;
         let mut requested_studio = false;
         let mut requested_browser = false;
@@ -1707,6 +1713,8 @@ impl TrackContentApp {
                                 &projects,
                                 &active_project_id,
                                 &active_project_title,
+                                &mut self.shell.project_selector_search_query,
+                                project_selector_was_open,
                                 force_open_project_picker,
                             );
                             requested_active_project = selected_project;
@@ -1843,6 +1851,7 @@ impl TrackContentApp {
             });
         self.shell.primary_section_popup_open = primary_section_popup_open;
         self.shell.active_project_selector_popup_open = active_project_selector_popup_open;
+        self.shell.project_selector_popup_was_open = active_project_selector_popup_open;
         #[cfg(not(windows))]
         self.apply_application_menu_actions(ctx, menu_actions);
         #[cfg(not(windows))]
@@ -1990,6 +1999,8 @@ impl TrackContentApp {
         let active_project_id = self.shell.project_id.clone();
         #[cfg(windows)]
         let active_project_title = self.shell.project_title.clone();
+        #[cfg(windows)]
+        let project_selector_was_open = self.shell.project_selector_popup_was_open;
         #[cfg(all(windows, feature = "gui-diagnostics"))]
         let force_open_project_picker = std::mem::take(&mut self.diagnostic_open_project_picker);
         #[cfg(all(windows, not(feature = "gui-diagnostics")))]
@@ -2040,6 +2051,8 @@ impl TrackContentApp {
                             &projects,
                             &active_project_id,
                             &active_project_title,
+                            &mut self.shell.project_selector_search_query,
+                            project_selector_was_open,
                             force_open_project_picker,
                         );
                         requested_active_project = selected_project;
@@ -2063,6 +2076,7 @@ impl TrackContentApp {
         {
             self.shell.primary_section_popup_open = primary_section_popup_open;
             self.shell.active_project_selector_popup_open = active_project_selector_popup_open;
+            self.shell.project_selector_popup_was_open = active_project_selector_popup_open;
             if let Some(tab) = requested_work_panel_tab {
                 let was_tools_screen = self.tools_surface_active();
                 self.choose_right_panel_tab(tab, ctx);

@@ -1,5 +1,7 @@
 # Studio de montage — planche en modal gauche — 14 octobre 2026
 
+**Mise à jour du 26 octobre 2026 :** le modal occupe toute la largeur disponible du Studio, y compris l’inspecteur Commentaires, mais reste sous le shell global et avant les docks frères. La capture utilisateur de 1920 × 1032 sert de référence visuelle, pas d’instruction attachée. Le panneau intégré, le modal agrandi et les captures post-build sont documentés dans [la spécification du 26 octobre](implementation-spec-2026-10-26.md).
+
 ## Demande
 
 Conserver le contenu et les actions de **Frames de conception**, mais l’ouvrir en modal superposé à gauche. À l’ouverture du Studio, **Frame sélectionnée** devient la vue de travail par défaut.
@@ -107,4 +109,24 @@ La spécification conserve les actions existantes :
 La revue source confirme que seules les limites de la scrim et du panneau changent; les contrôles, les données de planche et le choix des colonnes restent inchangés. La [maquette](mockup-board-modal-confined-to-studio.png) a été comparée à la capture pré-correctif et au code pour vérifier que les contrôles et contenus visibles restent présents. La capture vidéo ne donne pas le hash de son build. **Aucune capture post-correctif n’a été produite; le rendu runtime du nouveau rectangle reste à qualifier.**
 
 `cargo check --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` passe via le scheduler partagé. `cargo test --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` passe : 370 réussis, 0 échec, 1 ignoré, y compris le test de bornes du voile et du modal. L’audit a également complété la variante `Screen::Browser` référencée par les modifications courantes et l’import `media_import` manquant dans un test Flow, qui empêchaient initialement la compilation des tests. `rustfmt --edition 2024 --config skip_children=true --check` et `git diff --check` passent sur les fichiers touchés. Cargo rapporte des avertissements sur les cibles `main.rs` dupliquées et des membres non utilisés dans `terminal.rs` et `sites/flow_browser`. Une instance Desktop lancée après la création du nouvel exécutable est ouverte, mais son rendu avec le dock CEF n’a pas été capturé; l’audit visuel de cette fenêtre reste donc à confirmer.
+
+## Mise à jour : le shell global reste hors du voile — 26 octobre 2026
+
+La règle du 14 octobre qui faisait remonter la scrim au haut du contenu egui est remplacée. La capture utilisateur du 26 octobre encadre le shell commun (menus, sélecteurs d’espace/projet et onglets) : les voiles de **Frames de conception** et de **Bibliothèque** restent désormais dans le rectangle du Studio, sous ce shell et avant le dock. Les coordonnées utilisent le viewport Studio réel, pas `ctx.content_rect()` seul. Le détail et les maquettes pré-code sont dans [l’audit de portée des overlays](../studio-overlay-scope-2026-10-26/README.md). Le comportement du build en fenêtre reste à qualifier; l’empreinte de la capture utilisateur est inconnue.
+
+## Vue intégrée à côté de l’aperçu et modal agrandi — 26 octobre 2026
+
+**Demande retenue :** rendre la planche de conception visible à côté de l’aperçu dans **Frame sélectionnée**; son icône **⛶ Agrandir** ouvre le modal, élargi à toute la largeur disponible du Studio.
+
+**Comparaison code/capture :** la capture live de [Frame sélectionnée](baseline-frame-selected-live-2026-10-26.png) vient du processus Desktop observé à 1920 × 1032, SHA-256 `D593B28747DE56B522D637C4DA06D97D1443703E9F6A305F3C927FEBC3E04D88`. Le code initial concordait sur l’aperçu, le zoom, la justification et les commentaires, mais plaçait le bouton **Frames de conception** à la place d’une liste visible. La capture utilisateur de [la planche ouverte](baseline-board-modal-user-2026-10-26.png) montre l’ancien panneau limité à environ 620 points. Le code final ajoute la liste à côté de l’aperçu et enlève ce plafond.
+
+Les [deux propositions grand écran](proposal-inline-board-2026-10-26.png) et [modal élargi](proposal-expanded-board-2026-10-26.png) utilisent les labels et les vignettes des captures fournies. Les variantes [compactes côte à côte](proposal-inline-board-compact-2026-10-26.png) et [modal](proposal-expanded-board-compact-2026-10-26.png) montrent 1280 × 800. Le [script reproductible](render-inline-modal-proposals-2026-10-26.mjs) construit les quatre images.
+
+Le panneau intégré réutilise les frames du `Workspace`; un clic sélectionne une révision sans fermer cette vue. **Agrandir** ouvre le modal existant. Celui-ci prend presque toute la largeur de la zone de travail du Studio, sous la navigation et avant les docks frères; ses commandes et sa fermeture gardent leur contrat. La sélection dans le modal ferme celui-ci comme aujourd’hui. La spécification détaillée est dans [implementation-spec-2026-10-26.md](implementation-spec-2026-10-26.md).
+
+**État : implémenté et compilé.** Les [captures intégrées post-build](capture-inline-1920x1032-post-build-2026-10-26.png) et [du modal agrandi](capture-modal-1920x1032-post-build-2026-10-26.png), plus la [capture compacte](capture-inline-1280x820-post-build-2026-10-26.png), vérifient l’emprise et la disposition. Le profil de capture est synthétique et ne contient pas la planche du projet; les compositions pré-code ci-dessus montrent les cartes remplies à partir des captures de référence. Le clic de sélection n’a pas été injecté dans une fenêtre; son chemin a été audité dans le code.
+
+## Audit et preuve sur le projet réel — 26 octobre 2026
+
+Le contrôle porte désormais le libellé visible **⛶ Agrandir**. En vue compacte, l’aperçu garde une hauteur minimale et le groupe empilé défile pour laisser la planche accessible. Les deux tests ciblés passent. Les captures du [projet réel en vue intégrée](capture-inline-real-project-1920x1032-post-build-2026-10-26.png), du [modal pleine largeur](capture-modal-real-project-1920x1032-post-build-2026-10-26.png), de la [sélection d’une autre carte](capture-inline-selection-real-project-1920x1032-post-build-2026-10-26.png) et du [défilement compact](capture-compact-scroll-real-project-1280x820-post-build-2026-10-26.png) viennent du binaire compilé, sur la planche approuvée révision 13 avec 12 frames. Le clic d’agrandissement et la sélection en ligne ont été faits dans la fenêtre native et vérifiés par l’état Desktop.
 

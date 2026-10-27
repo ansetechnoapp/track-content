@@ -1,0 +1,136 @@
+{
+  "format": "track-content-studio-pixi-render",
+  "schemaVersion": 1,
+  "runId": "272ab98e-a384-42e0-90fb-e899735ada08",
+  "projectId": "projet-777d310e-93ff-4e7c-b546-838c5ce79553",
+  "compositionId": "cf1e439b-6c9c-4f64-81d3-66bff70a1419",
+  "compositionRevision": 54,
+  "compositionName": "Montage des rushs",
+  "manifestSha256": "a7e640cc5892723062a1976c491713019c879173f71da9a9c60b1fd8206e8a2e",
+  "sourceAssets": [
+    {
+      "assetId": "ecae316e-c900-4836-b8de-cc84470428be",
+      "name": "snaptik_7688080020069240086_v3.mp4",
+      "sha256": "0a62a89b294448ebf2615540bce743f4dd10c4be1a9d0aed8622e51d43a0fc31",
+      "sizeBytes": 13173237
+    }
+  ],
+  "resolution": {
+    "width": 576,
+    "height": 1024
+  },
+  "frameRate": {
+    "numerator": 30,
+    "denominator": 1
+  },
+  "color": {
+    "primaries": "bt709",
+    "transfer": "bt709",
+    "matrix": "bt709",
+    "range": "limited"
+  },
+  "frameCount": 180,
+  "durationSeconds": 6,
+  "requestedRange": {
+    "startUs": 0,
+    "endUs": 6000000,
+    "renderedStartUs": 0,
+    "renderedEndUs": 6000000
+  },
+  "targetFrames": [
+    {
+      "timeUs": 2500000,
+      "frameIndex": 75,
+      "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-777d310e-93ff-4e7c-b546-838c5ce79553\\compositions\\cf1e439b-6c9c-4f64-81d3-66bff70a1419\\previews\\272ab98e-a384-42e0-90fb-e899735ada08\\frames\\frame-001.png",
+      "sizeBytes": 461822,
+      "sha256": "4bd1a1842bf89924da490471c57c4c2ba137c104d20c8fffae6e0dfd3d012488"
+    },
+    {
+      "timeUs": 4200000,
+      "frameIndex": 126,
+      "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-777d310e-93ff-4e7c-b546-838c5ce79553\\compositions\\cf1e439b-6c9c-4f64-81d3-66bff70a1419\\previews\\272ab98e-a384-42e0-90fb-e899735ada08\\frames\\frame-002.png",
+      "sizeBytes": 490754,
+      "sha256": "8161446a7c95dd369a44c7f5c320365ef569731bc766172353fc60a68192ee14"
+    },
+    {
+      "timeUs": 5000000,
+      "frameIndex": 150,
+      "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-777d310e-93ff-4e7c-b546-838c5ce79553\\compositions\\cf1e439b-6c9c-4f64-81d3-66bff70a1419\\previews\\272ab98e-a384-42e0-90fb-e899735ada08\\frames\\frame-003.png",
+      "sizeBytes": 479408,
+      "sha256": "97a19f309c61d7b7a53a65814718bc2031e5bbe25c075cd371af808f8f3223d9"
+    }
+  ],
+  "renderEngine": "PixiJS 8.19.0 / WebGL 2; WebCodecs VP8 → FFmpeg H.264",
+  "renderSurface": "tools_cef",
+  "renderTargetId": "7C807D228E6565274EE8F883470E3B28",
+  "pixiVersion": "8.19.0",
+  "webglBackend": "webgl2",
+  "rendererEncoder": {
+    "codec": "vp8",
+    "config": {
+      "alpha": "discard",
+      "bitrate": 4246733,
+      "bitrateMode": "variable",
+      "codec": "vp8",
+      "contentHint": "",
+      "framerate": 30,
+      "hardwareAcceleration": "no-preference",
+      "height": 1024,
+      "latencyMode": "quality",
+      "width": 576
+    },
+    "hardwareAccelerationRequested": "no-preference",
+    "hardwareAccelerationSelected": "non communiqué par WebCodecs"
+  },
+  "encoder": {
+    "codec": "h264",
+    "backend": "libopenh264",
+    "intermediateCodec": "vp8",
+    "mode": "bitrate",
+    "targetBitrate": 4246733
+  },
+  "audioTracks": [
+    {
+      "assetId": "ecae316e-c900-4836-b8de-cc84470428be",
+      "kind": "source_video",
+      "startUs": 0,
+      "sourceInUs": 0,
+      "durationUs": 6000000,
+      "gain": 1,
+      "fadeInUs": 0,
+      "fadeOutUs": 0,
+      "envelope": [],
+      "ducking": null
+    }
+  ],
+  "audioAnalysis": {
+    "integratedLoudnessLufs": -70,
+    "loudnessRangeLu": 0,
+    "truePeakDbfs": null,
+    "source": "ebur128_post_encode_mix"
+  },
+  "renderedVideo": {
+    "path": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\editing-studio\\projet-777d310e-93ff-4e7c-b546-838c5ce79553\\compositions\\cf1e439b-6c9c-4f64-81d3-66bff70a1419\\previews\\272ab98e-a384-42e0-90fb-e899735ada08\\preview.mp4",
+    "sizeBytes": 2650102,
+    "sha256": "0b0a608a2c8d2049b34d7d9bfb3f6cb7d18ddc09d4a95e33ac1311b608d33152",
+    "codec": "h264",
+    "pixelFormat": "yuv420p",
+    "frameRate": "30/1"
+  },
+  "rawIvf": {
+    "sizeBytes": 3074476,
+    "sha256": "935996be50a67a94a562f76fd9e967a8b45f7dae71a13f15085458ca872ca515",
+    "codec": "vp8"
+  },
+  "h264Intermediate": {
+    "sizeBytes": 2498950,
+    "sha256": "617d942457da36ecc068b4223cf89c37c30744710a5c1e89e05f4e421aefe11d",
+    "codec": "h264",
+    "container": "matroska",
+    "backend": "libopenh264"
+  },
+  "ffprobeVersion": "ffprobe version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2007-2026 the FFmpeg developers",
+  "startedAt": "2026-10-27T17:37:40.402Z",
+  "completedAt": "2026-10-27T17:38:31.775Z",
+  "status": "completed"
+}

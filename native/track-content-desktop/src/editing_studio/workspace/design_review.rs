@@ -14,6 +14,7 @@ use super::Workspace;
 pub struct DesignUiState {
     pub board_mode: bool,
     pub center_mode: bool,
+    availability_probe: bool,
     pub board: Option<DesignBoard>,
     pub comments: Vec<DesignComment>,
     pub selected_revision_id: String,
@@ -60,6 +61,7 @@ impl Default for DesignUiState {
         Self {
             board_mode: false,
             center_mode: false,
+            availability_probe: false,
             board: None,
             comments: Vec::new(),
             selected_revision_id: String::new(),
@@ -204,6 +206,32 @@ struct DesignDraftSaveResult {
 }
 
 impl Workspace {
+    pub fn ensure_design_board_loaded_for_availability(&mut self) {
+        let board_loaded_for_project = self
+            .design
+            .board
+            .as_ref()
+            .is_some_and(|board| board.project_id == self.project_id);
+        if self.project_id.is_empty()
+            || board_loaded_for_project
+            || self.design.loading
+            || self.design.error.is_some()
+        {
+            return;
+        }
+        self.design.availability_probe = true;
+        self.refresh_design(true);
+    }
+
+    pub fn design_availability_pending(&self) -> bool {
+        self.design.draft_dirty
+            || self.design.draft_save_rx.is_some()
+            || self.design.mutation_request.is_some()
+            || self.design.mutation_rx.is_some()
+            || (!self.design.selected_revision_id.is_empty()
+                && !self.design.draft_text.trim().is_empty())
+    }
+
     pub fn set_design_board_mode(&mut self, active: bool) {
         if self.design.board_mode == active {
             return;
@@ -227,7 +255,9 @@ impl Workspace {
 
     pub fn refresh_design(&mut self, force: bool) {
         if self.project_id.is_empty()
-            || (!self.design.board_mode && !self.design.center_mode)
+            || (!self.design.board_mode
+                && !self.design.center_mode
+                && !self.design.availability_probe)
             || self.design.load_rx.is_some()
             || (!force && self.design.refresh_at.elapsed() < Duration::from_secs(4))
         {
@@ -777,6 +807,8 @@ impl Workspace {
                 Ok(message) => {
                     self.design.load_rx = None;
                     self.design.loading = false;
+                    self.design.availability_probe = false;
+                    let availability_only = !self.design.board_mode && !self.design.center_mode;
                     if message.project_id == self.project_id
                         && message.project_generation == self.project_generation
                         && message.generation == self.design.load_generation
@@ -825,22 +857,25 @@ impl Workspace {
                                     self.design.refresh_at =
                                         Instant::now() - Duration::from_secs(5);
                                 }
-                                for revision in board
-                                    .scenes
-                                    .iter()
-                                    .flat_map(|scene| &scene.frames)
-                                    .map(|frame| &frame.current)
-                                {
-                                    self.queue_design_texture(&revision.revision_id, 320);
-                                }
-                                if !self.design.selected_revision_id.is_empty() {
-                                    self.queue_design_texture(
-                                        &self.design.selected_revision_id.clone(),
-                                        1800,
-                                    );
-                                }
-                                if let Some(previous) = self.design_selected_previous_revision() {
-                                    self.queue_design_texture(&previous, 900);
+                                if !availability_only {
+                                    for revision in board
+                                        .scenes
+                                        .iter()
+                                        .flat_map(|scene| &scene.frames)
+                                        .map(|frame| &frame.current)
+                                    {
+                                        self.queue_design_texture(&revision.revision_id, 320);
+                                    }
+                                    if !self.design.selected_revision_id.is_empty() {
+                                        self.queue_design_texture(
+                                            &self.design.selected_revision_id.clone(),
+                                            1800,
+                                        );
+                                    }
+                                    if let Some(previous) = self.design_selected_previous_revision()
+                                    {
+                                        self.queue_design_texture(&previous, 900);
+                                    }
                                 }
                             }
                             Err(error) => self.design.error = Some(error),
@@ -851,6 +886,7 @@ impl Workspace {
                 Err(TryRecvError::Disconnected) => {
                     self.design.load_rx = None;
                     self.design.loading = false;
+                    self.design.availability_probe = false;
                     self.design.error =
                         Some("Le chargement de la planche s’est interrompu.".into());
                 }

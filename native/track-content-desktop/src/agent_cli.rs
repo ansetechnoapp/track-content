@@ -91,6 +91,53 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::timeline_edit(request_path)
         }
+        [command, group, action]
+            if command == "editing-studio" && group == "text-audio" && action == "capabilities" =>
+        {
+            editing_studio::text_audio_capabilities()
+        }
+        [command, group, action, project_id, composition_id]
+            if command == "editing-studio" && group == "text-audio" && action == "show" =>
+        {
+            editing_studio::text_audio_show(project_id, composition_id, "0", "100")
+        }
+        [command, group, action, project_id, composition_id, offset, limit]
+            if command == "editing-studio" && group == "text-audio" && action == "show" =>
+        {
+            editing_studio::text_audio_show(project_id, composition_id, offset, limit)
+        }
+        [command, group, action, project_id, composition_id, offset, limit, script_offset, script_limit]
+            if command == "editing-studio" && group == "text-audio" && action == "show" =>
+        {
+            editing_studio::text_audio_show_paged(
+                project_id,
+                composition_id,
+                offset,
+                limit,
+                script_offset,
+                script_limit,
+            )
+        }
+        [command, group, action, project_id, composition_id]
+            if command == "editing-studio" && group == "text-audio" && action == "check" =>
+        {
+            editing_studio::text_audio_check(project_id, composition_id)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "text-audio" && action == "edit" =>
+        {
+            editing_studio::text_audio_edit(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "text-audio" && action == "preview" =>
+        {
+            editing_studio::text_audio_preview(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "text-audio" && action == "review" =>
+        {
+            editing_studio::text_audio_review(request_path)
+        }
         [command, action, project_id, version_id, offset, limit]
             if command == "editing-studio" && action == "comments" =>
         {

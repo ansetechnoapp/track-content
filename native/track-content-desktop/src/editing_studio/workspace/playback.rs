@@ -55,6 +55,7 @@ mod tests {
             .text_clips
             .push(crate::editing_studio::TextClip {
                 clip_id: "text".into(),
+                track_id: "track-1".into(),
                 start_us: 0,
                 duration_us: 100_000_000,
                 text: "Titre".into(),

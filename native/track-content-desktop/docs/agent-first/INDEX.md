@@ -31,6 +31,8 @@ Pour travailler avec la fenêtre ouverte, commencer par le [pilotage live et la 
 
 ## Règles d’usage
 
+Génération d’images : charger le [skill Google Flow](../../../../.agents/skills/google-flow-images/SKILL.md) et son [guide de commandes](../google-flow-images.md). `agent-control.mjs flow-inspect [target_id] --browser-profile Personnel` observe la page intégrée sans générer.
+
 - Utiliser la même CLI JSON depuis le terminal de l’agent; `--compact` réduit les espaces, tandis que les pages et résumés réduisent le contenu transmis.
 - `agent context`, `projects list` et `projects show` rafraîchissent automatiquement les identités depuis le registre avant de répondre; `projects sync` déclenche explicitement le même script contrôlé.
 - `--compact` ne résume pas les données et ne garantit pas une baisse notable des tokens. Pour limiter réellement le contexte, charger `tool <module-id>` à la demande, choisir `show --summary`, parcourir les pages, puis lire les artefacts par blocs.
@@ -49,6 +51,7 @@ Pour travailler avec la fenêtre ouverte, commencer par le [pilotage live et la 
 | Sujet | Source canonique |
 |---|---|
 | Parcours, bootstrap, exemples PowerShell et reprises | [`../agent-first-cli.md`](../agent-first-cli.md) |
+| Comprendre, composer, animer, écouter et revoir un passage Texte & audio | [`../agent-first-cli.md#atelier-texte--audio`](../agent-first-cli.md#atelier-texte--audio) |
 | Commandes, capacités et statuts des modules | [`../../src/tool_catalog.rs`](../../src/tool_catalog.rs), consultable dans l’application par `tools` et `tool <module-id>` |
 | Contrats JSON v1 | [`../../schemas/`](../../schemas/) |
 | Parité, limites et portes de validation | [`../tool-parity.md`](../tool-parity.md) |

@@ -8,28 +8,29 @@ use std::{
         mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use eframe::egui;
 use serde_json::{Value, json};
 
 use super::Workspace;
-use crate::editing_studio::{Composition, PlayerEvent, RenderUploadHandle, Version};
+use crate::editing_studio::{Composition, Version};
 
 pub struct CompositionRenderState {
     pub status: Option<CompositionRenderStatus>,
     receiver: Option<Receiver<RenderWorkerEvent>>,
     command_sender: Option<Sender<Value>>,
-    upload: Option<RenderUploadHandle>,
     manifest_path: Option<PathBuf>,
     raw_path: Option<PathBuf>,
     output_path: Option<PathBuf>,
     report_path: Option<PathBuf>,
+    worker_report_path: Option<PathBuf>,
     composition: Option<Composition>,
+    preview_spec: Option<PreviewSpec>,
+    preview_edit_revision: Option<u64>,
     cancelled: Option<Arc<AtomicBool>>,
-    player_start_pending: bool,
-    player_start_retry_at: Option<Instant>,
+    pending_full_render: Option<QueuedCompositionSnapshot>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -46,7 +47,69 @@ pub struct CompositionRenderStatus {
 enum RenderWorkerEvent {
     Ready,
     Progress(String),
-    Finished(Result<Version, String>),
+    Finished(Result<RenderWorkerResult, String>),
+}
+
+#[derive(Clone, Debug)]
+struct PreviewSpec {
+    desktop_session_id: String,
+    start_us: i64,
+    end_us: i64,
+    frame_times_us: Vec<i64>,
+}
+
+#[derive(Clone, Debug)]
+struct QueuedCompositionSnapshot {
+    project_id: String,
+    composition_id: String,
+    revision: u64,
+    edit_revision: u64,
+}
+
+impl QueuedCompositionSnapshot {
+    fn matches(
+        &self,
+        project_id: &str,
+        composition_id: &str,
+        revision: u64,
+        edit_revision: u64,
+    ) -> bool {
+        self.project_id == project_id
+            && self.composition_id == composition_id
+            && self.revision == revision
+            && self.edit_revision == edit_revision
+    }
+
+    fn matches_workspace(&self, workspace: &Workspace) -> bool {
+        workspace
+            .composition
+            .active
+            .as_ref()
+            .is_some_and(|composition| {
+                !workspace.composition.dirty
+                    && !workspace.composition.saving
+                    && !workspace.composition.loading
+                    && composition.project_id == workspace.project_id
+                    && self.matches(
+                        &workspace.project_id,
+                        &composition.composition_id,
+                        composition.revision,
+                        workspace.composition.edit_revision(),
+                    )
+            })
+    }
+}
+
+#[derive(Clone, Debug)]
+enum RenderWorkerResult {
+    Published(Version),
+    Preview,
+}
+
+#[derive(Clone, Debug)]
+struct PreviewHandle {
+    pub run_id: String,
+    pub report_path: PathBuf,
 }
 
 impl Default for CompositionRenderState {
@@ -55,25 +118,44 @@ impl Default for CompositionRenderState {
             status: None,
             receiver: None,
             command_sender: None,
-            upload: None,
             manifest_path: None,
             raw_path: None,
             output_path: None,
             report_path: None,
+            worker_report_path: None,
             composition: None,
+            preview_spec: None,
+            preview_edit_revision: None,
             cancelled: None,
-            player_start_pending: false,
-            player_start_retry_at: None,
+            pending_full_render: None,
         }
     }
 }
 
 impl CompositionRenderState {
     pub fn running(&self) -> bool {
-        self.status.as_ref().is_some_and(|status| status.running)
+        self.pending_full_render.is_some()
+            || self.status.as_ref().is_some_and(|status| status.running)
+    }
+
+    pub fn has_pending_full_render(&self) -> bool {
+        self.pending_full_render.is_some()
+    }
+
+    fn queue_full_render(&mut self, snapshot: QueuedCompositionSnapshot) -> Result<(), String> {
+        if self.running() {
+            return Err("Un rendu est déjà en cours dans ce Studio.".into());
+        }
+        self.pending_full_render = Some(snapshot);
+        self.status = Some(CompositionRenderStatus {
+            message: "Ouverture de la surface Outils web pour le rendu…".into(),
+            ..CompositionRenderStatus::default()
+        });
+        Ok(())
     }
 
     pub fn set_start_error(&mut self, error: String) {
+        self.pending_full_render = None;
         self.status = Some(CompositionRenderStatus {
             message: "Le rendu n’a pas démarré.".into(),
             error: Some(error),
@@ -82,6 +164,46 @@ impl CompositionRenderState {
     }
 
     pub fn start(&mut self, workspace: &mut Workspace) -> Result<(), String> {
+        self.start_with_preview(workspace, None).map(|_| ())
+    }
+
+    pub fn start_queued_full_render(&mut self, workspace: &mut Workspace) -> Result<bool, String> {
+        let Some(snapshot) = self.pending_full_render.take() else {
+            return Ok(false);
+        };
+        if !snapshot.matches_workspace(workspace) {
+            let error = "Le projet ou le montage a changé avant le démarrage du rendu; le rendu a été annulé.";
+            self.set_start_error(error.into());
+            return Err(error.into());
+        }
+        self.status = None;
+        self.start(workspace)?;
+        Ok(true)
+    }
+
+    fn start_preview(
+        &mut self,
+        workspace: &mut Workspace,
+        desktop_session_id: &str,
+        start_us: i64,
+        end_us: i64,
+        frame_times_us: Vec<i64>,
+    ) -> Result<PreviewHandle, String> {
+        let preview = PreviewSpec {
+            desktop_session_id: desktop_session_id.to_owned(),
+            start_us,
+            end_us,
+            frame_times_us,
+        };
+        let handle = self.start_with_preview(workspace, Some(preview))?;
+        handle.ok_or("Le moteur n’a pas préparé le rendu d’aperçu demandé.".into())
+    }
+
+    fn start_with_preview(
+        &mut self,
+        workspace: &mut Workspace,
+        preview_spec: Option<PreviewSpec>,
+    ) -> Result<Option<PreviewHandle>, String> {
         if self.running() {
             return Err("Un rendu est déjà en cours dans ce Studio.".into());
         }
@@ -107,9 +229,18 @@ impl CompositionRenderState {
         }
         composition.validate()?;
         validate_render_limits(&composition)?;
-        if composition.video_clips.is_empty() && composition.text_clips.is_empty() {
-            return Err("Ajoute une vidéo ou un titre avant de lancer le rendu.".into());
+        if let Some(preview) = &preview_spec {
+            validate_preview_range(&composition, preview)?;
         }
+        if composition.video_clips.is_empty()
+            && composition.image_clips.is_empty()
+            && composition.text_clips.is_empty()
+        {
+            return Err("Ajoute une image, une vidéo ou un titre avant de lancer le rendu.".into());
+        }
+        let preview_edit_revision = preview_spec
+            .as_ref()
+            .map(|_| workspace.composition.edit_revision());
 
         let run_id = uuid::Uuid::new_v4().to_string();
         let desktop = crate::desktop_data::root()?;
@@ -118,18 +249,35 @@ impl CompositionRenderState {
             .join(safe_component(&composition.project_id)?)
             .join("compositions")
             .join(safe_component(&composition.composition_id)?);
-        let export_dir = composition_root.join("exports");
-        std::fs::create_dir_all(&export_dir)
+        let output_dir = if preview_spec.is_some() {
+            composition_root.join("previews").join(&run_id)
+        } else {
+            composition_root.join("exports")
+        };
+        std::fs::create_dir_all(&output_dir)
             .map_err(|error| format!("Impossible de préparer le dossier des rendus : {error}"))?;
         std::fs::create_dir_all(&composition_root)
             .map_err(|error| format!("Impossible de préparer le dossier du montage : {error}"))?;
 
         let stem = safe_file_stem(&composition.name);
         let suffix = &run_id[..8];
-        let manifest_path = export_dir.join(format!(".{run_id}.manifest.json"));
-        let raw_path = export_dir.join(format!(".{run_id}.h264"));
-        let output_path = export_dir.join(format!("{stem}-{suffix}.mp4"));
-        let report_path = export_dir.join(format!("{stem}-{suffix}.render.json"));
+        let manifest_path = output_dir.join(format!(".{run_id}.manifest.json"));
+        let raw_path = output_dir.join(format!(".{run_id}.ivf"));
+        let output_path = if preview_spec.is_some() {
+            output_dir.join("preview.mp4")
+        } else {
+            output_dir.join(format!("{stem}-{suffix}.mp4"))
+        };
+        let report_path = if preview_spec.is_some() {
+            output_dir.join("report.json")
+        } else {
+            output_dir.join(format!("{stem}-{suffix}.render.json"))
+        };
+        let worker_report_path = if preview_spec.is_some() {
+            output_dir.join(format!(".{run_id}.worker-report.json"))
+        } else {
+            report_path.clone()
+        };
         let manifest = serde_json::to_vec(&composition)
             .map_err(|error| format!("Impossible de préparer le manifeste du rendu : {error}"))?;
         std::fs::OpenOptions::new()
@@ -144,22 +292,14 @@ impl CompositionRenderState {
         #[cfg(not(windows))]
         {
             let _ = std::fs::remove_file(&manifest_path);
-            return Err("Le rendu WebGL 2/WebCodecs du lecteur intégré est disponible dans l’application Desktop Windows.".into());
+            return Err("Le rendu WebGL 2/WebCodecs dans la surface CEF Outils web est disponible dans l’application Desktop Windows.".into());
         }
 
         #[cfg(windows)]
         {
-            let upload = match workspace.player.begin_render_upload(&raw_path) {
-                Ok(upload) => upload,
-                Err(error) => {
-                    let _ = std::fs::remove_file(&manifest_path);
-                    return Err(error);
-                }
-            };
             let executable = match std::env::current_exe() {
                 Ok(path) => path,
                 Err(error) => {
-                    workspace.player.remove_render_upload(&upload, true);
                     let _ = std::fs::remove_file(&manifest_path);
                     return Err(format!(
                         "Impossible de localiser l’application Desktop : {error}"
@@ -169,14 +309,12 @@ impl CompositionRenderState {
             let root = match crate::script_bridge::distribution_root(&executable) {
                 Ok(root) => root,
                 Err(error) => {
-                    workspace.player.remove_render_upload(&upload, true);
                     let _ = std::fs::remove_file(&manifest_path);
                     return Err(error);
                 }
             };
             let runner = root.join("tools/studio-composition-render.mjs");
             if !runner.is_file() {
-                workspace.player.remove_render_upload(&upload, true);
                 let _ = std::fs::remove_file(&manifest_path);
                 return Err(format!(
                     "Le moteur de rendu du Studio est absent : {}.",
@@ -189,7 +327,6 @@ impl CompositionRenderState {
             } else if cfg!(debug_assertions) {
                 PathBuf::from("node")
             } else {
-                workspace.player.remove_render_upload(&upload, true);
                 let _ = std::fs::remove_file(&manifest_path);
                 return Err("Le runtime Node.js embarqué du Studio est absent du paquet.".into());
             };
@@ -197,7 +334,6 @@ impl CompositionRenderState {
             let (command_sender, command_receiver) = mpsc::channel();
             let cancelled = Arc::new(AtomicBool::new(false));
             let worker_cancelled = Arc::clone(&cancelled);
-            let worker_upload = upload.clone();
             let worker_desktop = desktop.clone();
             let worker_root = root.clone();
             let worker_runner = runner.clone();
@@ -205,10 +341,11 @@ impl CompositionRenderState {
             let worker_manifest = manifest_path.clone();
             let worker_raw = raw_path.clone();
             let worker_output = output_path.clone();
-            let worker_report = report_path.clone();
+            let worker_report = worker_report_path.clone();
             let worker_project = composition.project_id.clone();
             let worker_name = composition.name.clone();
             let worker_run_id = run_id.clone();
+            let worker_preview = preview_spec.clone();
             let worker_executable = executable.clone();
             let spawn_result = thread::Builder::new()
                 .name("studio-composition-render".into())
@@ -226,19 +363,18 @@ impl CompositionRenderState {
                         worker_run_id,
                         worker_project,
                         worker_name,
-                        worker_upload,
+                        worker_preview,
                         worker_cancelled,
                         command_receiver,
                         event_sender,
                     );
                 });
             if let Err(error) = spawn_result {
-                workspace.player.remove_render_upload(&upload, true);
                 let _ = std::fs::remove_file(&manifest_path);
                 return Err(format!("Impossible de lancer le moteur de rendu : {error}"));
             }
             self.status = Some(CompositionRenderStatus {
-                run_id,
+                run_id: run_id.clone(),
                 running: true,
                 progress: 0.0,
                 message: "Préparation du rendu et réservation des ressources…".into(),
@@ -248,20 +384,30 @@ impl CompositionRenderState {
             });
             self.receiver = Some(receiver);
             self.command_sender = Some(command_sender);
-            self.upload = Some(upload);
             self.manifest_path = Some(manifest_path);
             self.raw_path = Some(raw_path);
             self.output_path = Some(output_path);
-            self.report_path = Some(report_path);
+            self.report_path = Some(report_path.clone());
+            self.worker_report_path = Some(worker_report_path);
             self.composition = Some(composition);
+            self.preview_spec = preview_spec.clone();
+            self.preview_edit_revision = preview_edit_revision;
             self.cancelled = Some(cancelled);
-            self.player_start_pending = false;
-            self.player_start_retry_at = None;
-            Ok(())
+            Ok(preview_spec.map(|_| PreviewHandle {
+                run_id,
+                report_path,
+            }))
         }
     }
 
-    pub fn cancel(&mut self, player: &mut crate::editing_studio::Player) {
+    pub fn cancel(&mut self) {
+        if self.pending_full_render.take().is_some() {
+            self.status = Some(CompositionRenderStatus {
+                message: "Rendu annulé.".into(),
+                ..CompositionRenderStatus::default()
+            });
+            return;
+        }
         let Some(status) = self.status.as_mut().filter(|status| status.running) else {
             return;
         };
@@ -270,143 +416,150 @@ impl CompositionRenderState {
         }
         status.cancel_requested = true;
         status.message = "Annulation du rendu…".into();
-        self.player_start_pending = false;
-        self.player_start_retry_at = None;
         if let Some(cancelled) = &self.cancelled {
             cancelled.store(true, Ordering::Release);
         }
-        #[cfg(windows)]
-        player.cancel_composition_render(&status.run_id);
         if let Some(sender) = &self.command_sender {
             let _ = sender.send(json!({"type":"cancel"}));
         }
     }
 
-    pub fn handle_player_event(
-        &mut self,
-        player: &mut crate::editing_studio::Player,
-        event: &PlayerEvent,
-    ) {
-        let Some(active_run_id) = self
-            .status
-            .as_ref()
-            .filter(|status| status.running)
-            .map(|status| status.run_id.clone())
-        else {
-            return;
-        };
-        match event {
-            PlayerEvent::RenderProgress {
-                run_id,
-                frame,
-                frames,
-                ..
-            } if run_id == &active_run_id && *frames > 0 => {
-                if let Some(status) = self.status.as_mut() {
-                    status.progress = (*frame as f32 / *frames as f32).clamp(0.0, 0.96);
-                    status.message = format!("Encodage de l’image {frame} sur {frames}…");
-                }
-            }
-            PlayerEvent::RenderComplete {
-                run_id,
-                frame_count,
-                width,
-                height,
-                fps_num,
-                fps_den,
-                pixi_version,
-                backend,
-                encoder,
-                hardware_acceleration_requested,
-                hardware_acceleration_selected,
-                ..
-            } if run_id == &active_run_id => {
-                let snapshot = self.upload.as_ref().map(RenderUploadHandle::snapshot);
-                let error = snapshot
-                    .and_then(|snapshot| {
-                        if snapshot.completed && snapshot.bytes > 0 && snapshot.error.is_none() {
-                            None
-                        } else {
-                            Some(snapshot.error.unwrap_or_else(|| {
-                                "Le lecteur n’a pas confirmé le flux vidéo complet.".into()
-                            }))
-                        }
-                    })
-                    .or_else(|| Some("Le flux vidéo temporaire du rendu a disparu.".into()));
-                if let Some(error) = error {
-                    self.abort_with_error(player, error);
-                    return;
-                }
-                if let Some(status) = self.status.as_mut() {
-                    status.progress = 0.97;
-                    status.message =
-                        "Assemblage de la vidéo, mixage audio et vérification complète…".into();
-                }
-                let receipt = json!({
-                    "type": "rendered",
-                    "runId": run_id,
-                    "renderer": {
-                        "frameCount": frame_count,
-                        "width": width,
-                        "height": height,
-                        "fpsNum": fps_num,
-                        "fpsDen": fps_den,
-                        "pixiVersion": pixi_version,
-                        "backend": backend,
-                        "encoder": encoder,
-                        "hardwareAccelerationRequested": hardware_acceleration_requested,
-                        "hardwareAccelerationSelected": hardware_acceleration_selected
-                    }
-                });
-                if self
-                    .command_sender
-                    .as_ref()
-                    .is_none_or(|sender| sender.send(receipt).is_err())
-                {
-                    self.abort_with_error(player, "Le superviseur du rendu ne répond plus.".into());
-                }
-            }
-            PlayerEvent::RenderError {
-                run_id, message, ..
-            } if run_id == &active_run_id => {
-                let is_cancelled = self
-                    .status
-                    .as_ref()
-                    .is_some_and(|status| status.cancel_requested);
-                if !is_cancelled {
-                    self.abort_with_error(player, message.clone());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn abort_with_error(&mut self, player: &mut crate::editing_studio::Player, error: String) {
+    fn abort_with_error(&mut self, error: String) {
         let Some(status) = self.status.as_mut().filter(|status| status.running) else {
             return;
         };
         status.error = Some(error);
         status.message = "Le rendu s’interrompt après une erreur…".into();
-        self.player_start_pending = false;
-        self.player_start_retry_at = None;
         if let Some(cancelled) = &self.cancelled {
             cancelled.store(true, Ordering::Release);
         }
-        #[cfg(windows)]
-        player.cancel_composition_render(&status.run_id);
         if let Some(sender) = &self.command_sender {
             let _ = sender.send(json!({"type":"cancel"}));
         }
     }
 
+    fn publish_preview_report(&self) -> Result<(), String> {
+        let (Some(worker_path), Some(public_path)) =
+            (self.worker_report_path.as_ref(), self.report_path.as_ref())
+        else {
+            return Err("Le reçu du preview n’a pas de destination vérifiée.".into());
+        };
+        let bytes = std::fs::read(worker_path)
+            .map_err(|error| format!("Reçu interne du preview inaccessible : {error}"))?;
+        let run_id = self
+            .status
+            .as_ref()
+            .map(|status| status.run_id.as_str())
+            .unwrap_or("preview");
+        let temporary_path = public_path.with_file_name(format!(".{run_id}.publish.tmp"));
+        let result = (|| {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary_path)
+                .map_err(|error| format!("Impossible de préparer le reçu du preview : {error}"))?;
+            file.write_all(&bytes)
+                .and_then(|_| file.sync_all())
+                .map_err(|error| format!("Impossible d’écrire le reçu du preview : {error}"))?;
+            std::fs::rename(&temporary_path, public_path).map_err(|error| {
+                format!("Impossible de publier le reçu validé du preview : {error}")
+            })
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary_path);
+        }
+        result
+    }
+
+    fn write_preview_failure(&self, message: &str) {
+        let (Some(preview), Some(composition), Some(path)) = (
+            self.preview_spec.as_ref(),
+            self.composition.as_ref(),
+            self.report_path.as_ref(),
+        ) else {
+            return;
+        };
+        let report = json!({
+            "status": if message == "Rendu annulé." { "cancelled" } else { "error" },
+            "runId": self.status.as_ref().map(|status| status.run_id.as_str()),
+            "projectId": composition.project_id,
+            "compositionId": composition.composition_id,
+            "compositionRevision": composition.revision,
+            "requestedRange": {"startUs": preview.start_us, "endUs": preview.end_us},
+            "error": message,
+        });
+        if let Ok(bytes) = serde_json::to_vec_pretty(&report) {
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+
+    fn preview_stale_reason(&self, workspace: &Workspace) -> Option<String> {
+        if self.preview_spec.is_none() {
+            return None;
+        }
+        let (Some(started), Some(started_edit_revision)) =
+            (self.composition.as_ref(), self.preview_edit_revision)
+        else {
+            return Some("le snapshot initial du preview est absent".into());
+        };
+        let Some(current) = workspace.composition.active.as_ref() else {
+            return Some("la composition active a disparu".into());
+        };
+        let current_edit_revision = workspace.composition.edit_revision();
+        if preview_snapshot_is_current(
+            started,
+            started_edit_revision,
+            &workspace.project_id,
+            Some(current),
+            current_edit_revision,
+            workspace.composition.dirty,
+            workspace.composition.saving,
+            workspace.composition.loading,
+        ) {
+            return None;
+        }
+        if workspace.composition.dirty {
+            return Some("la composition est devenue modifiée localement".into());
+        }
+        if workspace.composition.saving {
+            return Some("une sauvegarde de composition est en cours".into());
+        }
+        if workspace.composition.loading {
+            return Some("un chargement de composition est en cours".into());
+        }
+        if started.project_id != workspace.project_id || started.project_id != current.project_id {
+            return Some(format!(
+                "le projet actif a changé ({} → {})",
+                started.project_id, workspace.project_id
+            ));
+        }
+        if started.composition_id != current.composition_id {
+            return Some(format!(
+                "la composition active a changé ({} → {})",
+                started.composition_id, current.composition_id
+            ));
+        }
+        if started.revision != current.revision {
+            return Some(format!(
+                "la révision persistée a changé ({} → {})",
+                started.revision, current.revision
+            ));
+        }
+        if started_edit_revision != current_edit_revision {
+            return Some(format!(
+                "la génération d’édition a changé ({started_edit_revision} → {current_edit_revision})"
+            ));
+        }
+        Some("l’état actif ne correspond pas au snapshot initial".into())
+    }
+
     pub fn poll(&mut self, workspace: &mut Workspace, ctx: &egui::Context) {
-        #[cfg(windows)]
-        if self.player_start_pending
-            && self
-                .player_start_retry_at
-                .is_none_or(|deadline| Instant::now() >= deadline)
+        if self.running()
+            && let Some(reason) = self.preview_stale_reason(workspace)
         {
-            self.try_start_player(workspace, ctx);
+            self.abort_with_error(format!(
+                "La composition a changé pendant le preview; son résultat est invalidé : {reason}."
+            ));
         }
         if self.receiver.is_none() {
             return;
@@ -415,11 +568,8 @@ impl CompositionRenderState {
             let next = self.receiver.as_ref().map(Receiver::try_recv);
             match next {
                 Some(Ok(RenderWorkerEvent::Ready)) => {
-                    #[cfg(windows)]
-                    {
-                        self.player_start_pending = true;
-                        self.player_start_retry_at = None;
-                        self.try_start_player(workspace, ctx);
+                    if let Some(status) = self.status.as_mut() {
+                        status.message = "Rendu PixiJS dans la surface CEF Outils web…".into();
                     }
                     ctx.request_repaint();
                 }
@@ -430,16 +580,20 @@ impl CompositionRenderState {
                     }
                     ctx.request_repaint();
                 }
-                Some(Ok(RenderWorkerEvent::Finished(result))) => {
+                Some(Ok(RenderWorkerEvent::Finished(mut result))) => {
+                    if matches!(&result, Ok(RenderWorkerResult::Preview)) {
+                        if let Some(reason) = self.preview_stale_reason(workspace) {
+                            result = Err(format!(
+                                "La composition a changé pendant le preview; son résultat est invalidé : {reason}."
+                            ));
+                        } else if let Err(error) = self.publish_preview_report() {
+                            result = Err(error);
+                        }
+                    }
+                    let is_preview = self.preview_spec.is_some();
                     self.receiver = None;
                     self.command_sender = None;
                     self.cancelled = None;
-                    if let Some(upload) = self.upload.take() {
-                        match &result {
-                            Ok(_) => workspace.player.remove_render_upload(&upload, false),
-                            Err(_) => workspace.player.remove_render_upload(&upload, true),
-                        }
-                    }
                     if let Some(path) = self.manifest_path.take() {
                         let _ = std::fs::remove_file(path);
                     }
@@ -450,9 +604,17 @@ impl CompositionRenderState {
                         if let Some(path) = self.output_path.as_ref() {
                             let _ = std::fs::remove_file(path);
                         }
-                        if let Some(path) = self.report_path.as_ref() {
+                        if self.preview_spec.is_none()
+                            && let Some(path) = self.report_path.as_ref()
+                        {
                             let _ = std::fs::remove_file(path);
                         }
+                        let reported_error = self
+                            .status
+                            .as_ref()
+                            .and_then(|status| status.error.as_deref())
+                            .unwrap_or(error);
+                        self.write_preview_failure(reported_error);
                         if let Some(status) = self.status.as_mut() {
                             status.running = false;
                             if status.cancel_requested {
@@ -463,31 +625,54 @@ impl CompositionRenderState {
                                 status.error.get_or_insert_with(|| error.clone());
                             }
                         }
-                    } else if let Ok(version) = result {
+                    } else if let Ok(result) = result {
                         if let Some(status) = self.status.as_mut() {
                             status.running = false;
                             status.progress = 1.0;
-                            status.message =
-                                "Rendu vérifié et ajouté à la bibliothèque Rendus.".into();
                             status.error = None;
-                            status.completed_version = Some(version.clone());
+                            match result {
+                                RenderWorkerResult::Published(version) => {
+                                    status.message =
+                                        "Rendu vérifié et ajouté à la bibliothèque Rendus.".into();
+                                    status.completed_version = Some(version);
+                                    workspace.notice = Some(
+                                        "Le rendu a été vérifié et ajouté à la bibliothèque Rendus.".into(),
+                                    );
+                                    workspace.refresh(true);
+                                }
+                                RenderWorkerResult::Preview => {
+                                    status.message =
+                                        "Aperçu ciblé vérifié et prêt dans le dossier du projet."
+                                            .into();
+                                    workspace.notice = Some(status.message.clone());
+                                }
+                            }
                         }
-                        workspace.notice = Some(
-                            "Le rendu a été vérifié et ajouté à la bibliothèque Rendus.".into(),
-                        );
-                        workspace.refresh(true);
+                    }
+                    if is_preview && let Some(path) = self.worker_report_path.as_ref() {
+                        let _ = std::fs::remove_file(path);
                     }
                     self.output_path = None;
                     self.report_path = None;
+                    self.worker_report_path = None;
                     self.raw_path = None;
                     self.composition = None;
-                    self.player_start_pending = false;
-                    self.player_start_retry_at = None;
+                    self.preview_spec = None;
+                    self.preview_edit_revision = None;
                     ctx.request_repaint();
                     return;
                 }
                 Some(Err(TryRecvError::Disconnected)) | None => {
                     self.receiver = None;
+                    self.write_preview_failure("Le superviseur du rendu s’est interrompu.");
+                    if let Some(path) = self.worker_report_path.take() {
+                        if self.preview_spec.is_some() {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    }
+                    self.preview_spec = None;
+                    self.composition = None;
+                    self.preview_edit_revision = None;
                     if let Some(status) = self.status.as_mut().filter(|status| status.running) {
                         status.running = false;
                         status.message = "Le superviseur du rendu s’est interrompu.".into();
@@ -503,54 +688,52 @@ impl CompositionRenderState {
             }
         }
     }
-
-    #[cfg(windows)]
-    fn try_start_player(&mut self, workspace: &mut Workspace, ctx: &egui::Context) {
-        if !self.running()
-            || self
-                .status
-                .as_ref()
-                .is_some_and(|status| status.cancel_requested)
-        {
-            self.player_start_pending = false;
-            return;
-        }
-        let (Some(composition), Some(upload), Some(status)) = (
-            self.composition.as_ref(),
-            self.upload.as_ref(),
-            self.status.as_ref(),
-        ) else {
-            return;
-        };
-        match workspace
-            .player
-            .start_composition_render(composition, upload.url(), &status.run_id)
-        {
-            Ok(()) => {
-                self.player_start_pending = false;
-                self.player_start_retry_at = None;
-                if let Some(status) = self.status.as_mut() {
-                    status.message = "Le lecteur prépare les images WebGL 2…".into();
-                }
-            }
-            Err(error)
-                if error.contains("encore en préparation") || error.contains("n’est pas prêt") =>
-            {
-                self.player_start_retry_at = Some(Instant::now() + Duration::from_millis(250));
-                if let Some(status) = self.status.as_mut() {
-                    status.message = error;
-                }
-                ctx.request_repaint_after(Duration::from_millis(250));
-            }
-            Err(error) => self.abort_with_error(&mut workspace.player, error),
-        }
-    }
 }
 
 impl Workspace {
     pub fn start_composition_render(&mut self) -> Result<(), String> {
+        let snapshot =
+            self.composition
+                .active
+                .as_ref()
+                .map(|composition| QueuedCompositionSnapshot {
+                    project_id: self.project_id.clone(),
+                    composition_id: composition.composition_id.clone(),
+                    revision: composition.revision,
+                    edit_revision: self.composition.edit_revision(),
+                });
         let mut state = std::mem::take(&mut self.composition_render);
-        let result = state.start(self);
+        let result = snapshot
+            .ok_or_else(|| "Crée ou sélectionne un montage avant de le rendre.".to_owned())
+            .and_then(|snapshot| state.queue_full_render(snapshot));
+        if let Err(error) = &result {
+            state.set_start_error(error.clone());
+        }
+        self.composition_render = state;
+        result
+    }
+
+    pub fn start_queued_composition_render(&mut self) -> Result<bool, String> {
+        let mut state = std::mem::take(&mut self.composition_render);
+        let result = state.start_queued_full_render(self);
+        if let Err(error) = &result {
+            state.set_start_error(error.clone());
+        }
+        self.composition_render = state;
+        result
+    }
+
+    pub fn start_composition_preview(
+        &mut self,
+        desktop_session_id: &str,
+        start_us: i64,
+        end_us: i64,
+        frame_times_us: Vec<i64>,
+    ) -> Result<(String, PathBuf), String> {
+        let mut state = std::mem::take(&mut self.composition_render);
+        let result = state
+            .start_preview(self, desktop_session_id, start_us, end_us, frame_times_us)
+            .map(|handle| (handle.run_id, handle.report_path));
         if let Err(error) = &result {
             state.set_start_error(error.clone());
         }
@@ -559,20 +742,37 @@ impl Workspace {
     }
 
     pub fn cancel_composition_render(&mut self) {
-        self.composition_render.cancel(&mut self.player);
+        self.composition_render.cancel();
     }
 
-    pub(super) fn poll_composition_render(&mut self, ctx: &egui::Context) {
+    pub fn poll_composition_render(&mut self, ctx: &egui::Context) {
         let mut state = std::mem::take(&mut self.composition_render);
         state.poll(self, ctx);
         self.composition_render = state;
     }
+}
 
-    pub(super) fn handle_composition_render_player_event(&mut self, event: &PlayerEvent) {
-        let mut state = std::mem::take(&mut self.composition_render);
-        state.handle_player_event(&mut self.player, event);
-        self.composition_render = state;
-    }
+fn preview_snapshot_is_current(
+    started: &Composition,
+    started_edit_revision: u64,
+    current_project_id: &str,
+    current: Option<&Composition>,
+    current_edit_revision: u64,
+    dirty: bool,
+    saving: bool,
+    loading: bool,
+) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    !dirty
+        && !saving
+        && !loading
+        && started.project_id == current_project_id
+        && started.project_id == current.project_id
+        && started.composition_id == current.composition_id
+        && started.revision == current.revision
+        && started_edit_revision == current_edit_revision
 }
 
 struct WorkerPaths {
@@ -596,7 +796,7 @@ fn supervise_render(
     run_id: String,
     project_id: String,
     name: String,
-    upload: RenderUploadHandle,
+    preview_spec: Option<PreviewSpec>,
     cancelled: Arc<AtomicBool>,
     commands: Receiver<Value>,
     events: Sender<RenderWorkerEvent>,
@@ -617,7 +817,7 @@ fn supervise_render(
         &run_id,
         &project_id,
         &name,
-        &upload,
+        preview_spec.as_ref(),
         &cancelled,
         commands,
         &events,
@@ -632,6 +832,15 @@ fn supervise_render(
     let _ = events.send(RenderWorkerEvent::Finished(result));
 }
 
+fn add_preview_session_env(command: &mut Command, preview_spec: Option<&PreviewSpec>) {
+    if let Some(preview) = preview_spec {
+        command.env(
+            "TRACK_CONTENT_DESKTOP_SESSION_ID",
+            &preview.desktop_session_id,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn supervise_render_process(
     node: &Path,
@@ -643,11 +852,11 @@ fn supervise_render_process(
     run_id: &str,
     project_id: &str,
     name: &str,
-    _upload: &RenderUploadHandle,
+    preview_spec: Option<&PreviewSpec>,
     cancelled: &AtomicBool,
     commands: Receiver<Value>,
     events: &Sender<RenderWorkerEvent>,
-) -> Result<Version, String> {
+) -> Result<RenderWorkerResult, String> {
     let mut command = Command::new(node);
     command
         .arg(runner)
@@ -663,7 +872,7 @@ fn supervise_render_process(
             paths
                 .raw
                 .to_str()
-                .ok_or("Le chemin du flux H.264 n’est pas encodable.")?,
+                .ok_or("Le chemin du flux temporaire n’est pas encodable.")?,
         ])
         .args([
             "--output",
@@ -687,6 +896,21 @@ fn supervise_render_process(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    add_preview_session_env(&mut command, preview_spec);
+    if let Some(preview) = preview_spec {
+        let frame_times = serde_json::to_string(&preview.frame_times_us)
+            .map_err(|error| format!("Instants de preview illisibles : {error}"))?;
+        let start_us = preview.start_us.to_string();
+        let end_us = preview.end_us.to_string();
+        command.args([
+            "--preview-start-us",
+            &start_us,
+            "--preview-end-us",
+            &end_us,
+            "--preview-frame-times-us",
+            &frame_times,
+        ]);
+    }
     if root.join("runtime/node.exe").is_file() {
         let path = crate::script_bridge::runtime_search_path(root, std::env::var_os("PATH"))?;
         command.env("PATH", path);
@@ -926,13 +1150,38 @@ fn supervise_render_process(
     if cancelled.load(Ordering::Acquire) {
         return Err("Rendu annulé.".into());
     }
-    super::super::import_request(
+    if let Some(preview) = preview_spec {
+        let report: Value = serde_json::from_slice(
+            &std::fs::read(&paths.report)
+                .map_err(|error| format!("Reçu du preview inaccessible : {error}"))?,
+        )
+        .map_err(|error| format!("Reçu du preview illisible : {error}"))?;
+        let rendered_composition: Composition = serde_json::from_slice(
+            &std::fs::read(&paths.manifest).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        if report["status"] != "completed"
+            || report["runId"] != run_id
+            || report["projectId"] != project_id
+            || report["compositionId"] != rendered_composition.composition_id
+            || report["compositionRevision"].as_u64() != Some(rendered_composition.revision)
+            || report["requestedRange"]["startUs"].as_i64() != Some(preview.start_us)
+            || report["requestedRange"]["endUs"].as_i64() != Some(preview.end_us)
+        {
+            return Err(
+                "Le reçu du preview ne correspond pas à la révision ou à la plage demandée.".into(),
+            );
+        }
+        return Ok(RenderWorkerResult::Preview);
+    }
+    let version = super::super::import_request(
         project_id.to_owned(),
         None,
         Some(name.to_owned()),
         None,
         paths.output.clone(),
-    )
+    )?;
+    Ok(RenderWorkerResult::Published(version))
 }
 
 fn safe_component(value: &str) -> Result<String, String> {
@@ -983,22 +1232,211 @@ fn validate_render_limits(composition: &Composition) -> Result<(), String> {
     }
 
     let estimated_video_bytes =
-        f64::from(width) * f64::from(height) * fps * 0.085 * duration_seconds / 8.0 * 1.25;
+        f64::from(width) * f64::from(height) * fps * 0.24 * duration_seconds / 8.0 * 1.25;
     if !estimated_video_bytes.is_finite() || estimated_video_bytes > 0.8 * 1024_f64.powi(3) {
-        return Err("Le flux H.264 estimé dépasserait la limite temporaire de 1 Gio. Réduis la résolution ou la durée du montage.".into());
+        return Err("Le flux VP8 temporaire estimé dépasserait la limite de 1 Gio. Réduis la résolution ou la durée du montage.".into());
     }
 
     let mut video_clips = composition.video_clips.iter().collect::<Vec<_>>();
-    video_clips.sort_by_key(|clip| (clip.start_us, clip.duration_us));
+    video_clips.sort_by(|left, right| {
+        left.track_id
+            .cmp(&right.track_id)
+            .then_with(|| left.start_us.cmp(&right.start_us))
+            .then_with(|| left.duration_us.cmp(&right.duration_us))
+    });
     for pair in video_clips.windows(2) {
-        if pair[1].start_us < pair[0].start_us.saturating_add(pair[0].duration_us) {
+        if pair[0].track_id == pair[1].track_id
+            && pair[1].start_us < pair[0].start_us.saturating_add(pair[0].duration_us)
+        {
             return Err(
-                "Les clips vidéo se chevauchent sur la même piste; sépare-les avant le rendu."
+                "La composition contient des clips vidéo qui se chevauchent; déplace-les avant le rendu."
                     .into(),
             );
         }
     }
     Ok(())
+}
+
+fn validate_preview_range(composition: &Composition, preview: &PreviewSpec) -> Result<(), String> {
+    if preview.start_us < 0
+        || preview.end_us <= preview.start_us
+        || preview.end_us.saturating_sub(preview.start_us) > 30_000_000
+        || preview.end_us > composition.duration_us()
+    {
+        return Err(
+            "Le preview doit rester dans la composition et couvrir de 1 à 30 secondes.".into(),
+        );
+    }
+    if preview.frame_times_us.len() > 120
+        || preview
+            .frame_times_us
+            .iter()
+            .any(|time| *time < preview.start_us || *time >= preview.end_us)
+    {
+        return Err(
+            "Les images ciblées doivent rester dans la plage et ne pas dépasser 120 instants."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod preview_freshness_tests {
+    use super::{Composition, PreviewSpec, add_preview_session_env, preview_snapshot_is_current};
+    use std::{ffi::OsStr, process::Command};
+
+    #[test]
+    fn queued_full_render_blocks_duplicates_and_can_be_cancelled_before_start() {
+        let snapshot = super::QueuedCompositionSnapshot {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            revision: 7,
+            edit_revision: 3,
+        };
+        let mut render = super::CompositionRenderState::default();
+        render.queue_full_render(snapshot.clone()).unwrap();
+
+        assert!(render.running());
+        assert!(render.has_pending_full_render());
+        assert!(render.queue_full_render(snapshot).is_err());
+
+        render.cancel();
+
+        assert!(!render.running());
+        assert!(!render.has_pending_full_render());
+        assert_eq!(
+            render.status.as_ref().map(|status| status.message.as_str()),
+            Some("Rendu annulé.")
+        );
+    }
+
+    #[test]
+    fn queued_render_snapshot_rejects_project_composition_and_revision_changes() {
+        let snapshot = super::QueuedCompositionSnapshot {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            revision: 7,
+            edit_revision: 3,
+        };
+
+        assert!(snapshot.matches("project-a", "composition-a", 7, 3));
+        assert!(!snapshot.matches("project-b", "composition-a", 7, 3));
+        assert!(!snapshot.matches("project-a", "composition-b", 7, 3));
+        assert!(!snapshot.matches("project-a", "composition-a", 8, 3));
+        assert!(!snapshot.matches("project-a", "composition-a", 7, 4));
+    }
+
+    #[test]
+    fn targeted_preview_passes_its_desktop_session_to_the_renderer() {
+        let preview = PreviewSpec {
+            desktop_session_id: "desktop-session-exact".into(),
+            start_us: 0,
+            end_us: 1_000_000,
+            frame_times_us: Vec::new(),
+        };
+        let mut command = Command::new("node");
+        add_preview_session_env(&mut command, Some(&preview));
+
+        assert!(command.get_envs().any(|(key, value)| {
+            key == OsStr::new("TRACK_CONTENT_DESKTOP_SESSION_ID")
+                && value == Some(OsStr::new("desktop-session-exact"))
+        }));
+    }
+
+    #[test]
+    fn targeted_preview_requires_the_same_clean_composition_and_edit_generation() {
+        let started = Composition::blank("project", "Timeline");
+        assert!(preview_snapshot_is_current(
+            &started,
+            7,
+            "project",
+            Some(&started),
+            7,
+            false,
+            false,
+            false,
+        ));
+
+        assert!(!preview_snapshot_is_current(
+            &started,
+            7,
+            "project",
+            Some(&started),
+            8,
+            false,
+            false,
+            false,
+        ));
+        assert!(!preview_snapshot_is_current(
+            &started,
+            7,
+            "project",
+            Some(&started),
+            7,
+            true,
+            false,
+            false,
+        ));
+        assert!(!preview_snapshot_is_current(
+            &started,
+            7,
+            "project",
+            Some(&started),
+            7,
+            false,
+            true,
+            false,
+        ));
+        assert!(!preview_snapshot_is_current(
+            &started,
+            7,
+            "project",
+            Some(&started),
+            7,
+            false,
+            false,
+            true,
+        ));
+
+        let mut newer = started.clone();
+        newer.revision += 1;
+        assert!(!preview_snapshot_is_current(
+            &started,
+            7,
+            "project",
+            Some(&newer),
+            7,
+            false,
+            false,
+            false,
+        ));
+        let mut different = started.clone();
+        different.composition_id.push_str("-other");
+        assert!(!preview_snapshot_is_current(
+            &started,
+            7,
+            "project",
+            Some(&different),
+            7,
+            false,
+            false,
+            false,
+        ));
+        assert!(!preview_snapshot_is_current(
+            &started,
+            7,
+            "another-project",
+            Some(&started),
+            7,
+            false,
+            false,
+            false,
+        ));
+        assert!(!preview_snapshot_is_current(
+            &started, 7, "project", None, 7, false, false, false,
+        ));
+    }
 }
 
 fn safe_file_stem(value: &str) -> String {

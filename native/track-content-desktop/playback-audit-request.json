@@ -1,0 +1,9 @@
+{
+  "surface": "editing_studio",
+  "target_id": "ADE3321EE446A40A20E54D2F31B7BCF3",
+  "method": "Runtime.evaluate",
+  "params": {
+    "expression": "JSON.stringify({title:document.title,href:location.href,composition:typeof composition==='undefined'?null:{durationUs:composition.durationUs,videoClips:composition.videoClips?.map(({id,startUs,endUs,sourceInUs,sourceOutUs})=>({id,startUs,endUs,sourceInUs,sourceOutUs}))},compositionPlaying:typeof compositionPlaying==='undefined'?'missing':compositionPlaying,compositionCursor:typeof compositionCursor==='undefined'?'missing':compositionCursor,rendering:typeof rendering==='undefined'?'missing':rendering,rendererVideoPaused:typeof renderer==='undefined'?null:renderer?.video?.paused,rendererVideoTime:typeof renderer==='undefined'?null:renderer?.video?.currentTime,activeVideoId:typeof renderer==='undefined'?null:renderer?.activeVideoId,lastTick:typeof lastTick==='undefined'?null:lastTick,now:performance.now()})",
+    "returnByValue": true
+  }
+}

@@ -124,7 +124,7 @@ impl TrackContentApp {
             ,"browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog()
             ,"viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
             "conversation_controls":if panel_visible&&self.workspaces.panel.active_tab==RightPanelTab::Agents {Some(json!({"request":self.workspaces.panel.agents.request_rect,"send":self.workspaces.panel.agents.send_rect,"can_send":!self.workspaces.panel.agents.draft.trim().is_empty()}))}else{None}
-            ,"timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)}
+            ,"timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)}
         })
     }
 
@@ -316,6 +316,7 @@ impl TrackContentApp {
                     "design" | "frame" => EditingStudioView::FrameReview,
                     "video" => EditingStudioView::VideoReview,
                     "timeline" => EditingStudioView::Timeline,
+                    "text_audio" | "text_audio_workbench" => EditingStudioView::TextAudioWorkshop,
                     _ => return Err("Vue Studio inconnue.".into()),
                 };
                 if self.workspaces.sites_workspace.media_import_busy() {
@@ -350,6 +351,65 @@ impl TrackContentApp {
                 } else {
                     "applied"
                 }
+            }
+            Command::StudioPreview {
+                project_id,
+                composition_id,
+                expected_revision,
+                start_us,
+                end_us: _,
+                frame_times_us: _,
+            } => {
+                if self.shell.project_id != *project_id
+                    || self.workspaces.editing_studio.project_id != *project_id
+                {
+                    return Err(
+                        "Ouvre d’abord le projet exact dans le Studio avant de lancer son preview."
+                            .into(),
+                    );
+                }
+                let workspace = &mut self.workspaces.editing_studio;
+                if workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .is_none_or(|composition| composition.composition_id != *composition_id)
+                    && !workspace.composition.select_composition(composition_id)
+                {
+                    return Err("Montage indisponible ou modifications locales en cours; attends son chargement puis réessaie le preview.".into());
+                }
+                let composition = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .ok_or("Montage absent après sélection.")?;
+                if composition.composition_id != *composition_id {
+                    return Err("Le montage exact est en cours de chargement; réessaie le preview après son ouverture.".into());
+                }
+                if composition.revision != *expected_revision {
+                    return Err(format!(
+                        "Révision périmée : attendue {expected_revision}, actuelle {}.",
+                        composition.revision
+                    ));
+                }
+                if workspace.composition.dirty || workspace.composition.saving {
+                    return Err("Enregistre le montage et attends sa confirmation avant de lancer le preview.".into());
+                }
+                if self.workspaces.pending_studio_preview.is_some()
+                    || workspace.composition_render.running()
+                {
+                    return Err("Un rendu du Studio est déjà en attente ou en cours.".into());
+                }
+                super::editing_studio_rush_ui::seek(workspace, *start_us as f64 / 1_000_000.0);
+                self.workspaces.editing_studio_ui.view = EditingStudioView::TextAudioWorkshop;
+                self.workspaces.editing_studio_ui.design_board_open = false;
+                self.workspaces.editing_studio.set_design_board_mode(false);
+                self.workspaces.editing_studio.set_design_center_mode(false);
+                self.workspaces.pending_studio_preview = Some(request.clone());
+                self.workspaces.wait_for_tools_render_frame = true;
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
+                ctx.request_repaint();
+                return Ok(None);
             }
             Command::StudioTimeline {
                 project_id,
@@ -472,6 +532,238 @@ impl TrackContentApp {
         Ok(Some(
             json!({"disposition":disposition,"state":self.agent_window_state()}),
         ))
+    }
+
+    pub(super) fn advance_studio_render(&mut self, ctx: &egui::Context) {
+        let active_composition_id = self
+            .workspaces
+            .editing_studio
+            .composition
+            .active
+            .as_ref()
+            .map(|composition| composition.composition_id.clone());
+        if self
+            .workspaces
+            .pending_studio_return_after_render
+            .as_ref()
+            .is_some_and(|(project_id, composition_id, _)| {
+                self.shell.project_id != *project_id
+                    || active_composition_id.as_deref() != Some(composition_id.as_str())
+                    || (!self.tools_surface_active()
+                        && self.workspaces.pending_screen_after_tools.is_none())
+            })
+        {
+            self.workspaces.pending_studio_return_after_render = None;
+        }
+
+        if self.workspaces.wait_for_tools_render_frame {
+            if self.tools_surface_active() {
+                self.workspaces.wait_for_tools_render_frame = false;
+                ctx.request_repaint_after(Duration::from_millis(50));
+            } else if self.workspaces.pending_screen_after_tools.is_some() {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            } else {
+                self.workspaces.wait_for_tools_render_frame = false;
+                self.cancel_deferred_studio_render(
+                    "La surface Outils web n’a pas pu être activée; le rendu est annulé.".into(),
+                    ctx,
+                );
+                return;
+            }
+            return;
+        }
+
+        let queued_full_render = self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .has_pending_full_render();
+        let has_pending_preview = self.workspaces.pending_studio_preview.is_some();
+        if queued_full_render || has_pending_preview {
+            if !self.tools_surface_active() {
+                if self.workspaces.pending_screen_after_tools.is_some() {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    return;
+                }
+                self.cancel_deferred_studio_render(
+                    "Le rendu a été annulé avant l’activation de la surface Outils web.".into(),
+                    ctx,
+                );
+                return;
+            }
+        }
+
+        if has_pending_preview {
+            self.start_deferred_studio_preview(ctx);
+        } else if queued_full_render {
+            let project_id = self.shell.project_id.clone();
+            match self
+                .workspaces
+                .editing_studio
+                .start_queued_composition_render()
+            {
+                Ok(true) => {
+                    let run_id = self
+                        .workspaces
+                        .editing_studio
+                        .composition_render
+                        .status
+                        .as_ref()
+                        .map(|status| status.run_id.clone())
+                        .unwrap_or_default();
+                    if let Some(composition_id) = self
+                        .workspaces
+                        .editing_studio
+                        .composition
+                        .active
+                        .as_ref()
+                        .map(|composition| composition.composition_id.clone())
+                    {
+                        self.workspaces.pending_studio_return_after_render =
+                            Some((project_id, composition_id, run_id));
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+                }
+            }
+        }
+
+        self.workspaces.editing_studio.poll_composition_render(ctx);
+
+        let completed_return = self
+            .workspaces
+            .pending_studio_return_after_render
+            .clone()
+            .filter(|(project_id, composition_id, run_id)| {
+                self.shell.project_id == *project_id
+                    && active_composition_id.as_deref() == Some(composition_id.as_str())
+                    && self.tools_surface_active()
+                    && !self.workspaces.editing_studio.composition_render.running()
+                    && self
+                        .workspaces
+                        .editing_studio
+                        .composition_render
+                        .status
+                        .as_ref()
+                        .is_some_and(|status| status.run_id == *run_id)
+            });
+        if completed_return.is_some() {
+            self.workspaces.pending_studio_return_after_render = None;
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+        }
+    }
+
+    pub(super) fn prepare_studio_render_surface(&mut self, ctx: &egui::Context) {
+        if self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .has_pending_full_render()
+            && self.shell.screen == Screen::EditingStudio
+            && self.workspaces.pending_screen_after_tools.is_none()
+            && !self.tools_surface_active()
+        {
+            self.workspaces.wait_for_tools_render_frame = true;
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
+            ctx.request_repaint();
+        }
+    }
+
+    fn start_deferred_studio_preview(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.workspaces.pending_studio_preview.take() else {
+            return;
+        };
+        let Command::StudioPreview {
+            project_id,
+            composition_id,
+            expected_revision,
+            start_us,
+            end_us,
+            frame_times_us,
+        } = request.command.clone()
+        else {
+            self.workspaces.panel.agents.pending_completion = Some((
+                request,
+                Err("La demande différée n’est pas un preview Studio.".into()),
+            ));
+            return;
+        };
+        let workspace = &mut self.workspaces.editing_studio;
+        let current = workspace.composition.active.as_ref();
+        if self.shell.project_id != project_id
+            || workspace.project_id != project_id
+            || current.is_none_or(|composition| {
+                composition.composition_id != composition_id
+                    || composition.project_id != project_id
+                    || composition.revision != expected_revision
+            })
+            || workspace.composition.dirty
+            || workspace.composition.saving
+            || workspace.composition.loading
+        {
+            self.workspaces.panel.agents.pending_completion = Some((
+                request,
+                Err("Le projet ou la révision a changé avant le preview; relis la composition puis réessaie.".into()),
+            ));
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+            return;
+        }
+        let result = workspace.start_composition_preview(
+            &request.session_id,
+            start_us,
+            end_us,
+            frame_times_us,
+        );
+        match result {
+            Ok((run_id, report_path)) => {
+                self.workspaces.pending_studio_return_after_render =
+                    Some((project_id.clone(), composition_id.clone(), run_id.clone()));
+                self.workspaces.panel.agents.pending_completion = Some((
+                    request,
+                    Ok(json!({
+                        "disposition":"preview_started",
+                        "run_id":run_id,
+                        "project_id":project_id,
+                        "composition_id":composition_id,
+                        "revision":expected_revision,
+                        "report_path":report_path,
+                        "state":self.agent_window_state()
+                    })),
+                ));
+            }
+            Err(error) => {
+                self.workspaces.panel.agents.pending_completion = Some((request, Err(error)));
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    pub(super) fn cancel_deferred_studio_render(&mut self, error: String, ctx: &egui::Context) {
+        if let Some(request) = self.workspaces.pending_studio_preview.take() {
+            self.workspaces.panel.agents.pending_completion = Some((request, Err(error.clone())));
+        }
+        if self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .has_pending_full_render()
+        {
+            self.workspaces.editing_studio.cancel_composition_render();
+            self.workspaces
+                .editing_studio
+                .composition_render
+                .set_start_error(error);
+        }
+        self.workspaces.wait_for_tools_render_frame = false;
+        self.workspaces.pending_studio_return_after_render = None;
+        if self.tools_surface_active() {
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+        }
+        ctx.request_repaint();
     }
 
     pub(super) fn agent_browser_navigate(

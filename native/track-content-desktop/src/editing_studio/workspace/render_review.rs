@@ -470,6 +470,7 @@ impl Workspace {
                 {
                     match replace_cache_on_success(&mut self.renders, message.result) {
                         Ok(()) => {
+                            self.renders_loaded_project_id = message.project_id.clone();
                             self.clear_review_read_error(ReviewReadKind::Renders);
                             self.refresh_error = None;
                             let keep_render = self

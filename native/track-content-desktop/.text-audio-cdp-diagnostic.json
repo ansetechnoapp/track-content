@@ -1,0 +1,10 @@
+{
+  "surface": "editing_studio",
+  "target_id": "9B658C51214027F9B6A9923C70520C9C",
+  "method": "Runtime.evaluate",
+  "params": {
+    "expression": "({ready:document.readyState,pixi:globalThis.PIXIStudio?.VERSION||null,canvas:document.querySelectorAll('canvas').length,composition:typeof composition!=='undefined'?{id:composition.compositionId,durationUs:composition.durationUs,videoClips:composition.videoClips?.length,textClips:composition.textClips?.length}:null,video:typeof video!=='undefined'&&video?{readyState:video.readyState,videoWidth:video.videoWidth,videoHeight:video.videoHeight,currentTime:video.currentTime,duration:video.duration,paused:video.paused,error:video.error?.code||null}:null,active:typeof renderer!=='undefined'?renderer?.activeVideoId:null,stage:document.getElementById('stage')?.innerHTML.slice(0,100)})",
+    "awaitPromise": true,
+    "returnByValue": true
+  }
+}

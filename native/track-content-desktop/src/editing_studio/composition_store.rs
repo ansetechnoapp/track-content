@@ -29,6 +29,7 @@ impl StudioStore {
             })?;
             let mut composition: Composition = serde_json::from_str(&payload)
                 .map_err(|error| format!("Une composition enregistrée est illisible : {error}"))?;
+            composition.migrate_legacy_schema()?;
             if composition.project_id != project_id {
                 return Err("Une composition enregistrée pointe vers un autre projet.".into());
             }

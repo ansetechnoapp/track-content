@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "status": "pre-implementation-baseline",
+  "source": "Desktop agent-control snapshot",
+  "capture": "baseline/desktop-live-1920x1032.png",
+  "capture_sha256": "505dd9c93c33a615ba0efc473b2fb4f5b8b0c6305bd79481eaa11c4b93b1145f",
+  "capture_request_id": "4d9fad4c-94a2-4186-88e4-f81893302788",
+  "viewport_points": {
+    "width": 1920,
+    "height": 1032,
+    "pixels_per_point": 1
+  },
+  "screen": "editing-studio",
+  "view": "text_audio",
+  "composition_revision": 54,
+  "dirty": false,
+  "dock": {
+    "visible": true,
+    "side": "right",
+    "tab": "browser"
+  },
+  "desktop_executable": "native/track-content-desktop/target/agent-updates/b4b22d391e8fbbcb551e71bc0f3af6c09b69057e3d67b00a9004c02b231a2c99/track-content-desktop.exe",
+  "desktop_executable_sha256": "7fd4f3ca0b93aa50a00af5d8bdb0eed937eab4aff625ccca0bf5b23e2e5d39a1",
+  "bundle_id": "b4b22d391e8fbbcb551e71bc0f3af6c09b69057e3d67b00a9004c02b231a2c99",
+  "limitations": [
+    "The egui framebuffer does not contain the embedded WebView2 player pixels.",
+    "The accompanying user capture has no build identity."
+  ]
+}

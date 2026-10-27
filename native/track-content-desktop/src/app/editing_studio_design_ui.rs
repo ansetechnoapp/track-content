@@ -13,23 +13,6 @@ const TEAL: egui::Color32 = egui::Color32::from_rgb(16, 156, 128);
 const MUTED: egui::Color32 = egui::Color32::from_rgb(168, 184, 181);
 const LIGHT_TEXT: egui::Color32 = egui::Color32::from_rgb(231, 239, 236);
 
-fn design_board_button(ui: &mut egui::Ui) -> bool {
-    let response = ui.add(
-        egui::Button::new(
-            egui::RichText::new("Frames de conception")
-                .color(LIGHT_TEXT)
-                .strong(),
-        )
-        .fill(egui::Color32::from_rgb(27, 56, 48))
-        .stroke(egui::Stroke::new(1.0, TEAL))
-        .corner_radius(egui::CornerRadius::same(6))
-        .min_size(egui::vec2(146.0, 26.0)),
-    );
-    let clicked = response.clicked();
-    response.on_hover_text("Ouvrir la planche en pleine largeur.");
-    clicked
-}
-
 fn refresh_design_button(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     if ui.small_button("⟳ Actualiser").clicked() {
         workspace.refresh_design(true);
@@ -93,7 +76,6 @@ pub(super) fn frame_panel_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
-    design_board_open: &mut bool,
     height: f32,
 ) -> Option<egui::Rect> {
     workspace.refresh_design(false);
@@ -108,22 +90,13 @@ pub(super) fn frame_panel_ui(
                 revision_label(ui, revision.as_ref());
             });
             ui.add_space(5.0);
-            ui.horizontal_wrapped(|ui| {
-                if design_board_button(ui) {
-                    *design_board_open = true;
-                }
-                ui.add_space(8.0);
-                refresh_design_button(ui, workspace);
-            });
+            refresh_design_button(ui, workspace);
         });
     } else {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("FRAME DE CONCEPTION").small().strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 refresh_design_button(ui, workspace);
-                if design_board_button(ui) {
-                    *design_board_open = true;
-                }
                 revision_label(ui, revision.as_ref());
             });
         });
@@ -939,8 +912,103 @@ pub(super) fn board_strip_ui(
         .max_height((height - 108.0).max(120.0))
         .show(ui, |ui| {
             for scene in &board.scenes {
-                scene_lane(ui, workspace, scene, view, board_open, *columns);
+                scene_lane(ui, workspace, scene, view, board_open, *columns, true);
                 ui.add_space(10.0);
+            }
+        });
+}
+
+pub(super) fn board_inline_ui(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    view: &mut EditingStudioView,
+    board_open: &mut bool,
+    columns: &mut DesignBoardColumns,
+) {
+    let board_snapshot = workspace.design.board.clone();
+    ui.set_min_width(ui.available_width());
+    ui.horizontal(|ui| {
+        let title = if ui.available_width() < 250.0 {
+            "Planche"
+        } else {
+            "Frames de conception"
+        };
+        ui.label(
+            egui::RichText::new(title)
+                .strong()
+                .size(15.0)
+                .color(LIGHT_TEXT),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let expand = ui.small_button("⛶ Agrandir");
+            if expand.clicked() {
+                *board_open = true;
+            }
+            expand.on_hover_text("Agrandir la planche de conception");
+        });
+    });
+    if let Some(board) = &board_snapshot {
+        ui.label(
+            egui::RichText::new(&board.project_title)
+                .small()
+                .strong()
+                .color(MUTED),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if board.approval_current {
+                ui.colored_label(TEAL, format!("✓ Validée · r{}", board.revision));
+            } else if let Some(reason) = &board.block_reason {
+                ui.colored_label(egui::Color32::from_rgb(208, 169, 100), reason);
+            } else {
+                ui.colored_label(
+                    egui::Color32::from_rgb(208, 169, 100),
+                    format!("À vérifier · r{}", board.revision),
+                );
+            }
+            let frame_count: usize = board.scenes.iter().map(|scene| scene.frames.len()).sum();
+            ui.label(
+                egui::RichText::new(format!("{frame_count} frames"))
+                    .small()
+                    .color(MUTED),
+            );
+            if workspace.design.loading {
+                ui.spinner();
+            }
+        });
+    } else if workspace.design.loading {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(egui::RichText::new("Chargement de la planche…").color(MUTED));
+        });
+    }
+    ui.separator();
+
+    let Some(board) = board_snapshot else {
+        let label = if workspace.design.loading {
+            "La planche se charge…"
+        } else {
+            "Aucune frame de conception pour ce projet"
+        };
+        ui.vertical_centered(|ui| {
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new(label).color(MUTED));
+        });
+        return;
+    };
+    if board.scenes.is_empty() {
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Les scènes de la planche sont en préparation.").color(MUTED));
+        return;
+    }
+
+    egui::ScrollArea::vertical()
+        .id_salt("editing-studio-design-board-inline-scroll")
+        .auto_shrink([false, false])
+        .max_height(ui.available_height())
+        .show(ui, |ui| {
+            for scene in &board.scenes {
+                scene_lane(ui, workspace, scene, view, board_open, *columns, false);
+                ui.add_space(8.0);
             }
         });
 }
@@ -952,6 +1020,7 @@ fn scene_lane(
     view: &mut EditingStudioView,
     board_open: &mut bool,
     requested_columns: DesignBoardColumns,
+    close_board_on_selection: bool,
 ) {
     egui::Frame::new()
         .fill(egui::Color32::from_rgb(20, 29, 31))
@@ -1013,7 +1082,8 @@ fn scene_lane(
                     .floor()
                     .max(1.0) as usize;
                 let columns = requested_columns.count().min(fit_columns).max(1);
-                let horizontal_layout = requested_columns == DesignBoardColumns::One;
+                let horizontal_layout = requested_columns == DesignBoardColumns::One
+                    && (close_board_on_selection || available_width >= 400.0);
                 let card_width = if columns == 1 {
                     available_width
                 } else {
@@ -1034,6 +1104,7 @@ fn scene_lane(
                             board_open,
                             card_width,
                             horizontal_layout,
+                            close_board_on_selection,
                         );
                     }
                 });
@@ -1050,6 +1121,7 @@ fn frame_card(
     board_open: &mut bool,
     card_width: f32,
     horizontal_layout: bool,
+    close_board_on_selection: bool,
 ) {
     let selected = frame
         .revisions
@@ -1103,7 +1175,9 @@ fn frame_card(
                          board_open: &mut bool| {
                             workspace.select_design_revision(&current.revision_id);
                             *view = EditingStudioView::FrameReview;
-                            *board_open = false;
+                            if close_board_on_selection {
+                                *board_open = false;
+                            }
                         };
                     let draw_thumbnail = |ui: &mut egui::Ui, size: egui::Vec2| {
                         let (thumb, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -1168,7 +1242,14 @@ fn frame_card(
                                         .small()
                                         .color(MUTED),
                                 );
-                                draw_frame_versions(ui, frame, workspace, view, board_open);
+                                draw_frame_versions(
+                                    ui,
+                                    frame,
+                                    workspace,
+                                    view,
+                                    board_open,
+                                    close_board_on_selection,
+                                );
                             });
                         });
                     } else {
@@ -1215,7 +1296,14 @@ fn frame_card(
                             .small()
                             .color(MUTED),
                         );
-                        draw_frame_versions(ui, frame, workspace, view, board_open);
+                        draw_frame_versions(
+                            ui,
+                            frame,
+                            workspace,
+                            view,
+                            board_open,
+                            close_board_on_selection,
+                        );
                     }
                 });
         },
@@ -1228,6 +1316,7 @@ fn draw_frame_versions(
     workspace: &mut StudioWorkspace,
     view: &mut EditingStudioView,
     board_open: &mut bool,
+    close_board_on_selection: bool,
 ) {
     if frame.revisions.len() <= 1 {
         return;
@@ -1239,7 +1328,9 @@ fn draw_frame_versions(
             if response.clicked() {
                 workspace.select_design_revision(&revision.revision_id);
                 *view = EditingStudioView::FrameReview;
-                *board_open = false;
+                if close_board_on_selection {
+                    *board_open = false;
+                }
             }
             if response.hovered() {
                 ctx_tooltip(response, &revision.response_explanation);

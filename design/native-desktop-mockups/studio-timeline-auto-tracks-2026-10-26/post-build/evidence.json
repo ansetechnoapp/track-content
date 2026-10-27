@@ -1,0 +1,47 @@
+{
+  "captured_at": "2026-10-26T23:48:20.8803757+01:00",
+  "build": {
+    "bundle_id": "7a46bc670cc2f34647e16fdbbc209990b39d1e185b4c2d980a8c339c7cafb034",
+    "diagnostics": true,
+    "executable_sha256": "a184106adc9ff7c19fdcd9564cdc487ed4b67b1a3c7d2d901970fe70902ddceb",
+    "bundle_manifest_sha256": "dd9da208380f24fed7c13e6b813cb7496990aa0ec76b2da35d2ad3f23912b0b6"
+  },
+  "project_id": "projet-777d310e-93ff-4e7c-b546-838c5ce79553",
+  "composition_id": "cf1e439b-6c9c-4f64-81d3-66bff70a1419",
+  "viewport_points": "1280x820",
+  "before": {
+    "timeline_revision": 41,
+    "tracks": 4,
+    "dirty": false
+  },
+  "drag": {
+    "source": {
+      "x": 195,
+      "y": 510
+    },
+    "destination": {
+      "x": 300,
+      "y": 765
+    },
+    "preview": "drag-preview.png",
+    "preview_sha256": "62f39e4651ee21fa731d8d1871d903bd90280c6b86d6ff9d38482bd1e729926d"
+  },
+  "after_drop": {
+    "timeline_revision": 42,
+    "tracks": 5,
+    "selected_clip_id": "22ade73d-3026-476f-b25a-44f86b11bb82",
+    "dirty": false,
+    "screenshot": "after-drop.png",
+    "screenshot_sha256": "f132063304cc3aba29c1b70ebfd1a8544ed8018b4b0c497c8b45ef6f9789d829"
+  },
+  "note": "Capture du framebuffer egui du binaire diagnostique réel; ajout observé après relâchement sur la rangée Piste 5.",
+  "after_undo": {
+    "timeline_revision": 43,
+    "tracks": 4,
+    "dirty": false,
+    "zoom": 1,
+    "selected_clip_id": null,
+    "screenshot": "after-undo.png",
+    "screenshot_sha256": "732a63c13aad1e59be3a2e324c30d9f41f38fa2d3a6d164e6cf32e0381914b4e"
+  }
+}

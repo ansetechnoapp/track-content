@@ -11,6 +11,8 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Modularité du code, tous langages | [09-modularite.md](memory/agents/09-modularite.md) |
 | CapCut, animation composée seconde par seconde, finition vidéo, médias, prompts et résultats | [03-video-capcut-medias.md](memory/agents/03-video-capcut-medias.md) |
 | Recherche de médias, B-roll, licences et repérage timecodé | [10-recherche-medias-broll.md](memory/agents/10-recherche-medias-broll.md) |
+| Génération d’images avec Google Flow dans le logiciel | [Skill Google Flow images](.agents/skills/google-flow-images/SKILL.md), selon la règle propriétaire du fichier 03 |
+| Retouche contextuelle d’images et automatisation GIMP | [Skill GIMP image treatment](.agents/skills/gimp-image-treatment/SKILL.md), selon la règle propriétaire du fichier 03 |
 | Identité des projets et liaison CapCut | [04-identite-projets-production.md](memory/agents/04-identite-projets-production.md) |
 | Mémoire opérationnelle et notes éditoriales | [05-memoire-et-notes.md](memory/agents/05-memoire-et-notes.md) |
 | Architecture React et Redux de l’application web | [06-application-web.md](memory/agents/06-application-web.md) |

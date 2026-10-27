@@ -1,0 +1,57 @@
+{
+  "format": "track-content-gimp-image-treatment",
+  "schemaVersion": 1,
+  "localProjectId": "00000013",
+  "projectId": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
+  "outputDirectory": "production/gimp-image-treatment/storyboard-pass-01",
+  "context": {
+    "documentsRead": [
+      "Info.md",
+      "plan.md",
+      "Prompts.md",
+      "production/storyboard.md"
+    ],
+    "summary": "À remplacer par une lecture concise de la promesse du projet, du but de la séquence et de ce que racontent les beats voisins.",
+    "visualDirection": "À remplacer par le médium, la palette, la lumière et les règles de continuité approuvés.",
+    "styleContinuity": "À compléter avec l’image ou la référence de style qui contrôle cette passe et les éléments qui doivent rester cohérents."
+  },
+  "assets": [
+    {
+      "id": "frame-01",
+      "sceneId": "scene-01",
+      "source": "production/source-frames/frame-01.png",
+      "assetClass": "illustration",
+      "storyFunction": "Présenter l’atelier et l’apprentie avant le début de la perturbation.",
+      "visualFocus": "Les mains de l’apprentie et le pain en préparation.",
+      "focalPoint": { "x": 0.56, "y": 0.61 },
+      "protectedDetails": ["Le visage et les vêtements de l’apprentie", "Le pain et les outils visibles", "Tout détail historique représenté"],
+      "signature": {
+        "strategy": "treat",
+        "name": "lumière chaude sur le pain",
+        "rationale": "Le pain porte l’action de ce beat; une lueur ambrée contenue attire le regard tandis que l’atelier reste secondaire.",
+        "effects": [
+          { "type": "focal-light", "center": { "x": 0.56, "y": 0.61 }, "radius": 0.42, "color": "#E8A15A", "opacity": 0.11 }
+        ]
+      }
+    },
+    {
+      "id": "frame-02",
+      "sceneId": "scene-02",
+      "source": "production/source-frames/frame-02.png",
+      "assetClass": "illustration",
+      "storyFunction": "Passer du geste de préparation au premier signe de danger.",
+      "visualFocus": "La porte et l’extérieur plus froid au-delà.",
+      "focalPoint": { "x": 0.74, "y": 0.48 },
+      "protectedDetails": ["L’identité de l’apprentie", "La direction de la porte", "Tout texte ou indice historique"],
+      "signature": {
+        "strategy": "treat",
+        "name": "air frais vers la porte",
+        "rationale": "Le beat suivant commence dehors; un voile bleu diagonal et léger annonce ce déplacement sans masquer la silhouette ni changer les faits représentés.",
+        "effects": [
+          { "type": "directional-wash", "from": { "x": 0.92, "y": 0.42 }, "to": { "x": 0.28, "y": 0.58 }, "color": "#7394A5", "opacity": 0.08 },
+          { "type": "edge-vignette", "color": "#242A30", "opacity": 0.06 }
+        ]
+      }
+    }
+  ]
+}

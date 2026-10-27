@@ -67,9 +67,16 @@ pub fn create(request_path: &str) -> Result<(), String> {
             composition_canvas_size(asset.width, asset.height);
         (composition.fps_num, composition.fps_den) =
             composition_frame_rate(asset.fps_num, asset.fps_den);
+        let track_id = composition
+            .tracks
+            .first()
+            .ok_or("Le montage ne possède aucune piste.")?
+            .track_id
+            .clone();
         composition.video_clips.push(VideoClip {
             clip_id: uuid::Uuid::new_v4().to_string(),
             asset_id: asset.asset_id.clone(),
+            track_id,
             start_us: 0,
             source_in_us: 0,
             duration_us: asset.duration_us,

@@ -70,7 +70,7 @@ Lire [le guide des sites, licences et méthodes B-roll](../../memory/agents/10-r
 
 ## Frames de conception et retours du Studio de montage
 
-Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|timeline` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
+Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|timeline|text_audio_workbench` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
 
 ```powershell
 track-content-desktop.exe editing-studio design board <project-id>
@@ -92,6 +92,15 @@ track-content-desktop.exe editing-studio timeline create <request.json>
 track-content-desktop.exe editing-studio timeline edit <request.json>
 ```
 
+L’atelier **Texte & audio** se pilote avec `editing-studio text-audio`. Lire son catalogue puis le guide complet de compréhension, calage, composition, animation, écoute et revue dans [le guide CLI agent-first](docs/agent-first-cli.md#atelier-texte--audio). `preview` nécessite une session Desktop ouverte sur le projet et la composition exacts; le rendu de plage et ses images ciblées restent dans un dossier temporaire de preview.
+
+```powershell
+track-content-desktop.exe editing-studio text-audio capabilities
+track-content-desktop.exe editing-studio text-audio show <project-id> <composition-id>
+track-content-desktop.exe editing-studio text-audio check <project-id> <composition-id>
+node native/track-content-desktop/agent-control.mjs studio <project-id> text_audio_workbench
+```
+
 Exemple de requête de modification :
 
 ```json
@@ -106,7 +115,9 @@ Exemple de requête de modification :
 }
 ```
 
-Les actions disponibles sont `split` (`clip_id`, `at_us`), `trim` (`clip_id`, `source_in_us`, `duration_us`), `set_bounds` (`clip_id`, `start_us`, `source_in_us`, `duration_us`), `move` (`clip_id`, `start_us`), `delete` (`clip_id`, `ripple`, faux par défaut) et `keep_range` (`clip_id`, `source_in_us`, `duration_us`). `trim` et `keep_range` changent la plage source sans déplacer le clip; `set_bounds` fixe ses trois bornes audio/vidéo dans une seule validation. Les clips vidéo ne peuvent pas se chevaucher. Une suppression ripple retire l’intervalle choisi de toutes les pistes : elle supprime les clips entièrement contenus, garde les parties avant/après des clips traversants en les scindant au besoin, ajuste leur offset source pour l’audio/vidéo et rapproche d’une même durée tout ce qui suit. Elle conserve les médias importés et coupe les fondus sur les nouvelles jointures. Les fichiers de requête sont limités à 1 Mio.
+Les actions disponibles sont `split` (`clip_id`, `at_us`), `trim` (`clip_id`, `source_in_us`, `duration_us`), `set_bounds` (`clip_id`, `start_us`, `source_in_us`, `duration_us`), `move` (`clip_id`, `start_us`), `delete` (`clip_id`, `ripple`, faux par défaut), `keep_range` (`clip_id`, `source_in_us`, `duration_us`), `add_track`, `rename_track`, `move_track`, `delete_track`, `set_clip_track`, `set_keyframe` et `remove_keyframe`. `trim` et `keep_range` changent la plage source sans déplacer le clip; `set_bounds` fixe ses trois bornes audio/vidéo dans une seule validation. Les clips vidéo peuvent se chevaucher sur des calques différents et l’aperçu/export les compose dans l’ordre des calques; deux clips vidéo ne peuvent pas se chevaucher sur le même calque. Les calques image et texte peuvent se superposer.
+
+Les clés utilisent `clip_id`, `property` (`position_x`, `position_y`, `scale_x`, `scale_y`, `rotation_degrees` ou `opacity`) et `frame`, index entier à zéro relatif au début du clip. `set_keyframe` crée ou remplace une clé; l’interpolation est `hold`, `linear` ou `cubic_bezier` avec les poignées `x1/x2` entre 0 et 1 et `y1/y2` entre -8 et 8. Les opérations d’un lot sont validées avant sauvegarde et s’identifient par révision. Une suppression ripple retire l’intervalle choisi de toutes les pistes : elle supprime les clips entièrement contenus, garde les parties avant/après des clips traversants en les scindant au besoin, ajuste leur offset source pour l’audio/vidéo et rapproche d’une même durée tout ce qui suit. Elle conserve les médias importés et coupe les fondus sur les nouvelles jointures. Les fichiers de requête sont limités à 1 Mio.
 
 Les demandes JSON de plan et de présentation sont limitées à 256 Kio, versionnées et liées au `projectId` actif. L’agent fournit des PNG, JPEG ou WebP locaux, leurs descriptions (`intent`, `visual_rationale`, `motion_plan`) et leur SHA-256; Desktop conserve les versions dans `project/<id>/production/design-frames/`. Les commentaires ciblent une révision d’image, pas un numéro de frame vidéo. Les événements durables reprennent depuis leur curseur SQLite, et l’agent réserve les corrections avec un bail renouvelable avant de les accuser réception. Il remet ensuite une nouvelle révision; seul l’utilisateur accepte ou redemande une correction. `require-approved` revalide la révision exacte et toutes les empreintes des images avant une animation.
 

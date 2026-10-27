@@ -19,6 +19,7 @@ pub enum Icon {
     RestorePanel,
     Terminal,
     Navigation,
+    StudioViews,
     CollapseSidebar,
     ExpandSidebar,
     Bookmark,
@@ -62,8 +63,19 @@ fn outline_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke)
 }
 
 pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
-    let rect = rect.shrink(1.5);
-    let stroke = egui::Stroke::new((rect.width() / 10.0).clamp(1.4, 2.0), color);
+    let rect = rect.shrink(if matches!(icon, Icon::StudioViews) {
+        0.5
+    } else {
+        1.5
+    });
+    let stroke = egui::Stroke::new(
+        if matches!(icon, Icon::StudioViews) {
+            (rect.width() / 14.0).clamp(1.2, 1.6)
+        } else {
+            (rect.width() / 10.0).clamp(1.4, 2.0)
+        },
+        color,
+    );
     match icon {
         Icon::Home => {
             line(
@@ -327,6 +339,27 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             line(painter, rect, &[(0.19, 0.49), (0.30, 0.49)], stroke);
             line(painter, rect, &[(0.19, 0.64), (0.30, 0.64)], stroke);
         }
+        Icon::StudioViews => {
+            for (top, checked) in [(0.06, true), (0.29, true), (0.52, false), (0.75, true)] {
+                let checkbox =
+                    egui::Rect::from_min_max(point(rect, 0.04, top), point(rect, 0.35, top + 0.17));
+                outline_rect(painter, checkbox, stroke);
+                if checked {
+                    line(
+                        painter,
+                        rect,
+                        &[(0.08, top + 0.08), (0.16, top + 0.15), (0.31, top + 0.02)],
+                        stroke,
+                    );
+                }
+                line(
+                    painter,
+                    rect,
+                    &[(0.49, top + 0.085), (0.96, top + 0.085)],
+                    stroke,
+                );
+            }
+        }
         Icon::CollapseSidebar | Icon::ExpandSidebar => {
             outline_rect(
                 painter,
@@ -541,7 +574,17 @@ pub fn icon_button(
             ui.visuals().text_color()
         }
     });
-    paint(ui.painter(), response.rect.shrink(6.0), icon, color);
+    let icon_padding = if matches!(icon, Icon::StudioViews) {
+        2.0
+    } else {
+        6.0
+    };
+    paint(
+        ui.painter(),
+        response.rect.shrink(icon_padding),
+        icon,
+        color,
+    );
     response.on_hover_text(tooltip)
 }
 

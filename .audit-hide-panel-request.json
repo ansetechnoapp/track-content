@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "request_id": "20261027-hide-panel-for-proof-audit",
+  "session_id": "d68914a1-4928-4aac-9e10-6225ac311512",
+  "agent_id": "codex-visual-audit",
+  "expected_project_id": "projet-777d310e-93ff-4e7c-b546-838c5ce79553",
+  "timeout_ms": 15000,
+  "command": {
+    "action": "input",
+    "expected_destination": "editing-studio",
+    "event": { "type": "click", "x": 1089, "y": 16 }
+  }
+}

@@ -13,6 +13,7 @@ mod composition_render;
 mod design_review;
 mod playback;
 mod render_review;
+mod timeline_tools;
 mod workers;
 pub use composition_editor::{CompositionEditorState, TimelineDragMode};
 pub use composition_render::CompositionRenderState;
@@ -28,6 +29,7 @@ pub struct Workspace {
     pub render_id: String,
     pub version_id: String,
     pub renders: Vec<Render>,
+    renders_loaded_project_id: String,
     pub versions: Vec<Version>,
     pub comments: Vec<Comment>,
     pub frame_index: Option<FrameIndex>,
@@ -43,7 +45,7 @@ pub struct Workspace {
     pub muted: bool,
     pub timeline_zoom: f32,
     pub timeline_start_seconds: f64,
-    pub timeline_height: f32,
+    pub timeline_height_override: Option<f32>,
     pub left_width: f32,
     pub right_width: f32,
     pub refresh_at: Instant,
@@ -219,6 +221,7 @@ impl Default for Workspace {
             render_id: String::new(),
             version_id: String::new(),
             renders: Vec::new(),
+            renders_loaded_project_id: String::new(),
             versions: Vec::new(),
             comments: Vec::new(),
             frame_index: None,
@@ -234,7 +237,7 @@ impl Default for Workspace {
             muted: false,
             timeline_zoom: 1.0,
             timeline_start_seconds: 0.0,
-            timeline_height: 260.0,
+            timeline_height_override: None,
             left_width: 274.0,
             right_width: 508.0,
             refresh_at: Instant::now(),
@@ -329,6 +332,20 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub fn renders_loaded_for(&self, project_id: &str) -> bool {
+        !project_id.trim().is_empty() && self.renders_loaded_project_id == project_id
+    }
+
+    pub fn render_list_loading(&self) -> bool {
+        self.render_read_rx.is_some()
+    }
+
+    pub fn render_list_failed(&self) -> bool {
+        self.review_read_errors
+            .contains_key(&ReviewReadKind::Renders)
+            || self.refresh_error.is_some()
+    }
+
     pub fn mark_draft_changed(&mut self) {
         self.draft_revision = self.draft_revision.wrapping_add(1);
         self.draft_dirty = true;
@@ -430,6 +447,7 @@ impl Workspace {
         self.player_error = None;
         self.pending_seek_after_load = None;
         self.renders.clear();
+        self.renders_loaded_project_id.clear();
         self.versions.clear();
         self.comments.clear();
         self.frame_index = None;

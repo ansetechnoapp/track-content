@@ -1,0 +1,29 @@
+{
+  "format": "track-content-pixi-storyboard-v1",
+  "schemaVersion": 1,
+  "projectId": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
+  "projectFolder": "00000013",
+  "boardRevision": 13,
+  "name": "La fournée interrompue — aperçu animé",
+  "output": {
+    "width": 640,
+    "height": 360,
+    "fps": 60,
+    "durationSeconds": 24,
+    "audio": false
+  },
+  "scenes": [
+    { "order": 1, "startSeconds": 0, "durationSeconds": 2, "image": "production/source-frames/frame-01.png", "overlay": "production/typography/frame-01.svg", "motion": { "zoomStart": 1, "zoomEnd": 1.025, "panXStart": -2, "panXEnd": 2, "panYStart": 1, "panYEnd": -1 } },
+    { "order": 2, "startSeconds": 2, "durationSeconds": 2, "image": "production/source-frames/frame-02.png", "overlay": "production/typography/frame-02.svg", "motion": { "zoomStart": 1, "zoomEnd": 1.02, "panXStart": 5, "panXEnd": -5, "panYStart": 0, "panYEnd": 0 } },
+    { "order": 3, "startSeconds": 4, "durationSeconds": 2, "image": "production/source-frames/frame-03.png", "overlay": "production/typography/frame-03.svg", "motion": { "zoomStart": 1.01, "zoomEnd": 1.03, "panXStart": -5, "panXEnd": 5, "panYStart": 0, "panYEnd": 0 } },
+    { "order": 4, "startSeconds": 6, "durationSeconds": 2, "image": "production/source-frames/frame-04.png", "overlay": "production/typography/frame-04.svg", "motion": { "zoomStart": 1, "zoomEnd": 1.025, "panXStart": 1, "panXEnd": -3, "panYStart": 2, "panYEnd": -1 } },
+    { "order": 5, "startSeconds": 8, "durationSeconds": 2, "image": "production/source-frames/frame-05-v2.png", "overlay": "production/typography/frame-05.svg", "motion": { "zoomStart": 1.015, "zoomEnd": 1.015, "panXStart": 0, "panXEnd": 0, "panYStart": 0, "panYEnd": 0, "shakePixels": 4, "shakeSeconds": 0.42 } },
+    { "order": 6, "startSeconds": 10, "durationSeconds": 2, "image": "production/source-frames/frame-06.png", "overlay": "production/typography/frame-06.svg", "motion": { "zoomStart": 1, "zoomEnd": 1.025, "panXStart": 1, "panXEnd": -2, "panYStart": 0, "panYEnd": 1 } },
+    { "order": 7, "startSeconds": 12, "durationSeconds": 2, "image": "production/source-frames/frame-07.png", "overlay": "production/typography/frame-07.svg", "motion": { "zoomStart": 1, "zoomEnd": 1.02, "panXStart": 0, "panXEnd": -2, "panYStart": 0, "panYEnd": 1 }, "particles": "pumice" },
+    { "order": 8, "startSeconds": 14, "durationSeconds": 2, "image": "production/source-frames/frame-08.png", "overlay": "production/typography/frame-08.svg", "motion": { "zoomStart": 1.015, "zoomEnd": 1.03, "panXStart": 6, "panXEnd": -6, "panYStart": 0, "panYEnd": 0 }, "particles": "lapilli" },
+    { "order": 9, "startSeconds": 16, "durationSeconds": 2, "image": "production/source-frames/frame-09-v2.png", "overlay": "production/typography/frame-09.svg", "motion": { "zoomStart": 1.01, "zoomEnd": 1.025, "panXStart": 0, "panXEnd": 1, "panYStart": -1, "panYEnd": 3 }, "particles": "dust" },
+    { "order": 10, "startSeconds": 18, "durationSeconds": 2, "image": "production/source-frames/frame-10.png", "overlay": "production/typography/frame-10.svg", "motion": { "zoomStart": 1.025, "zoomEnd": 1, "panXStart": 3, "panXEnd": -3, "panYStart": 0, "panYEnd": 0 } },
+    { "order": 11, "startSeconds": 20, "durationSeconds": 2, "image": "production/source-frames/frame-11.png", "motion": { "zoomStart": 1, "zoomEnd": 1.025, "panXStart": 0, "panXEnd": 0, "panYStart": 0, "panYEnd": 0 } },
+    { "order": 12, "startSeconds": 22, "durationSeconds": 2, "image": "production/source-frames/frame-12.png", "overlay": "production/typography/frame-12.svg", "motion": { "zoomStart": 1.025, "zoomEnd": 1, "panXStart": 1, "panXEnd": -1, "panYStart": 0, "panYEnd": 0 } }
+  ]
+}

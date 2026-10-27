@@ -2,17 +2,27 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 1;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 4;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 const MAX_CLIPS: usize = 10_000;
+pub const MAX_COMPOSITION_TRACKS: usize = 32;
+pub const DEFAULT_TRACK_ID: &str = "track-1";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CompositionAssetKind {
+    Image,
     Video,
     Audio,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompositionTrack {
+    pub track_id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -39,8 +49,20 @@ pub struct CompositionAsset {
 pub struct VideoClip {
     pub clip_id: String,
     pub asset_id: String,
+    #[serde(default)]
+    pub track_id: String,
     pub start_us: i64,
     pub source_in_us: i64,
+    pub duration_us: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ImageClip {
+    pub clip_id: String,
+    pub asset_id: String,
+    #[serde(default)]
+    pub track_id: String,
+    pub start_us: i64,
     pub duration_us: i64,
 }
 
@@ -55,6 +77,8 @@ pub enum TextAlignment {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TextClip {
     pub clip_id: String,
+    #[serde(default)]
+    pub track_id: String,
     pub start_us: i64,
     pub duration_us: i64,
     pub text: String,
@@ -88,6 +112,8 @@ impl AudioClipKind {
 pub struct AudioClip {
     pub clip_id: String,
     pub asset_id: String,
+    #[serde(default)]
+    pub track_id: String,
     pub kind: AudioClipKind,
     pub start_us: i64,
     pub source_in_us: i64,
@@ -111,14 +137,117 @@ pub struct Composition {
     pub fps_num: u32,
     pub fps_den: u32,
     pub assets: Vec<CompositionAsset>,
+    #[serde(default)]
+    pub tracks: Vec<CompositionTrack>,
+    #[serde(default)]
+    pub linked_clip_groups: Vec<Vec<String>>,
     pub video_clips: Vec<VideoClip>,
+    #[serde(default)]
+    pub image_clips: Vec<ImageClip>,
     pub text_clips: Vec<TextClip>,
     pub audio_clips: Vec<AudioClip>,
+    #[serde(default)]
+    pub keyframes: Vec<CompositionKeyframe>,
+    #[serde(default)]
+    pub text_audio: super::TextAudioStudio,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
 
 impl Composition {
+    pub fn clip_exists(&self, clip_id: &str) -> bool {
+        self.video_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self.image_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self.text_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self.audio_clips.iter().any(|clip| clip.clip_id == clip_id)
+    }
+
+    pub fn linked_clip_group(&self, clip_id: &str) -> Option<&[String]> {
+        self.linked_clip_groups
+            .iter()
+            .find(|group| group.iter().any(|member| member == clip_id))
+            .map(Vec::as_slice)
+    }
+
+    pub fn link_clips(&mut self, first_id: &str, second_id: &str) -> Result<(), String> {
+        if first_id == second_id {
+            return Err("Choisis deux clips différents pour les lier.".into());
+        }
+        if !self.clip_exists(first_id) || !self.clip_exists(second_id) {
+            return Err("Un des clips à lier n’existe plus dans ce montage.".into());
+        }
+        let mut combined = HashSet::from([first_id.to_owned(), second_id.to_owned()]);
+        self.linked_clip_groups.retain(|group| {
+            if group.iter().any(|member| combined.contains(member)) {
+                combined.extend(group.iter().cloned());
+                false
+            } else {
+                true
+            }
+        });
+        let mut group = combined.into_iter().collect::<Vec<_>>();
+        group.sort();
+        self.linked_clip_groups.push(group);
+        self.normalize_linked_clip_groups();
+        Ok(())
+    }
+
+    pub fn unlink_clip(&mut self, clip_id: &str) -> bool {
+        let Some(group) = self
+            .linked_clip_groups
+            .iter_mut()
+            .find(|group| group.iter().any(|member| member == clip_id))
+        else {
+            return false;
+        };
+        group.retain(|member| member != clip_id);
+        self.normalize_linked_clip_groups();
+        true
+    }
+
+    pub fn attach_split_clip_to_linked_group(&mut self, original_id: &str, split_id: &str) {
+        if let Some(group) = self
+            .linked_clip_groups
+            .iter_mut()
+            .find(|group| group.iter().any(|member| member == original_id))
+        {
+            group.push(split_id.to_owned());
+        }
+        self.normalize_linked_clip_groups();
+    }
+
+    pub fn normalize_linked_clip_groups(&mut self) {
+        let mut groups: Vec<HashSet<String>> = Vec::new();
+        for members in std::mem::take(&mut self.linked_clip_groups) {
+            let mut merged = members
+                .into_iter()
+                .filter(|member| self.clip_exists(member))
+                .collect::<HashSet<_>>();
+            if merged.len() < 2 {
+                continue;
+            }
+            let mut index = 0;
+            while index < groups.len() {
+                if groups[index].iter().any(|member| merged.contains(member)) {
+                    merged.extend(groups.remove(index));
+                } else {
+                    index += 1;
+                }
+            }
+            groups.push(merged);
+        }
+        self.linked_clip_groups = groups
+            .into_iter()
+            .map(|group| {
+                let mut members = group.into_iter().collect::<Vec<_>>();
+                members.sort();
+                members
+            })
+            .collect();
+        self.linked_clip_groups
+            .sort_by(|left, right| left[0].cmp(&right[0]));
+    }
+
     pub fn blank(project_id: &str, name: &str) -> Self {
         let now = now_ms();
         Self {
@@ -132,9 +261,17 @@ impl Composition {
             fps_num: 30,
             fps_den: 1,
             assets: Vec::new(),
+            tracks: vec![CompositionTrack {
+                track_id: DEFAULT_TRACK_ID.into(),
+                name: "Piste 1".into(),
+            }],
+            linked_clip_groups: Vec::new(),
             video_clips: Vec::new(),
+            image_clips: Vec::new(),
             text_clips: Vec::new(),
             audio_clips: Vec::new(),
+            keyframes: Vec::new(),
+            text_audio: super::TextAudioStudio::default(),
             created_at_ms: now,
             updated_at_ms: now,
         }
@@ -165,6 +302,7 @@ impl Composition {
         composition.video_clips.push(VideoClip {
             clip_id: uuid::Uuid::new_v4().to_string(),
             asset_id,
+            track_id: DEFAULT_TRACK_ID.into(),
             start_us: 0,
             source_in_us: 0,
             duration_us: version.duration_us.max(1),
@@ -172,20 +310,119 @@ impl Composition {
         composition
     }
 
+    pub fn migrate_legacy_schema(&mut self) -> Result<(), String> {
+        match self.schema_version {
+            1 => {
+                let mut tracks = Vec::new();
+                let mut next_track_number = 1_usize;
+                let mut add_legacy_track = |has_clips: bool| {
+                    if !has_clips {
+                        return None;
+                    }
+                    let track_id = format!("track-{next_track_number}");
+                    tracks.push(CompositionTrack {
+                        track_id: track_id.clone(),
+                        name: format!("Piste {next_track_number}"),
+                    });
+                    next_track_number += 1;
+                    Some(track_id)
+                };
+                let video_track = add_legacy_track(!self.video_clips.is_empty());
+                let text_track = add_legacy_track(!self.text_clips.is_empty());
+                let audio_track = add_legacy_track(!self.audio_clips.is_empty());
+                drop(add_legacy_track);
+                if tracks.is_empty() {
+                    tracks.push(CompositionTrack {
+                        track_id: DEFAULT_TRACK_ID.into(),
+                        name: "Piste 1".into(),
+                    });
+                }
+                if let Some(track_id) = video_track {
+                    for clip in &mut self.video_clips {
+                        clip.track_id = track_id.clone();
+                    }
+                }
+                if let Some(track_id) = text_track {
+                    for clip in &mut self.text_clips {
+                        clip.track_id = track_id.clone();
+                    }
+                }
+                if let Some(track_id) = audio_track {
+                    for clip in &mut self.audio_clips {
+                        clip.track_id = track_id.clone();
+                    }
+                }
+                self.tracks = tracks;
+                self.schema_version = COMPOSITION_SCHEMA_VERSION;
+            }
+            2 | 3 => self.schema_version = COMPOSITION_SCHEMA_VERSION,
+            COMPOSITION_SCHEMA_VERSION => {}
+            _ => return Err("La version de cette composition n’est pas prise en charge.".into()),
+        }
+        Ok(())
+    }
+
+    pub fn add_track(&mut self) -> Option<String> {
+        if self.tracks.len() >= MAX_COMPOSITION_TRACKS {
+            return None;
+        }
+        let track_id = format!("track-{}", uuid::Uuid::new_v4());
+        self.tracks.push(CompositionTrack {
+            track_id: track_id.clone(),
+            name: format!("Piste {}", self.tracks.len() + 1),
+        });
+        Some(track_id)
+    }
+
+    pub fn track_index(&self, track_id: &str) -> Option<usize> {
+        self.tracks
+            .iter()
+            .position(|track| track.track_id == track_id)
+    }
+
+    pub fn track_id_for_clip(&self, clip_id: &str) -> Option<&str> {
+        self.video_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .map(|clip| clip.track_id.as_str())
+            .or_else(|| {
+                self.image_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .or_else(|| {
+                self.text_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .or_else(|| {
+                self.audio_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+    }
+
     pub fn duration_us(&self) -> i64 {
         self.video_clips
             .iter()
             .map(|clip| clip.start_us.saturating_add(clip.duration_us))
             .chain(
-                self.text_clips
+                self.image_clips
                     .iter()
                     .map(|clip| clip.start_us.saturating_add(clip.duration_us)),
             )
             .chain(
-                self.audio_clips
+                self.text_clips
                     .iter()
                     .map(|clip| clip.start_us.saturating_add(clip.duration_us)),
             )
+            .chain(self.audio_clips.iter().map(|clip| {
+                self.effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
+                    .saturating_add(clip.duration_us)
+            }))
             .max()
             .unwrap_or(0)
     }
@@ -197,7 +434,10 @@ impl Composition {
     pub fn video_clip_at(&self, time_us: i64) -> Option<(&VideoClip, &CompositionAsset)> {
         self.video_clips
             .iter()
-            .find(|clip| time_us >= clip.start_us && time_us < clip.start_us + clip.duration_us)
+            .filter(|clip| {
+                time_us >= clip.start_us && time_us < clip.start_us.saturating_add(clip.duration_us)
+            })
+            .max_by_key(|clip| self.track_index(&clip.track_id).unwrap_or_default())
             .and_then(|clip| self.asset(&clip.asset_id).map(|asset| (clip, asset)))
     }
 
@@ -222,10 +462,27 @@ impl Composition {
         {
             return Err("La cadence de la composition est invalide ou dépasse 120 i/s.".into());
         }
+        if self.tracks.is_empty() || self.tracks.len() > MAX_COMPOSITION_TRACKS {
+            return Err("La composition doit contenir entre une et 32 pistes.".into());
+        }
         if self.assets.len() > MAX_CLIPS
-            || self.video_clips.len() + self.text_clips.len() + self.audio_clips.len() > MAX_CLIPS
+            || self.video_clips.len()
+                + self.image_clips.len()
+                + self.text_clips.len()
+                + self.audio_clips.len()
+                > MAX_CLIPS
         {
             return Err("La composition dépasse la limite de 10 000 éléments.".into());
+        }
+
+        let mut track_ids = HashSet::with_capacity(self.tracks.len());
+        for track in &self.tracks {
+            if track.track_id.trim().is_empty() || !track_ids.insert(track.track_id.as_str()) {
+                return Err("Chaque piste doit conserver un identifiant unique.".into());
+            }
+            if track.name.trim().is_empty() || track.name.len() > 80 {
+                return Err("Le nom d’une piste doit contenir de 1 à 80 caractères.".into());
+            }
         }
 
         let mut asset_ids = HashSet::with_capacity(self.assets.len());
@@ -263,11 +520,19 @@ impl Composition {
                     asset.name
                 ));
             }
+            if asset.kind == CompositionAssetKind::Image && (asset.width == 0 || asset.height == 0)
+            {
+                return Err(format!(
+                    "Les dimensions de l’image « {} » sont incomplètes.",
+                    asset.name
+                ));
+            }
         }
 
         let mut clip_ids = HashSet::new();
         for clip in &self.video_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
+            check_track(&track_ids, &clip.track_id)?;
             check_range(clip.start_us, clip.source_in_us, clip.duration_us)?;
             check_asset(
                 &self.assets,
@@ -277,8 +542,26 @@ impl Composition {
                 clip.duration_us,
             )?;
         }
+        for clip in &self.image_clips {
+            check_clip_id(&mut clip_ids, &clip.clip_id)?;
+            check_track(&track_ids, &clip.track_id)?;
+            if clip.start_us < 0
+                || clip.duration_us <= 0
+                || clip.start_us.saturating_add(clip.duration_us) > MAX_COMPOSITION_DURATION_US
+            {
+                return Err("Les bornes de durée de l’image sont invalides.".into());
+            }
+            check_asset(
+                &self.assets,
+                &clip.asset_id,
+                CompositionAssetKind::Image,
+                0,
+                clip.duration_us,
+            )?;
+        }
         for clip in &self.text_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
+            check_track(&track_ids, &clip.track_id)?;
             if clip.start_us < 0
                 || clip.duration_us <= 0
                 || clip.start_us.saturating_add(clip.duration_us) > MAX_COMPOSITION_DURATION_US
@@ -304,6 +587,7 @@ impl Composition {
         }
         for clip in &self.audio_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
+            check_track(&track_ids, &clip.track_id)?;
             check_range(clip.start_us, clip.source_in_us, clip.duration_us)?;
             check_asset(
                 &self.assets,
@@ -323,9 +607,11 @@ impl Composition {
                 return Err("La durée des fondus audio dépasse celle du clip.".into());
             }
         }
+        validate_keyframes(self)?;
         if self.duration_us() > MAX_COMPOSITION_DURATION_US {
             return Err("La durée de la composition dépasse six heures.".into());
         }
+        self.validate_text_audio()?;
         Ok(())
     }
 }
@@ -425,6 +711,11 @@ pub fn import_composition_asset(
         .unwrap_or_default()
         .to_ascii_lowercase();
     match kind {
+        CompositionAssetKind::Image
+            if !matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp") =>
+        {
+            return Err("Formats d’image pris en charge : JPG, PNG et WEBP.".into());
+        }
         CompositionAssetKind::Video if extension != "mp4" => {
             return Err("Le montage accepte actuellement les sources vidéo MP4 H.264.".into());
         }
@@ -442,19 +733,47 @@ pub fn import_composition_asset(
     }
 
     let probe = probe_asset(&source_path)?;
-    let duration_us = probe
-        .format
-        .duration
-        .as_deref()
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|duration| duration.is_finite() && *duration > 0.0)
-        .map(|duration| (duration * 1_000_000.0).round() as i64)
-        .ok_or("FFprobe n’a pas fourni de durée exploitable pour ce média.")?;
+    let duration_us = if kind == CompositionAssetKind::Image {
+        1_000_000
+    } else {
+        probe
+            .format
+            .duration
+            .as_deref()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|duration| duration.is_finite() && *duration > 0.0)
+            .map(|duration| (duration * 1_000_000.0).round() as i64)
+            .ok_or("FFprobe n’a pas fourni de durée exploitable pour ce média.")?
+    };
     if duration_us > MAX_COMPOSITION_DURATION_US {
         return Err("Le média dépasse la limite de six heures par élément.".into());
     }
 
     let (width, height, fps_num, fps_den) = match kind {
+        CompositionAssetKind::Image => {
+            let image = probe
+                .streams
+                .iter()
+                .find(|stream| stream.codec_type == "video")
+                .ok_or("Le fichier sélectionné ne contient pas d’image exploitable.")?;
+            let supported_codec =
+                matches!(image.codec_name.as_deref(), Some("mjpeg" | "png" | "webp"));
+            if !supported_codec {
+                return Err(format!(
+                    "Le codec image {} n’est pas pris en charge.",
+                    image.codec_name.as_deref().unwrap_or("inconnu")
+                ));
+            }
+            let width = image
+                .width
+                .filter(|value| *value > 0)
+                .ok_or("La largeur de l’image est absente.")?;
+            let height = image
+                .height
+                .filter(|value| *value > 0)
+                .ok_or("La hauteur de l’image est absente.")?;
+            (width, height, 0, 1)
+        }
         CompositionAssetKind::Video => {
             let video = probe
                 .streams
@@ -694,11 +1013,20 @@ fn check_asset(
     if asset.kind != expected_kind {
         return Err("Le type de média ne correspond pas à la piste du clip.".into());
     }
-    if source_in_us.saturating_add(duration_us) > asset.duration_us {
+    if expected_kind != CompositionAssetKind::Image
+        && source_in_us.saturating_add(duration_us) > asset.duration_us
+    {
         return Err(format!(
             "Un clip dépasse la durée de sa source « {} ».",
             asset.name
         ));
+    }
+    Ok(())
+}
+
+fn check_track(track_ids: &HashSet<&str>, track_id: &str) -> Result<(), String> {
+    if track_id.trim().is_empty() || !track_ids.contains(track_id) {
+        return Err("Un clip pointe vers une piste absente de la composition.".into());
     }
     Ok(())
 }
@@ -717,7 +1045,10 @@ pub fn parse_color(hex: &str) -> Option<[u8; 3]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{composition_canvas_size, composition_frame_rate};
+    use super::{
+        AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, ImageClip,
+        TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
+    };
 
     #[test]
     fn canvas_size_downscales_dci_4k_with_even_dimensions() {
@@ -734,5 +1065,123 @@ mod tests {
         assert_eq!(composition_frame_rate(120, 1), (60, 1));
         assert_eq!(composition_frame_rate(60000, 1001), (60000, 1001));
         assert_eq!(composition_frame_rate(0, 0), (30, 1));
+    }
+
+    #[test]
+    fn a_generic_track_accepts_video_image_text_and_audio_clips() {
+        let mut composition = Composition::blank("project", "Timeline mixte");
+        let asset = |asset_id: &str, kind, duration_us| CompositionAsset {
+            asset_id: asset_id.into(),
+            kind,
+            name: format!("{asset_id}.media"),
+            path: format!("C:/fixture/{asset_id}.media"),
+            sha256: "a".repeat(64),
+            duration_us,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        composition.assets = vec![
+            asset("video", CompositionAssetKind::Video, 3_000_000),
+            asset("image", CompositionAssetKind::Image, 1_000_000),
+            asset("audio", CompositionAssetKind::Audio, 3_000_000),
+        ];
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-clip".into(),
+            asset_id: "video".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 3_000_000,
+        });
+        composition.image_clips.push(ImageClip {
+            clip_id: "image-clip".into(),
+            asset_id: "image".into(),
+            track_id: "track-1".into(),
+            start_us: 3_000_000,
+            duration_us: 3_000_000,
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "text-clip".into(),
+            track_id: "track-1".into(),
+            start_us: 6_000_000,
+            duration_us: 3_000_000,
+            text: "Titre".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        composition.audio_clips.push(AudioClip {
+            clip_id: "audio-clip".into(),
+            asset_id: "audio".into(),
+            track_id: "track-1".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 9_000_000,
+            source_in_us: 0,
+            duration_us: 3_000_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: String::new(),
+        });
+
+        assert!(composition.validate().is_ok());
+        assert_eq!(composition.tracks.len(), 1);
+        assert_eq!(composition.video_clips[0].track_id, "track-1");
+        assert_eq!(composition.image_clips[0].track_id, "track-1");
+        assert_eq!(composition.text_clips[0].track_id, "track-1");
+        assert_eq!(composition.audio_clips[0].track_id, "track-1");
+    }
+
+    #[test]
+    fn linked_groups_merge_mixed_clip_types_and_unlink_members() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.video_clips.push(VideoClip {
+            clip_id: "video".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 1_000_000,
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "title".into(),
+            track_id: "track-1".into(),
+            start_us: 2_000_000,
+            duration_us: 1_000_000,
+            text: "Titre".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+
+        composition.link_clips("video", "title").unwrap();
+        assert_eq!(composition.linked_clip_group("video").unwrap().len(), 2);
+        assert!(composition.unlink_clip("video"));
+        assert!(composition.linked_clip_group("title").is_none());
+    }
+
+    #[test]
+    fn older_composition_json_defaults_to_no_linked_groups() {
+        let composition = Composition::blank("project", "Timeline");
+        let mut value = serde_json::to_value(composition).unwrap();
+        value.as_object_mut().unwrap().remove("linked_clip_groups");
+        value.as_object_mut().unwrap().remove("text_audio");
+
+        let mut restored: Composition = serde_json::from_value(value).unwrap();
+        assert!(restored.linked_clip_groups.is_empty());
+        assert!(restored.text_audio.script.is_empty());
+        restored.schema_version = 3;
+        restored.migrate_legacy_schema().unwrap();
+        assert_eq!(restored.schema_version, super::COMPOSITION_SCHEMA_VERSION);
+        assert!(restored.validate().is_ok());
     }
 }

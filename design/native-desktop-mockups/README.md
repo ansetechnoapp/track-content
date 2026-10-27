@@ -1,5 +1,35 @@
 # Maquettes de Track Content Desktop
 
+## Studio de montage — pastille compacte de relecture — 27 octobre 2026
+
+La [capture de référence, la première carte rejetée, les maquettes et les captures natives de deux vues](studio-review-notification-2026-10-27/README.md) documentent la pastille compacte au premier plan, collée au coin inférieur droit du viewport Studio. Les maquettes sont clairement séparées des PNG capturés dans le binaire compilé.
+
+## Sélecteur global de projet — numéros et recherche — 27 octobre 2026
+
+La [fiche d’implémentation et les captures avant/après](project-selector-search-2026-10-27/README.md) documentent les identifiants numériques visibles et la recherche par numéro ou titre dans le menu global.
+
+## Frame sélectionnée — planche intégrée et agrandie — 26 octobre 2026
+
+La [spécification et la comparaison code/capture](studio-design-board-left-modal-2026-10-14/implementation-spec-2026-10-26.md) documentent la vue intégrée à côté de l’aperçu et le modal presque bord à bord sur toute la largeur du Studio. Les captures du [projet réel en vue intégrée](studio-design-board-left-modal-2026-10-14/capture-inline-real-project-1920x1032-post-build-2026-10-26.png), du [modal élargi](studio-design-board-left-modal-2026-10-14/capture-modal-real-project-1920x1032-post-build-2026-10-26.png), du [changement de frame](studio-design-board-left-modal-2026-10-14/capture-inline-selection-real-project-1920x1032-post-build-2026-10-26.png) et de la [vue compacte défilée](studio-design-board-left-modal-2026-10-14/capture-compact-scroll-real-project-1280x820-post-build-2026-10-26.png) vérifient le binaire courant avec la planche de Pompéi. Les captures synthétiques précédentes restent des références de géométrie.
+
+## Studio — limites des voiles locaux — 26 octobre 2026
+
+La [maquette annotée, l’analyse code/capture et les exceptions de portée](studio-overlay-scope-2026-10-26/README.md) établissent que les voiles liés au Studio restent dans son viewport, sous le shell global et avant le dock partagé. Un dialogue app-wide ne couvre ces commandes que pour une décision réellement bloquante.
+
+## Studio de montage — organisation des panneaux — 26 octobre 2026
+
+La [fiche de comparaison, les états proposés et le suivi d’implémentation](studio-layout-refinement-2026-10-26/README.md) reprennent la structure CapCut : médias ou séquences à gauche, aperçu au centre, inspecteur à droite et timeline en bas. La [proposition de suivi](studio-layout-refinement-2026-10-26/proposal-montage-add-menu.png) place le menu **+** dans la timeline de **Montage vidéo**, comme dans **Timeline**. La fiche distingue captures utilisateur, propositions pré-code, captures natives et surface WebView2.
+
+Le suivi [hauteur de timeline réglable](studio-layout-refinement-2026-10-26/README.md#suivi--hauteur-de-timeline-réglable--26-octobre-2026) ajoute une poignée verticale bornée, avec déplacement à la souris et réglage clavier; la capture source reste identifiée comme un build inconnu.
+
+## Timeline — panneaux latéraux repliables — 26 octobre 2026
+
+Dans **Timeline** uniquement, les panneaux latéraux s’ouvrent depuis les commandes visibles **Médias**, **Séquences** et **Inspecteur**. La disposition repliée donne la largeur supérieure à l’aperçu; sous 920 points, un seul panneau peut remplacer l’aperçu à la fois, tandis que la timeline reste visible. La sélection d’onglet est propre à cette vue, afin de préserver le fonctionnement de **Montage vidéo**. Voir la [maquette, la comparaison et la fiche d’implémentation](studio-timeline-collapsible-panels-2026-10-26/README.md).
+
+## Timeline du Studio inspirée de CapCut — 26 octobre 2026
+
+La [fiche de conception et capture post-build](studio-capcut-timeline-2026-10-26/README.md) réunit le recadrage de référence, la première timeline et les captures de l’implémentation précédente. La [proposition corrigée](studio-capcut-timeline-2026-10-26/proposal-mixed-tracks.png) suit la décision utilisateur du 26 octobre : les pistes sont génériques et peuvent contenir des clips vidéo, image, texte et audio; aucune rangée n’est réservée à un type.
+
 ## Montage des rushs — 25 octobre 2026
 
 La [fiche du Studio de montage](studio-rush-editing-2026-10-25/README.md) rassemble la capture live initiale, la maquette avant code et les contrats de coupe, suppression avec raccord et navigation temporelle. La maquette présente des rushs synthétiques; elle est distincte des preuves du binaire.
@@ -539,3 +569,19 @@ La [preuve visuelle en quatre états](caption-conversion-redesign-2026-10-23/REA
 ## Motion web ↔ Motion natif — convergence des 53 séquences et 123 templates — 24 octobre 2026
 
 L’[audit comparatif et ses maquettes](motion-convergence-2026-10-24/README.md) recensent les deux catalogues natifs, les écarts de parcours/rendu/données et les portes à fermer avant de retirer Motion web. Le build final a une capture post-build du mode Séquences; Templates garde son baseline live et une proposition statique compacte, avec son reflow principal encore ouvert.
+
+## Studio de montage — création automatique de piste au glisser-déposer — 26 octobre 2026
+
+La [proposition et sa fiche d’implémentation](studio-timeline-auto-tracks-2026-10-26/README.md) montrent la rangée provisoire pendant le glisser puis la piste et le clip après dépôt. Le build final et le déplacement natif d’un clip vidéo/texte entre rangées génériques sont vérifiés; les captures r46–r48 sont dans la [preuve d’audit](studio-timeline-auto-tracks-2026-10-26/audit-evidence/README.md). Le dépôt de média sur la rangée de création et son scroll vertical restent à qualifier en fenêtre.
+
+## Atelier Texte & audio — implémentation et audit — 27 octobre 2026
+
+La [fiche du Studio, les maquettes et les preuves post-build](studio-text-audio-workbench-2026-10-27/README.md) documentent la vue intégrée après Timeline. Les captures natives large et compacte et les limites de la preuve finale sont dans le [rapport post-build](studio-text-audio-workbench-2026-10-27/post-build/audit-2026-10-27/README.md).
+
+## Studio de montage — visibilité des vues — 27 octobre 2026
+
+Le bouton checklist de l’en-tête ouvre **Montage vidéo**, **Frame sélectionnée**, **Lecteur vidéo** et **Timeline**. Une vue est masquée automatiquement après vérification réussie si elle ne contient aucun asset pertinent; l’utilisateur peut la réactiver ou la masquer manuellement. Les choix sont propres au projet, temporaires à la session Desktop et effaçables avec **Rétablir les règles automatiques**. La [fiche et les captures](studio-view-visibility-2026-10-27/README.md) consignent la conception, le build natif et les preuves visuelles.
+
+## Studio de montage — en-tête compact — 27 octobre 2026
+
+La [fiche de conception et les captures avant/après](studio-header-compact-2026-10-27/README.md) consignent l’en-tête sur une ligne dès 1400 points disponibles, les quatre contrôles conservés et le gain visuel de 30 points. Le build `gui-diagnostics` final passe; la capture utilise une fixture vide et ne vérifie pas le reflow d’une timeline remplie.

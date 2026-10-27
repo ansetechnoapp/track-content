@@ -39,6 +39,8 @@ pub(super) struct ShellUiState {
     pub(super) context_popup_rect: Option<egui::Rect>,
     pub(super) primary_section_popup_open: bool,
     pub(super) active_project_selector_popup_open: bool,
+    pub(super) project_selector_search_query: String,
+    pub(super) project_selector_popup_was_open: bool,
     pub(super) open_tabs: Vec<WorkspaceTab>,
     pub(super) active_tab_index: usize,
     pub(super) selected_tool_id: String,
@@ -560,12 +562,32 @@ pub(super) enum EditingStudioLibraryTab {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum EditingStudioCompositionPanel {
+    Sequences,
+    #[default]
+    Media,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditingStudioTimelineSidebar {
+    Workspace,
+    Inspector,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum EditingStudioView {
     TextAudio,
     #[default]
     FrameReview,
     VideoReview,
     Timeline,
+    TextAudioWorkshop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextAudioCompactPanel {
+    Script,
+    Inspector,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -589,11 +611,59 @@ impl DesignBoardColumns {
 #[derive(Default)]
 pub(super) struct EditingStudioUiState {
     pub(super) library_tab: EditingStudioLibraryTab,
+    pub(super) composition_panel: EditingStudioCompositionPanel,
+    pub(super) timeline_composition_panel: EditingStudioCompositionPanel,
+    pub(super) timeline_workspace_panel_open: bool,
+    pub(super) timeline_inspector_panel_open: bool,
+    pub(super) timeline_last_open_sidebar: Option<EditingStudioTimelineSidebar>,
     pub(super) view: EditingStudioView,
+    pub(super) studio_view_visibility_overrides:
+        BTreeMap<String, BTreeMap<EditingStudioView, bool>>,
     pub(super) design_board_open: bool,
     pub(super) design_board_columns: DesignBoardColumns,
     pub(super) library_search: String,
     pub(super) library_drawer_open: bool,
+    pub(super) text_audio_compact_panel: Option<TextAudioCompactPanel>,
+    pub(super) text_audio_selected_passage: Option<String>,
+    pub(super) text_audio_selected_token: Option<String>,
+    pub(super) text_audio_selected_group: Option<String>,
+    pub(super) text_audio_ui_project_id: String,
+    pub(super) text_audio_timeline_height: Option<f32>,
+    pub(super) text_audio_recipe: Option<crate::editing_studio::TextRecipe>,
+    pub(super) text_audio_recipe_duration_frames: Option<u32>,
+    pub(super) text_audio_review_note: String,
+}
+
+impl EditingStudioUiState {
+    pub(super) fn studio_view_visibility_override(
+        &self,
+        project_id: &str,
+        view: EditingStudioView,
+    ) -> Option<bool> {
+        self.studio_view_visibility_overrides
+            .get(project_id)
+            .and_then(|overrides| overrides.get(&view))
+            .copied()
+    }
+
+    pub(super) fn set_studio_view_visibility_override(
+        &mut self,
+        project_id: &str,
+        view: EditingStudioView,
+        visible: bool,
+    ) {
+        if project_id.trim().is_empty() {
+            return;
+        }
+        self.studio_view_visibility_overrides
+            .entry(project_id.to_owned())
+            .or_default()
+            .insert(view, visible);
+    }
+
+    pub(super) fn clear_studio_view_visibility_overrides(&mut self, project_id: &str) {
+        self.studio_view_visibility_overrides.remove(project_id);
+    }
 }
 
 pub(super) struct WorkspaceUiState {
@@ -612,6 +682,9 @@ pub(super) struct WorkspaceUiState {
     pub(super) pending_tab_after_tools: Option<usize>,
     pub(super) pending_close_tab_after_tools: Option<usize>,
     pub(super) pending_browser_surface_after_tools: Option<BrowserSurface>,
+    pub(super) pending_studio_preview: Option<crate::agent_runtime::contract::Request>,
+    pub(super) pending_studio_return_after_render: Option<(String, String, String)>,
+    pub(super) wait_for_tools_render_frame: bool,
     pub(super) panel: crate::work_panel::Workspace,
 }
 
@@ -649,6 +722,8 @@ impl TrackContentApp {
                     context_popup_rect: None,
                     primary_section_popup_open: false,
                     active_project_selector_popup_open: false,
+                    project_selector_search_query: String::new(),
+                    project_selector_popup_was_open: false,
                     open_tabs: vec![
                         WorkspaceTab::for_screen(Screen::EditingStudio),
                         WorkspaceTab::for_screen(Screen::Home),
@@ -1121,11 +1196,16 @@ impl TrackContentApp {
                     pending_tab_after_tools: None,
                     pending_close_tab_after_tools: None,
                     pending_browser_surface_after_tools: None,
+                    pending_studio_preview: None,
+                    pending_studio_return_after_render: None,
+                    wait_for_tools_render_frame: false,
                     panel: crate::work_panel::Workspace::default(),
                 },
                 operations_refresh: super::run_state::OperationsRefreshState::default(),
                 #[cfg(feature = "gui-diagnostics")]
                 diagnostic_open_project_picker: false,
+                #[cfg(feature = "gui-diagnostics")]
+                diagnostic_skip_composition_player: false,
             },
             Err(error) => Self {
                 shell: ShellUiState {
@@ -1158,6 +1238,8 @@ impl TrackContentApp {
                     context_popup_rect: None,
                     primary_section_popup_open: false,
                     active_project_selector_popup_open: false,
+                    project_selector_search_query: String::new(),
+                    project_selector_popup_was_open: false,
                     open_tabs: vec![
                         WorkspaceTab::for_screen(Screen::EditingStudio),
                         WorkspaceTab::for_screen(Screen::Home),
@@ -1630,11 +1712,16 @@ impl TrackContentApp {
                     pending_tab_after_tools: None,
                     pending_close_tab_after_tools: None,
                     pending_browser_surface_after_tools: None,
+                    pending_studio_preview: None,
+                    pending_studio_return_after_render: None,
+                    wait_for_tools_render_frame: false,
                     panel: crate::work_panel::Workspace::default(),
                 },
                 operations_refresh: super::run_state::OperationsRefreshState::default(),
                 #[cfg(feature = "gui-diagnostics")]
                 diagnostic_open_project_picker: false,
+                #[cfg(feature = "gui-diagnostics")]
+                diagnostic_skip_composition_player: false,
             },
         };
         match Database::open().and_then(|mut database| database.recover_interrupted()) {
@@ -1824,6 +1911,12 @@ impl TrackContentApp {
         app.project_catalog.next_registry_sync =
             Instant::now() + std::time::Duration::from_secs(60);
         app.diagnostic_open_project_picker = surface == "editing-studio-project-picker";
+        app.diagnostic_skip_composition_player = matches!(
+            surface,
+            "editing-studio-timeline"
+                | "editing-studio-text-audio"
+                | "editing-studio-text-audio-compact"
+        );
         if matches!(
             surface,
             "editing-studio"
@@ -1833,6 +1926,7 @@ impl TrackContentApp {
                 | "editing-studio-project-picker"
                 | "editing-studio-design"
                 | "editing-studio-text-audio"
+                | "editing-studio-text-audio-compact"
                 | "editing-studio-frame"
                 | "editing-studio-video"
                 | "editing-studio-timeline"
@@ -1852,6 +1946,29 @@ impl TrackContentApp {
                     observed_capcut_title: None,
                     link_issue: None,
                 }];
+            if matches!(
+                surface,
+                "editing-studio-timeline"
+                    | "editing-studio-text-audio"
+                    | "editing-studio-text-audio-compact"
+            ) {
+                let project = &app.project_catalog.registry_projects[0];
+                let database = Database::open()?;
+                database.connection.execute(
+                    "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
+                     VALUES(?1,?2,?3,?4,0,'missing',NULL,NULL,?5,1)
+                     ON CONFLICT(project_id) DO UPDATE SET folder_id=excluded.folder_id,title=excluded.title,draft_id=excluded.draft_id,archived=0,link_status='missing',observed_capcut_title=NULL,link_issue=NULL,source_fingerprint=excluded.source_fingerprint,updated_at_ms=excluded.updated_at_ms",
+                    rusqlite::params![
+                        project.folder_id,
+                        project.project_id,
+                        project.title,
+                        project.draft_id,
+                        "0".repeat(64),
+                    ],
+                ).map_err(|error| {
+                    format!("Impossible de préparer le registre isolé de la fixture Studio : {error}")
+                })?;
+            }
             if surface == "editing-studio-project-picker" {
                 app.project_catalog.registry_projects.extend([
                     crate::storage::ProjectRegistryProjection {
@@ -1882,6 +1999,7 @@ impl TrackContentApp {
             surface,
             "editing-studio-design"
                 | "editing-studio-text-audio"
+                | "editing-studio-text-audio-compact"
                 | "editing-studio-frame"
                 | "editing-studio-video"
                 | "editing-studio-timeline"
@@ -1916,14 +2034,224 @@ impl TrackContentApp {
                     workspace.design.center_mode = true;
                 }
                 "editing-studio-text-audio" => {
-                    editor_ui.view = EditingStudioView::TextAudio;
+                    editor_ui.view = EditingStudioView::TextAudioWorkshop;
                     editor_ui.design_board_open = false;
+                }
+                "editing-studio-text-audio-compact" => {
+                    editor_ui.view = EditingStudioView::TextAudioWorkshop;
+                    editor_ui.design_board_open = false;
+                    editor_ui.text_audio_ui_project_id = "gui-fixture".to_owned();
+                    editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Inspector);
                 }
                 _ => {
                     editor_ui.view = EditingStudioView::FrameReview;
                     editor_ui.design_board_open = false;
                     workspace.design.center_mode = true;
                 }
+            }
+            if surface == "editing-studio-timeline" {
+                let mut composition = crate::editing_studio::Composition::blank(
+                    "gui-fixture",
+                    "Montage multi-assets",
+                );
+                composition.assets = vec![
+                    crate::editing_studio::CompositionAsset {
+                        asset_id: "mixed-video".into(),
+                        kind: crate::editing_studio::CompositionAssetKind::Video,
+                        name: "Plan vidéo.mp4".into(),
+                        path: "C:/gui-fixture/Plan vidéo.mp4".into(),
+                        sha256: "0".repeat(64),
+                        duration_us: 4_000_000,
+                        width: 1280,
+                        height: 720,
+                        fps_num: 30,
+                        fps_den: 1,
+                        waveform_path: None,
+                    },
+                    crate::editing_studio::CompositionAsset {
+                        asset_id: "mixed-image".into(),
+                        kind: crate::editing_studio::CompositionAssetKind::Image,
+                        name: "Visuel photo.png".into(),
+                        path: "C:/gui-fixture/Visuel photo.png".into(),
+                        sha256: "1".repeat(64),
+                        duration_us: 4_000_000,
+                        width: 1280,
+                        height: 720,
+                        fps_num: 0,
+                        fps_den: 1,
+                        waveform_path: None,
+                    },
+                    crate::editing_studio::CompositionAsset {
+                        asset_id: "mixed-audio".into(),
+                        kind: crate::editing_studio::CompositionAssetKind::Audio,
+                        name: "Ambiance.wav".into(),
+                        path: "C:/gui-fixture/Ambiance.wav".into(),
+                        sha256: "2".repeat(64),
+                        duration_us: 4_000_000,
+                        width: 0,
+                        height: 0,
+                        fps_num: 0,
+                        fps_den: 1,
+                        waveform_path: None,
+                    },
+                ];
+                composition
+                    .video_clips
+                    .push(crate::editing_studio::VideoClip {
+                        clip_id: "mixed-video-clip".into(),
+                        asset_id: "mixed-video".into(),
+                        track_id: "track-1".into(),
+                        start_us: 0,
+                        source_in_us: 0,
+                        duration_us: 4_000_000,
+                    });
+                composition
+                    .image_clips
+                    .push(crate::editing_studio::ImageClip {
+                        clip_id: "mixed-image-clip".into(),
+                        asset_id: "mixed-image".into(),
+                        track_id: "track-1".into(),
+                        start_us: 4_000_000,
+                        duration_us: 4_000_000,
+                    });
+                composition
+                    .text_clips
+                    .push(crate::editing_studio::TextClip {
+                        clip_id: "mixed-text".into(),
+                        track_id: "track-1".into(),
+                        start_us: 8_000_000,
+                        duration_us: 4_000_000,
+                        text: "Titre sur la même piste".into(),
+                        font_size_px: 48.0,
+                        color_hex: "#FFFFFF".into(),
+                        x_percent: 50.0,
+                        y_percent: 50.0,
+                        alignment: crate::editing_studio::TextAlignment::Center,
+                        bold: true,
+                    });
+                composition
+                    .audio_clips
+                    .push(crate::editing_studio::AudioClip {
+                        clip_id: "mixed-audio-clip".into(),
+                        asset_id: "mixed-audio".into(),
+                        track_id: "track-1".into(),
+                        kind: crate::editing_studio::AudioClipKind::Music,
+                        start_us: 12_000_000,
+                        source_in_us: 0,
+                        duration_us: 4_000_000,
+                        gain: 0.8,
+                        fade_in_us: 0,
+                        fade_out_us: 0,
+                        narration_text: String::new(),
+                    });
+                workspace
+                    .composition
+                    .set_diagnostic_composition(composition)?;
+            }
+            if matches!(
+                surface,
+                "editing-studio-text-audio" | "editing-studio-text-audio-compact"
+            ) {
+                let mut composition = crate::editing_studio::Composition::blank(
+                    "gui-fixture",
+                    "Texte et audio — fixture",
+                );
+                composition.text_clips = vec![
+                    crate::editing_studio::TextClip {
+                        clip_id: "fixture-narration".into(),
+                        track_id: "track-1".into(),
+                        start_us: 0,
+                        duration_us: 5_000_000,
+                        text: "La bouteille semble ordinaire.".into(),
+                        font_size_px: 40.0,
+                        color_hex: "#FFFFFF".into(),
+                        x_percent: 50.0,
+                        y_percent: 72.0,
+                        alignment: crate::editing_studio::TextAlignment::Center,
+                        bold: false,
+                    },
+                    crate::editing_studio::TextClip {
+                        clip_id: "fixture-subtitle".into(),
+                        track_id: "track-1".into(),
+                        start_us: 1_500_000,
+                        duration_us: 3_500_000,
+                        text: "Regardez bien.".into(),
+                        font_size_px: 34.0,
+                        color_hex: "#FFFFFF".into(),
+                        x_percent: 50.0,
+                        y_percent: 86.0,
+                        alignment: crate::editing_studio::TextAlignment::Center,
+                        bold: false,
+                    },
+                    crate::editing_studio::TextClip {
+                        clip_id: "fixture-graphic".into(),
+                        track_id: "track-1".into(),
+                        start_us: 2_500_000,
+                        duration_us: 1_500_000,
+                        text: "Un détail change tout.".into(),
+                        font_size_px: 48.0,
+                        color_hex: "#FFFFFF".into(),
+                        x_percent: 50.0,
+                        y_percent: 42.0,
+                        alignment: crate::editing_studio::TextAlignment::Center,
+                        bold: true,
+                    },
+                ];
+                for (clip_id, role) in [
+                    (
+                        "fixture-narration",
+                        crate::editing_studio::TextRole::Narration,
+                    ),
+                    (
+                        "fixture-subtitle",
+                        crate::editing_studio::TextRole::Subtitle,
+                    ),
+                    ("fixture-graphic", crate::editing_studio::TextRole::Graphic),
+                ] {
+                    let mut treatment =
+                        crate::editing_studio::TextTreatment::neutral_for_clip(clip_id);
+                    treatment.role = role;
+                    composition.text_audio.treatments.push(treatment);
+                }
+                composition.text_audio.script =
+                    "La bouteille semble ordinaire. Un détail change tout. Regardez bien.".into();
+                composition
+                    .text_audio
+                    .passages
+                    .push(crate::editing_studio::TextPassage {
+                        passage_id: "fixture-passage".into(),
+                        text: "Un détail change tout.".into(),
+                        script_start_char: Some(31),
+                        script_end_char: Some(53),
+                        start_us: 2_500_000,
+                        end_us: 4_000_000,
+                        timing_source: crate::editing_studio::TimingSource::Imported,
+                        intent: "Retarder l’idée clé puis la rendre lisible.".into(),
+                        accents: Vec::new(),
+                        placement_notes: "Zone centrale; garder le produit dégagé.".into(),
+                        review_state: crate::editing_studio::PassageReviewState::NeedsReview,
+                        linked_clip_ids: vec!["fixture-graphic".into()],
+                        tokens: vec![crate::editing_studio::TextToken {
+                            token_id: "fixture-token-detail".into(),
+                            text: "détail".into(),
+                            start_us: 2_800_000,
+                            end_us: 3_150_000,
+                            timing_source: crate::editing_studio::TimingSource::Imported,
+                            group_id: Some("fixture-group".into()),
+                        }],
+                        source_outdated: false,
+                        timeline_outdated: false,
+                        timeline_changed_clip_ids: Vec::new(),
+                    });
+                workspace
+                    .composition
+                    .set_diagnostic_composition(composition)?;
+                workspace
+                    .composition
+                    .select_clip(Some("fixture-graphic".into()));
+                workspace.composition.set_playhead_us(3_000_000);
+                editor_ui.text_audio_selected_passage = Some("fixture-passage".into());
+                editor_ui.text_audio_selected_token = Some("fixture-token-detail".into());
             }
         }
         app.shell.screen = match surface {
@@ -1967,6 +2295,7 @@ impl TrackContentApp {
             | "editing-studio-project-picker"
             | "editing-studio-design"
             | "editing-studio-text-audio"
+            | "editing-studio-text-audio-compact"
             | "editing-studio-frame"
             | "editing-studio-video"
             | "editing-studio-timeline"

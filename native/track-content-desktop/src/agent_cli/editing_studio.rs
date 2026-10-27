@@ -7,7 +7,13 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{fs, path::Path};
 
+mod text_audio;
 mod timeline;
+pub use text_audio::{
+    capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
+    preview as text_audio_preview, review as text_audio_review, show as text_audio_show,
+    show_paged as text_audio_show_paged,
+};
 pub use timeline::{
     create as timeline_create, edit as timeline_edit, list as timeline_list, show as timeline_show,
 };
@@ -38,6 +44,12 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio timeline show <project-id> <composition-id>",
     "editing-studio timeline create <request.json>",
     "editing-studio timeline edit <request.json>",
+    "editing-studio text-audio capabilities",
+    "editing-studio text-audio show <project-id> <composition-id> [offset limit [script-offset script-limit]]",
+    "editing-studio text-audio edit <request.json>",
+    "editing-studio text-audio check <project-id> <composition-id>",
+    "editing-studio text-audio preview <request.json>",
+    "editing-studio text-audio review <request.json>",
 ];
 
 pub fn catalog() -> serde_json::Value {
@@ -53,17 +65,41 @@ pub fn catalog() -> serde_json::Value {
         "timeline": {
             "time_unit": "microseconds",
             "source_mapping": "source_in_us + (timeline_time_us - start_us)",
-            "video_overlap": "rejected",
+            "video_overlap": "same_track_rejected_cross_track_allowed",
+            "preview_video_layers": "single_active_video_clip",
+            "track_order": "array_order_top_to_bottom; larger_index_is_higher_z_order",
+            "animation_frame_unit": "zero_based_frame_offset_from_clip_start",
+            "animation_curve": "cubic_bezier_x1_y1_x2_y2",
+            "animation_curve_handle_ranges": {"x": [0, 1], "y": [-8, 8]},
             "actions": [
                 {"action":"split","fields":["clip_id","at_us"]},
                 {"action":"trim","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]},
                 {"action":"set_bounds","fields":["clip_id","start_us","source_in_us","duration_us"],"applies_to":["video","audio"]},
                 {"action":"move","fields":["clip_id","start_us"]},
                 {"action":"delete","fields":["clip_id","ripple"],"ripple_default":false},
-                {"action":"keep_range","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]}
+                {"action":"keep_range","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]},
+                {"action":"add_track","fields":["track_id","name"]},
+                {"action":"rename_track","fields":["track_id","name"]},
+                {"action":"move_track","fields":["track_id","index"],"index_base":0},
+                {"action":"delete_track","fields":["track_id"],"empty_track_only":true},
+                {"action":"set_clip_track","fields":["clip_id","track_id"]},
+                {"action":"set_keyframe","fields":["clip_id","property","frame","value","interpolation"],"upsert_key":"clip_id+property+frame"},
+                {"action":"remove_keyframe","fields":["clip_id","property","frame"]}
             ],
+            "animation_properties": {
+                "visual": ["position_x","position_y","scale_x","scale_y","rotation_degrees","opacity"],
+                "interpolation": ["hold","linear","cubic_bezier"]
+            },
             "create_request": {"project_id":"...","name":"Montage principal","source_path":"C:/media/source.mp4"},
-            "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"split","clip_id":"...","at_us":1000000}]}
+            "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"set_keyframe","clip_id":"...","property":"opacity","frame":0,"value":0,"interpolation":{"kind":"cubic_bezier","x1":0.25,"y1":0.1,"x2":0.25,"y2":1}}]}
+        },
+        "text_audio": {
+            "schema_version": crate::editing_studio::TEXT_AUDIO_SCHEMA_VERSION,
+            "timing_unit": "microseconds",
+            "recipes": ["fade", "slide", "group_reveal", "word_reveal", "word_emphasis", "frame_reveal"],
+            "review_states": ["to_prepare", "in_progress", "needs_review", "reviewed"],
+            "commands": text_audio::COMMANDS,
+            "operation_catalogue": text_audio::catalogue(),
         },
         "commands": COMMANDS,
         "json_schema_version": SCHEMA_VERSION,

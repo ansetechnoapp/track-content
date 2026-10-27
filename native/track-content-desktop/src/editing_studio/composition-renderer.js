@@ -6,6 +6,48 @@
     return value === undefined ? fallback : value;
   }
 
+  function cubicBezier(t, p1, p2) {
+    const inverse = 1 - t;
+    return 3 * inverse * inverse * t * p1 + 3 * inverse * t * t * p2 + t * t * t;
+  }
+
+  function interpolationProgress(interpolation, progress) {
+    const t = Math.max(0, Math.min(1, progress));
+    const kind = interpolation?.kind || "linear";
+    if (kind === "hold") return 0;
+    if (kind !== "cubic_bezier") return t;
+    const x1 = Number(interpolation.x1), y1 = Number(interpolation.y1);
+    const x2 = Number(interpolation.x2), y2 = Number(interpolation.y2);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return t;
+    let low = 0, high = 1;
+    for (let index = 0; index < 24; index += 1) {
+      const middle = (low + high) / 2;
+      if (cubicBezier(middle, x1, x2) < t) low = middle;
+      else high = middle;
+    }
+    return cubicBezier((low + high) / 2, y1, y2);
+  }
+
+  function evaluateProperty(composition, clip, property, timeUs, fallback) {
+    const keys = composition.keyframes
+      .filter((key) => key.clipId === clip.id && key.property === property)
+      .sort((left, right) => left.frame - right.frame);
+    if (keys.length === 0) return fallback;
+    const localTimeUs = Math.max(0, Number(timeUs) - clip.startUs);
+    const frame = localTimeUs * composition.fpsNum / (1_000_000 * composition.fpsDen);
+    if (frame <= keys[0].frame) return keys[0].value;
+    if (frame >= keys[keys.length - 1].frame) return keys[keys.length - 1].value;
+    for (let index = 0; index < keys.length - 1; index += 1) {
+      const left = keys[index], right = keys[index + 1];
+      if (frame < right.frame) {
+        const progress = (frame - left.frame) / Math.max(1, right.frame - left.frame);
+        const eased = interpolationProgress(left.interpolation, progress);
+        return left.value + (right.value - left.value) * eased;
+      }
+    }
+    return keys[keys.length - 1].value;
+  }
+
   function normalizeComposition(source) {
     return {
       width: Number(source.width),
@@ -13,6 +55,15 @@
       durationUs: Number(first(source, "durationUs", "duration_us", 0)),
       fpsNum: Number(first(source, "fpsNum", "fps_num", 30)),
       fpsDen: Number(first(source, "fpsDen", "fps_den", 1)),
+      textAudio: normalizeTextAudio(first(source, "textAudio", "text_audio", {})),
+      keyframes: (source.keyframes || []).map((key) => ({
+        id: first(key, "id", "keyframe_id", ""),
+        clipId: first(key, "clipId", "clip_id", ""),
+        property: key.property || "",
+        frame: Number(key.frame || 0),
+        value: Number(key.value),
+        interpolation: key.interpolation || { kind: "linear" },
+      })),
       videoClips: (first(source, "videoClips", "video_clips", []) || []).map((clip) => ({
         id: first(clip, "id", "clip_id", ""),
         assetId: first(clip, "assetId", "asset_id", ""),
@@ -20,6 +71,7 @@
         startUs: Number(first(clip, "startUs", "start_us", 0)),
         sourceInUs: Number(first(clip, "sourceInUs", "source_in_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
+        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
         sourceFpsNum: Number(first(clip, "sourceFpsNum", "source_fps_num", 0)),
         sourceFpsDen: Number(first(clip, "sourceFpsDen", "source_fps_den", 0)),
       })),
@@ -28,6 +80,7 @@
         text: clip.text || "",
         startUs: Number(first(clip, "startUs", "start_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
+        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
         fontSizePx: Number(first(clip, "fontSizePx", "font_size_px", 56)),
         color: clip.color || clip.color_hex || "#ffffff",
         xPercent: Number(first(clip, "xPercent", "x_percent", 50)),
@@ -38,24 +91,143 @@
       audioClips: (first(source, "audioClips", "audio_clips", []) || []).map((clip) => ({
         id: first(clip, "id", "clip_id", ""),
         assetId: first(clip, "assetId", "asset_id", ""),
+        kind: clip.kind || "effect",
         url: clip.url || "",
         startUs: Number(first(clip, "startUs", "start_us", 0)),
         sourceInUs: Number(first(clip, "sourceInUs", "source_in_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
+        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
         gain: Number(clip.gain === undefined ? 1 : clip.gain),
         fadeInUs: Number(first(clip, "fadeInUs", "fade_in_us", 0)),
         fadeOutUs: Number(first(clip, "fadeOutUs", "fade_out_us", 0)),
       })),
+      imageClips: (first(source, "imageClips", "image_clips", []) || []).map((clip) => ({
+        id: first(clip, "id", "clip_id", ""),
+        assetId: first(clip, "assetId", "asset_id", ""),
+        url: clip.url || "",
+        startUs: Number(first(clip, "startUs", "start_us", 0)),
+        durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
+        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
+      })),
     };
   }
 
-  function activeAt(clips, timeUs) {
-    return clips.find((clip) => timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs) || null;
+  function normalizeTextAudio(source) {
+    return {
+      passages: (source.passages || []).map((passage) => ({
+        id: first(passage, "id", "passage_id", ""),
+        text: passage.text || "",
+        startUs: Number(first(passage, "startUs", "start_us", 0)),
+        endUs: Number(first(passage, "endUs", "end_us", 0)),
+        linkedClipIds: first(passage, "linkedClipIds", "linked_clip_ids", []) || [],
+        tokens: (passage.tokens || []).map((token) => ({
+          id: first(token, "id", "token_id", ""),
+          text: token.text || "",
+          startUs: Number(first(token, "startUs", "start_us", 0)),
+          endUs: Number(first(token, "endUs", "end_us", 0)),
+          groupId: first(token, "groupId", "group_id", null),
+        })),
+      })),
+      treatments: (source.treatments || []).map((treatment) => ({
+        clipId: first(treatment, "clipId", "clip_id", ""),
+        role: treatment.role || "graphic",
+        fontFamily: first(treatment, "fontFamily", "font_family", null),
+        fontWeight: Number(first(treatment, "fontWeight", "font_weight", 700)),
+        lineHeight: Number(first(treatment, "lineHeight", "line_height", 1)),
+        letterSpacingPx: Number(first(treatment, "letterSpacingPx", "letter_spacing_px", 0)),
+        maxWidthPercent: Number(first(treatment, "maxWidthPercent", "max_width_percent", 100)),
+        wrap: first(treatment, "wrap", "wrap", true) !== false,
+        outline: treatment.outline ? {
+          colorHex: first(treatment.outline, "colorHex", "color_hex", "#000000"),
+          widthPx: Number(first(treatment.outline, "widthPx", "width_px", 0)),
+        } : null,
+        shadow: treatment.shadow ? {
+          colorHex: first(treatment.shadow, "colorHex", "color_hex", "#000000"),
+          blurPx: Number(first(treatment.shadow, "blurPx", "blur_px", 0)),
+          offsetXPx: Number(first(treatment.shadow, "offsetXPx", "offset_x_px", 0)),
+          offsetYPx: Number(first(treatment.shadow, "offsetYPx", "offset_y_px", 0)),
+        } : null,
+        background: treatment.background ? {
+          colorHex: first(treatment.background, "colorHex", "color_hex", "#000000"),
+          paddingXPx: Number(first(treatment.background, "paddingXPx", "padding_x_px", 0)),
+          paddingYPx: Number(first(treatment.background, "paddingYPx", "padding_y_px", 0)),
+          radiusPx: Number(first(treatment.background, "radiusPx", "radius_px", 0)),
+        } : null,
+        frame: treatment.frame ? {
+          colorHex: first(treatment.frame, "colorHex", "color_hex", "#ffffff"),
+          widthPx: Number(first(treatment.frame, "widthPx", "width_px", 1)),
+          paddingPx: Number(first(treatment.frame, "paddingPx", "padding_px", 0)),
+          radiusPx: Number(first(treatment.frame, "radiusPx", "radius_px", 0)),
+        } : null,
+      })),
+      decorations: (source.decorations || []).map((decoration) => ({
+        id: first(decoration, "id", "decoration_id", ""),
+        clipId: first(decoration, "clipId", "clip_id", ""),
+        kind: decoration.kind || "underline",
+        tokenIds: first(decoration, "tokenIds", "token_ids", []) || [],
+        color: first(decoration, "color", "color_hex", "#ffffff"),
+        thicknessPx: Number(first(decoration, "thicknessPx", "thickness_px", 2)),
+        offsetPx: Number(first(decoration, "offsetPx", "offset_px", 0)),
+      })),
+      animations: (source.animations || []).map((animation) => ({
+        id: first(animation, "id", "animation_id", ""),
+        clipId: first(animation, "clipId", "clip_id", ""),
+        target: animation.target || "block",
+        targetId: first(animation, "targetId", "target_id", null),
+        recipe: animation.recipe || null,
+        keys: (animation.keys || []).map((key) => ({
+          property: key.property || "",
+          frame: Number(key.frame || 0),
+          value: Number(key.value),
+          interpolation: typeof key.interpolation === "string"
+            ? key.interpolation === "cubic_bezier"
+              ? { kind: key.interpolation, x1: 0.25, y1: 0.1, x2: 0.25, y2: 1 }
+              : { kind: key.interpolation }
+            : key.interpolation || { kind: "linear" },
+        })),
+      })),
+      audio: (source.audio || []).map((treatment) => ({
+        clipId: first(treatment, "clipId", "clip_id", ""),
+        envelope: (treatment.envelope || []).map((point) => ({
+          timeUs: Number(first(point, "timeUs", "time_us", 0)),
+          gain: Number(point.gain),
+        })).sort((left, right) => left.timeUs - right.timeUs),
+        anchor: treatment.anchor || null,
+        ducking: treatment.ducking ? {
+          voiceClipIds: first(treatment.ducking, "voiceClipIds", "voice_clip_ids", []) || [],
+          targetGain: Number(first(treatment.ducking, "targetGain", "target_gain", 1)),
+          attackUs: Number(first(treatment.ducking, "attackUs", "attack_us", 0)),
+          releaseUs: Number(first(treatment.ducking, "releaseUs", "release_us", 0)),
+        } : null,
+      })),
+    };
+  }
+
+  function activeVideoClipsAt(clips, timeUs) {
+    return clips
+      .filter((clip) => timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs)
+      .sort((left, right) => left.trackIndex - right.trackIndex);
+  }
+
+  function trackLayerZ(trackIndex, typeOrder) {
+    return Math.max(0, Number(trackIndex) || 0) * 4 + typeOrder;
+  }
+
+  function mediaSourceDescription(target) {
+    try {
+      const source = new URL(target.currentSrc || target.src);
+      return `${source.origin}${source.pathname}`;
+    } catch { return "source inconnue"; }
   }
 
   function waitFor(target, eventName, timeoutMs, failure) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => finish(new Error(failure)), timeoutMs);
+      const timer = setTimeout(() => {
+        const mediaState = typeof target.networkState === "number"
+          ? ` (networkState=${target.networkState}, readyState=${target.readyState}, mediaError=${target.error?.code || 0}, source=${mediaSourceDescription(target)})`
+          : "";
+        finish(new Error(failure + mediaState));
+      }, timeoutMs);
       function cleanup() {
         clearTimeout(timer);
         target.removeEventListener(eventName, onEvent);
@@ -68,7 +240,7 @@
       }
       function onEvent() { finish(null); }
       function onError() {
-        finish(new Error("La vidéo source n’a pas pu être décodée par la WebView intégrée."));
+        finish(new Error(`La vidéo source n’a pas pu être décodée par la surface de rendu intégrée (networkState=${target.networkState}, readyState=${target.readyState}, mediaError=${target.error?.code || 0}, source=${mediaSourceDescription(target)}).`));
       }
       target.addEventListener(eventName, onEvent, { once: true });
       target.addEventListener("error", onError, { once: true });
@@ -109,55 +281,470 @@
     container.replaceChildren(app.canvas);
 
     const stage = new PIXI.Container();
+    stage.sortableChildren = true;
     app.stage.addChild(stage);
-    const video = document.createElement("video");
-    video.playsInline = true;
-    video.preload = "auto";
-    video.crossOrigin = "anonymous";
-    video.style.display = "none";
-    document.body.appendChild(video);
-
     let composition = null;
-    let videoTexture = null;
-    let videoSprite = null;
-    let activeVideoId = "";
-    let videoLoadGeneration = 0;
+    const videoRuntimes = new Map();
     let lastTimeUs = 0;
     let textSprites = [];
+    const imageSprites = new Map();
     let disposed = false;
-    let videoLoadPromise = null;
     let previewGeneration = 0;
     let previewShouldPlay = false;
     let pendingPreview = null;
     let previewDrainActive = false;
     let previewDrainPromise = Promise.resolve();
 
-    function containVideo() {
-      if (!composition || !videoSprite || video.videoWidth < 1 || video.videoHeight < 1) return;
-      const scale = Math.min(composition.width / video.videoWidth, composition.height / video.videoHeight);
-      videoSprite.width = video.videoWidth * scale;
-      videoSprite.height = video.videoHeight * scale;
-      videoSprite.position.set(
-        (composition.width - videoSprite.width) / 2,
-        (composition.height - videoSprite.height) / 2,
+    function containVideo(runtime) {
+      if (!composition || !runtime.sprite
+        || runtime.video.videoWidth < 1 || runtime.video.videoHeight < 1) return;
+      const scale = Math.min(
+        composition.width / runtime.video.videoWidth,
+        composition.height / runtime.video.videoHeight,
       );
+      runtime.sprite.width = runtime.video.videoWidth * scale;
+      runtime.sprite.height = runtime.video.videoHeight * scale;
+      runtime.sprite.anchor.set(0.5, 0.5);
+      runtime.sprite.position.set(composition.width / 2, composition.height / 2);
+      runtime.baseTransform = { scaleX: runtime.sprite.scale.x, scaleY: runtime.sprite.scale.y };
     }
 
-    function addVideoTexture() {
-      if (!videoTexture && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        videoTexture = PIXI.Texture.from({ resource: video, autoPlay: false });
-        video.pause();
-        videoTexture.source.autoGenerateMipmaps = false;
-        videoSprite = new PIXI.Sprite(videoTexture);
-        videoSprite.visible = false;
-        stage.addChildAt(videoSprite, 0);
+    function containImage(sprite, texture) {
+      if (!composition || !texture || texture.width < 1 || texture.height < 1) return;
+      const scale = Math.min(composition.width / texture.width, composition.height / texture.height);
+      sprite.width = texture.width * scale;
+      sprite.height = texture.height * scale;
+      sprite.anchor.set(0.5, 0.5);
+      sprite.position.set(composition.width / 2, composition.height / 2);
+      sprite.__tcBaseTransform = { scaleX: sprite.scale.x, scaleY: sprite.scale.y };
+    }
+
+    function applyAnimatedTransform(sprite, clip, timeUs, baseX, baseY, baseScaleX, baseScaleY) {
+      const value = (property, fallback) => evaluateProperty(composition, clip, property, timeUs, fallback);
+      sprite.position.set(baseX + value("position_x", 0), baseY + value("position_y", 0));
+      sprite.scale.set(
+        baseScaleX * value("scale_x", 1),
+        baseScaleY * value("scale_y", 1),
+      );
+      sprite.rotation = value("rotation_degrees", 0) * Math.PI / 180;
+      sprite.alpha = value("opacity", 1);
+    }
+
+    function createVideoRuntime(clip) {
+      const video = document.createElement("video");
+      video.playsInline = true;
+      video.preload = "auto";
+      try {
+        if (new URL(clip.url, document.baseURI).origin !== location.origin) video.crossOrigin = "anonymous";
+      } catch { video.crossOrigin = "anonymous"; }
+      video.style.display = "none";
+      document.body.appendChild(video);
+      const runtime = {
+        id: clip.id,
+        url: clip.url,
+        video,
+        texture: null,
+        sprite: null,
+        baseTransform: null,
+        loadPromise: null,
+      };
+      options.onVideoRuntime?.(clip.id, video);
+      video.src = clip.url;
+      video.load();
+      return runtime;
+    }
+
+    function removeVideoRuntime(runtime) {
+      runtime.video.pause();
+      options.onVideoRuntimeRemoved?.(runtime.id, runtime.video);
+      if (runtime.sprite) {
+        stage.removeChild(runtime.sprite);
+        runtime.sprite.destroy({ texture: false, textureSource: false });
       }
-      containVideo();
+      runtime.texture?.destroy(true);
+      runtime.video.removeAttribute("src");
+      runtime.video.load();
+      runtime.video.remove();
+    }
+
+    function syncVideoRuntimes(clips) {
+      const clipUrls = new Map(clips.map((clip) => [clip.id, clip.url]));
+      for (const [clipId, runtime] of videoRuntimes) {
+        if (clipUrls.get(clipId) === runtime.url) continue;
+        videoRuntimes.delete(clipId);
+        removeVideoRuntime(runtime);
+      }
+    }
+
+    function activeVideoClips(timeUs) {
+      return activeVideoClipsAt(composition.videoClips, timeUs);
+    }
+
+    function evictInactiveVideoRuntimes(activeIds) {
+      for (const [clipId, runtime] of videoRuntimes) {
+        if (activeIds.has(clipId)) continue;
+        videoRuntimes.delete(clipId);
+        removeVideoRuntime(runtime);
+      }
+    }
+
+    function addVideoTexture(runtime) {
+      if (!runtime.texture && runtime.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        runtime.texture = PIXI.Texture.from({ resource: runtime.video, autoPlay: false });
+        runtime.video.pause();
+        runtime.texture.source.autoGenerateMipmaps = false;
+        runtime.sprite = new PIXI.Sprite(runtime.texture);
+        runtime.sprite.anchor.set(0.5, 0.5);
+        runtime.sprite.visible = false;
+        runtime.sprite.zIndex = -100;
+        stage.addChildAt(runtime.sprite, 0);
+      }
+      containVideo(runtime);
     }
 
     function clearText() {
-      for (const sprite of textSprites) sprite.destroy();
+      for (const runtime of textSprites) {
+        stage.removeChild(runtime.wrapper);
+        runtime.wrapper.destroy({ children: true });
+      }
       textSprites = [];
+    }
+
+    function evaluateTextAnimation(animation, clip, property, timeUs, fallback) {
+      const keys = animation.keys.filter((key) => key.property === property)
+        .sort((left, right) => left.frame - right.frame);
+      if (!keys.length) return fallback;
+      let animationStartUs = clip.startUs;
+      if (animation.target === "token" || animation.target === "group") {
+        const passage = composition.textAudio.passages.find((item) => item.linkedClipIds.includes(clip.id)
+          && item.tokens.some((token) => animation.target === "token"
+            ? token.id === animation.targetId
+            : token.groupId === animation.targetId));
+        if (passage) {
+          const targets = passage.tokens.filter((token) => animation.target === "token"
+            ? token.id === animation.targetId
+            : token.groupId === animation.targetId);
+          animationStartUs = Math.min(...targets.map((token) => token.startUs));
+        }
+      }
+      const frame = Math.max(0, Number(timeUs) - animationStartUs)
+        * composition.fpsNum / (1_000_000 * composition.fpsDen);
+      if (frame <= keys[0].frame) return keys[0].value;
+      if (frame >= keys[keys.length - 1].frame) return keys[keys.length - 1].value;
+      for (let index = 0; index < keys.length - 1; index += 1) {
+        const left = keys[index], right = keys[index + 1];
+        if (frame < right.frame) {
+          const progress = (frame - left.frame) / Math.max(1, right.frame - left.frame);
+          return left.value + (right.value - left.value) * interpolationProgress(left.interpolation, progress);
+        }
+      }
+      return keys[keys.length - 1].value;
+    }
+
+    function textAnimationValues(clip, timeUs, targets) {
+      const result = { position_x: 0, position_y: 0, scale_x: 1, scale_y: 1, rotation_degrees: 0, opacity: 1, reveal_progress: 1 };
+      const animations = composition.textAudio.animations.filter((animation) => animation.clipId === clip.id
+        && targets.some((target) => animation.target === target.kind && animation.targetId === target.id));
+      for (const animation of animations) {
+        for (const property of Object.keys(result)) {
+          const value = evaluateTextAnimation(animation, clip, property, timeUs, property.startsWith("scale_") ? 1 : property === "opacity" || property === "reveal_progress" ? 1 : 0);
+          if (property.startsWith("scale_")) result[property] *= value;
+          else if (property === "opacity" || property === "reveal_progress") result[property] *= value;
+          else result[property] += value;
+        }
+      }
+      result.opacity = Math.max(0, Math.min(1, result.opacity));
+      result.reveal_progress = Math.max(0, Math.min(1, result.reveal_progress));
+      return result;
+    }
+
+    function drawRevealMask(mask, bounds, progress) {
+      mask.clear();
+      const width = Math.max(0, bounds.width * Math.max(0, Math.min(1, progress)));
+      if (width > 0 && bounds.height > 0) {
+        mask.rect(bounds.x, bounds.y, width, bounds.height).fill(0xffffff);
+      }
+      mask.renderable = false;
+    }
+
+    function applyRevealMask(content, mask, bounds, progress) {
+      const revealProgress = Math.max(0, Math.min(1, Number(progress)));
+      if (revealProgress >= 1) {
+        content.mask = null;
+        mask.clear();
+        return;
+      }
+      content.mask = mask;
+      drawRevealMask(mask, bounds, revealProgress);
+    }
+
+    function buildTextRuntime(clip) {
+      const treatment = composition.textAudio.treatments.find((item) => item.clipId === clip.id) || null;
+      const maxWidth = composition.width * Math.max(0.2, Math.min(1, Number(treatment?.maxWidthPercent ?? 84) / 100));
+      const shadow = treatment?.shadow;
+      const style = new PIXI.TextStyle({
+        fontFamily: treatment?.fontFamily || "Arial, sans-serif",
+        fontSize: clip.fontSizePx,
+        fontWeight: String(treatment?.fontWeight || (clip.bold ? 700 : 400)),
+        fill: clip.color,
+        align: clip.alignment,
+        wordWrap: treatment?.wrap !== false,
+        wordWrapWidth: maxWidth,
+        lineHeight: Math.round(clip.fontSizePx * Number(treatment?.lineHeight ?? 1.08)),
+        letterSpacing: Number(treatment?.letterSpacingPx || 0),
+        stroke: treatment?.outline ? { color: treatment.outline.colorHex, width: treatment.outline.widthPx } : undefined,
+        dropShadow: shadow ? {
+          color: shadow.colorHex || "#000000",
+          alpha: 0.45,
+          blur: Math.max(0, Number(shadow.blurPx || 0)),
+          distance: Math.hypot(Number(shadow.offsetXPx || 0), Number(shadow.offsetYPx || 0)),
+        } : null,
+      });
+      const linkedPassage = composition.textAudio.passages.find((passage) => passage.linkedClipIds.includes(clip.id));
+      let segments = [];
+      let tokenCursor = 0;
+      if (linkedPassage?.tokens.length) {
+        for (const token of linkedPassage.tokens) {
+          const tokenText = token.text;
+          if (!tokenText) continue;
+          const found = clip.text.indexOf(tokenText, tokenCursor);
+          if (found < 0) { segments = []; break; }
+          const end = found + tokenText.length;
+          segments.push({ token, prefix: clip.text.slice(tokenCursor, found), text: tokenText });
+          tokenCursor = end;
+        }
+        if (segments.length && tokenCursor < clip.text.length) {
+          segments.push({ token: null, prefix: "", text: clip.text.slice(tokenCursor) });
+        }
+      }
+
+      const wrapper = new PIXI.Container();
+      const content = new PIXI.Container();
+      const blockMask = new PIXI.Graphics();
+      blockMask.renderable = false;
+      wrapper.addChild(content, blockMask);
+      wrapper.zIndex = trackLayerZ(clip.trackIndex, 2);
+      stage.addChild(wrapper);
+
+      const tokenNodes = new Map();
+      if (segments.length) {
+        const measured = [];
+        const prefixStyle = new PIXI.TextStyle({ ...style, wordWrap: false });
+        const emptyRow = () => ({ items: [], width: 0, height: Math.max(clip.fontSizePx, style.lineHeight) });
+        for (const segment of segments) {
+          const prefixLines = (segment.prefix || "").split(/\r\n|\r|\n/u);
+          for (const line of prefixLines.slice(0, -1)) {
+            if (line) {
+              const prefixNode = new PIXI.Text({
+                text: line,
+                style: new PIXI.TextStyle({ ...style, wordWrap: treatment?.wrap !== false, wordWrapWidth: maxWidth }),
+              });
+              content.addChild(prefixNode);
+              measured.push({
+                kind: "static",
+                node: prefixNode,
+                width: prefixNode.width,
+                height: prefixNode.height,
+                lineBreakAfter: true,
+                layoutX: 0,
+              });
+            } else {
+              measured.push({ kind: "line_break" });
+            }
+          }
+
+          const node = new PIXI.Text({ text: segment.text, style: new PIXI.TextStyle({ ...style, wordWrap: false }) });
+          const tokenWrapper = new PIXI.Container();
+          const tokenContent = new PIXI.Container();
+          const mask = new PIXI.Graphics();
+          mask.renderable = false;
+          const prefixText = prefixLines.at(-1) || "";
+          const prefixNode = prefixText
+            ? new PIXI.Text({ text: prefixText, style: prefixStyle })
+            : null;
+          const prefixWidth = prefixNode?.width || 0;
+          if (prefixNode) {
+            prefixNode.position.set(-prefixWidth, 0);
+            tokenContent.addChild(prefixNode);
+          }
+          tokenContent.addChild(node);
+          tokenWrapper.addChild(tokenContent, mask);
+          content.addChild(tokenWrapper);
+          measured.push({
+            ...segment,
+            kind: "token",
+            node,
+            wrapper: tokenWrapper,
+            content: tokenContent,
+            mask,
+            width: prefixWidth + node.width,
+            height: Math.max(node.height, prefixNode?.height || 0),
+            prefixWidth,
+            layoutX: 0,
+          });
+        }
+        const rows = [];
+        let row = emptyRow();
+        for (const item of measured) {
+          if (item.kind === "line_break") {
+            rows.push(row);
+            row = emptyRow();
+            continue;
+          }
+          if (row.width > 0 && row.width + item.width > maxWidth && treatment?.wrap !== false) {
+            rows.push(row);
+            row = emptyRow();
+          }
+          item.layoutX = item.kind === "token" ? row.width + item.prefixWidth : row.width;
+          row.items.push(item);
+          row.width += item.width;
+          row.height = Math.max(row.height, item.height);
+          if (item.lineBreakAfter) {
+            rows.push(row);
+            row = emptyRow();
+          }
+        }
+        if (row.items.length || !rows.length) rows.push(row);
+        const fullHeight = rows.reduce((sum, current) => sum + current.height, 0);
+        let y = -fullHeight / 2;
+        for (const current of rows) {
+          let x = clip.alignment === "left" ? 0 : clip.alignment === "right" ? -current.width : -current.width / 2;
+          for (const item of current.items) {
+            if (item.kind === "static") {
+              item.node.position.set(x + item.layoutX, y);
+              continue;
+            }
+            item.baseX = x + item.layoutX;
+            item.baseY = y;
+            item.wrapper.position.set(item.baseX, y);
+            const bounds = item.content.getLocalBounds();
+            applyRevealMask(item.content, item.mask, bounds, 1);
+            if (item.token) {
+              item.token.bounds = bounds;
+              tokenNodes.set(item.token.id, item);
+            }
+          }
+          y += current.height;
+        }
+      } else {
+        const text = new PIXI.Text({ text: clip.text, style });
+        text.anchor.set(clip.alignment === "left" ? 0 : clip.alignment === "right" ? 1 : 0.5, 0.5);
+        content.addChild(text);
+      }
+
+      const bounds = content.getLocalBounds();
+      const background = treatment?.background;
+      const frame = treatment?.frame;
+      if (background || frame) {
+        const shape = new PIXI.Graphics();
+        const paddingX = Number(background?.paddingXPx ?? frame?.paddingPx ?? 0);
+        const paddingY = Number(background?.paddingYPx ?? frame?.paddingPx ?? 0);
+        const x = bounds.x - paddingX;
+        const y = bounds.y - paddingY;
+        const width = bounds.width + paddingX * 2;
+        const height = bounds.height + paddingY * 2;
+        const radius = Number(background?.radiusPx ?? frame?.radiusPx ?? 0);
+        if (background) shape.roundRect(x, y, width, height, radius).fill(background.colorHex);
+        if (frame) shape.roundRect(x, y, width, height, Number(frame.radiusPx || radius)).stroke({ color: frame.colorHex, width: Number(frame.widthPx || 1) });
+        content.addChildAt(shape, 0);
+      }
+      for (const decoration of composition.textAudio.decorations.filter((item) => item.clipId === clip.id)) {
+        for (const tokenId of decoration.tokenIds) {
+          const item = tokenNodes.get(tokenId);
+          if (!item) continue;
+          const bounds = item.node.getLocalBounds();
+          const graphic = new PIXI.Graphics();
+          if (decoration.kind === "underline") {
+            const y = bounds.bottom + Number(decoration.offsetPx || 0);
+            graphic.moveTo(bounds.left, y).lineTo(bounds.right, y).stroke({ color: decoration.color, width: Math.max(1, decoration.thicknessPx) });
+          } else {
+            const originX = bounds.centerX;
+            const originY = bounds.top - Number(decoration.offsetPx || 8);
+            graphic.moveTo(originX, originY - 12).lineTo(originX, originY).lineTo(originX - 5, originY - 6).moveTo(originX, originY).lineTo(originX + 5, originY - 6).stroke({ color: decoration.color, width: Math.max(1, decoration.thicknessPx) });
+          }
+          item.content.addChild(graphic);
+        }
+      }
+      return {
+        clip,
+        wrapper,
+        content,
+        blockMask,
+        blockBounds: content.getLocalBounds(),
+        tokenNodes,
+        treatment,
+        baseX: composition.width * clip.xPercent / 100,
+        baseY: composition.height * clip.yPercent / 100,
+      };
+    }
+
+    function clearImages(keepIds = new Set()) {
+      const releases = [];
+      for (const [clipId, record] of imageSprites) {
+        if (keepIds.has(clipId)) continue;
+        imageSprites.delete(clipId);
+        releases.push(record.promise.then(({ sprite }) => {
+          stage.removeChild(sprite);
+          sprite.destroy({ texture: false, textureSource: false });
+          return record.url;
+        }).catch(() => null));
+      }
+      Promise.all(releases).then((urls) => {
+        for (const url of new Set(urls.filter(Boolean))) {
+          if ([...imageSprites.values()].some((record) => record.url === url)) continue;
+          Promise.resolve(PIXI.Assets.unload?.(url)).catch(() => {});
+        }
+      });
+    }
+
+    async function loadImage(clip) {
+      let record = imageSprites.get(clip.id);
+      if (record && record.url !== clip.url) {
+        clearImages(new Set([...imageSprites.keys()].filter((id) => id !== clip.id)));
+        record = null;
+      }
+      if (!record) {
+        const promise = PIXI.Assets.load(clip.url).then((texture) => {
+          const sprite = new PIXI.Sprite(texture);
+          sprite.anchor.set(0.5, 0.5);
+          sprite.visible = false;
+          sprite.zIndex = trackLayerZ(clip.trackIndex, 1);
+          stage.addChild(sprite);
+          return { sprite, texture };
+        });
+        record = { url: clip.url, promise };
+        imageSprites.set(clip.id, record);
+      }
+      const loaded = await record.promise;
+      loaded.sprite.zIndex = trackLayerZ(clip.trackIndex, 1);
+      containImage(loaded.sprite, loaded.texture);
+      return loaded;
+    }
+
+    async function updateImages(timeUs) {
+      const currentComposition = composition;
+      const clips = currentComposition.imageClips
+        .filter((clip) => timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs)
+        .sort((left, right) => right.trackIndex - left.trackIndex);
+      clearImages(new Set(clips.map((clip) => clip.id)));
+      const loaded = await Promise.all(clips.map((clip) => loadImage(clip)));
+      if (composition !== currentComposition || disposed) return;
+      for (let index = 0; index < loaded.length; index += 1) {
+        const { sprite } = loaded[index];
+        const clip = clips[index];
+        sprite.visible = true;
+        const base = sprite.__tcBaseTransform || { scaleX: 1, scaleY: 1 };
+        applyAnimatedTransform(
+          sprite,
+          clip,
+          timeUs,
+          currentComposition.width / 2,
+          currentComposition.height / 2,
+          base.scaleX,
+          base.scaleY,
+        );
+      }
+      stage.sortChildren();
     }
 
     function setComposition(source, timeUs = lastTimeUs) {
@@ -165,106 +752,82 @@
       previewGeneration += 1;
       previewShouldPlay = false;
       pendingPreview = null;
-      const currentClip = composition && activeAt(composition.videoClips, lastTimeUs);
       const nextTimeUs = Math.max(0, Math.min(nextComposition.durationUs, Number(timeUs) || 0));
-      const nextClip = activeAt(nextComposition.videoClips, nextTimeUs);
-      const preserveVideo = Boolean(currentClip && nextClip
-        && currentClip.id === activeVideoId
-        && nextClip.id === activeVideoId
-        && currentClip.url === nextClip.url
-        && currentClip.sourceInUs === nextClip.sourceInUs);
       composition = nextComposition;
+      syncVideoRuntimes(composition.videoClips);
+      for (const runtime of videoRuntimes.values()) {
+        runtime.video.pause();
+        if (runtime.sprite) runtime.sprite.visible = false;
+      }
+      clearImages(new Set(composition.imageClips
+        .filter((clip) => nextTimeUs >= clip.startUs && nextTimeUs < clip.startUs + clip.durationUs)
+        .map((clip) => clip.id)));
       if (!Number.isInteger(composition.width) || !Number.isInteger(composition.height)
         || composition.width < 1 || composition.height < 1) {
         throw new Error("La résolution du montage est invalide.");
       }
       app.renderer.resize(composition.width, composition.height);
-      if (!preserveVideo) {
-        video.pause();
-        activeVideoId = "";
-        videoLoadGeneration += 1;
-        videoLoadPromise = null;
-        if (videoSprite) videoSprite.visible = false;
-      }
       clearText();
-      textSprites = composition.textClips.map((clip) => {
-        const style = new PIXI.TextStyle({
-          fontFamily: "Arial, sans-serif",
-          fontSize: clip.fontSizePx,
-          fontWeight: clip.bold ? "700" : "400",
-          fill: clip.color,
-          align: clip.alignment,
-          wordWrap: true,
-          wordWrapWidth: composition.width * 0.84,
-          lineHeight: Math.round(clip.fontSizePx * 1.08),
-          dropShadow: {
-            color: "#000000",
-            alpha: 0.45,
-            blur: 5,
-            distance: 2,
-          },
-        });
-        const text = new PIXI.Text({ text: clip.text, style });
-        text.anchor.set(clip.alignment === "left" ? 0 : clip.alignment === "right" ? 1 : 0.5, 0.5);
-        text.position.set(composition.width * clip.xPercent / 100, composition.height * clip.yPercent / 100);
-        text.visible = false;
-        stage.addChild(text);
-        return { clip, text };
-      });
+      textSprites = composition.textClips.map(buildTextRuntime);
     }
 
     async function loadVideo(clip) {
       if (!clip || !clip.url) throw new Error("Le clip vidéo n’a pas d’URL média.");
-      if (activeVideoId === clip.id && videoLoadPromise) {
-        await videoLoadPromise;
-        return;
+      let runtime = videoRuntimes.get(clip.id);
+      if (runtime && runtime.url !== clip.url) {
+        videoRuntimes.delete(clip.id);
+        removeVideoRuntime(runtime);
+        runtime = null;
       }
-      if (activeVideoId === clip.id
-        && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-        && videoTexture) {
-        return;
+      if (!runtime) {
+        runtime = createVideoRuntime(clip);
+        videoRuntimes.set(clip.id, runtime);
       }
-      const generation = ++videoLoadGeneration;
-      activeVideoId = clip.id;
-      if (videoSprite) videoSprite.visible = false;
-      if (video.src !== clip.url) {
-        video.pause();
-        video.src = clip.url;
-        video.load();
+      if (runtime.texture) return runtime;
+      if (!runtime.loadPromise) {
+        const ready = runtime.video.readyState >= HTMLMediaElement.HAVE_METADATA
+          ? Promise.resolve()
+          : runtime.video.error
+            ? Promise.reject(new Error(`La vidéo source a échoué avant la fin du chargement (networkState=${runtime.video.networkState}, readyState=${runtime.video.readyState}, mediaError=${runtime.video.error.code || 0}, source=${mediaSourceDescription(runtime.video)}).`))
+            : waitFor(runtime.video, "loadedmetadata", 15000, "Le chargement de la vidéo source a dépassé 15 secondes.");
+        runtime.loadPromise = ready.then(async () => {
+          if (disposed || videoRuntimes.get(clip.id) !== runtime) return;
+          if (runtime.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+            await waitFor(runtime.video, "loadeddata", 15000, "La première image de la vidéo source n’a pas été décodée.");
+          }
+          if (disposed || videoRuntimes.get(clip.id) !== runtime) return;
+          addVideoTexture(runtime);
+          containVideo(runtime);
+          if (runtime.texture) runtime.texture.source.update();
+        }).finally(() => {
+          runtime.loadPromise = null;
+        });
       }
-      const ready = video.readyState >= HTMLMediaElement.HAVE_METADATA
-        ? Promise.resolve()
-        : waitFor(video, "loadedmetadata", 15000, "Le chargement de la vidéo source a dépassé 15 secondes.");
-      videoLoadPromise = ready.then(async () => {
-        if (disposed || generation !== videoLoadGeneration) return;
-        if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-          await waitFor(video, "loadeddata", 15000, "La première image de la vidéo source n’a pas été décodée.");
-        }
-        if (disposed || generation !== videoLoadGeneration) return;
-        addVideoTexture();
-        containVideo();
-        if (videoTexture) videoTexture.source.update();
-      }).finally(() => {
-        if (generation === videoLoadGeneration) videoLoadPromise = null;
-      });
-      await videoLoadPromise;
+      await runtime.loadPromise;
+      return runtime;
     }
 
-    function updateText(timeUs) {
-      for (const { clip, text } of textSprites) {
-        const visible = Boolean(clip.text) && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
-        text.visible = visible;
-        if (visible && text.text !== clip.text) text.text = clip.text;
-      }
+    function updateVideoTransform(runtime, clip, timeUs) {
+      if (!runtime?.sprite || !clip || !runtime.baseTransform) return;
+      applyAnimatedTransform(
+        runtime.sprite,
+        clip,
+        timeUs,
+        composition.width / 2,
+        composition.height / 2,
+        runtime.baseTransform.scaleX,
+        runtime.baseTransform.scaleY,
+      );
     }
 
-    async function seekVideo(targetSeconds, beforeSeek) {
+    async function seekVideo(runtime, targetSeconds, beforeSeek) {
+      const video = runtime.video;
       if (video.seeking) {
         await waitFor(video, "seeked", 15000, "La recherche d’image vidéo a dépassé 15 secondes.");
       }
       if (Math.abs(video.currentTime - targetSeconds) > 0.0005) {
         const sought = waitFor(video, "seeked", 15000, "La recherche d’image vidéo a dépassé 15 secondes.");
-        beforeSeek?.();
+        beforeSeek?.(video);
         video.currentTime = targetSeconds;
         await sought;
         return true;
@@ -282,61 +845,99 @@
       return Math.max(0, (clip.sourceInUs + Math.max(0, timeUs - clip.startUs)) / 1000000);
     }
 
-    function renderPreviewFrame(timeUs) {
-      updateText(timeUs);
-      if (videoTexture && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        videoTexture.source.update();
+    function updateText(timeUs) {
+      for (const runtime of textSprites) {
+        const { clip, wrapper, baseX, baseY, blockMask, blockBounds, tokenNodes } = runtime;
+        const visible = Boolean(clip.text) && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
+        wrapper.visible = visible;
+        applyAnimatedTransform(wrapper, clip, timeUs, baseX, baseY, 1, 1);
+        const block = textAnimationValues(clip, timeUs, [{ kind: "block", id: null }]);
+        wrapper.position.x += block.position_x;
+        wrapper.position.y += block.position_y;
+        wrapper.scale.x *= block.scale_x;
+        wrapper.scale.y *= block.scale_y;
+        wrapper.rotation += block.rotation_degrees * Math.PI / 180;
+        wrapper.alpha *= block.opacity;
+        applyRevealMask(runtime.content, blockMask, blockBounds, block.reveal_progress);
+        for (const [tokenId, item] of tokenNodes) {
+          const targets = [{ kind: "token", id: tokenId }];
+          if (item.token.groupId) targets.unshift({ kind: "group", id: item.token.groupId });
+          const local = textAnimationValues(clip, timeUs, targets);
+          item.wrapper.position.set(item.baseX + local.position_x, item.baseY + local.position_y);
+          item.wrapper.scale.set(local.scale_x, local.scale_y);
+          item.wrapper.rotation = local.rotation_degrees * Math.PI / 180;
+          item.wrapper.alpha = local.opacity;
+          applyRevealMask(item.content, item.mask, item.node.getLocalBounds(), local.reveal_progress);
+        }
       }
+    }
+
+    async function renderPreviewFrame(timeUs) {
+      await updateImages(timeUs);
+      const activeVideos = activeVideoClips(timeUs);
+      updateText(timeUs);
+      for (const clip of activeVideos) {
+        const runtime = videoRuntimes.get(clip.id);
+        if (!runtime?.sprite) continue;
+        runtime.sprite.visible = true;
+        runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 0);
+        updateVideoTransform(runtime, clip, timeUs);
+        if (runtime.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          runtime.texture.source.update();
+        }
+      }
+      stage.sortChildren();
       app.renderer.render(stage);
     }
 
     async function renderPreviewRequest(request) {
       const requestedTimeUs = request.shouldPlay ? lastTimeUs : request.timeUs;
-      const clip = activeAt(composition.videoClips, requestedTimeUs);
-      if (!clip) {
-        if (!video.paused) video.pause();
-        if (videoSprite) videoSprite.visible = false;
-        if (isCurrentPreview(request)) renderPreviewFrame(requestedTimeUs);
+      const clips = activeVideoClips(requestedTimeUs);
+      const activeIds = new Set(clips.map((clip) => clip.id));
+      evictInactiveVideoRuntimes(activeIds);
+      if (!clips.length) {
+        if (isCurrentPreview(request)) await renderPreviewFrame(requestedTimeUs);
         return;
       }
 
-      if (!request.shouldPlay && !video.paused) video.pause();
-      await loadVideo(clip);
+      const loaded = await Promise.all(clips.map(async (clip) => ({ clip, runtime: await loadVideo(clip) })));
       if (!isCurrentPreview(request)) return;
 
       const latestTimeUs = request.shouldPlay ? lastTimeUs : request.timeUs;
-      const latestClip = activeAt(composition.videoClips, latestTimeUs);
-      if (!latestClip || latestClip.id !== clip.id || latestClip.url !== clip.url) return;
-      let target = previewTargetSeconds(clip, latestTimeUs);
-      if (request.shouldPlay) {
-        if (video.paused) {
-          await seekVideo(target);
-          if (!isCurrentPreview(request)) return;
-          target = previewTargetSeconds(clip, lastTimeUs);
-          if (Math.abs(video.currentTime - target) > 0.08) {
-            await seekVideo(target);
+      const latestIds = new Set(activeVideoClips(latestTimeUs).map((clip) => clip.id));
+      if (loaded.length !== latestIds.size || loaded.some(({ clip }) => !latestIds.has(clip.id))) return;
+      await Promise.all(loaded.map(async ({ clip, runtime }) => {
+        const video = runtime.video;
+        const target = previewTargetSeconds(clip, latestTimeUs);
+        if (request.shouldPlay) {
+          if (video.paused) {
+            await seekVideo(runtime, target);
             if (!isCurrentPreview(request)) return;
+            const latestTarget = previewTargetSeconds(clip, lastTimeUs);
+            if (Math.abs(video.currentTime - latestTarget) > 0.08) {
+              await seekVideo(runtime, latestTarget);
+              if (!isCurrentPreview(request)) return;
+            }
+            try {
+              await video.play();
+            } catch (error) {
+              if (isCurrentPreview(request)) options.onError?.(error);
+            }
+          } else if (Math.abs(video.currentTime - target) > 0.08) {
+            video.currentTime = target;
           }
-          try {
-            await video.play();
-          } catch (error) {
-            if (isCurrentPreview(request)) options.onError?.(error);
-          }
-        } else if (Math.abs(video.currentTime - target) > 0.22) {
-          video.currentTime = target;
+        } else {
+          video.pause();
+          await seekVideo(runtime, target);
+          if (isCurrentPreview(request)) video.pause();
         }
-      } else {
-        if (!video.paused) video.pause();
-        await seekVideo(target);
         if (!isCurrentPreview(request)) return;
-        video.pause();
-      }
-
+        if (runtime.texture) runtime.texture.source.update();
+        containVideo(runtime);
+        if (runtime.sprite) runtime.sprite.visible = true;
+      }));
       if (!isCurrentPreview(request)) return;
-      if (videoTexture) videoTexture.source.update();
-      containVideo();
-      if (videoSprite) videoSprite.visible = true;
-      renderPreviewFrame(request.shouldPlay ? lastTimeUs : request.timeUs);
+      await renderPreviewFrame(request.shouldPlay ? lastTimeUs : request.timeUs);
     }
 
     function schedulePreviewDrain() {
@@ -370,7 +971,6 @@
         timeUs: lastTimeUs,
         shouldPlay: isPlaying,
       };
-      updateText(lastTimeUs);
       return schedulePreviewDrain();
     }
 
@@ -382,48 +982,45 @@
       pendingPreview = null;
       await previewDrainPromise.catch(() => {});
       if (disposed) throw new Error("Le moteur PixiJS a été fermé pendant le rendu.");
-      const clip = activeAt(composition.videoClips, lastTimeUs);
-      if (clip) {
-        await loadVideo(clip);
+      const clips = activeVideoClips(lastTimeUs);
+      const activeIds = new Set(clips.map((clip) => clip.id));
+      evictInactiveVideoRuntimes(activeIds);
+      const loaded = await Promise.all(clips.map(async (clip) => ({ clip, runtime: await loadVideo(clip) })));
+      for (const { clip, runtime } of loaded) {
+        const video = runtime.video;
         video.pause();
         const target = previewTargetSeconds(clip, lastTimeUs);
-        let presentedFrame = null;
-        const didSeek = await seekVideo(target, () => {
-          if (typeof video.requestVideoFrameCallback !== "function") return;
-          presentedFrame = new Promise((resolve, reject) => {
-            let callbackId = null;
-            const timer = setTimeout(() => {
-              if (callbackId !== null) video.cancelVideoFrameCallback?.(callbackId);
-              reject(new Error("La vidéo source n’a pas présenté l’image recherchée."));
-            }, 10000);
-            callbackId = video.requestVideoFrameCallback((_now, metadata) => {
-              clearTimeout(timer);
-              resolve(metadata.mediaTime);
-            });
-          });
-        });
-        if (didSeek && presentedFrame) {
-          const mediaTime = await presentedFrame;
-          const sourceFrameDuration = clip.sourceFpsNum > 0 && clip.sourceFpsDen > 0
-            ? clip.sourceFpsDen / clip.sourceFpsNum
-            : Number(options.sourceFrameDurationSeconds || (1 / 24));
-          const halfFrame = 0.5 * sourceFrameDuration;
-          if (Math.abs(mediaTime - target) > halfFrame + 0.006) {
-            throw new Error("La vidéo source n’a pas décodé l’image demandée à la précision de la composition.");
-          }
+        await seekVideo(runtime, target);
+        if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+          await waitFor(video, "loadeddata", 15000, "La vidéo source n’a pas décodé l’image recherchée.");
         }
-        if (videoTexture) videoTexture.source.update();
-        containVideo();
-        videoSprite.visible = true;
-      } else {
-        if (videoSprite) videoSprite.visible = false;
-        video.pause();
+        if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+          throw new Error("La vidéo source ne contient pas d’image décodée après la recherche.");
+        }
+        const sourceFrameDuration = clip.sourceFpsNum > 0 && clip.sourceFpsDen > 0
+          ? clip.sourceFpsDen / clip.sourceFpsNum
+          : Number(options.sourceFrameDurationSeconds || (1 / 24));
+        const halfFrame = 0.5 * sourceFrameDuration;
+        if (Math.abs(video.currentTime - target) > halfFrame + 0.006) {
+          throw new Error("La vidéo source n’a pas décodé l’image demandée à la précision de la composition.");
+        }
+        if (runtime.texture) runtime.texture.source.update();
+        containVideo(runtime);
+        if (runtime.sprite) {
+          runtime.sprite.visible = true;
+          runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 0);
+        }
       }
+      await updateImages(lastTimeUs);
+      for (const { clip, runtime } of loaded) updateVideoTransform(runtime, clip, lastTimeUs);
       updateText(lastTimeUs);
+      stage.sortChildren();
       app.renderer.render(stage);
+      const topmostClip = clips.at(-1);
+      const topmostRuntime = topmostClip ? videoRuntimes.get(topmostClip.id) : null;
       return {
         canvas: app.canvas,
-        mediaTimeSeconds: clip ? video.currentTime : null,
+        mediaTimeSeconds: topmostRuntime?.video.currentTime ?? null,
         width: composition.width,
         height: composition.height,
       };
@@ -432,10 +1029,13 @@
     return {
       app,
       canvas: app.canvas,
-      video,
+      get video() {
+        const clip = activeVideoClips(lastTimeUs).at(-1);
+        return clip ? videoRuntimes.get(clip.id)?.video || null : null;
+      },
       pixiVersion: PIXI.VERSION,
       backend: "webgl2",
-      get activeVideoId() { return activeVideoId; },
+      get activeVideoId() { return activeVideoClips(lastTimeUs).at(-1)?.id || ""; },
       setComposition,
       preview,
       seekAndRender,
@@ -444,52 +1044,69 @@
         previewGeneration += 1;
         previewShouldPlay = false;
         pendingPreview = null;
-        videoLoadGeneration += 1;
-        video.pause();
-        video.removeAttribute("src");
-        video.load();
-        video.remove();
+        for (const runtime of videoRuntimes.values()) removeVideoRuntime(runtime);
+        videoRuntimes.clear();
         clearText();
+        clearImages();
         app.destroy(true);
       },
     };
   }
 
+  function makeIvfHeader(width, height, fpsNum, fpsDen, frameCount) {
+    const header = new Uint8Array(32);
+    header.set([68, 75, 73, 70, 0, 0, 32, 0, 86, 80, 56, 48]);
+    const view = new DataView(header.buffer);
+    view.setUint16(12, width, true);
+    view.setUint16(14, height, true);
+    view.setUint32(16, fpsNum, true);
+    view.setUint32(20, fpsDen, true);
+    view.setUint32(24, frameCount, true);
+    return header;
+  }
+
   async function encodeComposition(renderer, source, uploadUrl, options) {
     if (!renderer || typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
-      throw new Error("VideoEncoder et VideoFrame WebCodecs doivent être disponibles dans WebView2.");
+      throw new Error("VideoEncoder VP8 et VideoFrame WebCodecs doivent être disponibles dans la surface CEF Outils web.");
     }
     const composition = normalizeComposition(source);
     const fps = composition.fpsNum / composition.fpsDen;
-    const frameCount = Math.ceil(composition.durationUs * fps / 1000000);
+    const requestedStartUs = Number.isSafeInteger(options.startUs) ? options.startUs : 0;
+    const requestedEndUs = Number.isSafeInteger(options.endUs) ? options.endUs : composition.durationUs;
+    const frameStart = Math.floor(requestedStartUs * composition.fpsNum / (1000000 * composition.fpsDen));
+    const frameEnd = Math.ceil(requestedEndUs * composition.fpsNum / (1000000 * composition.fpsDen));
+    const frameCount = frameEnd - frameStart;
     if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(frameCount) || frameCount < 1 || frameCount > 36000) {
       throw new Error("Le montage doit durer entre une image et 10 minutes pour être exporté.");
     }
     const pixels = composition.width * composition.height;
-    const codecLevel = pixels > 2073600
-      ? (fps > 30 ? "34" : "33")
-      : (fps > 30 ? "2a" : "28");
-    const codec = "avc1.64" + codecLevel;
+    const codec = "vp8";
     const config = {
       codec,
       width: composition.width,
       height: composition.height,
-      bitrate: Math.round(composition.width * composition.height * fps * 0.085),
+      bitrate: Math.round(composition.width * composition.height * fps * 0.24),
       bitrateMode: "variable",
       framerate: fps,
-      hardwareAcceleration: "prefer-hardware",
       latencyMode: "quality",
-      avc: { format: "annexb" },
     };
     const supported = await VideoEncoder.isConfigSupported(config);
-    if (!supported.supported) throw new Error("Cette WebView2 ne peut pas encoder la résolution du montage en H.264.");
+    if (!supported.supported) throw new Error("La surface CEF Outils web ne peut pas encoder cette résolution en VP8.");
 
     let sequence = 0;
-    let bytesTotal = 0;
+    let bytesTotal = 32;
     let pendingBytes = 0;
     let pendingChunks = [];
     let uploadError = null;
     let uploadChain = Promise.resolve();
+    let expectedOutputFrame = 0;
+    const ivfHeader = makeIvfHeader(composition.width, composition.height, composition.fpsNum, composition.fpsDen, frameCount);
+    const beginUpload = await fetch(uploadUrl + "/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: ivfHeader,
+    });
+    if (!beginUpload.ok) throw new Error("Le flux VP8/IVF temporaire n’a pas pu être initialisé.");
     const sendPending = () => {
       if (!pendingBytes) return;
       const payload = new Uint8Array(pendingBytes);
@@ -507,29 +1124,46 @@
           headers: { "Content-Type": "application/octet-stream", "X-Sequence": String(currentSequence) },
           body: payload,
         });
-        if (!response.ok) throw new Error("Le flux vidéo temporaire a refusé un bloc H.264.");
+        if (!response.ok) throw new Error("Le flux vidéo temporaire a refusé un bloc VP8.");
       }).catch((error) => { uploadError = error; });
     };
     const encoder = new VideoEncoder({
       output(chunk) {
+        if (uploadError) return;
+        const frameIndex = Math.round(chunk.timestamp * composition.fpsNum / (1000000 * composition.fpsDen));
+        if (!Number.isSafeInteger(frameIndex) || frameIndex !== expectedOutputFrame || frameIndex >= frameCount) {
+          uploadError = new Error("WebCodecs a renvoyé une image VP8 hors ordre ou dupliquée.");
+          return;
+        }
+        expectedOutputFrame += 1;
+        const frameHeader = new Uint8Array(12);
+        const frameHeaderView = new DataView(frameHeader.buffer);
+        frameHeaderView.setUint32(0, chunk.byteLength, true);
+        frameHeaderView.setBigUint64(4, BigInt(frameIndex), true);
         const bytes = new Uint8Array(chunk.byteLength);
         chunk.copyTo(bytes);
+        pendingChunks.push(frameHeader);
+        pendingBytes += frameHeader.byteLength;
         pendingChunks.push(bytes);
         pendingBytes += bytes.byteLength;
         bytesTotal += bytes.byteLength;
+        bytesTotal += frameHeader.byteLength;
         if (pendingBytes >= 4 * 1024 * 1024) sendPending();
       },
       error(error) { uploadError = error; },
     });
     encoder.configure(supported.config);
-    renderer.setComposition(composition);
+    const actualStartUs = Math.round(frameStart * 1000000 * composition.fpsDen / composition.fpsNum);
+    const actualEndUs = Math.round(frameEnd * 1000000 * composition.fpsDen / composition.fpsNum);
+    renderer.setComposition(composition, actualStartUs);
     try {
       for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
         if (options.shouldCancel?.()) throw new Error("Rendu annulé.");
         if (uploadError) throw uploadError;
         const timestamp = Math.round(frameIndex * 1000000 * composition.fpsDen / composition.fpsNum);
         const frameDuration = Math.round(1000000 * composition.fpsDen / composition.fpsNum);
-        const rendered = await renderer.seekAndRender(timestamp);
+        const sourceTime = Math.round((frameStart + frameIndex) * 1000000 * composition.fpsDen / composition.fpsNum);
+        const rendered = await renderer.seekAndRender(sourceTime);
         if (rendered.width !== composition.width || rendered.height !== composition.height) {
           throw new Error("PixiJS a rendu une image dont la résolution ne correspond pas au montage.");
         }
@@ -546,6 +1180,7 @@
       }
       await encoder.flush();
       if (uploadError) throw uploadError;
+      if (expectedOutputFrame !== frameCount) throw new Error("WebCodecs n’a pas encodé toutes les images prévues dans le flux VP8.");
       sendPending();
       await uploadChain;
       if (uploadError) throw uploadError;
@@ -555,7 +1190,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sequence, bytes: bytesTotal }),
       });
-      if (!response.ok) throw new Error("Le flux H.264 reçu est incomplet; le rendu n’est pas validé.");
+      if (!response.ok) throw new Error("Le flux VP8 reçu est incomplet; le rendu n’est pas validé.");
       return {
         codec,
         encoder: supported.config,
@@ -564,21 +1199,16 @@
         fpsDen: composition.fpsDen,
         width: composition.width,
         height: composition.height,
+        startUs: actualStartUs,
+        endUs: actualEndUs,
         bytes: bytesTotal,
         pixiVersion: renderer.pixiVersion,
         backend: renderer.backend,
-        hardwareAccelerationRequested: "prefer-hardware",
+        hardwareAccelerationRequested: supported.config.hardwareAcceleration || "no-preference",
         hardwareAccelerationSelected: "non communiqué par WebCodecs",
       };
     } catch (error) {
       encoder.close();
-      try {
-        await fetch(uploadUrl + "/error", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: String(error?.message || error) }),
-        });
-      } catch { /* Le flux peut déjà avoir été annulé par le Studio. */ }
       throw error;
     }
   }
@@ -586,6 +1216,9 @@
   global.TCCompositionRenderer = {
     createCompositionRenderer,
     encodeComposition,
+    makeIvfHeader,
+    evaluateProperty,
     normalizeComposition,
+    activeVideoClipsAt,
   };
 })(window);

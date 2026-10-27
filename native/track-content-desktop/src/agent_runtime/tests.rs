@@ -323,3 +323,31 @@ fn timeline_view_command_rejects_invalid_numeric_ranges() {
     }
     assert!(req.validate().is_err());
 }
+
+#[test]
+fn studio_reveal_accepts_text_audio_workbench_view() {
+    let mut req = request("studio-text-audio", "window-a");
+    req.command = Command::StudioReveal {
+        project_id: "project".into(),
+        view: "text_audio_workbench".into(),
+    };
+    assert!(req.validate().is_ok());
+}
+
+#[test]
+fn studio_preview_command_validates_range_and_target_frames() {
+    let mut req = request("studio-preview", "window-a");
+    req.command = Command::StudioPreview {
+        project_id: "project".into(),
+        composition_id: "composition".into(),
+        expected_revision: 7,
+        start_us: 1_000_000,
+        end_us: 4_000_000,
+        frame_times_us: vec![1_200_000, 2_700_000],
+    };
+    assert!(req.validate().is_ok());
+    if let Command::StudioPreview { end_us, .. } = &mut req.command {
+        *end_us = 31_000_001;
+    }
+    assert!(req.validate().is_err());
+}

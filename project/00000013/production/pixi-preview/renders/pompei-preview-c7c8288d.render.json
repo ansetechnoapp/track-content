@@ -1,0 +1,218 @@
+{
+  "format": "track-content-pixi-storyboard-render-v1",
+  "schemaVersion": 1,
+  "runId": "c7c8288d-9e44-4e79-ade1-c69608dcb83f",
+  "projectId": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
+  "projectFolder": "00000013",
+  "name": "La fournée interrompue — aperçu animé",
+  "manifest": "project/00000013/production/pixi-preview/manifest.json",
+  "manifestSha256": "c62ddabe116fd05c3011d8e05d972cb4224b36545ab09198cc60f3c1a92fd52e",
+  "boardApproval": {
+    "boardRevision": 13,
+    "approvedAtMs": 1792975031125,
+    "acceptedFrames": 12
+  },
+  "sourceAssets": [
+    {
+      "scene": 1,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-01.png",
+      "sha256": "760a8ea52066cb4a16acaf6f69d94a37b34f8b05e486997a6d85c337827bfcaf",
+      "sizeBytes": 3166942
+    },
+    {
+      "scene": 1,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-01.svg",
+      "sha256": "102b00d859e7bb6953d45d83c2917ce70919da02dffdac9a252d33cd066b3992",
+      "sizeBytes": 546
+    },
+    {
+      "scene": 2,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-02.png",
+      "sha256": "74af03eb9f096bdbee7872c088a92ea348f334b37361b8f7d1bcd6dd08f13a25",
+      "sizeBytes": 2801302
+    },
+    {
+      "scene": 2,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-02.svg",
+      "sha256": "df746a7b57727e8b6dbec4c2d4ef40387b4c22cf47ec5696b61b5f3d67b05d8f",
+      "sizeBytes": 385
+    },
+    {
+      "scene": 3,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-03.png",
+      "sha256": "306f686f7d35b76f557df4e97356266c261c01c33df35033ba8d87218fd43c87",
+      "sizeBytes": 2919388
+    },
+    {
+      "scene": 3,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-03.svg",
+      "sha256": "9d2fe08396d90bcd8d4f92124110ad845d11ba506711516236d351f3846411f2",
+      "sizeBytes": 385
+    },
+    {
+      "scene": 4,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-04.png",
+      "sha256": "320489e27181576630c066430ea1c3572e5733d83e732752b078db428699aa45",
+      "sizeBytes": 2686202
+    },
+    {
+      "scene": 4,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-04.svg",
+      "sha256": "647c9cb6b041cc9bb8e1bfd5036bdec7b79d3969a7a47e1037c2948913a97b20",
+      "sizeBytes": 391
+    },
+    {
+      "scene": 5,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-05-v2.png",
+      "sha256": "b9e59a3ceadcb4de202b23c194f0a10be7724a4936764bc2450f587290a3f772",
+      "sizeBytes": 2713974
+    },
+    {
+      "scene": 5,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-05.svg",
+      "sha256": "c67e8202a6f9bc6f5d7872e13c16c7af8731795c901f788160aece1acc1c7385",
+      "sizeBytes": 381
+    },
+    {
+      "scene": 6,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-06.png",
+      "sha256": "03274cb68e2e2aa4284ea5d177f84d54bd1d6d522fd1a77a77be6391d08c104a",
+      "sizeBytes": 2912285
+    },
+    {
+      "scene": 6,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-06.svg",
+      "sha256": "2b31f8fc7c351c26e6d0d9b31b1dde2717a36959290f9bbf3d619965f22700a2",
+      "sizeBytes": 390
+    },
+    {
+      "scene": 7,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-07.png",
+      "sha256": "325b0d1d25085a6e1e482c7ad4a69f9c0e3171bf1f4c4bdd2eed0ddef0852645",
+      "sizeBytes": 2901840
+    },
+    {
+      "scene": 7,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-07.svg",
+      "sha256": "1b8fbfe605ba02336a99e323072134d7babfa5049642ff12110b132f0699b5d7",
+      "sizeBytes": 382
+    },
+    {
+      "scene": 8,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-08.png",
+      "sha256": "751bd37fbee931f2e418e5578990dabeec7623c5d6e5007ef5de5e76869798ff",
+      "sizeBytes": 3254415
+    },
+    {
+      "scene": 8,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-08.svg",
+      "sha256": "0a533be1e45bb2603436c5348e1c4be8d6690b7ead5d57356f1319216ea19ec6",
+      "sizeBytes": 390
+    },
+    {
+      "scene": 9,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-09-v2.png",
+      "sha256": "a47af981410ea888dedbd54a55395ccbf590215e0e853126027e0b0a0759990a",
+      "sizeBytes": 3154778
+    },
+    {
+      "scene": 9,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-09.svg",
+      "sha256": "166d15191b40bd37226d9415a08ad6534d8b7b98c758965f76e3af4f35362d6f",
+      "sizeBytes": 393
+    },
+    {
+      "scene": 10,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-10.png",
+      "sha256": "cb120cd56fd1acc59173baa8ed8aa2ccbdd61101eed121be5cf3b3e5e6cf9df0",
+      "sizeBytes": 3073994
+    },
+    {
+      "scene": 10,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-10.svg",
+      "sha256": "8ace6a62463e1ebaa228c88035021ace333ea784a96030a1c1730917fa565ac7",
+      "sizeBytes": 386
+    },
+    {
+      "scene": 11,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-11.png",
+      "sha256": "59d3e212fdc51bda6d33bc3ace4bbc810dc8deea43437be404d0934d71db14bc",
+      "sizeBytes": 2825398
+    },
+    {
+      "scene": 12,
+      "kind": "image",
+      "path": "project/00000013/production/source-frames/frame-12.png",
+      "sha256": "923c7f80f653388a61eacae96b0927cd5a0da2003d693f4c2c088793af16fe56",
+      "sizeBytes": 2723181
+    },
+    {
+      "scene": 12,
+      "kind": "overlay",
+      "path": "project/00000013/production/typography/frame-12.svg",
+      "sha256": "01dc0a658f6383b993c14cd977108fd73fa823237f0bb4836e1ae79c372fa0b7",
+      "sizeBytes": 399
+    }
+  ],
+  "renderEngine": "PixiJS 8.19.0 / WebGL 2 / WebCodecs",
+  "webglRenderer": "WebKit WebGL",
+  "encoder": {
+    "codec": "avc1.42001E",
+    "hardwareAccelerationRequested": "prefer-hardware",
+    "hardwareAccelerationSelected": "non exposé par ce navigateur; non revendiqué"
+  },
+  "resolution": {
+    "width": 640,
+    "height": 360
+  },
+  "fps": 60,
+  "frameCount": 1440,
+  "durationSeconds": 24.00048,
+  "audio": {
+    "present": false,
+    "tracks": []
+  },
+  "video": {
+    "path": "project/00000013/production/pixi-preview/renders/pompei-preview-c7c8288d.mp4",
+    "sizeBytes": 4649335,
+    "sha256": "6d85f11b4d0f7e46eb7004c400bbc87c717b8b591ce340c4da2e377b7423bcb4",
+    "codec": "h264",
+    "profile": "Constrained Baseline",
+    "pixelFormat": "yuv420p",
+    "frameRate": "60/1",
+    "averageFrameRate": "1000000/16667",
+    "colorPrimaries": "bt709",
+    "colorTransfer": "bt709",
+    "colorSpace": "bt709",
+    "colorRange": "tv"
+  },
+  "rawH264": {
+    "sizeBytes": 4630499,
+    "sha256": "3f5b0c06481d7d0f969ae7d7817d4a349638d51fdcf642bffd29e5d9df5676f6"
+  },
+  "ffprobeVersion": "ffprobe version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2007-2026 the FFmpeg developers",
+  "startedAt": "2026-10-26T01:24:41.833Z",
+  "completedAt": "2026-10-26T01:25:02.631Z",
+  "status": "completed"
+}

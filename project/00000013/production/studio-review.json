@@ -1,0 +1,112 @@
+{
+  "format": "track-content-studio-review-v2",
+  "schemaVersion": 2,
+  "projectId": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
+  "agentId": "codex-track-content",
+  "view": "design",
+  "scenes": [
+    {
+      "order": 1,
+      "title": "La fournée interrompue — 24 secondes",
+      "frames": [
+        {
+          "order": 1,
+          "path": "production/design-frames/scene-01/frame-01.png",
+          "sha256": "4eef5fb30a5c7348f1016debf07219c9c6af844776a82d010e9212fcd95570f3",
+          "intent": "Beat 01 — Situer le lieu, le travail et le point de vue fictif. Texte proposé : « POV : tu aides à la boulangerie. (repère : Pompéi · 79 apr. J.-C.) »",
+          "visualRationale": "La meule, le four et l’apprentie sont réunis dans un plan d’ensemble; le repère temporel reste prudent.",
+          "motionPlan": "00:00–00:02 : rapprochement lent de 2 % vers la meule; le carton se stabilise tôt et reste immobile."
+        },
+        {
+          "order": 2,
+          "path": "production/design-frames/scene-01/frame-02.png",
+          "sha256": "25346f5e3a56857545279b579562d8fd79c14a6b51d1cf7f21fed0c8e5a0a83b",
+          "intent": "Beat 02 — Montrer la tâche répétitive de la meule. Texte proposé : « Tu fais tourner la meule. »",
+          "visualRationale": "Le grain au premier plan donne un foyer lisible et conduit vers la pierre tournante.",
+          "motionPlan": "00:02–00:04 : glissement court le long du grain; raccord de forme par le cercle de la meule."
+        },
+        {
+          "order": 3,
+          "path": "production/design-frames/scene-01/frame-03.png",
+          "sha256": "3dfb10a5c1278c18c7bcfc0975769200911aba4e026ec0444e2680275a0f9ccc",
+          "intent": "Beat 03 — Faire sentir le travail des mains. Texte proposé : « Tu pétris. Tu enfournes. »",
+          "visualRationale": "Mains, pâte et pains sont les seuls éléments dominants.",
+          "motionPlan": "00:04–00:06 : pan latéral lent des mains à la pâte; texte fixe pendant sa lecture."
+        },
+        {
+          "order": 4,
+          "path": "production/design-frames/scene-01/frame-04.png",
+          "sha256": "a1412cd85f44a890024e97c2bad9585895968da0fdeea21fff0a0fbe1d3b917b",
+          "intent": "Beat 04 — Installer la fournée avant le changement. Texte proposé : « La fournée est presque prête. »",
+          "visualRationale": "La pelle forme une diagonale simple entre l’apprentie, le pain et le four.",
+          "motionPlan": "00:06–00:08 : avancer doucement le long de la pelle puis maintenir sur les pains."
+        },
+        {
+          "order": 5,
+          "path": "production/design-frames/scene-01/frame-05.png",
+          "sha256": "64c177584c8cacecec858caef268e7731a2999bf53d2fc0b30a80095f2093d7e",
+          "intent": "Beat 05 — Signaler le premier trouble. Texte proposé : « Puis, le sol tremble. »",
+          "visualRationale": "Les ustensiles qui oscillent et la farine renversée montrent le tremblement sans montrer une destruction.",
+          "motionPlan": "00:08–00:10 : secousse mesurée au début, amortie avant la fin du beat; aucun mouvement sous le texte tenu."
+        },
+        {
+          "order": 6,
+          "path": "production/design-frames/scene-01/frame-06.png",
+          "sha256": "e7dc88bed6deb2851dcd19b920129c0c3c17b30fc16a6789cc36ba551f50e8d0",
+          "intent": "Beat 06 — Révéler le volcan depuis le point de vue de l’apprentie. Texte proposé : « Le Vésuve entre en éruption. »",
+          "visualRationale": "Le profil et l’embrasure relient le personnage au panache lointain.",
+          "motionPlan": "00:10–00:12 : coupe nette puis rapprochement léger du Vésuve; garder la taille du panache crédible."
+        },
+        {
+          "order": 7,
+          "path": "production/design-frames/scene-01/frame-07.png",
+          "sha256": "1b3492876ae9bb377bdaeeef70f0027fef4e7cb421c1a1bc11e41de8a53c0534",
+          "intent": "Beat 07 — Montrer les premières chutes claires. Texte proposé : « La pierre ponce tombe. »",
+          "visualRationale": "Quelques pierres sur le seuil distinguent la pierre ponce d’un nuage de cendres uniforme.",
+          "motionPlan": "00:12–00:14 : faire apparaître quelques pierres en cascade courte; maintenir l’image pour la lecture."
+        },
+        {
+          "order": 8,
+          "path": "production/design-frames/scene-01/frame-08.png",
+          "sha256": "3f208dca8aa8aea0a12ea532b3e60bb3fa8164a56acf4aee7b5d785bd9d4f28b",
+          "intent": "Beat 08 — Faire comprendre l’accumulation sur les toits. Texte proposé : « Les lapilli gagnent les toits. »",
+          "visualRationale": "Les lignes de toiture et les habitants donnent l’échelle à la chute.",
+          "motionPlan": "00:14–00:16 : pan lent sur les tuiles; mouvement des pierres discret et orienté vers le bas."
+        },
+        {
+          "order": 9,
+          "path": "production/design-frames/scene-01/frame-09.png",
+          "sha256": "dfdd6c2cb142e110bd52690f7fd1543f6a374a97c43183200debb4916bc46995",
+          "intent": "Beat 09 — Montrer la contrainte du poids. Texte proposé : « Leur poids fait céder les toits. »",
+          "visualRationale": "La poutre fléchie et la poussière rendent la pression visible sans montrer une victime.",
+          "motionPlan": "00:16–00:18 : incliner doucement vers la poutre; un seul filet de poussière, pas d’effondrement complet."
+        },
+        {
+          "order": 10,
+          "path": "production/design-frames/scene-01/frame-10.png",
+          "sha256": "f587c1fc12e96bf7ba1409009c3b3a6e3bbee2a53e955b71ee1e81826ccfa21c",
+          "intent": "Beat 10 — Ouvrir la boulangerie vers la rue. Texte proposé : « Tu quittes l'atelier. »",
+          "visualRationale": "Le seuil cadre le passage de l’atelier vers les autres habitants.",
+          "motionPlan": "00:18–00:20 : léger recul qui accompagne le pas vers la rue; garder le sens de déplacement."
+        },
+        {
+          "order": 11,
+          "path": "production/design-frames/scene-01/frame-11.png",
+          "sha256": "59d3e212fdc51bda6d33bc3ace4bbc810dc8deea43437be404d0934d71db14bc",
+          "intent": "Beat 11 — Créer une pause et relier pain et pierre ponce. Texte proposé : « Sans texte : pause visuelle. »",
+          "visualRationale": "Les formes rondes sont comparables; aucune phrase ne concurrence l’image.",
+          "motionPlan": "00:20–00:22 : rapprochement très lent de 2–3 % puis maintien; aucun carton ni accent sonore."
+        },
+        {
+          "order": 12,
+          "path": "production/design-frames/scene-01/frame-12.png",
+          "sha256": "78a2dfc4a3ce571a7e4b1490798c6d2f0d34a71cfd37d854a1baefcf2b7e417d",
+          "intent": "Beat 12 — Terminer en distinguant la fiction du fait. Texte proposé : « Personnage fictif · éruption réelle. »",
+          "visualRationale": "Le plan large revient à la ville et au volcan; la silhouette reste anonyme.",
+          "motionPlan": "00:22–00:24 : élargissement léger puis maintien final; fin sans fondu sonore."
+        }
+      ]
+    }
+  ],
+  "videos": []
+}

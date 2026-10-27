@@ -121,7 +121,7 @@ const args = ['build', '--locked', '--offline', '--jobs', '1', '--manifest-path'
 if (process.argv.includes('--diagnostics')) args.push('--features', 'gui-diagnostics');
 const resources = { memoryMiB: 3072, cpuThreads: 1, locks: ['cargo-target:native-track-content-desktop'] };
 await withResourceLease(resources, async () => {
-  const result = await runLocalCommand('cargo', args, { cwd: root, resources, timeoutMs: 600000, maxStdoutBytes: 2 * 1024 * 1024 });
+  const result = await runLocalCommand('cargo', args, { cwd: root, resources, timeoutMs: 30 * 60 * 1000, maxStdoutBytes: 2 * 1024 * 1024 });
   process.stderr.write(result.stderr);
   if (result.code !== 0) {
     process.exitCode = result.code;

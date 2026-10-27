@@ -1,6 +1,32 @@
 # Production vidéo réutilisable par les agents
 
-> **Cible officielle : PixiJS 8 / WebGL 2 + WebCodecs**, selon le [contrat moteur et ses portes de migration](../../memory/agents/08-remotion-hyperframes.md). Le runner GPU reste à implémenter et qualifier; les commandes Canvas 2D ci-dessous décrivent le chemin existant et ne prennent pas encore de scène PixiJS. Le contexte de navigateur suit [07 — collaboration et navigateur autorisé](../../memory/agents/07-logiciel-de-bureau.md#collaboration-dans-le-studio-et-navigateur-autorisé). Les procédures HyperFrames sont historiques; les anciens runners qui démarrent un navigateur autonome doivent être adaptés avant réutilisation.
+Pour les images générées par modèle, lire la [règle Google Flow](../../memory/agents/03-video-capcut-medias.md#génération-dimages--google-flow-obligatoire), puis le [skill dédié](../../.agents/skills/google-flow-images/SKILL.md). Le [guide de pilotage](../../native/track-content-desktop/docs/google-flow-images.md) documente `agent-control.mjs flow-inspect` dans le navigateur du logiciel.
+
+> **Cible officielle : PixiJS 8 / WebGL 2 + WebCodecs**, selon le [contrat moteur et ses portes de migration](../../memory/agents/08-remotion-hyperframes.md). Le renderer spécialisé `video.pixi-storyboard-render` anime les storyboards d’images fixes avec PixiJS, puis WebCodecs H.264; la première sortie validée est celle du projet `00000013`. Le renderer générique de la timeline Studio et le chemin Canvas 2D conservent leurs contrats propres. Le contexte navigateur suit [07 — collaboration et navigateur autorisé](../../memory/agents/07-logiciel-de-bureau.md#collaboration-dans-le-studio-et-navigateur-autorisé). Les procédures HyperFrames sont historiques; les anciens runners qui démarrent un navigateur autonome doivent être adaptés avant réutilisation.
+
+## Storyboard fixe : rendu PixiJS/WebGL 2
+
+Le script `tools/pixi-storyboard-render.mjs` lit les images et bandeaux SVG d’un manifeste de storyboard sous `project/<id>/production/`, puis vérifie l’approbation courante de ses frames dans le Studio. Il ouvre une page locale éphémère dans le navigateur intégré autorisé, charge les images, calcule chaque frame par son index, applique le mouvement de caméra et les particules, puis encode 60 i/s avec WebCodecs. Le MP4 silencieux est muxé sans réencodage par FFmpeg et contrôlé avec FFprobe et un décodage complet. Le lecteur final utilise une copie Blob locale pour rester seekable après la fermeture du serveur.
+
+### Aperçu local puis rendu final
+
+Ce renderer calcule les images sur le PC. Pendant les itérations, choisir une sortie basse résolution dans `output.width`/`output.height` et garder les images sources intactes; après satisfaction avec l’aperçu, recalculer le master depuis les mêmes sources en **1920 × 1080 à 60 i/s** en paysage ou **1080 × 1920 à 60 i/s** en portrait. Ne jamais agrandir le MP4 d’aperçu pour en faire le master. Les sites et services qui calculent leurs images ou vidéos dans le cloud ne sont pas concernés par cette réduction locale; leur qualité se règle dans le service.
+
+Limite actuelle : le manifeste PixiJS fournit directement les dimensions de sortie, sans paramètre nommé `quality=preview|final`, et l’action est enregistrée comme un rendu d’aperçu. Le contrôle du runner impose au moins 360 × 202 pixels : le palier 144p n’est donc pas disponible dans ce chemin; en paysage, 426 × 240 (240p) est le plus petit palier de travail accepté. Tant qu’un profil final distinct n’est pas ajouté, garder les sorties de cette action identifiées comme aperçus, même si ses dimensions peuvent atteindre 1920 pixels par côté.
+
+Prévisualiser le plan et les chemins autorisés :
+
+```powershell
+pnpm run video:pixi-storyboard -- plan video.pixi-storyboard-render --input projectId=projet-<id> --input manifestPath=project/<id>/production/pixi-preview/manifest.json
+```
+
+Après validation de la planche, lancer le rendu protégé :
+
+```powershell
+pnpm run video:pixi-storyboard -- approve-run video.pixi-storyboard-render --project-id projet-<id> --approval-text "Autorisation explicite de rendre l’aperçu muet." --input projectId=projet-<id> --input manifestPath=project/<id>/production/pixi-preview/manifest.json
+```
+
+Le registre limite ce renderer à 90 s, 60 i/s et 1920 px par côté, exige une planche courante approuvée et un manifeste explicitement muet. Pour son premier rendu qualifié, le projet `00000013` a produit 24,00048 s à 640 × 360, 60 i/s nominales, 1 440 images, H.264 Constrained Baseline, sans audio; le rapport est dans `production/pixi-preview/renders/`. La moyenne FFprobe peut différer très légèrement de 60 à cause des timestamps H.264 entiers en microsecondes; le contrôle vérifie séparément la cadence nominale, la moyenne et le nombre d’images.
 
 ## Chemin existant : rendu Canvas 2D/WebCodecs piloté par manifeste
 
@@ -480,6 +506,28 @@ pnpm run vectorize:desktop -- show vectorize.export
 ```
 
   Le préflight n’installe rien. Dans Desktop, Python est résolu depuis `runtime/python/python.exe` (ou `TRACK_VECTORIZE_PYTHON` explicitement configuré), jamais depuis `.venv-video-tools` du dépôt; Node, FFmpeg et FFprobe viennent aussi du dossier `runtime` de l’installation. Le runtime doit déjà contenir VTracer et Pillow. La recette machine est décrite dans [`native/track-content-desktop/resources/vectorize-runtime-requirements.json`](../../native/track-content-desktop/resources/vectorize-runtime-requirements.json). Les dépendances ne sont pas encore embarquées dans un installateur Windows autonome; le traitement réel sur une copie et le parcours d’installation restent à valider.
+
+## Retouche contextuelle d’images avec GIMP
+
+Tout ImageMagick qui touche une image passe d’abord par GIMP, selon la [règle permanente de mémoire 03](../../memory/agents/03-video-capcut-medias.md#préparation-gimp-avant-imagemagick). La méthode créative pour les agents est décrite dans le [skill GIMP](../../.agents/skills/gimp-image-treatment/SKILL.md). Le manifeste d’exemple est [`gimp-image-treatment-manifest.example.json`](./gimp-image-treatment-manifest.example.json); copie-le dans le dossier `production/` du projet et remplace ses identifiants, chemins, documents, rôles et décisions de scène avant utilisation.
+
+Le runner lit un manifeste borné, vérifie `Info.md`, `plan.md`, les documents de contexte, les sources, les empreintes et la version de GIMP. Il ouvre GIMP 3 une seule fois en mode headless Script-Fu pour traiter les images séquentiellement. Chaque source reste intacte; le dossier de sortie contient un XCF éditable, un PNG sans perte par image, les couches SVG et `gimp-image-treatment-report.json`. Les images d’interface, graphiques, infographies, schémas, cartes, documents, logos et textes doivent être marqués `preserve`. Les autres images n’acceptent qu’une ou deux couches légères propres au beat; le runner rejette les paramètres répétés à l’identique dans le lot.
+
+Précontrôle en lecture seule :
+
+```powershell
+pnpm run video:gimp-image-treatment -- run video.gimp-image-treatment-preflight --project-id projet-<id> --input projectId=projet-<id> --input localProjectId=00000013 --input manifestPath=project/00000013/production/gimp-image-treatment-manifest.json
+```
+
+Après un précontrôle réussi, l’action `video.gimp-image-treatment-apply` doit être confirmée dans Track Content Desktop. La revue visuelle reste obligatoire : dans le rapport, renseigner `review.reviewer`, `review.notes`, mettre à `true` les quatre contrôles (`nativeSize`, `protectedDetails`, `sequenceContinuity`, `signatureDistinct`), puis passer `review.status` à `approved`. Ne jamais approuver un export qui a seulement réussi techniquement.
+
+`project/00000013/production/compose-storyboard.ps1` exige maintenant le dossier issu de GIMP dans `-PreparedFramesDir`. Il vérifie le projet, la revue, les XCF, l’empreinte source avant et après GIMP et les empreintes des PNG; ImageMagick ne reçoit ensuite que ces PNG attestés. Exemple après revue :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File project/00000013/production/compose-storyboard.ps1 -PreparedFramesDir production/gimp-image-treatment/storyboard-pass-01
+```
+
+Ne saute pas le prétraitement si GIMP 3 ou son interpréteur batch manque sur la machine; le runner échoue explicitement au lieu de poursuivre avec ImageMagick.
 
 ## Motion HyperFrames dans `/tools`
 

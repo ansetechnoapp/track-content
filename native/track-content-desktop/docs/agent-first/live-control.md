@@ -111,7 +111,7 @@ Le helper prépare version, identifiant de demande et session, puis attend le re
 |---|---|
 | `navigate` | `destination`: écran, `module:<id>` ou `reference:<id>` du catalogue |
 | `select_project` | `project_id` exact actif dans le registre canonique `project/` |
-| `studio_reveal` | `project_id` exact du registre canonique, `view`: `design`, `frame`, `video` ou `timeline`; `design` ouvre la planche en modal à gauche sur `Frame sélectionnée`, `frame` ferme le modal; conserve les commentaires avant navigation et recharge le Studio |
+| `studio_reveal` | `project_id` exact du registre canonique, `view`: `design`, `frame`, `video`, `timeline`, `text_audio` ou `text_audio_workbench`; ces deux derniers ouvrent l’atelier **Texte & audio**; `design` ouvre la planche en modal à gauche sur `Frame sélectionnée`, `frame` ferme le modal; conserve les commentaires avant navigation et recharge le Studio |
 | `studio_timeline` | `project_id`, `composition_id` exacts; `clip_id`, `playhead_us`, `zoom` et `start_seconds` facultatifs. Pilote la sélection et la fenêtre temporelle du montage déjà chargé du projet actif; ne modifie pas le contenu. Le curseur est aligné à l’image et le zoom borné selon la cadence. |
 | `panel` | `tab`: `agents`, `browser`, `terminal`, `journal`, `ports`, `output`, `home`, `artifact-preview`, `media-viewer` |
 | `browser_navigate` | `url` HTTP/HTTPS; ouvre le navigateur en mode CDP |
