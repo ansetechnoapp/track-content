@@ -4,6 +4,14 @@
 
 L’[inventaire code ↔ capture, les deux maquettes et la spécification de jetons](studio-capcut-visual-2026-10-28/README.md) préparent une vague purement visuelle sur les vues **Timeline** et **Texte & audio**. Les maquettes déterministes montrent les contrôles réels du produit avec la palette mesurée de la référence CapCut, sans ajouter ni renommer de commande. La police cible Inter n’est pas committée et attend une validation ; les maquettes emploient Segoe UI. Les captures natives de départ et les SHA-256 sont dans le dossier.
 
+## Studio de montage — langage visuel CapCut — 28 octobre 2026
+
+La [fiche d'inventaire code/capture](studio-capcut-visual-language-2026-10-28/01-inventaire-code-capture.md) et le [brief des maquettes](studio-capcut-visual-language-2026-10-28/02-maquettes-brief.md) recentrent l'écran sur la grammaire visuelle de CapCut sans changer le comportement. Les [sept captures natives de référence](studio-capcut-visual-language-2026-10-28/baseline/) viennent du binaire du worktree, profil isolé, fenêtre maximisée ; la table de jetons est mesurée pixel par pixel sur la capture CapCut 1919 × 542.
+
+Les [trois maquettes](studio-capcut-visual-language-2026-10-28/mockup/) sont déterministes : les deux vues sont un remap colorimétrique fonctionnel des captures réelles — mapping vérifié comme une fonction stricte de la seule couleur sur les 4 014 et 3 095 couleurs de la zone Studio, shell copié au bit près — donc aucun libellé ni contrôle n'a pu être ajouté ou perdu. La troisième est un spécimen typographique 2× opposant les polices réellement embarquées par egui 0.33 (Ubuntu-Light, Hack) à la grotesque neutre proposée.
+
+Contraintes retenues et à ne pas répéter : egui 0.33.3 n'expose **ni interlettrage ni OpenType `tnum`**, et un seul fichier statique par famille, donc aucun gras sans ajout de police. Le gris secondaire `#A6A6A6` est **calculé**, non copié : `#6C6C6C`, mesuré dans la référence, tombe à 2,88:1 sur `#262626` et échoue sur du texte. Le passage de l'accent à `#00C1CD` est une exigence d'accessibilité mesurée (l'actuel `#109C80` tombe à 4,39:1 sur les fonds CapCut), pas un goût. Deux défauts sont visibles sur les maquettes et documentés : le contour du champ SCRIPT SOURCE s'efface à `#1E1E1E`, et trois contrastes étaient déjà rompus avant ce travail. **Aucun fichier de police n'a été ajouté ; la Gate 4 n'est pas ouverte.**
+
 ## Studio de montage — pastille compacte de relecture — 27 octobre 2026
 
 La [capture de référence, la première carte rejetée, les maquettes et les captures natives de deux vues](studio-review-notification-2026-10-27/README.md) documentent la pastille compacte au premier plan, collée au coin inférieur droit du viewport Studio. Les maquettes sont clairement séparées des PNG capturés dans le binaire compilé.
