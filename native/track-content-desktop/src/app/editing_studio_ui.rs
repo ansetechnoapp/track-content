@@ -13,6 +13,22 @@ const COMPACT_HEADER_SUBTITLE_WIDTH: f32 = 780.0;
 const INLINE_HEADER_MIN_WIDTH: f32 = 1400.0;
 const INLINE_HEADER_HEIGHT: f32 = 30.0;
 
+#[cfg(windows)]
+fn studio_project_heading(ui: &mut egui::Ui, project_title: &str) {
+    let title = project_title.trim();
+    let title = if title.is_empty() {
+        "Aucun projet actif"
+    } else {
+        title
+    };
+    let width = ui.available_width().max(1.0).min(420.0);
+    ui.add_sized(
+        egui::vec2(width, INLINE_HEADER_HEIGHT),
+        egui::Label::new(egui::RichText::new(title).heading().strong()).truncate(),
+    )
+    .on_hover_text(title);
+}
+
 impl TrackContentApp {
     pub(super) fn editing_studio_screen(
         &mut self,
@@ -34,6 +50,7 @@ impl TrackContentApp {
         #[cfg(all(not(windows), not(feature = "gui-diagnostics")))]
         let mut force_open_project_picker = false;
         let projects = self.project_catalog.registry_projects.clone();
+        let active_project_title = self.shell.project_title.clone();
         let workspaces = &mut self.workspaces;
         let workspace = &mut workspaces.editing_studio;
         let editor_ui = &mut workspaces.editing_studio_ui;
@@ -97,9 +114,14 @@ impl TrackContentApp {
         if compact {
             if page_width < STACKED_HEADER_WIDTH {
                 ui.vertical(|ui| {
-                    ui.heading("Studio de montage");
-                    if page_width >= COMPACT_HEADER_SUBTITLE_WIDTH {
-                        ui.label(egui::RichText::new(subtitle).weak());
+                    #[cfg(windows)]
+                    studio_project_heading(ui, &active_project_title);
+                    #[cfg(not(windows))]
+                    {
+                        ui.heading("Studio de montage");
+                        if page_width >= COMPACT_HEADER_SUBTITLE_WIDTH {
+                            ui.label(egui::RichText::new(subtitle).weak());
+                        }
                     }
                 });
                 #[cfg(not(windows))]
@@ -118,9 +140,14 @@ impl TrackContentApp {
             } else {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.heading("Studio de montage");
-                        if page_width >= COMPACT_HEADER_SUBTITLE_WIDTH {
-                            ui.label(egui::RichText::new(subtitle).weak());
+                        #[cfg(windows)]
+                        studio_project_heading(ui, &active_project_title);
+                        #[cfg(not(windows))]
+                        {
+                            ui.heading("Studio de montage");
+                            if page_width >= COMPACT_HEADER_SUBTITLE_WIDTH {
+                                ui.label(egui::RichText::new(subtitle).weak());
+                            }
                         }
                     });
                     #[cfg(not(windows))]
@@ -157,7 +184,7 @@ impl TrackContentApp {
                     );
                 });
             } else {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     studio_editor_label(ui);
                     studio_action_bar(
                         ui,
@@ -176,8 +203,13 @@ impl TrackContentApp {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.add_space(14.0);
-                    ui.heading("Studio de montage");
-                    ui.label(egui::RichText::new(subtitle).weak().small());
+                    #[cfg(windows)]
+                    studio_project_heading(ui, &active_project_title);
+                    #[cfg(not(windows))]
+                    {
+                        ui.heading("Studio de montage");
+                        ui.label(egui::RichText::new(subtitle).weak().small());
+                    }
                     #[cfg(not(windows))]
                     {
                         ui.add_space(24.0);
@@ -205,11 +237,16 @@ impl TrackContentApp {
                 },
             );
         } else {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_space(14.0);
                 ui.vertical(|ui| {
-                    ui.heading("Studio de montage");
-                    ui.label(egui::RichText::new(subtitle).weak());
+                    #[cfg(windows)]
+                    studio_project_heading(ui, &active_project_title);
+                    #[cfg(not(windows))]
+                    {
+                        ui.heading("Studio de montage");
+                        ui.label(egui::RichText::new(subtitle).weak());
+                    }
                 });
                 #[cfg(not(windows))]
                 {
@@ -233,7 +270,7 @@ impl TrackContentApp {
                     ctx,
                     editing_view_active,
                     StudioActionOrder::Wide,
-                    false,
+                    true,
                 );
             });
         }

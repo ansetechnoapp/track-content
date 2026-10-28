@@ -6,6 +6,11 @@ mod tests;
 use serde_json::Value;
 use std::time::Instant;
 
+pub struct SnapshotWorkerResult {
+    pub request_id: String,
+    pub result: Result<Value, String>,
+}
+
 pub struct Session {
     pub id: String,
     pub store: store::Store,
@@ -38,6 +43,7 @@ pub struct Workspace {
     pub pending_completion: Option<(contract::Request, Result<Value, String>)>,
     pub pending_input: Option<(contract::Request, u64)>,
     pub pending_snapshot: Option<(contract::Request, Instant)>,
+    pub snapshot_receiver: Option<std::sync::mpsc::Receiver<SnapshotWorkerResult>>,
     pub input_frames: std::collections::VecDeque<Vec<eframe::egui::Event>>,
     pub frame_serial: u64,
     pub injected_this_frame: bool,

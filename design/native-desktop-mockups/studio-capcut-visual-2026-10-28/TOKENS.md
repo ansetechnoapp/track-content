@@ -26,7 +26,7 @@ Ce document fixe la source unique de vérité visuelle du Studio. Chaque valeur 
 | `ON_ACCENT` | `#06282B` | écart d’accessibilité | encre sur fond turquoise ; voir §3 |
 | `ERROR` | `#ED917A` | conservé (déjà utilisé, 6,44:1 sur `#262626`) | erreurs et statuts bloquants |
 | `WARNING` | `#D0A964` | conservé (couleur d’avertissement déjà présente dans la vue de conception) | avertissements non bloquants |
-| `PLAYHEAD` | `#F5F5F5` | mesuré | curseur de lecture, unifié entre les deux vues |
+| `PLAYHEAD` | `#F5F5F5` | **mesure invalidée le 28 octobre** — la référence rend un trait de 1 px à `#939393` (y 538→1007) et une poignée `#FFFFFF` distincte (y 523–537) ; la valeur initiale a été lue sur la poignée. Voir [`INVENTORY.md` §10.3 (G8)](INVENTORY.md#103-écarts-mesurés) ; correction non appliquée (elle exige reconstruction + recapture) | curseur de lecture, unifié entre les deux vues |
 | `GRID` | `#343434` | HYPOTHÈSE | lignes de repère de la timeline |
 | `BACKDROP` | `from_black_alpha(132)` | conservé (voile de modale existant) | arrière-plan des modales du Studio |
 | `TEXTURE_TINT` | `#FFFFFF` | neutre technique | teinte des textures d’image (aucune altération) |

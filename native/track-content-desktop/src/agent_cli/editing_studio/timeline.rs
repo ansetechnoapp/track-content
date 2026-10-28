@@ -1,8 +1,9 @@
 use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, read_json};
 use crate::agent_cli::print_json;
 use crate::editing_studio::{
-    Composition, CompositionAssetKind, StudioStore, TimelineEdit, VideoClip,
-    composition_canvas_size, composition_frame_rate, import_composition_asset,
+    AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, StudioStore, TimelineEdit,
+    VideoClip, composition_canvas_size, composition_frame_rate, import_composition_asset,
+    validate_video_playback_rate,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -27,6 +28,30 @@ struct EditRequest {
     composition_id: String,
     expected_revision: u64,
     operations: Vec<TimelineEdit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InsertMediaRequest {
+    project_id: String,
+    composition_id: String,
+    expected_revision: u64,
+    expected_media_revision: i64,
+    media_id: String,
+    #[serde(default)]
+    track_id: Option<String>,
+    #[serde(default)]
+    start_us: Option<i64>,
+    #[serde(default)]
+    source_in_us: Option<i64>,
+    #[serde(default)]
+    duration_us: Option<i64>,
+    #[serde(default)]
+    playback_rate: Option<f64>,
+    #[serde(default)]
+    audio_kind: Option<AudioClipKind>,
+    #[serde(default)]
+    gain: Option<f32>,
 }
 
 pub fn list(project_id: &str) -> Result<(), String> {
@@ -130,6 +155,114 @@ pub fn edit(request_path: &str) -> Result<(), String> {
         "operation_results": operation_results,
         "composition": saved,
     }))
+}
+
+pub fn insert_media(request_path: &str) -> Result<(), String> {
+    let request: InsertMediaRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    if request.expected_media_revision < 1 {
+        return Err("expected_media_revision doit être supérieur ou égal à 1.".into());
+    }
+    let mut store = StudioStore::open()?;
+    let mut composition = find_composition(&store, &request.project_id, &request.composition_id)?;
+    if composition.revision != request.expected_revision {
+        return Err(format!(
+            "Révision périmée : attendue {}, actuelle {}. Recharge la composition avant de réessayer.",
+            request.expected_revision, composition.revision
+        ));
+    }
+    let (source_path, kind) = crate::agent_cli::resolve_timeline_media_source(
+        &request.project_id,
+        request.expected_media_revision,
+        &request.media_id,
+    )?;
+    let asset = import_composition_asset(
+        &request.project_id,
+        &request.composition_id,
+        &source_path,
+        kind,
+    )?;
+    let playback_rate = request.playback_rate.unwrap_or(1.0);
+    let audio_kind = request.audio_kind.unwrap_or(AudioClipKind::Voiceover);
+    let gain = request.gain.unwrap_or(1.0);
+    let source_in_us = request.source_in_us.unwrap_or(0);
+    let start_us = request
+        .start_us
+        .unwrap_or_else(|| composition.duration_us());
+
+    let insertion = (|| {
+        let remaining_source_us = asset.duration_us.saturating_sub(source_in_us);
+        if source_in_us < 0 || remaining_source_us <= 0 {
+            return Err("source_in_us doit se trouver avant la fin du média source.".into());
+        }
+        let duration_us = match request.duration_us {
+            Some(duration_us) => duration_us,
+            None => match kind {
+                CompositionAssetKind::Image => {
+                    return Err("duration_us est obligatoire pour insérer une image fixe.".into());
+                }
+                CompositionAssetKind::Video => {
+                    validate_video_playback_rate(playback_rate)?;
+                    (remaining_source_us as f64 / playback_rate).round() as i64
+                }
+                CompositionAssetKind::Audio => {
+                    if playback_rate != 1.0 {
+                        return Err(
+                            "La vitesse de lecture est actuellement réglable sur les clips vidéo."
+                                .into(),
+                        );
+                    }
+                    remaining_source_us
+                }
+            },
+        };
+        let track_id = request
+            .track_id
+            .clone()
+            .or_else(|| {
+                composition
+                    .tracks
+                    .first()
+                    .map(|track| track.track_id.clone())
+            })
+            .ok_or("La composition ne possède aucune piste cible.")?;
+        let clip_id = composition.insert_asset_clip(
+            asset.clone(),
+            &track_id,
+            start_us,
+            source_in_us,
+            duration_us,
+            playback_rate,
+            audio_kind,
+            gain,
+        )?;
+        let saved = store.save_composition(&composition)?;
+        Ok(json!({
+            "schema_version": SCHEMA_VERSION,
+            "inserted": true,
+            "project_id": request.project_id,
+            "composition_id": request.composition_id,
+            "media_id": request.media_id,
+            "clip_id": clip_id,
+            "previous_revision": request.expected_revision,
+            "saved_revision": saved.revision,
+            "composition": saved,
+        }))
+    })();
+
+    match insertion {
+        Ok(result) => print_json(&result),
+        Err(error) => {
+            cleanup_imported_asset(&asset);
+            Err(error)
+        }
+    }
+}
+
+fn cleanup_imported_asset(asset: &CompositionAsset) {
+    let _ = std::fs::remove_file(&asset.path);
+    if let Some(path) = &asset.waveform_path {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 fn find_composition(

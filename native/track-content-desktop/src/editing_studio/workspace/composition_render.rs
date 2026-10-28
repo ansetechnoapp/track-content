@@ -31,6 +31,9 @@ pub struct CompositionRenderState {
     preview_edit_revision: Option<u64>,
     cancelled: Option<Arc<AtomicBool>>,
     pending_full_render: Option<QueuedCompositionSnapshot>,
+    finalizing: bool,
+    finalization_fallback: Option<FinalizationFallback>,
+    residual_artifacts: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -45,9 +48,16 @@ pub struct CompositionRenderStatus {
 }
 
 enum RenderWorkerEvent {
+    ResidualArtifactsChecked(Vec<PathBuf>),
     Ready,
     Progress(String),
     Finished(Result<RenderWorkerResult, String>),
+    Finalized {
+        result: Result<RenderWorkerResult, String>,
+        cleanup_warning: Option<String>,
+        cancelled: bool,
+        residual_artifacts: Vec<PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -128,6 +138,9 @@ impl Default for CompositionRenderState {
             preview_edit_revision: None,
             cancelled: None,
             pending_full_render: None,
+            finalizing: false,
+            finalization_fallback: None,
+            residual_artifacts: Vec::new(),
         }
     }
 }
@@ -135,6 +148,7 @@ impl Default for CompositionRenderState {
 impl CompositionRenderState {
     pub fn running(&self) -> bool {
         self.pending_full_render.is_some()
+            || self.finalizing
             || self.status.as_ref().is_some_and(|status| status.running)
     }
 
@@ -151,16 +165,20 @@ impl CompositionRenderState {
             message: "Ouverture de la surface Outils web pour le rendu…".into(),
             ..CompositionRenderStatus::default()
         });
+        self.set_status_message("Ouverture de la surface Outils web pour le rendu…".into());
         Ok(())
     }
 
     pub fn set_start_error(&mut self, error: String) {
+        self.finalizing = false;
+        self.finalization_fallback = None;
         self.pending_full_render = None;
         self.status = Some(CompositionRenderStatus {
             message: "Le rendu n’a pas démarré.".into(),
             error: Some(error),
             ..CompositionRenderStatus::default()
         });
+        self.append_residual_artifacts_to_status();
     }
 
     pub fn start(&mut self, workspace: &mut Workspace) -> Result<(), String> {
@@ -254,11 +272,6 @@ impl CompositionRenderState {
         } else {
             composition_root.join("exports")
         };
-        std::fs::create_dir_all(&output_dir)
-            .map_err(|error| format!("Impossible de préparer le dossier des rendus : {error}"))?;
-        std::fs::create_dir_all(&composition_root)
-            .map_err(|error| format!("Impossible de préparer le dossier du montage : {error}"))?;
-
         let stem = safe_file_stem(&composition.name);
         let suffix = &run_id[..8];
         let manifest_path = output_dir.join(format!(".{run_id}.manifest.json"));
@@ -278,134 +291,75 @@ impl CompositionRenderState {
         } else {
             report_path.clone()
         };
-        let manifest = serde_json::to_vec(&composition)
-            .map_err(|error| format!("Impossible de préparer le manifeste du rendu : {error}"))?;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&manifest_path)
-            .and_then(|mut file| file.write_all(&manifest))
-            .map_err(|error| {
-                format!("Impossible d’enregistrer le manifeste temporaire du rendu : {error}")
-            })?;
-
-        #[cfg(not(windows))]
-        {
-            let _ = std::fs::remove_file(&manifest_path);
-            return Err("Le rendu WebGL 2/WebCodecs dans la surface CEF Outils web est disponible dans l’application Desktop Windows.".into());
+        let paths = WorkerPaths {
+            manifest: manifest_path.clone(),
+            raw: raw_path.clone(),
+            output: output_path.clone(),
+            report: worker_report_path.clone(),
+        };
+        let (event_sender, receiver) = mpsc::channel();
+        let (command_sender, command_receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        let job = RenderWorkerJob {
+            desktop,
+            composition_root,
+            output_dir,
+            paths,
+            composition: composition.clone(),
+            run_id: run_id.clone(),
+            preview_spec: preview_spec.clone(),
+            cancelled: worker_cancelled,
+            residual_artifacts: self.residual_artifacts.clone(),
+        };
+        let spawn_result = thread::Builder::new()
+            .name("studio-composition-render".into())
+            .spawn(move || supervise_render(job, command_receiver, event_sender));
+        if let Err(error) = spawn_result {
+            return Err(format!("Impossible de lancer le moteur de rendu : {error}"));
         }
-
-        #[cfg(windows)]
-        {
-            let executable = match std::env::current_exe() {
-                Ok(path) => path,
-                Err(error) => {
-                    let _ = std::fs::remove_file(&manifest_path);
-                    return Err(format!(
-                        "Impossible de localiser l’application Desktop : {error}"
-                    ));
-                }
-            };
-            let root = match crate::script_bridge::distribution_root(&executable) {
-                Ok(root) => root,
-                Err(error) => {
-                    let _ = std::fs::remove_file(&manifest_path);
-                    return Err(error);
-                }
-            };
-            let runner = root.join("tools/studio-composition-render.mjs");
-            if !runner.is_file() {
-                let _ = std::fs::remove_file(&manifest_path);
-                return Err(format!(
-                    "Le moteur de rendu du Studio est absent : {}.",
-                    runner.display()
-                ));
-            }
-            let node = root.join("runtime/node.exe");
-            let node = if node.is_file() {
-                node
-            } else if cfg!(debug_assertions) {
-                PathBuf::from("node")
-            } else {
-                let _ = std::fs::remove_file(&manifest_path);
-                return Err("Le runtime Node.js embarqué du Studio est absent du paquet.".into());
-            };
-            let (event_sender, receiver) = mpsc::channel();
-            let (command_sender, command_receiver) = mpsc::channel();
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let worker_cancelled = Arc::clone(&cancelled);
-            let worker_desktop = desktop.clone();
-            let worker_root = root.clone();
-            let worker_runner = runner.clone();
-            let worker_node = node.clone();
-            let worker_manifest = manifest_path.clone();
-            let worker_raw = raw_path.clone();
-            let worker_output = output_path.clone();
-            let worker_report = worker_report_path.clone();
-            let worker_project = composition.project_id.clone();
-            let worker_name = composition.name.clone();
-            let worker_run_id = run_id.clone();
-            let worker_preview = preview_spec.clone();
-            let worker_executable = executable.clone();
-            let spawn_result = thread::Builder::new()
-                .name("studio-composition-render".into())
-                .spawn(move || {
-                    supervise_render(
-                        worker_node,
-                        worker_runner,
-                        worker_root,
-                        worker_desktop,
-                        worker_executable,
-                        worker_manifest,
-                        worker_raw,
-                        worker_output,
-                        worker_report,
-                        worker_run_id,
-                        worker_project,
-                        worker_name,
-                        worker_preview,
-                        worker_cancelled,
-                        command_receiver,
-                        event_sender,
-                    );
-                });
-            if let Err(error) = spawn_result {
-                let _ = std::fs::remove_file(&manifest_path);
-                return Err(format!("Impossible de lancer le moteur de rendu : {error}"));
-            }
-            self.status = Some(CompositionRenderStatus {
-                run_id: run_id.clone(),
-                running: true,
-                progress: 0.0,
-                message: "Préparation du rendu et réservation des ressources…".into(),
-                error: None,
-                completed_version: None,
-                cancel_requested: false,
-            });
-            self.receiver = Some(receiver);
-            self.command_sender = Some(command_sender);
-            self.manifest_path = Some(manifest_path);
-            self.raw_path = Some(raw_path);
-            self.output_path = Some(output_path);
-            self.report_path = Some(report_path.clone());
-            self.worker_report_path = Some(worker_report_path);
-            self.composition = Some(composition);
-            self.preview_spec = preview_spec.clone();
-            self.preview_edit_revision = preview_edit_revision;
-            self.cancelled = Some(cancelled);
-            Ok(preview_spec.map(|_| PreviewHandle {
-                run_id,
-                report_path,
-            }))
-        }
+        self.status = Some(CompositionRenderStatus {
+            run_id: run_id.clone(),
+            running: true,
+            progress: 0.0,
+            message: "Préparation du rendu et réservation des ressources…".into(),
+            error: None,
+            completed_version: None,
+            cancel_requested: false,
+        });
+        self.set_status_message("Préparation du rendu et réservation des ressources…".into());
+        self.receiver = Some(receiver);
+        self.command_sender = Some(command_sender);
+        self.manifest_path = Some(manifest_path);
+        self.raw_path = Some(raw_path);
+        self.output_path = Some(output_path);
+        self.report_path = Some(report_path.clone());
+        self.worker_report_path = Some(worker_report_path);
+        self.composition = Some(composition);
+        self.preview_spec = preview_spec.clone();
+        self.preview_edit_revision = preview_edit_revision;
+        self.cancelled = Some(cancelled);
+        self.finalizing = false;
+        self.finalization_fallback = None;
+        Ok(preview_spec.map(|_| PreviewHandle {
+            run_id,
+            report_path,
+        }))
     }
 
     pub fn cancel(&mut self) {
+        if self.finalizing {
+            self.set_status_message(
+                "La finalisation est en cours et ne peut plus être annulée.".into(),
+            );
+            return;
+        }
         if self.pending_full_render.take().is_some() {
             self.status = Some(CompositionRenderStatus {
                 message: "Rendu annulé.".into(),
                 ..CompositionRenderStatus::default()
             });
+            self.append_residual_artifacts_to_status();
             return;
         }
         let Some(status) = self.status.as_mut().filter(|status| status.running) else {
@@ -422,6 +376,7 @@ impl CompositionRenderState {
         if let Some(sender) = &self.command_sender {
             let _ = sender.send(json!({"type":"cancel"}));
         }
+        self.set_status_message("Annulation du rendu…".into());
     }
 
     fn abort_with_error(&mut self, error: String) {
@@ -436,61 +391,7 @@ impl CompositionRenderState {
         if let Some(sender) = &self.command_sender {
             let _ = sender.send(json!({"type":"cancel"}));
         }
-    }
-
-    fn publish_preview_report(&self) -> Result<(), String> {
-        let (Some(worker_path), Some(public_path)) =
-            (self.worker_report_path.as_ref(), self.report_path.as_ref())
-        else {
-            return Err("Le reçu du preview n’a pas de destination vérifiée.".into());
-        };
-        let bytes = std::fs::read(worker_path)
-            .map_err(|error| format!("Reçu interne du preview inaccessible : {error}"))?;
-        let run_id = self
-            .status
-            .as_ref()
-            .map(|status| status.run_id.as_str())
-            .unwrap_or("preview");
-        let temporary_path = public_path.with_file_name(format!(".{run_id}.publish.tmp"));
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary_path)
-                .map_err(|error| format!("Impossible de préparer le reçu du preview : {error}"))?;
-            file.write_all(&bytes)
-                .and_then(|_| file.sync_all())
-                .map_err(|error| format!("Impossible d’écrire le reçu du preview : {error}"))?;
-            std::fs::rename(&temporary_path, public_path).map_err(|error| {
-                format!("Impossible de publier le reçu validé du preview : {error}")
-            })
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&temporary_path);
-        }
-        result
-    }
-
-    fn write_preview_failure(&self, message: &str) {
-        let (Some(preview), Some(composition), Some(path)) = (
-            self.preview_spec.as_ref(),
-            self.composition.as_ref(),
-            self.report_path.as_ref(),
-        ) else {
-            return;
-        };
-        let report = json!({
-            "status": if message == "Rendu annulé." { "cancelled" } else { "error" },
-            "runId": self.status.as_ref().map(|status| status.run_id.as_str()),
-            "projectId": composition.project_id,
-            "compositionId": composition.composition_id,
-            "compositionRevision": composition.revision,
-            "requestedRange": {"startUs": preview.start_us, "endUs": preview.end_us},
-            "error": message,
-        });
-        if let Ok(bytes) = serde_json::to_vec_pretty(&report) {
-            let _ = std::fs::write(path, bytes);
-        }
+        self.set_status_message("Le rendu s’interrompt après une erreur…".into());
     }
 
     fn preview_stale_reason(&self, workspace: &Workspace) -> Option<String> {
@@ -555,6 +456,7 @@ impl CompositionRenderState {
 
     pub fn poll(&mut self, workspace: &mut Workspace, ctx: &egui::Context) {
         if self.running()
+            && !self.finalizing
             && let Some(reason) = self.preview_stale_reason(workspace)
         {
             self.abort_with_error(format!(
@@ -567,67 +469,54 @@ impl CompositionRenderState {
         loop {
             let next = self.receiver.as_ref().map(Receiver::try_recv);
             match next {
+                Some(Ok(RenderWorkerEvent::ResidualArtifactsChecked(remaining))) => {
+                    self.residual_artifacts = remaining;
+                    self.refresh_status_message_for_residuals();
+                    ctx.request_repaint();
+                }
                 Some(Ok(RenderWorkerEvent::Ready)) => {
-                    if let Some(status) = self.status.as_mut() {
-                        status.message = "Rendu PixiJS dans la surface CEF Outils web…".into();
-                    }
+                    self.set_status_message("Rendu PixiJS dans la surface CEF Outils web…".into());
                     ctx.request_repaint();
                 }
                 Some(Ok(RenderWorkerEvent::Progress(message))) => {
                     if let Some(status) = self.status.as_mut() {
-                        status.message = message;
                         status.progress = status.progress.max(0.97);
                     }
+                    self.set_status_message(message);
                     ctx.request_repaint();
                 }
-                Some(Ok(RenderWorkerEvent::Finished(mut result))) => {
-                    if matches!(&result, Ok(RenderWorkerResult::Preview)) {
-                        if let Some(reason) = self.preview_stale_reason(workspace) {
-                            result = Err(format!(
-                                "La composition a changé pendant le preview; son résultat est invalidé : {reason}."
-                            ));
-                        } else if let Err(error) = self.publish_preview_report() {
-                            result = Err(error);
-                        }
+                Some(Ok(RenderWorkerEvent::Finished(result))) => {
+                    self.start_finalization(result, false, workspace, ctx);
+                    return;
+                }
+                Some(Ok(RenderWorkerEvent::Finalized {
+                    result,
+                    cleanup_warning,
+                    cancelled,
+                    residual_artifacts,
+                })) => {
+                    if cleanup_warning.is_some() || !residual_artifacts.is_empty() {
+                        self.remember_residual_artifacts(residual_artifacts);
                     }
-                    let is_preview = self.preview_spec.is_some();
+                    self.finalizing = false;
+                    self.finalization_fallback = None;
                     self.receiver = None;
                     self.command_sender = None;
                     self.cancelled = None;
-                    if let Some(path) = self.manifest_path.take() {
-                        let _ = std::fs::remove_file(path);
-                    }
-                    if let Err(error) = &result {
-                        if let Some(path) = self.raw_path.take() {
-                            let _ = std::fs::remove_file(path);
-                        }
-                        if let Some(path) = self.output_path.as_ref() {
-                            let _ = std::fs::remove_file(path);
-                        }
-                        if self.preview_spec.is_none()
-                            && let Some(path) = self.report_path.as_ref()
-                        {
-                            let _ = std::fs::remove_file(path);
-                        }
-                        let reported_error = self
-                            .status
-                            .as_ref()
-                            .and_then(|status| status.error.as_deref())
-                            .unwrap_or(error);
-                        self.write_preview_failure(reported_error);
-                        if let Some(status) = self.status.as_mut() {
-                            status.running = false;
-                            if status.cancel_requested {
-                                status.message = "Rendu annulé.".into();
-                                status.error = None;
+                    if let Some(status) = self.status.as_mut() {
+                        status.running = false;
+                        if let Err(error) = &result {
+                            status.message = if cancelled {
+                                "Rendu annulé.".into()
                             } else {
-                                status.message = "Le rendu a échoué.".into();
-                                status.error.get_or_insert_with(|| error.clone());
-                            }
-                        }
-                    } else if let Ok(result) = result {
-                        if let Some(status) = self.status.as_mut() {
-                            status.running = false;
+                                "Le rendu a échoué.".into()
+                            };
+                            status.error = if cancelled && error == "Rendu annulé." {
+                                None
+                            } else {
+                                Some(error.clone())
+                            };
+                        } else if let Ok(result) = result {
                             status.progress = 1.0;
                             status.error = None;
                             match result {
@@ -649,36 +538,45 @@ impl CompositionRenderState {
                             }
                         }
                     }
-                    if is_preview && let Some(path) = self.worker_report_path.as_ref() {
-                        let _ = std::fs::remove_file(path);
+                    if let Some(warning) = cleanup_warning {
+                        let notice = workspace.notice.take().unwrap_or_default();
+                        workspace.notice = Some(if notice.is_empty() {
+                            warning
+                        } else {
+                            format!("{notice} {warning}")
+                        });
                     }
-                    self.output_path = None;
-                    self.report_path = None;
-                    self.worker_report_path = None;
-                    self.raw_path = None;
-                    self.composition = None;
-                    self.preview_spec = None;
-                    self.preview_edit_revision = None;
+                    self.append_residual_artifacts_to_status();
+                    self.clear_finished_job();
                     ctx.request_repaint();
                     return;
                 }
                 Some(Err(TryRecvError::Disconnected)) | None => {
-                    self.receiver = None;
-                    self.write_preview_failure("Le superviseur du rendu s’est interrompu.");
-                    if let Some(path) = self.worker_report_path.take() {
-                        if self.preview_spec.is_some() {
-                            let _ = std::fs::remove_file(path);
-                        }
+                    if self.finalizing {
+                        let fallback =
+                            self.finalization_fallback
+                                .take()
+                                .unwrap_or(FinalizationFallback {
+                                    result: Err(
+                                        "Le worker de finalisation s’est interrompu sans résultat."
+                                            .into(),
+                                    ),
+                                    cancelled: false,
+                                });
+                        self.fail_finalization(
+                            fallback,
+                            "Le worker de finalisation s’est interrompu sans confirmer le reçu et le nettoyage.".into(),
+                            workspace,
+                            ctx,
+                        );
+                    } else {
+                        self.start_finalization(
+                            Err("Le superviseur du rendu s’est interrompu.".into()),
+                            true,
+                            workspace,
+                            ctx,
+                        );
                     }
-                    self.preview_spec = None;
-                    self.composition = None;
-                    self.preview_edit_revision = None;
-                    if let Some(status) = self.status.as_mut().filter(|status| status.running) {
-                        status.running = false;
-                        status.message = "Le superviseur du rendu s’est interrompu.".into();
-                        status.error = Some("Le superviseur du rendu s’est interrompu.".into());
-                    }
-                    ctx.request_repaint();
                     return;
                 }
                 Some(Err(TryRecvError::Empty)) => {
@@ -687,6 +585,286 @@ impl CompositionRenderState {
                 }
             }
         }
+    }
+
+    fn start_finalization(
+        &mut self,
+        mut result: Result<RenderWorkerResult, String>,
+        worker_interrupted: bool,
+        workspace: &mut Workspace,
+        ctx: &egui::Context,
+    ) {
+        if matches!(&result, Err(error) if error == "Rendu annulé.")
+            && let Some(error) = self
+                .status
+                .as_ref()
+                .and_then(|status| status.error.as_ref())
+        {
+            result = Err(error.clone());
+        }
+        if matches!(result, Ok(RenderWorkerResult::Preview))
+            && let Some(reason) = self.preview_stale_reason(workspace)
+        {
+            result = Err(format!(
+                "La composition a changé pendant le preview; son résultat est invalidé : {reason}."
+            ));
+        }
+        let (Some(manifest), Some(raw), Some(output), Some(worker_report), Some(public_report)) = (
+            self.manifest_path.clone(),
+            self.raw_path.clone(),
+            self.output_path.clone(),
+            self.worker_report_path.clone(),
+            self.report_path.clone(),
+        ) else {
+            self.finalizing = false;
+            if let Some(status) = self.status.as_mut() {
+                status.running = false;
+                status.message = "Le rendu a échoué.".into();
+                status.error = Some("Chemins de finalisation du rendu incomplets.".into());
+            }
+            ctx.request_repaint();
+            return;
+        };
+        let Some(run_id) = self.status.as_ref().map(|status| status.run_id.clone()) else {
+            self.finalizing = false;
+            return;
+        };
+        let job = RenderFinalizationJob {
+            paths: WorkerPaths {
+                manifest,
+                raw,
+                output,
+                report: worker_report,
+            },
+            public_report,
+            composition: self.composition.clone(),
+            run_id,
+            preview_spec: self.preview_spec.clone(),
+            worker_interrupted,
+        };
+        let cancelled = matches!(&result, Err(error) if error == "Rendu annulé.")
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|status| status.cancel_requested && status.error.is_none());
+        let fallback_result = result.clone();
+        let (sender, receiver) = mpsc::channel();
+        let worker_context = ctx.clone();
+        self.receiver = Some(receiver);
+        self.command_sender = None;
+        self.cancelled = None;
+        self.finalizing = true;
+        self.finalization_fallback = Some(FinalizationFallback {
+            result: fallback_result.clone(),
+            cancelled,
+        });
+        if let Some(status) = self.status.as_mut() {
+            status.message = if matches!(result, Ok(RenderWorkerResult::Preview)) {
+                "Publication du reçu du preview…".into()
+            } else {
+                "Finalisation du rendu…".into()
+            };
+        }
+        let finalization_message = if matches!(result, Ok(RenderWorkerResult::Preview)) {
+            "Publication du reçu du preview…"
+        } else {
+            "Finalisation du rendu…"
+        };
+        self.set_status_message(finalization_message.into());
+        let spawn = thread::Builder::new()
+            .name("studio-render-finalize".into())
+            .spawn(move || {
+                let finalized = finalize_render(job, result, cancelled);
+                let _ = sender.send(RenderWorkerEvent::Finalized {
+                    result: finalized.result,
+                    cleanup_warning: finalized.cleanup_warning,
+                    cancelled: finalized.cancelled,
+                    residual_artifacts: finalized.residual_artifacts,
+                });
+                worker_context.request_repaint();
+            });
+        if let Err(error) = spawn {
+            let fallback = self
+                .finalization_fallback
+                .take()
+                .unwrap_or(FinalizationFallback {
+                    result: fallback_result,
+                    cancelled,
+                });
+            self.fail_finalization(
+                fallback,
+                format!(
+                    "Impossible de démarrer le worker de publication/nettoyage : {error}. Le nettoyage n’a pas été exécuté."
+                ),
+                workspace,
+                ctx,
+            );
+        }
+    }
+
+    fn fail_finalization(
+        &mut self,
+        fallback: FinalizationFallback,
+        reason: String,
+        workspace: &mut Workspace,
+        ctx: &egui::Context,
+    ) {
+        self.finalizing = false;
+        self.receiver = None;
+        self.command_sender = None;
+        self.cancelled = None;
+        self.finalization_fallback = None;
+        let published = matches!(&fallback.result, Ok(RenderWorkerResult::Published(_)));
+        let artifacts = self.finalization_artifact_paths(published);
+        self.remember_residual_artifacts(artifacts);
+        let detail = reason;
+
+        if let Some(status) = self.status.as_mut() {
+            status.running = false;
+            match fallback.result {
+                Ok(RenderWorkerResult::Published(version)) => {
+                    status.progress = 1.0;
+                    status.message = "Rendu vérifié et ajouté à la bibliothèque Rendus.".into();
+                    status.completed_version = Some(version);
+                    status.error = Some(format!(
+                        "Le rendu est publié, mais sa finalisation ou son nettoyage n’est pas confirmé. {detail}"
+                    ));
+                    workspace.notice = Some(
+                        "Le rendu a été publié; la bibliothèque n’a pas été actualisée automatiquement car la finalisation a échoué."
+                            .into(),
+                    );
+                }
+                Ok(RenderWorkerResult::Preview) => {
+                    status.message = "La finalisation de l’aperçu s’est interrompue.".into();
+                    status.error = Some(format!(
+                        "La publication du reçu du preview n’est pas confirmée. {detail}"
+                    ));
+                }
+                Err(primary) => {
+                    status.message = if fallback.cancelled {
+                        "Rendu annulé; finalisation incomplète.".into()
+                    } else {
+                        "Le rendu a échoué.".into()
+                    };
+                    status.error = Some(format!("{primary} {detail}"));
+                }
+            }
+        }
+        self.append_residual_artifacts_to_status();
+        ctx.request_repaint();
+    }
+
+    fn finalization_artifact_paths(&self, published: bool) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        for path in [self.manifest_path.as_deref(), self.raw_path.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if !paths.iter().any(|existing| existing == path) {
+                paths.push(path.to_path_buf());
+            }
+        }
+        if !published {
+            for path in [
+                self.output_path.as_deref(),
+                self.worker_report_path.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if !paths.iter().any(|existing| existing == path) {
+                    paths.push(path.to_path_buf());
+                }
+            }
+        }
+        if self.preview_spec.is_some()
+            && let Some(path) = self.report_path.as_deref()
+        {
+            if !paths.iter().any(|existing| existing == path) {
+                paths.push(path.to_path_buf());
+            }
+            if let Some(run_id) = self.status.as_ref().map(|status| status.run_id.as_str()) {
+                for suffix in ["publish", "failure"] {
+                    let temporary = path.with_file_name(format!(".{run_id}.{suffix}.tmp"));
+                    if !paths.contains(&temporary) {
+                        paths.push(temporary);
+                    }
+                }
+            }
+        }
+        paths
+    }
+
+    fn remember_residual_artifacts(&mut self, artifacts: Vec<PathBuf>) {
+        for path in artifacts {
+            if !self.residual_artifacts.contains(&path) {
+                self.residual_artifacts.push(path);
+            }
+        }
+    }
+
+    fn residual_artifact_list(&self) -> String {
+        self.residual_artifacts
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn append_residual_artifacts_to_status(&mut self) {
+        let artifacts = self.residual_artifact_list();
+        if artifacts.is_empty() {
+            return;
+        }
+        let warning = format!("Chemins de rendus précédents à vérifier : {artifacts}.");
+        if let Some(status) = self.status.as_mut() {
+            match status.error.as_mut() {
+                Some(error) if !error.contains("Chemins de rendus précédents à vérifier") => {
+                    error.push(' ');
+                    error.push_str(&warning);
+                }
+                Some(_) => {}
+                None => status.error = Some(warning),
+            }
+        }
+    }
+
+    fn set_status_message(&mut self, message: String) {
+        let artifacts = self.residual_artifact_list();
+        let message = if artifacts.is_empty() {
+            message
+        } else {
+            format!("{message} Chemins de rendus précédents à vérifier : {artifacts}.")
+        };
+        if let Some(status) = self.status.as_mut() {
+            status.message = message;
+        }
+    }
+
+    fn refresh_status_message_for_residuals(&mut self) {
+        let message = self.status.as_ref().map(|status| {
+            status
+                .message
+                .split(" Chemins de rendus précédents à vérifier :")
+                .next()
+                .unwrap_or(&status.message)
+                .to_owned()
+        });
+        if let Some(message) = message {
+            self.set_status_message(message);
+        }
+    }
+
+    fn clear_finished_job(&mut self) {
+        self.finalization_fallback = None;
+        self.manifest_path = None;
+        self.raw_path = None;
+        self.output_path = None;
+        self.report_path = None;
+        self.worker_report_path = None;
+        self.composition = None;
+        self.preview_spec = None;
+        self.preview_edit_revision = None;
     }
 }
 
@@ -782,54 +960,310 @@ struct WorkerPaths {
     report: PathBuf,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn supervise_render(
-    node: PathBuf,
-    runner: PathBuf,
-    root: PathBuf,
+struct RenderWorkerJob {
     desktop: PathBuf,
-    executable: PathBuf,
-    manifest: PathBuf,
-    raw: PathBuf,
-    output: PathBuf,
-    report: PathBuf,
+    composition_root: PathBuf,
+    output_dir: PathBuf,
+    paths: WorkerPaths,
+    composition: Composition,
     run_id: String,
-    project_id: String,
-    name: String,
     preview_spec: Option<PreviewSpec>,
     cancelled: Arc<AtomicBool>,
+    residual_artifacts: Vec<PathBuf>,
+}
+
+struct RenderFinalizationJob {
+    paths: WorkerPaths,
+    public_report: PathBuf,
+    composition: Option<Composition>,
+    run_id: String,
+    preview_spec: Option<PreviewSpec>,
+    worker_interrupted: bool,
+}
+
+struct FinalizedRender {
+    result: Result<RenderWorkerResult, String>,
+    cleanup_warning: Option<String>,
+    cancelled: bool,
+    residual_artifacts: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+struct FinalizationFallback {
+    result: Result<RenderWorkerResult, String>,
+    cancelled: bool,
+}
+
+fn supervise_render(
+    job: RenderWorkerJob,
     commands: Receiver<Value>,
     events: Sender<RenderWorkerEvent>,
 ) {
-    let paths = WorkerPaths {
-        manifest,
-        raw,
-        output,
-        report,
-    };
-    let result = supervise_render_process(
-        &node,
-        &runner,
-        &root,
-        &desktop,
-        &executable,
-        &paths,
-        &run_id,
-        &project_id,
-        &name,
-        preview_spec.as_ref(),
-        &cancelled,
-        commands,
-        &events,
-    );
-    if let Err(error) = &result {
-        let _ = std::fs::remove_file(&paths.raw);
-        let _ = std::fs::remove_file(&paths.output);
-        let _ = std::fs::remove_file(&paths.report);
-        let _ = std::fs::remove_file(&paths.manifest);
-        let _ = error;
+    let remaining_residuals = existing_or_unverifiable_artifacts(&job.residual_artifacts);
+    let _ = events.send(RenderWorkerEvent::ResidualArtifactsChecked(
+        remaining_residuals,
+    ));
+    if job.cancelled.load(Ordering::Acquire) {
+        let _ = events.send(RenderWorkerEvent::Finished(Err("Rendu annulé.".into())));
+        return;
     }
+    let result = (|| {
+        std::fs::create_dir_all(&job.output_dir)
+            .map_err(|error| format!("Impossible de préparer le dossier des rendus : {error}"))?;
+        std::fs::create_dir_all(&job.composition_root)
+            .map_err(|error| format!("Impossible de préparer le dossier du montage : {error}"))?;
+
+        let manifest = serde_json::to_vec(&job.composition)
+            .map_err(|error| format!("Impossible de préparer le manifeste du rendu : {error}"))?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&job.paths.manifest)
+            .and_then(|mut file| file.write_all(&manifest))
+            .map_err(|error| {
+                format!("Impossible d’enregistrer le manifeste temporaire du rendu : {error}")
+            })?;
+
+        #[cfg(not(windows))]
+        {
+            let _ = &job;
+            let _ = &commands;
+            let _ = &events;
+            Err("Le rendu WebGL 2/WebCodecs dans la surface CEF Outils web est disponible dans l’application Desktop Windows.".into())
+        }
+
+        #[cfg(windows)]
+        {
+            let executable = std::env::current_exe().map_err(|error| {
+                format!("Impossible de localiser l’application Desktop : {error}")
+            })?;
+            let root = crate::script_bridge::distribution_root(&executable)?;
+            let runner = root.join("tools/studio-composition-render.mjs");
+            if !runner.is_file() {
+                return Err(format!(
+                    "Le moteur de rendu du Studio est absent : {}.",
+                    runner.display()
+                ));
+            }
+            let bundled_node = root.join("runtime/node.exe");
+            let node = if bundled_node.is_file() {
+                bundled_node
+            } else if cfg!(debug_assertions) {
+                PathBuf::from("node")
+            } else {
+                return Err("Le runtime Node.js embarqué du Studio est absent du paquet.".into());
+            };
+
+            supervise_render_process(
+                &node,
+                &runner,
+                &root,
+                &job.desktop,
+                &executable,
+                &job.paths,
+                &job.run_id,
+                &job.composition.project_id,
+                &job.composition.name,
+                job.preview_spec.as_ref(),
+                &job.cancelled,
+                commands,
+                &events,
+            )
+        }
+    })();
     let _ = events.send(RenderWorkerEvent::Finished(result));
+}
+
+fn existing_or_unverifiable_artifacts(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter(|path| !matches!(path.try_exists(), Ok(false)))
+        .cloned()
+        .collect()
+}
+
+fn finalize_render(
+    job: RenderFinalizationJob,
+    mut result: Result<RenderWorkerResult, String>,
+    cancelled: bool,
+) -> FinalizedRender {
+    let mut residual_artifacts = Vec::new();
+    if matches!(result, Ok(RenderWorkerResult::Preview)) {
+        if let Err(error) = publish_preview_report(&job, &mut residual_artifacts) {
+            result = Err(error);
+        }
+    }
+
+    let succeeded = result.is_ok();
+    let mut cleanup_errors = Vec::new();
+    if succeeded {
+        cleanup_file(
+            &job.paths.manifest,
+            &mut cleanup_errors,
+            &mut residual_artifacts,
+        );
+        if job.preview_spec.is_some() {
+            cleanup_file(
+                &job.paths.report,
+                &mut cleanup_errors,
+                &mut residual_artifacts,
+            );
+        }
+    } else if job.worker_interrupted {
+        cleanup_errors.push(
+            "nettoyage omis car l’activité du superviseur et de son processus enfant est inconnue; les fichiers de travail sont conservés pour diagnostic"
+                .into(),
+        );
+        residual_artifacts.extend([
+            job.paths.raw.clone(),
+            job.paths.output.clone(),
+            job.paths.report.clone(),
+            job.paths.manifest.clone(),
+        ]);
+    } else {
+        cleanup_file(&job.paths.raw, &mut cleanup_errors, &mut residual_artifacts);
+        cleanup_file(
+            &job.paths.output,
+            &mut cleanup_errors,
+            &mut residual_artifacts,
+        );
+        cleanup_file(
+            &job.paths.report,
+            &mut cleanup_errors,
+            &mut residual_artifacts,
+        );
+        cleanup_file(
+            &job.paths.manifest,
+            &mut cleanup_errors,
+            &mut residual_artifacts,
+        );
+    }
+
+    let mut cleanup_warning = None;
+    if let Err(primary) = &mut result {
+        if !cleanup_errors.is_empty() {
+            primary.push_str(&format!(
+                " Nettoyage incomplet : {}.",
+                cleanup_errors.join("; ")
+            ));
+        }
+        if let Some(preview) = job.preview_spec.as_ref() {
+            match write_preview_failure(&job, preview, primary, cancelled, &mut residual_artifacts)
+            {
+                Ok(()) => {}
+                Err(error) => primary.push_str(&format!(" Reçu d’échec non publié : {error}.")),
+            }
+        }
+    } else if !cleanup_errors.is_empty() {
+        cleanup_warning = Some(format!(
+            "Nettoyage incomplet du rendu : {}.",
+            cleanup_errors.join("; ")
+        ));
+    }
+
+    FinalizedRender {
+        result,
+        cleanup_warning,
+        cancelled,
+        residual_artifacts,
+    }
+}
+
+fn publish_preview_report(
+    job: &RenderFinalizationJob,
+    residual_artifacts: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let bytes = std::fs::read(&job.paths.report)
+        .map_err(|error| format!("Reçu interne du preview inaccessible : {error}"))?;
+    let temporary_path = job
+        .public_report
+        .with_file_name(format!(".{}.publish.tmp", job.run_id));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+            .map_err(|error| format!("Impossible de préparer le reçu du preview : {error}"))?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|error| format!("Impossible d’écrire le reçu du preview : {error}"))?;
+        std::fs::rename(&temporary_path, &job.public_report)
+            .map_err(|error| format!("Impossible de publier le reçu validé du preview : {error}"))
+    })();
+    if let Err(primary) = result {
+        let mut cleanup_errors = Vec::new();
+        cleanup_file(&temporary_path, &mut cleanup_errors, residual_artifacts);
+        return Err(append_cleanup_errors(primary, cleanup_errors));
+    }
+    Ok(())
+}
+
+fn write_preview_failure(
+    job: &RenderFinalizationJob,
+    preview: &PreviewSpec,
+    message: &str,
+    cancelled: bool,
+    residual_artifacts: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let Some(composition) = job.composition.as_ref() else {
+        return Err("snapshot du montage absent".into());
+    };
+    let report = json!({
+        "status": if cancelled { "cancelled" } else { "error" },
+        "runId": job.run_id,
+        "projectId": composition.project_id,
+        "compositionId": composition.composition_id,
+        "compositionRevision": composition.revision,
+        "requestedRange": {"startUs": preview.start_us, "endUs": preview.end_us},
+        "error": message,
+    });
+    let bytes = serde_json::to_vec_pretty(&report)
+        .map_err(|error| format!("Impossible de sérialiser le reçu d’échec : {error}"))?;
+    if let Some(parent) = job.public_report.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Impossible de préparer le reçu d’échec : {error}"))?;
+    }
+    let temporary_path = job
+        .public_report
+        .with_file_name(format!(".{}.failure.tmp", job.run_id));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+            .map_err(|error| format!("Impossible de préparer le reçu d’échec : {error}"))?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|error| format!("Impossible d’écrire le reçu d’échec : {error}"))?;
+        std::fs::rename(&temporary_path, &job.public_report)
+            .map_err(|error| format!("Impossible de publier le reçu d’échec : {error}"))
+    })();
+    if let Err(primary) = result {
+        let mut cleanup_errors = Vec::new();
+        cleanup_file(&temporary_path, &mut cleanup_errors, residual_artifacts);
+        return Err(append_cleanup_errors(primary, cleanup_errors));
+    }
+    Ok(())
+}
+
+fn cleanup_file(path: &Path, errors: &mut Vec<String>, residual_artifacts: &mut Vec<PathBuf>) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        errors.push(format!("{} ({error})", path.display()));
+        residual_artifacts.push(path.to_path_buf());
+    }
+}
+
+fn append_cleanup_errors(primary: String, cleanup_errors: Vec<String>) -> String {
+    if cleanup_errors.is_empty() {
+        primary
+    } else {
+        format!(
+            "{primary} Nettoyage incomplet : {}.",
+            cleanup_errors.join("; ")
+        )
+    }
 }
 
 fn add_preview_session_env(command: &mut Command, preview_spec: Option<&PreviewSpec>) {
@@ -914,6 +1348,9 @@ fn supervise_render_process(
     if root.join("runtime/node.exe").is_file() {
         let path = crate::script_bridge::runtime_search_path(root, std::env::var_os("PATH"))?;
         command.env("PATH", path);
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Rendu annulé.".into());
     }
     #[cfg(windows)]
     {
@@ -1436,6 +1873,117 @@ mod preview_freshness_tests {
         assert!(!preview_snapshot_is_current(
             &started, 7, "project", None, 7, false, false, false,
         ));
+    }
+
+    #[test]
+    fn interrupted_finalizer_keeps_published_render_visible_and_reports_residual_files() {
+        let version = super::Version {
+            version_id: "version-a".into(),
+            render_id: "render-a".into(),
+            version_number: 1,
+            previous_version_id: None,
+            storage_path: "render.mp4".into(),
+            sha256: "hash".into(),
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            frame_count: 30,
+            fps_num: 30,
+            fps_den: 1,
+            time_base_num: 1,
+            time_base_den: 30,
+            codec: "vp8".into(),
+            origin: "studio".into(),
+            artifact_id: None,
+            correction_batch_id: None,
+            created_at_ms: 0,
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        drop(sender);
+        let mut render = super::CompositionRenderState {
+            status: Some(super::CompositionRenderStatus {
+                run_id: "run-a".into(),
+                running: true,
+                ..super::CompositionRenderStatus::default()
+            }),
+            receiver: Some(receiver),
+            manifest_path: Some(std::path::PathBuf::from("manifest.json")),
+            finalizing: true,
+            finalization_fallback: Some(super::FinalizationFallback {
+                result: Ok(super::RenderWorkerResult::Published(version)),
+                cancelled: false,
+            }),
+            ..super::CompositionRenderState::default()
+        };
+        let mut workspace = super::Workspace::default();
+        let ctx = eframe::egui::Context::default();
+
+        render.poll(&mut workspace, &ctx);
+
+        let status = render.status.as_ref().unwrap();
+        assert!(!status.running);
+        assert_eq!(
+            status
+                .completed_version
+                .as_ref()
+                .map(|version| version.version_id.as_str()),
+            Some("version-a")
+        );
+        assert!(status.error.as_deref().is_some_and(|error| {
+            error.contains("manifest.json") && error.contains("finalisation")
+        }));
+        assert!(
+            render
+                .residual_artifacts
+                .contains(&std::path::PathBuf::from("manifest.json"))
+        );
+        assert!(!render.finalizing);
+    }
+
+    #[test]
+    fn worker_confirmation_removes_missing_residual_paths_from_running_status() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _ = sender.send(super::RenderWorkerEvent::ResidualArtifactsChecked(
+            Vec::new(),
+        ));
+        let mut render = super::CompositionRenderState {
+            status: Some(super::CompositionRenderStatus {
+                running: true,
+                message: "Rendu en cours. Chemins de rendus précédents à vérifier : missing.tmp."
+                    .into(),
+                ..super::CompositionRenderStatus::default()
+            }),
+            receiver: Some(receiver),
+            residual_artifacts: vec![std::path::PathBuf::from("missing.tmp")],
+            ..super::CompositionRenderState::default()
+        };
+        let mut workspace = super::Workspace::default();
+        let ctx = eframe::egui::Context::default();
+
+        render.poll(&mut workspace, &ctx);
+
+        assert!(render.residual_artifacts.is_empty());
+        assert_eq!(
+            render.status.as_ref().map(|status| status.message.as_str()),
+            Some("Rendu en cours.")
+        );
+    }
+
+    #[test]
+    fn residual_path_scan_drops_missing_files_and_retains_present_files() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-residual-scan-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let present = directory.join("present.tmp");
+        let missing = directory.join("missing.tmp");
+        std::fs::write(&present, b"residual").unwrap();
+
+        let remaining = super::existing_or_unverifiable_artifacts(&[present.clone(), missing]);
+
+        assert_eq!(remaining, vec![present]);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
 

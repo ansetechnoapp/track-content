@@ -2213,6 +2213,14 @@ impl FlowBrowser {
         }
     }
 
+    pub fn set_local_tools_menu_mouse_capture(&self, capture: bool) {
+        if let Some(session) = self.session.as_ref() {
+            session
+                .component
+                .set_local_tools_menu_mouse_capture(capture);
+        }
+    }
+
     pub fn sync(
         &mut self,
         ctx: &egui::Context,
@@ -2221,6 +2229,9 @@ impl FlowBrowser {
         workspace_active: bool,
         viewport_visible: bool,
         rect: Option<egui::Rect>,
+        local_tools_menu_open: bool,
+        popup_rect: Option<egui::Rect>,
+        trigger_rect: Option<egui::Rect>,
     ) -> Result<(), String> {
         let presentation = lifecycle::Presentation::new(workspace_active, viewport_visible);
         self.presentation = presentation;
@@ -2235,7 +2246,16 @@ impl FlowBrowser {
                 task.cancel();
             }
         }
-        let result = self.sync_session(ctx, frame, app_active, presentation.viewport_visible, rect);
+        let result = self.sync_session(
+            ctx,
+            frame,
+            app_active,
+            presentation.viewport_visible,
+            rect,
+            local_tools_menu_open,
+            popup_rect,
+            trigger_rect,
+        );
         if let Err(error) = result {
             self.set_error_feedback(error.clone());
             let startup_failure = self
@@ -2279,6 +2299,9 @@ impl FlowBrowser {
         app_active: bool,
         visible: bool,
         rect: Option<egui::Rect>,
+        local_tools_menu_open: bool,
+        popup_rect: Option<egui::Rect>,
+        trigger_rect: Option<egui::Rect>,
     ) -> Result<(), String> {
         self.poll_session_worker_events();
         self.flush_session_record();
@@ -2513,9 +2536,14 @@ impl FlowBrowser {
             self.status = error.clone();
             self.error_feedback = Some(error);
         }
-        session
-            .component
-            .sync(visible, rect, ctx.pixels_per_point())?;
+        session.component.sync(
+            visible,
+            rect,
+            ctx.pixels_per_point(),
+            local_tools_menu_open,
+            popup_rect,
+            trigger_rect,
+        )?;
         let requested_bounds = Some(session.component.requested_bounds());
         if record.requested_bounds != requested_bounds {
             record.requested_bounds = requested_bounds;

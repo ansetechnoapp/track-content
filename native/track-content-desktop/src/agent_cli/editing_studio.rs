@@ -15,7 +15,8 @@ pub use text_audio::{
     show_paged as text_audio_show_paged,
 };
 pub use timeline::{
-    create as timeline_create, edit as timeline_edit, list as timeline_list, show as timeline_show,
+    create as timeline_create, edit as timeline_edit, insert_media as timeline_insert_media,
+    list as timeline_list, show as timeline_show,
 };
 
 pub const COMMANDS: &[&str] = &[
@@ -44,6 +45,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio timeline show <project-id> <composition-id>",
     "editing-studio timeline create <request.json>",
     "editing-studio timeline edit <request.json>",
+    "editing-studio timeline insert-media <request.json>",
     "editing-studio text-audio capabilities",
     "editing-studio text-audio show <project-id> <composition-id> [offset limit [script-offset script-limit]]",
     "editing-studio text-audio edit <request.json>",
@@ -64,7 +66,8 @@ pub fn catalog() -> serde_json::Value {
         "claim_lease_minutes": 15,
         "timeline": {
             "time_unit": "microseconds",
-            "source_mapping": "source_in_us + (timeline_time_us - start_us)",
+            "source_mapping": "video: source_in_us + round((timeline_time_us - start_us) * playback_rate); audio: source_in_us + (timeline_time_us - start_us)",
+            "video_playback_rate": {"minimum": 0.25, "maximum": 4.0, "default": 1.0, "changes_timeline_duration": true, "preserves_source_in_and_out": true, "embedded_audio_follows_video_rate": true, "separate_audio_clips_follow_video_rate": false},
             "video_overlap": "same_track_rejected_cross_track_allowed",
             "preview_video_layers": "single_active_video_clip",
             "track_order": "array_order_top_to_bottom; larger_index_is_higher_z_order",
@@ -78,6 +81,7 @@ pub fn catalog() -> serde_json::Value {
                 {"action":"move","fields":["clip_id","start_us"]},
                 {"action":"delete","fields":["clip_id","ripple"],"ripple_default":false},
                 {"action":"keep_range","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]},
+                {"action":"set_playback_rate","fields":["clip_id","playback_rate"],"applies_to":["video"],"range":[0.25,4.0],"preserves_source_in_and_out":true},
                 {"action":"add_track","fields":["track_id","name"]},
                 {"action":"rename_track","fields":["track_id","name"]},
                 {"action":"move_track","fields":["track_id","index"],"index_base":0},
@@ -90,6 +94,7 @@ pub fn catalog() -> serde_json::Value {
                 "visual": ["position_x","position_y","scale_x","scale_y","rotation_degrees","opacity"],
                 "interpolation": ["hold","linear","cubic_bezier"]
             },
+            "insert_media_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_media_revision":1,"media_id":"desktop-asset:...","track_id":"track-1","start_us":0,"source_in_us":0,"duration_us":3000000,"playback_rate":1.0,"audio_kind":"effect","gain":0.8},
             "create_request": {"project_id":"...","name":"Montage principal","source_path":"C:/media/source.mp4"},
             "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"set_keyframe","clip_id":"...","property":"opacity","frame":0,"value":0,"interpolation":{"kind":"cubic_bezier","x1":0.25,"y1":0.1,"x2":0.25,"y2":1}}]}
         },
@@ -101,6 +106,12 @@ pub fn catalog() -> serde_json::Value {
             "commands": text_audio::COMMANDS,
             "operation_catalogue": text_audio::catalogue(),
         },
+        "library_routing": [
+            {"library":"Catalogue médias du projet","use":"Choisir les vidéos, images et sons à placer dans Timeline.","commands":["media list <project-id>","media search <project-id> <query>","editing-studio timeline insert-media <request.json>"]},
+            {"library":"Rendus","use":"Lire et comparer les versions déjà exportées; ce n’est pas le bac des médias à insérer.","commands":["editing-studio renders <project-id> <offset> <limit>","editing-studio versions <project-id> <render-id> <offset> <limit>"]},
+            {"library":"Texte & audio","use":"Consulter les six recettes puis les appliquer ou les vérifier sur une composition via editing-studio text-audio.","commands":["editing-studio text-audio capabilities","editing-studio text-audio show <project-id> <composition-id>","editing-studio text-audio edit <request.json>","editing-studio text-audio check <project-id> <composition-id>"]},
+            {"library":"Motion","use":"Consulter ses catalogues de modèles séparés; ne pas présenter un modèle comme un média Timeline sans vérifier sa voie d’intégration.","commands":["motion catalog","motion templates catalog"]}
+        ],
         "commands": COMMANDS,
         "json_schema_version": SCHEMA_VERSION,
     })

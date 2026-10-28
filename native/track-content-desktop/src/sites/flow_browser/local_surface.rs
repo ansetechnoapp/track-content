@@ -304,7 +304,14 @@ impl CefLocalSurface {
         let Some(component) = self.component.as_mut() else {
             return Ok(());
         };
-        component.sync(visible && !self.closing, rect, pixels_per_point)
+        component.sync(
+            visible && !self.closing,
+            rect,
+            pixels_per_point,
+            false,
+            None,
+            None,
+        )
     }
 
     pub fn has_view(&self) -> bool {
@@ -488,7 +495,7 @@ impl CefLocalSurface {
 
     pub fn hide(&mut self) {
         if let Some(component) = self.component.as_mut() {
-            let _ = component.sync(false, None, 1.0);
+            let _ = component.sync(false, None, 1.0, false, None, None);
         }
     }
 

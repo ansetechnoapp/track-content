@@ -39,6 +39,9 @@ pub(super) struct ShellUiState {
     pub(super) context_popup_rect: Option<egui::Rect>,
     pub(super) primary_section_popup_open: bool,
     pub(super) active_project_selector_popup_open: bool,
+    pub(super) project_panel_open: bool,
+    // Edge tracking for the responsive project dock; this is intentionally transient.
+    pub(super) editing_studio_compact_layout: bool,
     pub(super) project_selector_search_query: String,
     pub(super) project_selector_popup_was_open: bool,
     pub(super) open_tabs: Vec<WorkspaceTab>,
@@ -722,6 +725,8 @@ impl TrackContentApp {
                     context_popup_rect: None,
                     primary_section_popup_open: false,
                     active_project_selector_popup_open: false,
+                    project_panel_open: true,
+                    editing_studio_compact_layout: false,
                     project_selector_search_query: String::new(),
                     project_selector_popup_was_open: false,
                     open_tabs: vec![
@@ -1238,6 +1243,8 @@ impl TrackContentApp {
                     context_popup_rect: None,
                     primary_section_popup_open: false,
                     active_project_selector_popup_open: false,
+                    project_panel_open: true,
+                    editing_studio_compact_layout: false,
                     project_selector_search_query: String::new(),
                     project_selector_popup_was_open: false,
                     open_tabs: vec![
@@ -1932,14 +1939,23 @@ impl TrackContentApp {
                 | "editing-studio-timeline"
                 | "editing-studio-library"
         ) {
+            let fixture_project_title = std::env::var("TRACK_GUI_SNAPSHOT_PROJECT_TITLE")
+                .ok()
+                .map(|title| title.trim().to_owned())
+                .filter(|title| {
+                    !title.is_empty()
+                        && title.len() <= 200
+                        && !title.chars().any(|character| character.is_control())
+                })
+                .unwrap_or_else(|| "Diagnostic natif — fixture synthétique".to_owned());
             app.shell.project_id = "gui-fixture".to_owned();
-            app.shell.project_title = "Diagnostic natif — fixture synthétique".to_owned();
+            app.shell.project_title = fixture_project_title.clone();
             app.shell.draft_id = "GUI-FIXTURE-DRAFT".to_owned();
             app.project_catalog.registry_projects =
                 vec![crate::storage::ProjectRegistryProjection {
                     folder_id: "gui-fixture-folder".to_owned(),
                     project_id: "gui-fixture".to_owned(),
-                    title: "Diagnostic natif — fixture synthétique".to_owned(),
+                    title: fixture_project_title,
                     draft_id: Some("GUI-FIXTURE-DRAFT".to_owned()),
                     archived: false,
                     link_status: "missing".to_owned(),

@@ -20,7 +20,7 @@ pub use composition::{
     AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
     CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
     TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
-    import_composition_asset, parse_color,
+    import_composition_asset, parse_color, scale_video_time_us, validate_video_playback_rate,
 };
 pub use design::{
     DesignAnchor, DesignBoard, DesignComment, DesignCommentDraft, DesignCommentKind,

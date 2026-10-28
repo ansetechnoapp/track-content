@@ -23,6 +23,12 @@ const STUDIO_VIEWS: [EditingStudioView; 5] = [
     EditingStudioView::TextAudioWorkshop,
 ];
 
+const REVIEW_COLUMN_GAP: f32 = 12.0;
+const REVIEW_SPLITTER_WIDTH: f32 = 8.0;
+const REVIEW_PANEL_MIN_WIDTH: f32 = 220.0;
+const FRAME_REVIEW_STAGE_MIN_WIDTH: f32 = 294.0;
+const VIDEO_REVIEW_STAGE_MIN_WIDTH: f32 = 250.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewAvailability {
     Unknown,
@@ -605,122 +611,190 @@ fn frame_review_layout(
     continue_to_agents: &mut bool,
 ) {
     let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
-    let gap = 12.0;
-    let grip_width = 8.0;
-    let inspector_width = (if available.x < 1100.0 {
-        (available.x * 0.42).clamp(320.0, 400.0)
+    let columns_fit = available.x
+        >= FRAME_REVIEW_STAGE_MIN_WIDTH
+            + REVIEW_PANEL_MIN_WIDTH
+            + REVIEW_COLUMN_GAP
+            + REVIEW_SPLITTER_WIDTH;
+    if columns_fit {
+        let inspector_width = (if available.x < 1100.0 {
+            (available.x * 0.42).clamp(320.0, 400.0)
+        } else {
+            workspace.right_width.clamp(320.0, 500.0)
+        })
+        .min(
+            (available.x
+                - FRAME_REVIEW_STAGE_MIN_WIDTH
+                - REVIEW_COLUMN_GAP
+                - REVIEW_SPLITTER_WIDTH)
+                .max(REVIEW_PANEL_MIN_WIDTH),
+        );
+        let stage_width =
+            available.x - inspector_width - REVIEW_COLUMN_GAP - REVIEW_SPLITTER_WIDTH;
+        let mut review_delta = 0.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            frame_review_stage_panel(ui, ctx, workspace, editor_ui, stage_width, available.y);
+            ui.add_space(REVIEW_COLUMN_GAP);
+            let grip = ui.allocate_response(
+                egui::vec2(REVIEW_SPLITTER_WIDTH, available.y),
+                egui::Sense::drag(),
+            );
+            ui.painter().vline(
+                grip.rect.center().x,
+                grip.rect.y_range(),
+                egui::Stroke::new(
+                    1.0,
+                    if grip.hovered() || grip.dragged() {
+                        ACCENT
+                    } else {
+                        SEPARATOR
+                    },
+                ),
+            );
+            if grip.dragged() {
+                review_delta = ui.input(|input| input.pointer.delta().x);
+            }
+            frame_review_comments_panel(
+                ui,
+                ctx,
+                workspace,
+                continue_to_agents,
+                inspector_width,
+                available.y,
+            );
+        });
+        if review_delta != 0.0 {
+            workspace.right_width = (workspace.right_width - review_delta).clamp(320.0, 500.0);
+        }
     } else {
-        workspace.right_width.clamp(320.0, 500.0)
-    })
-    .min((available.x - 280.0 - gap - grip_width).max(220.0));
-    let stage_width = (available.x - inspector_width - gap - grip_width).max(260.0);
-    let stage_inner_width = (stage_width - 34.0).max(260.0);
-    let board_gap = 12.0;
-    let stage_inner_height = (available.y - 34.0).max(200.0);
-    let stage_layout = frame_review_stage_layout(stage_inner_width, stage_inner_height);
-    let mut review_delta = 0.0;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.allocate_ui_with_layout(
-            egui::vec2(stage_width, available.y),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(stage_inner_width, stage_inner_height));
-                        if stage_layout.board_beside_preview {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
+        let stage_height = (available.y * 0.65).clamp(360.0, 560.0);
+        let comments_height = (available.y * 0.65).clamp(320.0, 500.0);
+        let scroll_output = egui::ScrollArea::vertical()
+            .id_salt("editing-studio-frame-review-columns-stack")
+            .auto_shrink([false, false])
+            .max_height(available.y)
+            .show(ui, |ui| {
+                ui.set_width(available.x);
+                ui.spacing_mut().item_spacing.y = REVIEW_COLUMN_GAP;
+                frame_review_stage_panel(
+                    ui,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    available.x,
+                    stage_height,
+                );
+                frame_review_comments_panel(
+                    ui,
+                    ctx,
+                    workspace,
+                    continue_to_agents,
+                    available.x,
+                    comments_height,
+                );
+            });
+        workspace.design.image_rect = workspace
+            .design
+            .image_rect
+            .map(|rect| rect.intersect(scroll_output.inner_rect))
+            .filter(|rect| rect.is_positive());
+    }
+}
+
+fn frame_review_stage_panel(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    width: f32,
+    height: f32,
+) {
+    let stage_inner_width = (width - 34.0).max(180.0);
+    let stage_inner_height = (height - 34.0).max(200.0);
+    let layout = frame_review_stage_layout(stage_inner_width, stage_inner_height);
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::new()
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                .inner_margin(egui::Margin::same(16))
+                .show(ui, |ui| {
+                    ui.set_min_size(egui::vec2(stage_inner_width, stage_inner_height));
+                    if layout.board_beside_preview {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(layout.preview_width, stage_inner_height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| frame_panel_ui(ui, ctx, workspace, stage_inner_height),
+                            );
+                            ui.add_space(REVIEW_COLUMN_GAP);
+                            board_inline_panel_ui(
+                                ui,
+                                layout.board_width,
+                                stage_inner_height,
+                                workspace,
+                                editor_ui,
+                            );
+                        });
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("editing-studio-frame-review-stacked-scroll")
+                            .auto_shrink([false, false])
+                            .max_height(stage_inner_height)
+                            .show(ui, |ui| {
+                                ui.set_width(stage_inner_width);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(stage_layout.preview_width, stage_inner_height),
+                                    egui::vec2(layout.preview_width, layout.stacked_preview_height),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
-                                        frame_panel_ui(ui, ctx, workspace, stage_inner_height);
+                                        frame_panel_ui(
+                                            ui,
+                                            ctx,
+                                            workspace,
+                                            layout.stacked_preview_height,
+                                        )
                                     },
                                 );
-                                ui.add_space(board_gap);
+                                ui.add_space(REVIEW_COLUMN_GAP);
                                 board_inline_panel_ui(
                                     ui,
-                                    stage_layout.board_width,
-                                    stage_inner_height,
+                                    layout.board_width,
+                                    layout.stacked_board_height,
                                     workspace,
                                     editor_ui,
                                 );
                             });
-                        } else {
-                            egui::ScrollArea::vertical()
-                                .id_salt("editing-studio-frame-review-stacked-scroll")
-                                .auto_shrink([false, false])
-                                .max_height(stage_inner_height)
-                                .show(ui, |ui| {
-                                    ui.set_width(stage_inner_width);
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(
-                                            stage_layout.preview_width,
-                                            stage_layout.stacked_preview_height,
-                                        ),
-                                        egui::Layout::top_down(egui::Align::Min),
-                                        |ui| {
-                                            frame_panel_ui(
-                                                ui,
-                                                ctx,
-                                                workspace,
-                                                stage_layout.stacked_preview_height,
-                                            )
-                                        },
-                                    );
-                                    ui.add_space(board_gap);
-                                    board_inline_panel_ui(
-                                        ui,
-                                        stage_layout.board_width,
-                                        stage_layout.stacked_board_height,
-                                        workspace,
-                                        editor_ui,
-                                    );
-                                });
-                        }
-                    });
-            },
-        );
-        ui.add_space(gap);
-        let grip = ui.allocate_response(egui::vec2(grip_width, available.y), egui::Sense::drag());
-        ui.painter().vline(
-            grip.rect.center().x,
-            grip.rect.y_range(),
-            egui::Stroke::new(
-                1.0,
-                if grip.hovered() || grip.dragged() {
-                    ACCENT
-                } else {
-                    SEPARATOR
-                },
-            ),
-        );
-        if grip.dragged() {
-            review_delta = ui.input(|input| input.pointer.delta().x);
-        }
-        ui.allocate_ui_with_layout(
-            egui::vec2(inspector_width, available.y),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-                    .inner_margin(egui::Margin::same(14))
-                    .show(ui, |ui| {
-                        comments_panel_ui(ui, ctx, workspace, continue_to_agents)
-                    });
-            },
-        );
-    });
-    if review_delta != 0.0 {
-        workspace.right_width = (workspace.right_width - review_delta).clamp(320.0, 500.0);
-    }
+                    }
+                });
+        },
+    );
+}
+
+fn frame_review_comments_panel(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    continue_to_agents: &mut bool,
+    width: f32,
+    height: f32,
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::new()
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| comments_panel_ui(ui, ctx, workspace, continue_to_agents));
+        },
+    );
 }
 
 fn board_inline_panel_ui(
@@ -859,91 +933,130 @@ fn video_review_layout(
     height: f32,
 ) -> Option<egui::Rect> {
     let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
-    let gap = 12.0;
-    let grip_width = 8.0;
-    let review_width = (if available.x < 1100.0 {
-        (available.x * 0.42).clamp(320.0, 400.0)
-    } else {
-        workspace.right_width.clamp(320.0, 500.0)
-    })
-    .min((available.x - 250.0 - gap - grip_width).max(220.0));
-    let stage_width = (available.x - review_width - gap - grip_width).max(250.0);
+    let columns_fit = available.x
+        >= VIDEO_REVIEW_STAGE_MIN_WIDTH
+            + REVIEW_PANEL_MIN_WIDTH
+            + REVIEW_COLUMN_GAP
+            + REVIEW_SPLITTER_WIDTH;
     let mut reader_rect = None;
-    let mut review_delta = 0.0;
-    ui.allocate_ui_with_layout(
-        egui::vec2(available.x, height),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui_with_layout(
-                    egui::vec2(stage_width, height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        egui::Frame::new()
-                            .fill(PANEL)
-                            .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                            .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-                            .inner_margin(egui::Margin::same(16))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.heading("Lecteur vidéo");
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if workspace.frame_index.is_none()
-                                                && workspace.current_version().is_some()
-                                            {
-                                                ui.spinner();
-                                                ui.small("Indexation des images…");
-                                            } else {
-                                                ui.small("16:9 · aperçu du rendu sélectionné");
-                                            }
-                                        },
-                                    );
-                                });
-                                ui.add_space(8.0);
-                                reader_rect = reader_ui(ui, workspace, height - 24.0);
-                            });
+    if columns_fit {
+        let review_width = (if available.x < 1100.0 {
+            (available.x * 0.42).clamp(320.0, 400.0)
+        } else {
+            workspace.right_width.clamp(320.0, 500.0)
+        })
+        .min(
+            (available.x
+                - VIDEO_REVIEW_STAGE_MIN_WIDTH
+                - REVIEW_COLUMN_GAP
+                - REVIEW_SPLITTER_WIDTH)
+                .max(REVIEW_PANEL_MIN_WIDTH),
+        );
+        let stage_width = available.x - review_width - REVIEW_COLUMN_GAP - REVIEW_SPLITTER_WIDTH;
+        let mut review_delta = 0.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            video_review_stage_panel(ui, ctx, workspace, stage_width, height, &mut reader_rect);
+            ui.add_space(REVIEW_COLUMN_GAP);
+            let grip = ui.allocate_response(
+                egui::vec2(REVIEW_SPLITTER_WIDTH, height),
+                egui::Sense::drag(),
+            );
+            ui.painter().vline(
+                grip.rect.center().x,
+                grip.rect.y_range(),
+                egui::Stroke::new(
+                    1.0,
+                    if grip.hovered() || grip.dragged() {
+                        ACCENT
+                    } else {
+                        SEPARATOR
                     },
-                );
-                ui.add_space(gap);
-                let grip =
-                    ui.allocate_response(egui::vec2(grip_width, height), egui::Sense::drag());
-                ui.painter().vline(
-                    grip.rect.center().x,
-                    grip.rect.y_range(),
-                    egui::Stroke::new(
-                        1.0,
-                        if grip.hovered() || grip.dragged() {
-                            ACCENT
-                        } else {
-                            SEPARATOR
-                        },
-                    ),
-                );
-                if grip.dragged() {
-                    review_delta = ui.input(|input| input.pointer.delta().x);
-                }
-                ui.allocate_ui_with_layout(
-                    egui::vec2(review_width, height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        egui::Frame::new()
-                            .fill(PANEL)
-                            .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                            .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-                            .inner_margin(egui::Margin::same(14))
-                            .show(ui, |ui| review_panel_ui(ui, workspace, ctx));
-                    },
-                );
+                ),
+            );
+            if grip.dragged() {
+                review_delta = ui.input(|input| input.pointer.delta().x);
+            }
+            video_review_panel(ui, workspace, ctx, review_width, height);
+        });
+        if review_delta != 0.0 {
+            workspace.right_width = (workspace.right_width - review_delta).clamp(320.0, 500.0);
+        }
+    } else {
+        let stage_height = (height * 0.62).clamp(320.0, 560.0);
+        let review_height = (height * 0.62).clamp(320.0, 520.0);
+        let scroll_output = egui::ScrollArea::vertical()
+            .id_salt("editing-studio-video-review-columns-stack")
+            .auto_shrink([false, false])
+            .max_height(available.y)
+            .show(ui, |ui| {
+                ui.set_width(available.x);
+                ui.spacing_mut().item_spacing.y = REVIEW_COLUMN_GAP;
+                video_review_stage_panel(ui, ctx, workspace, available.x, stage_height, &mut reader_rect);
+                video_review_panel(ui, workspace, ctx, available.x, review_height);
             });
-        },
-    );
-    if review_delta != 0.0 {
-        workspace.right_width = (workspace.right_width - review_delta).clamp(320.0, 500.0);
+        reader_rect = reader_rect
+            .map(|rect| rect.intersect(scroll_output.inner_rect))
+            .filter(|rect| rect.is_positive());
     }
     reader_rect
+        .map(|rect| rect.intersect(ui.clip_rect()))
+        .filter(|rect| rect.is_positive())
+}
+
+fn video_review_stage_panel(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    width: f32,
+    height: f32,
+    reader_rect: &mut Option<egui::Rect>,
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::new()
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                .inner_margin(egui::Margin::same(16))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.heading("Lecteur vidéo");
+                        if workspace.frame_index.is_none() && workspace.current_version().is_some() {
+                            ui.spinner();
+                            ui.small("Indexation des images…");
+                        } else {
+                            ui.small("16:9 · aperçu du rendu sélectionné");
+                        }
+                    });
+                    ui.add_space(8.0);
+                    *reader_rect = reader_ui(ui, workspace, (height - 24.0).max(120.0));
+                });
+        },
+    );
+}
+
+fn video_review_panel(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    ctx: &egui::Context,
+    width: f32,
+    height: f32,
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::new()
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| review_panel_ui(ui, workspace, ctx));
+        },
+    );
 }
 
 fn library_drawer(

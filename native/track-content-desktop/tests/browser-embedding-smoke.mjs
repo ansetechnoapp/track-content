@@ -27,7 +27,7 @@ if (shortcutArgument && !path.isAbsolute(shortcutArgument)) throw new Error('The
 const executable = path.resolve(await findExecutable(executableArgument));
 const shortcut = shortcutArgument ? path.resolve(shortcutArgument) : undefined;
 await mkdir(output); // Never overwrite an earlier run's evidence.
-const mediaSamples = await prepareMedia(output);
+const mediaSamples = primarySelectorOnly ? [] : await prepareMedia(output);
 const profile = path.join(root, 'work/browser-embedding-fixtures', randomUUID());
 const data = path.join(profile, 'LocalAppData/TrackContent/Desktop');
 const probeDirectory = path.join(output, 'win32');
@@ -56,6 +56,8 @@ const report = {
   scope: 'Real eframe app and hosted CEF on loopback, synthetic isolated profile. WinEvent notices are queued in the callback, then HWND state is inspected by the pump; event_received_at and observed_at distinguish those times. Also 200 ms HWND polling; taskbar eligibility is derived from Win32 style and owner. This does not authenticate Google, inspect its policies, or qualify media downloads.',
 };
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let fixturePageClicks = 0;
+let fixtureClickObserverReady = false;
 const check = (name, passed, detail) => {
   report.checks.push({ name, passed: Boolean(passed), observed_at: new Date().toISOString(), ...(detail === undefined ? {} : { detail }) });
   assert.ok(passed, name);
@@ -194,6 +196,41 @@ async function exercisePrimarySelector() {
   }
 }
 
+async function exerciseLocalToolsMenu() {
+  await until('fixture click observer ready', async () => fixtureClickObserverReady);
+  for (let turn = 0; turn < 4; turn++) {
+    const current = await state();
+    // Native titlebar: three 46pt window controls, 4pt gap, two 32pt
+    // dock controls, then the centre of the 32pt local-tools button.
+    await probeCommand('click-client', {
+      x: Math.round((current.viewport.width_points - 222) * current.viewport.pixels_per_point),
+      y: Math.round(19 * current.viewport.pixels_per_point),
+    });
+    await until('local tools menu opens while CEF remains exposed', async () => {
+      const runtime = (await state()).browser_profiles.runtime;
+      return runtime.local_tools_menu_open && runtime.viewport_visible
+        && runtime.presentation_phase === 'visible' && runtime.occlusion_rect_dip?.width > 0;
+    });
+    await recordPhase(`local-tools-open-${turn}`, true);
+    if (turn % 2 === 0) {
+      await probeCommand('click-client', {
+        x: Math.round((current.viewport.width_points - 30) * current.viewport.pixels_per_point),
+        y: Math.round(current.viewport.height_points * 0.65 * current.viewport.pixels_per_point),
+      });
+    } else {
+      await probeCommand('escape');
+    }
+    await until('local tools menu closes while CEF remains exposed', async () => {
+      const runtime = (await state()).browser_profiles.runtime;
+      return !runtime.local_tools_menu_open && runtime.viewport_visible
+        && runtime.presentation_phase === 'visible' && !runtime.occlusion_rect_dip;
+    });
+    await recordPhase(`local-tools-closed-${turn}`, true);
+    check(`local tools cycle ${turn}: closing click does not activate the page`,
+      fixturePageClicks === 0, { page_clicks: fixturePageClicks });
+  }
+}
+
 async function readAccount(page) {
   return evaluate(page.id, `(async()=>({cookie:await fetch('/whoami',{credentials:'include'}).then(r=>r.text()),documentCookie:document.cookie,localStorage:localStorage.getItem('account-marker')}))()`);
 }
@@ -280,8 +317,13 @@ try {
           response.end('written'); return;
         }
         if (url.pathname === '/whoami') { response.writeHead(200, { 'Content-Type': 'text/plain' }); response.end(request.headers.cookie || ''); return; }
+        if (url.pathname === '/fixture-click') { fixturePageClicks++; response.writeHead(204).end(); return; }
+        if (url.pathname === '/fixture-ready') { fixtureClickObserverReady = true; response.writeHead(204).end(); return; }
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        response.end('<!doctype html><meta charset="utf-8"><title>Track Content embedding fixture</title><style>html,body{margin:0;background:#f4f6fa;color:#182435;font:18px sans-serif}main{padding:24px}#fixture-green{width:240px;height:180px;background:rgb(41,147,93)}input,button{font:inherit;padding:8px}</style><main><h1>Navigateur réellement intégré</h1><div id="fixture-green"></div><p>Fixture locale synthétique · aucun compte réel</p><input id="query"><button id="popup" onclick="window.open(\'/popup\',\'embedding-popup\',\'width=540,height=360\')">Ouvrir une page</button></main>');
+        const interactionProof = primarySelectorOnly
+          ? '<div style="position:fixed;left:24px;bottom:24px;width:240px;height:180px;background:rgb(41,147,93);pointer-events:none"></div><script>document.addEventListener("click",()=>fetch("/fixture-click",{method:"POST"}));fetch("/fixture-ready")</script>'
+          : '';
+        response.end('<!doctype html><meta charset="utf-8"><title>Track Content embedding fixture</title><style>html,body{margin:0;background:#f4f6fa;color:#182435;font:18px sans-serif}main{padding:24px}#fixture-green{width:240px;height:180px;background:rgb(41,147,93)}input,button{font:inherit;padding:8px}</style><main><h1>Navigateur réellement intégré</h1><div id="fixture-green"></div><p>Fixture locale synthétique · aucun compte réel</p><input id="query"><button id="popup" onclick="window.open(\'/popup\',\'embedding-popup\',\'width=540,height=360\')">Ouvrir une page</button></main>' + interactionProof);
       });
       server.listen(0, '127.0.0.1'); await once(server, 'listening');
       const origin = `http://127.0.0.1:${server.address().port}`;
@@ -301,8 +343,36 @@ try {
       probeClosed = once(probe, 'close');
       probe.stdout.resume(); probe.stderr.on('data', (chunk) => { probeError = (probeError + chunk.toString()).slice(-32_000); });
       releaseProbe = await registerResourceProcess(probe.pid);
-      report.win_event_hook = await until('WinEvent hooks before GUI launch', async () => JSON.parse(await readFile(path.join(probeDirectory, 'ready.json'), 'utf8')), 15_000);
+      report.win_event_hook = await until('WinEvent hooks before GUI launch', async () => JSON.parse(await readFile(path.join(probeDirectory, 'ready.json'), 'utf8')), primarySelectorOnly ? 60_000 : 15_000);
       await launch();
+      if (primarySelectorOnly) {
+        // Cold startup can briefly expire the five-second live heartbeat.
+        // Only retry these idempotent navigation requests after that explicit
+        // rejection; input clicks below are never replayed.
+        const navigateWhenResponsive = (command) => until('responsive fixture navigation', async () => {
+          try { await run(command); return true; }
+          catch (error) {
+            if (/session expirée|Fenêtre Desktop absente/.test(error.message)) return false;
+            throw error;
+          }
+        }, 90_000);
+        await navigateWhenResponsive({ action: 'navigate', destination: 'browser' });
+        await until('manual fixture browser is exposed', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return runtime.state === 'running' && runtime.viewport_visible
+            && runtime.presentation_phase === 'visible'
+            && runtime.pages.some((page) => page.title === 'Track Content embedding fixture');
+        }, 90_000);
+        await recordPhase('manual', true);
+        await navigateWhenResponsive({ action: 'navigate', destination: 'editing-studio' });
+        await navigateWhenResponsive({ action: 'panel', tab: 'browser' });
+        await until('docked browser is exposed', async () => (await state()).browser_profiles.runtime.viewport_visible);
+        await recordPhase('docked-browser', true);
+        await exercisePrimarySelector();
+        await exerciseLocalToolsMenu();
+        await closeNormally();
+        return;
+      }
       const startupCloseState = await until('background CEF enters startup before its view is ready', async () => {
         const current = await state();
         const runtime = current.browser_profiles.runtime;
@@ -434,15 +504,6 @@ try {
       await writeFile(path.join(output, 'media-qualification.json'), JSON.stringify(report.media_qualification, null, 2));
       // Browser lifecycle and media support have independent verdicts. A green
       // lifecycle report must never be presented as H.264/AAC qualification.
-      if (primarySelectorOnly) {
-        await run({ action: 'navigate', destination: 'editing-studio' });
-        await run({ action: 'panel', tab: 'browser' });
-        await until('docked browser is exposed', async () => (await state()).browser_profiles.runtime.viewport_visible);
-        await recordPhase('docked-browser', true);
-        await exercisePrimarySelector();
-        await closeNormally();
-        return;
-      }
       await evaluate(personnel.id, "fetch('/set?tag=Personnel',{credentials:'include'}).then(()=>{localStorage.setItem('account-marker','Personnel');return true})");
       await recordPhase('personnel', true);
       report.screenshots.push(await screenshot(executable, 'chrome_sites', path.join(output, 'personnel-cdp.png'), personnel.id));

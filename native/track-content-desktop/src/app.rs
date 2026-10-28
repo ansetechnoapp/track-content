@@ -3707,6 +3707,7 @@ impl eframe::App for TrackContentApp {
         }
         #[cfg(windows)]
         {
+            self.update_project_panel_responsive_state(ctx);
             tools_departure_authorized |= self.window_titlebar(ctx);
         }
         tools_departure_authorized |= self.top_toolbar(ctx);
@@ -3839,19 +3840,24 @@ impl eframe::App for TrackContentApp {
         }
         let effective_layout = self.effective_layout(ctx);
         tools_departure_authorized |= self.tab_bar(ctx);
+        #[cfg(windows)]
+        self.active_project_sidebar(ctx);
         if !matches!(
             self.shell.screen,
             Screen::Tools | Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
         ) {
             self.navigation_rail(ctx);
-            if !self.tools_surface_active() && effective_layout.navigation_visible {
-                if let Some(width) =
-                    self.sidebar(ctx, self.shell.layout_preferences.navigation_width)
-                {
-                    if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
-                        self.shell.layout_preferences.navigation_width = width.clamp(220.0, 340.0);
-                        self.mark_layout_preferences_dirty();
-                    }
+        }
+        if !matches!(
+            self.shell.screen,
+            Screen::Tools | Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
+        ) && !self.tools_surface_active()
+            && effective_layout.navigation_visible
+        {
+            if let Some(width) = self.sidebar(ctx, self.shell.layout_preferences.navigation_width) {
+                if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
+                    self.shell.layout_preferences.navigation_width = width.clamp(220.0, 340.0);
+                    self.mark_layout_preferences_dirty();
                 }
             }
         }
@@ -4143,10 +4149,9 @@ impl eframe::App for TrackContentApp {
         );
         #[cfg(windows)]
         {
-            // The primary "Espace" selector stays in the shell header, outside
-            // the CEF viewport. Match Navigator and hide these views only for
-            // the project picker, which can cover embedded page content.
-            let overlay_open = self.shell.active_project_selector_popup_open;
+            // The project picker is a docked shell panel. It consumes layout
+            // width instead of covering embedded page content.
+            let overlay_open = false;
             self.workspaces
                 .tools_web_workspace
                 .set_overlay_open(overlay_open);

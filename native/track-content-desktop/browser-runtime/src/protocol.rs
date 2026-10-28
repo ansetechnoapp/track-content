@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 pub type PageId = i32;
 
 #[allow(dead_code)] // Used by the shell; this shared protocol file is also compiled into the CEF host.
@@ -47,11 +47,45 @@ pub fn valid_session_id(id: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DipRect {
+    /// Coordinates are in DIPs; their origin is defined by the owning field.
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl DipRect {
+    pub fn clipped_to(self, width: i32, height: i32) -> Option<Self> {
+        let left = self.x.max(0).min(width.max(0));
+        let top = self.y.max(0).min(height.max(0));
+        let right = self.x.saturating_add(self.width).max(0).min(width.max(0));
+        let bottom = self.y.saturating_add(self.height).max(0).min(height.max(0));
+        (right > left && bottom > top).then_some(Self {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Bounds {
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// The visible menu overlay is subtracted from the native viewport region.
+    #[serde(default)]
+    pub occlusion: Option<DipRect>,
+    /// Identifies the local-tools menu even when it does not overlap the page.
+    #[serde(default)]
+    pub local_tools_menu_open: bool,
+    /// The menu button rectangle, relative to the native parent, in DIPs.
+    #[serde(default)]
+    pub trigger_rect: Option<DipRect>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -120,7 +154,7 @@ impl StartupRestore {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bounds, Command, Event, PROTOCOL_VERSION, PresentationPhase, StartupRestore,
+        Bounds, Command, DipRect, Event, PROTOCOL_VERSION, PresentationPhase, StartupRestore,
         accepts_bounds_revision, is_current_presentation_revision,
     };
 
@@ -171,6 +205,19 @@ mod tests {
                 y: 0,
                 width: 1200,
                 height: 800,
+                occlusion: Some(DipRect {
+                    x: 900,
+                    y: 0,
+                    width: 200,
+                    height: 300,
+                }),
+                local_tools_menu_open: true,
+                trigger_rect: Some(DipRect {
+                    x: 1000,
+                    y: 4,
+                    width: 28,
+                    height: 28,
+                }),
             },
             visible: true,
             presentation_revision: 7,
@@ -178,7 +225,10 @@ mod tests {
         let value = serde_json::to_value(command).expect("encode bounds");
         assert_eq!(value["presentation_revision"], 7);
         assert_eq!(value["visible"], true);
-        assert_eq!(PROTOCOL_VERSION, 6);
+        assert_eq!(value["bounds"]["occlusion"]["x"], 900);
+        assert_eq!(value["bounds"]["local_tools_menu_open"], true);
+        assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
+        assert_eq!(PROTOCOL_VERSION, 7);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -197,6 +247,45 @@ mod tests {
         assert!(accepts_bounds_revision(9, 9));
         assert!(accepts_bounds_revision(9, 10));
         assert!(!accepts_bounds_revision(9, 8));
+    }
+
+    #[test]
+    fn occlusion_rect_is_clipped_to_the_viewport() {
+        assert_eq!(
+            DipRect {
+                x: -12,
+                y: 40,
+                width: 80,
+                height: 500
+            }
+            .clipped_to(60, 300),
+            Some(DipRect {
+                x: 0,
+                y: 40,
+                width: 60,
+                height: 260
+            })
+        );
+        assert_eq!(
+            DipRect {
+                x: 61,
+                y: 40,
+                width: 8,
+                height: 20
+            }
+            .clipped_to(60, 300),
+            None
+        );
+        assert_eq!(
+            DipRect {
+                x: 10,
+                y: 20,
+                width: -5,
+                height: 10
+            }
+            .clipped_to(60, 300),
+            None
+        );
     }
 }
 

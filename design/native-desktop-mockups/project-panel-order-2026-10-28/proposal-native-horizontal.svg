@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820">
+  <defs>
+    <clipPath id="project-column" clipPathUnits="userSpaceOnUse">
+      <rect x="0" y="78" width="260" height="742" />
+    </clipPath>
+    <clipPath id="rail-column" clipPathUnits="userSpaceOnUse">
+      <rect x="260" y="78" width="76" height="742" />
+    </clipPath>
+  </defs>
+  <image href="baseline-native-before-rail-order-1280x820.png" width="1280" height="820" />
+  <image href="baseline-native-before-rail-order-1280x820.png" x="-76" width="1280" height="820" clip-path="url(#project-column)" />
+  <image href="baseline-native-before-rail-order-1280x820.png" x="260" width="1280" height="820" clip-path="url(#rail-column)" />
+</svg>

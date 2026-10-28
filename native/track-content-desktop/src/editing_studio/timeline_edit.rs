@@ -1,17 +1,20 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::{
-    AnimationProperty, AudioClip, Composition, CompositionKeyframe, ImageClip,
-    KeyframeInterpolation, MAX_COMPOSITION_TRACKS, TextClip, VideoClip,
+    AnimationProperty, AudioClip, AudioClipKind, Composition, CompositionAsset,
+    CompositionAssetKind, CompositionKeyframe, ImageClip, KeyframeInterpolation,
+    MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, TextClip, VideoClip,
     animation::{prune_keyframes_for_clip, split_keyframes},
+    scale_video_time_us, validate_video_playback_rate,
 };
 
 /// A validated edit against a composition's timeline.
 ///
 /// Timeline positions and source positions are separate: `start_us` is where a
 /// clip appears in the composition, while `source_in_us` is the offset in its
-/// asset. Playback maps a timeline time `t` to
-/// `source_in_us + (t - start_us)` for audio and video clips.
+/// asset. Video playback maps a timeline time `t` to
+/// `source_in_us + round((t - start_us) * playback_rate)`; audio remains at 1×.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TimelineEdit {
@@ -43,6 +46,10 @@ pub enum TimelineEdit {
         clip_id: String,
         source_in_us: i64,
         duration_us: i64,
+    },
+    SetPlaybackRate {
+        clip_id: String,
+        playback_rate: f64,
     },
     AddTrack {
         track_id: String,
@@ -130,6 +137,13 @@ impl Composition {
                 move_clip(&mut candidate, clip_id, *start_us)?;
                 Some(clip_id.clone())
             }
+            TimelineEdit::SetPlaybackRate {
+                clip_id,
+                playback_rate,
+            } => {
+                set_video_playback_rate(&mut candidate, clip_id, *playback_rate)?;
+                Some(clip_id.clone())
+            }
             TimelineEdit::Delete { clip_id, ripple } => {
                 delete_clip(&mut candidate, clip_id, *ripple)?;
                 None
@@ -205,18 +219,118 @@ impl Composition {
             }
         }
 
+        prune_video_playback_rates(&mut candidate);
         candidate.normalize_linked_clip_groups();
         candidate.validate()?;
         validate_video_sequence(&candidate.video_clips)?;
         *self = candidate;
         Ok(selection)
     }
+
+    /// Adds a project-library asset to an existing composition atomically.
+    pub fn insert_asset_clip(
+        &mut self,
+        asset: CompositionAsset,
+        track_id: &str,
+        start_us: i64,
+        source_in_us: i64,
+        duration_us: i64,
+        playback_rate: f64,
+        audio_kind: AudioClipKind,
+        audio_gain: f32,
+    ) -> Result<String, String> {
+        let mut candidate = self.clone();
+        if candidate.track_index(track_id).is_none() {
+            return Err("La piste cible n’existe pas dans cette composition.".into());
+        }
+        if candidate
+            .assets
+            .iter()
+            .any(|current| current.asset_id == asset.asset_id)
+        {
+            return Err("Ce média est déjà importé dans cette composition.".into());
+        }
+        if duration_us <= 0
+            || start_us < 0
+            || start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US
+        {
+            return Err("Les bornes temporelles du média à insérer sont invalides.".into());
+        }
+
+        let clip_id = uuid::Uuid::new_v4().to_string();
+        candidate.assets.push(asset.clone());
+        match asset.kind {
+            CompositionAssetKind::Video => {
+                if audio_kind != AudioClipKind::Voiceover || audio_gain != 1.0 {
+                    return Err("audio_kind et gain ne s’appliquent qu’à l’insertion d’un fichier audio séparé.".into());
+                }
+                validate_video_playback_rate(playback_rate)?;
+                candidate.video_clips.push(VideoClip {
+                    clip_id: clip_id.clone(),
+                    asset_id: asset.asset_id,
+                    track_id: track_id.to_owned(),
+                    start_us,
+                    source_in_us,
+                    duration_us,
+                });
+                if playback_rate != 1.0 {
+                    candidate
+                        .video_playback_rates
+                        .insert(clip_id.clone(), playback_rate);
+                }
+            }
+            CompositionAssetKind::Image => {
+                if source_in_us != 0
+                    || playback_rate != 1.0
+                    || audio_kind != AudioClipKind::Voiceover
+                    || audio_gain != 1.0
+                {
+                    return Err(
+                        "Une image ne peut pas avoir de point d’entrée source ni de vitesse."
+                            .into(),
+                    );
+                }
+                candidate.image_clips.push(ImageClip {
+                    clip_id: clip_id.clone(),
+                    asset_id: asset.asset_id,
+                    track_id: track_id.to_owned(),
+                    start_us,
+                    duration_us,
+                });
+            }
+            CompositionAssetKind::Audio => {
+                if playback_rate != 1.0 {
+                    return Err(
+                        "La vitesse de lecture est actuellement réglable sur les clips vidéo."
+                            .into(),
+                    );
+                }
+                candidate.audio_clips.push(AudioClip {
+                    clip_id: clip_id.clone(),
+                    asset_id: asset.asset_id,
+                    track_id: track_id.to_owned(),
+                    kind: audio_kind,
+                    start_us,
+                    source_in_us,
+                    duration_us,
+                    gain: audio_gain,
+                    fade_in_us: 0,
+                    fade_out_us: 0,
+                    narration_text: String::new(),
+                });
+            }
+        }
+        candidate.validate()?;
+        validate_video_sequence(&candidate.video_clips)?;
+        *self = candidate;
+        Ok(clip_id)
+    }
 }
 
 fn clip_timeline_signature(
     composition: &Composition,
     clip_id: &str,
-) -> Option<(i64, i64, Option<i64>)> {
+) -> Option<(i64, i64, Option<i64>, Option<u64>)> {
     composition
         .video_clips
         .iter()
@@ -226,6 +340,7 @@ fn clip_timeline_signature(
                 clip.start_us,
                 clip.start_us.saturating_add(clip.duration_us),
                 Some(clip.source_in_us),
+                Some(composition.video_playback_rate(clip_id).to_bits()),
             )
         })
         .or_else(|| {
@@ -237,6 +352,7 @@ fn clip_timeline_signature(
                     (
                         clip.start_us,
                         clip.start_us.saturating_add(clip.duration_us),
+                        None,
                         None,
                     )
                 })
@@ -251,6 +367,7 @@ fn clip_timeline_signature(
                         clip.start_us,
                         clip.start_us.saturating_add(clip.duration_us),
                         Some(clip.source_in_us),
+                        None,
                     )
                 })
         })
@@ -264,9 +381,21 @@ fn clip_timeline_signature(
                         clip.start_us,
                         clip.start_us.saturating_add(clip.duration_us),
                         None,
+                        None,
                     )
                 })
         })
+}
+
+fn prune_video_playback_rates(composition: &mut Composition) {
+    let clip_ids = composition
+        .video_clips
+        .iter()
+        .map(|clip| clip.clip_id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    composition
+        .video_playback_rates
+        .retain(|clip_id, _| clip_ids.contains(clip_id));
 }
 
 fn add_track(composition: &mut Composition, track_id: &str, name: &str) -> Result<(), String> {
@@ -443,11 +572,19 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
         let mut second = first.clone();
         second.clip_id = uuid::Uuid::new_v4().to_string();
         second.start_us = at_us;
-        second.source_in_us = first.source_in_us.saturating_add(offset);
+        let playback_rate = composition.video_playback_rate(clip_id);
+        second.source_in_us = first
+            .source_in_us
+            .saturating_add(scale_video_time_us(offset, playback_rate));
         second.duration_us = first.duration_us - offset;
         split_keyframes(composition, clip_id, &second.clip_id, offset);
         composition.video_clips[index].duration_us = offset;
         composition.video_clips.push(second.clone());
+        if playback_rate != 1.0 {
+            composition
+                .video_playback_rates
+                .insert(second.clip_id.clone(), playback_rate);
+        }
         composition.attach_split_clip_to_linked_group(clip_id, &second.clip_id);
         return Ok(second.clip_id);
     }
@@ -522,6 +659,48 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
     }
 
     Err("Le clip à couper est absent de cette composition.".into())
+}
+
+fn set_video_playback_rate(
+    composition: &mut Composition,
+    clip_id: &str,
+    playback_rate: f64,
+) -> Result<(), String> {
+    validate_video_playback_rate(playback_rate)?;
+    let clip_index = composition
+        .video_clips
+        .iter()
+        .position(|clip| clip.clip_id == clip_id)
+        .ok_or(
+            "La vitesse de lecture ne s’applique qu’à un clip vidéo présent dans la composition.",
+        )?;
+    let previous_rate = composition
+        .video_playback_rates
+        .get(clip_id)
+        .copied()
+        .unwrap_or(1.0);
+    let source_duration_us = scale_video_time_us(
+        composition.video_clips[clip_index].duration_us,
+        previous_rate,
+    );
+    let next_duration_us = (source_duration_us as f64 / playback_rate).round() as i64;
+    if next_duration_us < 1
+        || composition.video_clips[clip_index]
+            .start_us
+            .saturating_add(next_duration_us)
+            > MAX_COMPOSITION_DURATION_US
+    {
+        return Err("La nouvelle vitesse produit une durée de clip hors limites.".into());
+    }
+    composition.video_clips[clip_index].duration_us = next_duration_us;
+    if playback_rate == 1.0 {
+        composition.video_playback_rates.remove(clip_id);
+    } else {
+        composition
+            .video_playback_rates
+            .insert(clip_id.to_owned(), playback_rate);
+    }
+    Ok(())
 }
 
 fn trim_media_clip(
@@ -700,6 +879,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
         let mut keyframe_plan = KeyframeRipplePlan::default();
         ripple_delete_video(
             &mut composition.video_clips,
+            &mut composition.video_playback_rates,
             clip_id,
             start_us,
             end_us,
@@ -733,6 +913,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
             split_keyframes(composition, &clip_id, &suffix_id, split_offset_us);
             super::animation::rebase_keyframes_for_clip(composition, &suffix_id, removed_prefix_us);
         }
+        prune_video_playback_rates(composition);
         prune_keyframes_for_existing_clips(composition, clip_id);
         return Ok(());
     }
@@ -749,6 +930,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
     composition
         .text_clips
         .retain(|clip| clip.clip_id != clip_id);
+    composition.video_playback_rates.remove(clip_id);
     composition.keyframes.retain(|key| key.clip_id != clip_id);
 
     Ok(())
@@ -788,6 +970,7 @@ fn prune_keyframes_for_existing_clips(composition: &mut Composition, deleted_cli
 
 fn ripple_delete_video(
     clips: &mut Vec<VideoClip>,
+    playback_rates: &mut BTreeMap<String, f64>,
     deleted_clip_id: &str,
     interval_start_us: i64,
     interval_end_us: i64,
@@ -798,8 +981,22 @@ fn ripple_delete_video(
         if clip.clip_id == deleted_clip_id {
             continue;
         }
-        let mut pieces =
-            ripple_video_pieces(clip, interval_start_us, interval_end_us, keyframe_plan);
+        let original_id = clip.clip_id.clone();
+        let rate = playback_rates.get(&original_id).copied().unwrap_or(1.0);
+        let mut pieces = ripple_video_pieces(
+            clip,
+            interval_start_us,
+            interval_end_us,
+            rate,
+            keyframe_plan,
+        );
+        if rate != 1.0 {
+            for piece in &pieces {
+                if piece.clip_id != original_id {
+                    playback_rates.insert(piece.clip_id.clone(), rate);
+                }
+            }
+        }
         clips.append(&mut pieces);
     }
 }
@@ -808,6 +1005,7 @@ fn ripple_video_pieces(
     clip: VideoClip,
     interval_start_us: i64,
     interval_end_us: i64,
+    playback_rate: f64,
     keyframe_plan: &mut KeyframeRipplePlan,
 ) -> Vec<VideoClip> {
     let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
@@ -837,9 +1035,10 @@ fn ripple_video_pieces(
                 interval_end_us.saturating_sub(clip.start_us),
             ));
             let mut suffix = clip;
-            suffix.source_in_us = suffix
-                .source_in_us
-                .saturating_add(interval_end_us - suffix.start_us);
+            suffix.source_in_us = suffix.source_in_us.saturating_add(scale_video_time_us(
+                interval_end_us - suffix.start_us,
+                playback_rate,
+            ));
             suffix.start_us = interval_start_us;
             suffix.duration_us = clip_end_us - interval_end_us;
             vec![suffix]
@@ -851,9 +1050,10 @@ fn ripple_video_pieces(
             let mut suffix = clip;
             let suffix_id = uuid::Uuid::new_v4().to_string();
             suffix.clip_id = suffix_id.clone();
-            suffix.source_in_us = suffix
-                .source_in_us
-                .saturating_add(interval_end_us - suffix.start_us);
+            suffix.source_in_us = suffix.source_in_us.saturating_add(scale_video_time_us(
+                interval_end_us - suffix.start_us,
+                playback_rate,
+            ));
             suffix.start_us = interval_start_us;
             suffix.duration_us = clip_end_us - interval_end_us;
             keyframe_plan.splits.push((

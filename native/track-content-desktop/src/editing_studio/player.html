@@ -168,7 +168,7 @@
       for(const [id,entry] of audioPlayers){if(!used.has(id)){entry.audio.pause();entry.sourceNode?.disconnect();entry.gainNode?.disconnect();entry.audio.remove();audioPlayers.delete(id)}}
     }
     function syncComposition(timeUs,shouldPlay){
-      if(!composition||rendering)return;
+      if(!composition)return;
       compositionCursor=Math.max(0,Math.min(composition.durationUs,timeUs));
       renderer?.preview(compositionCursor,shouldPlay);
       video=renderer?.video||null;
@@ -176,10 +176,10 @@
     }
     function tick(now){
       const elapsed=Math.max(0,now-lastTick);lastTick=now;
-      if(composition&&compositionPlaying&&!rendering){
+      if(composition&&compositionPlaying){
         const clip=activeVideoAt(compositionCursor),clockVideo=renderer?.video;
         video=clockVideo||null;
-        if(clip&&renderer?.activeVideoId===clip.id&&clockVideo&&!clockVideo.paused)compositionCursor=clip.startUs+(clockVideo.currentTime*1000000-clip.sourceInUs);
+        if(clip&&renderer?.activeVideoId===clip.id&&clockVideo&&!clockVideo.paused)compositionCursor=clip.startUs+(clockVideo.currentTime*1000000-clip.sourceInUs)/clip.playbackRate;
         else compositionCursor+=elapsed*1000;
         syncComposition(compositionCursor,true);
         if(now-lastPost>32){post({type:'presented',mediaTime:compositionCursor/1000000,presentedFrames:++frameCount});lastPost=now}

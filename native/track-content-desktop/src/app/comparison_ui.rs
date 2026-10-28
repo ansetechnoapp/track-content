@@ -801,21 +801,40 @@ impl TrackContentApp {
             return;
         }
         let (sender, receiver) = mpsc::channel();
-        self.workspaces.comparison_tasks.loading_project_id = Some(project_id.clone());
-        self.workspaces.comparison_tasks.load_failed_project_id = None;
-        self.workspaces.comparison_tasks.load_rx = Some(receiver);
         self.workspaces.comparison.notice = Some(format!(
             "Chargement de la comparaison du projet {project_id}…"
         ));
         self.workspaces.comparison.error = None;
-        std::thread::spawn(move || {
-            let result = Database::open().and_then(|database| {
-                let (revision, content) = database.load_project_revision(&project_id)?;
-                let artifacts = database.list_artifacts(&project_id)?;
-                Ok((revision, content, artifacts))
+        let worker_project_id = project_id.clone();
+        let worker = std::thread::Builder::new()
+            .name("comparison-load".to_owned())
+            .spawn(move || {
+                let result = Database::open().and_then(|database| {
+                    let (revision, content) = database.load_project_revision(&worker_project_id)?;
+                    let artifacts = database.list_artifacts(&worker_project_id)?;
+                    Ok((revision, content, artifacts))
+                });
+                let _ = sender.send(ComparisonLoadMessage::Finished {
+                    project_id: worker_project_id,
+                    result,
+                });
             });
-            let _ = sender.send(ComparisonLoadMessage::Finished { project_id, result });
-        });
+        match worker {
+            Ok(_) => {
+                self.workspaces.comparison_tasks.loading_project_id = Some(project_id.clone());
+                self.workspaces.comparison_tasks.load_failed_project_id = None;
+                self.workspaces.comparison_tasks.load_rx = Some(receiver);
+            }
+            Err(error) => {
+                self.workspaces.comparison_tasks.loading_project_id = None;
+                self.workspaces.comparison_tasks.load_failed_project_id = Some(project_id.clone());
+                self.workspaces.comparison_tasks.load_rx = None;
+                self.workspaces.comparison.error = Some(format!(
+                    "Impossible de démarrer le chargement de la comparaison pour {project_id} : {error}"
+                ));
+                self.workspaces.comparison.notice = None;
+            }
+        }
     }
 
     pub(super) fn poll_comparison_load(&mut self, ctx: &egui::Context) {
@@ -1110,75 +1129,89 @@ impl TrackContentApp {
             target.label()
         ));
         self.workspaces.comparison.error = None;
-        std::thread::spawn(move || {
-            let progress_sender = sender.clone();
-            let result = (|| {
-                let probe = worker::inspect_media_file(&path_buf).map_err(|error| {
-                    ComparisonTaskError::from_media_inspection_error(
-                        error,
-                        worker_cancelled.load(Ordering::Relaxed),
-                    )
-                })?;
-                if worker_cancelled.load(Ordering::Relaxed) {
-                    return Err(ComparisonTaskError::CancelledProbe(
-                        "Inspection annulée à la demande de l’utilisateur.".to_owned(),
-                    ));
-                }
-                let compatible = match target {
-                    ComparisonProbeTarget::SourceA
-                    | ComparisonProbeTarget::SourceB
-                    | ComparisonProbeTarget::Intro => probe.has_video,
-                    ComparisonProbeTarget::Audio => probe.has_audio,
-                };
-                if !compatible {
-                    return Err(ComparisonTaskError::MediaProbe(format!(
-                        "FFprobe n’a trouvé aucune piste {} dans {}.",
-                        if matches!(target, ComparisonProbeTarget::Audio) {
-                            "audio"
-                        } else {
-                            "vidéo"
+        let target_label = target.label().to_owned();
+        let worker = std::thread::Builder::new()
+            .name("comparison-probe".to_owned())
+            .spawn(move || {
+                let progress_sender = sender.clone();
+                let result = (|| {
+                    let probe = worker::inspect_media_file(&path_buf).map_err(|error| {
+                        ComparisonTaskError::from_media_inspection_error(
+                            error,
+                            worker_cancelled.load(Ordering::Relaxed),
+                        )
+                    })?;
+                    if worker_cancelled.load(Ordering::Relaxed) {
+                        return Err(ComparisonTaskError::CancelledProbe(
+                            "Inspection annulée à la demande de l’utilisateur.".to_owned(),
+                        ));
+                    }
+                    let compatible = match target {
+                        ComparisonProbeTarget::SourceA
+                        | ComparisonProbeTarget::SourceB
+                        | ComparisonProbeTarget::Intro => probe.has_video,
+                        ComparisonProbeTarget::Audio => probe.has_audio,
+                    };
+                    if !compatible {
+                        return Err(ComparisonTaskError::MediaProbe(format!(
+                            "FFprobe n’a trouvé aucune piste {} dans {}.",
+                            if matches!(target, ComparisonProbeTarget::Audio) {
+                                "audio"
+                            } else {
+                                "vidéo"
+                            },
+                            path
+                        )));
+                    }
+                    let (sha256, size) = crate::comparison::sha256_file(
+                        &path_buf,
+                        &worker_cancelled,
+                        |read_bytes, total_bytes| {
+                            let _ = progress_sender.send(ComparisonProbeMessage::Progress {
+                                read_bytes,
+                                total_bytes,
+                            });
                         },
-                        path
-                    )));
-                }
-                let (sha256, size) = crate::comparison::sha256_file(
-                    &path_buf,
-                    &worker_cancelled,
-                    |read_bytes, total_bytes| {
-                        let _ = progress_sender.send(ComparisonProbeMessage::Progress {
-                            read_bytes,
-                            total_bytes,
-                        });
-                    },
-                )
-                .map_err(|message| {
-                    ComparisonTaskError::from_probe_message(
-                        message,
-                        worker_cancelled.load(Ordering::Relaxed),
                     )
-                })?;
-                Ok((probe, sha256, size))
-            })();
-            let operation = Self::comparison_probe_operation(
-                &project_id,
-                draft_id,
-                target,
-                &path,
-                started_at_ms,
-                &result,
-            );
-            let history_result = Database::open()
-                .and_then(|mut database| database.save_operation_record(&operation));
-            let _ = sender.send(ComparisonProbeMessage::Finished((
-                project_id,
-                target,
-                path,
-                path_buf,
-                started_at_ms,
-                result,
-                history_result,
-            )));
-        });
+                    .map_err(|message| {
+                        ComparisonTaskError::from_probe_message(
+                            message,
+                            worker_cancelled.load(Ordering::Relaxed),
+                        )
+                    })?;
+                    Ok((probe, sha256, size))
+                })();
+                let operation = Self::comparison_probe_operation(
+                    &project_id,
+                    draft_id,
+                    target,
+                    &path,
+                    started_at_ms,
+                    &result,
+                );
+                let history_result = Database::open()
+                    .and_then(|mut database| database.save_operation_record(&operation));
+                let _ = sender.send(ComparisonProbeMessage::Finished((
+                    project_id,
+                    target,
+                    path,
+                    path_buf,
+                    started_at_ms,
+                    result,
+                    history_result,
+                )));
+            });
+        if let Err(error) = worker {
+            self.workspaces.comparison_tasks.probe_rx = None;
+            self.workspaces.comparison_tasks.probe_running = None;
+            self.workspaces.comparison_tasks.probe_cancel = None;
+            self.workspaces.comparison_tasks.probe_progress = None;
+            self.workspaces.comparison.error = Some(format!(
+                "Impossible de démarrer l’inspection {} en arrière-plan : {error}",
+                target_label
+            ));
+            self.workspaces.comparison.notice = None;
+        }
     }
 
     fn comparison_target_path(&self, target: ComparisonProbeTarget) -> &str {
@@ -1289,6 +1322,7 @@ impl TrackContentApp {
             self.workspaces.comparison.error = Some(format!(
                 "Impossible de démarrer le sélecteur de fichier : {error}"
             ));
+            self.workspaces.comparison.notice = None;
         }
     }
 
@@ -1457,12 +1491,15 @@ impl TrackContentApp {
             target.label()
         ));
         self.workspaces.comparison.error = None;
-        std::thread::spawn(move || {
-            let progress_sender = sender.clone();
-            let (operation_source, result) =
-                match (crate::desktop_data::root(), source.canonicalize()) {
-                    (Ok(desktop_root), Ok(resolved_source)) => {
-                        let result = crate::comparison::import_media_to_desktop(
+        let target_label = target.label().to_owned();
+        let worker = std::thread::Builder::new()
+            .name("comparison-import".to_owned())
+            .spawn(move || {
+                let progress_sender = sender.clone();
+                let (operation_source, result) =
+                    match (crate::desktop_data::root(), source.canonicalize()) {
+                        (Ok(desktop_root), Ok(resolved_source)) => {
+                            let result = crate::comparison::import_media_to_desktop(
                         &resolved_source,
                         &desktop_root,
                         &project_id,
@@ -1548,51 +1585,62 @@ impl TrackContentApp {
                     }
                 }
                     });
-                        (resolved_source, result)
-                    }
-                    (Err(error), _) => (
-                        source.clone(),
-                        Err(ComparisonTaskError::MediaImport(format!(
-                            "Impossible de localiser le profil Desktop partagé : {error}"
-                        ))),
+                            (resolved_source, result)
+                        }
+                        (Err(error), _) => (
+                            source.clone(),
+                            Err(ComparisonTaskError::MediaImport(format!(
+                                "Impossible de localiser le profil Desktop partagé : {error}"
+                            ))),
+                        ),
+                        (_, Err(error)) => (
+                            source.clone(),
+                            Err(ComparisonTaskError::MediaImport(format!(
+                                "Impossible de résoudre le média choisi : {error}"
+                            ))),
+                        ),
+                    };
+                let operation = Self::comparison_import_operation(
+                    &project_id,
+                    draft_id,
+                    target,
+                    &operation_source,
+                    expected_revision,
+                    started_at_ms,
+                    &result,
+                );
+                let (current_revision, history_result) = match Database::open() {
+                    Ok(mut database) => (
+                        database
+                            .load_project_revision(&project_id)
+                            .map(|(revision, _)| revision),
+                        database.save_operation_record(&operation),
                     ),
-                    (_, Err(error)) => (
-                        source.clone(),
-                        Err(ComparisonTaskError::MediaImport(format!(
-                            "Impossible de résoudre le média choisi : {error}"
-                        ))),
-                    ),
+                    Err(error) => (Err(error.clone()), Err(error)),
                 };
-            let operation = Self::comparison_import_operation(
-                &project_id,
-                draft_id,
-                target,
-                &operation_source,
-                expected_revision,
-                started_at_ms,
-                &result,
-            );
-            let (current_revision, history_result) = match Database::open() {
-                Ok(mut database) => (
-                    database
-                        .load_project_revision(&project_id)
-                        .map(|(revision, _)| revision),
-                    database.save_operation_record(&operation),
-                ),
-                Err(error) => (Err(error.clone()), Err(error)),
-            };
-            let _ = sender.send(ComparisonImportMessage::Finished((
-                project_id,
-                target,
-                source,
-                expected_selected_path,
-                expected_revision,
-                started_at_ms,
-                result,
-                current_revision,
-                history_result,
-            )));
-        });
+                let _ = sender.send(ComparisonImportMessage::Finished((
+                    project_id,
+                    target,
+                    source,
+                    expected_selected_path,
+                    expected_revision,
+                    started_at_ms,
+                    result,
+                    current_revision,
+                    history_result,
+                )));
+            });
+        if let Err(error) = worker {
+            self.workspaces.comparison_tasks.import_rx = None;
+            self.workspaces.comparison_tasks.import_running = None;
+            self.workspaces.comparison_tasks.import_cancel = None;
+            self.workspaces.comparison_tasks.import_progress = None;
+            self.workspaces.comparison.error = Some(format!(
+                "Impossible de démarrer l’import de {} en arrière-plan : {error}",
+                target_label
+            ));
+            self.workspaces.comparison.notice = None;
+        }
     }
 
     fn comparison_import_operation(
@@ -2145,7 +2193,9 @@ impl TrackContentApp {
         self.workspaces.comparison.notice =
             Some("Enregistrement de la fiche comparaison en arrière-plan…".to_owned());
         self.workspaces.comparison.error = None;
-        std::thread::spawn(move || {
+        let worker = std::thread::Builder::new()
+            .name("comparison-save".to_owned())
+            .spawn(move || {
             let save_result = Database::open().and_then(|mut database| {
                 let (revision, mut content) = database.load_project_revision(&project_id)?;
                 if revision != expected_revision {
@@ -2191,6 +2241,14 @@ impl TrackContentApp {
                 result,
             });
         });
+        if let Err(error) = worker {
+            self.workspaces.comparison_tasks.io_rx = None;
+            self.workspaces.comparison_tasks.io_running = None;
+            self.workspaces.comparison.error = Some(format!(
+                "Impossible de démarrer l’enregistrement de la comparaison : {error}"
+            ));
+            self.workspaces.comparison.notice = None;
+        }
     }
 
     fn export_comparison_plan(&mut self) {
@@ -2229,15 +2287,26 @@ impl TrackContentApp {
         self.workspaces.comparison.notice =
             Some("Export du manifeste de comparaison en arrière-plan…".to_owned());
         self.workspaces.comparison.error = None;
-        std::thread::spawn(move || {
-            let result = crate::comparison::save_outputs(&project_id, expected_revision, &draft);
-            let _ = sender.send(super::ComparisonIoMessage::PlanExported {
-                project_id,
-                expected_revision,
-                draft_snapshot,
-                result,
+        let worker = std::thread::Builder::new()
+            .name("comparison-export".to_owned())
+            .spawn(move || {
+                let result =
+                    crate::comparison::save_outputs(&project_id, expected_revision, &draft);
+                let _ = sender.send(super::ComparisonIoMessage::PlanExported {
+                    project_id,
+                    expected_revision,
+                    draft_snapshot,
+                    result,
+                });
             });
-        });
+        if let Err(error) = worker {
+            self.workspaces.comparison_tasks.io_rx = None;
+            self.workspaces.comparison_tasks.io_running = None;
+            self.workspaces.comparison.error = Some(format!(
+                "Impossible de démarrer l’export du manifeste de comparaison : {error}"
+            ));
+            self.workspaces.comparison.notice = None;
+        }
     }
 
     pub(super) fn poll_comparison_io(&mut self, ctx: &egui::Context) {

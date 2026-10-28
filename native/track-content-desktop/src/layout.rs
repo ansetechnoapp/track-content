@@ -7,8 +7,12 @@ pub const DEFAULT_SITES_PANEL_WIDTH: f32 = 390.0;
 pub const DEFAULT_PANEL_HEIGHT: f32 = 300.0;
 pub const MIN_CENTER_WIDTH: f32 = 420.0;
 /// Keeps the Studio's editor navigation and review columns inside the main pane.
-pub const MIN_EDITING_STUDIO_CENTER_WIDTH: f32 = 760.0;
+pub const MIN_EDITING_STUDIO_CENTER_WIDTH: f32 = 920.0;
 pub const MIN_PANEL_WIDTH: f32 = 330.0;
+pub const PROJECT_SIDEBAR_WIDTH: f32 = 260.0;
+/// The project dock, Studio center, and right dock minima no longer fit below this width.
+pub const EDITING_STUDIO_COMPACT_THRESHOLD: f32 =
+    PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH + MIN_PANEL_WIDTH;
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 840.0;
 pub const MIN_PANEL_HEIGHT: f32 = 170.0;
 pub const MAX_PANEL_HEIGHT: f32 = 660.0;
@@ -232,12 +236,15 @@ impl LayoutPreferences {
         } else {
             MIN_CENTER_WIDTH
         };
-        let center_minimum = if content_width >= surface_center_minimum + MIN_PANEL_WIDTH {
-            surface_center_minimum
+        // One negotiation for every surface: the dock keeps its own floor while the
+        // center can still hold its floor; below that the two share the budget.
+        let center_floor = surface_center_minimum.min(content_width);
+        let panel_floor = MIN_PANEL_WIDTH.min(content_width);
+        let max_right_width = if content_width >= center_floor + panel_floor {
+            (content_width - center_floor).min(MAX_RIGHT_PANEL_WIDTH)
         } else {
-            (content_width * 0.4).min(surface_center_minimum)
+            panel_floor.min(content_width * 0.55)
         };
-        let max_right_width = (content_width - center_minimum).clamp(0.0, MAX_RIGHT_PANEL_WIDTH);
         let preferred_panel_width = if surface == LayoutSurface::Sites {
             self.sites_panel_width
         } else {
@@ -293,7 +300,7 @@ fn finite_clamp(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
 mod tests {
     use super::{
         DEFAULT_PANEL_HEIGHT, DEFAULT_PANEL_WIDTH, DockPosition, LayoutPreferences, LayoutSurface,
-        MIN_CENTER_WIDTH,
+        MIN_CENTER_WIDTH, MIN_PANEL_WIDTH,
     };
 
     #[test]
@@ -455,6 +462,53 @@ mod tests {
         let effective = preferences.effective(LayoutSurface::Tools, 950.0, false);
         assert!(!effective.navigation_visible);
         assert_eq!(effective.right_panel_width, 500.0);
+    }
+
+    #[test]
+    fn studio_dock_holds_its_floor_while_the_center_absorbs_the_shortfall() {
+        let preferences = LayoutPreferences {
+            panel_visible: true,
+            panel_dock: DockPosition::Right,
+            panel_width: DEFAULT_PANEL_WIDTH,
+            ..LayoutPreferences::default()
+        };
+        // Viewport 1280 with the 260-point project dock already subtracted.
+        let tight = preferences.effective(LayoutSurface::EditingStudio, 1020.0, false);
+        assert_eq!(tight.right_panel_width, MIN_PANEL_WIDTH);
+        assert_eq!(1020.0 - tight.right_panel_width, 690.0);
+        // Viewport 1510: the three floors fit exactly.
+        let exact = preferences.effective(LayoutSurface::EditingStudio, 1250.0, false);
+        assert_eq!(exact.right_panel_width, MIN_PANEL_WIDTH);
+    }
+
+    #[test]
+    fn narrow_shared_surfaces_yield_the_dock_floor_before_the_center() {
+        let preferences = LayoutPreferences {
+            navigation_visible: true,
+            panel_visible: true,
+            panel_dock: DockPosition::Right,
+            panel_width: DEFAULT_PANEL_WIDTH,
+            ..LayoutPreferences::default()
+        };
+        // Viewport 1020 − 76 rail − 270 navigation = 674 points of content.
+        let effective = preferences.effective(LayoutSurface::Workspace, 1020.0, false);
+        assert_eq!(effective.right_panel_width, MIN_PANEL_WIDTH);
+        let center = 674.0 - effective.right_panel_width;
+        assert!(center >= effective.right_panel_width);
+    }
+
+    #[test]
+    fn extreme_widths_split_the_budget_instead_of_emptying_the_center() {
+        let preferences = LayoutPreferences {
+            panel_visible: true,
+            panel_dock: DockPosition::Right,
+            panel_width: DEFAULT_PANEL_WIDTH,
+            ..LayoutPreferences::default()
+        };
+        let effective = preferences.effective(LayoutSurface::EditingStudio, 300.0, false);
+        // `work_panel_ui` still floors the rendered width at 180 points.
+        assert!(effective.right_panel_width < MIN_PANEL_WIDTH);
+        assert!(300.0 - effective.right_panel_width > 100.0);
     }
 
     #[test]

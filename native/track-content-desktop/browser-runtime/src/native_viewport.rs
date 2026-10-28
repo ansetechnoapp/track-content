@@ -2,7 +2,7 @@
 //! Chromium retains its native toolbar, bookmark bar, menus and bookmark model.
 use crate::{
     native_metrics,
-    protocol::{Bounds, PresentationPhase},
+    protocol::{Bounds, DipRect, PresentationPhase},
 };
 use std::{
     cell::RefCell,
@@ -12,7 +12,7 @@ use std::{
 use windows::core::w;
 use windows_sys::Win32::{
     Foundation::{GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM},
-    Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn},
+    Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         HiDpi::{AreDpiAwarenessContextsEqual, GetDpiForWindow, GetWindowDpiAwarenessContext},
@@ -22,6 +22,7 @@ use windows_sys::Win32::{
 
 thread_local! { static VIEWPORTS: RefCell<HashMap<usize, usize>> = RefCell::new(HashMap::new()); }
 thread_local! { static MASKED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new()); }
+thread_local! { static OCCLUDED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new()); }
 static CLASS: OnceLock<Result<(), String>> = OnceLock::new();
 unsafe extern "system" fn window_proc(
     window: HWND,
@@ -122,6 +123,9 @@ fn display_inner(
             }
             MASKED.with(|masked| {
                 masked.borrow_mut().remove(&viewport);
+            });
+            OCCLUDED.with(|occluded| {
+                occluded.borrow_mut().remove(&viewport);
             });
             native_metrics::invalidate(chrome as HWND);
         }
@@ -252,6 +256,15 @@ fn display_inner(
                 width.max(1) + insets.left + insets.right,
                 height.max(1) + insets.top + insets.bottom,
             )?;
+            apply_occlusion(
+                viewport,
+                width.max(1),
+                height.max(1),
+                bounds
+                    .occlusion
+                    .and_then(|rect| rect.clipped_to(bounds.width, bounds.height)),
+                dpi,
+            )?;
             crate::native_window_guard::bind(
                 chrome,
                 viewport,
@@ -273,7 +286,15 @@ fn display_inner(
                 width.max(1) + insets.left + insets.right,
                 height.max(1) + insets.top + insets.bottom,
             )?;
-            clear_mask(viewport)?;
+            apply_occlusion(
+                viewport,
+                width.max(1),
+                height.max(1),
+                bounds
+                    .occlusion
+                    .and_then(|rect| rect.clipped_to(bounds.width, bounds.height)),
+                dpi,
+            )?;
             crate::native_window_guard::bind(
                 chrome,
                 viewport,
@@ -325,11 +346,16 @@ fn mask(chrome: HWND) -> Result<(), String> {
     MASKED.with(|masked| {
         masked.borrow_mut().insert(chrome as usize);
     });
+    OCCLUDED.with(|occluded| {
+        occluded.borrow_mut().remove(&(chrome as usize));
+    });
     Ok(())
 }
 
 fn clear_mask(chrome: HWND) -> Result<(), String> {
-    if !MASKED.with(|masked| masked.borrow().contains(&(chrome as usize))) {
+    let has_region = MASKED.with(|masked| masked.borrow().contains(&(chrome as usize)))
+        || OCCLUDED.with(|occluded| occluded.borrow().contains(&(chrome as usize)));
+    if !has_region {
         return Ok(());
     }
     // SAFETY: A null region restores the HWND's default drawing region.
@@ -340,6 +366,60 @@ fn clear_mask(chrome: HWND) -> Result<(), String> {
     }
     MASKED.with(|masked| {
         masked.borrow_mut().remove(&(chrome as usize));
+    });
+    OCCLUDED.with(|occluded| {
+        occluded.borrow_mut().remove(&(chrome as usize));
+    });
+    Ok(())
+}
+
+fn apply_occlusion(
+    viewport: HWND,
+    width: i32,
+    height: i32,
+    occlusion: Option<DipRect>,
+    dpi: u32,
+) -> Result<(), String> {
+    let Some(occlusion) = occlusion else {
+        return clear_mask(viewport);
+    };
+    let to_pixels = |value: i32| (value as f64 * dpi as f64 / 96.0).round() as i32;
+    let left = to_pixels(occlusion.x).clamp(0, width);
+    let top = to_pixels(occlusion.y).clamp(0, height);
+    let right = to_pixels(occlusion.x.saturating_add(occlusion.width)).clamp(left, width);
+    let bottom = to_pixels(occlusion.y.saturating_add(occlusion.height)).clamp(top, height);
+    if right <= left || bottom <= top {
+        return clear_mask(viewport);
+    }
+    // SAFETY: This procedure and its child viewport run on CEF's UI thread.
+    // `SetWindowRgn` takes ownership of the final region on success; temporary
+    // regions are always released locally.
+    unsafe {
+        let region = CreateRectRgn(0, 0, width, height);
+        if region.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let exclusion = CreateRectRgn(left, top, right, bottom);
+        if exclusion.is_null() {
+            DeleteObject(region as _);
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let combine = CombineRgn(region, region, exclusion, RGN_DIFF);
+        DeleteObject(exclusion as _);
+        if combine == 0 {
+            DeleteObject(region as _);
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        if SetWindowRgn(viewport, region, 1) == 0 {
+            DeleteObject(region as _);
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+    }
+    MASKED.with(|masked| {
+        masked.borrow_mut().remove(&(viewport as usize));
+    });
+    OCCLUDED.with(|occluded| {
+        occluded.borrow_mut().insert(viewport as usize);
     });
     Ok(())
 }

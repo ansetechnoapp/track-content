@@ -72,6 +72,11 @@ public static class BrowserWindowProbe {
     [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -95,6 +100,7 @@ public static class BrowserWindowProbe {
     const uint PROCESS_QUERY_LIMITED_INFORMATION=0x1000, SYNCHRONIZE=0x100000, PROCESS_TERMINATE=1, WAIT_TIMEOUT=258;
     static bool FocusWindow(IntPtr hwnd) {
         var foreground=GetForegroundWindow();
+        if(foreground==hwnd)return true;
         uint targetPid, foregroundPid;
         uint targetThread=GetWindowThreadProcessId(hwnd,out targetPid);
         uint foregroundThread=foreground==IntPtr.Zero?0:GetWindowThreadProcessId(foreground,out foregroundPid);
@@ -368,6 +374,22 @@ public static class BrowserWindowProbe {
     public static void Minimize() { ShowWindow(AppWindow(),6); }
     public static void Restore() { ShowWindow(AppWindow(),9); }
     public static void Close() { if(!PostMessage(AppWindow(),0x10,IntPtr.Zero,IntPtr.Zero))throw new Exception("WM_CLOSE failed."); }
+    public static void ClickClient(int x, int y) {
+        var hwnd=AppWindow(); RECT client;
+        if(!GetClientRect(hwnd,out client)||x<0||y<0||x>=client.right||y>=client.bottom)throw new Exception("Click outside fixture client.");
+        if(!FocusWindow(hwnd))throw new Exception("Fixture click cannot focus its window.");
+        var point=new POINT{x=x,y=y};
+        if(!ClientToScreen(hwnd,ref point)||!SetCursorPos(point.x,point.y))throw new Exception("Fixture click positioning failed.");
+        System.Threading.Thread.Sleep(80);
+        if(GetAncestor(WindowFromPoint(point),2)!=hwnd)throw new Exception("Fixture click target is obscured by another window.");
+        mouse_event(0x0002,0,0,0,UIntPtr.Zero);
+        mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+    }
+    public static void Escape() {
+        if(GetAncestor(GetForegroundWindow(),2)!=AppWindow())throw new Exception("Fixture keyboard target is not foreground.");
+        keybd_event(0x1B,0,0,UIntPtr.Zero);
+        keybd_event(0x1B,0,2,UIntPtr.Zero);
+    }
     static int GreenPixels(Bitmap bitmap) {
         int green=0;
         for(int y=0;y<bitmap.Height;y+=2)for(int x=0;x<bitmap.Width;x+=2){
@@ -534,6 +556,8 @@ try {
                     'restore' { [BrowserWindowProbe]::Restore() }
                     'minimized' { $reply.minimized = [BrowserWindowProbe]::Minimized() }
                     'close' { [BrowserWindowProbe]::Close() }
+                    'click-client' { [BrowserWindowProbe]::ClickClient([int]$request.x, [int]$request.y) }
+                    'escape' { [BrowserWindowProbe]::Escape() }
                     'cleanup' { $reply.killed_pids = @([BrowserWindowProbe]::KillRemainingFixtures()) }
                     'stop' { $stopping = $true }
                     default { throw 'Unknown fixture probe action.' }

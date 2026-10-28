@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1919" height="1032" viewBox="0 0 1919 1032">
+  <!-- Remove the user-added yellow callout around the global project title. -->
+  <rect x="267" y="34" width="198" height="4" fill="#1f1f1f" />
+  <rect x="267" y="38" width="198" height="37" fill="#fffffd" />
+
+  <!-- Clear the red callout and replace the Studio heading with project context. -->
+  <rect x="7" y="75" width="435" height="49" fill="#141414" />
+  <text x="22" y="105" fill="#e2e5e6" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">Expérience avec une bouteille Mirinda</text>
+</svg>

@@ -3,6 +3,7 @@ use crate::storage::{Database, OperationRecord};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -96,6 +97,56 @@ fn load_records(project_id: &str) -> Result<(i64, Vec<crate::media::ContentMedia
         &crate::media::now_iso8601(),
     );
     Ok((revision, records))
+}
+
+pub(super) fn resolve_timeline_source(
+    project_id: &str,
+    expected_revision: i64,
+    media_id: &str,
+) -> Result<(PathBuf, crate::editing_studio::CompositionAssetKind), String> {
+    let (revision, records) = load_records(project_id)?;
+    if revision != expected_revision {
+        return Err(format!(
+            "Le catalogue média est à la révision {revision}, pas {expected_revision}; relis media list avant l’insertion."
+        ));
+    }
+    let record = records
+        .iter()
+        .find(|record| record.media_id == media_id)
+        .ok_or_else(|| {
+            format!("Le média {media_id} n’existe pas dans le catalogue de ce projet.")
+        })?;
+    let kind = match record.kind.as_str() {
+        "video" => crate::editing_studio::CompositionAssetKind::Video,
+        "image" => crate::editing_studio::CompositionAssetKind::Image,
+        "audio" => crate::editing_studio::CompositionAssetKind::Audio,
+        _ => {
+            return Err(format!(
+                "Le média « {} » n’est pas une vidéo, une image ou un audio.",
+                record.label
+            ));
+        }
+    };
+    let source = Path::new(&record.source_ref);
+    if !source.is_absolute() {
+        return Err(format!(
+            "Le média « {} » est dans le catalogue, mais sa référence n’est pas un fichier local importable. Choisis un média dont sourceRef est un chemin absolu existant.",
+            record.label
+        ));
+    }
+    let path = source.canonicalize().map_err(|error| {
+        format!(
+            "Le fichier du média « {} » est inaccessible : {error}",
+            record.label
+        )
+    })?;
+    if !path.is_file() {
+        return Err(format!(
+            "La source du média « {} » n’est pas un fichier.",
+            record.label
+        ));
+    }
+    Ok((path, kind))
 }
 
 pub(super) fn validate(path: &str) -> Result<(), String> {

@@ -102,7 +102,7 @@ export function parseStreamFrameRate(stream) {
 }
 
 export function isSupportedCompositionSchemaVersion(schemaVersion) {
-  return [1, 2, 3, 4].includes(Number(schemaVersion));
+  return [1, 2, 3, 4, 5].includes(Number(schemaVersion));
 }
 
 export function resolveTextAudioAnchorTimeUs(composition, clipId, fallbackUs) {
@@ -192,6 +192,7 @@ export function cropAudioTrackToRange(track, composition, treatment, range, clip
   const overlapEndUs = Math.min(originalEndUs, Number(range.endUs));
   if (overlapEndUs <= overlapStartUs) return null;
   const sourceOffsetUs = overlapStartUs - originalStartUs;
+  const playbackRate = Number(track.playbackRate ?? 1);
   const originalFadeInUs = Number(track.fadeInUs) || 0;
   const originalFadeOutUs = Number(track.fadeOutUs) || 0;
   return {
@@ -200,7 +201,7 @@ export function cropAudioTrackToRange(track, composition, treatment, range, clip
     clipEndUs: originalEndUs,
     globalStartUs: overlapStartUs,
     startUs: overlapStartUs - Number(range.startUs),
-    sourceInUs: Number(track.sourceInUs) + sourceOffsetUs,
+    sourceInUs: Number(track.sourceInUs) + Math.round(sourceOffsetUs * playbackRate),
     durationUs: overlapEndUs - overlapStartUs,
     fadeInUs: Math.max(0, originalFadeInUs - sourceOffsetUs),
     fadeOutUs: overlapEndUs === originalEndUs ? Math.min(originalFadeOutUs, overlapEndUs - overlapStartUs) : 0,
@@ -251,10 +252,15 @@ export function collectReferencedAssets(composition) {
   for (const [key, expectedKind] of [["video_clips", "video"], ["audio_clips", "audio"]]) {
     for (const clip of composition[key] || []) {
       const startUs = Number(clip.start_us), sourceInUs = Number(clip.source_in_us), durationUs = Number(clip.duration_us);
+      const playbackRate = key === "video_clips"
+        ? Number(composition.video_playback_rates?.[String(clip.clip_id)] ?? 1)
+        : 1;
       const asset = referenced.get(String(clip.asset_id || ""));
       if (!asset || !Number.isSafeInteger(startUs) || !Number.isSafeInteger(sourceInUs)
         || !Number.isSafeInteger(durationUs) || startUs < 0 || sourceInUs < 0 || durationUs < 1
-        || sourceInUs + durationUs > Number(asset.duration_us) || asset.kind !== expectedKind) {
+        || !Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 4
+        || sourceInUs + Math.round(durationUs * playbackRate) > Number(asset.duration_us)
+        || asset.kind !== expectedKind) {
         fail("Les bornes ou le média source d’un clip sont invalides.");
       }
     }
@@ -486,6 +492,7 @@ async function collectAudioTracks(prepared, runtime, signal) {
       const track = applyTreatment({
         path: asset.path, startUs: Number(clip.start_us), sourceInUs: Number(clip.source_in_us),
         durationUs: Number(clip.duration_us), gain: 1, fadeInUs: 0, fadeOutUs: 0,
+        playbackRate: Number(prepared.composition.video_playback_rates?.[String(clip.clip_id)] ?? 1),
         kind: "source_video", assetId: asset.asset_id,
       }, clip.clip_id);
       if (track) tracks.push(track);
@@ -497,6 +504,7 @@ async function collectAudioTracks(prepared, runtime, signal) {
     const track = applyTreatment({
       path: asset.path, startUs: Number(clip.start_us), sourceInUs: Number(clip.source_in_us),
       durationUs: Number(clip.duration_us), gain: Number(clip.gain),
+      playbackRate: 1,
       fadeInUs: Number(clip.fade_in_us), fadeOutUs: Number(clip.fade_out_us),
       kind: clip.kind, assetId: asset.asset_id,
     }, clip.clip_id);
@@ -564,13 +572,27 @@ function duckingExpression(track, tracks) {
 export function audioFilter(tracks, duration) {
   const chains = [];
   tracks.forEach((track, index) => {
+    const playbackRate = Number(track.playbackRate ?? 1);
+    if (!Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 4) {
+      fail("La vitesse de lecture audio/vidéo doit rester comprise entre 0,25× et 4×.");
+    }
     const gainExpression = Number(track.gain).toFixed(6) + "*(" + envelopeExpression(track) + ")*("
       + duckingExpression(track, tracks) + ")";
     const pieces = [
-      "atrim=start=" + formatSeconds(track.sourceInUs) + ":duration=" + formatSeconds(track.durationUs),
+      "atrim=start=" + formatSeconds(track.sourceInUs) + ":duration=" + formatSeconds(track.durationUs * playbackRate),
       "asetpts=PTS-STARTPTS",
-      "volume='" + ffmpegExpression(gainExpression) + "':eval=frame",
     ];
+    let tempo = playbackRate;
+    while (tempo < 0.5) {
+      pieces.push("atempo=0.5");
+      tempo *= 2;
+    }
+    while (tempo > 2) {
+      pieces.push("atempo=2");
+      tempo /= 2;
+    }
+    if (Math.abs(tempo - 1) > 0.000001) pieces.push("atempo=" + tempo.toFixed(6));
+    pieces.push("volume='" + ffmpegExpression(gainExpression) + "':eval=frame");
     if (track.fadeInUs > 0) pieces.push("afade=t=in:st=0:d=" + formatSeconds(track.fadeInUs));
     if (track.fadeOutUs > 0) {
       const start = Math.max(0, track.durationUs - track.fadeOutUs);
@@ -778,6 +800,7 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
       startUs: track.startUs,
       sourceInUs: track.sourceInUs,
       durationUs: track.durationUs,
+      playbackRate: Number(track.playbackRate ?? 1),
       gain: track.gain,
       fadeInUs: track.fadeInUs,
       fadeOutUs: track.fadeOutUs,

@@ -959,6 +959,9 @@ fn activate_page(identifier: i32) {
                     y: 0,
                     width: 1,
                     height: 1,
+                    occlusion: None,
+                    local_tools_menu_open: false,
+                    trigger_rect: None,
                 },
                 false,
                 false,
@@ -1197,7 +1200,7 @@ wrap_task! {
                 Command::ClosePage { page_id } => {
                     let (target, neighbor, bounds, visible, last) = STATE.with(|state| {
                         let mut state = state.borrow_mut();
-                        let Some(state) = state.as_mut() else { return (None, None, Bounds { x: 0, y: 0, width: 1, height: 1 }, false, false); };
+                        let Some(state) = state.as_mut() else { return (None, None, Bounds { x: 0, y: 0, width: 1, height: 1, occlusion: None, local_tools_menu_open: false, trigger_rect: None }, false, false); };
                         let Some(index) = state.page_order.iter().position(|id| id == page_id) else { return (None, None, state.config.bounds, state.visible, false); };
                         let last = state.page_order.len() == 1;
                         let neighbor = if last { None } else if index > 0 {

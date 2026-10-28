@@ -49,6 +49,7 @@
   }
 
   function normalizeComposition(source) {
+    const videoPlaybackRates = first(source, "videoPlaybackRates", "video_playback_rates", {}) || {};
     return {
       width: Number(source.width),
       height: Number(source.height),
@@ -71,6 +72,7 @@
         startUs: Number(first(clip, "startUs", "start_us", 0)),
         sourceInUs: Number(first(clip, "sourceInUs", "source_in_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
+        playbackRate: Number(first(clip, "playbackRate", "playback_rate", videoPlaybackRates[first(clip, "id", "clip_id", "")] ?? 1)),
         trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
         sourceFpsNum: Number(first(clip, "sourceFpsNum", "source_fps_num", 0)),
         sourceFpsDen: Number(first(clip, "sourceFpsDen", "source_fps_den", 0)),
@@ -842,7 +844,7 @@
     }
 
     function previewTargetSeconds(clip, timeUs) {
-      return Math.max(0, (clip.sourceInUs + Math.max(0, timeUs - clip.startUs)) / 1000000);
+      return Math.max(0, (clip.sourceInUs + Math.round(Math.max(0, timeUs - clip.startUs) * clip.playbackRate)) / 1000000);
     }
 
     function updateText(timeUs) {
@@ -908,6 +910,8 @@
       if (loaded.length !== latestIds.size || loaded.some(({ clip }) => !latestIds.has(clip.id))) return;
       await Promise.all(loaded.map(async ({ clip, runtime }) => {
         const video = runtime.video;
+        video.playbackRate = clip.playbackRate;
+        if ("preservesPitch" in video) video.preservesPitch = true;
         const target = previewTargetSeconds(clip, latestTimeUs);
         if (request.shouldPlay) {
           if (video.paused) {
@@ -988,6 +992,8 @@
       const loaded = await Promise.all(clips.map(async (clip) => ({ clip, runtime: await loadVideo(clip) })));
       for (const { clip, runtime } of loaded) {
         const video = runtime.video;
+        video.playbackRate = clip.playbackRate;
+        if ("preservesPitch" in video) video.preservesPitch = true;
         video.pause();
         const target = previewTargetSeconds(clip, lastTimeUs);
         await seekVideo(runtime, target);

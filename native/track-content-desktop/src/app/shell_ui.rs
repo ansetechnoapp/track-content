@@ -1,5 +1,6 @@
 //! Navigation, panels, and the application shell UI.
 
+#[cfg(not(windows))]
 use super::project_selector_ui::active_project_selector;
 use super::{
     ArtifactRecord, BrowserSurface, Database, Duration, Instant, Path, RightPanelTab, Screen,
@@ -89,7 +90,10 @@ fn work_panel_add_menu(
     tabs: &[RightPanelTab],
 ) -> WorkPanelAddActions {
     let mut actions = WorkPanelAddActions::default();
-    ui.menu_button("+", |ui| {
+    let mut popup_rect = None;
+    let ctx = ui.ctx().clone();
+    let frame_nr = ctx.cumulative_frame_nr();
+    let response = ui.menu_button("+", |ui| {
         ui.set_min_width(204.0);
         ui.label(
             egui::RichText::new("OUTILS LOCAUX")
@@ -121,9 +125,23 @@ fn work_panel_add_menu(
             actions.open_media_viewer = true;
             ui.close();
         }
-    })
-    .response
-    .on_hover_text("Ouvrir les onglets et outils du panneau partagé");
+        // The native CEF child can paint above egui's popup. Publish the menu
+        // frame and its configured shadow bounds so the host clips only pixels
+        // the popup paints over the embedded page.
+        let frame = egui::Frame::menu(ui.style());
+        let frame_rect = ui.min_rect() + frame.total_margin();
+        popup_rect = Some(frame_rect + ui.style().visuals.popup_shadow.margin());
+    });
+    let trigger_rect = response.response.rect;
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new("track-content-work-panel-add-menu-geometry"),
+            (frame_nr, popup_rect.is_some(), trigger_rect, popup_rect),
+        );
+    });
+    response
+        .response
+        .on_hover_text("Ouvrir les onglets et outils du panneau partagé");
     actions
 }
 
@@ -742,11 +760,28 @@ impl TrackContentApp {
 
     pub(super) fn effective_layout(&self, ctx: &egui::Context) -> crate::layout::EffectiveLayout {
         let expanded = self.workspaces.panel.expanded && !self.tools_surface_active();
+        let project_sidebar_width = if cfg!(windows) && self.shell.project_panel_open {
+            crate::layout::PROJECT_SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
         self.shell.layout_preferences.effective(
             self.layout_surface(),
-            ctx.viewport_rect().width(),
+            (ctx.viewport_rect().width() - project_sidebar_width).max(0.0),
             expanded,
         )
+    }
+
+    #[cfg(windows)]
+    pub(super) fn update_project_panel_responsive_state(&mut self, ctx: &egui::Context) {
+        let compact = self.shell.screen == Screen::EditingStudio
+            && self.shell.layout_preferences.panel_visible
+            && self.effective_work_panel_dock() == crate::layout::DockPosition::Right
+            && ctx.viewport_rect().width() < crate::layout::EDITING_STUDIO_COMPACT_THRESHOLD;
+        if compact && !self.shell.editing_studio_compact_layout && self.shell.project_panel_open {
+            self.shell.project_panel_open = false;
+        }
+        self.shell.editing_studio_compact_layout = compact;
     }
 
     fn toggle_navigation_panel(&mut self) {
@@ -1291,9 +1326,12 @@ impl TrackContentApp {
         let workspace_actions_visible = self.shell.screen != Screen::Tools;
         let browser_screen = self.shell.screen == Screen::Browser;
         let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+        let panel_was_open = self.shell.project_panel_open;
         let mut menu_actions = ApplicationMenuActions::default();
         let mut window_control = None;
+        let mut project_panel_toggle_clicked = false;
         let mut action_responses = crate::app::native_titlebar::ActionButtonResponses::default();
+        let mut work_panel_add_actions = WorkPanelAddActions::default();
 
         egui::TopBottomPanel::top("application-window-titlebar")
             .exact_height(crate::app::native_titlebar::HEIGHT)
@@ -1307,17 +1345,18 @@ impl TrackContentApp {
                 ui.style_mut().visuals = application_titlebar_visuals();
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.horizontal(|ui| {
-                    ui.add_space(9.0);
-                    crate::app::native_titlebar::app_mark(ui);
+                    ui.add_space(1.0);
+                    project_panel_toggle_clicked =
+                        super::project_selector_ui::project_panel_toggle_button(ui, panel_was_open);
                     if application_menus_visible {
-                        ui.add_space(14.0);
+                        ui.add_space(8.0);
                         menu_actions = self.draw_application_menus(ui);
                     }
 
                     let controls_width = crate::app::native_titlebar::CONTROL_WIDTH * 3.0;
                     let action_width = if workspace_actions_visible {
                         if browser_screen {
-                            crate::app::native_titlebar::WORKSPACE_ACTION_WIDTH / 4.0
+                            crate::app::native_titlebar::BROWSER_ACTION_WIDTH
                         } else {
                             crate::app::native_titlebar::WORKSPACE_ACTION_WIDTH
                         }
@@ -1360,6 +1399,18 @@ impl TrackContentApp {
                                     .work_panel_dock_control_enabled(bottom_panel),
                                 bottom_panel_tooltip: self.work_panel_dock_tooltip(bottom_panel),
                             },
+                            |ui| {
+                                let tabs = self.work_panel_menu_views();
+                                work_panel_add_actions = ui
+                                    .allocate_ui_with_layout(
+                                        egui::vec2(32.0, 30.0),
+                                        egui::Layout::centered_and_justified(
+                                            egui::Direction::TopDown,
+                                        ),
+                                        |ui| work_panel_add_menu(ui, &self.workspaces.panel, &tabs),
+                                    )
+                                    .inner;
+                            },
                         );
                         ui.add_space(crate::app::native_titlebar::WORKSPACE_ACTION_GAP);
                     }
@@ -1393,7 +1444,21 @@ impl TrackContentApp {
                 });
             });
 
+        if project_panel_toggle_clicked {
+            self.shell.project_panel_open = !panel_was_open;
+            ctx.request_repaint();
+        }
         self.apply_application_menu_actions(ctx, menu_actions);
+        if let Some(tab) = work_panel_add_actions.tab {
+            self.choose_right_panel_tab(tab, ctx);
+        }
+        if work_panel_add_actions.new_terminal {
+            self.workspaces.panel.terminal.create_tab(ctx);
+            self.choose_right_panel_tab(RightPanelTab::Terminal, ctx);
+        }
+        if work_panel_add_actions.open_media_viewer {
+            self.open_media_viewer(ctx);
+        }
         self.render_active_context_access(
             ctx,
             action_responses.context_anchor,
@@ -1595,8 +1660,9 @@ impl TrackContentApp {
         if browser_screen {
             let mut primary_open = false;
             let mut project_open = false;
-            let mut selected = None;
+            let mut selected: Option<crate::storage::ProjectRegistryProjection> = None;
             let mut section = None;
+            #[cfg(not(windows))]
             let project_selector_was_open = self.shell.project_selector_popup_was_open;
             egui::TopBottomPanel::top("browser-global-project")
                 .frame(
@@ -1608,15 +1674,18 @@ impl TrackContentApp {
                     ui.horizontal(|ui| {
                         section = primary_section_selector(ui, Screen::Browser, &mut primary_open);
                         ui.separator();
-                        (selected, project_open) = active_project_selector(
-                            ui,
-                            &self.project_catalog.registry_projects,
-                            &self.shell.project_id,
-                            &self.shell.project_title,
-                            &mut self.shell.project_selector_search_query,
-                            project_selector_was_open,
-                            false,
-                        );
+                        #[cfg(not(windows))]
+                        {
+                            (selected, project_open) = active_project_selector(
+                                ui,
+                                &self.project_catalog.registry_projects,
+                                &self.shell.project_id,
+                                &self.shell.project_title,
+                                &mut self.shell.project_selector_search_query,
+                                project_selector_was_open,
+                                false,
+                            );
+                        }
                     });
                 });
             self.shell.primary_section_popup_open = primary_open;
@@ -1640,29 +1709,19 @@ impl TrackContentApp {
             }
             return false;
         }
-        #[cfg(all(windows, feature = "gui-diagnostics"))]
-        let force_open_project_picker = std::mem::take(&mut self.diagnostic_open_project_picker);
-        #[cfg(all(windows, not(feature = "gui-diagnostics")))]
-        let force_open_project_picker = false;
-        #[cfg(windows)]
-        let projects = self.project_catalog.registry_projects.clone();
-        #[cfg(windows)]
-        let active_project_id = self.shell.project_id.clone();
-        #[cfg(windows)]
-        let active_project_title = self.shell.project_title.clone();
-        #[cfg(windows)]
-        let project_selector_was_open = self.shell.project_selector_popup_was_open;
         let mut return_to_native_mode = false;
         let mut requested_studio = false;
         let mut requested_browser = false;
-        let mut requested_active_project = None;
         let mut inline_tab_departure_authorized = false;
         let mut primary_section_popup_open = false;
         let mut active_project_selector_popup_open = false;
         #[cfg(not(windows))]
         let mut requested_work_panel_dock = None;
+        #[cfg(not(windows))]
         let mut requested_work_panel_tab = None;
+        #[cfg(not(windows))]
         let mut requested_new_terminal = false;
+        #[cfg(not(windows))]
         let mut requested_open_media_viewer = false;
         #[cfg(not(windows))]
         let mut context_anchor = None;
@@ -1708,28 +1767,7 @@ impl TrackContentApp {
                                 }
                             }
                             ui.separator();
-                            let (selected_project, popup_open) = active_project_selector(
-                                ui,
-                                &projects,
-                                &active_project_id,
-                                &active_project_title,
-                                &mut self.shell.project_selector_search_query,
-                                project_selector_was_open,
-                                force_open_project_picker,
-                            );
-                            requested_active_project = selected_project;
-                            active_project_selector_popup_open = popup_open;
                             ui.add_space(4.0);
-                            if panel_controls_available {
-                                let actions = work_panel_add_menu(
-                                    ui,
-                                    &self.workspaces.panel,
-                                    &self.work_panel_menu_views(),
-                                );
-                                requested_work_panel_tab = actions.tab;
-                                requested_new_terminal = actions.new_terminal;
-                                requested_open_media_viewer = actions.open_media_viewer;
-                            }
                             ui.add_space(8.0);
                         }
                         #[cfg(not(windows))]
@@ -1737,8 +1775,11 @@ impl TrackContentApp {
                             menu_actions = self.draw_application_menus(ui);
                             ui.separator();
                         }
-                        let tab_reserve = if cfg!(windows) { 280.0 } else { 560.0 };
-                        let tab_width = (ui.available_width() - tab_reserve).clamp(120.0, 920.0);
+                        let tab_width = if cfg!(windows) {
+                            ui.available_width()
+                        } else {
+                            (ui.available_width() - 560.0).clamp(120.0, 920.0)
+                        };
                         ui.allocate_ui_with_layout(
                             egui::vec2(tab_width, ui.available_height()),
                             egui::Layout::left_to_right(egui::Align::Center),
@@ -1860,24 +1901,18 @@ impl TrackContentApp {
         if let Some(dock) = requested_work_panel_dock {
             self.toggle_work_panel_dock(dock, ctx);
         }
+        #[cfg(not(windows))]
         if let Some(tab) = requested_work_panel_tab {
             self.choose_right_panel_tab(tab, ctx);
         }
+        #[cfg(not(windows))]
         if requested_new_terminal {
             self.workspaces.panel.terminal.create_tab(ctx);
             self.choose_right_panel_tab(RightPanelTab::Terminal, ctx);
         }
+        #[cfg(not(windows))]
         if requested_open_media_viewer {
             self.open_media_viewer(ctx);
-        }
-        if let Some(project) = requested_active_project {
-            if let Err(error) = self.try_activate_project_identity(
-                &project.project_id,
-                &project.title,
-                project.draft_id.as_deref().unwrap_or_default(),
-            ) {
-                self.shell.error = Some(error);
-            }
         }
         if requested_browser {
             return self.toggle_browser_screen();
@@ -1994,23 +2029,7 @@ impl TrackContentApp {
         }
         let mut tools_departure_authorized = false;
         #[cfg(windows)]
-        let projects = self.project_catalog.registry_projects.clone();
-        #[cfg(windows)]
-        let active_project_id = self.shell.project_id.clone();
-        #[cfg(windows)]
-        let active_project_title = self.shell.project_title.clone();
-        #[cfg(windows)]
-        let project_selector_was_open = self.shell.project_selector_popup_was_open;
-        #[cfg(all(windows, feature = "gui-diagnostics"))]
-        let force_open_project_picker = std::mem::take(&mut self.diagnostic_open_project_picker);
-        #[cfg(all(windows, not(feature = "gui-diagnostics")))]
-        let force_open_project_picker = false;
-        #[cfg(windows)]
         let mut primary_section_popup_open = false;
-        #[cfg(windows)]
-        let mut active_project_selector_popup_open = false;
-        #[cfg(windows)]
-        let mut requested_active_project = None;
         #[cfg(windows)]
         let mut requested_work_panel_tab = None;
         #[cfg(windows)]
@@ -2046,17 +2065,6 @@ impl TrackContentApp {
                             }
                         }
                         ui.separator();
-                        let (selected_project, popup_open) = active_project_selector(
-                            ui,
-                            &projects,
-                            &active_project_id,
-                            &active_project_title,
-                            &mut self.shell.project_selector_search_query,
-                            project_selector_was_open,
-                            force_open_project_picker,
-                        );
-                        requested_active_project = selected_project;
-                        active_project_selector_popup_open = popup_open;
                         ui.add_space(4.0);
                         let actions = work_panel_add_menu(
                             ui,
@@ -2075,8 +2083,8 @@ impl TrackContentApp {
         #[cfg(windows)]
         {
             self.shell.primary_section_popup_open = primary_section_popup_open;
-            self.shell.active_project_selector_popup_open = active_project_selector_popup_open;
-            self.shell.project_selector_popup_was_open = active_project_selector_popup_open;
+            self.shell.active_project_selector_popup_open = false;
+            self.shell.project_selector_popup_was_open = false;
             if let Some(tab) = requested_work_panel_tab {
                 let was_tools_screen = self.tools_surface_active();
                 self.choose_right_panel_tab(tab, ctx);
@@ -2089,15 +2097,6 @@ impl TrackContentApp {
             if requested_open_media_viewer {
                 self.open_media_viewer(ctx);
             }
-            if let Some(project) = requested_active_project {
-                if let Err(error) = self.try_activate_project_identity(
-                    &project.project_id,
-                    &project.title,
-                    project.draft_id.as_deref().unwrap_or_default(),
-                ) {
-                    self.shell.error = Some(error);
-                }
-            }
             if open_browser {
                 return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser));
             }
@@ -2109,6 +2108,32 @@ impl TrackContentApp {
             }
         }
         tools_departure_authorized
+    }
+
+    #[cfg(windows)]
+    pub(super) fn active_project_sidebar(&mut self, ctx: &egui::Context) {
+        #[cfg(feature = "gui-diagnostics")]
+        if std::mem::take(&mut self.diagnostic_open_project_picker) {
+            self.shell.project_panel_open = true;
+        }
+
+        let selected_project = super::project_selector_ui::active_project_sidebar(
+            ctx,
+            self.shell.project_panel_open,
+            &self.project_catalog.registry_projects,
+            &self.shell.project_id,
+            &self.shell.project_title,
+            &mut self.shell.project_selector_search_query,
+        );
+        if let Some(project) = selected_project {
+            if let Err(error) = self.try_activate_project_identity(
+                &project.project_id,
+                &project.title,
+                project.draft_id.as_deref().unwrap_or_default(),
+            ) {
+                self.shell.error = Some(error);
+            }
+        }
     }
 
     pub(super) fn navigation_rail(&mut self, ctx: &egui::Context) {

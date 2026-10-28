@@ -5,13 +5,15 @@ use super::super::browser_tabs::PageState;
 use super::windows;
 use eframe::egui;
 use protocol::{
-    Bounds, Command, Config, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore, SurfacePolicy,
+    Bounds, Command, Config, DipRect, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore,
+    SurfacePolicy,
 };
 use protocol::{PROTOCOL_VERSION, PresentationPhase};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
+    cell::Cell,
     collections::VecDeque,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -27,8 +29,13 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
+    System::Threading::GetCurrentThreadId,
     UI::{
         HiDpi::GetDpiForWindow,
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_LBUTTON, VK_MBUTTON,
+            VK_RBUTTON,
+        },
         WindowsAndMessaging::{
             GetClientRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
         },
@@ -228,7 +235,14 @@ pub(super) fn embedded(window: HWND, parent: HWND, pid: u32) -> bool {
     }
 }
 
-fn bounds(parent: HWND, rect: egui::Rect, pixels_per_point: f32) -> Result<Bounds, String> {
+fn bounds(
+    parent: HWND,
+    rect: egui::Rect,
+    pixels_per_point: f32,
+    local_tools_menu_open: bool,
+    popup_rect: Option<egui::Rect>,
+    trigger_rect: Option<egui::Rect>,
+) -> Result<Bounds, String> {
     let mut client = RECT::default();
     // egui positions are logical points. CEF's Views bounds are DIPs, while the
     // native child HWND must line up with the egui viewport in parent pixels.
@@ -254,11 +268,50 @@ fn bounds(parent: HWND, rect: egui::Rect, pixels_per_point: f32) -> Result<Bound
     let bottom = (rect.max.y * pixels_per_point)
         .round()
         .clamp(top, client.bottom as f32);
+    let viewport_rect = egui::Rect::from_min_max(
+        egui::pos2(left / pixels_per_point, top / pixels_per_point),
+        egui::pos2(right / pixels_per_point, bottom / pixels_per_point),
+    );
+    let occlusion = popup_rect.and_then(|popup| {
+        let overlap = viewport_rect.intersect(popup);
+        if overlap.width() <= 0.0 || overlap.height() <= 0.0 {
+            return None;
+        }
+        Some(DipRect {
+            x: (((overlap.min.x - viewport_rect.min.x) * pixels_per_point) / scale).round() as i32,
+            y: (((overlap.min.y - viewport_rect.min.y) * pixels_per_point) / scale).round() as i32,
+            width: (((overlap.width() * pixels_per_point) / scale).round() as i32).max(1),
+            height: (((overlap.height() * pixels_per_point) / scale).round() as i32).max(1),
+        })
+    });
+    let trigger_rect = trigger_rect.and_then(|trigger| {
+        let left = (trigger.min.x * pixels_per_point)
+            .round()
+            .clamp(0.0, client.right as f32);
+        let top = (trigger.min.y * pixels_per_point)
+            .round()
+            .clamp(0.0, client.bottom as f32);
+        let right = (trigger.max.x * pixels_per_point)
+            .round()
+            .clamp(left, client.right as f32);
+        let bottom = (trigger.max.y * pixels_per_point)
+            .round()
+            .clamp(top, client.bottom as f32);
+        (right > left && bottom > top).then_some(DipRect {
+            x: (left / scale).round() as i32,
+            y: (top / scale).round() as i32,
+            width: ((right - left) / scale).round().max(1.0) as i32,
+            height: ((bottom - top) / scale).round().max(1.0) as i32,
+        })
+    });
     Ok(Bounds {
         x: (left / scale).round() as i32,
         y: (top / scale).round() as i32,
         width: ((right - left) / scale).round().max(1.0) as i32,
         height: ((bottom - top) / scale).round().max(1.0) as i32,
+        occlusion,
+        local_tools_menu_open,
+        trigger_rect,
     })
 }
 
@@ -267,7 +320,7 @@ pub(super) fn initial_bounds(
     rect: egui::Rect,
     pixels_per_point: f32,
 ) -> Result<Bounds, String> {
-    bounds(parent, rect, pixels_per_point)
+    bounds(parent, rect, pixels_per_point, false, None, None)
 }
 
 pub(super) fn initial_window_bounds(parent: HWND) -> Result<Bounds, String> {
@@ -286,6 +339,9 @@ pub(super) fn initial_window_bounds(parent: HWND) -> Result<Bounds, String> {
         y: 0,
         width,
         height,
+        occlusion: None,
+        local_tools_menu_open: false,
+        trigger_rect: None,
     })
 }
 
@@ -293,6 +349,8 @@ pub(super) struct Component {
     pub pid: u32,
     pub window: Option<usize>,
     pub parent: usize,
+    local_tools_menu_capture_owned: Cell<bool>,
+    local_tools_menu_capture_release_error_reported: Cell<bool>,
     pub alive: Arc<AtomicBool>,
     ipc_connected: Arc<AtomicBool>,
     pub page: String,
@@ -344,6 +402,53 @@ impl Drop for ConfigFile {
 }
 
 impl Component {
+    pub fn set_local_tools_menu_mouse_capture(&self, capture: bool) {
+        let parent = self.parent as HWND;
+        // SAFETY: The parent HWND was verified when this component started.
+        // This is called by the egui shell thread that owns the parent window.
+        unsafe {
+            if capture {
+                if GetCapture() != parent {
+                    self.local_tools_menu_capture_owned.set(false);
+                    SetCapture(parent);
+                    let acquired = GetCapture() == parent;
+                    self.local_tools_menu_capture_owned.set(acquired);
+                    if acquired {
+                        self.local_tools_menu_capture_release_error_reported
+                            .set(false);
+                    }
+                }
+            } else if self.local_tools_menu_capture_owned.get() {
+                if GetCapture() != parent {
+                    self.local_tools_menu_capture_owned.set(false);
+                    self.local_tools_menu_capture_release_error_reported
+                        .set(false);
+                } else if [VK_LBUTTON, VK_MBUTTON, VK_RBUTTON]
+                    .into_iter()
+                    .any(|key| GetAsyncKeyState(key as i32) < 0)
+                {
+                    // Keep the outside click's button-up routed to the shell too.
+                } else {
+                    let released = ReleaseCapture() != 0;
+                    let still_captured = GetCapture() == parent;
+                    self.local_tools_menu_capture_owned
+                        .set(!released && still_captured);
+                    if released || !still_captured {
+                        self.local_tools_menu_capture_release_error_reported
+                            .set(false);
+                    } else if !self
+                        .local_tools_menu_capture_release_error_reported
+                        .replace(true)
+                    {
+                        eprintln!(
+                            "ReleaseCapture a échoué; la capture reste attribuée à la fenêtre shell"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     pub fn requested_bounds(&self) -> Bounds {
         self.last_bounds
     }
@@ -500,6 +605,8 @@ impl Component {
                 pid,
                 window: None,
                 parent: parent_window as usize,
+                local_tools_menu_capture_owned: Cell::new(false),
+                local_tools_menu_capture_release_error_reported: Cell::new(false),
                 alive,
                 ipc_connected,
                 page: String::new(),
@@ -894,11 +1001,25 @@ impl Component {
         visible: bool,
         rect: Option<egui::Rect>,
         pixels_per_point: f32,
+        local_tools_menu_open: bool,
+        popup_rect: Option<egui::Rect>,
+        trigger_rect: Option<egui::Rect>,
     ) -> Result<(), String> {
         let next = if let Some(rect) = rect {
-            bounds(self.parent as HWND, rect, pixels_per_point)?
+            bounds(
+                self.parent as HWND,
+                rect,
+                pixels_per_point,
+                local_tools_menu_open,
+                popup_rect,
+                trigger_rect,
+            )?
         } else {
-            self.last_bounds
+            let mut hidden = self.last_bounds;
+            hidden.occlusion = None;
+            hidden.local_tools_menu_open = false;
+            hidden.trigger_rect = None;
+            hidden
         };
         let visible = visible && rect.is_some();
         // A hidden acknowledgement can arrive during native startup/restore
@@ -978,6 +1099,28 @@ fn new_attempt_log_directory(profile: &Path) -> Result<PathBuf, String> {
 
 impl Drop for Component {
     fn drop(&mut self) {
+        if self.local_tools_menu_capture_owned.get() {
+            let parent = self.parent as HWND;
+            // SAFETY: Inspecting capture is process-wide; ReleaseCapture must run
+            // on the UI thread that owns this HWND and its mouse capture.
+            unsafe {
+                let mut process_id = 0;
+                let owner_thread = GetWindowThreadProcessId(parent, &mut process_id);
+                let still_ours = GetCapture() == parent;
+                if owner_thread == GetCurrentThreadId() && still_ours {
+                    if ReleaseCapture() == 0 && GetCapture() == parent {
+                        eprintln!(
+                            "ReleaseCapture a échoué pendant la fermeture du composant; la capture reste attribuée à la fenêtre shell"
+                        );
+                    }
+                } else if owner_thread != GetCurrentThreadId() && still_ours {
+                    eprintln!(
+                        "Capture souris du menu encore active à la fermeture du composant hors du thread UI propriétaire"
+                    );
+                }
+            }
+            self.local_tools_menu_capture_owned.set(false);
+        }
         let _ = self.sender.try_send(Command::Close);
         // The connection also closes when this sender drops, covering a full queue.
     }
@@ -1200,7 +1343,7 @@ mod tests {
         }
         let manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 6,
+            "protocol_version": 7,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",

@@ -1,8 +1,32 @@
 # Maquettes de Track Content Desktop
 
+## Projet actif dans le panneau Projets — 28 octobre 2026
+
+La demande en cours place le titre du projet actif entre la recherche et la liste, à la pointe de la flèche jaune, et retire le titre du bandeau commun. Voir la [maquette et la comparaison code/capture](project-active-title-sidebar-2026-10-28/README.md).
+
+### Proposition précédente — en-tête du Studio
+
+La [fiche de conception antérieure](active-project-in-studio-header-2026-10-28/README.md) déplaçait le titre dans l’en-tête du Studio. Cette proposition est remplacée par la demande plus précise ci-dessus; l’en-tête du Studio garde son titre et son sous-titre de vue.
+
+## Barre des onglets Windows — répartition de l’espace — 28 octobre 2026
+
+La [fiche et la capture post-build](workspace-tab-reflow-2026-10-28/README.md) montrent les trois onglets ouverts entièrement visibles après suppression de la réserve inutile.
+
+## Barre de titre — déplacement du bouton « + » — 28 octobre 2026
+
+La [maquette pré-code et sa spécification](titlebar-plus-move-2026-10-28/README.md) placent le « + » à la position indiquée dans la barre de titre et conservent l’accès au menu local.
+
+## Panneau global Projets — 28 octobre 2026
+
+Le sélecteur de projet partagé quitte la barre commune pour un panneau gauche docké, avec icône globale d’affichage/masquage. La maquette initiale conservait le nom actif dans l’en-tête; la demande ultérieure le place entre la recherche et la liste dans le panneau. La [maquette initiale, la comparaison code/capture et ses limites](global-project-panel-2026-10-28/README.md) restent documentées.
+
+La disposition confirmée le 28 octobre place **Projets à gauche, puis le rail de navigation à sa droite**. La baseline native, la maquette et l’implémentation sont consignées dans cette [fiche de conception](project-panel-order-2026-10-28/README.md); l’ancienne proposition de superposition y est conservée comme exploration historique.
+
 ## Studio de montage — grammaire visuelle CapCut — 28 octobre 2026
 
 L’[inventaire code ↔ capture, les deux maquettes et la spécification de jetons](studio-capcut-visual-2026-10-28/README.md) préparent une vague purement visuelle sur les vues **Timeline** et **Texte & audio**. Les maquettes déterministes montrent les contrôles réels du produit avec la palette mesurée de la référence CapCut, sans ajouter ni renommer de commande. La police cible Inter n’est pas committée et attend une validation ; les maquettes emploient Segoe UI. Les captures natives de départ et les SHA-256 sont dans le dossier.
+
+**Arbitrage des deux mesures du 28 octobre (décision utilisateur).** Deux références CapCut distinctes ont été mesurées le même jour : la capture **1919 × 1032** jointe à la demande (fenêtre complète, `studio-capcut-visual-2026-10-28`) et la capture **1919 × 542** du 26 octobre (`studio-capcut-timeline-2026-10-26/reference/capcut-timeline.png`, utilisé par `studio-capcut-visual-language-2026-10-28`). **C’est la table mesurée sur la 1919 × 1032 qui fait foi** ; elle se reproduit à l’identique sur les deux copies du même bitmap (0 pixel différent entre les empreintes `2cdf4d3d…` et `35cd937b…`). La table de la vague « langage visuel » n’est pas fausse, elle est relative à une autre image : ses px absolus et son gris `#6C6C6C` sortent du recadrage 542. Les deux dossiers sont conservés, aucun n’est supprimé.
 
 ## Studio de montage — langage visuel CapCut — 28 octobre 2026
 
@@ -597,3 +621,9 @@ Le bouton checklist de l’en-tête ouvre **Montage vidéo**, **Frame sélection
 ## Studio de montage — en-tête compact — 27 octobre 2026
 
 La [fiche de conception et les captures avant/après](studio-header-compact-2026-10-27/README.md) consignent l’en-tête sur une ligne dès 1400 points disponibles, les quatre contrôles conservés et le gain visuel de 30 points. Le build `gui-diagnostics` final passe; la capture utilise une fixture vide et ne vérifie pas le reflow d’une timeline remplie.
+
+## Studio de montage — reflow responsive des composants — 28 octobre 2026
+
+La [fiche responsive et la maquette complète](global-project-panel-2026-10-28/responsive-1274x819/README.md) replient Projets sous 1510 points egui lorsque le dock droit est visible, et conservent les vues et panneaux du Studio. À la largeur visée, la maquette inclut Séquences/Médias, l’aperçu, l’Inspecteur, la timeline multipiste et le CEF. Sous 920 points de centre Studio, les panneaux à colonnes se réorganisent verticalement et restent scrollables. La fiche distingue les 1274 × 819 pixels physiques de la capture du viewport logique. Le build et la capture post-changement restent à qualifier.
+
+Les [trois états du dock et leur fiche](responsive-dock-2026-10-28/README.md) prolongent la même capture côté surface embarquée : une seule négociation pour toutes les écrans (le dock cède sa largeur préférée, puis tient son plancher de 330 avant que le centre passe sous le sien), les largeurs calculées à 1274, 1280, 1350, 1510 et 1680 points, et la mesure réelle du bandeau `/tools` à 330 px CSS — 109 px de marque dans 100 px, sous le bouton **Outils** — corrigée par une ellipse dans `app/globals.css`, re-mesurée après correctif à 6 px de dégagement (bord droit 158 contre 164). Les maquettes reconstruisent le chrome Chromium et conservent les captures réelles de `/tools` à 330 et 360 px. Trois frames egui natives de cette build mesurent en plus le dock rendu : 500 points à 1280 × 820 sur Accueil et Sites, et 330 points à 980 × 820 là où la branche précédente laissait 386 points au dock et 258 au centre.

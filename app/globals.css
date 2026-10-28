@@ -4862,7 +4862,7 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .studio-mobile-brand { display: flex; min-width: 0; gap: 10px; align-items: center; }
 .studio-mobile-brand > span:last-child { min-width: 0; }
 .studio-mobile-brand strong,
-.studio-mobile-brand small { display: block; white-space: nowrap; }
+.studio-mobile-brand small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .studio-mobile-brand strong { color: #f7f7ff; font-size: 13px; letter-spacing: .1em; }
 .studio-mobile-brand small { margin-top: 4px; color: #a7a9bc; font-size: 9px; letter-spacing: .1em; }
 .studio-mobile-context-button,

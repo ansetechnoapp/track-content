@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 4;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 5;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
+pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
+pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
 const MAX_CLIPS: usize = 10_000;
 pub const MAX_COMPOSITION_TRACKS: usize = 32;
 pub const DEFAULT_TRACK_ID: &str = "track-1";
@@ -141,6 +143,8 @@ pub struct Composition {
     pub tracks: Vec<CompositionTrack>,
     #[serde(default)]
     pub linked_clip_groups: Vec<Vec<String>>,
+    #[serde(default)]
+    pub video_playback_rates: BTreeMap<String, f64>,
     pub video_clips: Vec<VideoClip>,
     #[serde(default)]
     pub image_clips: Vec<ImageClip>,
@@ -266,6 +270,7 @@ impl Composition {
                 name: "Piste 1".into(),
             }],
             linked_clip_groups: Vec::new(),
+            video_playback_rates: BTreeMap::new(),
             video_clips: Vec::new(),
             image_clips: Vec::new(),
             text_clips: Vec::new(),
@@ -355,7 +360,7 @@ impl Composition {
                 self.tracks = tracks;
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 => self.schema_version = COMPOSITION_SCHEMA_VERSION,
+            2 | 3 | 4 => self.schema_version = COMPOSITION_SCHEMA_VERSION,
             COMPOSITION_SCHEMA_VERSION => {}
             _ => return Err("La version de cette composition n’est pas prise en charge.".into()),
         }
@@ -425,6 +430,13 @@ impl Composition {
             }))
             .max()
             .unwrap_or(0)
+    }
+
+    pub fn video_playback_rate(&self, clip_id: &str) -> f64 {
+        self.video_playback_rates
+            .get(clip_id)
+            .copied()
+            .unwrap_or(1.0)
     }
 
     pub fn asset(&self, asset_id: &str) -> Option<&CompositionAsset> {
@@ -530,16 +542,24 @@ impl Composition {
         }
 
         let mut clip_ids = HashSet::new();
+        for (clip_id, rate) in &self.video_playback_rates {
+            if !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id) {
+                return Err("Une vitesse de lecture pointe vers un clip vidéo absent.".into());
+            }
+            validate_video_playback_rate(*rate)?;
+        }
         for clip in &self.video_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
             check_track(&track_ids, &clip.track_id)?;
             check_range(clip.start_us, clip.source_in_us, clip.duration_us)?;
+            let source_duration_us =
+                scale_video_time_us(clip.duration_us, self.video_playback_rate(&clip.clip_id));
             check_asset(
                 &self.assets,
                 &clip.asset_id,
                 CompositionAssetKind::Video,
                 clip.source_in_us,
-                clip.duration_us,
+                source_duration_us,
             )?;
         }
         for clip in &self.image_clips {
@@ -614,6 +634,19 @@ impl Composition {
         self.validate_text_audio()?;
         Ok(())
     }
+}
+
+pub fn validate_video_playback_rate(rate: f64) -> Result<(), String> {
+    if !rate.is_finite() || !(MIN_VIDEO_PLAYBACK_RATE..=MAX_VIDEO_PLAYBACK_RATE).contains(&rate) {
+        return Err(format!(
+            "La vitesse vidéo doit être comprise entre {MIN_VIDEO_PLAYBACK_RATE} et {MAX_VIDEO_PLAYBACK_RATE}×."
+        ));
+    }
+    Ok(())
+}
+
+pub fn scale_video_time_us(timeline_us: i64, rate: f64) -> i64 {
+    (timeline_us as f64 * rate).round() as i64
 }
 
 pub fn composition_canvas_size(source_width: u32, source_height: u32) -> (u32, u32) {

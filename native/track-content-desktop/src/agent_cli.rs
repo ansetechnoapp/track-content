@@ -18,6 +18,20 @@ mod quiz_video;
 mod results;
 mod speech_review;
 
+pub(crate) fn resolve_timeline_media_source(
+    project_id: &str,
+    expected_revision: i64,
+    media_id: &str,
+) -> Result<
+    (
+        std::path::PathBuf,
+        crate::editing_studio::CompositionAssetKind,
+    ),
+    String,
+> {
+    media_catalog::resolve_timeline_source(project_id, expected_revision, media_id)
+}
+
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_SUBMISSION_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_MEDIA_REQUEST_BYTES: u64 = 8 * 1024 * 1024;
@@ -90,6 +104,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             if command == "editing-studio" && group == "timeline" && action == "edit" =>
         {
             editing_studio::timeline_edit(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "insert-media" =>
+        {
+            editing_studio::timeline_insert_media(request_path)
         }
         [command, group, action]
             if command == "editing-studio" && group == "text-audio" && action == "capabilities" =>
@@ -830,6 +849,7 @@ fn print_help() {
          editing-studio timeline show <project-id> <composition-id>\n\
          editing-studio timeline create <request.json>\n\
          editing-studio timeline edit <request.json>\n\
+         editing-studio timeline insert-media <request.json>\n\
          editing-studio comments <project-id> <version-id> <offset> <limit>\n\
          editing-studio corrections list <project-id> <offset> <limit>\n\
          editing-studio corrections show <project-id> <batch-id>\n\

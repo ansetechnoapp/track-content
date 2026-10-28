@@ -205,6 +205,10 @@ Les bindings Rust restent ceux du projet public `cef-rs`; le SDK binaire CEF cod
 
 Le bundle diagnostique courant est `8dd9b8b9b1a810df273e5803bd7ec8b1d9783b595828103df19676d2a9135bf2` : protocole bundle 5, protocole CEF 6, codecs activés. La suite Desktop complète passe 471/0/2 et la suite CEF Release validée précédemment passe 15/15. Le raccourci est inchangé et aucune fenêtre n’a été lancée ou qualifiée avec ce build.
 
+#### Mise à jour du protocole runtime — 28 octobre 2026
+
+Les modifications locales de l’hôte passent le protocole CEF à 7 pour transmettre les rectangles d’occlusion et l’état du menu local. `browser-runtime/build.mjs --incremental` a recompilé le composant Release en 1 min 30 et installé le manifeste source schema 2 / protocole 7, avec codecs H.264/AAC confirmés. Le bundle diagnostique `97d71c1c0753fd976042afb1ac3979c13eaefbcbdb91973b4e7bf3844112368f` embarque ce runtime; l’exécutable Desktop est SHA-256 `1a1e276014465df2fd1b5f8065a8da163fd1584f9f268b1deb4328cddd13e976`, et le manifeste runtime `ec6de0c624c4a740780546d22e2de92bd471e233756e9721da0eeef7ec93c03b`. Le premier build a aussi signalé des incohérences locales dans les appels CEF et l’insertion de clips, corrigées avant la reprise du build. Aucun test CEF ou Desktop n’a été lancé pendant cette synchronisation.
+
 ## Sélection et médias du projet
 
 1. Sélectionner un projet natif, ouvrir **Navigateur** dans le panneau droit, saisir `https://flow.google.com/` puis cliquer sur **Ouvrir**; se connecter dans cette page.

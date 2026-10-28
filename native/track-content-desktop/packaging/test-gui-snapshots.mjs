@@ -8,8 +8,8 @@ import { runLocalCommand } from "../../../tools/local-process.mjs";
 const values = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
-  if (!["--executable", "--output-dir", "--working-dir", "--surface", "--size", "--project-state", "--studio-fixture"].includes(key) || values.has(key) || !process.argv[index + 1]) {
-    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir, et éventuellement --surface/--size/--project-state/--studio-fixture.");
+  if (!["--executable", "--output-dir", "--working-dir", "--surface", "--size", "--project-state", "--project-title", "--studio-fixture"].includes(key) || values.has(key) || !process.argv[index + 1]) {
+    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir, et éventuellement --surface/--size/--project-state/--project-title/--studio-fixture.");
   }
   values.set(key, process.argv[index + 1]);
 }
@@ -17,6 +17,9 @@ const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
 if (![executable, outputDir, cwd].every((value) => value && path.isAbsolute(value))) throw new Error("Trois chemins absolus sont requis.");
+const projectTitle = values.get("--project-title")?.trim() || "Diagnostic natif — fixture synthétique";
+if (projectTitle.length > 200 || /[\r\n\u0000-\u001f]/u.test(projectTitle)) throw new Error("Le titre du projet doit tenir sur une ligne et faire 200 caractères au plus.");
+const escapedProjectTitle = projectTitle.replaceAll("`", "\\`");
 if (!/^(?:track-content-desktop|TrackContentDesktop)\.exe$/iu.test(path.basename(executable))) throw new Error("Binaire Desktop attendu.");
 await stat(executable);
 await stat(cwd);
@@ -34,11 +37,11 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
   "# Informations du projet synthétique",
   "",
   `- Identifiant local du dossier : \`${canonicalProjectId}\``,
-  "- Titre exact du projet : `Diagnostic natif — fixture synthétique`",
+  "- Titre exact du projet : `" + escapedProjectTitle + "`",
   "- Identifiant Studio (`projectId`) : `gui-fixture`",
   "",
 ].join("\n"), "utf8");
-const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot };
+const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle };
 const run = (args) => runLocalCommand(executable, args, { cwd, additionalEnv,
   resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024 });
 const initialized = await run(["operations", "gui-fixture"]);
@@ -61,11 +64,13 @@ await mkdir(outputDir); // Never replace a previous report; validate arguments b
 const databasePath = path.join(data, "track-content.db");
 const db = new DatabaseSync(databasePath);
 const now = Date.now();
-const title = "Diagnostic natif — fixture synthétique";
+const title = projectTitle;
 db.prepare("INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?,?,1,'native',?,?)").run("gui-fixture", title, now, now);
 db.prepare("INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES(?,1,?,?,'native',?)").run("gui-fixture", title, JSON.stringify({ media: [] }), now);
 db.prepare("INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?,?,?,?,?)").run("gui-fixture", "GUI-FIXTURE-DRAFT", title, title, now);
 db.prepare("INSERT OR IGNORE INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms) VALUES(?,?,?, ?,0,'missing',NULL,NULL,?,?)").run(canonicalProjectId, "gui-fixture", title, "GUI-FIXTURE-DRAFT", "gui-fixture-source", now);
+db.prepare("UPDATE project_registry SET folder_id=?,title=?,draft_id=?,source_fingerprint=?,updated_at_ms=? WHERE project_id=?")
+  .run(canonicalProjectId, title, "GUI-FIXTURE-DRAFT", "gui-fixture-source", now, "gui-fixture");
 if (projectState === "active") {
   db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES('active_project_id',?,?)").run(JSON.stringify("gui-fixture"), now);
 }
@@ -201,7 +206,7 @@ const snapshots = [];
 const manifestPath = path.join(outputDir, "snapshots.json");
 const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diagnostics", executable,
   requestedViewportPoints: { width, height },
-  projectState,
+  projectState, projectTitle,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
   fixture: studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : "synthetic-project-with-no-media-or-real-draft", studioFixture,

@@ -30,7 +30,8 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(3), true);
   assert.equal(isSupportedCompositionSchemaVersion(2), true);
   assert.equal(isSupportedCompositionSchemaVersion(1), true);
-  assert.equal(isSupportedCompositionSchemaVersion(5), false);
+  assert.equal(isSupportedCompositionSchemaVersion(5), true);
+  assert.equal(isSupportedCompositionSchemaVersion(6), false);
 });
 
 test("frame-rate verification falls back to the MP4 nominal cadence when average cadence is absent", () => {

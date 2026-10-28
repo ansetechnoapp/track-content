@@ -38,24 +38,14 @@ fn track_row(tracks: &[TimelineTrack], track_id: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn timeline_visible_sidebars(editor_ui: &EditingStudioUiState, compact: bool) -> (bool, bool) {
-    if !compact
-        || !editor_ui.timeline_workspace_panel_open
-        || !editor_ui.timeline_inspector_panel_open
-    {
-        return (
-            editor_ui.timeline_workspace_panel_open,
-            editor_ui.timeline_inspector_panel_open,
-        );
-    }
-
-    match editor_ui.timeline_last_open_sidebar {
-        Some(EditingStudioTimelineSidebar::Inspector) => (false, true),
-        Some(EditingStudioTimelineSidebar::Workspace) | None => (true, false),
-    }
+fn timeline_visible_sidebars(editor_ui: &EditingStudioUiState) -> (bool, bool) {
+    (
+        editor_ui.timeline_workspace_panel_open,
+        editor_ui.timeline_inspector_panel_open,
+    )
 }
 
-fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState, compact: bool) {
+fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
     for (panel, label, help) in [
         (
             EditingStudioCompositionPanel::Media,
@@ -68,7 +58,7 @@ fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSta
             "Afficher ou masquer la liste des séquences",
         ),
     ] {
-        let (workspace_open, _) = timeline_visible_sidebars(editor_ui, compact);
+        let (workspace_open, _) = timeline_visible_sidebars(editor_ui);
         let selected = workspace_open && editor_ui.timeline_composition_panel == panel;
         let response = ui
             .add(
@@ -89,19 +79,7 @@ fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSta
             );
         }
         if response.clicked() {
-            if compact {
-                if selected {
-                    editor_ui.timeline_workspace_panel_open = false;
-                    editor_ui.timeline_inspector_panel_open = false;
-                    editor_ui.timeline_last_open_sidebar = None;
-                } else {
-                    editor_ui.timeline_workspace_panel_open = true;
-                    editor_ui.timeline_inspector_panel_open = false;
-                    editor_ui.timeline_last_open_sidebar =
-                        Some(EditingStudioTimelineSidebar::Workspace);
-                    editor_ui.timeline_composition_panel = panel;
-                }
-            } else if selected {
+            if selected {
                 editor_ui.timeline_workspace_panel_open = false;
                 editor_ui.timeline_last_open_sidebar = editor_ui
                     .timeline_inspector_panel_open
@@ -115,7 +93,7 @@ fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSta
         }
     }
 
-    let (_, inspector_open) = timeline_visible_sidebars(editor_ui, compact);
+    let (_, inspector_open) = timeline_visible_sidebars(editor_ui);
     let inspector_response = ui
         .add(
             egui::Button::new(
@@ -135,18 +113,7 @@ fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSta
         );
     }
     if inspector_response.clicked() {
-        if compact {
-            if inspector_open {
-                editor_ui.timeline_workspace_panel_open = false;
-                editor_ui.timeline_inspector_panel_open = false;
-                editor_ui.timeline_last_open_sidebar = None;
-            } else {
-                editor_ui.timeline_workspace_panel_open = false;
-                editor_ui.timeline_inspector_panel_open = true;
-                editor_ui.timeline_last_open_sidebar =
-                    Some(EditingStudioTimelineSidebar::Inspector);
-            }
-        } else if inspector_open {
+        if inspector_open {
             editor_ui.timeline_inspector_panel_open = false;
             editor_ui.timeline_last_open_sidebar = editor_ui
                 .timeline_workspace_panel_open
@@ -235,7 +202,7 @@ pub(super) fn composition_editor_ui(
             },
         ));
         if expanded_timeline && workspace.composition.active.is_some() && !preview_expanded {
-            timeline_panel_commands(ui, editor_ui, compact);
+            timeline_panel_commands(ui, editor_ui);
         }
     });
     let band_rect = egui::Rect::from_min_max(
@@ -427,10 +394,7 @@ pub(super) fn composition_editor_ui(
         .clamp(minimum_height, maximum_height);
     let content_height = (total_height - timeline_height - 20.0).max(150.0);
     let inner_height = (content_height - if compact { 16.0 } else { 24.0 }).max(120.0);
-    let (timeline_workspace_open, timeline_inspector_open) =
-        timeline_visible_sidebars(editor_ui, compact);
-    let compact_timeline_sidebar =
-        compact && expanded_timeline && (timeline_workspace_open || timeline_inspector_open);
+    let (timeline_workspace_open, timeline_inspector_open) = timeline_visible_sidebars(editor_ui);
 
     let mut preview_rect = None;
     let (content_rect, _) = ui.allocate_exact_size(
@@ -453,7 +417,7 @@ pub(super) fn composition_editor_ui(
             ui.set_min_height(inner_height);
             ui.set_max_height(inner_height);
             if compact {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(
                         egui::RichText::new("MONTAGE")
                             .small()
@@ -461,23 +425,10 @@ pub(super) fn composition_editor_ui(
                             .color(ACCENT),
                     );
                     composition_selector(ui, &mut workspace.composition);
-                    if !expanded_timeline && ui.small_button("Médias").clicked() {
-                        editor_ui.library_tab = EditingStudioLibraryTab::Assets;
-                        editor_ui.library_drawer_open = true;
-                    }
                 });
             }
-            let available = egui::vec2(
-                ui.available_width(),
-                inner_height - if compact { 36.0 } else { 0.0 },
-            );
-            let left_width = if compact {
-                if expanded_timeline && timeline_workspace_open {
-                    available.x
-                } else {
-                    0.0
-                }
-            } else if expanded_timeline {
+            let available = ui.available_size();
+            let left_width = if expanded_timeline {
                 if timeline_workspace_open {
                     (available.x * 0.30).clamp(260.0, 560.0)
                 } else {
@@ -486,17 +437,7 @@ pub(super) fn composition_editor_ui(
             } else {
                 (available.x * 0.30).clamp(260.0, 560.0)
             };
-            let inspector_width = if compact && expanded_timeline {
-                if timeline_inspector_open {
-                    available.x
-                } else {
-                    0.0
-                }
-            } else if compact {
-                (available.x * 0.42)
-                    .clamp(280.0, 390.0)
-                    .min(available.x * 0.48)
-            } else if expanded_timeline {
+            let inspector_width = if expanded_timeline {
                 if timeline_inspector_open {
                     (available.x * 0.28)
                         .clamp(300.0, 520.0)
@@ -510,57 +451,102 @@ pub(super) fn composition_editor_ui(
                     .min((available.x - left_width - 320.0).max(260.0))
             };
             let gap = 10.0;
-            let preview_width = if compact_timeline_sidebar {
-                0.0
+            let visible_gaps = (if left_width > 0.0 { gap } else { 0.0 })
+                + if inspector_width > 0.0 { gap } else { 0.0 };
+            if compact {
+                let preview_height = (available.x * 9.0 / 16.0 + 120.0).clamp(300.0, 620.0);
+                let composition_height = available.y.clamp(260.0, 380.0);
+                let inspector_height = available.y.clamp(280.0, 420.0);
+                let scroll_output = egui::ScrollArea::vertical()
+                    .id_salt(if expanded_timeline {
+                        "studio-timeline-stacked-panels"
+                    } else {
+                        "studio-composition-stacked-panels"
+                    })
+                    .auto_shrink([false, false])
+                    .max_height(available.y)
+                    .show(ui, |ui| {
+                        ui.set_width(available.x);
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, gap);
+                        if !expanded_timeline || timeline_workspace_open {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(available.x, composition_height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    composition_workspace_panel(
+                                        ui,
+                                        ctx,
+                                        workspace,
+                                        editor_ui,
+                                        expanded_timeline,
+                                    )
+                                },
+                            );
+                        }
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(available.x, preview_height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                preview_rect =
+                                    preview_panel(ui, ctx, workspace, true, preview_height);
+                            },
+                        );
+                        if !expanded_timeline || timeline_inspector_open {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(available.x, inspector_height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| inspector_panel(ui, ctx, workspace, expanded_timeline),
+                            );
+                        }
+                    });
+                preview_rect = preview_rect
+                    .map(|rect| rect.intersect(scroll_output.inner_rect))
+                    .filter(|rect| rect.is_positive());
             } else {
-                let visible_gaps = if compact {
-                    if expanded_timeline { 0.0 } else { gap }
-                } else {
-                    (if left_width > 0.0 { gap } else { 0.0 })
-                        + if inspector_width > 0.0 { gap } else { 0.0 }
-                };
-                (available.x - left_width - inspector_width - visible_gaps).max(220.0)
-            };
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if left_width > 0.0 {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(left_width, available.y),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            composition_workspace_panel(
-                                ui,
-                                ctx,
-                                workspace,
-                                editor_ui,
-                                expanded_timeline,
-                            )
-                        },
-                    );
-                    if preview_width > 0.0 || inspector_width > 0.0 {
-                        ui.add_space(gap);
+                let preview_width =
+                    (available.x - left_width - inspector_width - visible_gaps).max(220.0);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    if left_width > 0.0 {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(left_width, available.y),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                composition_workspace_panel(
+                                    ui,
+                                    ctx,
+                                    workspace,
+                                    editor_ui,
+                                    expanded_timeline,
+                                )
+                            },
+                        );
+                        if preview_width > 0.0 || inspector_width > 0.0 {
+                            ui.add_space(gap);
+                        }
                     }
-                }
-                if preview_width > 0.0 {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(preview_width, available.y),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            preview_rect = preview_panel(ui, ctx, workspace, compact, available.y);
-                        },
-                    );
+                    if preview_width > 0.0 {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(preview_width, available.y),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                preview_rect =
+                                    preview_panel(ui, ctx, workspace, false, available.y);
+                            },
+                        );
+                        if inspector_width > 0.0 {
+                            ui.add_space(gap);
+                        }
+                    }
                     if inspector_width > 0.0 {
-                        ui.add_space(gap);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(inspector_width, available.y),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| inspector_panel(ui, ctx, workspace, expanded_timeline),
+                        );
                     }
-                }
-                if inspector_width > 0.0 {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(inspector_width, available.y),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| inspector_panel(ui, ctx, workspace, expanded_timeline),
-                    );
-                }
-            });
+                });
+            }
         });
 
     ui.add_space(8.0);
@@ -959,25 +945,23 @@ pub(super) fn preview_panel(
 ) -> Option<egui::Rect> {
     let mut preview_rect = None;
     panel_with_margin(ui, if compact { 6 } else { 10 }, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new("APERÇU DU MONTAGE")
                     .small()
                     .strong()
                     .color(ACCENT),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let expanded = super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
-                if ui
-                    .small_button(if expanded { "Réduire" } else { "Agrandir" })
-                    .clicked()
-                {
-                    super::editing_studio_rush_ui::set_preview_expanded(ctx, workspace, !expanded);
-                }
-                if let Some(composition) = &workspace.composition.active {
-                    ui.small(format!("{} × {}", composition.width, composition.height));
-                }
-            });
+            if let Some(composition) = &workspace.composition.active {
+                ui.small(format!("{} × {}", composition.width, composition.height));
+            }
+            let expanded = super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
+            if ui
+                .small_button(if expanded { "Réduire" } else { "Agrandir" })
+                .clicked()
+            {
+                super::editing_studio_rush_ui::set_preview_expanded(ctx, workspace, !expanded);
+            }
         });
         ui.add_space(6.0);
         let preview_height = (height_budget - 88.0).max(32.0);

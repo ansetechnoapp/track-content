@@ -33,7 +33,7 @@ pub(super) fn text_audio_workbench_ui(
         editor_ui.text_audio_review_note.clear();
     }
 
-    let compact = ui.available_width() < 1180.0;
+    let compact = ui.available_width() < 920.0;
     let band_shape = ui.painter().add(egui::Shape::Noop);
     let band = ui.horizontal_wrapped(|ui| {
         ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
@@ -105,18 +105,18 @@ pub(super) fn text_audio_workbench_ui(
     }
 
     if compact {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (panel, label) in [
                 (TextAudioCompactPanel::Script, "Script"),
                 (TextAudioCompactPanel::Inspector, "Inspecteur"),
             ] {
                 let selected = editor_ui.text_audio_compact_panel == Some(panel);
                 if ui.selectable_label(selected, label).clicked() {
-                    editor_ui.text_audio_compact_panel = if selected { None } else { Some(panel) };
+                    editor_ui.text_audio_compact_panel = Some(panel);
                 }
             }
             ui.label(
-                egui::RichText::new("Un panneau latéral à la fois")
+                egui::RichText::new("Accéder rapidement à un panneau · tous restent visibles")
                     .small()
                     .color(TEXT_MUTED),
             );
@@ -145,13 +145,9 @@ pub(super) fn text_audio_workbench_ui(
             .layout(egui::Layout::left_to_right(egui::Align::Min)),
     );
     let body_width = body_rect.width();
-    let side_panel = if compact {
-        editor_ui.text_audio_compact_panel
-    } else {
-        None
-    };
-    let script_visible = !compact || side_panel == Some(TextAudioCompactPanel::Script);
-    let inspector_visible = !compact || side_panel == Some(TextAudioCompactPanel::Inspector);
+    let focused_panel = compact.then_some(editor_ui.text_audio_compact_panel).flatten();
+    let script_visible = true;
+    let inspector_visible = true;
     let side_width = if compact {
         body_width.min(330.0)
     } else {
@@ -162,60 +158,124 @@ pub(super) fn text_audio_workbench_ui(
     } else {
         body_width * 0.28
     };
-    let center_width = (body_width
-        - if script_visible {
-            side_width + 14.0
-        } else {
-            0.0
+    let script_width = if script_visible {
+        side_width + 14.0
+    } else {
+        0.0
+    };
+    let inspector_width_with_gap = if inspector_visible {
+        inspector_width + 14.0
+    } else {
+        0.0
+    };
+    let center_min_width = 360.0;
+    let side_width_with_gaps = script_width + inspector_width_with_gap;
+    let columns_fit = side_width_with_gaps == 0.0
+        || body_width >= side_width_with_gaps + center_min_width;
+    let center_width = if side_width_with_gaps == 0.0 {
+        body_width
+    } else {
+        (body_width - side_width_with_gaps).max(center_min_width)
+    };
+    let preview_rect = if columns_fit {
+        if script_visible {
+            let rect =
+                egui::Rect::from_min_size(body.cursor().min, egui::vec2(side_width, body_height));
+            let mut child = body.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("text-audio-script")
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            script_panel(&mut child, ctx, workspace, editor_ui);
+            body.advance_cursor_after_rect(rect);
+            body.add_space(8.0);
         }
-        - if inspector_visible {
-            inspector_width + 14.0
-        } else {
-            0.0
-        })
-    .max(220.0);
-    if script_visible {
-        let rect =
-            egui::Rect::from_min_size(body.cursor().min, egui::vec2(side_width, body_height));
-        let mut child = body.new_child(
+        let center_rect =
+            egui::Rect::from_min_size(body.cursor().min, egui::vec2(center_width, body_height));
+        let mut center = body.new_child(
             egui::UiBuilder::new()
-                .id_salt("text-audio-script")
-                .max_rect(rect)
+                .id_salt("text-audio-preview")
+                .max_rect(center_rect)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        script_panel(&mut child, ctx, workspace, editor_ui);
-        body.advance_cursor_after_rect(rect);
-        body.add_space(8.0);
-    }
-    let center_rect =
-        egui::Rect::from_min_size(body.cursor().min, egui::vec2(center_width, body_height));
-    let mut center = body.new_child(
-        egui::UiBuilder::new()
-            .id_salt("text-audio-preview")
-            .max_rect(center_rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    let preview_rect = super::editing_studio_composition_ui::preview_panel(
-        &mut center,
-        ctx,
-        workspace,
-        compact,
-        body_height,
-    );
-    body.advance_cursor_after_rect(center_rect);
-    if inspector_visible {
-        body.add_space(8.0);
-        let rect =
-            egui::Rect::from_min_size(body.cursor().min, egui::vec2(inspector_width, body_height));
-        let mut child = body.new_child(
-            egui::UiBuilder::new()
-                .id_salt("text-audio-inspector")
-                .max_rect(rect)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
+        let preview_rect = super::editing_studio_composition_ui::preview_panel(
+            &mut center,
+            ctx,
+            workspace,
+            compact,
+            body_height,
         );
-        inspector_panel(&mut child, ctx, workspace, editor_ui);
-        body.advance_cursor_after_rect(rect);
-    }
+        body.advance_cursor_after_rect(center_rect);
+        if inspector_visible {
+            body.add_space(8.0);
+            let rect = egui::Rect::from_min_size(
+                body.cursor().min,
+                egui::vec2(inspector_width, body_height),
+            );
+            let mut child = body.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("text-audio-inspector")
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            inspector_panel(&mut child, ctx, workspace, editor_ui);
+            body.advance_cursor_after_rect(rect);
+        }
+        preview_rect
+    } else {
+        let script_height = (body_height * 1.1).clamp(280.0, 440.0);
+        let preview_height = (body_width * 9.0 / 16.0 + 120.0).clamp(320.0, 560.0);
+        let inspector_height = (body_height * 1.1).clamp(300.0, 460.0);
+        let mut preview_rect = None;
+        let scroll_output = egui::ScrollArea::vertical()
+            .id_salt("text-audio-stacked-columns")
+            .auto_shrink([false, false])
+            .max_height(body_height)
+            .show(&mut body, |ui| {
+                ui.set_width(body_width);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                if script_visible {
+                    let script = ui.allocate_ui_with_layout(
+                        egui::vec2(body_width, script_height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| script_panel(ui, ctx, workspace, editor_ui),
+                    );
+                    if focused_panel == Some(TextAudioCompactPanel::Script) {
+                        script.response.scroll_to_me(Some(egui::Align::Min));
+                        editor_ui.text_audio_compact_panel = None;
+                    }
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(body_width, preview_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        preview_rect = super::editing_studio_composition_ui::preview_panel(
+                            ui,
+                            ctx,
+                            workspace,
+                            compact,
+                            preview_height,
+                        );
+                    },
+                );
+                if inspector_visible {
+                    let inspector = ui.allocate_ui_with_layout(
+                        egui::vec2(body_width, inspector_height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| inspector_panel(ui, ctx, workspace, editor_ui),
+                    );
+                    if focused_panel == Some(TextAudioCompactPanel::Inspector) {
+                        inspector.response.scroll_to_me(Some(egui::Align::Min));
+                        editor_ui.text_audio_compact_panel = None;
+                    }
+                }
+            });
+        preview_rect = preview_rect
+            .map(|rect| rect.intersect(scroll_output.inner_rect))
+            .filter(|rect| rect.is_positive());
+        preview_rect
+    };
 
     let (splitter_rect, splitter) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::drag());
@@ -248,6 +308,8 @@ pub(super) fn text_audio_workbench_ui(
         }
     }
     preview_rect
+        .map(|rect| rect.intersect(body_rect))
+        .filter(|rect| rect.is_positive())
 }
 
 fn empty_workbench(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut StudioWorkspace) {
@@ -263,7 +325,7 @@ fn empty_workbench(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut Studi
                 ui.heading("Prépare le récit avant de le mettre en mouvement");
                 ui.label("Cet atelier partage le montage, la sélection et le curseur du Studio. Commence par écrire le script ou ouvrir une composition.");
                 ui.add_space(20.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("＋ Nouvelle composition vide").clicked() {
                         workspace.composition.create_blank(&workspace.project_id);
                     }
@@ -582,7 +644,7 @@ fn understanding_section(
     ));
     let mut passage_start = seconds(passage.start_us);
     let mut passage_end = seconds(passage.end_us);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Début s");
         ui.add(
             egui::DragValue::new(&mut passage_start)

@@ -58,6 +58,13 @@ impl FlowBrowser {
             "background_ready": background_ready,
             "workspace_active": self.presentation.workspace_active,
             "viewport_visible": self.presentation.viewport_visible,
+            "local_tools_menu_open": session
+                .map(|session| session.component.requested_bounds().local_tools_menu_open)
+                .unwrap_or(false),
+            "trigger_rect_dip": session
+                .and_then(|session| session.component.requested_bounds().trigger_rect),
+            "occlusion_rect_dip": session
+                .and_then(|session| session.component.requested_bounds().occlusion),
             "presentation_phase": session
                 .map(|session| serde_json::to_value(session.component.presentation_phase()).unwrap_or(Value::Null))
                 .unwrap_or_else(|| json!("hidden")),

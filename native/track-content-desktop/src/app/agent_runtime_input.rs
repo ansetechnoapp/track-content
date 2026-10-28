@@ -1,7 +1,7 @@
 //! Input is scoped to this egui window. Embedded browser documents use CDP.
 use super::{TrackContentApp, egui};
 use crate::agent_runtime::{
-    Session,
+    Session, SnapshotWorkerResult,
     contract::{InputEvent, Request},
 };
 use serde_json::json;
@@ -177,11 +177,52 @@ fn deliver_input_frame(
 }
 
 fn receive_snapshot(app: &mut TrackContentApp, ctx: &egui::Context) {
-    let self_app = app;
-    let Some((request, started)) = &self_app.workspaces.panel.agents.pending_snapshot else {
+    let worker_result = app
+        .workspaces
+        .panel
+        .agents
+        .snapshot_receiver
+        .as_ref()
+        .map(std::sync::mpsc::Receiver::try_recv);
+    match worker_result {
+        Some(Ok(result)) => {
+            let agents = &mut app.workspaces.panel.agents;
+            agents.snapshot_receiver = None;
+            if let Some((request, _)) = agents.pending_snapshot.take() {
+                let outcome = if request.request_id == result.request_id {
+                    result.result
+                } else {
+                    Err("La réponse de capture ne correspond plus à la requête en attente.".into())
+                };
+                agents.pending_completion = Some((request, outcome));
+            }
+            ctx.request_repaint();
+            return;
+        }
+        Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+            let agents = &mut app.workspaces.panel.agents;
+            agents.snapshot_receiver = None;
+            if let Some((request, _)) = agents.pending_snapshot.take() {
+                agents.pending_completion = Some((
+                    request,
+                    Err("Le worker de capture s’est arrêté sans renvoyer de résultat.".into()),
+                ));
+            }
+            ctx.request_repaint();
+            return;
+        }
+        Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
+        None => {}
+    }
+
+    let Some((request, started)) = &app.workspaces.panel.agents.pending_snapshot else {
         return;
     };
     let request_id = request.request_id.clone();
+    let timeout = Duration::from_millis(request.timeout_ms as u64);
     let screenshot = ctx.input(|input| {
         input.events.iter().find_map(|event| match event {
             egui::Event::Screenshot {
@@ -197,26 +238,56 @@ fn receive_snapshot(app: &mut TrackContentApp, ctx: &egui::Context) {
             _ => None,
         })
     });
-    if screenshot.is_none() && started.elapsed() < Duration::from_millis(request.timeout_ms as u64)
-    {
+    let Some(image) = screenshot else {
+        let elapsed = started.elapsed();
+        if elapsed < timeout {
+            ctx.request_repaint_after((timeout - elapsed).min(Duration::from_millis(50)));
+            return;
+        }
+        let agents = &mut app.workspaces.panel.agents;
+        if let Some((request, _)) = agents.pending_snapshot.take() {
+            agents.pending_completion = Some((
+                request,
+                Err("Aucune capture native reçue dans le délai.".into()),
+            ));
+        }
+        ctx.request_repaint();
         return;
-    }
-    let (request, _) = self_app
-        .workspaces
-        .panel
-        .agents
-        .pending_snapshot
-        .take()
-        .expect("checked pending snapshot");
-    let outcome = match screenshot {
-        Some(image) => save_snapshot(&request.request_id, &image).map(|mut value| {
-            value["state"] = self_app.agent_window_state();
-            value
-        }),
-        None => Err("Aucune capture native reçue dans le délai.".into()),
     };
-    self_app.workspaces.panel.agents.pending_completion = Some((request, outcome));
-    ctx.request_repaint();
+
+    let window_state = app.agent_window_state();
+    let (sender, receiver) = std::sync::mpsc::channel::<SnapshotWorkerResult>();
+    let worker_request_id = request_id.clone();
+    let spawn_result = std::thread::Builder::new()
+        .name("agent-snapshot-save".to_owned())
+        .spawn(move || {
+            let result = save_snapshot(&worker_request_id, &image).map(|mut value| {
+                value["state"] = window_state;
+                value
+            });
+            let _ = sender.send(SnapshotWorkerResult {
+                request_id: worker_request_id,
+                result,
+            });
+        });
+    match spawn_result {
+        Ok(_) => {
+            app.workspaces.panel.agents.snapshot_receiver = Some(receiver);
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        Err(error) => {
+            let agents = &mut app.workspaces.panel.agents;
+            if let Some((request, _)) = agents.pending_snapshot.take() {
+                agents.pending_completion = Some((
+                    request,
+                    Err(format!(
+                        "Impossible de démarrer l’enregistrement de la capture : {error}"
+                    )),
+                ));
+            }
+            ctx.request_repaint();
+        }
+    }
 }
 
 fn save_snapshot(request_id: &str, image: &egui::ColorImage) -> Result<serde_json::Value, String> {

@@ -5272,11 +5272,26 @@ impl Workspace {
         primary_section_popup_open: bool,
         host: &mut EmbeddedWebViewHost,
     ) {
+        let frame_nr = ctx.cumulative_frame_nr();
+        let local_tools_menu = ctx.data(|data| {
+            data.get_temp::<(u64, bool, egui::Rect, Option<egui::Rect>)>(egui::Id::new(
+                "track-content-work-panel-add-menu-geometry",
+            ))
+            .filter(|(frame, _, _, _)| *frame == frame_nr)
+        });
+        let (local_tools_menu_open, trigger_rect, popup_rect) = local_tools_menu
+            .map(|(_, open, trigger, popup)| (open, Some(trigger), popup))
+            .unwrap_or((false, None, None));
+        self.flow_browser
+            .set_local_tools_menu_mouse_capture(visible && local_tools_menu_open);
         self.flow_browser.request_background_start();
         if !visible {
             self.browser_was_visible = false;
             self.browser.sync(false, None, host, false);
-            if let Err(error) = self.flow_browser.sync(ctx, frame, true, false, false, None) {
+            if let Err(error) = self
+                .flow_browser
+                .sync(ctx, frame, true, false, false, None, false, None, None)
+            {
                 self.last_error = Some(error);
             }
             return;
@@ -5331,7 +5346,9 @@ impl Workspace {
                 self.flow_mode = false;
             }
         }
-        let popup_open = (egui::Popup::is_any_open(ctx) && !primary_section_popup_open)
+        let popup_open = (egui::Popup::is_any_open(ctx)
+            && !primary_section_popup_open
+            && !local_tools_menu_open)
             || ctx.memory(|memory| memory.top_modal_layer().is_some());
         let hide_viewport_for_overlay = self.browser_tab_rail.should_hide_viewport_for_overlay();
         if let Err(error) = self.flow_browser.sync(
@@ -5341,6 +5358,9 @@ impl Workspace {
             self.flow_mode,
             self.flow_mode && !popup_open && !hide_viewport_for_overlay,
             rect,
+            local_tools_menu_open,
+            popup_rect,
+            trigger_rect,
         ) {
             self.last_error = Some(error);
         }

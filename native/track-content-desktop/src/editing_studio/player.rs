@@ -2,7 +2,7 @@ use eframe::egui;
 #[cfg(windows)]
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::{
     collections::HashMap,
@@ -94,6 +94,7 @@ pub struct Player {
     server: Option<MediaServer>,
     context: Option<wry::WebContext>,
     view: Option<wry::WebView>,
+    page_ready: Arc<AtomicBool>,
     event_tx: std::sync::mpsc::Sender<PlayerEvent>,
     event_rx: std::sync::mpsc::Receiver<PlayerEvent>,
     media_version_id: Option<String>,
@@ -123,6 +124,7 @@ impl Default for Player {
             server: None,
             context: None,
             view: None,
+            page_ready: Arc::new(AtomicBool::new(false)),
             event_tx,
             event_rx,
             media_version_id: None,
@@ -299,6 +301,7 @@ impl Player {
                     "startUs": clip.start_us,
                     "sourceInUs": clip.source_in_us,
                     "durationUs": clip.duration_us,
+                    "playbackRate": composition.video_playback_rate(&clip.clip_id),
                     "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default(),
                     "sourceFpsNum": asset.fps_num,
                     "sourceFpsDen": asset.fps_den
@@ -493,6 +496,7 @@ impl Player {
             self.error = Some(format!("Impossible de masquer le lecteur vidéo : {error}"));
             // A failed native hide must not leave a child HWND covering the egui canvas.
             self.view = None;
+            self.page_ready = Arc::new(AtomicBool::new(false));
             self.context = None;
             self.media_version_id = None;
             self.media_composition_id = None;
@@ -565,6 +569,8 @@ impl Player {
             let event_tx = self.event_tx.clone();
             let generation = self.generation.clone();
             let base_url = server.base_url();
+            let ready_url = base_url.clone();
+            let page_ready = self.page_ready.clone();
             let media_prefix = format!("http://{}/media/", server.address_for_internal_use());
             let ipc_tx = event_tx.clone();
             let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
@@ -573,6 +579,14 @@ impl Player {
                 .with_bounds(crate::webview_host::browser_bounds(rect))
                 .with_focused(true)
                 .with_clipboard(false)
+                .with_on_page_load_handler(move |event, target| {
+                    if target == ready_url {
+                        page_ready.store(
+                            matches!(event, wry::PageLoadEvent::Finished),
+                            Ordering::SeqCst,
+                        );
+                    }
+                })
                 .with_navigation_handler(move |target| {
                     target == base_url || target.starts_with(&media_prefix)
                 })
@@ -619,6 +633,11 @@ impl Player {
                     self.error = Some(format!("Impossible d’afficher la zone vidéo : {error}"));
                 }
             }
+        }
+        // Scripts evaluated in the initial empty document are discarded when /player
+        // loads. Do not cache a source as applied before its document is ready.
+        if !self.page_ready.load(Ordering::SeqCst) {
+            return;
         }
         let result = match media {
             PlayerMedia::Review(version) => self.set_media(version),

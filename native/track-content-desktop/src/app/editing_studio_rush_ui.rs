@@ -610,7 +610,7 @@ fn timeline_toggle_icon_button(
                     .min_size(egui::vec2(22.0, 24.0)),
             )
         })
-        .response
+        .inner
         .on_hover_text(tooltip);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tooltip));
     if active {
@@ -860,6 +860,91 @@ fn paint_timeline_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_timeline_icon_click_removes_and_undo_restores_selected_clip() {
+        let ctx = egui::Context::default();
+        let mut workspace = Workspace::default();
+        let mut composition = Composition::blank("project", "Timeline");
+        composition
+            .text_clips
+            .push(crate::editing_studio::TextClip {
+                clip_id: "title".into(),
+                track_id: "track-1".into(),
+                start_us: 0,
+                duration_us: 1_000_000,
+                text: "Titre".into(),
+                font_size_px: 48.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: crate::editing_studio::TextAlignment::Center,
+                bold: false,
+            });
+        workspace.composition.set_active(composition, false);
+        workspace.composition.select_clip(Some("title".into()));
+
+        let click_position = std::cell::Cell::new(egui::Pos2::ZERO);
+        let mut render = |events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(160.0, 100.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        click_position.set(ui.cursor().min + egui::vec2(11.0, 12.0));
+                        if timeline_icon_button(
+                            ui,
+                            "timeline-delete-test",
+                            "Supprimer",
+                            TimelineIcon::Delete,
+                            workspace.composition.selected_clip_id.is_some(),
+                        ) {
+                            workspace.composition.remove_selected();
+                        }
+                    });
+                },
+            );
+        };
+
+        let position = click_position.get();
+        render(vec![egui::Event::PointerMoved(position)]);
+        let position = click_position.get();
+        render(vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let position = click_position.get();
+        render(vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+
+        let after_delete = workspace.composition.active.as_ref().unwrap();
+        assert!(after_delete.text_clips.is_empty());
+        assert!(workspace.composition.selected_clip_id.is_none());
+        assert!(workspace.composition.dirty);
+
+        workspace.composition.undo();
+        let after_undo = workspace.composition.active.as_ref().unwrap();
+        assert_eq!(after_undo.text_clips.len(), 1);
+        assert_eq!(after_undo.text_clips[0].clip_id, "title");
+    }
 
     #[test]
     fn seek_steps_by_composition_frame_and_clamps_the_numeric_position() {

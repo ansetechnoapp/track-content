@@ -79,7 +79,7 @@ pub(super) fn frame_panel_ui(
 
     if ui.available_width() < 760.0 {
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("FRAME DE CONCEPTION").small().strong());
                 ui.add_space(8.0);
                 revision_label(ui, revision.as_ref());
@@ -135,7 +135,7 @@ pub(super) fn frame_panel_ui(
     }
 
     let previous = revision.previous_revision_id.as_deref();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("APERÇU").small().strong().color(TEXT_MUTED));
         ui.separator();
         ui.label(format!(
@@ -143,29 +143,29 @@ pub(super) fn frame_panel_ui(
             scene_frame_title(workspace.design.board.as_ref(), &revision),
             revision.revision_number
         ));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("−").clicked() {
-                workspace.design.zoom = (workspace.design.zoom / 1.2).clamp(0.4, 5.0);
-            }
-            if ui.small_button("＋").clicked() {
-                workspace.design.zoom = (workspace.design.zoom * 1.2).clamp(0.4, 5.0);
-            }
-            if ui.small_button("Ajuster").clicked() {
-                workspace.design.zoom = 1.0;
-                workspace.design.pan = egui::Vec2::ZERO;
-            }
-            if previous.is_some()
-                && ui
-                    .selectable_label(workspace.design.compare, "Comparer")
-                    .clicked()
-            {
-                workspace.design.compare = !workspace.design.compare;
-            }
-            ui.label(format!(
-                "{} %",
-                (workspace.design.zoom * 100.0).round() as u32
-            ));
-        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button("−").clicked() {
+            workspace.design.zoom = (workspace.design.zoom / 1.2).clamp(0.4, 5.0);
+        }
+        if ui.small_button("＋").clicked() {
+            workspace.design.zoom = (workspace.design.zoom * 1.2).clamp(0.4, 5.0);
+        }
+        if ui.small_button("Ajuster").clicked() {
+            workspace.design.zoom = 1.0;
+            workspace.design.pan = egui::Vec2::ZERO;
+        }
+        if previous.is_some()
+            && ui
+                .selectable_label(workspace.design.compare, "Comparer")
+                .clicked()
+        {
+            workspace.design.compare = !workspace.design.compare;
+        }
+        ui.label(format!(
+            "{} %",
+            (workspace.design.zoom * 100.0).round() as u32
+        ));
     });
     ui.add_space(3.0);
 
@@ -441,7 +441,7 @@ pub(super) fn comments_panel_ui(
         .board
         .as_ref()
         .is_some_and(|board| board.approval_current);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.heading("Commentaires");
         ui.label(
             egui::RichText::new("FACULTATIF")

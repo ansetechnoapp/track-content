@@ -11,7 +11,8 @@ pub(super) enum WindowControl {
 
 pub(super) const HEIGHT: f32 = 38.0;
 pub(super) const CONTROL_WIDTH: f32 = 46.0;
-pub(super) const WORKSPACE_ACTION_WIDTH: f32 = 32.0 * 4.0;
+pub(super) const BROWSER_ACTION_WIDTH: f32 = 32.0;
+pub(super) const WORKSPACE_ACTION_WIDTH: f32 = 32.0 * 5.0;
 pub(super) const WORKSPACE_ACTION_GAP: f32 = 4.0;
 
 pub(super) struct ActionButtonState<'a> {
@@ -39,6 +40,7 @@ pub(super) struct ActionButtonResponses {
 pub(super) fn workspace_action_buttons_ui(
     ui: &mut egui::Ui,
     state: ActionButtonState<'_>,
+    add_menu: impl FnOnce(&mut egui::Ui),
 ) -> ActionButtonResponses {
     let button_size = egui::vec2(32.0, 30.0);
     let active_color = egui::Color32::from_rgb(198, 237, 114);
@@ -74,6 +76,8 @@ pub(super) fn workspace_action_buttons_ui(
         responses.context_hovered = context_response.hovered();
         responses.context_clicked = context_response.clicked();
 
+        add_menu(ui);
+
         responses.right_panel_clicked = crate::shell_icons::icon_button(
             ui,
             crate::shell_icons::Icon::RightPanel,
@@ -97,22 +101,6 @@ pub(super) fn workspace_action_buttons_ui(
     }
 
     responses
-}
-
-pub(super) fn app_mark(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        egui::CornerRadius::same(3),
-        egui::Color32::from_rgb(20, 24, 30),
-    );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "e",
-        egui::FontId::proportional(14.0),
-        egui::Color32::WHITE,
-    );
 }
 
 pub(super) fn window_control_button(

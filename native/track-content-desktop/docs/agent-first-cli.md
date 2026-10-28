@@ -103,6 +103,36 @@ Pour une correction, présenter d’abord le nouveau MP4 lié à la demande et f
 
 La commande `editing-studio timeline` pilote la composition persistée, sans coordonnées d’écran. Lire la révision avant une mutation, puis transmettre un lot `timeline edit` avec `project_id`, `composition_id` et `expected_revision`. Les opérations sont vérifiées ensemble et enregistrées dans une seule transaction. En cas de conflit, relire `timeline show` puis reconstruire le lot avec la nouvelle révision.
 
+Les commandes ont des rôles distincts : `media list/search <project-id>` sert à trouver les vidéos, images et sons du projet; `editing-studio renders/versions` sert à revoir et comparer les montages déjà rendus; `editing-studio text-audio capabilities` décrit les six recettes à appliquer à une composition; les catalogues `motion` restent des modèles séparés. Ne décris jamais un rendu, une recette ou un modèle Motion comme un média déjà insérable dans Timeline.
+
+Pour placer un média du catalogue dans une composition existante, relève son `media_id` et la révision du catalogue avec `media list` ou `media search`, puis la révision de composition avec `timeline show`. `editing-studio timeline insert-media <request.json>` copie le fichier source dans les médias de la composition et crée un clip sur une piste existante. L’insertion exige les deux révisions : `expected_revision` pour la composition et `expected_media_revision` pour le catalogue. Le `sourceRef` doit pointer vers un fichier local absolu existant; les entrées de workflow qui ne possèdent qu’un identifiant ne sont pas importables. Les vidéos doivent être des MP4 H.264; leurs pistes audio intégrées doivent être AAC. Les images acceptées sont JPG, PNG et WEBP. Une image exige une durée `duration_us`; pour une vidéo ou un audio, omettre `duration_us` conserve le reste de la source, avec une durée de timeline ajustée par `playback_rate` pour la vidéo. Pour un fichier audio séparé, `audio_kind` peut valoir `voiceover`, `music` ou `effect`; `gain` va de 0 à 4. `start_us` omis place le clip à la fin de la composition; `track_id` omis choisit la première piste.
+
+```json
+{
+  "project_id": "project-id",
+  "composition_id": "composition-id",
+  "expected_revision": 12,
+  "expected_media_revision": 7,
+  "media_id": "desktop-asset:media-id",
+  "track_id": "track-1",
+  "start_us": 5000000,
+  "source_in_us": 1000000
+}
+```
+
+Pour ralentir ou accélérer une vidéo, ajoute une opération `set_playback_rate` dans `timeline edit`. La vitesse est un multiplicateur de `0.25` à `4.0`; `0.5` lit deux fois plus lentement et double la durée sur la timeline, tandis que `2.0` lit deux fois plus vite et divise la durée par deux. L’opération garde le même début et la même fin dans la source. Le son intégré à la vidéo suit sa vitesse avec conservation de hauteur; les clips audio séparés gardent leur propre timing et leur vitesse actuelle. Le passage est aperçu et exporté à cette vitesse.
+
+```json
+{
+  "project_id": "project-id",
+  "composition_id": "composition-id",
+  "expected_revision": 13,
+  "operations": [
+    {"action":"set_playback_rate","clip_id":"video-clip-id","playback_rate":0.5}
+  ]
+}
+```
+
 `add_track` crée un calque avec un identifiant choisi par l’agent; il l’ajoute en bas de la liste et au premier plan du rendu. `rename_track` et `move_track` organisent l’ordre. `move_track.index` est l’index de ligne, à partir de zéro : l’index 0 est en haut de la timeline et les index plus élevés passent devant dans le rendu. `set_clip_track` place un clip sur un calque existant. `set_keyframe` crée ou remplace la clé définie par `clip_id + property + frame`; `remove_keyframe` retire ce couple. `frame` est un index entier démarrant à zéro, relatif au début du clip. Les bornes des clips restent exprimées en microsecondes. Les propriétés animables visuelles sont `position_x`, `position_y`, `scale_x`, `scale_y`, `rotation_degrees` et `opacity`. Le volume et les fondus audio restent réglés par leurs contrôles existants; l’animation audio n’est pas incluse dans cette tranche. L’interpolation visuelle est `hold`, `linear` ou `cubic_bezier`; ses poignées exigent `x1/x2` entre 0 et 1 et `y1/y2` entre -8 et 8.
 
 ```json
