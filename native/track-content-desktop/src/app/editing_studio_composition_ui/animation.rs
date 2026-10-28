@@ -252,7 +252,7 @@ pub(super) fn paint_keyframe_markers(
                 egui::pos2(center.x - 4.5, center.y),
             ],
             color,
-            egui::Stroke::new(0.8, egui::Color32::WHITE),
+            egui::Stroke::new(0.8, TEXTURE_TINT),
         ));
         let marker_response = ui.interact(
             egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0)),
@@ -385,17 +385,17 @@ fn paint_curve(ui: &mut egui::Ui, interpolation: &KeyframeInterpolation) {
         egui::Sense::hover(),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(3), egui::Color32::from_rgb(17, 24, 25));
+    painter.rect_filled(rect, egui::CornerRadius::same(RADIUS_PANEL), INPUT_BG);
     painter.rect_stroke(
         rect,
-        egui::CornerRadius::same(3),
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(53, 68, 69)),
+        egui::CornerRadius::same(RADIUS_PANEL),
+        egui::Stroke::new(1.0, SEPARATOR),
         egui::StrokeKind::Inside,
     );
     let graph = rect.shrink2(egui::vec2(8.0, 7.0));
     painter.line_segment(
         [graph.left_bottom(), graph.right_top()],
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(49, 62, 63)),
+        egui::Stroke::new(1.0, GRID),
     );
     let mut points = (0..=32)
         .map(|index| {
@@ -413,17 +413,17 @@ fn paint_curve(ui: &mut egui::Ui, interpolation: &KeyframeInterpolation) {
     }
     painter.add(egui::Shape::line(
         points,
-        egui::Stroke::new(2.0, TIMELINE_ACCENT),
+        egui::Stroke::new(2.0, ACCENT),
     ));
     if let KeyframeInterpolation::CubicBezier { x1, y1, x2, y2 } = interpolation {
         let p0 = graph.left_bottom();
         let p3 = graph.right_top();
         let p1 = egui::pos2(graph.left() + graph.width() * *x1 as f32, graph.bottom() - graph.height() * *y1 as f32);
         let p2 = egui::pos2(graph.left() + graph.width() * *x2 as f32, graph.bottom() - graph.height() * *y2 as f32);
-        painter.line_segment([p0, p1], egui::Stroke::new(1.0, egui::Color32::from_gray(160)));
-        painter.line_segment([p3, p2], egui::Stroke::new(1.0, egui::Color32::from_gray(160)));
-        painter.circle_filled(p1, 3.0, egui::Color32::WHITE);
-        painter.circle_filled(p2, 3.0, egui::Color32::WHITE);
+        painter.line_segment([p0, p1], egui::Stroke::new(1.0, TEXT_MUTED));
+        painter.line_segment([p3, p2], egui::Stroke::new(1.0, TEXT_MUTED));
+        painter.circle_filled(p1, 3.0, TEXTURE_TINT);
+        painter.circle_filled(p2, 3.0, TEXTURE_TINT);
     }
 }
 
@@ -440,9 +440,9 @@ fn property_lane(property: AnimationProperty) -> usize {
 
 fn property_color(property: AnimationProperty) -> egui::Color32 {
     match property {
-        AnimationProperty::PositionX | AnimationProperty::PositionY => egui::Color32::from_rgb(76, 205, 197),
-        AnimationProperty::ScaleX | AnimationProperty::ScaleY => egui::Color32::from_rgb(126, 181, 255),
-        AnimationProperty::RotationDegrees => egui::Color32::from_rgb(196, 144, 255),
-        AnimationProperty::Opacity => egui::Color32::from_rgb(241, 192, 101),
+        AnimationProperty::PositionX | AnimationProperty::PositionY => KEYFRAME_POSITION,
+        AnimationProperty::ScaleX | AnimationProperty::ScaleY => KEYFRAME_SCALE,
+        AnimationProperty::RotationDegrees => KEYFRAME_ROTATION,
+        AnimationProperty::Opacity => KEYFRAME_OPACITY,
     }
 }

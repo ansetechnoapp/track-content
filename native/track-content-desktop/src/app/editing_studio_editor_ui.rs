@@ -13,15 +13,8 @@ use super::{
 };
 use crate::editing_studio::{Comment, Workspace as StudioWorkspace};
 
-const PANEL_FILL: egui::Color32 = egui::Color32::from_rgb(25, 35, 37);
-const PANEL_STROKE: egui::Color32 = super::editing_studio_theme::STUDIO_BORDER;
-const TIMELINE_FILL: egui::Color32 = egui::Color32::from_rgb(22, 30, 33);
-const TIMELINE_CANVAS: egui::Color32 = egui::Color32::from_rgb(15, 22, 24);
-const ACCENT: egui::Color32 = super::editing_studio_theme::STUDIO_ACCENT;
-const TIMELINE_TEXT: egui::Color32 = egui::Color32::from_rgb(226, 236, 233);
-const VISIBILITY_TEXT: egui::Color32 = egui::Color32::from_rgb(218, 230, 227);
-const VISIBILITY_MUTED_TEXT: egui::Color32 = egui::Color32::from_rgb(169, 190, 185);
-const VISIBILITY_CHECK: egui::Color32 = egui::Color32::from_rgb(150, 222, 193);
+use super::editing_studio_theme::*;
+
 const STUDIO_VIEWS: [EditingStudioView; 5] = [
     EditingStudioView::TextAudio,
     EditingStudioView::FrameReview,
@@ -242,23 +235,23 @@ pub(super) fn studio_view_visibility_control(
     }
 
     let mut popup_style = ui.style().as_ref().clone();
-    popup_style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, VISIBILITY_TEXT);
-    popup_style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.5, VISIBILITY_CHECK);
+    popup_style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT);
+    popup_style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.5, ACCENT);
     popup_style.visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(82, 117, 109));
-    popup_style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(31, 67, 59);
-    popup_style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, VISIBILITY_TEXT);
-    popup_style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(31, 85, 70);
-    popup_style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, VISIBILITY_TEXT);
+        egui::Stroke::new(1.0, SEPARATOR);
+    popup_style.visuals.widgets.hovered.bg_fill = HOVER;
+    popup_style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, TEXT);
+    popup_style.visuals.widgets.active.bg_fill = ACTIVE;
+    popup_style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, TEXT);
     egui::Popup::menu(&button_response)
         .align(egui::RectAlign::BOTTOM_END)
         .width(328.0)
         .style(move |style: &mut egui::Style| *style = popup_style.clone())
         .frame(
             egui::Frame::new()
-                .fill(PANEL_FILL)
-                .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-                .corner_radius(egui::CornerRadius::same(8))
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(8)),
         )
         .show(|ui| {
@@ -272,7 +265,7 @@ pub(super) fn studio_view_visibility_control(
                     egui::RichText::new("Vues du Studio")
                         .size(15.0)
                         .strong()
-                        .color(VISIBILITY_TEXT),
+                        .color(TEXT),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -281,7 +274,7 @@ pub(super) fn studio_view_visibility_control(
                             visible_studio_views(workspace, editor_ui).len()
                         ))
                         .size(12.0)
-                        .color(VISIBILITY_MUTED_TEXT),
+                        .color(TEXT_MUTED),
                     );
                 });
             });
@@ -296,7 +289,7 @@ pub(super) fn studio_view_visibility_control(
                     &mut visible,
                     egui::RichText::new(studio_view_label(view))
                         .size(14.0)
-                        .color(VISIBILITY_TEXT),
+                        .color(TEXT),
                 );
                 if response.changed() && enabled {
                     editor_ui.set_studio_view_visibility_override(
@@ -310,7 +303,7 @@ pub(super) fn studio_view_visibility_control(
                     ui.label(
                         egui::RichText::new(status)
                             .size(12.5)
-                            .color(VISIBILITY_MUTED_TEXT),
+                            .color(TEXT_MUTED),
                     );
                 });
                 if view != EditingStudioView::Timeline {
@@ -335,15 +328,8 @@ pub(super) fn studio_view_visibility_control(
 }
 
 pub(super) fn apply_studio_theme(ui: &mut egui::Ui) {
-    let visuals = egui::Visuals::dark();
-    let style = ui.style_mut();
-    style.visuals = visuals;
-    style.visuals.selection.bg_fill = egui::Color32::from_rgb(27, 75, 64);
-    style.visuals.selection.stroke = egui::Stroke::new(1.0, ACCENT);
-    style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(27, 75, 64);
-    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, TIMELINE_TEXT);
-    style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(35, 52, 51);
-    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TIMELINE_TEXT);
+    let bound = fonts_bound(ui.ctx());
+    apply_visuals(ui.style_mut(), bound);
 }
 
 pub(super) fn render_editor_workspace(
@@ -409,8 +395,8 @@ pub(super) fn render_editor_workspace(
     } else {
         ui.add_space(8.0);
         egui::Frame::group(ui.style())
-            .fill(PANEL_FILL)
-            .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
+            .fill(PANEL)
+            .stroke(egui::Stroke::new(1.0, SEPARATOR))
             .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
                 ui.set_min_height(180.0);
@@ -514,39 +500,45 @@ fn render_view_navigation(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             let navigation_rect = ui.max_rect();
-            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.painter().rect_filled(
+                navigation_rect,
+                egui::CornerRadius::same(RADIUS_PANEL),
+                STRIP,
+            );
+            ui.painter().line_segment(
+                [
+                    navigation_rect.left_bottom(),
+                    navigation_rect.right_bottom(),
+                ],
+                egui::Stroke::new(1.0, SEPARATOR),
+            );
+            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.horizontal_wrapped(|ui| {
+                ui.add_space(6.0);
                 for (view, full_label, compact_label, detail, button_width) in entries {
                     let selected = editor_ui.view == view;
-                    let fill = if selected {
-                        egui::Color32::from_rgb(27, 75, 64)
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    };
-                    let color = if selected {
-                        egui::Color32::from_rgb(224, 248, 240)
-                    } else {
-                        egui::Color32::from_rgb(175, 192, 188)
-                    };
+                    let color = if selected { TEXT } else { TEXT_MUTED };
                     let label = if compact_labels {
                         compact_label
                     } else {
                         full_label
                     };
                     let response = ui.add(
-                        egui::Button::new(egui::RichText::new(label).color(color).strong())
-                            .fill(fill)
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                if selected {
-                                    ACCENT
-                                } else {
-                                    egui::Color32::TRANSPARENT
-                                },
-                            ))
-                            .corner_radius(egui::CornerRadius::same(6))
-                            .min_size(egui::vec2(button_width, 34.0)),
+                        egui::Button::new(egui::RichText::new(label).color(color))
+                            .frame(false)
+                            .min_size(egui::vec2(button_width, STRIP_HEIGHT)),
                     );
+                    if selected {
+                        let rect = response.rect;
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(rect.left() + 6.0, rect.bottom()),
+                                egui::pos2(rect.right() - 6.0, rect.bottom()),
+                            ],
+                            egui::Stroke::new(2.0, ACCENT),
+                        );
+                    }
                     if response.clicked() {
                         editor_ui.view = view;
                         editor_ui.design_board_open = false;
@@ -558,13 +550,6 @@ fn render_view_navigation(
                     });
                 }
             });
-            ui.painter().line_segment(
-                [
-                    navigation_rect.left_bottom(),
-                    navigation_rect.right_bottom(),
-                ],
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(39, 54, 56)),
-            );
         },
     )
     .response
@@ -641,9 +626,9 @@ fn frame_review_layout(
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(20, 29, 31))
-                    .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-                    .corner_radius(egui::CornerRadius::same(10))
+                    .fill(PANEL)
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
                         ui.set_min_size(egui::vec2(stage_inner_width, stage_inner_height));
@@ -711,7 +696,7 @@ fn frame_review_layout(
                 if grip.hovered() || grip.dragged() {
                     ACCENT
                 } else {
-                    PANEL_STROKE
+                    SEPARATOR
                 },
             ),
         );
@@ -723,9 +708,9 @@ fn frame_review_layout(
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 egui::Frame::new()
-                    .fill(PANEL_FILL)
-                    .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-                    .corner_radius(egui::CornerRadius::same(10))
+                    .fill(PANEL)
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                     .inner_margin(egui::Margin::same(14))
                     .show(ui, |ui| {
                         comments_panel_ui(ui, ctx, workspace, continue_to_agents)
@@ -750,9 +735,9 @@ fn board_inline_panel_ui(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(PANEL_FILL)
-                .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-                .corner_radius(egui::CornerRadius::same(8))
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.set_min_size(egui::vec2(
@@ -797,7 +782,7 @@ fn design_board_modal(
             ui.painter().rect_filled(
                 rect,
                 egui::CornerRadius::ZERO,
-                egui::Color32::from_black_alpha(132),
+                BACKDROP,
             );
             response
         })
@@ -816,9 +801,9 @@ fn design_board_modal(
             ui.set_min_size(panel_rect.size());
             ui.set_max_size(panel_rect.size());
             egui::Frame::new()
-                .fill(egui::Color32::from_rgb(20, 29, 31))
+                .fill(PANEL)
                 .stroke(egui::Stroke::new(1.0, ACCENT))
-                .corner_radius(egui::CornerRadius::same(10))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
                     ui.set_width(inner_width);
@@ -896,9 +881,9 @@ fn video_review_layout(
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         egui::Frame::new()
-                            .fill(egui::Color32::from_rgb(20, 29, 31))
-                            .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-                            .corner_radius(egui::CornerRadius::same(10))
+                            .fill(PANEL)
+                            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                            .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                             .inner_margin(egui::Margin::same(16))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -933,7 +918,7 @@ fn video_review_layout(
                         if grip.hovered() || grip.dragged() {
                             ACCENT
                         } else {
-                            PANEL_STROKE
+                            SEPARATOR
                         },
                     ),
                 );
@@ -945,9 +930,9 @@ fn video_review_layout(
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         egui::Frame::new()
-                            .fill(PANEL_FILL)
-                            .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-                            .corner_radius(egui::CornerRadius::same(10))
+                            .fill(PANEL)
+                            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                            .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                             .inner_margin(egui::Margin::same(14))
                             .show(ui, |ui| review_panel_ui(ui, workspace, ctx));
                     },
@@ -973,7 +958,7 @@ fn library_drawer(
     ctx.layer_painter(overlay).rect_filled(
         studio_bounds,
         egui::CornerRadius::ZERO,
-        egui::Color32::from_black_alpha(132),
+        BACKDROP,
     );
     let mut add_render_requested = false;
     let drawer_width = workspace
@@ -991,7 +976,7 @@ fn library_drawer(
             ui.set_width(drawer_width);
             ui.set_max_height((studio_bounds.bottom() - drawer_top - 8.0).max(120.0));
             egui::Frame::new()
-                .fill(egui::Color32::from_rgb(20, 29, 31))
+                .fill(PANEL)
                 .stroke(egui::Stroke::new(1.0, ACCENT))
                 .corner_radius(egui::CornerRadius::same(12))
                 .inner_margin(egui::Margin::same(14))
@@ -1026,9 +1011,9 @@ fn library_panel_ui(
 ) -> bool {
     let mut add_render_requested = false;
     egui::Frame::new()
-        .fill(PANEL_FILL)
-        .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-        .corner_radius(egui::CornerRadius::same(8))
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(11))
         .show(ui, |ui| {
             if let Some(height) = minimum_height {
@@ -1170,16 +1155,16 @@ fn editor_timeline_ui(
     height: f32,
 ) {
     egui::Frame::new()
-        .fill(TIMELINE_FILL)
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(47, 61, 64)))
-        .corner_radius(egui::CornerRadius::same(8))
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.spacing_mut().interact_size.y = 27.0;
             let toolbar = ui.horizontal_wrapped(|ui| {
                 ui.heading(
-                    egui::RichText::new("Pistes").color(egui::Color32::from_rgb(233, 239, 237)),
+                    egui::RichText::new("Pistes").color(TEXT),
                 );
                 ui.separator();
                 ui.label(
@@ -1189,20 +1174,20 @@ fn editor_timeline_ui(
                         "Aucune composition active"
                     })
                     .small()
-                    .color(egui::Color32::from_rgb(177, 190, 187)),
+                    .color(TEXT_MUTED),
                 );
                 ui.add_enabled(false, egui::Button::new("Annuler"));
                 ui.add_enabled(false, egui::Button::new("Rétablir"));
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(0, 107, 87))
-                    .corner_radius(egui::CornerRadius::same(5))
+                    .fill(ACCENT)
+                    .corner_radius(egui::CornerRadius::same(RADIUS_CLIP))
                     .inner_margin(egui::Margin::symmetric(11, 5))
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new("Sélection")
                                 .small()
                                 .strong()
-                                .color(egui::Color32::WHITE),
+                                .color(ON_ACCENT),
                         );
                     });
                 for tool in ["Lame", "Aimant", "Lier", "+ Piste"] {
@@ -1255,7 +1240,7 @@ fn paint_timeline(
     response: &egui::Response,
 ) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(4), TIMELINE_CANVAS);
+    painter.rect_filled(rect, egui::CornerRadius::same(4), CANVAS);
     let duration = workspace
         .current_version()
         .map_or(0.0, |version| version.duration_seconds());
@@ -1287,7 +1272,7 @@ fn paint_timeline(
     painter.rect_filled(
         egui::Rect::from_min_size(rect.min, egui::vec2(header_width, rect.height())),
         egui::CornerRadius::same(4),
-        egui::Color32::from_rgb(19, 27, 30),
+        GUTTER,
     );
     let tracks: [(&str, &str); 4] = [
         ("V2", "TITRES"),
@@ -1300,7 +1285,7 @@ fn paint_timeline(
         let x = timeline_left + timeline_width * ratio;
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(45, 58, 61)),
+            egui::Stroke::new(1.0, GRID),
         );
         if duration > 0.0 {
             let seconds = start + (end - start) * ratio as f64;
@@ -1309,7 +1294,7 @@ fn paint_timeline(
                 egui::Align2::LEFT_TOP,
                 format_timestamp(seconds),
                 egui::FontId::monospace(9.0),
-                egui::Color32::from_rgb(179, 192, 189),
+                TEXT_MUTED,
             );
         }
     }
@@ -1329,28 +1314,28 @@ fn paint_timeline(
             row,
             egui::CornerRadius::ZERO,
             if index % 2 == 0 {
-                egui::Color32::from_rgb(22, 31, 34)
+                CANVAS
             } else {
-                egui::Color32::from_rgb(25, 34, 37)
+                ROW_SELECTED
             },
         );
         painter.line_segment(
             [row.left_bottom(), row.right_bottom()],
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(49, 62, 64)),
+            egui::Stroke::new(1.0, SEPARATOR),
         );
         painter.text(
             egui::pos2(rect.left() + 12.0, row.center().y - 5.0),
             egui::Align2::LEFT_CENTER,
             *code,
             egui::FontId::proportional(12.0),
-            egui::Color32::from_rgb(228, 236, 233),
+            TEXT,
         );
         painter.text(
             egui::pos2(rect.left() + 39.0, row.center().y - 5.0),
             egui::Align2::LEFT_CENTER,
             *label,
             egui::FontId::proportional(9.0),
-            egui::Color32::from_rgb(153, 170, 166),
+            TEXT_MUTED,
         );
         for (label, x) in [
             ("Voir", rect.left() + header_width - 50.0),
@@ -1361,7 +1346,7 @@ fn paint_timeline(
                 egui::Align2::CENTER_CENTER,
                 label,
                 egui::FontId::proportional(7.0),
-                egui::Color32::from_rgb(102, 120, 118),
+                TEXT_DISABLED,
             );
         }
     }
@@ -1392,13 +1377,13 @@ fn paint_timeline(
         );
         painter.rect_filled(
             clip,
-            egui::CornerRadius::same(5),
-            egui::Color32::from_rgb(39, 66, 84),
+            egui::CornerRadius::same(RADIUS_CLIP),
+            CLIP_VIDEO_BODY,
         );
         painter.rect_stroke(
             clip,
-            egui::CornerRadius::same(5),
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(83, 119, 144)),
+            egui::CornerRadius::same(RADIUS_CLIP),
+            egui::Stroke::new(1.0, CLIP_VIDEO_HEAD),
             egui::StrokeKind::Inside,
         );
         let version_number = workspace
@@ -1409,7 +1394,7 @@ fn paint_timeline(
             egui::Align2::LEFT_TOP,
             format!("Rendu · Version {version_number} · lecture seule"),
             egui::FontId::proportional(10.0),
-            egui::Color32::from_rgb(230, 239, 238),
+            TEXT,
         );
     } else {
         painter.text(
@@ -1420,7 +1405,7 @@ fn paint_timeline(
             egui::Align2::LEFT_CENTER,
             "Sélectionnez un rendu dans Rendus pour afficher sa durée.",
             egui::FontId::proportional(10.0),
-            egui::Color32::from_rgb(151, 168, 165),
+            TEXT_MUTED,
         );
     }
 
@@ -1430,11 +1415,11 @@ fn paint_timeline(
         let seconds = comment.timestamp_us as f64 / 1_000_000.0;
         let x = timeline_left + ((seconds - start) * px_per_second) as f32;
         let color = if comments.iter().any(|item| item.status == "to_verify") {
-            egui::Color32::from_rgb(115, 180, 236)
+            COMMENT_TO_VERIFY
         } else if comments.iter().any(|item| item.status == "resolved") {
-            egui::Color32::from_rgb(91, 164, 126)
+            COMMENT_RESOLVED
         } else {
-            egui::Color32::from_rgb(238, 185, 77)
+            COMMENT_OPEN
         };
         let marker = [
             egui::pos2(x, marker_y - 5.0),
@@ -1452,7 +1437,7 @@ fn paint_timeline(
                 egui::Align2::LEFT_CENTER,
                 comments.len().to_string(),
                 egui::FontId::proportional(9.0),
-                egui::Color32::WHITE,
+                TEXT,
             );
         }
     }
@@ -1465,12 +1450,12 @@ fn paint_timeline(
                 egui::pos2(playhead_x, rect.top() + ruler_height - 1.0),
                 egui::pos2(playhead_x, rect.bottom()),
             ],
-            egui::Stroke::new(2.0, egui::Color32::from_rgb(28, 180, 143)),
+            egui::Stroke::new(2.0, PLAYHEAD),
         );
         painter.circle_filled(
             egui::pos2(playhead_x, rect.top() + ruler_height),
             4.0,
-            egui::Color32::from_rgb(28, 180, 143),
+            PLAYHEAD,
         );
     }
 

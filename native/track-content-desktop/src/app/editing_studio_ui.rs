@@ -1,7 +1,9 @@
 use std::time::{Duration, Instant};
 
 use super::editing_studio_render_ui::{StudioAction, apply_studio_action};
-use super::editing_studio_theme::STUDIO_CANVAS;
+use super::editing_studio_theme::{
+    ACCENT, APP_BG, ON_ACCENT, PANEL, SEPARATOR, TEXT, install_fonts,
+};
 use super::{Screen, TrackContentApp, egui};
 use crate::editing_studio::{AudioClipKind, Workspace as StudioWorkspace};
 
@@ -18,10 +20,11 @@ impl TrackContentApp {
         ctx: &egui::Context,
     ) -> (Option<egui::Rect>, bool, bool) {
         let studio_content_rect = ui.max_rect();
+        install_fonts(ctx);
         let central_panel_rect =
             egui::Frame::central_panel(&ui.style()).outer_rect(studio_content_rect);
         ui.painter()
-            .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, STUDIO_CANVAS);
+            .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, APP_BG);
         super::editing_studio_editor_ui::apply_studio_theme(ui);
         ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
         self.handle_studio_shortcuts(ctx);
@@ -274,14 +277,14 @@ impl TrackContentApp {
         if workspace.project_id.is_empty() {
             editor_ui.library_drawer_open = false;
             egui::Frame::group(ui.style())
-                .fill(egui::Color32::from_rgb(22, 31, 33))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 69, 70)))
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(
+                    super::editing_studio_theme::RADIUS_PANEL,
+                ))
                 .inner_margin(egui::Margin::same(24))
                 .show(ui, |ui| {
-                    ui.heading(
-                        egui::RichText::new("Choisissez un projet existant")
-                            .color(egui::Color32::from_rgb(231, 239, 236)),
-                    );
+                    ui.heading(egui::RichText::new("Choisissez un projet existant").color(TEXT));
                     ui.label("Le Studio reprend les projets du registre canonique.");
                     if ui.button("Ouvrir les projets").clicked() {
                         self.navigate_to_primary(Screen::Projects);
@@ -317,7 +320,7 @@ impl TrackContentApp {
             );
             if right_margin.is_positive() {
                 ui.painter()
-                    .rect_filled(right_margin, egui::CornerRadius::ZERO, STUDIO_CANVAS);
+                    .rect_filled(right_margin, egui::CornerRadius::ZERO, APP_BG);
             }
         }
         (reader_rect, popup_open, continue_to_agents)
@@ -423,7 +426,7 @@ fn studio_editor_label(ui: &mut egui::Ui) {
         egui::RichText::new("ÉDITEUR DE MONTAGE")
             .small()
             .strong()
-            .color(egui::Color32::from_rgb(105, 220, 191)),
+            .color(ACCENT),
     );
 }
 
@@ -555,7 +558,15 @@ fn composition_export_button(
         && !workspace.composition.dirty
         && !workspace.composition.saving
         && !workspace.composition.loading;
-    let button = ui.add_enabled(enabled, egui::Button::new("Exporter la timeline"));
+    let button = if enabled {
+        ui.add(
+            egui::Button::new(egui::RichText::new("Exporter la timeline").color(ON_ACCENT))
+                .fill(ACCENT)
+                .stroke(egui::Stroke::NONE),
+        )
+    } else {
+        ui.add_enabled(false, egui::Button::new("Exporter la timeline"))
+    };
     if button.clicked() {
         let _ = workspace.start_composition_render();
     }

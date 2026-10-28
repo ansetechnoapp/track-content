@@ -1,5 +1,9 @@
 # Maquettes de Track Content Desktop
 
+## Studio de montage — grammaire visuelle CapCut — 28 octobre 2026
+
+L’[inventaire code ↔ capture, les deux maquettes et la spécification de jetons](studio-capcut-visual-2026-10-28/README.md) préparent une vague purement visuelle sur les vues **Timeline** et **Texte & audio**. Les maquettes déterministes montrent les contrôles réels du produit avec la palette mesurée de la référence CapCut, sans ajouter ni renommer de commande. La police cible Inter n’est pas committée et attend une validation ; les maquettes emploient Segoe UI. Les captures natives de départ et les SHA-256 sont dans le dossier.
+
 ## Studio de montage — pastille compacte de relecture — 27 octobre 2026
 
 La [capture de référence, la première carte rejetée, les maquettes et les captures natives de deux vues](studio-review-notification-2026-10-27/README.md) documentent la pastille compacte au premier plan, collée au coin inférieur droit du viewport Studio. Les maquettes sont clairement séparées des PNG capturés dans le binaire compilé.

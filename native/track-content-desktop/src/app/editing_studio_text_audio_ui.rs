@@ -12,11 +12,8 @@ use crate::editing_studio::{
     TextToken, TextTreatment, TimingSource, Workspace as StudioWorkspace,
 };
 
-const PANEL: egui::Color32 = egui::Color32::from_rgb(25, 35, 37);
-const BORDER: egui::Color32 = super::editing_studio_theme::STUDIO_BORDER;
-const ACCENT: egui::Color32 = super::editing_studio_theme::STUDIO_ACCENT;
-const TEXT: egui::Color32 = egui::Color32::from_rgb(225, 235, 232);
-const MUTED: egui::Color32 = egui::Color32::from_rgb(158, 177, 173);
+use super::editing_studio_theme::*;
+
 const TEXT_AUDIO_TIMELINE_MIN_HEIGHT: f32 = 248.0;
 
 pub(super) fn text_audio_workbench_ui(
@@ -37,12 +34,12 @@ pub(super) fn text_audio_workbench_ui(
     }
 
     let compact = ui.available_width() < 1180.0;
-    ui.horizontal_wrapped(|ui| {
+    let band_shape = ui.painter().add(egui::Shape::Noop);
+    let band = ui.horizontal_wrapped(|ui| {
         ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
         if let Some(composition) = &workspace.composition.active {
-            ui.label(egui::RichText::new(&composition.name).small().color(MUTED));
+            ui.label(egui::RichText::new(&composition.name).small().color(TEXT_MUTED));
         }
-        ui.separator();
         if ui
             .add_enabled(
                 workspace.composition.can_undo(),
@@ -87,8 +84,20 @@ pub(super) fn text_audio_workbench_ui(
         } else {
             "Aucune composition"
         };
-        ui.label(egui::RichText::new(status).small().color(MUTED));
+        ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
     });
+    let band_rect = egui::Rect::from_min_max(
+        band.response.rect.left_top() - egui::vec2(10.0, 2.0),
+        band.response.rect.right_bottom() + egui::vec2(10.0, 4.0),
+    );
+    ui.painter().set(
+        band_shape,
+        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
+    );
+    ui.painter().line_segment(
+        [band_rect.left_bottom(), band_rect.right_bottom()],
+        egui::Stroke::new(1.0, SEPARATOR),
+    );
 
     if workspace.composition.active.is_none() {
         empty_workbench(ui, ctx, workspace);
@@ -109,7 +118,7 @@ pub(super) fn text_audio_workbench_ui(
             ui.label(
                 egui::RichText::new("Un panneau latéral à la fois")
                     .small()
-                    .color(MUTED),
+                    .color(TEXT_MUTED),
             );
         });
     }
@@ -212,8 +221,8 @@ pub(super) fn text_audio_workbench_ui(
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::drag());
     ui.painter().rect_filled(
         egui::Rect::from_center_size(splitter_rect.center(), egui::vec2(42.0, 3.0)),
-        egui::CornerRadius::same(2),
-        egui::Color32::from_rgb(79, 91, 91),
+        egui::CornerRadius::same(RADIUS_PANEL),
+        SEPARATOR,
     );
     if splitter.dragged() {
         let current = editor_ui
@@ -230,7 +239,7 @@ pub(super) fn text_audio_workbench_ui(
         .on_hover_text("Faire glisser pour redimensionner la partition temporelle");
     timeline_panel(ui, ctx, workspace, editor_ui, timeline_height);
     if let Some(error) = &workspace.composition.error {
-        ui.colored_label(egui::Color32::from_rgb(237, 145, 122), error);
+        ui.colored_label(ERROR, error);
     }
     if workspace.composition_render.running() {
         if let Some(render) = &workspace.composition_render.status {
@@ -244,7 +253,7 @@ pub(super) fn text_audio_workbench_ui(
 fn empty_workbench(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut StudioWorkspace) {
     egui::Frame::new()
         .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(28))
         .show(ui, |ui| {
@@ -283,7 +292,7 @@ fn empty_workbench(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut Studi
 fn panel(ui: &mut egui::Ui, id: &'static str, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -1766,7 +1775,7 @@ fn timeline_panel(
     );
     egui::Frame::new()
         .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(&mut child, |ui| {
@@ -1783,7 +1792,7 @@ fn timeline_panel(
                     .as_ref()
                     .map(|id| format!("Passage · {id}"));
                 if let Some(context) = selected_context {
-                    ui.label(egui::RichText::new(context).small().color(MUTED));
+                    ui.label(egui::RichText::new(context).small().color(TEXT_MUTED));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.small(format!(
@@ -1821,7 +1830,7 @@ fn timeline_panel(
                     painter.rect_filled(
                         ruler_rect,
                         egui::CornerRadius::ZERO,
-                        egui::Color32::from_rgb(31, 39, 41),
+                        CANVAS,
                     );
                     let step = if span > 90.0 { 10 } else { 5 };
                     for second in (0..=(span.ceil() as usize)).step_by(step) {
@@ -1832,14 +1841,14 @@ fn timeline_panel(
                                 egui::pos2(x, ruler_rect.top()),
                                 egui::pos2(x, ruler_rect.bottom()),
                             ],
-                            egui::Stroke::new(1.0, egui::Color32::from_rgb(58, 70, 71)),
+                            egui::Stroke::new(1.0, GRID),
                         );
                         painter.text(
                             egui::pos2(x + 4.0, ruler_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             format!("{second}s"),
-                            egui::FontId::proportional(9.0),
-                            MUTED,
+                            ui_font(ctx, TEXT_SMALL),
+                            TEXT_MUTED,
                         );
                     }
                     for (index, name) in rows.iter().enumerate() {
@@ -1851,17 +1860,13 @@ fn timeline_panel(
                         row_painter.rect_filled(
                             row,
                             egui::CornerRadius::ZERO,
-                            if index % 2 == 0 {
-                                egui::Color32::from_rgb(38, 43, 44)
-                            } else {
-                                egui::Color32::from_rgb(34, 39, 40)
-                            },
+                            if index % 2 == 0 { CANVAS } else { GUTTER },
                         );
                         row_painter.text(
                             egui::pos2(row.left() + 8.0, row.center().y),
                             egui::Align2::LEFT_CENTER,
                             *name,
-                            egui::FontId::proportional(10.0),
+                            ui_font(ctx, TEXT_SMALL),
                             TEXT,
                         );
                         if row_response.clicked() || row_response.dragged() {
@@ -1889,14 +1894,14 @@ fn timeline_panel(
                             );
                             row_painter.rect_filled(
                                 item_rect,
-                                egui::CornerRadius::same(3),
+                                egui::CornerRadius::same(RADIUS_CLIP),
                                 item.color,
                             );
                             row_painter.text(
                                 item_rect.left_center() + egui::vec2(4.0, 0.0),
                                 egui::Align2::LEFT_CENTER,
                                 &item.label,
-                                egui::FontId::proportional(9.0),
+                                ui_font(ctx, TEXT_SMALL),
                                 TEXT,
                             );
                             let response = ui.interact(
@@ -1924,7 +1929,7 @@ fn timeline_panel(
                                 * canvas_width;
                         row_painter.line_segment(
                             [egui::pos2(x, row.top()), egui::pos2(x, row.bottom())],
-                            egui::Stroke::new(2.0, egui::Color32::from_rgb(230, 94, 94)),
+                            egui::Stroke::new(2.0, PLAYHEAD),
                         );
                     }
                 });
@@ -1955,7 +1960,7 @@ fn timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<TimelineItem> 
                     label: passage.text.chars().take(26).collect(),
                     start: passage.start_us,
                     end: passage.end_us,
-                    color: egui::Color32::from_rgb(31, 100, 75),
+                    color: CLIP_TEXT_BODY,
                     passage_id: Some(passage.passage_id.clone()),
                     token_id: None,
                     clip_id: passage.linked_clip_ids.first().cloned(),
@@ -1983,7 +1988,7 @@ fn timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<TimelineItem> 
                     label: clip.text.chars().take(28).collect(),
                     start: clip.start_us,
                     end: clip.start_us + clip.duration_us,
-                    color: egui::Color32::from_rgb(24, 112, 129),
+                    color: CLIP_VIDEO_BODY,
                     passage_id: composition
                         .text_audio
                         .passages
@@ -2015,11 +2020,11 @@ fn timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<TimelineItem> 
                             .effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
                             + clip.duration_us,
                         color: if row == 4 {
-                            egui::Color32::from_rgb(77, 89, 55)
+                            PARTITION_VOICE_BODY
                         } else if row == 5 {
-                            egui::Color32::from_rgb(78, 67, 106)
+                            PARTITION_MUSIC_BODY
                         } else {
-                            egui::Color32::from_rgb(124, 77, 53)
+                            PARTITION_EFFECT_BODY
                         },
                         passage_id: composition
                             .text_audio

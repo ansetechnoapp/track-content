@@ -18,20 +18,8 @@ use crate::editing_studio::{
 #[path = "editing_studio_composition_ui/animation.rs"]
 mod animation;
 
-const PANEL: egui::Color32 = egui::Color32::from_rgb(20, 29, 31);
-const PANEL_ALT: egui::Color32 = egui::Color32::from_rgb(25, 35, 37);
-const CANVAS: egui::Color32 = egui::Color32::from_rgb(10, 15, 17);
-const BORDER: egui::Color32 = super::editing_studio_theme::STUDIO_BORDER;
-const ACCENT: egui::Color32 = super::editing_studio_theme::STUDIO_ACCENT;
-const TEXT: egui::Color32 = egui::Color32::from_rgb(225, 235, 232);
-const MUTED: egui::Color32 = egui::Color32::from_rgb(158, 177, 173);
-const TIMELINE_BG: egui::Color32 = egui::Color32::from_rgb(38, 38, 38);
-const TIMELINE_HEADER: egui::Color32 = egui::Color32::from_rgb(35, 35, 35);
-const TIMELINE_ROW: egui::Color32 = egui::Color32::from_rgb(43, 43, 43);
-const TIMELINE_ROW_ALT: egui::Color32 = egui::Color32::from_rgb(40, 40, 40);
-const TIMELINE_GRID: egui::Color32 = egui::Color32::from_rgb(57, 57, 57);
-const TIMELINE_ACCENT: egui::Color32 = egui::Color32::from_rgb(0, 182, 195);
-const TIMELINE_CLIP_FILL: egui::Color32 = egui::Color32::from_rgb(48, 63, 65);
+use super::editing_studio_theme::*;
+
 const TIMELINE_RESIZE_HANDLE_WIDTH: f32 = 44.0;
 const TIMELINE_RESIZE_HANDLE_HEIGHT: f32 = 10.0;
 const TIMELINE_RESIZE_HIT_WIDTH: f32 = 96.0;
@@ -68,7 +56,6 @@ fn timeline_visible_sidebars(editor_ui: &EditingStudioUiState, compact: bool) ->
 }
 
 fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState, compact: bool) {
-    ui.separator();
     for (panel, label, help) in [
         (
             EditingStudioCompositionPanel::Media,
@@ -83,21 +70,25 @@ fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSta
     ] {
         let (workspace_open, _) = timeline_visible_sidebars(editor_ui, compact);
         let selected = workspace_open && editor_ui.timeline_composition_panel == panel;
-        let fill = if selected {
-            egui::Color32::from_rgb(27, 75, 64)
-        } else {
-            PANEL_ALT
-        };
-        let border = if selected { ACCENT } else { BORDER };
-        if ui
+        let response = ui
             .add(
-                egui::Button::new(label)
-                    .fill(fill)
-                    .stroke(egui::Stroke::new(1.0, border)),
+                egui::Button::new(
+                    egui::RichText::new(label)
+                        .color(if selected { TEXT } else { TEXT_MUTED })
+                        .strong(),
+                )
+                .frame(false)
+                .min_size(egui::vec2(0.0, STRIP_HEIGHT - 8.0)),
             )
-            .on_hover_text(help)
-            .clicked()
-        {
+            .on_hover_text(help);
+        if selected {
+            ui.painter().hline(
+                response.rect.x_range(),
+                response.rect.bottom() + 2.0,
+                egui::Stroke::new(2.0, ACCENT),
+            );
+        }
+        if response.clicked() {
             if compact {
                 if selected {
                     editor_ui.timeline_workspace_panel_open = false;
@@ -125,21 +116,25 @@ fn timeline_panel_commands(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiSta
     }
 
     let (_, inspector_open) = timeline_visible_sidebars(editor_ui, compact);
-    let inspector_fill = if inspector_open {
-        egui::Color32::from_rgb(27, 75, 64)
-    } else {
-        PANEL_ALT
-    };
-    let inspector_border = if inspector_open { ACCENT } else { BORDER };
-    if ui
+    let inspector_response = ui
         .add(
-            egui::Button::new("Inspecteur")
-                .fill(inspector_fill)
-                .stroke(egui::Stroke::new(1.0, inspector_border)),
+            egui::Button::new(
+                egui::RichText::new("Inspecteur")
+                    .color(if inspector_open { TEXT } else { TEXT_MUTED })
+                    .strong(),
+            )
+            .frame(false)
+            .min_size(egui::vec2(0.0, STRIP_HEIGHT - 8.0)),
         )
-        .on_hover_text("Afficher ou masquer les propriétés de l’élément sélectionné")
-        .clicked()
-    {
+        .on_hover_text("Afficher ou masquer les propriétés de l’élément sélectionné");
+    if inspector_open {
+        ui.painter().hline(
+            inspector_response.rect.x_range(),
+            inspector_response.rect.bottom() + 2.0,
+            egui::Stroke::new(2.0, ACCENT),
+        );
+    }
+    if inspector_response.clicked() {
         if compact {
             if inspector_open {
                 editor_ui.timeline_workspace_panel_open = false;
@@ -174,7 +169,8 @@ pub(super) fn composition_editor_ui(
     let compact = ui.available_width() < 920.0;
     let preview_expanded = super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
 
-    ui.horizontal_wrapped(|ui| {
+    let band_shape = ui.painter().add(egui::Shape::Noop);
+    let band = ui.horizontal_wrapped(|ui| {
         let title = if expanded_timeline {
             "Timeline de composition"
         } else {
@@ -182,9 +178,8 @@ pub(super) fn composition_editor_ui(
         };
         ui.heading(egui::RichText::new(title).color(TEXT));
         if !compact && let Some(composition) = &workspace.composition.active {
-            ui.label(egui::RichText::new(&composition.name).small().color(MUTED));
+            ui.label(egui::RichText::new(&composition.name).small().color(TEXT_MUTED));
         }
-        ui.separator();
         if workspace.composition.active.is_none() || preview_expanded {
             let text_enabled = workspace.composition.active.is_some();
             super::editing_studio_rush_ui::add_clip_menu(ui, workspace, text_enabled);
@@ -234,20 +229,32 @@ pub(super) fn composition_editor_ui(
         };
         ui.label(egui::RichText::new(status).small().color(
             if workspace.composition.error.is_some() {
-                egui::Color32::from_rgb(237, 145, 122)
+                ERROR
             } else {
-                MUTED
+                TEXT_MUTED
             },
         ));
         if expanded_timeline && workspace.composition.active.is_some() && !preview_expanded {
             timeline_panel_commands(ui, editor_ui, compact);
         }
     });
+    let band_rect = egui::Rect::from_min_max(
+        band.response.rect.left_top() - egui::vec2(10.0, 2.0),
+        band.response.rect.right_bottom() + egui::vec2(10.0, 4.0),
+    );
+    ui.painter().set(
+        band_shape,
+        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
+    );
+    ui.painter().line_segment(
+        [band_rect.left_bottom(), band_rect.right_bottom()],
+        egui::Stroke::new(1.0, SEPARATOR),
+    );
 
     if let Some(render) = &workspace.composition_render.status {
         egui::Frame::new()
-            .fill(PANEL_ALT)
-            .stroke(egui::Stroke::new(1.0, BORDER))
+            .fill(PANEL)
+            .stroke(egui::Stroke::new(1.0, SEPARATOR))
             .corner_radius(egui::CornerRadius::same(7))
             .inner_margin(egui::Margin::symmetric(10, 7))
             .show(ui, |ui| {
@@ -268,7 +275,7 @@ pub(super) fn composition_editor_ui(
                     ui.add(egui::ProgressBar::new(render.progress.clamp(0.0, 1.0)).show_percentage());
                 }
                 if let Some(error) = &render.error {
-                    ui.colored_label(egui::Color32::from_rgb(237, 145, 122), error);
+                    ui.colored_label(ERROR, error);
                 }
                 if render.completed_version.is_some() {
                     ui.small("Le fichier vidéo et son reçu restent enregistrés dans le dossier du montage. La version est aussi disponible dans Bibliothèque → Rendus.");
@@ -277,7 +284,7 @@ pub(super) fn composition_editor_ui(
     }
 
     if let Some(error) = &workspace.composition.error {
-        ui.colored_label(egui::Color32::from_rgb(237, 145, 122), error);
+        ui.colored_label(ERROR, error);
         if workspace.composition.dirty
             && !workspace.composition.saving
             && ui.small_button("Réessayer la sauvegarde").clicked()
@@ -315,7 +322,7 @@ pub(super) fn composition_editor_ui(
         let mut start_from_selected = false;
         egui::Frame::new()
             .fill(PANEL)
-            .stroke(egui::Stroke::new(1.0, BORDER))
+            .stroke(egui::Stroke::new(1.0, SEPARATOR))
             .corner_radius(egui::CornerRadius::same(10))
             .inner_margin(egui::Margin::same(22))
             .show(ui, |ui| {
@@ -358,7 +365,7 @@ pub(super) fn composition_editor_ui(
                         ui.label(
                             egui::RichText::new("Aucun montage enregistré dans ce projet.")
                                 .small()
-                                .color(MUTED),
+                                .color(TEXT_MUTED),
                         );
                     } else {
                         ui.label(
@@ -366,7 +373,7 @@ pub(super) fn composition_editor_ui(
                                 "Choisis un montage dans la bibliothèque pour continuer.",
                             )
                             .small()
-                            .color(MUTED),
+                            .color(TEXT_MUTED),
                         );
                     }
                 });
@@ -439,7 +446,7 @@ pub(super) fn composition_editor_ui(
     content_ui.set_clip_rect(ui.clip_rect().intersect(content_rect));
     egui::Frame::new()
         .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .corner_radius(egui::CornerRadius::same(9))
         .inner_margin(egui::Margin::same(if compact { 8 } else { 12 }))
         .show(&mut content_ui, |ui| {
@@ -594,7 +601,7 @@ pub(super) fn composition_editor_ui(
 fn empty_state(ui: &mut egui::Ui, title: &str, detail: &str, action: Option<&str>) {
     egui::Frame::new()
         .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .corner_radius(egui::CornerRadius::same(9))
         .inner_margin(egui::Margin::same(22))
         .show(ui, |ui| {
@@ -646,8 +653,8 @@ fn composition_workspace_panel(
 ) {
     let panel_height = ui.available_height();
     egui::Frame::new()
-        .fill(PANEL_ALT)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .corner_radius(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -704,10 +711,14 @@ fn composition_workspace_panel(
 }
 
 fn composition_sequence_list(ui: &mut egui::Ui, editor: &mut CompositionEditorState) {
-    ui.label(egui::RichText::new("PISTES").small().strong().color(ACCENT));
+    ui.label(
+        egui::RichText::new("PISTES")
+            .font(bold_font(ui.ctx(), TEXT_PANEL_TITLE))
+            .color(ACCENT),
+    );
     ui.add_space(4.0);
     let Some(composition) = &editor.active else {
-        ui.label(egui::RichText::new("Aucun montage actif").color(MUTED));
+        ui.label(egui::RichText::new("Aucun montage actif").color(TEXT_MUTED));
         return;
     };
     let mut clips = Vec::new();
@@ -752,7 +763,7 @@ fn composition_sequence_list(ui: &mut egui::Ui, editor: &mut CompositionEditorSt
         ui.label(
             egui::RichText::new("Les pistes apparaîtront ici quand tu ajouteras des éléments.")
                 .small()
-                .color(MUTED),
+                .color(TEXT_MUTED),
         );
     } else {
         egui::ScrollArea::vertical()
@@ -859,7 +870,7 @@ pub(super) fn composition_assets_panel_ui(
                 };
                 let card = egui::Frame::new()
                     .fill(PANEL)
-                    .stroke(egui::Stroke::new(1.0, BORDER))
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
                     .corner_radius(egui::CornerRadius::same(6))
                     .inner_margin(egui::Margin::same(7))
                     .show(ui, |ui| {
@@ -886,7 +897,7 @@ pub(super) fn composition_assets_panel_ui(
                                         egui::Pos2::ZERO,
                                         egui::pos2(1.0, 1.0),
                                     ),
-                                    egui::Color32::WHITE,
+                                    TEXTURE_TINT,
                                 );
                             } else {
                                 let placeholder = match asset.kind {
@@ -898,8 +909,8 @@ pub(super) fn composition_assets_panel_ui(
                                     thumbnail_rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     placeholder,
-                                    egui::FontId::proportional(9.0),
-                                    MUTED,
+                                    ui_font(ui.ctx(), TEXT_SMALL),
+                                    TEXT_MUTED,
                                 );
                             }
                             ui.add_space(3.0);
@@ -1007,7 +1018,7 @@ pub(super) fn preview_panel(
                 .error()
                 .or(workspace.player_error.as_deref())
             {
-                ui.colored_label(egui::Color32::from_rgb(237, 145, 122), error);
+                ui.colored_label(ERROR, error);
             }
         } else {
             let (rect, _) = ui.allocate_exact_size(
@@ -1020,8 +1031,8 @@ pub(super) fn preview_panel(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Ajoute une vidéo pour démarrer l’aperçu",
-                egui::FontId::proportional(14.0),
-                MUTED,
+                ui_font(ui.ctx(), TEXT_BODY),
+                TEXT_MUTED,
             );
         }
         ui.add_space(6.0);
@@ -1252,7 +1263,7 @@ fn edit_selected_text(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     ui.horizontal(|ui| {
         ui.label("Couleur");
         let rgb = crate::editing_studio::parse_color(&clip.color_hex).unwrap_or([255, 255, 255]);
-        let mut color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        let mut color = color_from_rgb(rgb);
         if ui.color_edit_button_srgba(&mut color).changed() {
             clip.color_hex = format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b());
             changed = true;
@@ -1336,7 +1347,7 @@ fn edit_selected_image(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut S
     let asset = composition.asset(&clip.asset_id).cloned();
     ui.label(egui::RichText::new("IMAGE FIXE").small().strong());
     if let Some(asset) = &asset {
-        ui.label(egui::RichText::new(&asset.name).color(MUTED));
+        ui.label(egui::RichText::new(&asset.name).color(TEXT_MUTED));
         ui.small(format!("{} × {} px", asset.width, asset.height));
         workspace
             .composition
@@ -1397,7 +1408,7 @@ fn edit_selected_audio(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut S
             .strong(),
     );
     if let Some(asset) = &asset {
-        ui.label(egui::RichText::new(&asset.name).color(MUTED));
+        ui.label(egui::RichText::new(&asset.name).color(TEXT_MUTED));
         if let Some(path) = &asset.waveform_path {
             if let Some(texture) = workspace.composition.waveform_texture(&asset.asset_id) {
                 ui.add(egui::Image::new((
@@ -1547,20 +1558,16 @@ fn timeline_resize_handle(
 
     let active = response.hovered() || response.dragged();
     let border_color = if active {
-        TIMELINE_ACCENT
+        ACCENT
     } else {
-        TIMELINE_GRID
+        GRID
     };
-    let grip_color = if active {
-        egui::Color32::from_rgb(151, 211, 210)
-    } else {
-        egui::Color32::from_rgb(141, 165, 161)
-    };
+    let grip_color = if active { ACCENT } else { TEXT_MUTED };
     let painter = ui.painter();
-    painter.rect_filled(thumb_rect, egui::CornerRadius::same(4), TIMELINE_HEADER);
+    painter.rect_filled(thumb_rect, egui::CornerRadius::same(RADIUS_PANEL), GUTTER);
     painter.rect_stroke(
         thumb_rect,
-        egui::CornerRadius::same(4),
+        egui::CornerRadius::same(RADIUS_PANEL),
         egui::Stroke::new(1.0, border_color),
         egui::StrokeKind::Inside,
     );
@@ -1595,11 +1602,11 @@ fn draw_timeline_panel(
         egui::Sense::hover(),
     );
     let panel_painter = ui.painter_at(panel_rect);
-    panel_painter.rect_filled(panel_rect, egui::CornerRadius::ZERO, TIMELINE_BG);
+    panel_painter.rect_filled(panel_rect, egui::CornerRadius::ZERO, CANVAS);
     panel_painter.rect_stroke(
         panel_rect,
         egui::CornerRadius::ZERO,
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 54, 54)),
+        egui::Stroke::new(1.0, SEPARATOR),
         egui::StrokeKind::Inside,
     );
     let margin = if compact { 4.0 } else { 5.0 };
@@ -1621,7 +1628,7 @@ fn draw_timeline_panel(
         expanded,
     );
     let _controls_height = panel_ui.cursor().min.y - panel_top;
-    let ruler_height = 26.0;
+    let ruler_height = RULER_HEIGHT;
     let maximum_row_height = match (expanded, compact) {
         (true, false) => 88.0,
         (true, true) => 58.0,
@@ -1780,14 +1787,14 @@ fn paint_timeline_ruler(
     duration_seconds: f64,
 ) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, TIMELINE_HEADER);
+    painter.rect_filled(rect, egui::CornerRadius::ZERO, CANVAS);
     let scale = timeline_time_scale(rect, workspace, duration_seconds);
     painter.line_segment(
         [
             egui::pos2(scale.timeline_left, rect.top()),
             egui::pos2(scale.timeline_left, rect.bottom()),
         ],
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(61, 61, 61)),
+        egui::Stroke::new(1.0, SEPARATOR),
     );
     let fps = workspace
         .composition
@@ -1810,14 +1817,14 @@ fn paint_timeline_ruler(
                 egui::pos2(x, rect.top()),
                 egui::pos2(x, (rect.top() + 8.0).min(rect.bottom())),
             ],
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(92, 92, 92)),
+            egui::Stroke::new(1.0, TEXT_DISABLED),
         );
         painter.text(
             egui::pos2(x + 4.0, rect.top() + 4.0),
             egui::Align2::LEFT_TOP,
             format_timestamp(time),
-            egui::FontId::monospace(9.0),
-            egui::Color32::from_rgb(140, 140, 140),
+            mono_font(ctx, TEXT_MONO),
+            TEXT_MUTED,
         );
     }
 
@@ -1827,7 +1834,7 @@ fn paint_timeline_ruler(
             scale.timeline_left + ((playhead_seconds - scale.start) * scale.px_per_second) as f32;
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(245, 245, 245)),
+            egui::Stroke::new(1.5, PLAYHEAD),
         );
         painter.rect_filled(
             egui::Rect::from_min_max(
@@ -1835,7 +1842,7 @@ fn paint_timeline_ruler(
                 egui::pos2(x + 4.0, (rect.top() + 8.0).min(rect.bottom())),
             ),
             egui::CornerRadius::same(1),
-            egui::Color32::from_rgb(245, 245, 245),
+            PLAYHEAD,
         );
     }
     if (response.clicked() || response.dragged())
@@ -1903,7 +1910,7 @@ fn paint_timeline(
     composition_layers: bool,
 ) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::ZERO, TIMELINE_BG);
+    painter.rect_filled(rect, egui::CornerRadius::ZERO, CANVAS);
     let scale = timeline_time_scale(rect, workspace, duration_seconds);
     let TimelineTimeScale {
         timeline_left,
@@ -1954,30 +1961,24 @@ fn paint_timeline(
         painter.rect_filled(
             row_rect,
             egui::CornerRadius::ZERO,
-            if is_selected {
-                egui::Color32::from_rgb(47, 56, 57)
-            } else if index % 2 == 0 {
-                TIMELINE_ROW
-            } else {
-                TIMELINE_ROW_ALT
-            },
+            if is_selected { ROW_SELECTED } else { CANVAS },
         );
         if drop_row == Some(index) {
             painter.rect_filled(
                 row_rect,
                 egui::CornerRadius::ZERO,
-                egui::Color32::from_rgba_unmultiplied(0, 182, 195, 38),
+                alpha(ACCENT, 38),
             );
             painter.rect_stroke(
                 row_rect.shrink(1.0),
                 egui::CornerRadius::ZERO,
-                egui::Stroke::new(1.0, TIMELINE_ACCENT),
+                egui::Stroke::new(1.0, ACCENT),
                 egui::StrokeKind::Inside,
             );
         }
         painter.line_segment(
             [row_rect.left_bottom(), row_rect.right_bottom()],
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 57, 57)),
+            egui::Stroke::new(1.0, GRID),
         );
         paint_track_controls(&painter, rect.left(), row_top, row_height);
         let displayed_name = if composition_layers {
@@ -2000,8 +2001,8 @@ fn paint_timeline(
                 egui::pos2(rect.left() + 104.0, row_top + row_height * 0.5),
                 egui::Align2::LEFT_CENTER,
                 &displayed_name,
-                egui::FontId::proportional(9.0),
-                egui::Color32::from_rgb(199, 209, 207),
+                ui_font(ui.ctx(), TEXT_SMALL),
+                TEXT,
             );
         let track_response = ui.interact(
             egui::Rect::from_min_max(
@@ -2031,24 +2032,24 @@ fn paint_timeline(
             egui::pos2(rect.left(), row_top),
             egui::pos2(timeline_right, row_top + row_height),
         );
-        painter.rect_filled(row_rect, egui::CornerRadius::ZERO, TIMELINE_ROW_ALT);
+        painter.rect_filled(row_rect, egui::CornerRadius::ZERO, CANVAS);
         if drop_row == Some(index) {
             painter.rect_filled(
                 row_rect,
                 egui::CornerRadius::ZERO,
-                egui::Color32::from_rgba_unmultiplied(0, 182, 195, 38),
+                alpha(ACCENT, 38),
             );
             painter.rect_stroke(
                 row_rect.shrink(1.0),
                 egui::CornerRadius::ZERO,
-                egui::Stroke::new(1.0, TIMELINE_ACCENT),
+                egui::Stroke::new(1.0, ACCENT),
                 egui::StrokeKind::Inside,
             );
         } else {
             painter.rect_stroke(
                 row_rect.shrink(1.0),
                 egui::CornerRadius::ZERO,
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(64, 78, 79)),
+                egui::Stroke::new(1.0, SEPARATOR),
                 egui::StrokeKind::Inside,
             );
         }
@@ -2066,12 +2067,12 @@ fn paint_timeline(
                 } else {
                     format!("Piste {}", index + 1)
                 },
-                egui::FontId::proportional(9.0),
-                if drop_row == Some(index) { TEXT } else { MUTED },
+                ui_font(ui.ctx(), TEXT_SMALL),
+                if drop_row == Some(index) { TEXT } else { TEXT_MUTED },
             );
         painter.line_segment(
             [row_rect.left_bottom(), row_rect.right_bottom()],
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 57, 57)),
+            egui::Stroke::new(1.0, GRID),
         );
     }
     painter.line_segment(
@@ -2079,7 +2080,7 @@ fn paint_timeline(
             egui::pos2(timeline_left, rect.top()),
             egui::pos2(timeline_left, rect.bottom()),
         ],
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(61, 61, 61)),
+        egui::Stroke::new(1.0, SEPARATOR),
     );
 
     let fps = workspace
@@ -2100,7 +2101,7 @@ fn paint_timeline(
         let x = timeline_left + ((time - start) * px_per_second) as f32;
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, TIMELINE_GRID),
+            egui::Stroke::new(1.0, GRID),
         );
     }
 
@@ -2122,7 +2123,7 @@ fn paint_timeline(
                     start_us: clip.start_us,
                     duration_us: clip.duration_us,
                     row: track_row(track_layout, &clip.track_id),
-                    fill: TIMELINE_CLIP_FILL,
+                    fill: CLIP_VIDEO_BODY,
                     kind: TimelineClipKind::Video,
                     media: asset.map(|asset| TimelineClipMedia::Video {
                         asset_id: asset.asset_id.clone(),
@@ -2142,7 +2143,7 @@ fn paint_timeline(
                     start_us: clip.start_us,
                     duration_us: clip.duration_us,
                     row: track_row(track_layout, &clip.track_id),
-                    fill: egui::Color32::from_rgb(74, 57, 99),
+                    fill: CLIP_IMAGE_BODY,
                     kind: TimelineClipKind::Image,
                     media: asset.map(|asset| TimelineClipMedia::Image {
                         asset_id: asset.asset_id.clone(),
@@ -2157,7 +2158,7 @@ fn paint_timeline(
                 start_us: clip.start_us,
                 duration_us: clip.duration_us,
                 row: track_row(track_layout, &clip.track_id),
-                fill: egui::Color32::from_rgb(31, 91, 68),
+                fill: CLIP_TEXT_BODY,
                 kind: TimelineClipKind::Text,
                 media: None,
             }));
@@ -2170,7 +2171,7 @@ fn paint_timeline(
                     start_us: clip.start_us,
                     duration_us: clip.duration_us,
                     row: track_row(track_layout, &clip.track_id),
-                    fill: egui::Color32::from_rgb(50, 70, 86),
+                    fill: CLIP_AUDIO_BODY,
                     kind: TimelineClipKind::Audio,
                     media: asset.map(|asset| TimelineClipMedia::Audio {
                         asset_id: asset.asset_id.clone(),
@@ -2199,36 +2200,35 @@ fn paint_timeline(
         let id = egui::Id::new(("studio-composition-clip", clip.id.as_str()));
         let response = ui.interact(clip_rect, id, egui::Sense::click_and_drag());
         let selected = workspace.composition.selected_clip_id.as_deref() == Some(clip.id.as_str());
-        painter.rect_filled(clip_rect, egui::CornerRadius::same(2), clip.fill);
+        painter.rect_filled(clip_rect, egui::CornerRadius::same(RADIUS_CLIP), clip.fill);
         painter.rect_stroke(
             clip_rect,
-            egui::CornerRadius::same(2),
-            egui::Stroke::new(
-                1.0,
-                if selected {
-                    TIMELINE_ACCENT
-                } else {
-                    egui::Color32::from_rgb(66, 89, 91)
-                },
-            ),
+            egui::CornerRadius::same(RADIUS_CLIP),
+            egui::Stroke::new(1.0, if selected { ACCENT } else { SEPARATOR }),
             egui::StrokeKind::Inside,
         );
 
-        let header_height = (clip_rect.height() * 0.27).clamp(11.0, 15.0);
-        let header_rect = egui::Rect::from_min_max(
+        let head_height = 3.0;
+        let head_rect = egui::Rect::from_min_max(
             clip_rect.left_top(),
-            egui::pos2(clip_rect.right(), clip_rect.top() + header_height),
+            egui::pos2(clip_rect.right(), clip_rect.top() + head_height),
         );
-        let header_fill = if selected {
-            egui::Color32::from_rgb(0, 132, 146)
-        } else if matches!(clip.kind, TimelineClipKind::Text) {
-            egui::Color32::from_rgb(20, 105, 77)
-        } else if matches!(clip.kind, TimelineClipKind::Image) {
-            egui::Color32::from_rgb(93, 68, 125)
-        } else {
-            egui::Color32::from_rgb(0, 111, 123)
+        let head_fill = match clip.kind {
+            TimelineClipKind::Video => CLIP_VIDEO_HEAD,
+            TimelineClipKind::Image => CLIP_IMAGE_HEAD,
+            TimelineClipKind::Text => CLIP_TEXT_HEAD,
+            TimelineClipKind::Audio => CLIP_AUDIO_HEAD,
         };
-        painter.rect_filled(header_rect, egui::CornerRadius::ZERO, header_fill);
+        painter.rect_filled(
+            head_rect,
+            egui::CornerRadius {
+                nw: RADIUS_CLIP,
+                ne: RADIUS_CLIP,
+                sw: 0,
+                se: 0,
+            },
+            head_fill,
+        );
 
         let texture = match &clip.media {
             Some(TimelineClipMedia::Video {
@@ -2266,16 +2266,8 @@ fn paint_timeline(
             _ => None,
         };
         let inner_rect = egui::Rect::from_min_max(
-            egui::pos2(clip_rect.left() + 1.0, header_rect.bottom()),
-            egui::pos2(
-                clip_rect.right() - 1.0,
-                clip_rect.bottom()
-                    - if matches!(clip.kind, TimelineClipKind::Video) {
-                        5.0
-                    } else {
-                        1.0
-                    },
-            ),
+            egui::pos2(clip_rect.left() + 1.0, head_rect.bottom()),
+            egui::pos2(clip_rect.right() - 1.0, clip_rect.bottom() - 1.0),
         );
         painter.rect_filled(inner_rect, egui::CornerRadius::ZERO, clip.fill);
         if let Some(texture) = texture {
@@ -2292,7 +2284,7 @@ fn paint_timeline(
                             ),
                         );
                         let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-                        painter.image(texture.id(), tile, uv, egui::Color32::WHITE);
+                        painter.image(texture.id(), tile, uv, TEXTURE_TINT);
                         x += tile_width;
                     }
                 }
@@ -2301,29 +2293,10 @@ fn paint_timeline(
                         texture.id(),
                         inner_rect,
                         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                        egui::Color32::from_rgb(101, 193, 204),
+                        CLIP_AUDIO_HEAD,
                     );
                 }
                 TimelineClipKind::Text => {}
-            }
-        }
-        if matches!(clip.kind, TimelineClipKind::Video) {
-            let stripe = egui::Rect::from_min_max(
-                egui::pos2(clip_rect.left() + 1.0, clip_rect.bottom() - 5.0),
-                egui::pos2(clip_rect.right() - 1.0, clip_rect.bottom() - 1.0),
-            );
-            painter.rect_filled(stripe, egui::CornerRadius::ZERO, TIMELINE_ACCENT);
-            let mut x = stripe.left() + 2.0;
-            while x < stripe.right() - 1.0 {
-                let height = 1.5 + ((x * 7.0).round() as i32 % 4).unsigned_abs() as f32;
-                painter.line_segment(
-                    [
-                        egui::pos2(x, stripe.bottom()),
-                        egui::pos2(x, stripe.bottom() - height),
-                    ],
-                    egui::Stroke::new(0.7, egui::Color32::from_rgb(129, 235, 238)),
-                );
-                x += 4.0;
             }
         }
         if composition_layers {
@@ -2338,12 +2311,12 @@ fn paint_timeline(
                 px_per_second,
             );
         }
-        painter.with_clip_rect(header_rect).text(
-            header_rect.left_center() + egui::vec2(5.0, 0.0),
-            egui::Align2::LEFT_CENTER,
+        painter.with_clip_rect(clip_rect).text(
+            clip_rect.left_top() + egui::vec2(6.0, head_height + 2.0),
+            egui::Align2::LEFT_TOP,
             format!("{} · {}", clip.kind_label, clip.label),
-            egui::FontId::proportional(9.0),
-            egui::Color32::from_rgb(231, 248, 249),
+            ui_font(ui.ctx(), TEXT_SMALL),
+            TEXT,
         );
         if response.clicked() {
             if let Some(track) = track_layout.get(clip.row) {
@@ -2520,31 +2493,31 @@ fn paint_timeline(
                 );
                 let (fill, label) = match asset.kind {
                     CompositionAssetKind::Image => (
-                        egui::Color32::from_rgba_unmultiplied(151, 108, 199, 125),
+                        alpha(CLIP_IMAGE_HEAD, 125),
                         format!("IMAGE · {}", asset.name),
                     ),
                     CompositionAssetKind::Video => (
-                        egui::Color32::from_rgba_unmultiplied(0, 170, 185, 125),
+                        alpha(ACCENT, 125),
                         format!("VIDÉO · {}", asset.name),
                     ),
                     CompositionAssetKind::Audio => (
-                        egui::Color32::from_rgba_unmultiplied(73, 116, 151, 125),
+                        alpha(CLIP_AUDIO_HEAD, 125),
                         format!("AUDIO · {}", asset.name),
                     ),
                 };
-                painter.rect_filled(ghost_rect, egui::CornerRadius::same(2), fill);
+                painter.rect_filled(ghost_rect, egui::CornerRadius::same(RADIUS_CLIP), fill);
                 painter.rect_stroke(
                     ghost_rect,
-                    egui::CornerRadius::same(2),
-                    egui::Stroke::new(1.2, TIMELINE_ACCENT),
+                    egui::CornerRadius::same(RADIUS_CLIP),
+                    egui::Stroke::new(1.2, ACCENT),
                     egui::StrokeKind::Inside,
                 );
                 painter.with_clip_rect(ghost_rect).text(
                     ghost_rect.left_center() + egui::vec2(5.0, 0.0),
                     egui::Align2::LEFT_CENTER,
                     label,
-                    egui::FontId::proportional(9.0),
-                    egui::Color32::WHITE,
+                    ui_font(ui.ctx(), TEXT_SMALL),
+                    TEXTURE_TINT,
                 );
             }
         }
@@ -2558,7 +2531,7 @@ fn paint_timeline(
                 egui::pos2(x, rect.top() + 1.0),
                 egui::pos2(x, rect.bottom()),
             ],
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(245, 245, 245)),
+            egui::Stroke::new(1.5, PLAYHEAD),
         );
     }
     if (background_response.clicked() || background_response.dragged())
@@ -2620,7 +2593,7 @@ fn paint_timeline(
 
 fn paint_track_controls(painter: &egui::Painter, left: f32, top: f32, row_height: f32) {
     let y = top + row_height * 0.5;
-    let color = egui::Color32::from_rgb(154, 154, 154);
+    let color = TEXT_ICON;
     let stroke = egui::Stroke::new(1.1, color);
     for (index, width) in [13.0, 10.0, 7.0].into_iter().enumerate() {
         let y_offset = index as f32 * 4.0 - 4.0;
@@ -2768,8 +2741,8 @@ fn panel(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
 
 fn panel_with_margin(ui: &mut egui::Ui, margin: i8, add_contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
-        .fill(PANEL_ALT)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .corner_radius(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::same(margin))
         .show(ui, add_contents);

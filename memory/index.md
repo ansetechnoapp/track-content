@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-10-28 — [Studio : compréhension agent–utilisateur et cas pratiques](2026-10-28/studio-collaboration-cas-pratiques.md) : étude provisoire des parcours création/reprise, supports Mirinda/Pompéi et huit essais proposés, non exécutés. Aucune session Desktop active ; audit registre global non vérifié à cause de l’inventaire CapCut incompatible. Aucun montage modifié.
+
 - 2026-10-26 — [Clarification des résolutions locales](2026-10-26/local-preview-resolution-clarification.md) : la règle aperçu local basse résolution → master haute résolution existait déjà; portée cloud explicitée, limite du renderer Pixi storyboard notée et rendu 640 × 360 de `00000013` identifié comme aperçu uniquement. Réponse précédente corrigée; aucun master ni nouveau rendu créé.
 - 2026-10-26 — [Images Flow pour les agents](2026-10-26/google-flow-image-agents.md) : choix fournisseur inscrit au fichier 03, skill dédié et inspection CEF isolée par profil/projet, masquage des données de compte, états de connexion/quota et reprise; qualification connectée et limites détaillées dans le rapport.
 - 2026-10-26 — [Workflow GIMP contextuel pour les agents](2026-10-26/gimp-agent-workflow.md) : méthode de lecture du projet, manifeste d’intervention par scène, runner GIMP 3 headless et chaîne ImageMagick bloquée sur PNG GIMP vérifiés; le traitement réel attend une installation GIMP détectable.
