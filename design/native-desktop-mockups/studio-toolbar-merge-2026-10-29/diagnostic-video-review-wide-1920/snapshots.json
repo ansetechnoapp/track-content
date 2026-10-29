@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\AppData\\Local\\Temp\\codex-studio-toolbar-capture\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1080
+  },
+  "projectState": "active",
+  "projectTitle": "Expérience avec une bouteille Mirinda",
+  "executableSha256": "e000cb10b7f756e58992534d45920520fe522519caad84d9630d47dca92bff29",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-gFXN8h",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-toolbar-merge-2026-10-29\\diagnostic-video-review-wide-1920\\editing-studio-video.png",
+      "sha256": "8457ac3fd4f1cb4917258492bb8ca3bff57616798df73f4385124fd07ac232e2",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

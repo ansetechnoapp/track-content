@@ -102,7 +102,15 @@ export function parseStreamFrameRate(stream) {
 }
 
 export function isSupportedCompositionSchemaVersion(schemaVersion) {
-  return [1, 2, 3, 4, 5].includes(Number(schemaVersion));
+  return [1, 2, 3, 4, 5, 6].includes(Number(schemaVersion));
+}
+
+export function createTrackMutePredicate(composition) {
+  const mutedTrackIds = new Set((composition.tracks || [])
+    .filter((track) => track.muted === true)
+    .map((track) => String(track.track_id ?? track.trackId ?? "")));
+  return (clip) => clip.muted === true
+    || mutedTrackIds.has(String(clip.track_id ?? clip.trackId ?? ""));
 }
 
 export function resolveTextAudioAnchorTimeUs(composition, clipId, fallbackUs) {
@@ -470,6 +478,7 @@ async function prepare(args, runtime, desktop) {
 async function collectAudioTracks(prepared, runtime, signal) {
   const tracks = [];
   const probeCache = new Map();
+  const isTrackMuted = createTrackMutePredicate(prepared.composition);
   const treatments = new Map((prepared.composition.text_audio?.audio || [])
     .map((treatment) => [String(treatment.clip_id || ""), treatment]));
   const applyTreatment = (track, clipId) => {
@@ -487,6 +496,7 @@ async function collectAudioTracks(prepared, runtime, signal) {
     return stream?.codec_type === "audio" ? stream : null;
   }
   for (const clip of prepared.composition.video_clips || []) {
+    if (isTrackMuted(clip)) continue;
     const asset = prepared.assets.get(clip.asset_id);
     if (await audioStream(asset)) {
       const track = applyTreatment({
@@ -499,6 +509,7 @@ async function collectAudioTracks(prepared, runtime, signal) {
     }
   }
   for (const clip of prepared.composition.audio_clips || []) {
+    if (isTrackMuted(clip)) continue;
     const asset = prepared.assets.get(clip.asset_id);
     if (!await audioStream(asset)) fail("La piste « " + asset.name + " » ne contient plus d’audio décodable.");
     const track = applyTreatment({

@@ -28,6 +28,7 @@ pub enum PlayerMedia<'a> {
     Review(&'a Version),
     Composition {
         composition: &'a Composition,
+        edit_revision: u64,
         playhead_us: i64,
         playing: bool,
     },
@@ -101,6 +102,7 @@ pub struct Player {
     media_composition_id: Option<String>,
     composition_asset_urls: HashMap<String, (String, String)>,
     composition_stamp: Option<(String, u64, i64)>,
+    composition_edit_revision: Option<u64>,
     composition_playback_state: Option<bool>,
     composition_registration_rx: Option<Receiver<CompositionRegistrationMessage>>,
     composition_registration_stamp: Option<(String, u64, i64)>,
@@ -131,6 +133,7 @@ impl Default for Player {
             media_composition_id: None,
             composition_asset_urls: HashMap::new(),
             composition_stamp: None,
+            composition_edit_revision: None,
             composition_playback_state: None,
             composition_registration_rx: None,
             composition_registration_stamp: None,
@@ -187,6 +190,7 @@ impl Player {
         self.media_composition_id = None;
         self.composition_asset_urls.clear();
         self.composition_stamp = None;
+        self.composition_edit_revision = None;
         self.composition_playback_state = None;
         self.composition_failed_stamp = None;
         self.error = None;
@@ -196,6 +200,7 @@ impl Player {
     pub fn set_composition(
         &mut self,
         composition: &Composition,
+        edit_revision: u64,
         playhead_us: i64,
         playing: bool,
     ) -> Result<(), String> {
@@ -208,6 +213,7 @@ impl Player {
             self.composition_asset_urls.clear();
             self.media_version_id = None;
             self.composition_stamp = None;
+            self.composition_edit_revision = None;
             self.composition_playback_state = None;
             self.composition_failed_stamp = None;
             self.media_composition_id = Some(composition.composition_id.clone());
@@ -272,7 +278,9 @@ impl Player {
             }
             return Ok(());
         }
-        if self.composition_stamp.as_ref() == Some(&stamp) {
+        if self.composition_stamp.as_ref() == Some(&stamp)
+            && self.composition_edit_revision == Some(edit_revision)
+        {
             if self.composition_playback_state != Some(playing) {
                 self.command(if playing { "play" } else { "pause" }, None)?;
                 self.composition_playback_state = Some(playing);
@@ -288,9 +296,20 @@ impl Player {
         let manifest = serde_json::json!({
             "width": composition.width,
             "height": composition.height,
+            "projectId": composition.project_id,
+            "compositionId": composition.composition_id,
+            "revision": composition.revision,
+            "updatedAtMs": composition.updated_at_ms,
+            "editRevision": edit_revision,
             "fpsNum": composition.fps_num,
             "fpsDen": composition.fps_den,
             "durationUs": composition.duration_us(),
+            "tracks": composition.tracks.iter().map(|track| serde_json::json!({
+                "id": track.track_id,
+                "locked": track.locked,
+                "visible": track.visible,
+                "muted": track.muted
+            })).collect::<Vec<_>>(),
             "keyframes": &composition.keyframes,
             "textAudio": &composition.text_audio,
             "videoClips": composition.video_clips.iter().filter_map(|clip| {
@@ -373,9 +392,55 @@ impl Player {
         self.media_version_id = None;
         self.media_composition_id = Some(composition.composition_id.clone());
         self.composition_stamp = Some(stamp);
+        self.composition_edit_revision = Some(edit_revision);
         self.composition_playback_state = Some(playing);
         self.error = None;
         Ok(())
+    }
+
+    pub fn capture_composition_frame_png(
+        &mut self,
+        composition: &Composition,
+        edit_revision: u64,
+        timestamp_us: i64,
+    ) -> Result<Receiver<Result<Vec<u8>, String>>, String> {
+        let server = self
+            .server
+            .as_ref()
+            .ok_or("Le lecteur du Studio n’est pas démarré.")?;
+        let view = self
+            .view
+            .as_ref()
+            .filter(|_| self.page_ready.load(Ordering::SeqCst))
+            .ok_or("L’aperçu du montage n’est pas prêt pour la capture.")?;
+        let (capture_id, receiver) = server.request_frame_capture()?;
+        let capture_id_for_cancel = capture_id.clone();
+        let request = serde_json::json!({
+            "captureId":capture_id,
+            "timestampUs":timestamp_us.max(0),
+            "projectId":composition.project_id,
+            "compositionId":composition.composition_id,
+            "revision":composition.revision,
+            "updatedAtMs":composition.updated_at_ms,
+            "editRevision":edit_revision
+        });
+        let request = match serde_json::to_string(&request) {
+            Ok(request) => request,
+            Err(error) => {
+                server.cancel_frame_capture(&capture_id_for_cancel);
+                return Err(error.to_string());
+            }
+        };
+        let script = format!(
+            "(()=>{{const request={request};if(typeof window.tcCaptureCompositionFrame==='function')window.tcCaptureCompositionFrame(request);else fetch('/capture/'+encodeURIComponent(request.captureId),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{error:'Le moteur de capture n’est pas initialisé.'}})}}).catch(()=>{{}})}})();"
+        );
+        if let Err(error) = view.evaluate_script(&script) {
+            server.cancel_frame_capture(&capture_id_for_cancel);
+            return Err(format!(
+                "Impossible de lancer la capture de l’image : {error}"
+            ));
+        }
+        Ok(receiver)
     }
 
     fn start_composition_registration(
@@ -483,6 +548,7 @@ impl Player {
         }
         self.composition_asset_urls.clear();
         self.composition_stamp = None;
+        self.composition_edit_revision = None;
         self.composition_playback_state = None;
         self.composition_failed_stamp = None;
     }
@@ -502,6 +568,7 @@ impl Player {
             self.media_composition_id = None;
             self.composition_asset_urls.clear();
             self.composition_stamp = None;
+            self.composition_edit_revision = None;
             self.composition_playback_state = None;
             self.composition_failed_stamp = None;
             self.reader_was_active = false;
@@ -643,9 +710,10 @@ impl Player {
             PlayerMedia::Review(version) => self.set_media(version),
             PlayerMedia::Composition {
                 composition,
+                edit_revision,
                 playhead_us,
                 playing,
-            } => self.set_composition(composition, playhead_us, playing),
+            } => self.set_composition(composition, edit_revision, playhead_us, playing),
         };
         if let Err(error) = result {
             self.error = Some(error)
@@ -679,6 +747,14 @@ impl Player {
     }
     pub fn set_media(&mut self, _version: &Version) -> Result<(), String> {
         Err("La lecture WebView2 du Studio est disponible dans le logiciel Windows.".into())
+    }
+    pub fn capture_composition_frame_png(
+        &mut self,
+        _composition: &Composition,
+        _edit_revision: u64,
+        _timestamp_us: i64,
+    ) -> Result<Receiver<Result<Vec<u8>, String>>, String> {
+        Err("La capture WebView2 du Studio est disponible dans le logiciel Windows.".into())
     }
     pub fn command(&mut self, _name: &str, _value: Option<f64>) -> Result<(), String> {
         Ok(())

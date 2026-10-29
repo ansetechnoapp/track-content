@@ -1,0 +1,620 @@
+use super::*;
+
+pub(super) fn interact(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    track: &CompositionTrack,
+    left: f32,
+    top: f32,
+    row_height: f32,
+    share_mode: bool,
+    composition_layers: bool,
+    displayed_name: &str,
+) {
+    let center_y = top + row_height * 0.5;
+    let lock_response =
+        control_response(ui, track, "track-lock", left + 34.0, center_y, share_mode);
+    let eye_response = control_response(
+        ui,
+        track,
+        "track-visibility",
+        left + 53.0,
+        center_y,
+        share_mode,
+    );
+    let speaker_response =
+        control_response(ui, track, "track-mute", left + 73.0, center_y, share_mode);
+    let menu_response =
+        control_response(ui, track, "track-menu", left + 92.0, center_y, share_mode);
+
+    let (noun, definite, genitive) = if composition_layers {
+        ("calque", "le", "du")
+    } else {
+        ("piste", "la", "de la")
+    };
+    let lock_label = if track.locked {
+        format!("Déverrouiller {definite} {noun} « {displayed_name} »")
+    } else {
+        format!("Verrouiller {definite} {noun} « {displayed_name} »")
+    };
+    let visibility_label = if track.visible {
+        format!("Masquer {definite} {noun} « {displayed_name} »")
+    } else {
+        format!("Afficher {definite} {noun} « {displayed_name} »")
+    };
+    let mute_label = if track.muted {
+        format!("Activer le son {genitive} {noun} « {displayed_name} »")
+    } else {
+        format!("Couper le son {genitive} {noun} « {displayed_name} »")
+    };
+    let menu_label = format!("Actions {genitive} {noun} « {displayed_name} »");
+    for (response, label) in [
+        (&lock_response, lock_label.as_str()),
+        (&eye_response, visibility_label.as_str()),
+        (&speaker_response, mute_label.as_str()),
+        (&menu_response, menu_label.as_str()),
+    ] {
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, !share_mode, label)
+        });
+    }
+    let lock_response = lock_response.on_hover_text(if share_mode {
+        "Les commandes de piste sont indisponibles pendant la sélection de passages."
+    } else {
+        &lock_label
+    });
+    let eye_response = eye_response.on_hover_text(if share_mode {
+        "Les commandes de piste sont indisponibles pendant la sélection de passages."
+    } else {
+        &visibility_label
+    });
+    let speaker_response = speaker_response.on_hover_text(if share_mode {
+        "Les commandes de piste sont indisponibles pendant la sélection de passages."
+    } else {
+        &mute_label
+    });
+    let menu_response = menu_response.on_hover_text(if share_mode {
+        "Les commandes de piste sont indisponibles pendant la sélection de passages."
+    } else {
+        &menu_label
+    });
+
+    let popup_open = egui::Popup::is_id_open(ctx, egui::Popup::default_response_id(&menu_response));
+    paint_icons(
+        ui.painter(),
+        left,
+        top,
+        row_height,
+        track.locked,
+        track.visible,
+        track.muted,
+        if share_mode { TEXT_DISABLED } else { TEXT_ICON },
+        popup_open || menu_response.hovered(),
+    );
+
+    if share_mode {
+        return;
+    }
+
+    if lock_response.clicked() {
+        workspace.composition.select_track(&track.track_id);
+        apply_track_state(workspace, track, !track.locked, track.visible, track.muted);
+    } else if eye_response.clicked() {
+        workspace.composition.select_track(&track.track_id);
+        apply_track_state(workspace, track, track.locked, !track.visible, track.muted);
+    } else if speaker_response.clicked() {
+        workspace.composition.select_track(&track.track_id);
+        apply_track_state(workspace, track, track.locked, track.visible, !track.muted);
+    } else if menu_response.clicked() {
+        workspace.composition.select_track(&track.track_id);
+    }
+
+    let Some((track_index, track_count, can_delete)) = workspace
+        .composition
+        .active
+        .as_ref()
+        .and_then(|composition| {
+            Some((
+                composition.track_index(&track.track_id)?,
+                composition.tracks.len(),
+                composition.tracks.len() > 1 && !composition.track_has_clips(&track.track_id),
+            ))
+        })
+    else {
+        return;
+    };
+    let mut action = None;
+    egui::Popup::menu(&menu_response)
+        .align(egui::RectAlign::BOTTOM_START)
+        .width(236.0)
+        .frame(
+            egui::Frame::new()
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                .inner_margin(egui::Margin::same(8)),
+        )
+        .show(|menu| {
+            menu.set_min_width(236.0);
+            menu.set_max_width(236.0);
+            menu.spacing_mut().item_spacing.y = 4.0;
+            menu.spacing_mut().interact_size.y = 28.0;
+            menu.label(
+                egui::RichText::new(format!("Actions {genitive} {noun} · {displayed_name}"))
+                    .size(TEXT_PANEL_TITLE)
+                    .strong()
+                    .color(TEXT),
+            );
+            menu.separator();
+            if menu.button("Renommer…").clicked() {
+                action = Some(TrackMenuAction::Rename);
+                menu.close();
+            }
+            if menu
+                .add_enabled(track_index > 0, egui::Button::new("Déplacer vers le haut"))
+                .on_hover_text("Remonter cette piste dans l’ordre de composition.")
+                .clicked()
+            {
+                action = Some(TrackMenuAction::Move(track_index - 1));
+                menu.close();
+            }
+            if menu
+                .add_enabled(
+                    track_index + 1 < track_count,
+                    egui::Button::new("Déplacer vers le bas"),
+                )
+                .on_hover_text("Descendre cette piste dans l’ordre de composition.")
+                .clicked()
+            {
+                action = Some(TrackMenuAction::Move(track_index + 1));
+                menu.close();
+            }
+            menu.separator();
+            let delete_response = menu
+                .add_enabled(
+                    can_delete,
+                    egui::Button::new(format!("Supprimer {definite} {noun}")),
+                )
+                .on_hover_text(if can_delete {
+                    if composition_layers {
+                        "Supprimer ce calque vide. Cette action peut être annulée."
+                    } else {
+                        "Supprimer cette piste vide. Cette action peut être annulée."
+                    }
+                } else if track_count <= 1 {
+                    "La composition doit garder au moins une piste."
+                } else {
+                    if composition_layers {
+                        "Déplace les clips de ce calque avant de le supprimer."
+                    } else {
+                        "Déplace les clips de cette piste avant de la supprimer."
+                    }
+                });
+            if delete_response.clicked() {
+                action = Some(TrackMenuAction::Delete(track_index));
+                menu.close();
+            }
+        });
+
+    if let Some(action) = action {
+        match action {
+            TrackMenuAction::Rename => {
+                workspace.composition.begin_track_rename(&track.track_id);
+            }
+            TrackMenuAction::Move(index) => {
+                workspace.composition.apply_edit(TimelineEdit::MoveTrack {
+                    track_id: track.track_id.clone(),
+                    index,
+                });
+            }
+            TrackMenuAction::Delete(index) => {
+                let next_track_id = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .and_then(|composition| {
+                        composition
+                            .tracks
+                            .get(if index + 1 < composition.tracks.len() {
+                                index + 1
+                            } else {
+                                index.saturating_sub(1)
+                            })
+                            .map(|track| track.track_id.clone())
+                    });
+                if workspace.composition.apply_edit(TimelineEdit::DeleteTrack {
+                    track_id: track.track_id.clone(),
+                }) {
+                    workspace.composition.selected_track_id = next_track_id;
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn paint_placeholder(painter: &egui::Painter, left: f32, top: f32, row_height: f32) {
+    paint_icons(
+        painter, left, top, row_height, false, true, false, TEXT_ICON, false,
+    );
+}
+
+pub(super) fn rename_dialog(
+    ctx: &egui::Context,
+    composition: &mut CompositionEditorState,
+    composition_layers: bool,
+) {
+    let Some(track_id) = composition.track_rename_target.clone() else {
+        return;
+    };
+    let (noun, definite) = if composition_layers {
+        ("calque", "le")
+    } else {
+        ("piste", "la")
+    };
+    let Some(name) = composition.active.as_ref().and_then(|active| {
+        active
+            .tracks
+            .iter()
+            .find(|track| track.track_id == track_id)
+            .map(|track| track.name.clone())
+    }) else {
+        composition.cancel_track_rename();
+        return;
+    };
+    let mut open = true;
+    let mut submit = false;
+    let mut cancel = false;
+    egui::Window::new(format!("Renommer {definite} {noun}"))
+        .id(egui::Id::new(("studio-track-rename", track_id.as_str())))
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.label(format!("Nouveau nom de {noun} « {name} »"));
+            let response = ui.text_edit_singleline(&mut composition.track_rename_draft);
+            let invalid_name = composition.track_rename_draft.trim().is_empty()
+                || composition.track_rename_draft.trim().chars().count() > 80;
+            if invalid_name {
+                ui.colored_label(ERROR, "Saisis un nom de 1 à 80 caractères.");
+            }
+            let enter =
+                response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!invalid_name, egui::Button::new("Valider"))
+                    .clicked()
+                    || (!invalid_name && enter)
+                {
+                    submit = true;
+                }
+                if ui.button("Annuler").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if cancel || !open {
+        composition.cancel_track_rename();
+    } else if submit {
+        composition.finish_track_rename();
+    }
+}
+
+fn apply_track_state(
+    workspace: &mut StudioWorkspace,
+    track: &CompositionTrack,
+    locked: bool,
+    visible: bool,
+    muted: bool,
+) {
+    workspace
+        .composition
+        .apply_edit(TimelineEdit::SetTrackState {
+            track_id: track.track_id.clone(),
+            locked,
+            visible,
+            muted,
+        });
+}
+
+fn control_response(
+    ui: &mut egui::Ui,
+    track: &CompositionTrack,
+    id: &'static str,
+    x: f32,
+    y: f32,
+    disabled: bool,
+) -> egui::Response {
+    ui.interact(
+        egui::Rect::from_center_size(egui::pos2(x, y), egui::vec2(18.0, 24.0)),
+        egui::Id::new(("studio-track-action", track.track_id.as_str(), id)),
+        if disabled {
+            egui::Sense::hover()
+        } else {
+            egui::Sense::click()
+        },
+    )
+}
+
+fn paint_icons(
+    painter: &egui::Painter,
+    left: f32,
+    top: f32,
+    row_height: f32,
+    locked: bool,
+    visible: bool,
+    muted: bool,
+    base_color: egui::Color32,
+    menu_highlighted: bool,
+) {
+    let y = top + row_height * 0.5;
+    let marker_stroke = egui::Stroke::new(1.1, base_color);
+    for (index, width) in [13.0, 10.0, 7.0].into_iter().enumerate() {
+        let y_offset = index as f32 * 4.0 - 4.0;
+        painter.line_segment(
+            [
+                egui::pos2(left + 7.0, y + y_offset),
+                egui::pos2(left + 7.0 + width, y + y_offset),
+            ],
+            marker_stroke,
+        );
+    }
+
+    let lock_x = left + 34.0;
+    let lock_color = if locked { ACCENT } else { base_color };
+    let lock_stroke = egui::Stroke::new(1.1, lock_color);
+    painter.rect_stroke(
+        egui::Rect::from_min_max(
+            egui::pos2(lock_x - 4.0, y - 1.0),
+            egui::pos2(lock_x + 4.0, y + 5.0),
+        ),
+        egui::CornerRadius::same(1),
+        lock_stroke,
+        egui::StrokeKind::Inside,
+    );
+    painter.add(egui::Shape::line(
+        if locked {
+            vec![
+                egui::pos2(lock_x - 2.5, y - 1.0),
+                egui::pos2(lock_x - 2.5, y - 4.0),
+                egui::pos2(lock_x, y - 6.0),
+                egui::pos2(lock_x + 2.5, y - 4.0),
+                egui::pos2(lock_x + 2.5, y - 1.0),
+            ]
+        } else {
+            vec![
+                egui::pos2(lock_x - 2.5, y - 1.0),
+                egui::pos2(lock_x - 2.5, y - 4.0),
+                egui::pos2(lock_x, y - 6.0),
+                egui::pos2(lock_x + 2.5, y - 4.0),
+                egui::pos2(lock_x + 2.5, y - 2.5),
+            ]
+        },
+        lock_stroke,
+    ));
+
+    let eye_x = left + 53.0;
+    let eye_color = if visible { base_color } else { ACCENT };
+    let eye_stroke = egui::Stroke::new(1.1, eye_color);
+    painter.add(egui::Shape::line(
+        vec![
+            egui::pos2(eye_x - 6.0, y),
+            egui::pos2(eye_x - 3.0, y - 3.0),
+            egui::pos2(eye_x, y - 4.0),
+            egui::pos2(eye_x + 3.0, y - 3.0),
+            egui::pos2(eye_x + 6.0, y),
+            egui::pos2(eye_x + 3.0, y + 3.0),
+            egui::pos2(eye_x, y + 4.0),
+            egui::pos2(eye_x - 3.0, y + 3.0),
+            egui::pos2(eye_x - 6.0, y),
+        ],
+        eye_stroke,
+    ));
+    painter.circle_stroke(egui::pos2(eye_x, y), 1.5, eye_stroke);
+    if !visible {
+        painter.line_segment(
+            [
+                egui::pos2(eye_x - 6.0, y + 6.0),
+                egui::pos2(eye_x + 6.0, y - 6.0),
+            ],
+            eye_stroke,
+        );
+    }
+
+    let speaker_x = left + 73.0;
+    let speaker_color = if muted { ACCENT } else { base_color };
+    let speaker_stroke = egui::Stroke::new(1.1, speaker_color);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(speaker_x - 5.0, y - 2.0),
+            egui::pos2(speaker_x - 2.0, y - 2.0),
+            egui::pos2(speaker_x + 2.0, y - 5.0),
+            egui::pos2(speaker_x + 2.0, y + 5.0),
+            egui::pos2(speaker_x - 2.0, y + 2.0),
+            egui::pos2(speaker_x - 5.0, y + 2.0),
+        ],
+        speaker_color,
+        egui::Stroke::NONE,
+    ));
+    if muted {
+        painter.line_segment(
+            [
+                egui::pos2(speaker_x + 4.0, y - 3.0),
+                egui::pos2(speaker_x + 9.0, y + 3.0),
+            ],
+            speaker_stroke,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(speaker_x + 9.0, y - 3.0),
+                egui::pos2(speaker_x + 4.0, y + 3.0),
+            ],
+            speaker_stroke,
+        );
+    } else {
+        painter.add(egui::Shape::line(
+            vec![
+                egui::pos2(speaker_x + 4.0, y - 3.0),
+                egui::pos2(speaker_x + 6.0, y),
+                egui::pos2(speaker_x + 4.0, y + 3.0),
+            ],
+            speaker_stroke,
+        ));
+    }
+
+    let menu_center = egui::pos2(left + 92.0, y);
+    if menu_highlighted {
+        painter.rect_filled(
+            egui::Rect::from_center_size(menu_center, egui::vec2(18.0, 24.0)),
+            egui::CornerRadius::same(3),
+            HOVER,
+        );
+    }
+    for offset in [-3.0, 0.0, 3.0] {
+        painter.circle_filled(egui::pos2(left + 92.0, y + offset), 1.0, base_color);
+    }
+}
+
+enum TrackMenuAction {
+    Rename,
+    Move(usize),
+    Delete(usize),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render_controls(
+        ctx: &egui::Context,
+        workspace: &mut StudioWorkspace,
+        events: Vec<egui::Event>,
+    ) {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(180.0, 80.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let Some(track) = workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .and_then(|composition| composition.tracks.first())
+                        .cloned()
+                    else {
+                        return;
+                    };
+                    interact(
+                        ui,
+                        ctx,
+                        workspace,
+                        &track,
+                        0.0,
+                        0.0,
+                        40.0,
+                        false,
+                        false,
+                        &track.name,
+                    );
+                });
+            },
+        );
+    }
+
+    fn click_control(ctx: &egui::Context, workspace: &mut StudioWorkspace, x: f32) {
+        let position = egui::pos2(x, 20.0);
+        render_controls(ctx, workspace, vec![egui::Event::PointerMoved(position)]);
+        render_controls(
+            ctx,
+            workspace,
+            vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        render_controls(
+            ctx,
+            workspace,
+            vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn pointer_clicks_toggle_each_track_state_control_independently() {
+        let ctx = egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        workspace
+            .composition
+            .set_active(Composition::blank("project", "Timeline"), false);
+
+        click_control(&ctx, &mut workspace, 34.0);
+        let track = &workspace.composition.active.as_ref().unwrap().tracks[0];
+        assert!(track.locked);
+        assert!(track.visible);
+        assert!(!track.muted);
+
+        click_control(&ctx, &mut workspace, 53.0);
+        let track = &workspace.composition.active.as_ref().unwrap().tracks[0];
+        assert!(track.locked);
+        assert!(!track.visible);
+        assert!(!track.muted);
+
+        click_control(&ctx, &mut workspace, 73.0);
+        let track = &workspace.composition.active.as_ref().unwrap().tracks[0];
+        assert!(track.locked);
+        assert!(!track.visible);
+        assert!(track.muted);
+
+        click_control(&ctx, &mut workspace, 34.0);
+        click_control(&ctx, &mut workspace, 53.0);
+        click_control(&ctx, &mut workspace, 73.0);
+        let composition = workspace.composition.active.as_ref().unwrap();
+        let track = &composition.tracks[0];
+        assert!(!track.locked);
+        assert!(track.visible);
+        assert!(!track.muted);
+        assert_eq!(
+            workspace.composition.selected_track_id.as_deref(),
+            Some("track-1")
+        );
+        assert!(workspace.composition.dirty);
+    }
+
+    #[test]
+    fn pointer_click_on_track_menu_opens_its_popup_and_selects_the_track() {
+        let ctx = egui::Context::default();
+        let mut workspace = StudioWorkspace::default();
+        workspace
+            .composition
+            .set_active(Composition::blank("project", "Timeline"), false);
+        let popup_id =
+            egui::Id::new(("studio-track-action", "track-1", "track-menu")).with("popup");
+
+        click_control(&ctx, &mut workspace, 92.0);
+
+        assert!(egui::Popup::is_id_open(&ctx, popup_id));
+        assert_eq!(
+            workspace.composition.selected_track_id.as_deref(),
+            Some("track-1")
+        );
+    }
+}

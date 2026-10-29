@@ -197,10 +197,9 @@ impl TrackContentApp {
         let active_content = self.workspaces.panel.active_tab;
         if self.workspaces.panel.is_tab_open(active_content) {
             match active_content {
-                RightPanelTab::Home => {
+                RightPanelTab::Home | RightPanelTab::Agents => {
                     self.work_panel_home_contents(ui, open_history, &mut requested_tab);
                 }
-                RightPanelTab::Agents => self.agent_conversation_ui(ui, ctx),
                 RightPanelTab::Terminal => {
                     let panel_expanded = self.workspaces.panel.expanded;
                     let show_focus = !matches!(
@@ -297,7 +296,6 @@ impl TrackContentApp {
 
     fn work_panel_home_views(&self) -> Vec<RightPanelTab> {
         let mut views = vec![
-            RightPanelTab::Agents,
             RightPanelTab::Browser,
             RightPanelTab::Journal,
             RightPanelTab::Output,
@@ -491,7 +489,7 @@ impl TrackContentApp {
 fn work_panel_view_card(ui: &mut egui::Ui, tab: RightPanelTab) -> egui::Response {
     let description = match tab {
         RightPanelTab::Home => "Retrouver les vues et l’activité récente",
-        RightPanelTab::Agents => "Échanger avec les agents locaux",
+        RightPanelTab::Agents => "Accueil du panneau",
         RightPanelTab::Browser => "Ouvrir le navigateur intégré",
         RightPanelTab::Terminal => "Accéder aux sessions PowerShell",
         RightPanelTab::Journal => "Suivre le journal de /tools",
@@ -568,7 +566,6 @@ fn openable_work_panel_views(
     media_viewer_open: bool,
 ) -> Vec<RightPanelTab> {
     let mut views = vec![
-        RightPanelTab::Agents,
         RightPanelTab::Browser,
         RightPanelTab::Terminal,
         RightPanelTab::Journal,
@@ -593,7 +590,6 @@ mod tests {
         assert_eq!(
             openable_work_panel_views(false, false),
             [
-                RightPanelTab::Agents,
                 RightPanelTab::Browser,
                 RightPanelTab::Terminal,
                 RightPanelTab::Journal,
@@ -604,7 +600,6 @@ mod tests {
         assert_eq!(
             openable_work_panel_views(true, true),
             [
-                RightPanelTab::Agents,
                 RightPanelTab::Browser,
                 RightPanelTab::Terminal,
                 RightPanelTab::Journal,

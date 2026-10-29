@@ -170,6 +170,12 @@ tools/.codex-temp-*
 /design/native-desktop-mockups/**/observations/build-*/*.png
 /design/native-desktop-mockups/**/observations/build-*/**/*.png
 
+# Exécutables copiés à côté d'une maquette après un build de diagnostic. Un binaire
+# de 80 Mo dépasse le délai d'upload du receive-pack et fait échouer le push en 408,
+# puis alourdit chaque clone. L'exécutable se reconstruit depuis native/track-content-desktop ;
+# les audits texte voisins (snapshots.json, README.md) restent suivis.
+/design/native-desktop-mockups/**/post-build/diagnostic/
+
 # Bytecode Python partout (les environnements sont déjà couverts par /.venv-*/)
 __pycache__/
 *.pyc

@@ -1,5 +1,7 @@
 # Spécification — parcours d’approbation vers l’animation
 
+**Contrat archivé au 28 octobre 2026 :** les références à l’onglet et à l’ouverture de la conversation Agents décrivent l’ancienne interface. L’action actuelle prépare des fichiers de contexte locaux et n’envoie pas de message. Voir [`agent-context-share-2026-10-28`](../agent-context-share-2026-10-28/README.md).
+
 ## Écran et état vérifiés
 
 - Surface : `Screen::EditingStudio`, build natif actuellement chargé, fenêtre 1920 × 1005, `pixels_per_point = 1`.

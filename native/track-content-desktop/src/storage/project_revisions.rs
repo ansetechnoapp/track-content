@@ -79,7 +79,9 @@ impl Database {
         expected_tool_id: &str,
     ) -> Result<i64, String> {
         if expected_tool_id.trim().is_empty() {
-            return Err("L’identifiant du module associé à la révision est obligatoire.".to_owned());
+            return Err(
+                "L’identifiant du module associé à la révision est obligatoire.".to_owned(),
+            );
         }
         self.save_project_revision_inner(
             project_id,
@@ -173,9 +175,7 @@ impl Database {
             "updatedAt".to_owned(),
             Value::String(crate::media::now_iso8601()),
         );
-        if update_media_summary
-            && let Some(media) = next_object.get("media").cloned()
-        {
+        if update_media_summary && let Some(media) = next_object.get("media").cloned() {
             next_object.insert(
                 "classificationSummary".to_owned(),
                 crate::media::project_classification_summary_json(&media),

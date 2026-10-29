@@ -50,12 +50,32 @@
 
   function normalizeComposition(source) {
     const videoPlaybackRates = first(source, "videoPlaybackRates", "video_playback_rates", {}) || {};
+    const tracks = (first(source, "tracks", "tracks", []) || []).map((track) => ({
+      locked: Boolean(track.locked),
+      visible: first(track, "visible", "visible", true) !== false,
+      muted: first(track, "muted", "muted", false) === true,
+    }));
+    const trackState = (clip) => {
+      const trackIndex = Number(first(clip, "trackIndex", "track_index", 0));
+      const track = tracks[trackIndex] || {};
+      return {
+        trackIndex,
+        visible: first(clip, "visible", "visible", track.visible ?? true) !== false,
+        muted: first(clip, "muted", "muted", track.muted ?? false) === true,
+      };
+    };
     return {
       width: Number(source.width),
       height: Number(source.height),
+      projectId: first(source, "projectId", "project_id", ""),
+      compositionId: first(source, "compositionId", "composition_id", ""),
+      revision: Number(source.revision || 0),
+      updatedAtMs: Number(first(source, "updatedAtMs", "updated_at_ms", 0)),
+      editRevision: Number(first(source, "editRevision", "edit_revision", 0)),
       durationUs: Number(first(source, "durationUs", "duration_us", 0)),
       fpsNum: Number(first(source, "fpsNum", "fps_num", 30)),
       fpsDen: Number(first(source, "fpsDen", "fps_den", 1)),
+      tracks,
       textAudio: normalizeTextAudio(first(source, "textAudio", "text_audio", {})),
       keyframes: (source.keyframes || []).map((key) => ({
         id: first(key, "id", "keyframe_id", ""),
@@ -73,7 +93,7 @@
         sourceInUs: Number(first(clip, "sourceInUs", "source_in_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
         playbackRate: Number(first(clip, "playbackRate", "playback_rate", videoPlaybackRates[first(clip, "id", "clip_id", "")] ?? 1)),
-        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
+        ...trackState(clip),
         sourceFpsNum: Number(first(clip, "sourceFpsNum", "source_fps_num", 0)),
         sourceFpsDen: Number(first(clip, "sourceFpsDen", "source_fps_den", 0)),
       })),
@@ -82,7 +102,7 @@
         text: clip.text || "",
         startUs: Number(first(clip, "startUs", "start_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
-        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
+        ...trackState(clip),
         fontSizePx: Number(first(clip, "fontSizePx", "font_size_px", 56)),
         color: clip.color || clip.color_hex || "#ffffff",
         xPercent: Number(first(clip, "xPercent", "x_percent", 50)),
@@ -98,7 +118,7 @@
         startUs: Number(first(clip, "startUs", "start_us", 0)),
         sourceInUs: Number(first(clip, "sourceInUs", "source_in_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
-        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
+        ...trackState(clip),
         gain: Number(clip.gain === undefined ? 1 : clip.gain),
         fadeInUs: Number(first(clip, "fadeInUs", "fade_in_us", 0)),
         fadeOutUs: Number(first(clip, "fadeOutUs", "fade_out_us", 0)),
@@ -109,7 +129,7 @@
         url: clip.url || "",
         startUs: Number(first(clip, "startUs", "start_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
-        trackIndex: Number(first(clip, "trackIndex", "track_index", 0)),
+        ...trackState(clip),
       })),
     };
   }
@@ -726,7 +746,8 @@
     async function updateImages(timeUs) {
       const currentComposition = composition;
       const clips = currentComposition.imageClips
-        .filter((clip) => timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs)
+        .filter((clip) => clip.visible !== false
+          && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs)
         .sort((left, right) => right.trackIndex - left.trackIndex);
       clearImages(new Set(clips.map((clip) => clip.id)));
       const loaded = await Promise.all(clips.map((clip) => loadImage(clip)));
@@ -762,7 +783,8 @@
         if (runtime.sprite) runtime.sprite.visible = false;
       }
       clearImages(new Set(composition.imageClips
-        .filter((clip) => nextTimeUs >= clip.startUs && nextTimeUs < clip.startUs + clip.durationUs)
+        .filter((clip) => clip.visible !== false
+          && nextTimeUs >= clip.startUs && nextTimeUs < clip.startUs + clip.durationUs)
         .map((clip) => clip.id)));
       if (!Number.isInteger(composition.width) || !Number.isInteger(composition.height)
         || composition.width < 1 || composition.height < 1) {
@@ -850,7 +872,8 @@
     function updateText(timeUs) {
       for (const runtime of textSprites) {
         const { clip, wrapper, baseX, baseY, blockMask, blockBounds, tokenNodes } = runtime;
-        const visible = Boolean(clip.text) && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
+        const visible = clip.visible !== false && Boolean(clip.text)
+          && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
         wrapper.visible = visible;
         applyAnimatedTransform(wrapper, clip, timeUs, baseX, baseY, 1, 1);
         const block = textAnimationValues(clip, timeUs, [{ kind: "block", id: null }]);
@@ -881,7 +904,7 @@
       for (const clip of activeVideos) {
         const runtime = videoRuntimes.get(clip.id);
         if (!runtime?.sprite) continue;
-        runtime.sprite.visible = true;
+        runtime.sprite.visible = clip.visible !== false;
         runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 0);
         updateVideoTransform(runtime, clip, timeUs);
         if (runtime.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
@@ -938,7 +961,7 @@
         if (!isCurrentPreview(request)) return;
         if (runtime.texture) runtime.texture.source.update();
         containVideo(runtime);
-        if (runtime.sprite) runtime.sprite.visible = true;
+        if (runtime.sprite) runtime.sprite.visible = clip.visible !== false;
       }));
       if (!isCurrentPreview(request)) return;
       await renderPreviewFrame(request.shouldPlay ? lastTimeUs : request.timeUs);
@@ -1013,7 +1036,7 @@
         if (runtime.texture) runtime.texture.source.update();
         containVideo(runtime);
         if (runtime.sprite) {
-          runtime.sprite.visible = true;
+          runtime.sprite.visible = clip.visible !== false;
           runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 0);
         }
       }

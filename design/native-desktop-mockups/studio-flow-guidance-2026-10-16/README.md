@@ -1,5 +1,7 @@
 # Parcours clair vers l’animation — 16 octobre 2026
 
+**Archive historique :** l’accès **Ouvrir la conversation Agents** décrit ci-dessous a été retiré le 28 octobre 2026. Le Studio propose désormais le partage local d’un instant ou d’une sélection, sans envoi automatique; voir [`agent-context-share-2026-10-28`](../agent-context-share-2026-10-28/README.md).
+
 ## Demande
 
 L’utilisateur ne savait pas ce que faisait le bouton rouge après le clic et pensait que le champ **Commentaires** (flèche verte) était obligatoire pour passer à la suite.

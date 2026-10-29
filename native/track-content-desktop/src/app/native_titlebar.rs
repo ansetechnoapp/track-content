@@ -19,6 +19,8 @@ pub(super) struct ActionButtonState<'a> {
     pub(super) browser_selected: bool,
     pub(super) show_context_and_panels: bool,
     pub(super) context_selected: bool,
+    pub(super) context_message_visible: bool,
+    pub(super) context_message_error: bool,
     pub(super) right_panel_active: bool,
     pub(super) right_panel_enabled: bool,
     pub(super) right_panel_tooltip: &'a str,
@@ -63,15 +65,42 @@ pub(super) fn workspace_action_buttons_ui(
     };
 
     if state.show_context_and_panels {
+        let context_tooltip = if state.context_message_error {
+            "Messages du Studio — échec du rendu. Ouvrir Contexte actif."
+        } else if state.context_message_visible {
+            "Messages du Studio — ouvrir Contexte actif."
+        } else {
+            "Contexte actif"
+        };
         let context_response = crate::shell_icons::icon_button(
             ui,
             crate::shell_icons::Icon::Context,
             state.context_selected,
             true,
-            "Contexte actif",
+            context_tooltip,
             button_size,
             state.context_selected.then_some(active_color),
         );
+        if state.context_message_visible {
+            let badge_center = egui::pos2(
+                context_response.rect.right() - 5.5,
+                context_response.rect.top() + 6.0,
+            );
+            if state.context_message_error {
+                ui.painter()
+                    .circle_filled(badge_center, 5.5, egui::Color32::from_rgb(174, 48, 44));
+                ui.painter().text(
+                    badge_center,
+                    egui::Align2::CENTER_CENTER,
+                    "!",
+                    egui::FontId::proportional(8.0),
+                    egui::Color32::WHITE,
+                );
+            } else {
+                ui.painter()
+                    .circle_filled(badge_center, 4.5, crate::ui_theme::accent(ui));
+            }
+        }
         responses.context_anchor = Some(context_response.rect);
         responses.context_hovered = context_response.hovered();
         responses.context_clicked = context_response.clicked();

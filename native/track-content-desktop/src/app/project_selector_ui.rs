@@ -33,6 +33,7 @@ pub(super) fn active_project_sidebar(
     active_project_id: &str,
     active_project_title: &str,
     search_query: &mut String,
+    draw_global_workspace_selector: impl FnOnce(&mut egui::Ui),
 ) -> Option<crate::storage::ProjectRegistryProjection> {
     if !panel_open {
         return None;
@@ -72,6 +73,9 @@ pub(super) fn active_project_sidebar(
                 .inner_margin(egui::Margin::symmetric(12, 10)),
         )
         .show(ctx, |ui| {
+            draw_global_workspace_selector(ui);
+            ui.add_space(8.0);
+
             let accent = ui.visuals().hyperlink_color;
             let muted_text = ui.visuals().widgets.noninteractive.fg_stroke.color;
             let primary_text = ui.visuals().widgets.inactive.fg_stroke.color;

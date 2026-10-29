@@ -21,6 +21,7 @@ pub(super) fn text_audio_workbench_ui(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
+    project_title: &str,
 ) -> Option<egui::Rect> {
     if editor_ui.text_audio_ui_project_id != workspace.project_id {
         editor_ui
@@ -34,61 +35,133 @@ pub(super) fn text_audio_workbench_ui(
     }
 
     let compact = ui.available_width() < 920.0;
+    #[cfg(windows)]
+    let inline_navigation =
+        super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
+    #[cfg(not(windows))]
+    let inline_navigation = false;
+    #[cfg(windows)]
+    let navigation_header_in_previous_row = !inline_navigation
+        && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(workspace, editor_ui);
+    #[cfg(not(windows))]
+    let navigation_header_in_previous_row = false;
+    #[cfg(windows)]
+    let separate_common_toolbar = ui.available_width() < 920.0;
+    let band_bounds = ui.available_rect_before_wrap();
     let band_shape = ui.painter().add(egui::Shape::Noop);
-    let band = ui.horizontal_wrapped(|ui| {
-        ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
-        if let Some(composition) = &workspace.composition.active {
-            ui.label(egui::RichText::new(&composition.name).small().color(TEXT_MUTED));
-        }
-        if ui
-            .add_enabled(
-                workspace.composition.can_undo(),
-                egui::Button::new("Annuler"),
+    let band = ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.horizontal_wrapped(|ui| {
+            #[cfg(windows)]
+            {
+                if !editor_ui.design_board_open && !navigation_header_in_previous_row {
+                    if inline_navigation {
+                        super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
+                    } else {
+                        super::editing_studio_ui::studio_project_heading(ui, project_title);
+                    }
+                    ui.separator();
+                }
+            }
+            #[cfg(windows)]
+            if inline_navigation {
+                super::editing_studio_editor_ui::render_studio_view_navigation_inline(
+                    ui, workspace, editor_ui,
+                );
+            }
+            if !inline_navigation && !navigation_header_in_previous_row {
+                ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
+            }
+            if inline_navigation || navigation_header_in_previous_row {
+                super::editing_studio_composition_ui::composition_selector(
+                    ui,
+                    &mut workspace.composition,
+                );
+            } else if let Some(composition) = &workspace.composition.active {
+                ui.label(
+                    egui::RichText::new(&composition.name)
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            }
+            if ui
+                .add_enabled(
+                    workspace.composition.can_undo(),
+                    egui::Button::new("Annuler"),
+                )
+                .clicked()
+            {
+                workspace.composition.undo();
+            }
+            if ui
+                .add_enabled(
+                    workspace.composition.can_redo(),
+                    egui::Button::new("Rétablir"),
+                )
+                .clicked()
+            {
+                workspace.composition.redo();
+            }
+            ui.add_enabled(
+                workspace.composition.dirty && !workspace.composition.saving,
+                egui::Button::new("Enregistrer"),
             )
             .clicked()
-        {
-            workspace.composition.undo();
+            .then(|| workspace.composition.retry_save());
+            let status = if workspace.composition.loading {
+                "Chargement…"
+            } else if workspace.composition.saving {
+                "Sauvegarde…"
+            } else if workspace.composition.dirty {
+                "Modifications à enregistrer"
+            } else if workspace.composition.active.is_some() {
+                "Enregistré"
+            } else {
+                "Aucune composition"
+            };
+            ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
+            #[cfg(windows)]
+            if !editor_ui.design_board_open && !separate_common_toolbar {
+                ui.separator();
+                let action_order = if inline_navigation {
+                    super::editing_studio_ui::StudioActionOrder::Wide
+                } else {
+                    super::editing_studio_ui::StudioActionOrder::Compact
+                };
+                super::editing_studio_ui::studio_action_bar(
+                    ui,
+                    workspace,
+                    editor_ui,
+                    ctx,
+                    true,
+                    action_order,
+                    false,
+                );
+            }
+        });
+        #[cfg(windows)]
+        if !editor_ui.design_board_open && separate_common_toolbar {
+            ui.horizontal_wrapped(|ui| {
+                let action_row_width = ui.available_width();
+                ui.set_width(action_row_width);
+                super::editing_studio_ui::studio_action_bar(
+                    ui,
+                    workspace,
+                    editor_ui,
+                    ctx,
+                    true,
+                    super::editing_studio_ui::StudioActionOrder::Compact,
+                    true,
+                );
+            });
         }
-        if ui
-            .add_enabled(
-                workspace.composition.can_redo(),
-                egui::Button::new("Rétablir"),
-            )
-            .clicked()
-        {
-            workspace.composition.redo();
-        }
-        ui.add_enabled(
-            workspace.composition.dirty && !workspace.composition.saving,
-            egui::Button::new("Enregistrer"),
-        )
-        .clicked()
-        .then(|| workspace.composition.retry_save());
-        if workspace.composition.active.is_some()
-            && !workspace.composition_render.running()
-            && ui.button("▶ Rendre la vidéo").clicked()
-        {
-            let _ = workspace.start_composition_render();
-        } else if workspace.composition_render.running() && ui.button("Annuler le rendu").clicked()
-        {
-            workspace.cancel_composition_render();
-        }
-        let status = if workspace.composition.loading {
-            "Chargement…"
-        } else if workspace.composition.saving {
-            "Sauvegarde…"
-        } else if workspace.composition.dirty {
-            "Modifications à enregistrer"
-        } else if workspace.composition.active.is_some() {
-            "Enregistré"
-        } else {
-            "Aucune composition"
-        };
-        ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
     });
     let band_rect = egui::Rect::from_min_max(
-        band.response.rect.left_top() - egui::vec2(10.0, 2.0),
-        band.response.rect.right_bottom() + egui::vec2(10.0, 4.0),
+        egui::pos2(band_bounds.left() - 10.0, band.response.rect.top() - 2.0),
+        egui::pos2(
+            band_bounds.right() + 10.0,
+            band.response.rect.bottom() + 4.0,
+        ),
     );
     ui.painter().set(
         band_shape,
@@ -98,6 +171,10 @@ pub(super) fn text_audio_workbench_ui(
         [band_rect.left_bottom(), band_rect.right_bottom()],
         egui::Stroke::new(1.0, SEPARATOR),
     );
+
+    if !editor_ui.design_board_open {
+        super::editing_studio_ui::composition_render_status_ui(ui, workspace);
+    }
 
     if workspace.composition.active.is_none() {
         empty_workbench(ui, ctx, workspace);
@@ -145,7 +222,9 @@ pub(super) fn text_audio_workbench_ui(
             .layout(egui::Layout::left_to_right(egui::Align::Min)),
     );
     let body_width = body_rect.width();
-    let focused_panel = compact.then_some(editor_ui.text_audio_compact_panel).flatten();
+    let focused_panel = compact
+        .then_some(editor_ui.text_audio_compact_panel)
+        .flatten();
     let script_visible = true;
     let inspector_visible = true;
     let side_width = if compact {
@@ -170,8 +249,8 @@ pub(super) fn text_audio_workbench_ui(
     };
     let center_min_width = 360.0;
     let side_width_with_gaps = script_width + inspector_width_with_gap;
-    let columns_fit = side_width_with_gaps == 0.0
-        || body_width >= side_width_with_gaps + center_min_width;
+    let columns_fit =
+        side_width_with_gaps == 0.0 || body_width >= side_width_with_gaps + center_min_width;
     let center_width = if side_width_with_gaps == 0.0 {
         body_width
     } else {
@@ -203,6 +282,8 @@ pub(super) fn text_audio_workbench_ui(
             &mut center,
             ctx,
             workspace,
+            editor_ui,
+            project_title,
             compact,
             body_height,
         );
@@ -254,6 +335,8 @@ pub(super) fn text_audio_workbench_ui(
                             ui,
                             ctx,
                             workspace,
+                            editor_ui,
+                            project_title,
                             compact,
                             preview_height,
                         );
@@ -300,12 +383,6 @@ pub(super) fn text_audio_workbench_ui(
     timeline_panel(ui, ctx, workspace, editor_ui, timeline_height);
     if let Some(error) = &workspace.composition.error {
         ui.colored_label(ERROR, error);
-    }
-    if workspace.composition_render.running() {
-        if let Some(render) = &workspace.composition_render.status {
-            ui.add(egui::ProgressBar::new(render.progress.clamp(0.0, 1.0)).show_percentage());
-            ui.small(&render.message);
-        }
     }
     preview_rect
         .map(|rect| rect.intersect(body_rect))
@@ -1889,11 +1966,7 @@ fn timeline_panel(
                     let (ruler_rect, _) = ui
                         .allocate_exact_size(egui::vec2(canvas_width, 22.0), egui::Sense::hover());
                     let painter = ui.painter_at(ruler_rect);
-                    painter.rect_filled(
-                        ruler_rect,
-                        egui::CornerRadius::ZERO,
-                        CANVAS,
-                    );
+                    painter.rect_filled(ruler_rect, egui::CornerRadius::ZERO, CANVAS);
                     let step = if span > 90.0 { 10 } else { 5 };
                     for second in (0..=(span.ceil() as usize)).step_by(step) {
                         let x =

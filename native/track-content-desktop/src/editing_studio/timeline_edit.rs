@@ -66,6 +66,12 @@ pub enum TimelineEdit {
     DeleteTrack {
         track_id: String,
     },
+    SetTrackState {
+        track_id: String,
+        locked: bool,
+        visible: bool,
+        muted: bool,
+    },
     SetClipTrack {
         clip_id: String,
         track_id: String,
@@ -90,6 +96,28 @@ impl Composition {
     /// Returns the new clip ID for a split, the existing clip ID for a retained
     /// selection, or `None` after deletion.
     pub fn apply_timeline_edit(&mut self, edit: &TimelineEdit) -> Result<Option<String>, String> {
+        let clip_id = match edit {
+            TimelineEdit::Split { clip_id, .. }
+            | TimelineEdit::Trim { clip_id, .. }
+            | TimelineEdit::SetBounds { clip_id, .. }
+            | TimelineEdit::Move { clip_id, .. }
+            | TimelineEdit::Delete { clip_id, .. }
+            | TimelineEdit::KeepRange { clip_id, .. }
+            | TimelineEdit::SetPlaybackRate { clip_id, .. }
+            | TimelineEdit::SetClipTrack { clip_id, .. }
+            | TimelineEdit::SetKeyframe { clip_id, .. }
+            | TimelineEdit::RemoveKeyframe { clip_id, .. } => Some(clip_id.as_str()),
+            _ => None,
+        };
+        if let Some(clip_id) = clip_id {
+            ensure_clip_track_unlocked(self, clip_id)?;
+        }
+        if let TimelineEdit::SetClipTrack { track_id, .. } = edit
+            && self.track_is_locked(track_id)
+        {
+            return Err("La piste de destination est verrouillée.".into());
+        }
+
         let mut candidate = self.clone();
         let linked_clip_ids = self
             .text_audio
@@ -162,6 +190,15 @@ impl Composition {
             }
             TimelineEdit::DeleteTrack { track_id } => {
                 delete_track(&mut candidate, track_id)?;
+                None
+            }
+            TimelineEdit::SetTrackState {
+                track_id,
+                locked,
+                visible,
+                muted,
+            } => {
+                set_track_state(&mut candidate, track_id, *locked, *visible, *muted)?;
                 None
             }
             TimelineEdit::SetClipTrack { clip_id, track_id } => {
@@ -242,6 +279,9 @@ impl Composition {
         let mut candidate = self.clone();
         if candidate.track_index(track_id).is_none() {
             return Err("La piste cible n’existe pas dans cette composition.".into());
+        }
+        if candidate.track_is_locked(track_id) {
+            return Err("La piste cible est verrouillée.".into());
         }
         if candidate
             .assets
@@ -402,7 +442,7 @@ fn add_track(composition: &mut Composition, track_id: &str, name: &str) -> Resul
     if track_id.trim().is_empty() || composition.track_index(track_id).is_some() {
         return Err("Le nouveau calque doit avoir un identifiant stable et unique.".into());
     }
-    if name.trim().is_empty() || name.len() > 80 {
+    if name.trim().is_empty() || name.trim().chars().count() > 80 {
         return Err("Le nom d’un calque doit contenir de 1 à 80 caractères.".into());
     }
     if composition.tracks.len() >= MAX_COMPOSITION_TRACKS {
@@ -411,12 +451,15 @@ fn add_track(composition: &mut Composition, track_id: &str, name: &str) -> Resul
     composition.tracks.push(super::CompositionTrack {
         track_id: track_id.to_owned(),
         name: name.to_owned(),
+        locked: false,
+        visible: true,
+        muted: false,
     });
     Ok(())
 }
 
 fn rename_track(composition: &mut Composition, track_id: &str, name: &str) -> Result<(), String> {
-    if name.trim().is_empty() || name.len() > 80 {
+    if name.trim().is_empty() || name.trim().chars().count() > 80 {
         return Err("Le nom d’un calque doit contenir de 1 à 80 caractères.".into());
     }
     let track = composition
@@ -425,6 +468,68 @@ fn rename_track(composition: &mut Composition, track_id: &str, name: &str) -> Re
         .find(|track| track.track_id == track_id)
         .ok_or("Le calque à renommer n’existe pas.")?;
     track.name = name.to_owned();
+    Ok(())
+}
+
+fn set_track_state(
+    composition: &mut Composition,
+    track_id: &str,
+    locked: bool,
+    visible: bool,
+    muted: bool,
+) -> Result<(), String> {
+    let track = composition
+        .tracks
+        .iter_mut()
+        .find(|track| track.track_id == track_id)
+        .ok_or("La piste à modifier n’existe pas.")?;
+    track.locked = locked;
+    track.visible = visible;
+    track.muted = muted;
+    Ok(())
+}
+
+fn ensure_clip_track_unlocked(composition: &Composition, clip_id: &str) -> Result<(), String> {
+    let members = composition
+        .linked_clip_group(clip_id)
+        .map(|group| group.iter().map(String::as_str).collect::<Vec<_>>())
+        .unwrap_or_else(|| vec![clip_id]);
+    for member_id in members {
+        let track_id = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == member_id)
+            .map(|clip| clip.track_id.as_str())
+            .or_else(|| {
+                composition
+                    .image_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == member_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .or_else(|| {
+                composition
+                    .text_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == member_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .or_else(|| {
+                composition
+                    .audio_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == member_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .ok_or("Le clip à modifier n’existe plus dans le montage.")?;
+        if let Some(track) = composition
+            .tracks
+            .iter()
+            .find(|track| track.track_id == track_id && track.locked)
+        {
+            return Err(format!("La piste « {} » est verrouillée.", track.name));
+        }
+    }
     Ok(())
 }
 
@@ -1624,6 +1729,60 @@ mod tests {
     }
 
     #[test]
+    fn deleting_the_last_clip_keeps_its_track_until_explicit_deletion() {
+        let mut composition = sample_composition();
+        let audio_track_id = composition.add_track().unwrap();
+        let text_track_id = composition.add_track().unwrap();
+        let deleted_track_id = composition.add_track().unwrap();
+        composition.audio_clips[0].track_id = audio_track_id.clone();
+        composition.text_clips[0].track_id = text_track_id.clone();
+        composition.video_clips[0].track_id = deleted_track_id.clone();
+
+        let mut base_video = composition.video_clips[0].clone();
+        base_video.clip_id = "video-base".into();
+        base_video.track_id = "track-1".into();
+        base_video.start_us = 0;
+        base_video.source_in_us = 0;
+        composition.video_clips.push(base_video);
+        assert_eq!(composition.tracks.len(), 4);
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: "video-a".into(),
+                ripple: false,
+            })
+            .unwrap();
+
+        assert_eq!(composition.tracks.len(), 4);
+        assert_eq!(
+            composition
+                .tracks
+                .iter()
+                .map(|track| track.track_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "track-1",
+                audio_track_id.as_str(),
+                text_track_id.as_str(),
+                deleted_track_id.as_str()
+            ]
+        );
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::DeleteTrack {
+                track_id: deleted_track_id.clone(),
+            })
+            .unwrap();
+        assert_eq!(composition.tracks.len(), 3);
+        assert!(
+            !composition
+                .tracks
+                .iter()
+                .any(|track| track.track_id == deleted_track_id)
+        );
+    }
+
+    #[test]
     fn ripple_delete_removes_interval_from_continuous_music_and_maps_source_suffix() {
         let mut composition = sample_composition();
         composition.video_clips[0].start_us = 4_000_000;
@@ -1771,6 +1930,127 @@ mod tests {
             (4_000_000, 3_000_000)
         );
         assert_eq!(crossing[0].text, crossing[1].text);
+    }
+
+    #[test]
+    fn locked_tracks_reject_clip_edits_and_locked_destinations_reject_transfers() {
+        let mut composition = sample_composition();
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetTrackState {
+                track_id: "track-1".into(),
+                locked: true,
+                visible: false,
+                muted: true,
+            })
+            .unwrap();
+        assert!(composition.track_is_locked("track-1"));
+        assert!(!composition.track_is_visible("track-1"));
+        assert!(composition.track_is_muted("track-1"));
+
+        let original_video = composition.video_clips[0].clone();
+        let edit_error = composition
+            .apply_timeline_edit(&TimelineEdit::Move {
+                clip_id: "video-a".into(),
+                start_us: 5_000_000,
+            })
+            .unwrap_err();
+        assert!(edit_error.contains("verrouillée"));
+        assert_eq!(composition.video_clips[0], original_video);
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetTrackState {
+                track_id: "track-1".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            })
+            .unwrap();
+        let destination = composition.add_track().unwrap();
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetTrackState {
+                track_id: destination.clone(),
+                locked: true,
+                visible: true,
+                muted: false,
+            })
+            .unwrap();
+        let transfer_error = composition
+            .apply_timeline_edit(&TimelineEdit::SetClipTrack {
+                clip_id: "video-a".into(),
+                track_id: destination,
+            })
+            .unwrap_err();
+        assert!(transfer_error.contains("destination"));
+        assert_eq!(composition.video_clips[0], original_video);
+    }
+
+    #[test]
+    fn editing_a_linked_clip_is_rejected_when_another_group_track_is_locked() {
+        let mut composition = sample_composition();
+        let locked_track = composition.add_track().unwrap();
+        composition.audio_clips[0].track_id = locked_track.clone();
+        composition.link_clips("video-a", "audio-a").unwrap();
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetTrackState {
+                track_id: locked_track,
+                locked: true,
+                visible: true,
+                muted: false,
+            })
+            .unwrap();
+
+        let original_video = composition.video_clips[0].clone();
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::Move {
+                clip_id: "video-a".into(),
+                start_us: 5_000_000,
+            })
+            .unwrap_err();
+        assert!(error.contains("verrouillée"));
+        assert_eq!(composition.video_clips[0], original_video);
+    }
+
+    #[test]
+    fn direct_asset_insertion_rejects_a_locked_track_without_mutating_composition() {
+        let mut composition = sample_composition();
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetTrackState {
+                track_id: "track-1".into(),
+                locked: true,
+                visible: true,
+                muted: false,
+            })
+            .unwrap();
+        let before = composition.clone();
+        let asset = CompositionAsset {
+            asset_id: "imported-image".into(),
+            kind: CompositionAssetKind::Image,
+            name: "image.png".into(),
+            path: "image.png".into(),
+            sha256: "2".repeat(64),
+            duration_us: 3_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        };
+
+        let error = composition
+            .insert_asset_clip(
+                asset,
+                "track-1",
+                0,
+                0,
+                1_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .unwrap_err();
+
+        assert!(error.contains("verrouillée"));
+        assert_eq!(composition, before);
     }
 
     #[test]

@@ -1147,7 +1147,10 @@ impl Workspace {
         }
         if self.session_requested {
             self.session_requested = false;
-            if host.cef_failure(crate::webview_host::Surface::Tools).is_some() {
+            if host
+                .cef_failure(crate::webview_host::Surface::Tools)
+                .is_some()
+            {
                 // This flag is set by the explicit session toolbar action (or
                 // initial startup), never by the per-frame preparation loop.
                 host.close_cef(crate::webview_host::Surface::Tools);

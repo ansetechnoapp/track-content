@@ -41,7 +41,9 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
   "- Identifiant Studio (`projectId`) : `gui-fixture`",
   "",
 ].join("\n"), "utf8");
-const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle };
+const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+  ...(process.env.TRACK_GUI_SHARE_SELECTION_FIXTURE === "1" ? { TRACK_GUI_SHARE_SELECTION_FIXTURE: "1" } : {}),
+  ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
 const run = (args) => runLocalCommand(executable, args, { cwd, additionalEnv,
   resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024 });
 const initialized = await run(["operations", "gui-fixture"]);
@@ -50,6 +52,7 @@ const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
 const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+surfaces.push("editing-studio-video", "editing-studio-montage-video");
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";

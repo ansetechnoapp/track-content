@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="592" height="408" viewBox="0 0 592 408">
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#292929" />
+      <stop offset="1" stop-color="#1b1b1b" />
+    </linearGradient>
+    <linearGradient id="button" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#454545" />
+      <stop offset="1" stop-color="#363636" />
+    </linearGradient>
+  </defs>
+  <rect width="592" height="408" fill="#141414" />
+  <rect x="6" y="5" width="580" height="398" rx="7" fill="url(#panel)" stroke="#101010" stroke-width="2" />
+  <rect x="8" y="7" width="576" height="394" rx="5" fill="none" stroke="#3d3d3d" stroke-width="1" />
+
+  <text x="19" y="35" fill="#00c1cd" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="700">APERÇU DU MONTAGE</text>
+  <text x="139" y="35" fill="#d6d6d6" font-family="Segoe UI, Arial, sans-serif" font-size="10">576 × 1024</text>
+
+  <rect x="508" y="15" width="34" height="31" rx="6" fill="url(#button)" stroke="#4b4b4b" />
+  <rect x="547" y="15" width="34" height="31" rx="6" fill="url(#button)" stroke="#4b4b4b" />
+  <g fill="none" stroke="#ececec" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M518 27v-5h5 M532 27v-5h-5 M518 33v5h5 M532 33v5h-5" />
+    <path d="M558 30l6-5 M558 30l6 5" />
+    <circle cx="557" cy="30" r="2" fill="#ececec" />
+    <circle cx="566" cy="24" r="2" fill="#ececec" />
+    <circle cx="566" cy="36" r="2" fill="#ececec" />
+  </g>
+
+  <rect x="212" y="58" width="168" height="299" rx="1" fill="#090909" />
+  <image href="data:image/png;base64,__CURRENT_FRAME_BASE64__" x="212" y="58" width="168" height="299" preserveAspectRatio="xMidYMid slice" />
+
+  <rect x="20" y="369" width="36" height="29" rx="6" fill="#3d3d3d" />
+  <rect x="60" y="369" width="36" height="29" rx="6" fill="#3d3d3d" />
+  <path d="M33 376l12 7-12 7z" fill="#efefef" />
+  <rect x="73" y="378" width="8" height="11" rx="1" fill="#efefef" />
+
+  <rect x="109" y="382" width="293" height="5" rx="2.5" fill="#3b3b3b" />
+  <circle cx="110" cy="384.5" r="5.5" fill="#dadada" />
+  <text x="414" y="388" fill="#00c1cd" font-family="Segoe UI, Arial, sans-serif" font-size="11">00:00.000</text>
+  <text x="477" y="388" fill="#d5d5d5" font-family="Segoe UI, Arial, sans-serif" font-size="11">/ 02:36.833</text>
+  <g fill="none" stroke="#eeeeee" stroke-width="1.6" stroke-linecap="round">
+    <path d="M569 381v-4h4 M580 381v-4h-4 M569 389v4h4 M580 389v4h-4" />
+  </g>
+</svg>

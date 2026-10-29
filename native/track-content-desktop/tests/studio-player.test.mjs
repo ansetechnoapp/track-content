@@ -39,3 +39,60 @@ test('composition preview, playback, pause and seek execute in the player page',
   context.window.tcCommand('seek', 1);
   assert.deepEqual(previews.at(-1), { time: 1_000_000, playing: false });
 });
+
+test('composition track mute silences and restores its audio clip in the player', async () => {
+  const html = await readFile(new URL('../src/editing_studio/player.html', import.meta.url), 'utf8');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+  const audioElements = [];
+  const renderer = { setComposition() {}, preview() {} };
+  const context = vm.createContext({
+    document: {
+      getElementById: () => ({}),
+      createElement: tag => {
+        assert.equal(tag, 'audio');
+        const audio = {
+          readyState: 0,
+          currentTime: 0,
+          paused: true,
+          muted: false,
+          volume: 1,
+          addEventListener() {},
+          pause() { this.paused = true; },
+          play() { this.paused = false; return Promise.resolve(); },
+          remove() {},
+        };
+        audioElements.push(audio);
+        return audio;
+      },
+    },
+    performance: { now: () => 0 },
+    requestAnimationFrame() {},
+    window: {
+      chrome: { webview: { postMessage() {} } },
+      TCCompositionRenderer: {
+        createCompositionRenderer: async () => renderer,
+        normalizeComposition: source => source,
+      },
+    },
+  });
+  vm.runInContext(script, context);
+  await new Promise(resolve => setImmediate(resolve));
+  const makeComposition = muted => ({
+    durationUs: 1_000_000,
+    videoClips: [],
+    audioClips: [{
+      id: 'music', url: 'http://fixture/music.wav', startUs: 0, sourceInUs: 0,
+      durationUs: 1_000_000, gain: 1, fadeInUs: 0, fadeOutUs: 0, muted,
+    }],
+    textAudio: { audio: [] },
+  });
+
+  context.window.tcSetComposition(makeComposition(true), 0, false, 1);
+  assert.equal(audioElements.length, 1);
+  assert.equal(audioElements[0].muted, true);
+  assert.equal(audioElements[0].volume, 0);
+
+  context.window.tcSetComposition(makeComposition(false), 0, false, 2);
+  assert.equal(audioElements[0].muted, false);
+  assert.equal(audioElements[0].volume, 1);
+});

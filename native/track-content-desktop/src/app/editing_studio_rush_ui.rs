@@ -102,6 +102,7 @@ pub(super) fn video_inspector(ui: &mut egui::Ui, workspace: &mut Workspace) {
     }) else {
         return;
     };
+    let track_locked = composition.track_is_locked(&clip.track_id);
     let Some(asset) = composition.asset(&clip.asset_id) else {
         return;
     };
@@ -125,17 +126,22 @@ pub(super) fn video_inspector(ui: &mut egui::Ui, workspace: &mut Workspace) {
             asset.duration_us as f64 / 1_000_000.0,
             asset.path
         ));
-    seconds_field(ui, "Position timeline", &mut draft.values.0, false);
-    seconds_field(ui, "Entrée source", &mut draft.values.1, false);
-    seconds_field(ui, "Durée", &mut draft.values.2, true);
+    ui.add_enabled_ui(!track_locked, |ui| {
+        seconds_field(ui, "Position timeline", &mut draft.values.0, false);
+        seconds_field(ui, "Entrée source", &mut draft.values.1, false);
+        seconds_field(ui, "Durée", &mut draft.values.2, true);
+    });
     let apply = ui
         .add_enabled(
-            draft.values != original,
+            !track_locked && draft.values != original,
             egui::Button::new("Appliquer les bornes"),
         )
         .on_hover_text("Le fichier source reste intact. Annuler restaure le montage précédent.")
         .clicked();
     ui.data_mut(|data| data.insert_temp(id, draft.clone()));
+    if track_locked {
+        ui.small("Piste verrouillée : déverrouille-la pour modifier ce clip.");
+    }
     if apply {
         workspace.composition.apply_edit(TimelineEdit::SetBounds {
             clip_id,
@@ -264,38 +270,61 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
 }
 
 pub(super) fn add_clip_menu(ui: &mut egui::Ui, workspace: &mut Workspace, text_enabled: bool) {
+    let track_locked = workspace
+        .composition
+        .active_track_id()
+        .zip(workspace.composition.active.as_ref())
+        .is_some_and(|(track_id, composition)| composition.track_is_locked(&track_id));
     let add_menu = ui.menu_button(
         egui::RichText::new("+")
             .size(17.0)
             .color(egui::Color32::from_rgb(0, 190, 202)),
         |ui| {
-            if ui.button("Image fixe…").clicked() {
+            let image_response = ui
+                .add_enabled(!track_locked, egui::Button::new("Image fixe…"))
+                .on_disabled_hover_text(
+                    "Déverrouille la piste sélectionnée pour y ajouter un média.",
+                );
+            if image_response.clicked() {
                 workspace.composition.request_image_import(ui.ctx());
                 ui.close();
             }
             if ui
-                .add_enabled(text_enabled, egui::Button::new("Texte"))
+                .add_enabled(text_enabled && !track_locked, egui::Button::new("Texte"))
+                .on_disabled_hover_text(
+                    "Déverrouille la piste sélectionnée pour y ajouter un clip.",
+                )
                 .clicked()
             {
                 workspace.composition.add_text_clip();
                 ui.close();
             }
-            if ui.button("Vidéo…").clicked() {
+            let video_response = ui
+                .add_enabled(!track_locked, egui::Button::new("Vidéo…"))
+                .on_disabled_hover_text(
+                    "Déverrouille la piste sélectionnée pour y ajouter un média.",
+                );
+            if video_response.clicked() {
                 workspace.composition.request_video_import(ui.ctx());
                 ui.close();
             }
-            ui.menu_button("Audio", |ui| {
-                for (kind, label) in [
-                    (crate::editing_studio::AudioClipKind::Voiceover, "Voix off"),
-                    (crate::editing_studio::AudioClipKind::Music, "Musique"),
-                    (crate::editing_studio::AudioClipKind::Effect, "Effet sonore"),
-                ] {
-                    if ui.button(label).clicked() {
-                        workspace.composition.request_audio_import(kind, ui.ctx());
-                        ui.close();
+            let audio_response = ui.add_enabled_ui(!track_locked, |ui| {
+                ui.menu_button("Audio", |ui| {
+                    for (kind, label) in [
+                        (crate::editing_studio::AudioClipKind::Voiceover, "Voix off"),
+                        (crate::editing_studio::AudioClipKind::Music, "Musique"),
+                        (crate::editing_studio::AudioClipKind::Effect, "Effet sonore"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            workspace.composition.request_audio_import(kind, ui.ctx());
+                            ui.close();
+                        }
                     }
-                }
+                })
             });
+            audio_response.response.on_disabled_hover_text(
+                "Déverrouille la piste sélectionnée pour y ajouter un média audio.",
+            );
         },
     );
     add_menu.response.widget_info(|| {
@@ -326,7 +355,8 @@ pub(super) fn toolbar(
             composition.fps_den.max(1) as f64 / composition.fps_num.max(1) as f64
         });
     let seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
-    let can_delete = workspace.composition.selected_clip_id.is_some();
+    let can_delete = workspace.composition.selected_clip_id.is_some()
+        && !workspace.composition.selected_clip_track_is_locked();
     let max_zoom = workspace
         .composition
         .active
@@ -337,17 +367,28 @@ pub(super) fn toolbar(
             (duration / min_span).max(1.0) as f32
         });
 
+    const RIGHT_GROUP_WIDTH: f32 = 418.0;
+    const LEFT_RIGHT_GROUP_GAP: f32 = 24.0;
+
     ui.spacing_mut().item_spacing.x = 3.0;
     ui.horizontal_wrapped(|ui| {
         if show_add_menu {
             add_clip_menu(ui, workspace, true);
-            let add_track_label = if composition_layers { "＋ Calque" } else { "＋ Piste" };
+            let add_track_label = if composition_layers {
+                "＋ Calque"
+            } else {
+                "＋ Piste"
+            };
             let add_track_hint = if composition_layers {
                 "Ajouter un calque de composition"
             } else {
                 "Ajouter une piste mixte"
             };
-            if ui.small_button(add_track_label).on_hover_text(add_track_hint).clicked() {
+            if ui
+                .small_button(add_track_label)
+                .on_hover_text(add_track_hint)
+                .clicked()
+            {
                 workspace.composition.add_track();
             }
         }
@@ -442,6 +483,15 @@ pub(super) fn toolbar(
             true,
         ) {
             seek(workspace, seconds + frame_seconds);
+        }
+
+        if ui.available_rect_before_wrap().width() < RIGHT_GROUP_WIDTH + LEFT_RIGHT_GROUP_GAP {
+            ui.end_row();
+        }
+        let right_group_spacer =
+            (ui.available_rect_before_wrap().width() - RIGHT_GROUP_WIDTH).max(0.0);
+        if right_group_spacer > 0.0 {
+            ui.add_space(right_group_spacer);
         }
         ui.separator();
         let recording = workspace.composition.recording_active();
@@ -553,6 +603,11 @@ pub(super) fn toolbar(
         ) {
             fit_timeline(workspace);
         }
+        ui.separator();
+        super::editing_studio_composition_ui::timeline_share_selection_button(
+            ui,
+            &mut workspace.composition,
+        );
     });
 }
 

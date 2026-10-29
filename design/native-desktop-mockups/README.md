@@ -1,5 +1,45 @@
 # Maquettes de Track Content Desktop
 
+## Panneau Médias près de l’aperçu — 29 octobre 2026
+
+La [capture exacte, la spécification pré-code et les comparaisons source](studio-media-sidebar-2026-10-29/README.md) appliquent au bac gauche de Montage vidéo la présentation demandée : onglets soulignés, Importer à droite et carte média verticale. Le sélecteur de composition rejoint la barre supérieure pour garder la cible du panneau conforme à la référence.
+
+## Montage vidéo — proposition experte V3 — 29 octobre 2026
+
+La [V3, les explorations ImageGen, la relecture du code et la comparaison CapCut](studio-montage-expert-2026-10-29-v3/README.md) remplacent la V2 comme proposition : bandeau regroupé, panneaux latéraux plus compacts et priorité au lecteur et à la timeline. Le statut inline de rendu, les pistes vides et les onglets compacts sont requalifiés à partir du code courant; les changements de comportement restent explicitement proposés. Les maquettes ne constituent pas une implémentation.
+
+## Studio de montage — nettoyage des pistes vides — 29 octobre 2026
+
+La [capture de départ, les deux maquettes et la spécification](studio-empty-track-cleanup-2026-10-29/README.md) documentent le retrait automatique des pistes qui ne contiennent plus de clip et le dépôt d’un média dans la zone libre pour créer une piste.
+
+## Sélecteur « Espace » dans le panneau Projets — 29 octobre 2026
+
+La [spécification UX, l’implémentation et les captures natives](workspace-selector-project-panel-2026-10-29/README.md) placent le sélecteur global au-dessus de **PROJETS**. Sous Windows, il disparaît lorsque le panneau Projets est masqué; il ne revient pas dans la rangée supérieure.
+
+## Fusion de l’en-tête du Studio avec la barre de vue — 29 octobre 2026
+
+La [fiche d’implémentation, les maquettes et les captures post-build](studio-toolbar-merge-2026-10-29/README.md) documentent la fusion des actions de l’en-tête dans la barre de vue active, avec la navigation séparée.
+
+## Montage vidéo — proposition de hiérarchie — 29 octobre 2026
+
+Les [trois états proposés et la fiche de conception](studio-montage-hierarchy-2026-10-29/README.md) réunissent l’organisation des sources, l’aperçu, l’Inspecteur et la timeline; la recherche et les filtres Médias sont identifiés comme de nouvelles options à valider.
+
+## Montage vidéo — comparaison CapCut et revue V2 — 29 octobre 2026
+
+La [V2 corrigée, ses trois états, les comparaisons côte à côte, la relecture code/UI et les options futures](studio-montage-hierarchy-2026-10-29-v2/README.md) conserve les commandes actuelles, agrandit l’aperçu portrait et propose des colonnes équilibrées. Une capture native post-build vérifie les libellés et l’ordre, mais ses docks ouverts, sa fixture synthétique et son aperçu noir ne valident pas l’état pleine largeur avec média réel.
+
+## Studio de montage — séparateur de timeline pleine largeur — 29 octobre 2026
+
+La [maquette et la spécification](studio-timeline-full-width-2026-10-29/README.md) intègrent le séparateur pleine largeur à la bordure de la timeline avec une poignée plus discrète; le dock droit reste inchangé.
+
+## Sélection de passages à partager — 28 octobre 2026
+
+La [maquette fondée sur la capture native, la spécification et la revue](studio-timeline-share-selection-2026-10-28/README.md) étend les actions de partage au contexte de plusieurs plages et clips, sans ajouter une conversation intégrée.
+
+## Partager un instant ou une sélection — 28 octobre 2026
+
+La [capture du build courant, les maquettes large/compacte et la spécification](agent-context-share-2026-10-28/README.md) placent **Partager cet instant** dans l’en-tête de l’aperçu et **Partager cette sélection** en haut de l’inspecteur, sans envoi automatique vers un agent.
+
 ## Projet actif dans le panneau Projets — 28 octobre 2026
 
 La demande en cours place le titre du projet actif entre la recherche et la liste, à la pointe de la flèche jaune, et retire le titre du bandeau commun. Voir la [maquette et la comparaison code/capture](project-active-title-sidebar-2026-10-28/README.md).
@@ -151,7 +191,7 @@ L’[implémentation de la maquette corrigée et sa revue post-build](work-panel
 
 Le premier lot de la [maquette et sa capture post-build](persistent-terminal-ports-plus-2026-10-19/README.md) ajoutait au « + » de la barre supérieure **Terminal**, **Ports locaux** et **Nouveau terminal PowerShell**. Le bundle initial montrait ce contrôle dans l’état Navigateur où le rail partagé n’apparaît pas; la vue Terminal faisait réapparaître le rail. Le recouvrement CEF reste une hypothèse, pas un mécanisme confirmé.
 
-**Reprise implémentée le 19 octobre :** le menu global reprend toute la liste du « + » du panneau : **Agents**, **Navigateur intégré**, **Terminal**, **Journal**, **Ports**, **Sortie**, **Nouveau terminal** et **Ouvrir une image ou une vidéo…**. Le [dossier et la capture native post-build](persistent-terminal-ports-plus-2026-10-19/README.md) et la [spécification](persistent-terminal-ports-plus-2026-10-19/full-menu-spec.md) consignent le code et l’interface vérifiés.
+**Reprise implémentée le 19 octobre (inventaire historique) :** le menu global reprenait toute la liste du « + » du panneau : **Agents**, **Navigateur intégré**, **Terminal**, **Journal**, **Ports**, **Sortie**, **Nouveau terminal** et **Ouvrir une image ou une vidéo…**. Depuis le retrait du chat le 28 octobre, **Agents** n’est plus une entrée; une ancienne préférence qui le cible ouvre **Accueil**. Le [dossier et la capture native post-build](persistent-terminal-ports-plus-2026-10-19/README.md) et la [spécification](persistent-terminal-ports-plus-2026-10-19/full-menu-spec.md) consignent l’état vérifié à l’époque.
 
 ## Décision actuelle — Barre de titre sombre et compacte — 19 octobre 2026
 
@@ -235,7 +275,7 @@ Les captures post-build [980 × 680](studio-reader-width-2026-10-14/post-build/v
 
 ## Conversation et pilotage des agents — 12–13 octobre 2026
 
-La [maquette et la spécification du panneau Agents](agent-link-2026-10-12/README.md) précèdent l’implémentation. Le canal commun et sa validation sont décrits dans le [guide live](../../native/track-content-desktop/docs/agent-first/live-control.md).
+**Historique :** cette maquette documente le panneau de conversation Agents, retiré le 28 octobre 2026. Le backend technique d’événements et les commandes de correction restent disponibles. Le partage local actuel est décrit dans la [maquette instant/sélection](agent-context-share-2026-10-28/README.md). La [maquette historique du panneau](agent-link-2026-10-12/README.md) précède son implémentation; le canal restant est décrit dans le [guide live](../../native/track-content-desktop/docs/agent-first/live-control.md).
 
 ## Sites et médias — navigateur dans le panneau droit — 12 octobre 2026
 
@@ -548,7 +588,7 @@ La [revue, les maquettes, la spécification, le build et les captures post-build
 
 ## Parcours de validation et commentaires facultatifs — 16 octobre 2026
 
-La [revue du parcours, les deux états de maquette, l’implémentation et les captures](studio-flow-guidance-2026-10-16/README.md) expliquent ce que fait l’approbation de la planche et offrent un passage direct vers la conversation **Agents**. Le retour sur une frame est explicitement facultatif; le bouton de continuation n’envoie pas de commentaire et ne lance pas le rendu.
+**Parcours historique :** la [revue, les maquettes, l’ancienne implémentation et ses captures](studio-flow-guidance-2026-10-16/README.md) expliquent l’approbation de la planche et son ancien passage vers la conversation **Agents**, retiré le 28 octobre. Le retour sur une frame reste facultatif; l’approbation ne lance pas le rendu. Le nouveau partage de contexte local figure dans [Partager un instant ou une sélection](agent-context-share-2026-10-28/README.md).
 
 ## Studio de montage — Texte/Audio — exploration rejetée — 19 octobre 2026
 
@@ -627,3 +667,15 @@ La [fiche de conception et les captures avant/après](studio-header-compact-2026
 La [fiche responsive et la maquette complète](global-project-panel-2026-10-28/responsive-1274x819/README.md) replient Projets sous 1510 points egui lorsque le dock droit est visible, et conservent les vues et panneaux du Studio. À la largeur visée, la maquette inclut Séquences/Médias, l’aperçu, l’Inspecteur, la timeline multipiste et le CEF. Sous 920 points de centre Studio, les panneaux à colonnes se réorganisent verticalement et restent scrollables. La fiche distingue les 1274 × 819 pixels physiques de la capture du viewport logique. Le build et la capture post-changement restent à qualifier.
 
 Les [trois états du dock et leur fiche](responsive-dock-2026-10-28/README.md) prolongent la même capture côté surface embarquée : une seule négociation pour toutes les écrans (le dock cède sa largeur préférée, puis tient son plancher de 330 avant que le centre passe sous le sien), les largeurs calculées à 1274, 1280, 1350, 1510 et 1680 points, et la mesure réelle du bandeau `/tools` à 330 px CSS — 109 px de marque dans 100 px, sous le bouton **Outils** — corrigée par une ellipse dans `app/globals.css`, re-mesurée après correctif à 6 px de dégagement (bord droit 158 contre 164). Les maquettes reconstruisent le chrome Chromium et conservent les captures réelles de `/tools` à 330 et 360 px. Trois frames egui natives de cette build mesurent en plus le dock rendu : 500 points à 1280 × 820 sur Accueil et Sites, et 330 points à 980 × 820 là où la branche précédente laissait 386 points au dock et 258 au centre.
+
+## Studio de montage — section Messages du Studio — 29 octobre 2026
+
+La [maquette, la spécification et les captures de référence](studio-message-center-2026-10-29/README.md) documentent le déplacement des statuts de rendu sous l’icône Contexte actif. L’icône porte une pastille et un point d’exclamation en cas d’erreur; la carte inline du rendu et sa copie de progression dans Texte & audio sont retirées. Le statut est lié à son projet d’origine et une tentative de rendu rejetée ne remplace pas un rendu en cours. La capture native post-build reste à obtenir.
+
+## Studio de montage — barre projet, navigation et actions intégrées — 29 octobre 2026
+
+La [capture de référence, les maquettes large/compacte et les preuves natives post-build](studio-toolbar-merge-2026-10-29/navigation-inline/README.md) reprennent l’ordre voulu : identité du projet, onglets visibles, sélecteur de composition, sauvegarde et actions communes. Montage vidéo tient sur une rangée dès 1440 points utiles; en compact, les onglets restent sur la première rangée et le sélecteur/action sur la seconde. Le menu de composition réutilise le contrôle existant et n’est pas dupliqué dans le panneau Montage.
+
+## Studio de montage — commandes de piste et audit — 29 octobre 2026
+
+La [fiche fonctionnelle, la proposition pré-code et le suivi des vérifications](studio-track-controls-2026-10-29/README.md) documentent le repère générique, le verrou, la visibilité, la sourdine et le menu d’actions. Le code relie maintenant ces commandes à l’état sauvegardé de la composition, au moteur d’aperçu et à l’export. Les résultats automatisés et les limites de capture native sont consignés dans la fiche.

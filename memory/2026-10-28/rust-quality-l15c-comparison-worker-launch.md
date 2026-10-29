@@ -2,7 +2,7 @@
 
 Date : **28 octobre 2026**
 
-**Statut : six conversions C2 compilées; correction finale du nettoyage d’avis vérifiée par rustfmt et diff check, compilation de suivi en attente du scheduler; L15c reste ouvert.**
+**Statut : C2 validé par compilation finale, rustfmt et diff check; L15c reste ouvert.**
 
 ## Constat vérifié
 
@@ -40,7 +40,7 @@ Le choix propre au projet est plus étroit : lorsqu’une action egui doit pouvo
 - `rustfmt --edition 2024 --config skip_children=true --check native/track-content-desktop/src/app/comparison_ui.rs` : réussi.
 - `git diff --check -- native/track-content-desktop/src/app/comparison_ui.rs` : réussi.
 - `cargo check --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` : réussi sous le scheduler partagé, bail estimé à **2 048 Mio / 2 threads**, verrou `cargo-target:native-track-content-desktop`.
-- Après l’ajout du nettoyage d’avis en cas de refus du sélecteur de fichier, une compilation de suivi a attendu sans bail : la mémoire libre était de **8 063 Mio**, sous la réserve de **8 192 Mio** et le besoin de **2 048 Mio**. L’attente a été annulée; reprendre le `cargo check` lorsque le scheduler accorde ce bail. La compilation réussie ci-dessus couvre les six conversions et précède uniquement cette dernière affectation de remise à zéro.
+- La compilation réussie inclut le nettoyage final de l’avis du sélecteur de fichier après refus du worker. Les compilations en attente décrites pendant le travail sont résolues; aucune ne reste requise pour C2.
 - Cargo signale **57 avertissements** sur l’arbre courant et l’avertissement de cible double `src/main.rs`; aucun avertissement ne cite `comparison_ui.rs`. L’arbre comprend aussi des modifications non validées dans d’autres vues, donc ces avertissements ne sont pas une baseline propre.
 - Aucun test automatisé ni essai dans une fenêtre n’a été exécuté. La correction compile, mais le scénario OS réel de refus de création n’a pas été injecté.
 

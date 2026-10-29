@@ -1,6 +1,10 @@
 use std::{sync::mpsc, time::Duration};
 
-use super::egui;
+use super::{
+    agent_context_share::{ShareSurface, review_instant_payload, share_button},
+    app_state::EditingStudioUiState,
+    egui,
+};
 use crate::editing_studio::{Comment, ReviewFilter, Version, Workspace as StudioWorkspace};
 
 #[derive(Clone, Copy)]
@@ -180,12 +184,24 @@ pub(super) fn render_list_ui(
 pub(super) fn reader_ui(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    project_title: &str,
     height: f32,
 ) -> Option<egui::Rect> {
     let selected = workspace.current_version().cloned();
+    let selected_for_share = selected.clone();
+    let frame_point = workspace
+        .frame_index
+        .as_ref()
+        .and_then(|index| index.point(workspace.current_frame_index));
+    let project_id = workspace.project_id.clone();
+    let render_id = workspace.render_id.clone();
+    let project_title = project_title.to_owned();
+    let can_share_instant =
+        !project_id.trim().is_empty() && selected.is_some() && frame_point.is_some();
     let available_width = ui.available_width().max(1.0);
     let available_height = ui.available_height().min(height);
-    let max_video_height = (available_height - 130.0).max(72.0);
+    let max_video_height = (available_height - 170.0).max(72.0);
     let video_height = max_video_height.min(available_width * 9.0 / 16.0);
     let video_width = (video_height * 16.0 / 9.0).min(available_width);
     let horizontal_inset = ((available_width - video_width) * 0.5).max(0.0);
@@ -424,6 +440,37 @@ pub(super) fn reader_ui(
                                 workspace.cancel_composer();
                             }
                         }
+                        share_button(
+                            ui,
+                            &mut editor_ui.context_share,
+                            ShareSurface::ReviewInstant,
+                            can_share_instant,
+                            "Partager cet instant",
+                            move || {
+                                let version = selected_for_share.as_ref().ok_or_else(|| {
+                                    "Aucun rendu actif ne permet de partager cet instant."
+                                        .to_owned()
+                                })?;
+                                let frame = frame_point.ok_or_else(|| {
+                                    "Le timecode exact de cette image n’est pas disponible."
+                                        .to_owned()
+                                })?;
+                                review_instant_payload(
+                                    &project_title,
+                                    &project_id,
+                                    "editing-studio.video-review",
+                                    &render_id,
+                                    version,
+                                    frame,
+                                )
+                            },
+                        );
+                        let context = ui.ctx().clone();
+                        editor_ui.context_share.feedback_ui(
+                            ui,
+                            &context,
+                            &ShareSurface::ReviewInstant,
+                        );
                     });
                 });
             let visible_controls_rect = egui::Rect::from_min_size(

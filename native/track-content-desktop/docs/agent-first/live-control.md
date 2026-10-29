@@ -1,4 +1,4 @@
-# Piloter la fenêtre ouverte et dialoguer en direct
+# Piloter la fenêtre ouverte et partager le contexte
 
 Contrat du 28 octobre 2026 — menu « + » : le protocole CEF passe à **7** (le protocole de bundle reste **5**). `Bounds` transporte la zone du menu à découper du conteneur natif. Le status du navigateur expose `local_tools_menu_open`, `trigger_rect_dip` et `occlusion_rect_dip`; ces rectangles sont en DIP, la découpe est relative au viewport et le déclencheur relatif au client parent. Le scénario `--primary-selector-only` couvre aussi quatre cycles du « + », des pixels écran réels et la consommation du clic extérieur par une entrée souris Windows. Reconstruire le runtime puis le bundle ensemble; un runtime protocole 6 est refusé par les validateurs actuels. Voir l’état de qualification dans la [référence UI](../interface-ui-ux-reference.md).
 
@@ -17,11 +17,13 @@ $Control = 'C:\Users\kevin\Allproject\track_content\native\track-content-desktop
 node $Control status
 node $Control capabilities
 node $Control message 'Je prends en charge votre demande.' --agent-id claude-code
-node $Control panel agents
+node $Control panel home
 node $Control navigate module:motion
 node $Control studio <project-id-exact> design
 node $Control snapshot
 ```
+
+`panel agents` est conservé comme alias de compatibilité de l’ancien panneau : il ouvre **Accueil**. Il n’existe plus de surface de conversation Agents dans l’interface.
 
 Le helper trouve le binaire debug ou celui du paquet. `--executable <chemin absolu>` choisit une autre build; Node 22 ou le runtime Node embarqué est requis. Le binaire expose aussi `desktop capabilities/status/command/result/events`, en JSON v1. Commencer par `status` pour lire la fenêtre réelle, puis [le bootstrap métier](../agent-first-cli.md) : `agent context`, projet explicite, `tool <module-id>` et précontrôles. La présence d’un module au catalogue ne prouve pas que son moteur est prêt.
 
@@ -63,7 +65,7 @@ Le profil synthétique force aussi `profile.last_used` sur Travail avant le prem
 
 Le rapport conserve les empreintes des exécutables, chaque vérification et les événements. Le nettoyage se limite aux processus du fixture vérifiés par naissance et ascendance. Aucun compte réel, projet de production ou cookie d’un autre navigateur n’est utilisé. Les commandes natives et la connexion Google exigent leurs propres essais; un popup déclenché avec `Runtime.evaluate` et `userGesture:true` n’est pas une entrée physique ni une autorisation humaine.
 
-**Preuve du 18 octobre 2026 :** le bundle `edd32cd847a9bcbab54d1db117f87b3c8659a9004c09029177a21bed64a05600` a passé le [smoke Windows v17 lancé par le vrai raccourci du menu Démarrer](../../../../work/browser-prewarm-20261018-v17/report.json), **70/70**. Depuis Accueil avec Agents sélectionné, CEF a atteint `running`, IPC et vue attachée en restant `hidden`, sans prendre le focus; les transitions rapides vers Navigateur puis Accueil ont gardé `workspace_active=false` et `viewport_visible=false`. L’ouverture volontaire a repris le même PID. Le scénario couvre les modes manuel/piloté, les deux profils, popup, masquage, réduction/restauration, persistance après fermeture et relance, CLI JSON/code de sortie. Sur 323 sondages et 13 événements WinEvent, aucune frame Chromium autonome/éligible à la barre des tâches ni erreur du callback n’a été observée. La capture du [premier affichage réel](../../../../work/browser-prewarm-20261018-v17/manual-app-printwindow-1-screen.png) contient 43 200 pixels du fixture dans l’application; la capture [après relance](../../../../work/browser-prewarm-20261018-v17/relaunch-app-printwindow-1.png) confirme les pixels dans le HWND hébergé via `PrintWindow`. Les fermetures normales ont laissé sortir les processus fixture en 1,15 s et 1,45 s; `killed_pids` est vide.
+**Preuve historique du 18 octobre 2026 :** le bundle `edd32cd847a9bcbab54d1db117f87b3c8659a9004c09029177a21bed64a05600` a passé le [smoke Windows v17 lancé par le vrai raccourci du menu Démarrer](../../../../work/browser-prewarm-20261018-v17/report.json), **70/70**. Le scénario partait de l’ancien état Accueil avec Agents sélectionné; cette mention décrit l’état de test de l’époque, pas une destination actuelle. CEF a atteint `running`, IPC et vue attachée en restant `hidden`, sans prendre le focus; les transitions rapides vers Navigateur puis Accueil ont gardé `workspace_active=false` et `viewport_visible=false`. L’ouverture volontaire a repris le même PID. Le scénario couvre les modes manuel/piloté, les deux profils, popup, masquage, réduction/restauration, persistance après fermeture et relance, CLI JSON/code de sortie. Sur 323 sondages et 13 événements WinEvent, aucune frame Chromium autonome/éligible à la barre des tâches ni erreur du callback n’a été observée. La capture du [premier affichage réel](../../../../work/browser-prewarm-20261018-v17/manual-app-printwindow-1-screen.png) contient 43 200 pixels du fixture dans l’application; la capture [après relance](../../../../work/browser-prewarm-20261018-v17/relaunch-app-printwindow-1.png) confirme les pixels dans le HWND hébergé via `PrintWindow`. Les fermetures normales ont laissé sortir les processus fixture en 1,15 s et 1,45 s; `killed_pids` est vide.
 
 Le smoke v16 a exposé une course : `Navigate` changeait l’écran sans demander une nouvelle frame egui, laissant parfois la présentation CEF visible sur Accueil. La commande demande maintenant un repaint, et v17 vérifie l’état masqué après la séquence rapide. Le probe de fenêtres vérifie l’ordre de création sur chaque lien d’ascendance pour empêcher l’adoption d’un processus après réutilisation de PID. Le rapport v13 avait attribué à tort puis arrêté un `vctip.exe` de Visual Studio à cause de cette réutilisation; les rapports finaux ont `killed_pids: []`. Le délai de démarrage/IPC est 90 s, la mesure visuelle demandée 10 s et la fermeture complète 30 s. Les pages de test sont en loopback; Flow, Google et une session utilisateur réelle n’ont pas été qualifiés.
 
@@ -77,20 +79,22 @@ node native/track-content-desktop/tests/browser-window-storm-smoke.mjs <exe-abso
 
 Ajouter `--baseline` uniquement pour relever les défauts d’un ancien bundle conservé. Les limites sont 32 processus descendants et quatre fenêtres Chrome autonomes visibles. Chaque helper local Outils/HyperFrames reçoit une panne après vérification de son parent, de son exécutable, de son heure de création et de sa configuration dans le profil synthétique. Le scénario vérifie la stabilité, le trajet Navigateur/HyperFrames/Accueil, quinze secondes sans relance et la fermeture après ces pannes. Il ne fabrique aucun résultat de sauvegarde web et ne qualifie pas la session authentifiée d’Outils web. La [comparaison du 25 octobre](../../../../memory/2026-10-25/chromium-window-creation-loop.md) rapporte l’ancien défaut reproduit et les 18 contrôles du correctif. Les événements des autres applications ne comptent pas dans le verdict.
 
-## Conversation
+## Partage de contexte local et backend technique — 28 octobre 2026
 
-Ouvrir **Agents** depuis le menu `+` ou la carte du panneau partagé. **Envoyer** enregistre un événement `user.message` avec texte original, `message_id`, projet et état de la fenêtre. Le panneau reprend les cent messages les plus récents après relance. « Fenêtre accessible » qualifie le canal, pas la présence d’un agent en écoute.
+Le panneau de conversation **Agents** est retiré. L’ancienne préférence de panneau et `panel agents` restent acceptés pour compatibilité, mais routent vers **Accueil**. L’ancien champ de saisie et le bouton **Envoyer** ne sont plus des contrôles de l’interface.
 
-Le message porte `origin:human` pour l’entrée directe de l’utilisateur ou `origin:agent_input` et l’identifiant de l’agent quand ce dernier a piloté le champ et le bouton. Une saisie automatisée ne devient donc pas une autorisation humaine.
+Dans les vues de revue et du montage, **Partager cet instant** et **Partager cette sélection** produisent un dossier local sous `agent-context-shares/`, dans les données Desktop. Le dossier contient un `summary.md`, un `manifest.json` et, selon le partage, un `frame.png`. Après la création réussie, le presse-papiers reçoit uniquement des références à ces fichiers; l’utilisateur les colle lui-même dans son agent. Ces actions n’envoient ni message ni fichier et ne démarrent pas un agent.
+
+Le backend technique d’événements et de correction reste disponible. `watch` consulte le journal local; `message` enregistre un événement `agent.message` et un avis dans la fenêtre. Ces opérations ne recréent pas l’ancien panneau de conversation. Pour écouter les événements :
 
 ```powershell
 node $Control watch --agent-id codex
 node $Control watch 0 --once
 ```
 
-L’écoute produit des lignes JSON : `user.message`, `agent.message`, `state.changed`, `command.completed`, `session.opened/closed`. Conserver le dernier `event_id` pour reprendre. Les pages portent `next_event_id` et `has_more` et contiennent cent événements au plus; l’attente native est bornée à trente secondes. La fermeture termine l’écoute; redécouvrir la session après relance. Le logiciel ne démarre pas automatiquement un modèle : l’agent externe en écoute traite la demande et répond par le helper.
+Les lignes JSON peuvent contenir `user.message`, `agent.message`, `state.changed`, `command.completed` et `session.opened/closed`. Conserver le dernier `event_id` pour reprendre. Les pages portent `next_event_id` et `has_more`, contiennent cent événements au plus, et l’attente native est bornée à trente secondes. La fermeture termine l’écoute; redécouvrir la session après relance. Le logiciel ne démarre pas automatiquement un modèle.
 
-Pour une réponse avec liens, enregistrer ce JSON puis lancer `node $Control call <fichier.json>` :
+Pour enregistrer un événement `agent.message`, lancer `node $Control call <fichier.json>` avec une commande de ce type :
 
 ```json
 {
@@ -105,7 +109,7 @@ Pour une réponse avec liens, enregistrer ce JSON puis lancer `node $Control cal
 }
 ```
 
-Projet et URL sont des exemples à remplacer. Les liens s’ouvrent dans le navigateur intégré; le texte se copie. `reveal:false` conserve l’onglet actuel. Les médias et rendus restent enregistrés par leurs commandes métier : un message ne crée pas un artefact ou une identité.
+Le projet et l’URL sont des exemples à remplacer. La commande ajoute un événement technique; elle ne transforme pas un partage local en envoi automatique. Les médias et rendus restent enregistrés par leurs commandes métier : un message ne crée pas un artefact ou une identité.
 
 ## Contrat de commande et reprise
 
@@ -117,7 +121,7 @@ Le helper prépare version, identifiant de demande et session, puis attend le re
 | `select_project` | `project_id` exact actif dans le registre canonique `project/` |
 | `studio_reveal` | `project_id` exact du registre canonique, `view`: `design`, `frame`, `video`, `timeline`, `text_audio` ou `text_audio_workbench`; ces deux derniers ouvrent l’atelier **Texte & audio**; `design` ouvre la planche en modal à gauche sur `Frame sélectionnée`, `frame` ferme le modal; conserve les commentaires avant navigation et recharge le Studio |
 | `studio_timeline` | `project_id`, `composition_id` exacts; `clip_id`, `playhead_us`, `zoom` et `start_seconds` facultatifs. Pilote la sélection et la fenêtre temporelle du montage déjà chargé du projet actif; ne modifie pas le contenu. Le curseur est aligné à l’image et le zoom borné selon la cadence. |
-| `panel` | `tab`: `agents`, `browser`, `terminal`, `journal`, `ports`, `output`, `home`, `artifact-preview`, `media-viewer` |
+| `panel` | `tab`: `browser`, `terminal`, `journal`, `ports`, `output`, `home`, `artifact-preview`, `media-viewer`; l’ancien alias `agents` ouvre `home` |
 | `browser_navigate` | `url` HTTP/HTTPS; ouvre le navigateur en mode CDP |
 | `browser_navigate_in_session` | `url` HTTP/HTTPS et `browser_session_id` exact; ouvre la page dans le profil CEF choisi |
 | `browser_mode` | `controlled:true` pour CDP, `false` pour la connexion manuelle |
@@ -142,7 +146,7 @@ Préférer la commande métier quand elle existe. Sinon, prendre `snapshot`, lir
 {"command":{"action":"input","expected_destination":"home","event":{"type":"click","x":150,"y":310}}}
 ```
 
-Coordonnées illustratives. Événements : `click` gauche, `pointer` avec `phase:move|down|up` pour glisser, `text` dans le champ ayant le focus, `key` avec nom de touche egui et `modifiers:{ctrl,shift,alt}`, `scroll` avec position et `delta_x/delta_y`. Les entrées sont séquencées sur les frames et refusées si la destination change. `conversation_controls` donne les rectangles actuels du champ et du bouton uniquement quand Agents est visible. Les confirmations métier gardent leurs contrats; une entrée injectée ne constitue pas un reçu d’approbation.
+Coordonnées illustratives. Événements : `click` gauche, `pointer` avec `phase:move|down|up` pour glisser, `text` dans le champ ayant le focus, `key` avec nom de touche egui et `modifiers:{ctrl,shift,alt}`, `scroll` avec position et `delta_x/delta_y`. Les entrées sont séquencées sur les frames et refusées si la destination change. `conversation_controls` est un champ historique : le status courant ne renvoie plus les rectangles de champ et de bouton de l’ancien panneau Agents. Inspecter le status et la capture de l’écran courant avant toute entrée. Les confirmations métier gardent leurs contrats; une entrée injectée ne constitue pas un reçu d’approbation.
 
 La capture décrit le framebuffer egui. Les fenêtres enfants CEF/WebView2 ont une capture CDP séparée. Les PNG natifs vont dans `Desktop/agent-snapshots` sans écraser de capture.
 

@@ -571,6 +571,14 @@ pub(super) enum EditingStudioCompositionPanel {
     Media,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum EditingStudioCompactCompositionPane {
+    Media,
+    #[default]
+    Preview,
+    Inspector,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditingStudioTimelineSidebar {
     Workspace,
@@ -613,8 +621,10 @@ impl DesignBoardColumns {
 
 #[derive(Default)]
 pub(super) struct EditingStudioUiState {
+    pub(super) context_share: super::agent_context_share::ContextShareUiState,
     pub(super) library_tab: EditingStudioLibraryTab,
     pub(super) composition_panel: EditingStudioCompositionPanel,
+    pub(super) composition_compact_pane: EditingStudioCompactCompositionPane,
     pub(super) timeline_composition_panel: EditingStudioCompositionPanel,
     pub(super) timeline_workspace_panel_open: bool,
     pub(super) timeline_inspector_panel_open: bool,
@@ -1866,7 +1876,7 @@ impl TrackContentApp {
                 }
             }
             if std::env::var("TRACK_GUI_INITIAL_PANEL").as_deref() == Ok("agents") {
-                app.workspaces.panel.select(crate::work_panel::Tab::Agents);
+                app.workspaces.panel.select(crate::work_panel::Tab::Home);
             }
         }
         app
@@ -1921,8 +1931,10 @@ impl TrackContentApp {
         app.diagnostic_skip_composition_player = matches!(
             surface,
             "editing-studio-timeline"
+                | "editing-studio-montage-video"
                 | "editing-studio-text-audio"
                 | "editing-studio-text-audio-compact"
+                | "editing-studio-frame"
         );
         if matches!(
             surface,
@@ -1937,6 +1949,7 @@ impl TrackContentApp {
                 | "editing-studio-frame"
                 | "editing-studio-video"
                 | "editing-studio-timeline"
+                | "editing-studio-montage-video"
                 | "editing-studio-library"
         ) {
             let fixture_project_title = std::env::var("TRACK_GUI_SNAPSHOT_PROJECT_TITLE")
@@ -1965,6 +1978,7 @@ impl TrackContentApp {
             if matches!(
                 surface,
                 "editing-studio-timeline"
+                    | "editing-studio-montage-video"
                     | "editing-studio-text-audio"
                     | "editing-studio-text-audio-compact"
             ) {
@@ -2019,6 +2033,7 @@ impl TrackContentApp {
                 | "editing-studio-frame"
                 | "editing-studio-video"
                 | "editing-studio-timeline"
+                | "editing-studio-montage-video"
                 | "editing-studio-library"
         ) {
             let workspace = &mut app.workspaces.editing_studio;
@@ -2036,6 +2051,10 @@ impl TrackContentApp {
                 }
                 "editing-studio-timeline" => {
                     editor_ui.view = EditingStudioView::Timeline;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-montage-video" => {
+                    editor_ui.view = EditingStudioView::TextAudio;
                     editor_ui.design_board_open = false;
                 }
                 "editing-studio-library" => {
@@ -2065,7 +2084,12 @@ impl TrackContentApp {
                     workspace.design.center_mode = true;
                 }
             }
-            if surface == "editing-studio-timeline" {
+            if matches!(
+                surface,
+                "editing-studio-timeline" | "editing-studio-montage-video"
+            ) {
+                let share_selection_fixture = std::env::var("TRACK_GUI_SHARE_SELECTION_FIXTURE")
+                    .is_ok_and(|value| value == "1");
                 let mut composition = crate::editing_studio::Composition::blank(
                     "gui-fixture",
                     "Montage multi-assets",
@@ -2111,6 +2135,24 @@ impl TrackContentApp {
                         waveform_path: None,
                     },
                 ];
+                if share_selection_fixture {
+                    composition.tracks = vec![
+                        crate::editing_studio::CompositionTrack {
+                            track_id: "track-1".into(),
+                            name: "Médias".into(),
+                            locked: false,
+                            visible: true,
+                            muted: false,
+                        },
+                        crate::editing_studio::CompositionTrack {
+                            track_id: "track-2".into(),
+                            name: "Texte".into(),
+                            locked: false,
+                            visible: true,
+                            muted: false,
+                        },
+                    ];
+                }
                 composition
                     .video_clips
                     .push(crate::editing_studio::VideoClip {
@@ -2145,6 +2187,14 @@ impl TrackContentApp {
                         alignment: crate::editing_studio::TextAlignment::Center,
                         bold: true,
                     });
+                if share_selection_fixture
+                    && let Some(clip) = composition
+                        .text_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == "mixed-text")
+                {
+                    clip.track_id = "track-2".into();
+                }
                 composition
                     .audio_clips
                     .push(crate::editing_studio::AudioClip {
@@ -2163,6 +2213,53 @@ impl TrackContentApp {
                 workspace
                     .composition
                     .set_diagnostic_composition(composition)?;
+                if share_selection_fixture {
+                    let (context, duration_us) = {
+                        let active =
+                            workspace.composition.active.as_ref().ok_or_else(|| {
+                                "La composition de la fixture a disparu.".to_owned()
+                            })?;
+                        (
+                            crate::editing_studio::TimelineShareContext {
+                                project_id: active.project_id.clone(),
+                                composition_id: active.composition_id.clone(),
+                                composition_revision: active.revision,
+                                edit_revision: workspace.composition.edit_revision(),
+                                fps_num: active.fps_num,
+                                fps_den: active.fps_den,
+                            },
+                            active.duration_us(),
+                        )
+                    };
+                    editor_ui.timeline_inspector_panel_open = true;
+                    workspace
+                        .composition
+                        .select_clip(Some("mixed-text".to_owned()));
+                    workspace.composition.playhead_us = 9_000_000;
+                    workspace.current_time_seconds = 9.0;
+                    let all_tracks = vec!["track-1".to_owned(), "track-2".to_owned()];
+                    let selection = workspace.composition.timeline_share_selection_mut();
+                    selection.set_context(context);
+                    selection.set_enabled(true);
+                    selection.begin_range(2_000_000);
+                    selection.update_range(4_800_000);
+                    if !selection.finish_range(duration_us) {
+                        return Err("La plage A de la fixture de partage est invalide.".into());
+                    }
+                    selection.begin_range(8_200_000);
+                    selection.update_range(10_000_000);
+                    if !selection.finish_range(duration_us) {
+                        return Err("La plage B de la fixture de partage est invalide.".into());
+                    }
+                    if !selection.set_range_track_scope(
+                        1,
+                        Some(vec!["track-2".to_owned()]),
+                        &all_tracks,
+                    ) {
+                        return Err("Le filtre de piste de la fixture est invalide.".into());
+                    }
+                    selection.toggle_clip("mixed-text");
+                }
             }
             if matches!(
                 surface,
@@ -2315,6 +2412,7 @@ impl TrackContentApp {
             | "editing-studio-frame"
             | "editing-studio-video"
             | "editing-studio-timeline"
+            | "editing-studio-montage-video"
             | "editing-studio-library"
             | "editing-studio-empty" => Screen::EditingStudio,
             "settings" => Screen::Settings,
@@ -2433,9 +2531,7 @@ impl TrackContentApp {
             app.shell.layout_preferences.panel_width = 500.0;
             app.shell.layout_preferences.panel_height = 400.0;
             app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
-            app.workspaces
-                .panel
-                .activate(crate::work_panel::Tab::Agents);
+            app.workspaces.panel.activate(crate::work_panel::Tab::Home);
         }
         if surface == "editing-studio-home-panel" {
             app.shell.layout_preferences.panel_visible = true;

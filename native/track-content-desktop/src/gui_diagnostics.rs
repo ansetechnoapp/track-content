@@ -78,6 +78,7 @@ fn is_known_surface(surface: &str) -> bool {
             | "editing-studio-frame"
             | "editing-studio-video"
             | "editing-studio-timeline"
+            | "editing-studio-montage-video"
             | "editing-studio-library"
             | "editing-studio-empty"
             | "tools-panel-bottom"
@@ -210,6 +211,11 @@ impl eframe::App for SnapshotApp {
                 std::process::exit(2);
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        // This one-shot wrapper owns its shutdown. Do not pass the close event
+        // to TrackContentApp, which may defer it for an embedded WebView.
+        if ctx.input(|input| input.viewport().close_requested()) {
             return;
         }
         // Neutralize native pointer/keyboard state before showing the real UI.

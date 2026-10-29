@@ -390,7 +390,10 @@ impl Workspace {
 
         if self.refresh_requested {
             self.refresh_requested = false;
-            if host.cef_failure(crate::webview_host::Surface::HyperframesStudio).is_some() {
+            if host
+                .cef_failure(crate::webview_host::Surface::HyperframesStudio)
+                .is_some()
+            {
                 host.close_cef(crate::webview_host::Surface::HyperframesStudio);
             }
             self.refresh_after_probe = true;

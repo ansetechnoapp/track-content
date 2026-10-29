@@ -1,6 +1,6 @@
 # Contrat d’utilisation agent-first
 
-Le [guide de pilotage live](agent-first/live-control.md) décrit le canal `desktop`, le helper commun aux agents, la conversation dans la fenêtre, les entrées natives et les captures. Les commandes métier ci-dessous restent complémentaires.
+Le [guide de pilotage live](agent-first/live-control.md) décrit le canal `desktop`, le helper CLI partagé par les agents, les événements techniques, les entrées natives et les captures. La conversation intégrée a été retirée; le Studio prépare maintenant des références de contexte locales que l’utilisateur colle lui-même dans son agent. Les commandes métier ci-dessous restent complémentaires.
 
 ## Création commune et profil partagé — 5 octobre 2026
 

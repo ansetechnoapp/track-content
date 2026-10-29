@@ -17,6 +17,9 @@ pub enum Icon {
     BottomPanel,
     FocusPanel,
     RestorePanel,
+    PreviewExpand,
+    PreviewCollapse,
+    Share,
     Terminal,
     Navigation,
     StudioViews,
@@ -314,6 +317,69 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             line(painter, rect, &[(0.70, 0.50), (0.84, 0.50)], stroke);
             line(painter, rect, &[(0.70, 0.64), (0.84, 0.64)], stroke);
         }
+        Icon::PreviewExpand => {
+            line(
+                painter,
+                rect,
+                &[(0.42, 0.16), (0.16, 0.16), (0.16, 0.42)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.58, 0.16), (0.84, 0.16), (0.84, 0.42)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.16, 0.58), (0.16, 0.84), (0.42, 0.84)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.84, 0.58), (0.84, 0.84), (0.58, 0.84)],
+                stroke,
+            );
+        }
+        Icon::PreviewCollapse => {
+            line(painter, rect, &[(0.16, 0.16), (0.40, 0.40)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.40, 0.18), (0.40, 0.40), (0.18, 0.40)],
+                stroke,
+            );
+            line(painter, rect, &[(0.84, 0.16), (0.60, 0.40)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.60, 0.18), (0.60, 0.40), (0.82, 0.40)],
+                stroke,
+            );
+            line(painter, rect, &[(0.16, 0.84), (0.40, 0.60)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.40, 0.82), (0.40, 0.60), (0.18, 0.60)],
+                stroke,
+            );
+            line(painter, rect, &[(0.84, 0.84), (0.60, 0.60)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.60, 0.82), (0.60, 0.60), (0.82, 0.60)],
+                stroke,
+            );
+        }
+        Icon::Share => {
+            line(painter, rect, &[(0.31, 0.50), (0.67, 0.28)], stroke);
+            line(painter, rect, &[(0.31, 0.50), (0.67, 0.72)], stroke);
+            painter.circle_stroke(point(rect, 0.24, 0.50), rect.width() * 0.13, stroke);
+            painter.circle_stroke(point(rect, 0.75, 0.22), rect.width() * 0.13, stroke);
+            painter.circle_stroke(point(rect, 0.75, 0.78), rect.width() * 0.13, stroke);
+        }
         Icon::Terminal => {
             outline_rect(
                 painter,
@@ -585,6 +651,32 @@ pub fn icon_button(
         icon,
         color,
     );
+    response.on_hover_text(tooltip)
+}
+
+pub fn action_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    enabled: bool,
+    accessibility_label: &str,
+    tooltip: &str,
+    size: egui::Vec2,
+) -> egui::Response {
+    let button = egui::Button::new("")
+        .min_size(size)
+        .corner_radius(egui::CornerRadius::same(4));
+    let response = ui.add_enabled(enabled, button);
+    let color = if !enabled {
+        ui.visuals().weak_text_color()
+    } else if response.hovered() || response.has_focus() {
+        ui.visuals().widgets.hovered.fg_stroke.color
+    } else {
+        ui.visuals().text_color()
+    };
+    paint(ui.painter(), response.rect.shrink(7.0), icon, color);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, accessibility_label)
+    });
     response.on_hover_text(tooltip)
 }
 

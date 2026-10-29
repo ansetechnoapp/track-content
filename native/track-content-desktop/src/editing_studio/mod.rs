@@ -28,7 +28,7 @@ pub use design::{
     DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
 pub(crate) use media::extract_frame_png;
-pub use media::{FrameIndex, MediaInfo, hash_file, inspect_media, present_media};
+pub use media::{FrameIndex, FramePoint, MediaInfo, hash_file, inspect_media, present_media};
 pub use player::{Player, PlayerEvent, PlayerMedia};
 pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
@@ -44,7 +44,9 @@ pub use text_audio::{
 pub use timeline_edit::TimelineEdit;
 pub use workspace::TimelineDragMode;
 pub use workspace::{
-    CompositionEditorState, CorrectionReview, DesignAnchorTool, ReviewFilter, Workspace,
+    CompositionEditorState, CorrectionReview, DesignAnchorTool, ReviewFilter, TimelineShareContext,
+    TimelineShareSelection, TimelineShareSnapshot, TimelineShareTarget, Workspace,
+    timeline_share_target_label,
 };
 
 pub fn import_request(

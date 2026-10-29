@@ -19,6 +19,8 @@ use crate::editing_studio::{Composition, Version};
 
 pub struct CompositionRenderState {
     pub status: Option<CompositionRenderStatus>,
+    // A worker may still be cancelling after the active project changes.
+    status_project_id: Option<String>,
     receiver: Option<Receiver<RenderWorkerEvent>>,
     command_sender: Option<Sender<Value>>,
     manifest_path: Option<PathBuf>,
@@ -126,6 +128,7 @@ impl Default for CompositionRenderState {
     fn default() -> Self {
         Self {
             status: None,
+            status_project_id: None,
             receiver: None,
             command_sender: None,
             manifest_path: None,
@@ -146,6 +149,24 @@ impl Default for CompositionRenderState {
 }
 
 impl CompositionRenderState {
+    pub fn status_for_project(&self, project_id: &str) -> Option<&CompositionRenderStatus> {
+        self.status
+            .as_ref()
+            .filter(|_| self.status_project_id.as_deref() == Some(project_id))
+    }
+
+    pub fn status_project_id(&self) -> Option<&str> {
+        self.status_project_id.as_deref()
+    }
+
+    pub fn running_for_other_project(&self, project_id: &str) -> bool {
+        self.running()
+            && self
+                .status_project_id
+                .as_deref()
+                .is_some_and(|status_project_id| status_project_id != project_id)
+    }
+
     pub fn running(&self) -> bool {
         self.pending_full_render.is_some()
             || self.finalizing
@@ -160,7 +181,9 @@ impl CompositionRenderState {
         if self.running() {
             return Err("Un rendu est déjà en cours dans ce Studio.".into());
         }
+        let project_id = snapshot.project_id.clone();
         self.pending_full_render = Some(snapshot);
+        self.status_project_id = Some(project_id);
         self.status = Some(CompositionRenderStatus {
             message: "Ouverture de la surface Outils web pour le rendu…".into(),
             ..CompositionRenderStatus::default()
@@ -169,10 +192,15 @@ impl CompositionRenderState {
         Ok(())
     }
 
-    pub fn set_start_error(&mut self, error: String) {
+    pub fn set_start_error(&mut self, error: String, project_id: &str) {
+        if self.running() {
+            // Preserve the active worker's status; the rejected request returns its own error.
+            return;
+        }
         self.finalizing = false;
         self.finalization_fallback = None;
         self.pending_full_render = None;
+        self.status_project_id = Some(project_id.to_owned());
         self.status = Some(CompositionRenderStatus {
             message: "Le rendu n’a pas démarré.".into(),
             error: Some(error),
@@ -191,10 +219,11 @@ impl CompositionRenderState {
         };
         if !snapshot.matches_workspace(workspace) {
             let error = "Le projet ou le montage a changé avant le démarrage du rendu; le rendu a été annulé.";
-            self.set_start_error(error.into());
+            self.set_start_error(error.into(), &snapshot.project_id);
             return Err(error.into());
         }
         self.status = None;
+        self.status_project_id = None;
         self.start(workspace)?;
         Ok(true)
     }
@@ -327,6 +356,7 @@ impl CompositionRenderState {
             completed_version: None,
             cancel_requested: false,
         });
+        self.status_project_id = Some(workspace.project_id.clone());
         self.set_status_message("Préparation du rendu et réservation des ressources…".into());
         self.receiver = Some(receiver);
         self.command_sender = Some(command_sender);
@@ -354,7 +384,8 @@ impl CompositionRenderState {
             );
             return;
         }
-        if self.pending_full_render.take().is_some() {
+        if let Some(snapshot) = self.pending_full_render.take() {
+            self.status_project_id = Some(snapshot.project_id);
             self.status = Some(CompositionRenderStatus {
                 message: "Rendu annulé.".into(),
                 ..CompositionRenderStatus::default()
@@ -885,7 +916,7 @@ impl Workspace {
             .ok_or_else(|| "Crée ou sélectionne un montage avant de le rendre.".to_owned())
             .and_then(|snapshot| state.queue_full_render(snapshot));
         if let Err(error) = &result {
-            state.set_start_error(error.clone());
+            state.set_start_error(error.clone(), &self.project_id);
         }
         self.composition_render = state;
         result
@@ -894,8 +925,10 @@ impl Workspace {
     pub fn start_queued_composition_render(&mut self) -> Result<bool, String> {
         let mut state = std::mem::take(&mut self.composition_render);
         let result = state.start_queued_full_render(self);
-        if let Err(error) = &result {
-            state.set_start_error(error.clone());
+        if let Err(error) = &result
+            && state.status.is_none()
+        {
+            state.set_start_error(error.clone(), &self.project_id);
         }
         self.composition_render = state;
         result
@@ -913,7 +946,7 @@ impl Workspace {
             .start_preview(self, desktop_session_id, start_us, end_us, frame_times_us)
             .map(|handle| (handle.run_id, handle.report_path));
         if let Err(error) = &result {
-            state.set_start_error(error.clone());
+            state.set_start_error(error.clone(), &self.project_id);
         }
         self.composition_render = state;
         result
@@ -1723,6 +1756,80 @@ mod preview_freshness_tests {
     use super::{Composition, PreviewSpec, add_preview_session_env, preview_snapshot_is_current};
     use std::{ffi::OsStr, process::Command};
 
+    fn published_render_version() -> super::Version {
+        super::Version {
+            version_id: "version-a".into(),
+            render_id: "render-a".into(),
+            version_number: 1,
+            previous_version_id: None,
+            storage_path: "render.mp4".into(),
+            sha256: "hash".into(),
+            duration_us: 1_000_000,
+            width: 1280,
+            height: 720,
+            frame_count: 30,
+            fps_num: 30,
+            fps_den: 1,
+            time_base_num: 1,
+            time_base_den: 30,
+            codec: "vp8".into(),
+            origin: "studio".into(),
+            artifact_id: None,
+            correction_batch_id: None,
+            created_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn render_status_is_visible_only_for_its_project() {
+        let mut render = super::CompositionRenderState::default();
+        render.status_project_id = Some("project-a".into());
+        render.status = Some(super::CompositionRenderStatus {
+            message: "Le rendu a échoué.".into(),
+            error: Some("Détail de l’échec.".into()),
+            ..super::CompositionRenderStatus::default()
+        });
+
+        assert!(render.status_for_project("project-a").is_some());
+        assert!(render.status_for_project("project-b").is_none());
+        assert!(!render.running_for_other_project("project-b"));
+    }
+
+    #[test]
+    fn active_render_from_another_project_is_still_reported() {
+        let mut render = super::CompositionRenderState::default();
+        render.status_project_id = Some("project-a".into());
+        render.status = Some(super::CompositionRenderStatus {
+            running: true,
+            message: "Annulation du rendu…".into(),
+            ..super::CompositionRenderStatus::default()
+        });
+
+        assert!(render.running_for_other_project("project-b"));
+        assert!(!render.running_for_other_project("project-a"));
+    }
+
+    #[test]
+    fn rejected_start_does_not_replace_a_running_render_status() {
+        let mut render = super::CompositionRenderState::default();
+        render.status_project_id = Some("project-a".into());
+        render.status = Some(super::CompositionRenderStatus {
+            running: true,
+            message: "Préparation du rendu…".into(),
+            ..super::CompositionRenderStatus::default()
+        });
+
+        render.set_start_error(
+            "Un rendu est déjà en cours dans ce Studio.".into(),
+            "project-a",
+        );
+
+        assert!(render.running());
+        let status = render.status.as_ref().unwrap();
+        assert_eq!(status.message, "Préparation du rendu…");
+        assert!(status.error.is_none());
+    }
+
     #[test]
     fn queued_full_render_blocks_duplicates_and_can_be_cancelled_before_start() {
         let snapshot = super::QueuedCompositionSnapshot {
@@ -1736,6 +1843,8 @@ mod preview_freshness_tests {
 
         assert!(render.running());
         assert!(render.has_pending_full_render());
+        assert!(render.status_for_project("project-a").is_some());
+        assert!(render.status_for_project("project-b").is_none());
         assert!(render.queue_full_render(snapshot).is_err());
 
         render.cancel();
@@ -1746,6 +1855,7 @@ mod preview_freshness_tests {
             render.status.as_ref().map(|status| status.message.as_str()),
             Some("Rendu annulé.")
         );
+        assert!(render.status_for_project("project-a").is_some());
     }
 
     #[test]
@@ -1877,27 +1987,6 @@ mod preview_freshness_tests {
 
     #[test]
     fn interrupted_finalizer_keeps_published_render_visible_and_reports_residual_files() {
-        let version = super::Version {
-            version_id: "version-a".into(),
-            render_id: "render-a".into(),
-            version_number: 1,
-            previous_version_id: None,
-            storage_path: "render.mp4".into(),
-            sha256: "hash".into(),
-            duration_us: 1_000_000,
-            width: 1280,
-            height: 720,
-            frame_count: 30,
-            fps_num: 30,
-            fps_den: 1,
-            time_base_num: 1,
-            time_base_den: 30,
-            codec: "vp8".into(),
-            origin: "studio".into(),
-            artifact_id: None,
-            correction_batch_id: None,
-            created_at_ms: 0,
-        };
         let (sender, receiver) = std::sync::mpsc::channel();
         drop(sender);
         let mut render = super::CompositionRenderState {
@@ -1910,7 +1999,9 @@ mod preview_freshness_tests {
             manifest_path: Some(std::path::PathBuf::from("manifest.json")),
             finalizing: true,
             finalization_fallback: Some(super::FinalizationFallback {
-                result: Ok(super::RenderWorkerResult::Published(version)),
+                result: Ok(super::RenderWorkerResult::Published(
+                    published_render_version(),
+                )),
                 cancelled: false,
             }),
             ..super::CompositionRenderState::default()
@@ -1984,6 +2075,91 @@ mod preview_freshness_tests {
 
         assert_eq!(remaining, vec![present]);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn render_residual_cleanup_failure_preserves_primary_error() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-render-cleanup-failure-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let raw_path = directory.join("raw");
+        std::fs::create_dir_all(&raw_path).unwrap();
+
+        let finalized = super::finalize_render(
+            super::RenderFinalizationJob {
+                paths: super::WorkerPaths {
+                    manifest: directory.join("missing-manifest.json"),
+                    raw: raw_path.clone(),
+                    output: directory.join("missing-output.mp4"),
+                    report: directory.join("missing-report.json"),
+                },
+                public_report: directory.join("public-report.json"),
+                composition: None,
+                run_id: "cleanup-failure".into(),
+                preview_spec: None,
+                worker_interrupted: false,
+            },
+            Err("Échec primaire du rendu.".into()),
+            false,
+        );
+        let result = finalized.result;
+        let residual_artifacts = finalized.residual_artifacts;
+        std::fs::remove_dir_all(&directory).unwrap();
+
+        let Err(error) = result else {
+            panic!("l’échec primaire du rendu doit rester une erreur");
+        };
+        assert!(error.starts_with("Échec primaire du rendu."));
+        assert!(error.contains(&raw_path.display().to_string()));
+        assert!(residual_artifacts.contains(&raw_path));
+    }
+
+    #[test]
+    fn published_render_survives_residual_cleanup_failure() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-render-published-cleanup-failure-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let manifest_path = directory.join("manifest.json");
+        std::fs::create_dir_all(&manifest_path).unwrap();
+
+        let finalized = super::finalize_render(
+            super::RenderFinalizationJob {
+                paths: super::WorkerPaths {
+                    manifest: manifest_path.clone(),
+                    raw: directory.join("raw.mp4"),
+                    output: directory.join("output.mp4"),
+                    report: directory.join("report.json"),
+                },
+                public_report: directory.join("public-report.json"),
+                composition: None,
+                run_id: "published-cleanup-failure".into(),
+                preview_spec: None,
+                worker_interrupted: false,
+            },
+            Ok(super::RenderWorkerResult::Published(
+                published_render_version(),
+            )),
+            false,
+        );
+        let result = finalized.result;
+        let cleanup_warning = finalized.cleanup_warning;
+        let residual_artifacts = finalized.residual_artifacts;
+        std::fs::remove_dir_all(&directory).unwrap();
+
+        let Ok(super::RenderWorkerResult::Published(version)) = result else {
+            panic!("un nettoyage incomplet ne doit pas invalider un rendu publié");
+        };
+        assert_eq!(version.version_id, "version-a");
+        assert!(
+            cleanup_warning
+                .as_deref()
+                .is_some_and(|warning| warning.contains(&manifest_path.display().to_string()))
+        );
+        assert!(residual_artifacts.contains(&manifest_path));
     }
 }
 

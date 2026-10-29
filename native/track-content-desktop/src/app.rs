@@ -1,9 +1,9 @@
+#[path = "app/agent_context_share.rs"]
+mod agent_context_share;
 #[path = "app/agent_runtime_input.rs"]
 mod agent_runtime_input;
 #[path = "app/agent_runtime_state.rs"]
 mod agent_runtime_state;
-#[path = "app/agent_runtime_ui.rs"]
-mod agent_runtime_ui;
 #[path = "app/app_state.rs"]
 mod app_state;
 #[path = "app/artifact_preview_ui.rs"]
@@ -78,6 +78,8 @@ mod script_ui;
 mod shell_ui;
 #[path = "app/speech_ui.rs"]
 mod speech_ui;
+#[path = "app/studio_message_center.rs"]
+mod studio_message_center;
 #[path = "app/vectorize_ui.rs"]
 mod vectorize_ui;
 #[path = "app/visual_variation_ui.rs"]
@@ -3841,7 +3843,9 @@ impl eframe::App for TrackContentApp {
         let effective_layout = self.effective_layout(ctx);
         tools_departure_authorized |= self.tab_bar(ctx);
         #[cfg(windows)]
-        self.active_project_sidebar(ctx);
+        {
+            tools_departure_authorized |= self.active_project_sidebar(ctx);
+        }
         if !matches!(
             self.shell.screen,
             Screen::Tools | Screen::Browser | Screen::EditingStudio | Screen::HyperframesStudio
@@ -3943,7 +3947,6 @@ impl eframe::App for TrackContentApp {
         let mut studio_player_rect = None;
         let mut hyperframes_browser_rect = None;
         let mut studio_project_picker_open = false;
-        let mut studio_continue_to_agents = false;
         if self.shell.screen != Screen::Browser {
             if let Some(panel) = self.render_work_panel(ctx, &mut sites_browser_rect) {
                 if let Some(width) = panel.resized_width {
@@ -4002,11 +4005,8 @@ impl eframe::App for TrackContentApp {
                         }
                     }
                     Screen::EditingStudio => {
-                        (
-                            studio_player_rect,
-                            studio_project_picker_open,
-                            studio_continue_to_agents,
-                        ) = self.editing_studio_screen(ui, ctx);
+                        (studio_player_rect, studio_project_picker_open) =
+                            self.editing_studio_screen(ui, ctx);
                     }
                     Screen::HyperframesStudio => {
                         hyperframes_browser_rect = self.workspaces.hyperframes_studio.ui(
@@ -4060,9 +4060,6 @@ impl eframe::App for TrackContentApp {
                     }
                 });
         }
-        if studio_continue_to_agents {
-            self.choose_right_panel_tab(RightPanelTab::Agents, ctx);
-        }
         let desktop_root = crate::desktop_data::root().ok();
         let studio_active = self.shell.screen == Screen::EditingStudio;
         let workspace = &mut self.workspaces.editing_studio;
@@ -4081,10 +4078,13 @@ impl eframe::App for TrackContentApp {
                     | app_state::EditingStudioView::TextAudioWorkshop
             );
         workspace.composition_preview_active = editing_composition;
-        let media = if editing_composition {
+        let media = if diagnostic_skip_composition_player {
+            None
+        } else if editing_composition {
             workspace.composition.active.as_ref().map(|composition| {
                 crate::editing_studio::PlayerMedia::Composition {
                     composition,
+                    edit_revision: workspace.composition.edit_revision(),
                     playhead_us: workspace.composition.playhead_us,
                     playing: workspace.is_playing,
                 }

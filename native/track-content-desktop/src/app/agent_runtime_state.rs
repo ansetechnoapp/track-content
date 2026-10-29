@@ -69,7 +69,7 @@ fn destination(key: &str) -> Result<WorkspaceTab, String> {
 fn panel(key: &str) -> Result<RightPanelTab, String> {
     Ok(match key {
         "home" => RightPanelTab::Home,
-        "agents" => RightPanelTab::Agents,
+        "agents" => RightPanelTab::Home,
         "terminal" => RightPanelTab::Terminal,
         "journal" => RightPanelTab::Journal,
         "ports" => RightPanelTab::Ports,
@@ -83,6 +83,19 @@ fn panel(key: &str) -> Result<RightPanelTab, String> {
 
 fn panel_is_visible(screen: Screen, preference_visible: bool) -> bool {
     preference_visible && !matches!(screen, Screen::Tools | Screen::Browser)
+}
+
+fn timeline_share_selection_state(app: &TrackContentApp) -> Value {
+    let selection = app
+        .workspaces
+        .editing_studio
+        .composition
+        .timeline_share_selection();
+    json!({
+        "enabled": selection.enabled(),
+        "targets": selection.targets(),
+        "snapshot": selection.snapshot(),
+    })
 }
 
 impl TrackContentApp {
@@ -120,11 +133,11 @@ impl TrackContentApp {
             "pending_destination":self.workspaces.pending_screen_after_tools.map(screen_key),
             "pending_browser_surface":self.workspaces.pending_browser_surface_after_tools.map(browser_surface_key),
             "worker_active":self.shell.worker_active,"media_import_busy":self.workspaces.sites_workspace.media_import_busy(),
-            "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp"
-            ,"browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog()
-            ,"viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
-            "conversation_controls":if panel_visible&&self.workspaces.panel.active_tab==RightPanelTab::Agents {Some(json!({"request":self.workspaces.panel.agents.request_rect,"send":self.workspaces.panel.agents.send_rect,"can_send":!self.workspaces.panel.agents.draft.trim().is_empty()}))}else{None}
-            ,"timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)}
+            "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp",
+            "browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog(),
+            "viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
+            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::TextAudio=>"text_audio",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)},
+            "timeline_share_selection":timeline_share_selection_state(self)
         })
     }
 
@@ -169,15 +182,14 @@ impl TrackContentApp {
                 }
             }
             for _ in 0..8 {
-                if self.workspaces.panel.agents.pending_input.is_some()
-                    || self.workspaces.panel.agents.pending_snapshot.is_some()
-                {
+                if self.workspaces.panel.agents.blocks_agent_queue() {
                     break;
                 }
                 let Some((request, expires)) = session.store.take_next(&session.id)? else {
                     break;
                 };
-                let outcome = if now_ms() > expires {
+                let remaining_timeout_ms = expires.saturating_sub(now_ms());
+                let outcome = if remaining_timeout_ms <= 0 {
                     Err("Commande expirée avant traitement; aucune action effectuée.".into())
                 } else if request
                     .expected_project_id
@@ -189,7 +201,7 @@ impl TrackContentApp {
                             .into(),
                     )
                 } else {
-                    self.handle_agent_command(&session, &request, ctx)
+                    self.handle_agent_command(&session, &request, ctx, remaining_timeout_ms)
                 };
                 let outcome = match outcome {
                     Ok(None) => continue,
@@ -225,7 +237,9 @@ impl TrackContentApp {
                 .unwrap_or(self.workspaces.panel.agents.cursor);
             Ok(())
         })();
-        self.workspaces.panel.agents.error = result.err();
+        let agents = &mut self.workspaces.panel.agents;
+        let runtime_error = result.err();
+        agents.error = runtime_error.or_else(|| agents.snapshot_warning.clone());
         self.workspaces.panel.agents.session = Some(session);
     }
 
@@ -234,15 +248,17 @@ impl TrackContentApp {
         session: &Session,
         request: &Request,
         ctx: &egui::Context,
+        remaining_timeout_ms: i64,
     ) -> Result<Option<Value>, String> {
         request.validate()?;
         let disposition = match &request.command {
             Command::Snapshot => {
-                if self.workspaces.panel.agents.pending_snapshot.is_some() {
+                if self.workspaces.panel.agents.snapshot_in_flight() {
                     return Err("Une capture native est déjà en cours.".into());
                 }
-                self.workspaces.panel.agents.pending_snapshot =
-                    Some((request.clone(), Instant::now()));
+                let deadline =
+                    Instant::now() + std::time::Duration::from_millis(remaining_timeout_ms as u64);
+                self.workspaces.panel.agents.pending_snapshot = Some((request.clone(), deadline));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
                     request.request_id.clone(),
                 )));
@@ -514,7 +530,7 @@ impl TrackContentApp {
                 text,
                 project_id,
                 links,
-                reveal,
+                reveal: _,
             } => {
                 session.store.event(&session.id,"agent.message",&json!({"message_id":request.request_id,"agent_id":request.agent_id,"text":text,"project_id":project_id,"links":links}))?;
                 self.shell.notice = Some(format!(
@@ -522,9 +538,6 @@ impl TrackContentApp {
                     request.agent_id,
                     text.chars().take(160).collect::<String>()
                 ));
-                if *reveal {
-                    self.choose_right_panel_tab(RightPanelTab::Agents, ctx);
-                }
                 "applied"
             }
         };
@@ -752,11 +765,19 @@ impl TrackContentApp {
             .composition_render
             .has_pending_full_render()
         {
+            let render_project_id = {
+                let workspace = &self.workspaces.editing_studio;
+                workspace
+                    .composition_render
+                    .status_project_id()
+                    .unwrap_or(workspace.project_id.as_str())
+                    .to_owned()
+            };
             self.workspaces.editing_studio.cancel_composition_render();
             self.workspaces
                 .editing_studio
                 .composition_render
-                .set_start_error(error);
+                .set_start_error(error, &render_project_id);
         }
         self.workspaces.wait_for_tools_render_frame = false;
         self.workspaces.pending_studio_return_after_render = None;

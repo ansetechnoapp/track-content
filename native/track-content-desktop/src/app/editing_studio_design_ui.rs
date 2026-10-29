@@ -136,7 +136,12 @@ pub(super) fn frame_panel_ui(
 
     let previous = revision.previous_revision_id.as_deref();
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new("APERÇU").small().strong().color(TEXT_MUTED));
+        ui.label(
+            egui::RichText::new("APERÇU")
+                .small()
+                .strong()
+                .color(TEXT_MUTED),
+        );
         ui.separator();
         ui.label(format!(
             "{} · v{}",
@@ -375,11 +380,7 @@ fn paint_anchors(ui: &egui::Ui, workspace: &StudioWorkspace, image_rect: egui::R
         .with_clip_rect(image_rect.intersect(ui.clip_rect()));
     for comment in &workspace.design.comments {
         let selected = workspace.design.selected_comment_id.as_deref() == Some(&comment.comment_id);
-        let color = if selected {
-            COMMENT_OPEN
-        } else {
-            TEXTURE_TINT
-        };
+        let color = if selected { COMMENT_OPEN } else { TEXTURE_TINT };
         match comment.anchor {
             DesignAnchor::General => {}
             DesignAnchor::Point { x, y } => {
@@ -427,12 +428,7 @@ fn paint_anchors(ui: &egui::Ui, workspace: &StudioWorkspace, image_rect: egui::R
     }
 }
 
-pub(super) fn comments_panel_ui(
-    ui: &mut egui::Ui,
-    ctx: &egui::Context,
-    workspace: &mut StudioWorkspace,
-    continue_to_agents: &mut bool,
-) {
+pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     workspace.refresh_design(false);
     let selected = workspace.design.selected_revision_id.clone();
     let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
@@ -450,7 +446,9 @@ pub(super) fn comments_panel_ui(
                 .color(ACCENT),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(workspace.design.comments.len().to_string()).color(ACCENT));
+            ui.label(
+                egui::RichText::new(workspace.design.comments.len().to_string()).color(ACCENT),
+            );
         });
     });
     ui.add_space(6.0);
@@ -498,7 +496,7 @@ pub(super) fn comments_panel_ui(
                 "Le retour est facultatif."
             });
             ui.small(if approval_current {
-                "Laisse le champ vide, puis ouvre la conversation Agents pour continuer."
+                "Les commentaires restent disponibles pour corriger la planche plus tard."
             } else {
                 "Valide d’abord la planche; le retour reste facultatif."
             });
@@ -594,20 +592,6 @@ pub(super) fn comments_panel_ui(
         });
     });
     ui.add_space(5.0);
-    let continue_response = ui.add_enabled(
-        approval_current,
-        egui::Button::new("Ouvrir la conversation Agents")
-            .min_size(egui::vec2(ui.available_width(), 36.0)),
-    );
-    if continue_response.clicked() {
-        *continue_to_agents = true;
-    }
-    continue_response.on_hover_text(if approval_current {
-        "Ouvrir la conversation Agents et demander la préparation de l’animation."
-    } else {
-        "Valide d’abord la planche; aucun commentaire n’est obligatoire."
-    });
-    let _ = ctx;
 }
 
 fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &DesignComment) {
@@ -616,11 +600,7 @@ fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &De
         .fill(if selected { PANEL_RAISED } else { PANEL })
         .stroke(egui::Stroke::new(
             1.0,
-            if selected {
-                ACCENT
-            } else {
-                SEPARATOR
-            },
+            if selected { ACCENT } else { SEPARATOR },
         ))
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(egui::Margin::same(8))
@@ -733,7 +713,6 @@ pub(super) fn board_strip_ui(
     view: &mut EditingStudioView,
     board_open: &mut bool,
     columns: &mut DesignBoardColumns,
-    continue_to_agents: &mut bool,
 ) {
     workspace.refresh_design(false);
     let board_snapshot = workspace.design.board.clone();
@@ -838,42 +817,6 @@ pub(super) fn board_strip_ui(
                 ui.spinner();
             }
         });
-        if board.approval_current {
-            egui::Frame::new()
-                .fill(INPUT_BG)
-                .stroke(egui::Stroke::new(1.0, ACCENT))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new("ÉTAPE SUIVANTE")
-                                    .small()
-                                    .strong()
-                                    .color(ACCENT),
-                            );
-                            ui.strong(format!("La planche r{} est validée.", board.revision));
-                            ui.small(
-                                "Dans Agents, demande la préparation de l’animation. Le rendu ne démarre pas automatiquement.",
-                            );
-                        });
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui
-                                    .button("Ouvrir la conversation Agents")
-                                    .clicked()
-                                {
-                                    *board_open = false;
-                                    *continue_to_agents = true;
-                                }
-                            },
-                        );
-                    });
-                });
-            ui.add_space(4.0);
-        }
     }
     design_error_controls(ui, workspace);
     let Some(board) = board_snapshot else {
@@ -924,12 +867,7 @@ pub(super) fn board_inline_ui(
         } else {
             "Frames de conception"
         };
-        ui.label(
-            egui::RichText::new(title)
-                .strong()
-                .size(15.0)
-                .color(TEXT),
-        );
+        ui.label(egui::RichText::new(title).strong().size(15.0).color(TEXT));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let expand = ui.small_button("⛶ Agrandir");
             if expand.clicked() {
@@ -951,10 +889,7 @@ pub(super) fn board_inline_ui(
             } else if let Some(reason) = &board.block_reason {
                 ui.colored_label(WARNING, reason);
             } else {
-                ui.colored_label(
-                    WARNING,
-                    format!("À vérifier · r{}", board.revision),
-                );
+                ui.colored_label(WARNING, format!("À vérifier · r{}", board.revision));
             }
             let frame_count: usize = board.scenes.iter().map(|scene| scene.frames.len()).sum();
             ui.label(
@@ -988,7 +923,9 @@ pub(super) fn board_inline_ui(
     };
     if board.scenes.is_empty() {
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("Les scènes de la planche sont en préparation.").color(TEXT_MUTED));
+        ui.label(
+            egui::RichText::new("Les scènes de la planche sont en préparation.").color(TEXT_MUTED),
+        );
         return;
     }
 
@@ -1147,11 +1084,7 @@ fn frame_card(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             egui::Frame::new()
-                .fill(if selected {
-                    alpha(ACCENT, 41)
-                } else {
-                    PANEL
-                })
+                .fill(if selected { alpha(ACCENT, 41) } else { PANEL })
                 .stroke(egui::Stroke::new(
                     if selected { 2.0 } else { 1.0 },
                     if selected { ACCENT } else { SEPARATOR },
@@ -1225,9 +1158,7 @@ fn frame_card(
                                             .color(ACCENT),
                                     );
                                 });
-                                ui.label(
-                                    egui::RichText::new(scene_title).strong().color(TEXT),
-                                );
+                                ui.label(egui::RichText::new(scene_title).strong().color(TEXT));
                                 ui.label(
                                     egui::RichText::new(short_rationale(&current.visual_rationale))
                                         .small()

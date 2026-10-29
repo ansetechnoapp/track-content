@@ -10,6 +10,7 @@ import vm from "node:vm";
 import {
   audioFilter,
   calculateFrameRange,
+  createTrackMutePredicate,
   cropAudioTrackToRange,
   isSupportedCompositionSchemaVersion,
   parseAudioAnalysis,
@@ -31,7 +32,20 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(2), true);
   assert.equal(isSupportedCompositionSchemaVersion(1), true);
   assert.equal(isSupportedCompositionSchemaVersion(5), true);
-  assert.equal(isSupportedCompositionSchemaVersion(6), false);
+  assert.equal(isSupportedCompositionSchemaVersion(6), true);
+  assert.equal(isSupportedCompositionSchemaVersion(7), false);
+});
+
+test("export audio filtering follows track mute state and clip overrides", () => {
+  const isMuted = createTrackMutePredicate({
+    tracks: [
+      { track_id: "music", muted: true },
+      { trackId: "voice", muted: false },
+    ],
+  });
+  assert.equal(isMuted({ track_id: "music" }), true);
+  assert.equal(isMuted({ trackId: "voice" }), false);
+  assert.equal(isMuted({ track_id: "voice", muted: true }), true);
 });
 
 test("frame-rate verification falls back to the MP4 nominal cadence when average cadence is absent", () => {
@@ -113,6 +127,31 @@ test("renderer manifests preserve text clip track order for overlay rendering", 
     tracks: [], video_clips: [], text_clips: [], image_clips: [], audio_clips: [],
   }, new Map(), "http://127.0.0.1:4567", "a".repeat(48), 6_000_000);
   assert.equal(anchoredAudioDuration.duration_us, 6_000_000);
+});
+
+test("renderer normalization applies visibility and mute state from each track", () => {
+  const context = { window: {} };
+  const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(rendererSource, context);
+  const normalized = context.window.TCCompositionRenderer.normalizeComposition({
+    width: 1280,
+    height: 720,
+    duration_us: 3_000_000,
+    tracks: [
+      { locked: false, visible: true, muted: false },
+      { locked: true, visible: false, muted: true },
+    ],
+    video_clips: [{ clip_id: "video", track_index: 1, start_us: 0, duration_us: 1_000_000 }],
+    image_clips: [{ clip_id: "image", track_index: 1, start_us: 0, duration_us: 1_000_000 }],
+    text_clips: [{ clip_id: "text", track_index: 1, start_us: 0, duration_us: 1_000_000 }],
+    audio_clips: [{ clip_id: "audio", track_index: 1, start_us: 0, duration_us: 1_000_000 }],
+  });
+
+  for (const clips of [normalized.videoClips, normalized.imageClips, normalized.textClips, normalized.audioClips]) {
+    assert.equal(clips[0].visible, false);
+    assert.equal(clips[0].muted, true);
+  }
+  assert.equal(normalized.tracks[1].locked, true);
 });
 
 test("the CEF renderer emits a valid IVF header for deterministic VP8 frames", () => {

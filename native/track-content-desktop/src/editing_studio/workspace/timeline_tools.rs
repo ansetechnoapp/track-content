@@ -8,17 +8,319 @@ use std::{
 };
 
 use eframe::egui;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TimelineShareTarget {
+    Range {
+        start_us: i64,
+        end_us: i64,
+        #[serde(default)]
+        track_ids: Option<Vec<String>>,
+    },
+    Clip {
+        clip_id: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TimelineShareContext {
+    pub project_id: String,
+    pub composition_id: String,
+    pub composition_revision: u64,
+    pub edit_revision: u64,
+    pub fps_num: u32,
+    pub fps_den: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TimelineShareSnapshot {
+    pub context: TimelineShareContext,
+    pub targets: Vec<TimelineShareTarget>,
+}
+
+pub fn timeline_share_target_label(index: usize) -> String {
+    let mut value = index.saturating_add(1);
+    let mut label = Vec::new();
+    while value > 0 {
+        value -= 1;
+        label.push((b'A' + (value % 26) as u8) as char);
+        value /= 26;
+    }
+    label.iter().rev().collect()
+}
+
+#[derive(Default)]
+pub struct TimelineShareSelection {
+    enabled: bool,
+    context: Option<TimelineShareContext>,
+    targets: Vec<TimelineShareTarget>,
+    drag_start_us: Option<i64>,
+    drag_end_us: Option<i64>,
+    notice: Option<String>,
+    persistent_notice: Option<String>,
+}
+
+impl TimelineShareSelection {
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.drag_start_us = None;
+            self.drag_end_us = None;
+        }
+    }
+
+    pub fn targets(&self) -> &[TimelineShareTarget] {
+        &self.targets
+    }
+
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    pub fn persistent_notice(&self) -> Option<&str> {
+        self.persistent_notice.as_deref()
+    }
+
+    pub fn clear_notice(&mut self) {
+        self.notice = None;
+        self.persistent_notice = None;
+    }
+
+    pub fn range_preview(&self) -> Option<(i64, i64)> {
+        self.drag_start_us.zip(self.drag_end_us)
+    }
+
+    pub fn set_context(&mut self, context: TimelineShareContext) -> bool {
+        let changed = self.context.as_ref().is_some_and(|current| {
+            current.project_id != context.project_id
+                || current.composition_id != context.composition_id
+                || current.edit_revision != context.edit_revision
+                || current.fps_num != context.fps_num
+                || current.fps_den != context.fps_den
+        });
+        if changed {
+            self.invalidate(
+                "Le projet ou le montage a changé : la sélection à partager a été effacée.",
+            );
+        }
+        self.context = Some(context);
+        changed
+    }
+
+    pub fn begin_range(&mut self, time_us: i64) {
+        self.clear_notice();
+        self.drag_start_us = Some(time_us.max(0));
+        self.drag_end_us = Some(time_us.max(0));
+    }
+
+    pub fn update_range(&mut self, time_us: i64) {
+        if self.drag_start_us.is_some() {
+            self.drag_end_us = Some(time_us.max(0));
+        }
+    }
+
+    pub fn cancel_range(&mut self) {
+        self.drag_start_us = None;
+        self.drag_end_us = None;
+    }
+
+    pub fn finish_range(&mut self, max_end_us: i64) -> bool {
+        let Some((start, end)) = self.range_preview() else {
+            return false;
+        };
+        self.drag_start_us = None;
+        self.drag_end_us = None;
+        let Some(context) = self.context.as_ref() else {
+            return false;
+        };
+        let max_end_us = max_end_us.max(0);
+        let fps_num = context.fps_num.max(1);
+        let fps_den = context.fps_den.max(1);
+        let frame_denominator = 1_000_000_i128 * i128::from(fps_den);
+        let max_frame_numerator = i128::from(max_end_us) * i128::from(fps_num);
+        let max_frame = ((max_frame_numerator + frame_denominator - 1) / frame_denominator)
+            .clamp(0, i128::from(u32::MAX));
+        if max_frame == 0 {
+            return false;
+        }
+
+        let frame_index = |time_us: i64| {
+            ((i128::from(time_us.max(0)) * i128::from(fps_num) + frame_denominator / 2)
+                / frame_denominator)
+                .clamp(0, max_frame)
+        };
+        let frame_time = |frame: i128| {
+            ((frame * frame_denominator + i128::from(fps_num) / 2) / i128::from(fps_num))
+                .min(i128::from(i64::MAX)) as i64
+        };
+
+        let mut start_frame = frame_index(start.min(end));
+        let mut end_frame = frame_index(start.max(end));
+        if end_frame <= start_frame {
+            if start_frame >= max_frame {
+                start_frame = max_frame - 1;
+                end_frame = max_frame;
+            } else {
+                end_frame = start_frame + 1;
+            }
+        }
+        let start_us = frame_time(start_frame);
+        let end_us = frame_time(end_frame);
+        if end_us <= start_us {
+            return false;
+        }
+        self.targets.push(TimelineShareTarget::Range {
+            start_us,
+            end_us,
+            track_ids: None,
+        });
+        true
+    }
+
+    pub fn toggle_clip(&mut self, clip_id: &str) -> bool {
+        if self.context.is_none() || clip_id.is_empty() {
+            return false;
+        }
+        self.clear_notice();
+        if let Some(index) = self.targets.iter().position(|target| {
+            matches!(target, TimelineShareTarget::Clip { clip_id: selected } if selected == clip_id)
+        }) {
+            self.targets.remove(index);
+        } else {
+            self.targets.push(TimelineShareTarget::Clip {
+                clip_id: clip_id.to_owned(),
+            });
+        }
+        true
+    }
+
+    pub fn remove(&mut self, index: usize) -> bool {
+        if index >= self.targets.len() {
+            return false;
+        }
+        self.targets.remove(index);
+        true
+    }
+
+    pub fn clear(&mut self) -> bool {
+        let had_targets = !self.targets.is_empty();
+        self.targets.clear();
+        self.drag_start_us = None;
+        self.drag_end_us = None;
+        self.clear_notice();
+        had_targets
+    }
+
+    pub fn toggle_range_track(
+        &mut self,
+        target_index: usize,
+        track_id: &str,
+        all_track_ids: &[String],
+    ) -> bool {
+        let Some(TimelineShareTarget::Range { track_ids, .. }) = self.targets.get_mut(target_index)
+        else {
+            return false;
+        };
+        if all_track_ids.len() < 2 || !all_track_ids.iter().any(|id| id == track_id) {
+            return false;
+        }
+        let selected = track_ids.get_or_insert_with(|| all_track_ids.to_vec());
+        if selected.iter().any(|id| id == track_id) {
+            if selected.len() == 1 {
+                return false;
+            }
+            selected.retain(|id| id != track_id);
+        } else {
+            selected.push(track_id.to_owned());
+            selected.sort();
+            selected.dedup();
+        }
+        if selected.len() == all_track_ids.len()
+            && all_track_ids.iter().all(|id| selected.contains(id))
+        {
+            *track_ids = None;
+        }
+        true
+    }
+
+    pub fn set_range_track_scope(
+        &mut self,
+        target_index: usize,
+        track_ids: Option<Vec<String>>,
+        all_track_ids: &[String],
+    ) -> bool {
+        let Some(TimelineShareTarget::Range {
+            track_ids: current, ..
+        }) = self.targets.get_mut(target_index)
+        else {
+            return false;
+        };
+        let normalized = track_ids.map(|mut ids| {
+            ids.retain(|id| all_track_ids.iter().any(|track_id| track_id == id));
+            ids.sort();
+            ids.dedup();
+            ids
+        });
+        if normalized.as_ref().is_some_and(Vec::is_empty) {
+            return false;
+        }
+        *current = normalized.filter(|ids| {
+            ids.len() < all_track_ids.len() || !all_track_ids.iter().all(|id| ids.contains(id))
+        });
+        true
+    }
+
+    pub fn snapshot(&self) -> Option<TimelineShareSnapshot> {
+        if self.targets.is_empty() {
+            return None;
+        }
+        Some(TimelineShareSnapshot {
+            context: self.context.clone()?,
+            targets: self.targets.clone(),
+        })
+    }
+
+    pub fn invalidate_for_edit(&mut self) {
+        self.invalidate("Le montage a été modifié : la sélection à partager a été effacée.");
+    }
+
+    pub fn invalidate_for_context_change(&mut self) {
+        self.invalidate(
+            "Le projet ou le montage a changé : la sélection à partager a été effacée.",
+        );
+    }
+
+    fn invalidate(&mut self, message: &'static str) {
+        let had_selection = !self.targets.is_empty() || self.drag_start_us.is_some();
+        self.targets.clear();
+        self.drag_start_us = None;
+        self.drag_end_us = None;
+        self.context = None;
+        if had_selection {
+            self.notice = Some(message.to_owned());
+            self.persistent_notice = Some(message.to_owned());
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct TimelineToolsState {
     snap_enabled: bool,
     pending_link_source: Option<String>,
     recording: Option<ActiveRecording>,
+    share_selection: TimelineShareSelection,
 }
 
 struct ActiveRecording {
     project_id: String,
     composition_id: String,
+    track_id: String,
     start_us: i64,
     output_path: PathBuf,
     stop_tx: Sender<()>,
@@ -43,6 +345,7 @@ pub(super) enum RecordingEvent {
     Finished {
         project_id: String,
         composition_id: String,
+        track_id: String,
         start_us: i64,
         result: Result<Option<PathBuf>, String>,
     },
@@ -61,6 +364,14 @@ enum CaptureInput {
 }
 
 impl TimelineToolsState {
+    pub fn share_selection(&self) -> &TimelineShareSelection {
+        &self.share_selection
+    }
+
+    pub fn share_selection_mut(&mut self) -> &mut TimelineShareSelection {
+        &mut self.share_selection
+    }
+
     pub fn snap_enabled(&self) -> bool {
         self.snap_enabled
     }
@@ -97,6 +408,7 @@ impl TimelineToolsState {
         ffmpeg: PathBuf,
         project_id: String,
         composition_id: String,
+        track_id: String,
         start_us: i64,
         ctx: &egui::Context,
     ) -> Result<(), String> {
@@ -131,6 +443,7 @@ impl TimelineToolsState {
         self.recording = Some(ActiveRecording {
             project_id,
             composition_id,
+            track_id,
             start_us,
             output_path,
             stop_tx,
@@ -165,6 +478,7 @@ impl TimelineToolsState {
                 Some(RecordingEvent::Finished {
                     project_id: recording.project_id,
                     composition_id: recording.composition_id,
+                    track_id: recording.track_id,
                     start_us: recording.start_us,
                     result: match result {
                         Ok(path) => Ok(Some(path)),
@@ -179,6 +493,7 @@ impl TimelineToolsState {
                 Some(RecordingEvent::Finished {
                     project_id: recording.project_id,
                     composition_id: recording.composition_id,
+                    track_id: recording.track_id,
                     start_us: recording.start_us,
                     result: Err("Le processus d’enregistrement s’est interrompu.".into()),
                 })
@@ -423,6 +738,231 @@ fn preferred_microphone(devices: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn selection_with_context() -> TimelineShareSelection {
+        let mut selection = TimelineShareSelection::default();
+        selection.set_context(TimelineShareContext {
+            project_id: "project-1".into(),
+            composition_id: "composition-1".into(),
+            composition_revision: 4,
+            edit_revision: 7,
+            fps_num: 30,
+            fps_den: 1,
+        });
+        selection
+    }
+
+    #[test]
+    fn share_selection_keeps_multiple_ranges_and_whole_clips_distinct() {
+        let mut selection = selection_with_context();
+        selection.begin_range(1_000_000);
+        selection.update_range(2_000_000);
+        assert!(selection.finish_range(10_000_000));
+        selection.begin_range(1_500_000);
+        selection.update_range(2_500_000);
+        assert!(selection.finish_range(10_000_000));
+        selection.begin_range(4_000_000);
+        selection.update_range(5_000_000);
+        assert!(selection.finish_range(10_000_000));
+        assert!(selection.toggle_clip("clip-a"));
+        assert_eq!(selection.targets().len(), 4);
+        assert!(matches!(
+            selection.targets()[0],
+            TimelineShareTarget::Range { .. }
+        ));
+        assert!(matches!(
+            selection.targets()[1],
+            TimelineShareTarget::Range { .. }
+        ));
+        assert!(matches!(
+            selection.targets()[2],
+            TimelineShareTarget::Range { .. }
+        ));
+        assert!(matches!(
+            selection.targets()[3],
+            TimelineShareTarget::Clip { .. }
+        ));
+        assert_eq!(selection.snapshot().unwrap().targets.len(), 4);
+    }
+
+    #[test]
+    fn single_frame_range_is_frame_aligned_and_empty_targets_do_not_export() {
+        let mut selection = selection_with_context();
+        selection.begin_range(2_000_000);
+        selection.update_range(2_000_000);
+        assert!(selection.finish_range(10_000_000));
+        assert!(matches!(
+            selection.targets().first(),
+            Some(TimelineShareTarget::Range {
+                start_us: 2_000_000,
+                end_us: 2_033_333,
+                ..
+            })
+        ));
+        assert!(selection.remove(0));
+        assert!(selection.snapshot().is_none());
+    }
+
+    #[test]
+    fn single_frame_at_fractional_frame_rate_uses_the_next_exact_boundary() {
+        let mut selection = TimelineShareSelection::default();
+        selection.set_context(TimelineShareContext {
+            project_id: "project-1".into(),
+            composition_id: "composition-1".into(),
+            composition_revision: 1,
+            edit_revision: 0,
+            fps_num: 30_000,
+            fps_den: 1_001,
+        });
+        selection.begin_range(1_001_000);
+        selection.update_range(1_001_000);
+        assert!(selection.finish_range(10_000_000));
+        assert!(matches!(
+            selection.targets().first(),
+            Some(TimelineShareTarget::Range {
+                start_us: 1_001_000,
+                end_us: 1_034_367,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn partial_final_frame_is_included_with_an_aligned_exclusive_end() {
+        let mut selection = selection_with_context();
+        selection.begin_range(9_966_667);
+        selection.update_range(10_020_000);
+        assert!(selection.finish_range(10_020_000));
+        assert!(matches!(
+            selection.targets().first(),
+            Some(TimelineShareTarget::Range {
+                start_us: 9_966_667,
+                end_us: 10_033_333,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn single_frame_at_partial_timeline_end_selects_the_final_rendered_frame() {
+        let mut selection = selection_with_context();
+        selection.begin_range(10_020_000);
+        selection.update_range(10_020_000);
+        assert!(selection.finish_range(10_020_000));
+        assert!(matches!(
+            selection.targets().first(),
+            Some(TimelineShareTarget::Range {
+                start_us: 10_000_000,
+                end_us: 10_033_333,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn range_track_filter_keeps_a_non_empty_subset_and_can_restore_all_tracks() {
+        let mut selection = selection_with_context();
+        selection.begin_range(0);
+        selection.update_range(1_000_000);
+        assert!(selection.finish_range(10_000_000));
+        let tracks = vec!["video".to_owned(), "music".to_owned(), "titles".to_owned()];
+        assert!(selection.toggle_range_track(0, "music", &tracks));
+        assert!(matches!(
+            selection.targets()[0],
+            TimelineShareTarget::Range {
+                track_ids: Some(_),
+                ..
+            }
+        ));
+        assert!(!selection.toggle_range_track(0, "video", &["video".to_owned()]));
+        assert!(selection.toggle_range_track(0, "music", &tracks));
+        assert!(matches!(
+            selection.targets()[0],
+            TimelineShareTarget::Range {
+                track_ids: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn changed_context_clears_targets_and_explains_why() {
+        let mut selection = selection_with_context();
+        assert!(selection.toggle_clip("clip-a"));
+        selection.invalidate_for_edit();
+        assert!(selection.targets().is_empty());
+        assert!(selection.snapshot().is_none());
+        assert!(selection.take_notice().unwrap().contains("modifié"));
+    }
+
+    #[test]
+    fn invalidation_notice_survives_consuming_the_transient_notice() {
+        let mut selection = selection_with_context();
+        assert!(selection.toggle_clip("clip-a"));
+        selection.invalidate_for_edit();
+        assert!(selection.take_notice().unwrap().contains("modifié"));
+        assert!(selection.persistent_notice().unwrap().contains("modifié"));
+        selection.clear_notice();
+        assert!(selection.persistent_notice().is_none());
+    }
+
+    #[test]
+    fn project_or_composition_context_change_clears_targets_with_notice() {
+        let mut selection = selection_with_context();
+        assert!(selection.toggle_clip("clip-a"));
+        assert!(selection.set_context(TimelineShareContext {
+            project_id: "project-2".into(),
+            composition_id: "composition-2".into(),
+            composition_revision: 1,
+            edit_revision: 0,
+            fps_num: 30,
+            fps_den: 1,
+        }));
+        assert!(selection.targets().is_empty());
+        assert!(
+            selection
+                .take_notice()
+                .unwrap()
+                .contains("projet ou le montage")
+        );
+    }
+
+    #[test]
+    fn clear_removes_every_target_and_discards_an_in_progress_range() {
+        let mut selection = selection_with_context();
+        assert!(selection.toggle_clip("clip-a"));
+        selection.begin_range(1_000_000);
+        selection.update_range(2_000_000);
+        assert!(selection.clear());
+        assert!(selection.targets().is_empty());
+        assert!(selection.range_preview().is_none());
+        assert!(!selection.clear());
+    }
+
+    #[test]
+    fn saving_the_same_edit_revision_updates_the_saved_revision_without_clearing_targets() {
+        let mut selection = selection_with_context();
+        assert!(selection.toggle_clip("clip-a"));
+        assert!(!selection.set_context(TimelineShareContext {
+            project_id: "project-1".into(),
+            composition_id: "composition-1".into(),
+            composition_revision: 5,
+            edit_revision: 7,
+            fps_num: 30,
+            fps_den: 1,
+        }));
+        let snapshot = selection.snapshot().unwrap();
+        assert_eq!(snapshot.context.composition_revision, 5);
+        assert_eq!(snapshot.targets.len(), 1);
+    }
+
+    #[test]
+    fn share_target_labels_continue_after_z() {
+        assert_eq!(timeline_share_target_label(0), "A");
+        assert_eq!(timeline_share_target_label(25), "Z");
+        assert_eq!(timeline_share_target_label(26), "AA");
+        assert_eq!(timeline_share_target_label(27), "AB");
+    }
 
     #[test]
     fn snap_mode_toggles_on_and_off_for_the_workspace_session() {

@@ -17,7 +17,7 @@
   <script src="/composition-renderer.js"></script>
   <script>
     const stage=document.getElementById('stage');
-    let renderer=null,video=null,generation=0,composition=null,compositionCursor=0,compositionPlaying=false;
+    let renderer=null,video=null,generation=0,composition=null,compositionCursor=0,compositionPlaying=false,activeCompositionCapture=null;
     let lastTick=performance.now(),lastPost=0,frameCount=0,pendingSource=null;
     const audioPlayers=new Map();
     const videoAudioPlayers=new Map();
@@ -42,13 +42,15 @@
     function updateAudioMaster(){
       const level=Math.max(0,Math.min(1,masterVolume));
       if(audioMaster)audioMaster.gain.value=masterMuted?0:level;
-      for(const entry of videoAudioPlayers.values()){
-        if(entry.gainNode){entry.gainNode.gain.value=1;entry.video.muted=true;entry.video.volume=1}
-        else{entry.video.muted=masterMuted;entry.video.volume=level}
+      for(const [clipId,entry] of videoAudioPlayers){
+        const clip=composition?.videoClips.find(item=>item.id===clipId),trackMuted=clip?.muted===true;
+        if(entry.gainNode){entry.gainNode.gain.value=trackMuted?0:1;entry.video.muted=true;entry.video.volume=1}
+        else{entry.video.muted=masterMuted||trackMuted;entry.video.volume=level}
       }
-      for(const entry of audioPlayers.values()){
-        if(entry.gainNode)entry.gainNode.gain.value=entry.clipGain;
-        else{entry.audio.muted=masterMuted;entry.audio.volume=Math.max(0,Math.min(1,entry.clipGain*level))}
+      for(const [clipId,entry] of audioPlayers){
+        const clip=composition?.audioClips.find(item=>item.id===clipId),trackMuted=clip?.muted===true;
+        if(entry.gainNode)entry.gainNode.gain.value=trackMuted?0:entry.clipGain;
+        else{entry.audio.muted=masterMuted||trackMuted;entry.audio.volume=Math.max(0,Math.min(1,entry.clipGain*level))}
       }
     }
     function attachVideoAudio(clipId,video){
@@ -147,7 +149,7 @@
         let entry=audioPlayers.get(clip.id);
         if(!entry||entry.url!==clip.url){if(entry){entry.audio.pause();entry.sourceNode?.disconnect();entry.gainNode?.disconnect();entry.audio.remove()}entry=makeAudioPlayer(clip);audioPlayers.set(clip.id,entry)}
         used.add(clip.id);
-        const audio=entry.audio,inside=timeUs>=clip.startUs&&timeUs<clip.startUs+clip.durationUs;
+        const audio=entry.audio,inside=timeUs>=clip.startUs&&timeUs<clip.startUs+clip.durationUs,trackMuted=clip.muted===true;
         if(inside){
           const offset=timeUs-clip.startUs;
           const target=seconds(clip.sourceInUs+offset);
@@ -158,9 +160,9 @@
           if(clip.fadeInUs>0&&offset<clip.fadeInUs)gain*=offset/clip.fadeInUs;
           const remaining=clip.startUs+clip.durationUs-timeUs;
           if(clip.fadeOutUs>0&&remaining<clip.fadeOutUs)gain*=remaining/clip.fadeOutUs;
-          entry.clipGain=gain;
-          if(entry.gainNode&&audioContext)entry.gainNode.gain.setTargetAtTime(gain,audioContext.currentTime,0.015);
-          else audio.volume=Math.max(0,Math.min(1,gain*masterVolume));
+          entry.clipGain=trackMuted?0:gain;
+          if(entry.gainNode&&audioContext)entry.gainNode.gain.setTargetAtTime(entry.clipGain,audioContext.currentTime,0.015);
+          else{audio.muted=masterMuted||trackMuted;audio.volume=Math.max(0,Math.min(1,entry.clipGain*masterVolume))}
           if(shouldPlay&&audio.paused)audio.play().catch(()=>post({type:'error',code:audio.error?.code||0}));
           else if(!shouldPlay&&!audio.paused)audio.pause();
         }else{entry.clipGain=0;if(entry.gainNode&&audioContext)entry.gainNode.gain.setTargetAtTime(0,audioContext.currentTime,0.015);if(!audio.paused)audio.pause()}
@@ -172,6 +174,7 @@
       compositionCursor=Math.max(0,Math.min(composition.durationUs,timeUs));
       renderer?.preview(compositionCursor,shouldPlay);
       video=renderer?.video||null;
+      updateAudioMaster();
       syncAudio(compositionCursor,shouldPlay);
     }
     function tick(now){
@@ -240,9 +243,45 @@
       generation=nextGeneration;composition=null;compositionPlaying=false;clearAudio();
       if(renderer)renderer.setComposition({width:1920,height:1080,durationUs:0,videoClips:[],textClips:[],audioClips:[]});
     };
+    window.tcCaptureCompositionFrame=async(request)=>{
+      const captureUrl='/capture/'+encodeURIComponent(request.captureId);
+      const postError=async(error)=>{
+        try{await fetch(captureUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({error:String(error)})})}catch(_){}
+      };
+      const matches=()=>Boolean(composition&&composition.projectId===request.projectId&&composition.compositionId===request.compositionId&&composition.revision===request.revision&&composition.updatedAtMs===request.updatedAtMs&&composition.editRevision===request.editRevision);
+      const deadline=performance.now()+20000;
+      try{
+        while((!renderer||!matches())&&performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,40));
+        if(!renderer||!matches())throw new Error('Le projet ou la composition a changé avant la capture.');
+        if(activeCompositionCapture)throw new Error('Une capture d’instant est déjà en cours.');
+        const captureState={previousCursor:compositionCursor,previousPlaying:compositionPlaying,userTransportCommand:false};
+        activeCompositionCapture=captureState;
+        compositionPlaying=false;
+        compositionCursor=Math.max(0,Math.min(composition.durationUs,Number(request.timestampUs)||0));
+        syncComposition(compositionCursor,false);
+        try{
+          const rendered=await renderer.seekAndRender(compositionCursor);
+          if(!matches())throw new Error('Le projet ou la composition a changé pendant la capture.');
+          const image=await new Promise((resolve,reject)=>rendered.canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Le navigateur n’a pas produit l’image PNG.')),'image/png'));
+          if(!matches())throw new Error('Le projet ou la composition a changé pendant la capture.');
+          const response=await fetch(captureUrl,{method:'POST',headers:{'Content-Type':'image/png'},body:image});
+          if(!response.ok)throw new Error('Le dossier local a refusé l’image PNG de l’aperçu.');
+        }finally{
+          if(activeCompositionCapture===captureState)activeCompositionCapture=null;
+          if(matches()&&!captureState.userTransportCommand){
+            compositionCursor=captureState.previousCursor;
+            compositionPlaying=captureState.previousPlaying;
+            lastTick=performance.now();
+            syncComposition(compositionCursor,compositionPlaying);
+            if(compositionPlaying)resumeAudio();
+          }
+        }
+      }catch(error){await postError(error?.message||error)}
+    };
     function resumeAudio(){if(audioContext&&audioContext.state==='suspended')void audioContext.resume().catch(()=>{})}
     window.tcCommand=(name,value)=>{
       if(composition){
+        if(activeCompositionCapture&&['play','pause','seek','stop'].includes(name))activeCompositionCapture.userTransportCommand=true;
         switch(name){
           case'play':compositionPlaying=true;lastTick=performance.now();resumeAudio();syncComposition(compositionCursor,true);break;
           case'pause':compositionPlaying=false;syncComposition(compositionCursor,false);break;

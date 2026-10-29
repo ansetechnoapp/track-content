@@ -18,6 +18,10 @@ mod workers;
 pub use composition_editor::{CompositionEditorState, TimelineDragMode};
 pub use composition_render::CompositionRenderState;
 pub use design_review::{DesignAnchorTool, DesignUiState};
+pub use timeline_tools::{
+    TimelineShareContext, TimelineShareSelection, TimelineShareSnapshot, TimelineShareTarget,
+    timeline_share_target_label,
+};
 
 pub struct Workspace {
     pub player: Player,

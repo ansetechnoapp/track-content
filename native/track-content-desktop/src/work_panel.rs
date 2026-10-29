@@ -69,7 +69,7 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Home => "Accueil",
-            Self::Agents => "Agents",
+            Self::Agents => "Accueil",
             Self::Terminal => "Terminal",
             Self::Journal => "Journal",
             Self::Ports => "Ports",
@@ -94,6 +94,7 @@ impl Workspace {
     }
 
     pub fn select(&mut self, tab: Tab) {
+        let tab = if tab == Tab::Agents { Tab::Home } else { tab };
         if !self.open_tabs.contains(&tab) {
             self.open_tabs.push(tab);
         }
@@ -214,6 +215,17 @@ mod tests {
         assert!(panel.browser_open);
         assert!(!panel.terminal.is_open());
         assert!(!panel.terminal.has_running_sessions());
+    }
+
+    #[test]
+    fn legacy_agents_tab_selection_routes_to_the_panel_home() {
+        let mut panel = Workspace::default();
+
+        panel.select(Tab::Agents);
+
+        assert_eq!(panel.active_tab, Tab::Home);
+        assert!(panel.is_tab_open(Tab::Home));
+        assert_eq!(Tab::Agents.label(), Tab::Home.label());
     }
 
     #[test]

@@ -134,9 +134,7 @@ pub(super) fn color_from_rgb(rgb: [u8; 3]) -> egui::Color32 {
 }
 
 fn read_font(candidates: &[std::path::PathBuf]) -> Option<Vec<u8>> {
-    candidates
-        .iter()
-        .find_map(|path| std::fs::read(path).ok())
+    candidates.iter().find_map(|path| std::fs::read(path).ok())
 }
 
 fn windows_font(name: &str) -> Option<std::path::PathBuf> {

@@ -7,14 +7,17 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::media::hash_file;
 
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
+const MAX_CAPTURE_PNG_BYTES: usize = 64 * 1024 * 1024;
+const CAPTURE_REQUEST_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 struct RegisteredMedia {
@@ -28,8 +31,14 @@ pub struct MediaServer {
     address: SocketAddr,
     root: PathBuf,
     media: Arc<Mutex<HashMap<String, RegisteredMedia>>>,
+    captures: Arc<Mutex<HashMap<String, PendingCapture>>>,
     stopped: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+}
+
+struct PendingCapture {
+    sender: Sender<Result<Vec<u8>, String>>,
+    expires_at: Instant,
 }
 
 #[derive(Clone)]
@@ -53,8 +62,10 @@ impl MediaServer {
         })?;
         let address = listener.local_addr().map_err(|error| error.to_string())?;
         let media = Arc::new(Mutex::new(HashMap::new()));
+        let captures = Arc::new(Mutex::new(HashMap::new()));
         let stopped = Arc::new(AtomicBool::new(false));
         let thread_media = Arc::clone(&media);
+        let thread_captures = Arc::clone(&captures);
         let thread_stopped = Arc::clone(&stopped);
         let thread_root = root.clone();
         let worker = thread::Builder::new()
@@ -64,10 +75,13 @@ impl MediaServer {
                     match listener.accept() {
                         Ok((mut stream, peer)) if peer.ip().is_loopback() => {
                             let media = Arc::clone(&thread_media);
+                            let captures = Arc::clone(&thread_captures);
                             let root = thread_root.clone();
                             let _ = thread::Builder::new()
                                 .name("editing-studio-range".into())
-                                .spawn(move || serve_request(&mut stream, &root, &media));
+                                .spawn(move || {
+                                    serve_request(&mut stream, &root, &media, &captures)
+                                });
                         }
                         Ok((_stream, _peer)) => {}
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -82,6 +96,7 @@ impl MediaServer {
             address,
             root,
             media,
+            captures,
             stopped,
             worker: Some(worker),
         })
@@ -113,6 +128,32 @@ impl MediaServer {
     pub fn clear_media(&self) {
         if let Ok(mut entries) = self.media.lock() {
             entries.clear();
+        }
+    }
+
+    pub fn request_frame_capture(
+        &self,
+    ) -> Result<(String, Receiver<Result<Vec<u8>, String>>), String> {
+        let capture_id = uuid::Uuid::new_v4().to_string();
+        let (sender, receiver) = mpsc::channel();
+        let mut captures = self
+            .captures
+            .lock()
+            .map_err(|_| "Le registre d’images du lecteur est indisponible.".to_owned())?;
+        captures.retain(|_, request| request.expires_at > Instant::now());
+        captures.insert(
+            capture_id.clone(),
+            PendingCapture {
+                sender,
+                expires_at: Instant::now() + CAPTURE_REQUEST_TTL,
+            },
+        );
+        Ok((capture_id, receiver))
+    }
+
+    pub fn cancel_frame_capture(&self, capture_id: &str) {
+        if let Ok(mut captures) = self.captures.lock() {
+            captures.remove(capture_id);
         }
     }
 }
@@ -170,6 +211,7 @@ fn serve_request(
     stream: &mut TcpStream,
     root: &Path,
     media: &Mutex<HashMap<String, RegisteredMedia>>,
+    captures: &Mutex<HashMap<String, PendingCapture>>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -190,6 +232,8 @@ fn serve_request(
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
     let mut range = None;
+    let mut content_length = None;
+    let mut content_type = None;
     let mut total_header = first.len();
     let mut line = String::new();
     loop {
@@ -211,8 +255,25 @@ fn serve_request(
         if let Some((name, value)) = line.split_once(':') {
             if name.eq_ignore_ascii_case("range") {
                 range = Some(value.trim().to_owned());
+            } else if name.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse::<usize>().ok();
+            } else if name.eq_ignore_ascii_case("content-type") {
+                content_type = Some(value.trim().to_ascii_lowercase());
             }
         }
+    }
+    if method == "POST"
+        && let Some(capture_id) = capture_request_id(target)
+    {
+        receive_frame_capture(
+            stream,
+            &mut reader,
+            capture_id,
+            content_length,
+            content_type.as_deref(),
+            captures,
+        );
+        return;
     }
     if method != "GET" && method != "HEAD" {
         respond_empty(stream, 405, "Method Not Allowed");
@@ -338,6 +399,60 @@ fn serve_request(
     }
 }
 
+fn capture_request_id(target: &str) -> Option<&str> {
+    let id = target.strip_prefix("/capture/")?;
+    (!id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+    .then_some(id)
+}
+
+fn receive_frame_capture(
+    stream: &mut TcpStream,
+    reader: &mut BufReader<TcpStream>,
+    capture_id: &str,
+    content_length: Option<usize>,
+    content_type: Option<&str>,
+    captures: &Mutex<HashMap<String, PendingCapture>>,
+) {
+    let Some(length) = content_length.filter(|length| *length > 0) else {
+        respond_empty(stream, 411, "Length Required");
+        return;
+    };
+    if length > MAX_CAPTURE_PNG_BYTES {
+        respond_empty(stream, 413, "Payload Too Large");
+        return;
+    }
+    let mut bytes = vec![0; length];
+    if reader.read_exact(&mut bytes).is_err() {
+        respond_empty(stream, 400, "Bad Request");
+        return;
+    }
+    let result = match content_type.unwrap_or_default() {
+        "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok(bytes),
+        "image/png" => Err("Le moteur du Studio a produit une image PNG invalide.".into()),
+        "application/json" => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+            .map_or_else(
+                || Err("La capture de l’image du montage a échoué.".into()),
+                Err,
+            ),
+        _ => Err("Le lecteur a envoyé un format d’image non pris en charge.".into()),
+    };
+    let request = captures.lock().ok().and_then(|mut captures| {
+        let request = captures.remove(capture_id)?;
+        (request.expires_at > Instant::now()).then_some(request)
+    });
+    let Some(request) = request else {
+        respond_empty(stream, 410, "Gone");
+        return;
+    };
+    let _ = request.sender.send(result);
+    respond_empty(stream, 204, "No Content");
+}
+
 fn media_content_type(path: &Path) -> &'static str {
     match path
         .extension()
@@ -405,7 +520,14 @@ fn player_document() -> &'static str {
 }
 #[cfg(test)]
 mod tests {
-    use super::parse_range;
+    use super::{MediaServer, parse_range};
+    use std::{
+        fs,
+        io::{Read, Write},
+        net::TcpStream,
+        time::Duration,
+    };
+
     #[test]
     fn byte_ranges_are_bounded_and_support_suffixes() {
         assert_eq!(parse_range("bytes=4-7", 10), Ok(Some((4, 7))));
@@ -413,5 +535,39 @@ mod tests {
         assert_eq!(parse_range("bytes=-3", 10), Ok(Some((7, 9))));
         assert!(parse_range("bytes=10-", 10).is_err());
         assert!(parse_range("bytes=1-2,4-5", 10).is_err());
+    }
+
+    #[test]
+    fn loopback_capture_endpoint_returns_the_png_for_its_pending_request() {
+        let root =
+            std::env::temp_dir().join(format!("studio-capture-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).expect("create temporary media root");
+        let server = MediaServer::start(&root).expect("start local media server");
+        let (capture_id, receiver) = server
+            .request_frame_capture()
+            .expect("register pending capture");
+        let png = b"\x89PNG\r\n\x1a\nunit-test-image";
+        let mut stream = TcpStream::connect_timeout(&server.address, Duration::from_secs(2))
+            .expect("connect to loopback server");
+        write!(
+            stream,
+            "POST /capture/{capture_id} HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            png.len()
+        )
+        .expect("write capture request headers");
+        stream.write_all(png).expect("write PNG body");
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .expect("read capture response");
+        assert!(response.starts_with("HTTP/1.1 204 No Content"));
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .expect("capture result arrives"),
+            Ok(png.to_vec())
+        );
+        drop(server);
+        let _ = fs::remove_dir_all(root);
     }
 }

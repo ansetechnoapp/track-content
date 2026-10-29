@@ -30,7 +30,12 @@ pub(super) fn inspector_controls(
 
     ui.add_space(10.0);
     ui.separator();
-    ui.label(egui::RichText::new("ANIMATION").small().strong().color(ACCENT));
+    ui.label(
+        egui::RichText::new("ANIMATION")
+            .small()
+            .strong()
+            .color(ACCENT),
+    );
     let property_id = egui::Id::new(("studio-animation-property", clip_id.as_str()));
     let default_property = AnimationProperty::Opacity;
     let supported = ANIMATED_PROPERTIES.to_vec();
@@ -59,9 +64,10 @@ pub(super) fn inspector_controls(
         return;
     }
 
-    let exact_key = composition.keyframes.iter().find(|key| {
-        key.clip_id == clip_id && key.property == property && key.frame == frame
-    });
+    let exact_key = composition
+        .keyframes
+        .iter()
+        .find(|key| key.clip_id == clip_id && key.property == property && key.frame == frame);
     let current_value = evaluate_property(&composition, &clip_id, property, local_time_us);
     let current_interpolation = exact_key
         .map(|key| key.interpolation.clone())
@@ -136,7 +142,10 @@ pub(super) fn inspector_controls(
         .iter()
         .filter(|key| key.clip_id == clip_id && key.property == property)
         .count();
-    ui.small(format!("Image {frame} · {key_count} clé(s) pour {}", property.label()));
+    ui.small(format!(
+        "Image {frame} · {key_count} clé(s) pour {}",
+        property.label()
+    ));
 
     ui.add_enabled_ui(exact_key.is_some(), |ui| {
         ui.horizontal(|ui| {
@@ -230,7 +239,8 @@ pub(super) fn paint_keyframe_markers(
                     key.keyframe_id.clone(),
                     key.property,
                     key.frame,
-                    clip.start_us.saturating_add(frame_to_us(composition, key.frame)),
+                    clip.start_us
+                        .saturating_add(frame_to_us(composition, key.frame)),
                 )
             })
             .collect::<Vec<_>>()
@@ -304,10 +314,13 @@ fn set_interpolation(
     let Some(composition) = workspace.composition.active.as_ref() else {
         return;
     };
-    let Some(key) = composition.keyframes.iter().find(|key| {
-        key.clip_id == clip_id && key.property == property && key.frame == frame
-    }) else {
-        workspace.composition.error = Some("Ajoute une clé à cette image avant de modifier sa courbe.".into());
+    let Some(key) = composition
+        .keyframes
+        .iter()
+        .find(|key| key.clip_id == clip_id && key.property == property && key.frame == frame)
+    else {
+        workspace.composition.error =
+            Some("Ajoute une clé à cette image avant de modifier sa courbe.".into());
         return;
     };
     let value = key.value;
@@ -334,8 +347,20 @@ fn value_editor_state(
     height: u32,
 ) -> (f64, f64, &'static str, f64, f64) {
     match property {
-        AnimationProperty::PositionX => (value, 1.0, " px", -f64::from(width) * 8.0, f64::from(width) * 8.0),
-        AnimationProperty::PositionY => (value, 1.0, " px", -f64::from(height) * 8.0, f64::from(height) * 8.0),
+        AnimationProperty::PositionX => (
+            value,
+            1.0,
+            " px",
+            -f64::from(width) * 8.0,
+            f64::from(width) * 8.0,
+        ),
+        AnimationProperty::PositionY => (
+            value,
+            1.0,
+            " px",
+            -f64::from(height) * 8.0,
+            f64::from(height) * 8.0,
+        ),
         AnimationProperty::ScaleX | AnimationProperty::ScaleY => (value, 1.0, " ×", 0.0, 20.0),
         AnimationProperty::RotationDegrees => (value, 1.0, " °", -36_000.0, 36_000.0),
         AnimationProperty::Opacity => (value * 100.0, 100.0, " %", 0.0, 100.0),
@@ -380,10 +405,8 @@ fn interpolation_label(interpolation: &KeyframeInterpolation) -> &'static str {
 }
 
 fn paint_curve(ui: &mut egui::Ui, interpolation: &KeyframeInterpolation) {
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 70.0),
-        egui::Sense::hover(),
-    );
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 70.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, egui::CornerRadius::same(RADIUS_PANEL), INPUT_BG);
     painter.rect_stroke(
@@ -411,15 +434,18 @@ fn paint_curve(ui: &mut egui::Ui, interpolation: &KeyframeInterpolation) {
         points.push(graph.right_bottom());
         points.push(graph.right_top());
     }
-    painter.add(egui::Shape::line(
-        points,
-        egui::Stroke::new(2.0, ACCENT),
-    ));
+    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, ACCENT)));
     if let KeyframeInterpolation::CubicBezier { x1, y1, x2, y2 } = interpolation {
         let p0 = graph.left_bottom();
         let p3 = graph.right_top();
-        let p1 = egui::pos2(graph.left() + graph.width() * *x1 as f32, graph.bottom() - graph.height() * *y1 as f32);
-        let p2 = egui::pos2(graph.left() + graph.width() * *x2 as f32, graph.bottom() - graph.height() * *y2 as f32);
+        let p1 = egui::pos2(
+            graph.left() + graph.width() * *x1 as f32,
+            graph.bottom() - graph.height() * *y1 as f32,
+        );
+        let p2 = egui::pos2(
+            graph.left() + graph.width() * *x2 as f32,
+            graph.bottom() - graph.height() * *y2 as f32,
+        );
         painter.line_segment([p0, p1], egui::Stroke::new(1.0, TEXT_MUTED));
         painter.line_segment([p3, p2], egui::Stroke::new(1.0, TEXT_MUTED));
         painter.circle_filled(p1, 3.0, TEXTURE_TINT);

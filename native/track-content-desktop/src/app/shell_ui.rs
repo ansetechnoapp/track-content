@@ -990,6 +990,11 @@ impl TrackContentApp {
     }
 
     pub(super) fn choose_right_panel_tab(&mut self, tab: RightPanelTab, ctx: &egui::Context) {
+        let tab = if tab == RightPanelTab::Agents {
+            RightPanelTab::Home
+        } else {
+            tab
+        };
         self.activate_right_panel_tab(tab, ctx);
         if self.workspaces.panel.active_tab == tab && tab.usage_index().is_some() {
             self.workspaces
@@ -1001,7 +1006,11 @@ impl TrackContentApp {
 
     pub(super) fn activate_right_panel_tab(&mut self, tab: RightPanelTab, ctx: &egui::Context) {
         match tab {
-            RightPanelTab::Home => self.activate_right_panel_tab(RightPanelTab::Browser, ctx),
+            RightPanelTab::Home | RightPanelTab::Agents => {
+                self.shell.layout_preferences.panel_visible = true;
+                self.workspaces.panel.activate(RightPanelTab::Home);
+                self.mark_layout_preferences_dirty();
+            }
             RightPanelTab::Terminal => {
                 self.shell.layout_preferences.panel_visible = true;
                 self.workspaces.panel.activate(RightPanelTab::Terminal);
@@ -1041,10 +1050,7 @@ impl TrackContentApp {
                 self.mark_layout_preferences_dirty();
                 self.workspaces.panel.activate(RightPanelTab::MediaViewer);
             }
-            RightPanelTab::Agents
-            | RightPanelTab::Journal
-            | RightPanelTab::Ports
-            | RightPanelTab::Output => {
+            RightPanelTab::Journal | RightPanelTab::Ports | RightPanelTab::Output => {
                 self.shell.layout_preferences.panel_visible = true;
                 self.workspaces.panel.activate(tab);
                 self.mark_layout_preferences_dirty();
@@ -1168,8 +1174,9 @@ impl TrackContentApp {
             .view(crate::webview_host::Surface::Tools)
             .is_some();
         let narrow_toolbar = ctx.available_rect().width() < 1180.0;
+        let workspace_selector_in_toolbar = !cfg!(windows);
         let mut draw_primary_actions = |ui: &mut egui::Ui| {
-            if !cfg!(windows) {
+            if workspace_selector_in_toolbar {
                 if let Some(action) =
                     primary_section_selector(ui, Screen::Tools, &mut primary_section_popup_open)
                 {
@@ -1332,6 +1339,19 @@ impl TrackContentApp {
         let mut project_panel_toggle_clicked = false;
         let mut action_responses = crate::app::native_titlebar::ActionButtonResponses::default();
         let mut work_panel_add_actions = WorkPanelAddActions::default();
+        let (context_message_visible, context_message_error) = {
+            let workspace = &self.workspaces.editing_studio;
+            let status = workspace
+                .composition_render
+                .status_for_project(&workspace.project_id);
+            (
+                status.is_some()
+                    || workspace
+                        .composition_render
+                        .running_for_other_project(&workspace.project_id),
+                status.is_some_and(|status| status.error.is_some()),
+            )
+        };
 
         egui::TopBottomPanel::top("application-window-titlebar")
             .exact_height(crate::app::native_titlebar::HEIGHT)
@@ -1390,6 +1410,8 @@ impl TrackContentApp {
                                 browser_selected: browser_screen,
                                 show_context_and_panels: !browser_screen,
                                 context_selected: self.shell.context_popover_pinned,
+                                context_message_visible,
+                                context_message_error,
                                 right_panel_active: self.right_panel_control_active(),
                                 right_panel_enabled: self
                                     .work_panel_dock_control_enabled(right_panel),
@@ -1664,30 +1686,33 @@ impl TrackContentApp {
             let mut section = None;
             #[cfg(not(windows))]
             let project_selector_was_open = self.shell.project_selector_popup_was_open;
-            egui::TopBottomPanel::top("browser-global-project")
-                .frame(
-                    egui::Frame::new()
-                        .fill(ctx.style().visuals.window_fill)
-                        .inner_margin(egui::Margin::symmetric(14, 4)),
-                )
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        section = primary_section_selector(ui, Screen::Browser, &mut primary_open);
-                        ui.separator();
-                        #[cfg(not(windows))]
-                        {
-                            (selected, project_open) = active_project_selector(
-                                ui,
-                                &self.project_catalog.registry_projects,
-                                &self.shell.project_id,
-                                &self.shell.project_title,
-                                &mut self.shell.project_selector_search_query,
-                                project_selector_was_open,
-                                false,
-                            );
-                        }
+            if !cfg!(windows) {
+                egui::TopBottomPanel::top("browser-global-project")
+                    .frame(
+                        egui::Frame::new()
+                            .fill(ctx.style().visuals.window_fill)
+                            .inner_margin(egui::Margin::symmetric(14, 4)),
+                    )
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            section =
+                                primary_section_selector(ui, Screen::Browser, &mut primary_open);
+                            ui.separator();
+                            #[cfg(not(windows))]
+                            {
+                                (selected, project_open) = active_project_selector(
+                                    ui,
+                                    &self.project_catalog.registry_projects,
+                                    &self.shell.project_id,
+                                    &self.shell.project_title,
+                                    &mut self.shell.project_selector_search_query,
+                                    project_selector_was_open,
+                                    false,
+                                );
+                            }
+                        });
                     });
-                });
+            }
             self.shell.primary_section_popup_open = primary_open;
             self.shell.active_project_selector_popup_open = project_open;
             self.shell.project_selector_popup_was_open = project_open;
@@ -1709,8 +1734,11 @@ impl TrackContentApp {
             }
             return false;
         }
+        #[cfg(not(windows))]
         let mut return_to_native_mode = false;
+        #[cfg(not(windows))]
         let mut requested_studio = false;
+        #[cfg(not(windows))]
         let mut requested_browser = false;
         let mut inline_tab_departure_authorized = false;
         let mut primary_section_popup_open = false;
@@ -1753,23 +1781,6 @@ impl TrackContentApp {
                 ui.horizontal(|ui| {
                     // Keep the browser workspace focused on its page controls.
                     if !browser_screen {
-                        #[cfg(windows)]
-                        {
-                            if let Some(action) = primary_section_selector(
-                                ui,
-                                self.shell.screen,
-                                &mut primary_section_popup_open,
-                            ) {
-                                match action {
-                                    PrimarySectionAction::Native => return_to_native_mode = true,
-                                    PrimarySectionAction::EditingStudio => requested_studio = true,
-                                    PrimarySectionAction::Browser => requested_browser = true,
-                                }
-                            }
-                            ui.separator();
-                            ui.add_space(4.0);
-                            ui.add_space(8.0);
-                        }
                         #[cfg(not(windows))]
                         {
                             menu_actions = self.draw_application_menus(ui);
@@ -1914,17 +1925,19 @@ impl TrackContentApp {
         if requested_open_media_viewer {
             self.open_media_viewer(ctx);
         }
-        if requested_browser {
-            return self.toggle_browser_screen();
+        #[cfg(not(windows))]
+        {
+            if requested_browser {
+                return self.toggle_browser_screen();
+            }
+            if requested_studio {
+                return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+            }
+            if return_to_native_mode {
+                return self.switch_to_native_mode() || inline_tab_departure_authorized;
+            }
         }
-        if requested_studio {
-            return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-        }
-        if return_to_native_mode {
-            self.switch_to_native_mode() || inline_tab_departure_authorized
-        } else {
-            inline_tab_departure_authorized
-        }
+        inline_tab_departure_authorized
     }
 
     fn workspace_tab_strip(&mut self, ui: &mut egui::Ui) -> bool {
@@ -2029,19 +2042,11 @@ impl TrackContentApp {
         }
         let mut tools_departure_authorized = false;
         #[cfg(windows)]
-        let mut primary_section_popup_open = false;
-        #[cfg(windows)]
         let mut requested_work_panel_tab = None;
         #[cfg(windows)]
         let mut requested_new_terminal = false;
         #[cfg(windows)]
         let mut requested_open_media_viewer = false;
-        #[cfg(windows)]
-        let mut open_studio = false;
-        #[cfg(windows)]
-        let mut open_browser = false;
-        #[cfg(windows)]
-        let mut return_to_native = false;
         egui::TopBottomPanel::top("primary-tabs")
             .frame(
                 egui::Frame::new()
@@ -2053,19 +2058,6 @@ impl TrackContentApp {
                     #[cfg(windows)]
                     {
                         ui.add_space(6.0);
-                        if let Some(action) = primary_section_selector(
-                            ui,
-                            Screen::Tools,
-                            &mut primary_section_popup_open,
-                        ) {
-                            match action {
-                                PrimarySectionAction::Native => return_to_native = true,
-                                PrimarySectionAction::EditingStudio => open_studio = true,
-                                PrimarySectionAction::Browser => open_browser = true,
-                            }
-                        }
-                        ui.separator();
-                        ui.add_space(4.0);
                         let actions = work_panel_add_menu(
                             ui,
                             &self.workspaces.panel,
@@ -2082,7 +2074,6 @@ impl TrackContentApp {
 
         #[cfg(windows)]
         {
-            self.shell.primary_section_popup_open = primary_section_popup_open;
             self.shell.active_project_selector_popup_open = false;
             self.shell.project_selector_popup_was_open = false;
             if let Some(tab) = requested_work_panel_tab {
@@ -2097,34 +2088,48 @@ impl TrackContentApp {
             if requested_open_media_viewer {
                 self.open_media_viewer(ctx);
             }
-            if open_browser {
-                return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser));
-            }
-            if open_studio {
-                return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
-            }
-            if return_to_native {
-                return self.switch_to_native_mode() || tools_departure_authorized;
-            }
         }
         tools_departure_authorized
     }
 
     #[cfg(windows)]
-    pub(super) fn active_project_sidebar(&mut self, ctx: &egui::Context) {
+    pub(super) fn active_project_sidebar(&mut self, ctx: &egui::Context) -> bool {
         #[cfg(feature = "gui-diagnostics")]
         if std::mem::take(&mut self.diagnostic_open_project_picker) {
             self.shell.project_panel_open = true;
         }
 
+        let panel_open = self.shell.project_panel_open;
+        let screen = self.shell.screen;
+        let mut primary_section_popup_open = false;
+        let mut requested_primary_section = None;
         let selected_project = super::project_selector_ui::active_project_sidebar(
             ctx,
-            self.shell.project_panel_open,
+            panel_open,
             &self.project_catalog.registry_projects,
             &self.shell.project_id,
             &self.shell.project_title,
             &mut self.shell.project_selector_search_query,
+            |ui| {
+                requested_primary_section =
+                    primary_section_selector(ui, screen, &mut primary_section_popup_open);
+            },
         );
+        if panel_open {
+            self.shell.primary_section_popup_open = primary_section_popup_open;
+        }
+
+        let tools_departure_authorized = match requested_primary_section {
+            Some(PrimarySectionAction::Native) => self.switch_to_native_mode(),
+            Some(PrimarySectionAction::EditingStudio) => {
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio))
+            }
+            Some(PrimarySectionAction::Browser) => {
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Browser))
+            }
+            None => false,
+        };
+
         if let Some(project) = selected_project {
             if let Err(error) = self.try_activate_project_identity(
                 &project.project_id,
@@ -2134,6 +2139,7 @@ impl TrackContentApp {
                 self.shell.error = Some(error);
             }
         }
+        tools_departure_authorized
     }
 
     pub(super) fn navigation_rail(&mut self, ctx: &egui::Context) {
@@ -2661,6 +2667,14 @@ impl TrackContentApp {
                             egui::RichText::new(self.screen_context_title())
                                 .size(18.0)
                                 .strong(),
+                        );
+
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(12.0);
+                        super::studio_message_center::composition_render_messages_ui(
+                            ui,
+                            &self.workspaces.editing_studio,
                         );
 
                         if self.shell.screen == Screen::Module {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 5;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 6;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
@@ -25,6 +25,16 @@ pub enum CompositionAssetKind {
 pub struct CompositionTrack {
     pub track_id: String,
     pub name: String,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default = "track_visible_by_default")]
+    pub visible: bool,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+fn track_visible_by_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -268,6 +278,9 @@ impl Composition {
             tracks: vec![CompositionTrack {
                 track_id: DEFAULT_TRACK_ID.into(),
                 name: "Piste 1".into(),
+                locked: false,
+                visible: true,
+                muted: false,
             }],
             linked_clip_groups: Vec::new(),
             video_playback_rates: BTreeMap::new(),
@@ -328,6 +341,9 @@ impl Composition {
                     tracks.push(CompositionTrack {
                         track_id: track_id.clone(),
                         name: format!("Piste {next_track_number}"),
+                        locked: false,
+                        visible: true,
+                        muted: false,
                     });
                     next_track_number += 1;
                     Some(track_id)
@@ -340,6 +356,9 @@ impl Composition {
                     tracks.push(CompositionTrack {
                         track_id: DEFAULT_TRACK_ID.into(),
                         name: "Piste 1".into(),
+                        locked: false,
+                        visible: true,
+                        muted: false,
                     });
                 }
                 if let Some(track_id) = video_track {
@@ -360,7 +379,7 @@ impl Composition {
                 self.tracks = tracks;
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 => self.schema_version = COMPOSITION_SCHEMA_VERSION,
+            2 | 3 | 4 | 5 => self.schema_version = COMPOSITION_SCHEMA_VERSION,
             COMPOSITION_SCHEMA_VERSION => {}
             _ => return Err("La version de cette composition n’est pas prise en charge.".into()),
         }
@@ -375,6 +394,9 @@ impl Composition {
         self.tracks.push(CompositionTrack {
             track_id: track_id.clone(),
             name: format!("Piste {}", self.tracks.len() + 1),
+            locked: false,
+            visible: true,
+            muted: false,
         });
         Some(track_id)
     }
@@ -383,6 +405,42 @@ impl Composition {
         self.tracks
             .iter()
             .position(|track| track.track_id == track_id)
+    }
+
+    pub fn track_is_locked(&self, track_id: &str) -> bool {
+        self.tracks
+            .iter()
+            .find(|track| track.track_id == track_id)
+            .is_some_and(|track| track.locked)
+    }
+
+    pub fn track_is_visible(&self, track_id: &str) -> bool {
+        self.tracks
+            .iter()
+            .find(|track| track.track_id == track_id)
+            .is_none_or(|track| track.visible)
+    }
+
+    pub fn track_is_muted(&self, track_id: &str) -> bool {
+        self.tracks
+            .iter()
+            .find(|track| track.track_id == track_id)
+            .is_some_and(|track| track.muted)
+    }
+
+    pub fn track_has_clips(&self, track_id: &str) -> bool {
+        self.video_clips
+            .iter()
+            .any(|clip| clip.track_id == track_id)
+            || self
+                .image_clips
+                .iter()
+                .any(|clip| clip.track_id == track_id)
+            || self.text_clips.iter().any(|clip| clip.track_id == track_id)
+            || self
+                .audio_clips
+                .iter()
+                .any(|clip| clip.track_id == track_id)
     }
 
     pub fn track_id_for_clip(&self, clip_id: &str) -> Option<&str> {
@@ -1208,13 +1266,22 @@ mod tests {
         let mut value = serde_json::to_value(composition).unwrap();
         value.as_object_mut().unwrap().remove("linked_clip_groups");
         value.as_object_mut().unwrap().remove("text_audio");
+        value["tracks"][0].as_object_mut().unwrap().remove("locked");
+        value["tracks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("visible");
+        value["tracks"][0].as_object_mut().unwrap().remove("muted");
 
         let mut restored: Composition = serde_json::from_value(value).unwrap();
         assert!(restored.linked_clip_groups.is_empty());
         assert!(restored.text_audio.script.is_empty());
-        restored.schema_version = 3;
+        restored.schema_version = 5;
         restored.migrate_legacy_schema().unwrap();
         assert_eq!(restored.schema_version, super::COMPOSITION_SCHEMA_VERSION);
+        assert!(!restored.tracks[0].locked);
+        assert!(restored.tracks[0].visible);
+        assert!(!restored.tracks[0].muted);
         assert!(restored.validate().is_ok());
     }
 }

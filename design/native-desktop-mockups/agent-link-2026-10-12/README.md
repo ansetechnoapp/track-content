@@ -1,5 +1,7 @@
 # Conversation locale avec les agents — 12 octobre 2026
 
+**Archive historique :** ce document décrit l’ancienne UI de conversation Agents, retirée le 28 octobre 2026. Le backend d’événements et de corrections existe encore; les actions de partage locales actuelles sont documentées dans [`agent-context-share-2026-10-28`](../agent-context-share-2026-10-28/README.md).
+
 Périmètre : nouvel onglet **Agents** du panneau partagé, en bas ou à droite. La demande utilisateur autorise cette nouvelle fonction; aucune refonte des autres destinations.
 
 La capture `baseline-v2/work-panel-home-right.png` vient du binaire debug reconstruit avec `gui-diagnostics`, 1280×820, profil isolé sans projet. Comparaison code/capture : menus et rail appartiennent à `shell_ui.rs`; onglet Accueil, cartes Navigateur/Journal/Sortie/Ports/Terminal et activité vide appartiennent à `work_panel_ui.rs`. Les vues média et vidéo sont absentes car aucun résultat n’est ouvert. Les données et le profil de capture sont synthétiques.
