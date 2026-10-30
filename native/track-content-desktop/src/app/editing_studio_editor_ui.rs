@@ -16,7 +16,7 @@ use crate::editing_studio::{Comment, Workspace as StudioWorkspace};
 use super::editing_studio_theme::*;
 
 const STUDIO_VIEWS: [EditingStudioView; 5] = [
-    EditingStudioView::TextAudio,
+    EditingStudioView::MontageVideo,
     EditingStudioView::FrameReview,
     EditingStudioView::VideoReview,
     EditingStudioView::Timeline,
@@ -52,7 +52,7 @@ impl ViewAvailability {
 
 fn empty_view_status(view: EditingStudioView) -> &'static str {
     match view {
-        EditingStudioView::TextAudio | EditingStudioView::Timeline => "aucun média ni clip",
+        EditingStudioView::MontageVideo | EditingStudioView::Timeline => "aucun média ni clip",
         EditingStudioView::TextAudioWorkshop => "atelier disponible",
         EditingStudioView::FrameReview => "aucune frame",
         EditingStudioView::VideoReview => "aucun rendu",
@@ -92,7 +92,7 @@ fn view_availability(workspace: &StudioWorkspace, view: EditingStudioView) -> Vi
 
     match view {
         EditingStudioView::TextAudioWorkshop => ViewAvailability::Present,
-        EditingStudioView::TextAudio | EditingStudioView::Timeline => {
+        EditingStudioView::MontageVideo | EditingStudioView::Timeline => {
             let editor = &workspace.composition;
             if editor.project_id != project_id || !editor.loaded_for(project_id) {
                 if editor.loading {
@@ -174,7 +174,7 @@ fn composition_has_content(composition: &crate::editing_studio::Composition) -> 
 
 fn studio_view_label(view: EditingStudioView) -> &'static str {
     match view {
-        EditingStudioView::TextAudio => "Montage vidéo",
+        EditingStudioView::MontageVideo => "Montage vidéo",
         EditingStudioView::FrameReview => "Frame sélectionnée",
         EditingStudioView::VideoReview => "Lecteur vidéo",
         EditingStudioView::Timeline => "Timeline",
@@ -230,7 +230,7 @@ pub(super) fn studio_view_uses_merged_toolbar(
     };
     matches!(
         view,
-        EditingStudioView::TextAudio
+        EditingStudioView::MontageVideo
             | EditingStudioView::Timeline
             | EditingStudioView::TextAudioWorkshop
     )
@@ -455,7 +455,7 @@ pub(super) fn render_editor_workspace(
     let mut add_render_requested = false;
     if has_visible_views {
         match editor_ui.view {
-            EditingStudioView::TextAudio => {
+            EditingStudioView::MontageVideo => {
                 workspace
                     .composition
                     .ensure_loaded(&workspace.project_id, ctx);
@@ -555,7 +555,7 @@ fn render_view_navigation(
     let compact_labels = navigation_width < 660.0;
     let entries = [
         (
-            EditingStudioView::TextAudio,
+            EditingStudioView::MontageVideo,
             "Montage vidéo",
             "Montage",
             "Rushs · coupes · titres · son",
@@ -1307,7 +1307,7 @@ fn compositions_tab(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("＋ Nouvelle").clicked() {
                 workspace.composition.create_blank(&workspace.project_id);
-                editor_ui.view = super::app_state::EditingStudioView::TextAudio;
+                editor_ui.view = super::app_state::EditingStudioView::MontageVideo;
                 editor_ui.library_drawer_open = false;
             }
         });
@@ -1355,7 +1355,7 @@ fn compositions_tab(
             workspace
                 .composition
                 .select_composition(&composition.composition_id);
-            editor_ui.view = super::app_state::EditingStudioView::TextAudio;
+            editor_ui.view = super::app_state::EditingStudioView::MontageVideo;
             editor_ui.library_drawer_open = false;
         }
     }

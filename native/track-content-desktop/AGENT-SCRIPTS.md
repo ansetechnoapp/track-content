@@ -70,7 +70,7 @@ Lire [le guide des sites, licences et méthodes B-roll](../../memory/agents/10-r
 
 ## Frames de conception et retours du Studio de montage
 
-Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|timeline|text_audio_workbench` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
+Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|montage_video|timeline|text_audio_workbench` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
 
 ```powershell
 track-content-desktop.exe editing-studio design board <project-id>
@@ -83,13 +83,26 @@ track-content-desktop.exe editing-studio design corrections acknowledge <project
 track-content-desktop.exe editing-studio design require-approved <project-id>
 ```
 
-Les compositions de la timeline native se lisent et se modifient par `editing-studio timeline`. Les temps sont en microsecondes. `timeline create` accepte `project_id`, un `name` optionnel et un `source_path` optionnel; une source vidéo locale est importée par le service média du Studio. `timeline edit` reçoit un `project_id`, un `composition_id`, la `expected_revision` lue dans `timeline show`, puis une liste ordonnée d’opérations. La liste est validée avant une seule sauvegarde avec contrôle de révision; une révision périmée exige de relire la composition.
+Les compositions de la timeline native se lisent et se modifient par `editing-studio timeline`. Pour continuer les coupes d’une source à partir d’exemples, suivre le [parcours de découpe agent-first](docs/agent-first/timeline-cutting-workflow.md) avant de créer le lot. Les temps sont en microsecondes. `timeline create` accepte `project_id`, un `name` optionnel et un `source_path` optionnel; une source vidéo locale est importée par le service média du Studio. `timeline edit` reçoit un `project_id`, un `composition_id`, la `expected_revision` lue dans `timeline show`, une liste ordonnée d’opérations et, pour toute coupe vidéo, `expected_asset_hashes` (ID média → SHA-256). Le CLI vérifie l’empreinte attendue contre le média de la composition et le fichier avant d’appliquer le lot. La liste est validée avant une seule sauvegarde avec contrôle de révision; une révision périmée exige de relire la composition.
 
 ```powershell
 track-content-desktop.exe editing-studio timeline list <project-id>
 track-content-desktop.exe editing-studio timeline show <project-id> <composition-id>
+track-content-desktop.exe editing-studio timeline cut-candidates <request.json>
 track-content-desktop.exe editing-studio timeline create <request.json>
 track-content-desktop.exe editing-studio timeline edit <request.json>
+```
+
+`timeline cut-candidates` analyse sans mutation les changements visuels du clip vidéo donné avec FFmpeg, vérifie l’empreinte de sa source et refuse une révision périmée. Il retourne au plus 200 candidats; `source_us` est le timestamp brut du détecteur et `timeline_us` est converti puis aligné sur la cadence de la composition. Ce sont des repères de plan, pas des décisions de coupe; l’agent doit vérifier les exemples de l’utilisateur ainsi que l’image et le son avant de préparer le lot `timeline edit`. Le partage **Continuer les découpes** ajoute au bundle local une demande d’exécution, les `example_clip_ids` et les `target_clip_ids`; l’agent inclut aussi le hash source dans `expected_asset_hashes` afin que le CLI refuse d’appliquer un lot si le média a changé.
+
+```json
+{
+  "project_id": "project-id",
+  "composition_id": "composition-id",
+  "expected_revision": 12,
+  "clip_id": "remaining-video-clip-id",
+  "example_clip_ids": ["first-segment-id", "second-segment-id"]
+}
 ```
 
 L’atelier **Texte & audio** se pilote avec `editing-studio text-audio`. Lire son catalogue puis le guide complet de compréhension, calage, composition, animation, écoute et revue dans [le guide CLI agent-first](docs/agent-first-cli.md#atelier-texte--audio). `preview` nécessite une session Desktop ouverte sur le projet et la composition exacts; le rendu de plage et ses images ciblées restent dans un dossier temporaire de preview.
@@ -108,6 +121,7 @@ Exemple de requête de modification :
   "project_id": "project-id",
   "composition_id": "composition-id",
   "expected_revision": 3,
+  "expected_asset_hashes": {"asset-id": "sha256-du-fichier-video"},
   "operations": [
     { "action": "split", "clip_id": "clip-id", "at_us": 2500000 },
     { "action": "delete", "clip_id": "other-clip-id", "ripple": false }

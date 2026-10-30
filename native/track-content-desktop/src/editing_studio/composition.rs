@@ -1,16 +1,17 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 6;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 7;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
 const MAX_CLIPS: usize = 10_000;
 pub const MAX_COMPOSITION_TRACKS: usize = 32;
+const MAX_COMPOSITION_SEQUENCES: usize = 1_000;
 pub const DEFAULT_TRACK_ID: &str = "track-1";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,6 +32,19 @@ pub struct CompositionTrack {
     pub visible: bool,
     #[serde(default)]
     pub muted: bool,
+}
+
+/// A durable narrative ordering over existing clip occurrences.
+///
+/// Sequence edits keep this order synchronized with contiguous timeline
+/// placement. Existing compositions migrate with no inferred sequences because
+/// their clip placement alone cannot establish narrative membership safely.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompositionSequence {
+    pub sequence_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub clip_ids: Vec<String>,
 }
 
 fn track_visible_by_default() -> bool {
@@ -151,6 +165,9 @@ pub struct Composition {
     pub assets: Vec<CompositionAsset>,
     #[serde(default)]
     pub tracks: Vec<CompositionTrack>,
+    /// Explicit narrative orders; legacy compositions default to none.
+    #[serde(default)]
+    pub sequences: Vec<CompositionSequence>,
     #[serde(default)]
     pub linked_clip_groups: Vec<Vec<String>>,
     #[serde(default)]
@@ -176,6 +193,214 @@ impl Composition {
             || self.audio_clips.iter().any(|clip| clip.clip_id == clip_id)
     }
 
+    pub(crate) fn clip_timing_on_track<'a>(&'a self, clip_id: &str) -> Option<(i64, i64, &'a str)> {
+        self.video_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
+            .or_else(|| {
+                self.image_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
+            })
+            .or_else(|| {
+                self.text_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
+            })
+            .or_else(|| {
+                self.audio_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| {
+                        (
+                            self.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
+                            clip.duration_us,
+                            clip.track_id.as_str(),
+                        )
+                    })
+            })
+    }
+
+    /// Validates sequence identities and their non-owning clip references.
+    pub(crate) fn validate_sequences(&self) -> Result<(), String> {
+        self.validate_sequences_ignoring_clip(None)
+    }
+
+    /// The add operation may ignore the unsequenced clip it is about to append.
+    pub(crate) fn validate_sequences_ignoring_clip(
+        &self,
+        ignored_nonmember_clip_id: Option<&str>,
+    ) -> Result<(), String> {
+        if self.sequences.len() > MAX_COMPOSITION_SEQUENCES {
+            return Err(format!(
+                "Une composition ne peut pas dépasser {MAX_COMPOSITION_SEQUENCES} séquences narratives."
+            ));
+        }
+
+        let mut sequence_ids = HashSet::with_capacity(self.sequences.len());
+        let mut member_clip_ids = HashSet::new();
+        let mut total_members = 0_usize;
+        let mut clip_layouts = HashMap::with_capacity(
+            self.video_clips.len()
+                + self.image_clips.len()
+                + self.text_clips.len()
+                + self.audio_clips.len(),
+        );
+        for clip in &self.video_clips {
+            clip_layouts.insert(
+                clip.clip_id.as_str(),
+                (clip.start_us, clip.duration_us, clip.track_id.as_str()),
+            );
+        }
+        for clip in &self.image_clips {
+            clip_layouts.insert(
+                clip.clip_id.as_str(),
+                (clip.start_us, clip.duration_us, clip.track_id.as_str()),
+            );
+        }
+        for clip in &self.text_clips {
+            clip_layouts.insert(
+                clip.clip_id.as_str(),
+                (clip.start_us, clip.duration_us, clip.track_id.as_str()),
+            );
+        }
+        for clip in &self.audio_clips {
+            clip_layouts.insert(
+                clip.clip_id.as_str(),
+                (
+                    self.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
+                    clip.duration_us,
+                    clip.track_id.as_str(),
+                ),
+            );
+        }
+        for sequence in &self.sequences {
+            if sequence.sequence_id.trim().is_empty()
+                || !sequence_ids.insert(sequence.sequence_id.as_str())
+            {
+                return Err("Chaque séquence doit conserver un identifiant unique.".into());
+            }
+            if sequence.name.trim().is_empty() || sequence.name.len() > 200 {
+                return Err("Le nom d’une séquence doit contenir de 1 à 200 caractères.".into());
+            }
+            if sequence.clip_ids.len() > MAX_CLIPS {
+                return Err("Une séquence dépasse la limite de 10 000 clips.".into());
+            }
+            total_members = total_members.saturating_add(sequence.clip_ids.len());
+            if total_members > MAX_CLIPS {
+                return Err(
+                    "Les séquences dépassent la limite de 10 000 références de clip.".into(),
+                );
+            }
+            let mut local_members = HashSet::with_capacity(sequence.clip_ids.len());
+            let mut previous_end_us = None;
+            let mut member_intervals_by_track: HashMap<&str, Vec<(i64, i64)>> = HashMap::new();
+            for clip_id in &sequence.clip_ids {
+                if clip_id.trim().is_empty() {
+                    return Err(
+                        "Une séquence ne peut pas contenir un identifiant de clip vide.".into(),
+                    );
+                }
+                if !self.clip_exists(clip_id) {
+                    return Err("Une séquence référence un clip absent de la composition.".into());
+                }
+                if self.audio_clips.iter().any(|clip| {
+                    clip.clip_id == *clip_id
+                        && self.text_audio.audio.iter().any(|treatment| {
+                            treatment.clip_id == *clip_id && treatment.anchor.is_some()
+                        })
+                }) {
+                    return Err(
+                        "Un clip audio ancré à un passage ou un mot ne peut pas entrer dans une séquence narrative.".into(),
+                    );
+                }
+                let (start_us, duration_us, track_id) = clip_layouts
+                    .get(clip_id.as_str())
+                    .copied()
+                    .ok_or("Une séquence référence un clip absent de la composition.")?;
+                if let Some(expected_start_us) = previous_end_us
+                    && expected_start_us != start_us
+                {
+                    return Err("Les clips d’une séquence doivent rester contigus dans leur ordre narratif.".into());
+                }
+                previous_end_us = Some(start_us.saturating_add(duration_us));
+                member_intervals_by_track
+                    .entry(track_id)
+                    .or_default()
+                    .push((start_us, start_us.saturating_add(duration_us)));
+                local_members.insert(clip_id.as_str());
+                if !member_clip_ids.insert(clip_id.as_str()) {
+                    return Err(
+                        "Un clip ne peut apparaître qu’une fois dans les séquences narratives."
+                            .into(),
+                    );
+                }
+            }
+            for (&member_track_id, member_intervals) in &member_intervals_by_track {
+                for (other_clip_id, (other_start_us, other_duration_us, other_track_id)) in
+                    &clip_layouts
+                {
+                    if local_members.contains(other_clip_id)
+                        || *other_track_id != member_track_id
+                        || ignored_nonmember_clip_id
+                            .is_some_and(|ignored| ignored == *other_clip_id)
+                        || self.linked_clip_groups.iter().any(|group| {
+                            group
+                                .iter()
+                                .any(|member| local_members.contains(member.as_str()))
+                                && group.iter().any(|member| member.as_str() == *other_clip_id)
+                        })
+                    {
+                        continue;
+                    }
+                    let other_end_us = other_start_us.saturating_add(*other_duration_us);
+                    if member_intervals.iter().any(|(start_us, end_us)| {
+                        *start_us < other_end_us && *end_us > *other_start_us
+                    }) {
+                        return Err(
+                            "Une séquence entre en collision avec un clip extérieur sur le même calque."
+                                .into(),
+                        );
+                    }
+                }
+            }
+        }
+        for group in &self.linked_clip_groups {
+            let sequence_count = self
+                .sequences
+                .iter()
+                .filter(|sequence| {
+                    group
+                        .iter()
+                        .any(|clip_id| sequence.clip_ids.contains(clip_id))
+                })
+                .count();
+            if sequence_count > 1 {
+                return Err(
+                    "Un groupe lié ne peut pas relier plusieurs séquences narratives.".into(),
+                );
+            }
+            if sequence_count == 1
+                && group.iter().any(|clip_id| {
+                    self.audio_clips.iter().any(|clip| {
+                        clip.clip_id == *clip_id
+                            && self.text_audio.audio.iter().any(|treatment| {
+                                treatment.clip_id == *clip_id && treatment.anchor.is_some()
+                            })
+                    })
+                })
+            {
+                return Err(
+                    "Un audio ancré à un passage ne peut pas suivre automatiquement une séquence narrative.".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn linked_clip_group(&self, clip_id: &str) -> Option<&[String]> {
         self.linked_clip_groups
             .iter()
@@ -191,9 +416,45 @@ impl Composition {
             return Err("Un des clips à lier n’existe plus dans ce montage.".into());
         }
         let mut combined = HashSet::from([first_id.to_owned(), second_id.to_owned()]);
+        loop {
+            let previous_len = combined.len();
+            for group in &self.linked_clip_groups {
+                if group.iter().any(|member| combined.contains(member)) {
+                    combined.extend(group.iter().cloned());
+                }
+            }
+            if combined.len() == previous_len {
+                break;
+            }
+        }
+        let linked_sequence_count = self
+            .sequences
+            .iter()
+            .filter(|sequence| {
+                combined
+                    .iter()
+                    .any(|clip_id| sequence.clip_ids.contains(clip_id))
+            })
+            .count();
+        if linked_sequence_count > 1 {
+            return Err("Un groupe lié ne peut pas relier plusieurs séquences narratives.".into());
+        }
+        if linked_sequence_count == 1
+            && combined.iter().any(|clip_id| {
+                self.audio_clips.iter().any(|clip| {
+                    clip.clip_id == *clip_id
+                        && self.text_audio.audio.iter().any(|treatment| {
+                            treatment.clip_id == *clip_id && treatment.anchor.is_some()
+                        })
+                })
+            })
+        {
+            return Err(
+                "Un audio ancré à un passage ne peut pas suivre automatiquement une séquence narrative.".into(),
+            );
+        }
         self.linked_clip_groups.retain(|group| {
             if group.iter().any(|member| combined.contains(member)) {
-                combined.extend(group.iter().cloned());
                 false
             } else {
                 true
@@ -282,6 +543,7 @@ impl Composition {
                 visible: true,
                 muted: false,
             }],
+            sequences: Vec::new(),
             linked_clip_groups: Vec::new(),
             video_playback_rates: BTreeMap::new(),
             video_clips: Vec::new(),
@@ -377,9 +639,15 @@ impl Composition {
                     }
                 }
                 self.tracks = tracks;
+                // No narrative order is inferred from legacy timeline positions.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 | 5 => self.schema_version = COMPOSITION_SCHEMA_VERSION,
+            2 | 3 | 4 | 5 | 6 => {
+                // `sequences` defaults to empty during serde deserialization. Existing
+                // overlaps, linked groups, and passage references are not enough to
+                // infer a safe narrative ordering.
+                self.schema_version = COMPOSITION_SCHEMA_VERSION;
+            }
             COMPOSITION_SCHEMA_VERSION => {}
             _ => return Err("La version de cette composition n’est pas prise en charge.".into()),
         }
@@ -535,6 +803,7 @@ impl Composition {
         if self.tracks.is_empty() || self.tracks.len() > MAX_COMPOSITION_TRACKS {
             return Err("La composition doit contenir entre une et 32 pistes.".into());
         }
+        self.validate_sequences()?;
         if self.assets.len() > MAX_CLIPS
             || self.video_clips.len()
                 + self.image_clips.len()
@@ -1137,8 +1406,9 @@ pub fn parse_color(hex: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, ImageClip,
-        TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
+        AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
+        CompositionSequence, ImageClip, TextAlignment, TextClip, VideoClip,
+        composition_canvas_size, composition_frame_rate,
     };
 
     #[test]
@@ -1261,9 +1531,87 @@ mod tests {
     }
 
     #[test]
-    fn older_composition_json_defaults_to_no_linked_groups() {
-        let composition = Composition::blank("project", "Timeline");
+    fn narrative_sequences_reject_duplicate_ids_members_and_missing_clips() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-a".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 1_000_000,
+        });
+
+        composition.sequences = vec![
+            CompositionSequence {
+                sequence_id: "sequence-a".into(),
+                name: "Séquence A".into(),
+                clip_ids: vec!["video-a".into()],
+            },
+            CompositionSequence {
+                sequence_id: "sequence-a".into(),
+                name: "Séquence B".into(),
+                clip_ids: Vec::new(),
+            },
+        ];
+        assert!(
+            composition
+                .validate_sequences()
+                .unwrap_err()
+                .contains("identifiant unique")
+        );
+
+        composition.sequences[1].sequence_id = "sequence-b".into();
+        composition.sequences[1].clip_ids = vec!["video-a".into()];
+        assert!(
+            composition
+                .validate_sequences()
+                .unwrap_err()
+                .contains("qu’une fois")
+        );
+
+        composition.sequences[1].clip_ids = vec!["missing-clip".into()];
+        assert!(
+            composition
+                .validate_sequences()
+                .unwrap_err()
+                .contains("absent")
+        );
+    }
+
+    #[test]
+    fn older_composition_json_defaults_to_no_linked_groups_or_inferred_sequences() {
+        let mut composition = Composition::blank("project", "Timeline");
+        composition.text_clips = vec![
+            TextClip {
+                clip_id: "title-a".into(),
+                track_id: "track-1".into(),
+                start_us: 0,
+                duration_us: 2_000_000,
+                text: "Premier titre".into(),
+                font_size_px: 48.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: TextAlignment::Center,
+                bold: false,
+            },
+            TextClip {
+                clip_id: "title-b".into(),
+                track_id: "track-1".into(),
+                start_us: 0,
+                duration_us: 2_000_000,
+                text: "Deuxième titre".into(),
+                font_size_px: 48.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: TextAlignment::Center,
+                bold: false,
+            },
+        ];
         let mut value = serde_json::to_value(composition).unwrap();
+        value.as_object_mut().unwrap().remove("sequences");
         value.as_object_mut().unwrap().remove("linked_clip_groups");
         value.as_object_mut().unwrap().remove("text_audio");
         value["tracks"][0].as_object_mut().unwrap().remove("locked");
@@ -1274,9 +1622,10 @@ mod tests {
         value["tracks"][0].as_object_mut().unwrap().remove("muted");
 
         let mut restored: Composition = serde_json::from_value(value).unwrap();
+        assert!(restored.sequences.is_empty());
         assert!(restored.linked_clip_groups.is_empty());
         assert!(restored.text_audio.script.is_empty());
-        restored.schema_version = 5;
+        restored.schema_version = 6;
         restored.migrate_legacy_schema().unwrap();
         assert_eq!(restored.schema_version, super::COMPOSITION_SCHEMA_VERSION);
         assert!(!restored.tracks[0].locked);

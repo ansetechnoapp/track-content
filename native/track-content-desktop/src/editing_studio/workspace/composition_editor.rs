@@ -85,7 +85,7 @@ struct TimelineDragHistory {
     redo_before: Vec<Composition>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum TimelineClipData {
     Video(VideoClip),
     Image(ImageClip),
@@ -767,6 +767,16 @@ impl CompositionEditorState {
         if self
             .active
             .as_ref()
+            .is_some_and(|composition| track_has_narrative_sequence(composition, &track_id))
+        {
+            self.error = Some(
+                "Ce calque porte une séquence narrative; sélectionne ou crée un calque libre pour un overlay.".into(),
+            );
+            return None;
+        }
+        if self
+            .active
+            .as_ref()
             .is_some_and(|composition| composition.track_is_locked(&track_id))
         {
             self.error = Some("La piste sélectionnée est verrouillée.".into());
@@ -809,6 +819,16 @@ impl CompositionEditorState {
             return None;
         }
         let track_id = self.active_track_id()?;
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|composition| track_has_narrative_sequence(composition, &track_id))
+        {
+            self.error = Some(
+                "Ce calque porte une séquence narrative; sélectionne ou crée un calque libre pour l’audio.".into(),
+            );
+            return None;
+        }
         if self
             .active
             .as_ref()
@@ -909,6 +929,183 @@ impl CompositionEditorState {
         true
     }
 
+    fn apply_sequence_change(
+        &mut self,
+        change: impl FnOnce(&mut Composition) -> Result<(), String>,
+        success_notice: &'static str,
+    ) -> bool {
+        let Some(mut updated) = self.active.clone() else {
+            return false;
+        };
+        if let Err(error) = change(&mut updated) {
+            self.error = Some(error);
+            return false;
+        }
+        if let Err(error) = updated.validate() {
+            self.error = Some(error);
+            return false;
+        }
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.clear_stale_selection();
+        self.mark_changed();
+        self.notice = Some(success_notice.into());
+        true
+    }
+
+    pub fn create_sequence_from_selected_clip(&mut self) -> bool {
+        let Some(clip_id) = self.selected_clip_id.clone() else {
+            self.error = Some("Sélectionne un clip pour créer la séquence narrative.".into());
+            return false;
+        };
+        let sequence_id = format!("sequence-{}", uuid::Uuid::new_v4());
+        self.apply_sequence_change(
+            move |composition| {
+                composition.create_sequence(&sequence_id, "Séquence narrative")?;
+                composition.add_clip_to_sequence(&sequence_id, &clip_id)
+            },
+            "Ordre narratif créé; la Timeline est synchronisée.",
+        )
+    }
+
+    pub fn add_selected_clip_to_sequence(&mut self, sequence_id: &str) -> bool {
+        let Some(clip_id) = self.selected_clip_id.clone() else {
+            self.error = Some("Sélectionne un clip à ajouter à la séquence.".into());
+            return false;
+        };
+        let sequence_id = sequence_id.to_owned();
+        self.apply_sequence_change(
+            move |composition| composition.add_clip_to_sequence(&sequence_id, &clip_id),
+            "Clip ajouté à l’ordre narratif; la Timeline est synchronisée.",
+        )
+    }
+
+    pub fn reorder_sequence_clip(
+        &mut self,
+        sequence_id: &str,
+        clip_id: &str,
+        index: usize,
+    ) -> bool {
+        let sequence_id = sequence_id.to_owned();
+        let clip_id = clip_id.to_owned();
+        self.apply_sequence_change(
+            move |composition| composition.reorder_sequence_clip(&sequence_id, &clip_id, index),
+            "Ordre narratif modifié; la Timeline est synchronisée.",
+        )
+    }
+
+    pub fn trim_sequence_clip_by_delta(
+        &mut self,
+        clip_id: &str,
+        mode: TimelineDragMode,
+        requested_delta_us: i64,
+    ) -> bool {
+        let Some(composition) = self.active.as_ref() else {
+            return false;
+        };
+        let fps_num = composition.fps_num;
+        let fps_den = composition.fps_den;
+        let clip_bounds = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .map(|clip| {
+                (
+                    clip.start_us,
+                    clip.source_in_us,
+                    clip.duration_us,
+                    composition
+                        .asset(&clip.asset_id)
+                        .map(|asset| asset.duration_us),
+                )
+            })
+            .or_else(|| {
+                composition
+                    .image_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| (clip.start_us, 0, clip.duration_us, None))
+            })
+            .or_else(|| {
+                composition
+                    .text_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| (clip.start_us, 0, clip.duration_us, None))
+            })
+            .or_else(|| {
+                composition
+                    .audio_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| {
+                        (
+                            clip.start_us,
+                            clip.source_in_us,
+                            clip.duration_us,
+                            composition
+                                .asset(&clip.asset_id)
+                                .map(|asset| asset.duration_us),
+                        )
+                    })
+            });
+        let Some((start_us, source_in_us, duration_us, source_duration_us)) = clip_bounds else {
+            self.error = Some("Le clip sélectionné n’existe plus.".into());
+            return false;
+        };
+        if !matches!(
+            mode,
+            TimelineDragMode::TrimStart | TimelineDragMode::TrimEnd
+        ) {
+            return false;
+        }
+        let delta_us = quantize_delta_to_frame(requested_delta_us, fps_num, fps_den);
+        let minimum_duration_us = frame_duration_us(fps_num, fps_den).min(duration_us.max(1));
+        let (next_source_in_us, next_duration_us) = match mode {
+            TimelineDragMode::Move => unreachable!(),
+            TimelineDragMode::TrimStart => {
+                let minimum_delta =
+                    source_duration_us.map_or(-start_us, |_| -start_us.min(source_in_us));
+                let actual_delta = delta_us.clamp(
+                    minimum_delta,
+                    duration_us.saturating_sub(minimum_duration_us),
+                );
+                (
+                    if source_duration_us.is_some() {
+                        source_in_us.saturating_add(actual_delta)
+                    } else {
+                        0
+                    },
+                    duration_us.saturating_sub(actual_delta),
+                )
+            }
+            TimelineDragMode::TrimEnd => {
+                let mut maximum_duration_us =
+                    crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                        .saturating_sub(start_us);
+                if let Some(source_duration_us) = source_duration_us {
+                    maximum_duration_us =
+                        maximum_duration_us.min(source_duration_us.saturating_sub(source_in_us));
+                }
+                if maximum_duration_us < minimum_duration_us {
+                    self.error = Some("Le clip ne peut pas être rogné davantage.".into());
+                    return false;
+                }
+                (
+                    source_in_us,
+                    duration_us
+                        .saturating_add(delta_us)
+                        .clamp(minimum_duration_us, maximum_duration_us),
+                )
+            }
+        };
+        self.apply_edit(TimelineEdit::Trim {
+            clip_id: clip_id.to_owned(),
+            source_in_us: next_source_in_us,
+            duration_us: next_duration_us,
+        })
+    }
+
     pub fn split_selected(&mut self) -> bool {
         let Some(clip_id) = self.selected_clip_id.clone() else {
             return false;
@@ -963,19 +1160,22 @@ impl CompositionEditorState {
             self.error = Some("Un des clips à lier n’existe plus dans ce montage.".into());
             return;
         }
-        self.snapshot_undo();
-        let Some(active) = &mut self.active else {
+        let Some(mut updated) = self.active.clone() else {
             self.error = Some("Aucun montage n’est actif.".into());
             return;
         };
-        let result = active.link_clips(&source_id, clip_id);
-        match result {
-            Ok(()) => {
-                self.mark_changed();
-                self.notice = Some("Clips liés : ils se déplaceront ensemble.".into());
-            }
-            Err(error) => self.error = Some(error),
+        if let Err(error) = updated.link_clips(&source_id, clip_id) {
+            self.error = Some(error);
+            return;
         }
+        if let Err(error) = updated.validate() {
+            self.error = Some(error);
+            return;
+        }
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.mark_changed();
+        self.notice = Some("Clips liés : ils se déplaceront ensemble.".into());
     }
 
     pub fn toggle_snap(&mut self) -> bool {
@@ -1069,6 +1269,12 @@ impl CompositionEditorState {
         let track_id = self
             .active_track_id()
             .unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
+        if track_has_narrative_sequence(composition, &track_id) {
+            self.error = Some(
+                "Ce calque porte une séquence narrative; crée un calque libre pour enregistrer la voix off.".into(),
+            );
+            return;
+        }
         if composition.track_is_locked(&track_id) {
             self.error = Some("La piste sélectionnée est verrouillée.".into());
             return;
@@ -1180,6 +1386,11 @@ impl CompositionEditorState {
         if target_track_id.is_some_and(|track_id| composition.track_is_locked(track_id)) {
             return None;
         }
+        if target_track_id
+            .is_some_and(|track_id| track_has_narrative_sequence(composition, track_id))
+        {
+            return None;
+        }
         let duration_us = if asset.kind == CompositionAssetKind::Image {
             DEFAULT_IMAGE_DURATION_US
         } else {
@@ -1246,6 +1457,14 @@ impl CompositionEditorState {
         if let Some(track_id) = target_track_id
             && composition.track_index(track_id).is_none()
         {
+            return false;
+        }
+        if target_track_id
+            .is_some_and(|track_id| track_has_narrative_sequence(composition, track_id))
+        {
+            self.error = Some(
+                "Ce calque est réservé à sa séquence narrative; dépose le média sur un calque libre.".into(),
+            );
             return false;
         }
         if target_track_id.is_some_and(|track_id| composition.track_is_locked(track_id)) {
@@ -1366,6 +1585,16 @@ impl CompositionEditorState {
         let Some(active) = &self.active else { return };
         let original = timeline_clip_data(active, clip_id);
         let Some(original) = original else { return };
+        if active
+            .sequences
+            .iter()
+            .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+        {
+            self.error = Some(
+                "Un clip narratif se réordonne par sa séquence; utilise l’éditeur Montage ou glisse-le horizontalement dans Timeline.".into(),
+            );
+            return;
+        }
         if active.track_is_locked(timeline_clip_track_id(&original)) {
             self.error = Some("La piste du clip sélectionné est verrouillée.".into());
             return;
@@ -1381,6 +1610,19 @@ impl CompositionEditorState {
         } else {
             Vec::new()
         };
+        if linked_originals.iter().any(|linked| {
+            active.sequences.iter().any(|sequence| {
+                sequence
+                    .clip_ids
+                    .iter()
+                    .any(|member| member == timeline_clip_id(linked))
+            })
+        }) {
+            self.error = Some(
+                "Un clip lié appartient à une séquence narrative; son déplacement doit rester synchronisé.".into(),
+            );
+            return;
+        }
         if linked_originals
             .iter()
             .any(|linked| active.track_is_locked(timeline_clip_track_id(linked)))
@@ -1448,6 +1690,19 @@ impl CompositionEditorState {
         } else {
             delta_us
         };
+
+        if timeline_drag_range_overlaps_sequence(
+            active,
+            &drag,
+            delta_us,
+            target_track_id,
+            minimum_duration_us,
+        ) {
+            self.notice = Some(
+                "Ce déplacement chevaucherait une séquence narrative; place l’overlay dans un autre intervalle ou sur un autre calque.".into(),
+            );
+            return;
+        }
 
         let mut move_applied = true;
         if matches!(drag.mode, TimelineDragMode::Move) && !drag.linked_originals.is_empty() {
@@ -1580,29 +1835,21 @@ impl CompositionEditorState {
                 clip.track_id = target_track_id.to_owned();
             }
         }
-        let changed = match &drag.original {
-            TimelineClipData::Video(original) => active
-                .video_clips
-                .iter()
-                .find(|clip| clip.clip_id == drag.clip_id)
-                .is_some_and(|clip| clip != original),
-            TimelineClipData::Image(original) => active
-                .image_clips
-                .iter()
-                .find(|clip| clip.clip_id == drag.clip_id)
-                .is_some_and(|clip| clip != original),
-            TimelineClipData::Text(original) => active
-                .text_clips
-                .iter()
-                .find(|clip| clip.clip_id == drag.clip_id)
-                .is_some_and(|clip| clip != original),
-            TimelineClipData::Audio(original) => active
-                .audio_clips
-                .iter()
-                .find(|clip| clip.clip_id == drag.clip_id)
-                .is_some_and(|clip| clip != original),
-        };
-        if changed {
+        let changed_clip_ids = std::iter::once(&drag.original)
+            .chain(drag.linked_originals.iter())
+            .filter_map(|original| {
+                let clip_id = timeline_clip_id(original);
+                timeline_clip_data(active, clip_id)
+                    .as_ref()
+                    .is_some_and(|current| current != original)
+                    .then(|| clip_id.to_owned())
+            })
+            .collect::<HashSet<_>>();
+        if !changed_clip_ids.is_empty() {
+            super::super::timeline_edit::mark_text_audio_passages_for_timeline_changes(
+                active,
+                &changed_clip_ids,
+            );
             let share_notice = {
                 let selection = self.timeline_tools.share_selection_mut();
                 selection.invalidate_for_edit();
@@ -1889,6 +2136,14 @@ impl CompositionEditorState {
             self.error = Some("La piste sélectionnée est verrouillée.".into());
             return;
         }
+        if let (Some(composition), Some(track_id)) = (self.active.as_ref(), self.active_track_id())
+            && track_has_narrative_sequence(composition, &track_id)
+        {
+            self.error = Some(
+                "Ce calque porte une séquence narrative; sélectionne un calque libre pour importer un overlay.".into(),
+            );
+            return;
+        }
         if self.project_id.trim().is_empty() {
             self.error = Some("Sélectionne un projet avant d’importer un média.".into());
             return;
@@ -2120,9 +2375,10 @@ impl CompositionEditorState {
                                 (
                                     composition.track_index(&track_id).is_some(),
                                     composition.track_is_locked(&track_id),
+                                    track_has_narrative_sequence(composition, &track_id),
                                 )
                             });
-                            if !target_status.is_some_and(|(exists, _)| exists) {
+                            if !target_status.is_some_and(|(exists, _, _)| exists) {
                                 self.error = Some(
                                     "La piste ciblée n’existe plus; le média n’a pas été ajouté."
                                         .into(),
@@ -2131,8 +2387,16 @@ impl CompositionEditorState {
                                 ctx.request_repaint();
                                 return;
                             }
-                            if target_status.is_some_and(|(_, locked)| locked) {
+                            if target_status.is_some_and(|(_, locked, _)| locked) {
                                 self.error = Some("La piste ciblée est verrouillée.".into());
+                                remove_imported_asset(asset);
+                                ctx.request_repaint();
+                                return;
+                            }
+                            if target_status.is_some_and(|(_, _, narrative)| narrative) {
+                                self.error = Some(
+                                    "Le calque ciblé porte une séquence narrative; le média n’a pas été ajouté.".into(),
+                                );
                                 remove_imported_asset(asset);
                                 ctx.request_repaint();
                                 return;
@@ -2368,6 +2632,169 @@ fn timeline_clip_bounds(clip: &TimelineClipData) -> (i64, i64) {
         TimelineClipData::Text(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Audio(clip) => (clip.start_us, clip.duration_us),
     }
+}
+
+fn sequence_range_conflict(
+    composition: &Composition,
+    track_id: &str,
+    start_us: i64,
+    duration_us: i64,
+) -> bool {
+    let end_us = start_us.saturating_add(duration_us);
+    composition.sequences.iter().any(|sequence| {
+        sequence.clip_ids.iter().any(|clip_id| {
+            composition.clip_timing_on_track(clip_id).is_some_and(
+                |(member_start_us, member_duration_us, member_track_id)| {
+                    member_track_id == track_id
+                        && start_us < member_start_us.saturating_add(member_duration_us)
+                        && end_us > member_start_us
+                },
+            )
+        })
+    })
+}
+
+fn timeline_drag_range_overlaps_sequence(
+    composition: &Composition,
+    drag: &TimelineDrag,
+    delta_us: i64,
+    target_track_id: Option<&str>,
+    minimum_duration_us: i64,
+) -> bool {
+    let original_track_id = timeline_clip_track_id(&drag.original);
+    let collision_track_id = if matches!(drag.mode, TimelineDragMode::Move) {
+        target_track_id.unwrap_or(original_track_id)
+    } else {
+        original_track_id
+    };
+    let mut preview = drag.original.clone();
+    match &mut preview {
+        TimelineClipData::Video(clip) => {
+            let original = clip.clone();
+            let other_clips = composition
+                .video_clips
+                .iter()
+                .filter(|candidate| {
+                    candidate.clip_id != drag.clip_id && candidate.track_id == collision_track_id
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let source_duration_us = composition
+                .asset(&original.asset_id)
+                .map(|asset| asset.duration_us);
+            if !apply_video_timeline_change(
+                clip,
+                &original,
+                &other_clips,
+                drag.mode,
+                delta_us,
+                source_duration_us,
+                minimum_duration_us,
+            ) {
+                return false;
+            }
+            if matches!(drag.mode, TimelineDragMode::Move)
+                && let Some(target_track_id) = target_track_id
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+        TimelineClipData::Image(clip) => {
+            let original = clip.clone();
+            apply_timeline_change(
+                clip,
+                original.start_us,
+                0,
+                original.duration_us,
+                drag.mode,
+                delta_us,
+                None,
+                minimum_duration_us,
+            );
+            if matches!(drag.mode, TimelineDragMode::Move)
+                && let Some(target_track_id) = target_track_id
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+        TimelineClipData::Text(clip) => {
+            let original = clip.clone();
+            apply_timeline_change(
+                clip,
+                original.start_us,
+                0,
+                original.duration_us,
+                drag.mode,
+                delta_us,
+                None,
+                minimum_duration_us,
+            );
+            if matches!(drag.mode, TimelineDragMode::Move)
+                && let Some(target_track_id) = target_track_id
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+        TimelineClipData::Audio(clip) => {
+            let original = clip.clone();
+            let source_duration_us = composition
+                .asset(&original.asset_id)
+                .map(|asset| asset.duration_us);
+            apply_timeline_change(
+                clip,
+                original.start_us,
+                original.source_in_us,
+                original.duration_us,
+                drag.mode,
+                delta_us,
+                source_duration_us,
+                minimum_duration_us,
+            );
+            if matches!(drag.mode, TimelineDragMode::Move)
+                && let Some(target_track_id) = target_track_id
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+    }
+    let (start_us, duration_us) = timeline_clip_bounds(&preview);
+    if sequence_range_conflict(
+        composition,
+        timeline_clip_track_id(&preview),
+        start_us,
+        duration_us,
+    ) {
+        return true;
+    }
+    if matches!(drag.mode, TimelineDragMode::Move) {
+        for linked in &drag.linked_originals {
+            let (start_us, duration_us) = timeline_clip_bounds(linked);
+            let start_us = start_us.saturating_add(delta_us).clamp(
+                0,
+                crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                    .saturating_sub(duration_us),
+            );
+            if sequence_range_conflict(
+                composition,
+                timeline_clip_track_id(linked),
+                start_us,
+                duration_us,
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn track_has_narrative_sequence(composition: &Composition, track_id: &str) -> bool {
+    composition.sequences.iter().any(|sequence| {
+        sequence.clip_ids.iter().any(|clip_id| {
+            composition
+                .clip_timing_on_track(clip_id)
+                .is_some_and(|(_, _, sequence_track_id)| sequence_track_id == track_id)
+        })
+    })
 }
 
 fn snap_timeline_drag_delta(

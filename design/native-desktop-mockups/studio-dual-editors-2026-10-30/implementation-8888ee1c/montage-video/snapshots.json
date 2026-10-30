@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\8888ee1c565b7437240616feb4b003104564b1c3c584667fa6c1690a310929e1\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "executableSha256": "d0e162e73c5f93c33d5d4eb80f4f2d92b7a9603cc80473ba605d82068256851e",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-nRqXjD",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-montage-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-dual-editors-2026-10-30\\implementation-8888ee1c\\montage-video\\editing-studio-montage-video.png",
+      "sha256": "8b75c06350106d4d0623c2728e19c31ae67b41829b1e8a1eb10b5876ff61f218",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

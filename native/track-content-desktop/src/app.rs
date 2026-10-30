@@ -4073,7 +4073,7 @@ impl eframe::App for TrackContentApp {
             && !diagnostic_skip_composition_player
             && matches!(
                 self.workspaces.editing_studio_ui.view,
-                app_state::EditingStudioView::TextAudio
+                app_state::EditingStudioView::MontageVideo
                     | app_state::EditingStudioView::Timeline
                     | app_state::EditingStudioView::TextAudioWorkshop
             );

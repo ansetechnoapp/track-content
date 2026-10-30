@@ -7,6 +7,7 @@ mod design;
 mod media;
 mod media_server;
 mod player;
+mod scene_detection;
 mod store;
 mod text_audio;
 mod timeline_edit;
@@ -18,9 +19,10 @@ pub use animation::{
 };
 pub use composition::{
     AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
-    CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
-    TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
-    import_composition_asset, parse_color, scale_video_time_us, validate_video_playback_rate,
+    CompositionSequence, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
+    MAX_COMPOSITION_TRACKS, TextAlignment, TextClip, VideoClip, composition_canvas_size,
+    composition_frame_rate, import_composition_asset, parse_color, scale_video_time_us,
+    validate_video_playback_rate,
 };
 pub use design::{
     DesignAnchor, DesignBoard, DesignComment, DesignCommentDraft, DesignCommentKind,
@@ -30,6 +32,7 @@ pub use design::{
 pub(crate) use media::extract_frame_png;
 pub use media::{FrameIndex, FramePoint, MediaInfo, hash_file, inspect_media, present_media};
 pub use player::{Player, PlayerEvent, PlayerMedia};
+pub(crate) use scene_detection::detect_scene_change_times_in_range;
 pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,

@@ -1,5 +1,25 @@
 # Maquettes de Track Content Desktop
 
+## Bascule du panneau Projets au survol — 30 octobre 2026
+
+[Capture baseline, maquette annotée et contrat d’interaction](project-panel-hover-2026-10-30/README.md) : le survol ouvre le panneau temporairement, le clic maintient ou ferme son état, et la sortie des deux zones le replie après un bref délai de passage.
+
+## Bouton plein écran de l’aperçu — 30 octobre 2026
+
+La [capture de référence, la maquette et la fiche d’implémentation](studio-preview-fullscreen-relocation-2026-10-30/README.md) placent la commande **Plein écran** à gauche du menu **Panneaux du montage** dans la vue **Timeline**.
+
+## Partage « Continuer les découpes » — 30 octobre 2026
+
+La [capture utilisateur, les deux états de menu et le contrat du paquet autonome](studio-continue-cuts-2026-10-30/README.md) ajoutent un choix à l’icône de partage de l’aperçu : **Standard** ou **Continuer les découpes**. Le second prépare un contexte local que l’agent peut exécuter sur la suite contiguë des segments exemples.
+
+## Onglet Bibliothèque dans Montage vidéo — 30 octobre 2026
+
+La [capture annotée, la maquette déterministe et la fiche d’implémentation](studio-library-tab-2026-10-30/README.md) déplacent **Bibliothèque** de la barre supérieure vers l’onglet après **Médias**, tout en conservant l’accès compact et le panneau existant.
+
+## Panneaux de Timeline dans l’aperçu — 30 octobre 2026
+
+La [capture utilisateur, les deux états de maquette et la spécification](studio-panel-menu-2026-10-30/README.md) déplacent **Médias**, **Séquences** et **Inspecteur** du bandeau vers un menu d’icône en bas à droite de l’aperçu. Le menu s’ouvre au-dessus du bouton; le build compilé reste à capturer après libération du verrou Cargo actif.
+
 ## Panneau Médias près de l’aperçu — 29 octobre 2026
 
 La [capture exacte, la spécification pré-code et les comparaisons source](studio-media-sidebar-2026-10-29/README.md) appliquent au bac gauche de Montage vidéo la présentation demandée : onglets soulignés, Importer à droite et carte média verticale. Le sélecteur de composition rejoint la barre supérieure pour garder la cible du panneau conforme à la référence.
@@ -679,3 +699,7 @@ La [capture de référence, les maquettes large/compacte et les preuves natives 
 ## Studio de montage — commandes de piste et audit — 29 octobre 2026
 
 La [fiche fonctionnelle, la proposition pré-code et le suivi des vérifications](studio-track-controls-2026-10-29/README.md) documentent le repère générique, le verrou, la visibilité, la sourdine et le menu d’actions. Le code relie maintenant ces commandes à l’état sauvegardé de la composition, au moteur d’aperçu et à l’export. Les résultats automatisés et les limites de capture native sont consignés dans la fiche.
+
+## Deux éditeurs synchronisés — 30 octobre 2026
+
+[Contrat, maquettes et première implémentation](studio-dual-editors-2026-10-30/README.md) : Montage vidéo possède un ordre narratif explicite qui reflow les débuts des clips, tandis que Timeline conserve les calques et le placement libre; les overlays liés suivent leur plan. Les deux vues partagent la composition canonique. Les captures post-build 1920 × 1028 du bundle `5bcfb5ce` sont dans `studio-dual-editors-2026-10-30/implementation-5bcfb5ce/`. Les limites restantes — règles d’ancrage plus riches, états indépendants des éditeurs, journal d’opérations et qualification interactive — sont consignées dans la fiche.

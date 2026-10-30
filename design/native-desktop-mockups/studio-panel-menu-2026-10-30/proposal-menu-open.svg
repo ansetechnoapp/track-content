@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1919" height="1029" viewBox="0 0 1919 1029">
+  <title>Proposition Studio de montage — menu des panneaux ouvert</title>
+  <image href="reference-user.png" width="1919" height="1029"/>
+  <rect x="804" y="83" width="204" height="39" fill="#303030"/>
+  <rect x="1827" y="542" width="76" height="47" fill="#242424"/>
+  <rect x="1847" y="548" width="36" height="30" rx="4" fill="#303b3c" stroke="#00c1cd"/>
+  <g fill="none" stroke="#00c1cd" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="1857.5" y="558" width="15" height="9" rx="1.5"/>
+    <line x1="1862.5" y1="558.5" x2="1862.5" y2="566.5"/>
+    <line x1="1867.5" y1="558.5" x2="1867.5" y2="566.5"/>
+  </g>
+  <rect x="1688" y="414" width="195" height="134" rx="6" fill="#292929" stroke="#454545"/>
+  <text x="1702" y="436" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#e0e5e5">Panneaux</text>
+  <line x1="1689" y1="447" x2="1882" y2="447" stroke="#454545"/>
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#e0e5e5">
+    <text x="1702" y="471">Médias</text>
+    <text x="1702" y="501">Séquences</text>
+    <text x="1702" y="531">Inspecteur</text>
+  </g>
+</svg>

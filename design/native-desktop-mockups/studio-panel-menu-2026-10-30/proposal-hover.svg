@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1919" height="1029" viewBox="0 0 1919 1029">
+  <title>Proposition Studio de montage — icône des panneaux avec infobulle</title>
+  <image href="reference-user.png" width="1919" height="1029"/>
+  <rect x="804" y="83" width="204" height="39" fill="#303030"/>
+  <rect x="1827" y="542" width="76" height="47" fill="#242424"/>
+  <rect x="1847" y="548" width="36" height="30" rx="4" fill="#3b3b3b" stroke="#454545"/>
+  <g fill="none" stroke="#e0e5e5" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="1857.5" y="558" width="15" height="9" rx="1.5"/>
+    <line x1="1862.5" y1="558.5" x2="1862.5" y2="566.5"/>
+    <line x1="1867.5" y1="558.5" x2="1867.5" y2="566.5"/>
+  </g>
+  <rect x="1729" y="507" width="182" height="30" rx="4" fill="#202020" stroke="#505050"/>
+  <text x="1741" y="526.5" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#e0e5e5">Panneaux du montage</text>
+</svg>

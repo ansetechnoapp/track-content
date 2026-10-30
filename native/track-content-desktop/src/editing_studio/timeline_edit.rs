@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::composition::CompositionSequence;
 use super::{
     AnimationProperty, AudioClip, AudioClipKind, Composition, CompositionAsset,
     CompositionAssetKind, CompositionKeyframe, ImageClip, KeyframeInterpolation,
@@ -91,11 +92,206 @@ pub enum TimelineEdit {
     },
 }
 
+/// An atomic edit to a composition's explicit narrative ordering.
+///
+/// These edits keep sequence order and contiguous timeline placement in sync.
+/// They change only `start_us`; source offsets, durations, track assignments,
+/// and keyframes remain intact. Linked clips outside the sequence follow their
+/// anchor with the same offset and keep their track. TextAudio passage links
+/// are kept and marked for review when an associated clip moves.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum SequenceEdit {
+    Create {
+        sequence_id: String,
+        name: String,
+    },
+    AddClip {
+        sequence_id: String,
+        clip_id: String,
+    },
+    ReorderClip {
+        sequence_id: String,
+        clip_id: String,
+        /// Final zero-based position among the sequence's current members.
+        index: usize,
+    },
+}
+
 impl Composition {
+    /// Applies a sequence edit and its contiguous time mapping as one transaction.
+    /// Each clip keeps its track; unsequenced overlays retain their current times.
+    pub(crate) fn apply_sequence_edit(&mut self, edit: &SequenceEdit) -> Result<(), String> {
+        let mut candidate = self.clone();
+        match edit {
+            SequenceEdit::Create { sequence_id, name } => {
+                if candidate
+                    .sequences
+                    .iter()
+                    .any(|sequence| sequence.sequence_id == *sequence_id)
+                {
+                    return Err("Une séquence porte déjà cet identifiant.".into());
+                }
+                candidate.sequences.push(CompositionSequence {
+                    sequence_id: sequence_id.clone(),
+                    name: name.clone(),
+                    clip_ids: Vec::new(),
+                });
+            }
+            SequenceEdit::AddClip {
+                sequence_id,
+                clip_id,
+            } => {
+                if !candidate.clip_exists(clip_id) {
+                    return Err("Le clip à ajouter n’existe pas dans cette composition.".into());
+                }
+                if candidate
+                    .sequences
+                    .iter()
+                    .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                {
+                    return Err("Ce clip appartient déjà à une séquence narrative.".into());
+                }
+                candidate.validate_sequences_ignoring_clip(Some(clip_id))?;
+                let sequence_index = candidate
+                    .sequences
+                    .iter()
+                    .position(|sequence| sequence.sequence_id == *sequence_id)
+                    .ok_or("La séquence cible n’existe pas.")?;
+                let old_members = candidate.sequences[sequence_index].clip_ids.clone();
+                let mut next_members = old_members.clone();
+                next_members.push(clip_id.clone());
+                let first_start_us = old_members
+                    .first()
+                    .and_then(|member| candidate.clip_timing_on_track(member))
+                    .map(|(start_us, _, _)| start_us)
+                    .or_else(|| {
+                        candidate
+                            .clip_timing_on_track(clip_id)
+                            .map(|(start_us, _, _)| start_us)
+                    })
+                    .ok_or("La séquence ne peut pas déterminer son point de départ.")?;
+                reflow_sequence(
+                    self,
+                    &mut candidate,
+                    sequence_index,
+                    next_members,
+                    first_start_us,
+                )?;
+            }
+            SequenceEdit::ReorderClip {
+                sequence_id,
+                clip_id,
+                index,
+            } => {
+                candidate.validate_sequences()?;
+                let sequence_index = candidate
+                    .sequences
+                    .iter()
+                    .position(|sequence| sequence.sequence_id == *sequence_id)
+                    .ok_or("La séquence cible n’existe pas.")?;
+                let old_members = candidate.sequences[sequence_index].clip_ids.clone();
+                let current_index = old_members
+                    .iter()
+                    .position(|member| member == clip_id)
+                    .ok_or("Le clip à réordonner n’appartient pas à cette séquence.")?;
+                if *index >= old_members.len() {
+                    return Err(
+                        "La position de réordonnancement dépasse les limites de la séquence."
+                            .into(),
+                    );
+                }
+                let first_start_us = old_members
+                    .first()
+                    .and_then(|member| candidate.clip_timing_on_track(member))
+                    .map(|(start_us, _, _)| start_us)
+                    .ok_or("La séquence est vide et ne peut pas être réordonnée.")?;
+                let mut next_members = old_members;
+                let member = next_members.remove(current_index);
+                next_members.insert(*index, member);
+                reflow_sequence(
+                    self,
+                    &mut candidate,
+                    sequence_index,
+                    next_members,
+                    first_start_us,
+                )?;
+            }
+        }
+        candidate.validate()?;
+        validate_video_sequence(&candidate.video_clips)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub fn create_sequence(&mut self, sequence_id: &str, name: &str) -> Result<(), String> {
+        self.apply_sequence_edit(&SequenceEdit::Create {
+            sequence_id: sequence_id.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    pub fn add_clip_to_sequence(&mut self, sequence_id: &str, clip_id: &str) -> Result<(), String> {
+        self.apply_sequence_edit(&SequenceEdit::AddClip {
+            sequence_id: sequence_id.to_owned(),
+            clip_id: clip_id.to_owned(),
+        })
+    }
+
+    pub fn reorder_sequence_clip(
+        &mut self,
+        sequence_id: &str,
+        clip_id: &str,
+        index: usize,
+    ) -> Result<(), String> {
+        self.apply_sequence_edit(&SequenceEdit::ReorderClip {
+            sequence_id: sequence_id.to_owned(),
+            clip_id: clip_id.to_owned(),
+            index,
+        })
+    }
+
     /// Applies one edit atomically. Failed edits leave the composition unchanged.
     /// Returns the new clip ID for a split, the existing clip ID for a retained
     /// selection, or `None` after deletion.
     pub fn apply_timeline_edit(&mut self, edit: &TimelineEdit) -> Result<Option<String>, String> {
+        if let TimelineEdit::SetClipTrack { clip_id, .. } = edit
+            && self
+                .sequences
+                .iter()
+                .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+        {
+            return Err("Un clip d’une séquence narrative ne peut pas changer de calque.".into());
+        }
+        if let TimelineEdit::Move { clip_id, .. } = edit
+            && linked_clip_group_is_sequence_attached(self, clip_id)
+            && !self
+                .sequences
+                .iter()
+                .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+        {
+            return Err(
+                "Le déplacement d’un élément lié à un plan doit passer par l’ordre narratif."
+                    .into(),
+            );
+        }
+        if let TimelineEdit::SetBounds {
+            clip_id, start_us, ..
+        } = edit
+            && linked_clip_group_is_sequence_attached(self, clip_id)
+            && !self
+                .sequences
+                .iter()
+                .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+            && self
+                .clip_timing_on_track(clip_id)
+                .is_some_and(|(current_start_us, _, _)| current_start_us != *start_us)
+        {
+            return Err(
+                "Le déplacement d’un élément lié à un plan doit passer par l’ordre narratif."
+                    .into(),
+            );
+        }
         let clip_id = match edit {
             TimelineEdit::Split { clip_id, .. }
             | TimelineEdit::Trim { clip_id, .. }
@@ -131,7 +327,20 @@ impl Composition {
             .collect::<std::collections::HashMap<_, _>>();
         let selection = match edit {
             TimelineEdit::Split { clip_id, at_us } => {
-                Some(split_clip(&mut candidate, clip_id, *at_us)?)
+                let second_id = split_clip(&mut candidate, clip_id, *at_us)?;
+                if let Some(sequence) = candidate
+                    .sequences
+                    .iter_mut()
+                    .find(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                    && let Some(index) = sequence
+                        .clip_ids
+                        .iter()
+                        .position(|member| member == clip_id)
+                {
+                    sequence.clip_ids.insert(index + 1, second_id.clone());
+                }
+                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
+                Some(second_id)
             }
             TimelineEdit::Trim {
                 clip_id,
@@ -144,6 +353,7 @@ impl Composition {
                 duration_us,
             } => {
                 trim_media_clip(&mut candidate, clip_id, *source_in_us, *duration_us)?;
+                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
                 Some(clip_id.clone())
             }
             TimelineEdit::SetBounds {
@@ -152,6 +362,29 @@ impl Composition {
                 source_in_us,
                 duration_us,
             } => {
+                let sequence_member = candidate
+                    .sequences
+                    .iter()
+                    .find(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                    .is_some();
+                let current_start_us = candidate
+                    .clip_timing_on_track(clip_id)
+                    .map(|(start_us, _, _)| start_us)
+                    .ok_or("Le clip à modifier est absent de cette composition.")?;
+                if sequence_member
+                    && candidate
+                        .sequences
+                        .iter()
+                        .find(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                        .and_then(|sequence| sequence.clip_ids.first())
+                        .is_some_and(|first| first != clip_id)
+                    && *start_us != current_start_us
+                {
+                    return Err(
+                        "Le déplacement d’un membre de séquence doit passer par son ordre narratif."
+                            .into(),
+                    );
+                }
                 set_media_bounds(
                     &mut candidate,
                     clip_id,
@@ -159,9 +392,20 @@ impl Composition {
                     *source_in_us,
                     *duration_us,
                 )?;
+                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
                 Some(clip_id.clone())
             }
             TimelineEdit::Move { clip_id, start_us } => {
+                if candidate
+                    .sequences
+                    .iter()
+                    .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                {
+                    return Err(
+                        "Le déplacement d’un membre de séquence doit passer par son ordre narratif."
+                            .into(),
+                    );
+                }
                 move_clip(&mut candidate, clip_id, *start_us)?;
                 Some(clip_id.clone())
             }
@@ -170,10 +414,41 @@ impl Composition {
                 playback_rate,
             } => {
                 set_video_playback_rate(&mut candidate, clip_id, *playback_rate)?;
+                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
                 Some(clip_id.clone())
             }
             TimelineEdit::Delete { clip_id, ripple } => {
-                delete_clip(&mut candidate, clip_id, *ripple)?;
+                if let Some(sequence_index) = candidate
+                    .sequences
+                    .iter()
+                    .position(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                {
+                    let old_members = candidate.sequences[sequence_index].clip_ids.clone();
+                    let first_start_us = old_members
+                        .first()
+                        .and_then(|member| candidate.clip_timing_on_track(member))
+                        .map(|(start_us, _, _)| start_us)
+                        .ok_or("La séquence est vide et ne peut pas supprimer ce clip.")?;
+                    // Narrative deletion compacts only this sequence; attached
+                    // linked clips stay at their last times and become free.
+                    delete_clip(&mut candidate, clip_id, false)?;
+                    let next_members = old_members
+                        .into_iter()
+                        .filter(|member| member != clip_id)
+                        .collect::<Vec<_>>();
+                    candidate.sequences[sequence_index].clip_ids = next_members.clone();
+                    if !next_members.is_empty() {
+                        reflow_sequence(
+                            self,
+                            &mut candidate,
+                            sequence_index,
+                            next_members,
+                            first_start_us,
+                        )?;
+                    }
+                } else {
+                    delete_clip(&mut candidate, clip_id, *ripple)?;
+                }
                 None
             }
             TimelineEdit::AddTrack { track_id, name } => {
@@ -235,26 +510,7 @@ impl Composition {
                 (clip_timeline_signature(&candidate, &clip_id) != previous).then_some(clip_id)
             })
             .collect::<std::collections::HashSet<_>>();
-        if !changed_linked_clip_ids.is_empty() {
-            for passage in &mut candidate.text_audio.passages {
-                let changed_for_passage = passage
-                    .linked_clip_ids
-                    .iter()
-                    .filter(|clip_id| changed_linked_clip_ids.contains(*clip_id))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if changed_for_passage.is_empty() {
-                    continue;
-                }
-                passage.timeline_outdated = true;
-                passage.review_state = super::PassageReviewState::NeedsReview;
-                for clip_id in changed_for_passage {
-                    if !passage.timeline_changed_clip_ids.contains(&clip_id) {
-                        passage.timeline_changed_clip_ids.push(clip_id);
-                    }
-                }
-            }
-        }
+        mark_text_audio_passages_for_timeline_changes(&mut candidate, &changed_linked_clip_ids);
 
         prune_video_playback_rates(&mut candidate);
         candidate.normalize_linked_clip_groups();
@@ -367,6 +623,234 @@ impl Composition {
     }
 }
 
+fn reflow_sequence(
+    original: &Composition,
+    candidate: &mut Composition,
+    sequence_index: usize,
+    next_members: Vec<String>,
+    anchor_start_us: i64,
+) -> Result<(), String> {
+    if next_members.is_empty() {
+        return Err("La séquence doit contenir au moins un clip.".into());
+    }
+    let previous_members = candidate.sequences[sequence_index].clip_ids.clone();
+    let sequence_members = next_members
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let mut affected_clip_ids = previous_members
+        .iter()
+        .chain(next_members.iter())
+        .cloned()
+        .collect::<HashSet<_>>();
+    for group in &candidate.linked_clip_groups {
+        if group
+            .iter()
+            .any(|clip_id| sequence_members.contains(clip_id.as_str()))
+        {
+            affected_clip_ids.extend(group.iter().cloned());
+        }
+    }
+    let mut previous_starts = HashMap::new();
+    for clip_id in &affected_clip_ids {
+        if let Some(start_us) = original
+            .clip_timing_on_track(clip_id)
+            .or_else(|| candidate.clip_timing_on_track(clip_id))
+            .map(|(start_us, _, _)| start_us)
+        {
+            previous_starts.insert(clip_id.clone(), start_us);
+        }
+    }
+
+    let mut next_start_us = anchor_start_us;
+    let mut planned_starts = HashMap::with_capacity(affected_clip_ids.len());
+    for clip_id in &next_members {
+        let (_, duration_us, track_id) = candidate
+            .clip_timing_on_track(clip_id)
+            .ok_or("Un clip de la séquence a disparu pendant son édition.")?;
+        if candidate.track_is_locked(track_id) {
+            return Err("Un calque de la séquence est verrouillé.".into());
+        }
+        if duration_us <= 0
+            || next_start_us < 0
+            || next_start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US
+        {
+            return Err("La réorganisation produirait des bornes de clip hors limites.".into());
+        }
+        planned_starts.insert(clip_id.clone(), next_start_us);
+        next_start_us = next_start_us.saturating_add(duration_us);
+    }
+
+    for group in &candidate.linked_clip_groups {
+        let linked_sequence_members = group
+            .iter()
+            .filter(|clip_id| sequence_members.contains(clip_id.as_str()))
+            .collect::<Vec<_>>();
+        if linked_sequence_members.is_empty() {
+            continue;
+        }
+        let mut common_delta_us = None;
+        for clip_id in &linked_sequence_members {
+            let old_start_us = previous_starts
+                .get(clip_id.as_str())
+                .copied()
+                .ok_or("Un groupe lié référence un clip absent de la composition.")?;
+            let new_start_us = planned_starts
+                .get(clip_id.as_str())
+                .copied()
+                .ok_or("Un groupe lié référence un clip absent de la nouvelle séquence.")?;
+            let delta_us = new_start_us.saturating_sub(old_start_us);
+            if common_delta_us.is_some_and(|common| common != delta_us) {
+                return Err(
+                    "La réorganisation séparerait des clips qui doivent se déplacer ensemble."
+                        .into(),
+                );
+            }
+            common_delta_us = Some(delta_us);
+        }
+        let common_delta_us = common_delta_us.unwrap_or_default();
+        for clip_id in group
+            .iter()
+            .filter(|clip_id| !sequence_members.contains(clip_id.as_str()))
+        {
+            let (old_start_us, duration_us, track_id) = candidate
+                .clip_timing_on_track(clip_id)
+                .ok_or("Un élément lié à la séquence n’existe plus.")?;
+            if candidate.track_is_locked(track_id) {
+                return Err("Un calque lié à la séquence est verrouillé.".into());
+            }
+            let next_start_us = previous_starts
+                .get(clip_id)
+                .copied()
+                .unwrap_or(old_start_us)
+                .saturating_add(common_delta_us);
+            if next_start_us < 0
+                || next_start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US
+            {
+                return Err(
+                    "Le déplacement d’un élément lié sortirait des limites de la composition."
+                        .into(),
+                );
+            }
+            planned_starts.insert(clip_id.clone(), next_start_us);
+        }
+    }
+
+    let changed_clip_ids = planned_starts
+        .iter()
+        .filter_map(|(clip_id, next_start_us)| {
+            previous_starts
+                .get(clip_id)
+                .is_some_and(|previous_start_us| previous_start_us != next_start_us)
+                .then_some(clip_id.clone())
+        })
+        .collect::<HashSet<_>>();
+    candidate.sequences[sequence_index].clip_ids = next_members;
+    for (clip_id, start_us) in &planned_starts {
+        set_clip_start_us(candidate, clip_id, *start_us)?;
+    }
+
+    if !changed_clip_ids.is_empty() {
+        for passage in &mut candidate.text_audio.passages {
+            let changed_passage_clip_ids = passage
+                .linked_clip_ids
+                .iter()
+                .filter(|clip_id| changed_clip_ids.contains(*clip_id))
+                .cloned()
+                .collect::<Vec<_>>();
+            if changed_passage_clip_ids.is_empty() {
+                continue;
+            }
+            passage.timeline_outdated = true;
+            passage.review_state = super::PassageReviewState::NeedsReview;
+            for clip_id in changed_passage_clip_ids {
+                if !passage.timeline_changed_clip_ids.contains(&clip_id) {
+                    passage.timeline_changed_clip_ids.push(clip_id);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reflow_sequence_after_clip_edit(
+    original: &Composition,
+    candidate: &mut Composition,
+    clip_id: &str,
+) -> Result<(), String> {
+    let Some(sequence_index) = candidate
+        .sequences
+        .iter()
+        .position(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+    else {
+        return Ok(());
+    };
+    let members = candidate.sequences[sequence_index].clip_ids.clone();
+    let anchor_start_us = members
+        .first()
+        .and_then(|member| candidate.clip_timing_on_track(member))
+        .map(|(start_us, _, _)| start_us)
+        .ok_or("La séquence est vide et ne peut pas être recalculée.")?;
+    reflow_sequence(
+        original,
+        candidate,
+        sequence_index,
+        members,
+        anchor_start_us,
+    )
+}
+
+fn linked_clip_group_is_sequence_attached(composition: &Composition, clip_id: &str) -> bool {
+    composition.linked_clip_group(clip_id).is_some_and(|group| {
+        group.iter().any(|member| {
+            composition
+                .sequences
+                .iter()
+                .any(|sequence| sequence.clip_ids.iter().any(|clip| clip == member))
+        })
+    })
+}
+
+fn set_clip_start_us(
+    composition: &mut Composition,
+    clip_id: &str,
+    start_us: i64,
+) -> Result<(), String> {
+    if let Some(clip) = composition
+        .video_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
+    if let Some(clip) = composition
+        .image_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
+    if let Some(clip) = composition
+        .text_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
+    if let Some(clip) = composition
+        .audio_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
+    Err("Le clip à déplacer est absent de la composition.".into())
+}
+
 fn clip_timeline_signature(
     composition: &Composition,
     clip_id: &str,
@@ -425,6 +909,33 @@ fn clip_timeline_signature(
                     )
                 })
         })
+}
+
+pub(super) fn mark_text_audio_passages_for_timeline_changes(
+    composition: &mut Composition,
+    changed_clip_ids: &HashSet<String>,
+) {
+    if changed_clip_ids.is_empty() {
+        return;
+    }
+    for passage in &mut composition.text_audio.passages {
+        let changed_for_passage = passage
+            .linked_clip_ids
+            .iter()
+            .filter(|clip_id| changed_clip_ids.contains(*clip_id))
+            .cloned()
+            .collect::<Vec<_>>();
+        if changed_for_passage.is_empty() {
+            continue;
+        }
+        passage.timeline_outdated = true;
+        passage.review_state = super::PassageReviewState::NeedsReview;
+        for clip_id in changed_for_passage {
+            if !passage.timeline_changed_clip_ids.contains(&clip_id) {
+                passage.timeline_changed_clip_ids.push(clip_id);
+            }
+        }
+    }
 }
 
 fn prune_video_playback_rates(composition: &mut Composition) {
@@ -1426,8 +1937,9 @@ fn validate_video_sequence(clips: &[VideoClip]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::editing_studio::{
-        AudioClipKind, CompositionAsset, CompositionAssetKind, PassageReviewState, TextAudioEdit,
-        TextPassage, TimingSource,
+        AnimationProperty, AudioAnchor, AudioAnchorKind, AudioClipKind, AudioTreatment,
+        CompositionAsset, CompositionAssetKind, CompositionKeyframe, CompositionTrack,
+        KeyframeInterpolation, PassageReviewState, TextAudioEdit, TextPassage, TimingSource,
     };
 
     fn sample_composition() -> Composition {
@@ -1495,6 +2007,407 @@ mod tests {
             bold: false,
         });
         composition
+    }
+
+    #[test]
+    fn sequence_add_appends_and_reorder_reflows_without_changing_source_or_keys() {
+        let mut composition = sample_composition();
+        composition.tracks.extend([
+            CompositionTrack {
+                track_id: "track-audio".into(),
+                name: "Audio overlay".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+            CompositionTrack {
+                track_id: "track-graphics".into(),
+                name: "Graphics overlay".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            },
+        ]);
+        composition.audio_clips[0].track_id = "track-audio".into();
+        composition.text_clips[0].track_id = "track-graphics".into();
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-b".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 12_000_000,
+            source_in_us: 10_000_000,
+            duration_us: 3_000_000,
+        });
+        composition.keyframes.push(CompositionKeyframe {
+            keyframe_id: "key-a".into(),
+            clip_id: "video-a".into(),
+            property: AnimationProperty::Opacity,
+            frame: 3,
+            value: 0.5,
+            interpolation: KeyframeInterpolation::CubicBezier {
+                x1: 0.2,
+                y1: 0.0,
+                x2: 0.8,
+                y2: 1.0,
+            },
+        });
+        composition.text_audio.passages.push(TextPassage {
+            passage_id: "passage-a".into(),
+            text: "Titre lié".into(),
+            script_start_char: None,
+            script_end_char: None,
+            start_us: 2_100_000,
+            end_us: 2_500_000,
+            timing_source: TimingSource::Imported,
+            intent: "Rester lié au plan".into(),
+            accents: vec![],
+            placement_notes: String::new(),
+            review_state: PassageReviewState::Reviewed,
+            linked_clip_ids: vec!["video-a".into()],
+            tokens: vec![],
+            source_outdated: false,
+            timeline_outdated: false,
+            timeline_changed_clip_ids: vec![],
+        });
+        let source_clips = composition.video_clips.clone();
+        let source_keyframes = composition.keyframes.clone();
+        let audio_overlay = composition.audio_clips[0].clone();
+        let text_overlay = composition.text_clips[0].clone();
+        let passage_before = composition.text_audio.passages[0].clone();
+
+        composition
+            .create_sequence("sequence-a", "Séquence principale")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-a")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-b")
+            .unwrap();
+        composition
+            .reorder_sequence_clip("sequence-a", "video-b", 0)
+            .unwrap();
+
+        assert_eq!(composition.sequences[0].clip_ids, ["video-b", "video-a"]);
+        let video_b = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "video-b")
+            .unwrap();
+        let video_a = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "video-a")
+            .unwrap();
+        assert_eq!(video_b.start_us, 2_000_000);
+        assert_eq!(video_a.start_us, 5_000_000);
+        assert_eq!(
+            composition
+                .video_clips
+                .iter()
+                .map(|clip| (
+                    clip.clip_id.as_str(),
+                    clip.source_in_us,
+                    clip.duration_us,
+                    clip.track_id.as_str(),
+                ))
+                .collect::<Vec<_>>(),
+            source_clips
+                .iter()
+                .map(|clip| (
+                    clip.clip_id.as_str(),
+                    clip.source_in_us,
+                    clip.duration_us,
+                    clip.track_id.as_str(),
+                ))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(composition.keyframes, source_keyframes);
+        assert_eq!(composition.audio_clips[0], audio_overlay);
+        assert_eq!(composition.text_clips[0], text_overlay);
+        let passage = &composition.text_audio.passages[0];
+        assert_eq!(passage.linked_clip_ids, passage_before.linked_clip_ids);
+        assert!(passage.timeline_outdated);
+        assert_eq!(passage.review_state, PassageReviewState::NeedsReview);
+        assert_eq!(passage.timeline_changed_clip_ids, ["video-a"]);
+    }
+
+    #[test]
+    fn sequence_add_rejects_collisions_and_reorder_moves_a_linked_overlay() {
+        let mut composition = sample_composition();
+        composition.tracks.push(CompositionTrack {
+            track_id: "track-2".into(),
+            name: "Habillage".into(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        composition.text_clips[0].track_id = "track-2".into();
+        composition.text_clips[0].start_us = 2_000_000;
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-b".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 12_000_000,
+            source_in_us: 10_000_000,
+            duration_us: 2_000_000,
+        });
+        composition
+            .create_sequence("sequence-a", "Séquence principale")
+            .unwrap();
+        let before_duplicate_sequence = composition.clone();
+        assert!(
+            composition
+                .create_sequence("sequence-a", "Doublon")
+                .is_err()
+        );
+        assert_eq!(composition, before_duplicate_sequence);
+        composition
+            .add_clip_to_sequence("sequence-a", "video-a")
+            .unwrap();
+
+        let before_duplicate_member = composition.clone();
+        assert!(
+            composition
+                .add_clip_to_sequence("sequence-a", "video-a")
+                .is_err()
+        );
+        assert_eq!(composition, before_duplicate_member);
+
+        let before_nonmember_reorder = composition.clone();
+        assert!(
+            composition
+                .reorder_sequence_clip("sequence-a", "audio-a", 0)
+                .is_err()
+        );
+        assert_eq!(composition, before_nonmember_reorder);
+
+        let before_collision = composition.clone();
+        assert!(
+            composition
+                .add_clip_to_sequence("sequence-a", "video-b")
+                .is_err()
+        );
+        assert_eq!(composition, before_collision);
+
+        composition.video_clips[1].duration_us = 1_000_000;
+        composition.link_clips("video-a", "text-a").unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-b")
+            .unwrap();
+        composition
+            .reorder_sequence_clip("sequence-a", "video-b", 0)
+            .unwrap();
+        assert_eq!(composition.video_clips[0].start_us, 3_000_000);
+        assert_eq!(composition.text_clips[0].track_id, "track-2");
+        assert_eq!(composition.text_clips[0].start_us, 3_000_000);
+        assert_eq!(composition.audio_clips[0].start_us, 7_000_000);
+
+        let before_direct_move = composition.clone();
+        assert!(
+            composition
+                .apply_timeline_edit(&TimelineEdit::Move {
+                    clip_id: "text-a".into(),
+                    start_us: 5_000_000,
+                })
+                .is_err()
+        );
+        assert_eq!(composition, before_direct_move);
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: "video-a".into(),
+                ripple: true,
+            })
+            .unwrap();
+        assert_eq!(composition.sequences[0].clip_ids, ["video-b"]);
+        assert_eq!(composition.text_clips[0].start_us, 3_000_000);
+        assert!(composition.linked_clip_group("text-a").is_none());
+    }
+
+    #[test]
+    fn anchored_text_audio_clip_cannot_be_retimed_as_a_sequence_member() {
+        let mut composition = sample_composition();
+        composition.text_audio.audio.push(AudioTreatment {
+            clip_id: "audio-a".into(),
+            envelope: Vec::new(),
+            anchor: Some(AudioAnchor {
+                kind: AudioAnchorKind::Time,
+                passage_id: None,
+                token_id: None,
+                event: None,
+                time_us: Some(7_000_000),
+                offset_us: 0,
+            }),
+            ducking: None,
+        });
+        composition
+            .create_sequence("sequence-a", "Séquence principale")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-a")
+            .unwrap();
+
+        let before = composition.clone();
+        assert!(
+            composition
+                .add_clip_to_sequence("sequence-a", "audio-a")
+                .is_err()
+        );
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn sequence_members_keep_their_layers_and_existing_edits_cannot_break_the_order() {
+        let mut composition = sample_composition();
+        composition.tracks.push(CompositionTrack {
+            track_id: "track-2".into(),
+            name: "Deuxième calque".into(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-b".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-2".into(),
+            start_us: 8_000_000,
+            source_in_us: 10_000_000,
+            duration_us: 1_000_000,
+        });
+        composition
+            .create_sequence("sequence-a", "Séquence principale")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-a")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-b")
+            .unwrap();
+        assert_eq!(composition.video_clips[1].track_id, "track-2");
+        assert_eq!(composition.video_clips[1].start_us, 6_000_000);
+
+        for edit in [
+            TimelineEdit::Move {
+                clip_id: "video-a".into(),
+                start_us: 3_000_000,
+            },
+            TimelineEdit::SetClipTrack {
+                clip_id: "video-a".into(),
+                track_id: "track-2".into(),
+            },
+        ] {
+            let before = composition.clone();
+            assert!(composition.apply_timeline_edit(&edit).is_err());
+            assert_eq!(composition, before);
+        }
+    }
+
+    #[test]
+    fn trim_set_bounds_and_delete_reflow_only_the_sequence_members() {
+        let mut composition = sample_composition();
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-b".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 12_000_000,
+            source_in_us: 10_000_000,
+            duration_us: 1_000_000,
+        });
+        composition
+            .create_sequence("sequence-a", "Séquence principale")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-a")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-b")
+            .unwrap();
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::Trim {
+                clip_id: "video-a".into(),
+                source_in_us: 5_500_000,
+                duration_us: 2_000_000,
+            })
+            .unwrap();
+        assert_eq!(composition.video_clips[1].start_us, 4_000_000);
+
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetBounds {
+                clip_id: "video-a".into(),
+                start_us: 3_000_000,
+                source_in_us: 6_000_000,
+                duration_us: 1_500_000,
+            })
+            .unwrap();
+        assert_eq!(composition.video_clips[0].start_us, 3_000_000);
+        assert_eq!(composition.video_clips[1].start_us, 4_500_000);
+
+        let audio_before = composition.audio_clips[0].clone();
+        composition
+            .apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: "video-a".into(),
+                ripple: true,
+            })
+            .unwrap();
+        assert_eq!(composition.sequences[0].clip_ids, ["video-b"]);
+        assert_eq!(composition.video_clips[0].clip_id, "video-b");
+        assert_eq!(composition.video_clips[0].start_us, 3_000_000);
+        assert_eq!(composition.audio_clips[0], audio_before);
+    }
+
+    #[test]
+    fn splitting_a_sequence_member_inserts_its_suffix_into_the_same_order() {
+        let mut composition = sample_composition();
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-b".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 12_000_000,
+            source_in_us: 10_000_000,
+            duration_us: 1_000_000,
+        });
+        composition
+            .create_sequence("sequence-a", "Séquence principale")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-a")
+            .unwrap();
+        composition
+            .add_clip_to_sequence("sequence-a", "video-b")
+            .unwrap();
+
+        let suffix_id = composition
+            .apply_timeline_edit(&TimelineEdit::Split {
+                clip_id: "video-a".into(),
+                at_us: 4_000_000,
+            })
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            composition.sequences[0].clip_ids,
+            ["video-a", suffix_id.as_str(), "video-b"]
+        );
+        let suffix = composition
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == suffix_id)
+            .unwrap();
+        assert_eq!(
+            (suffix.start_us, suffix.source_in_us, suffix.duration_us),
+            (4_000_000, 7_000_000, 2_000_000)
+        );
+        assert_eq!(
+            composition
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == "video-b")
+                .unwrap()
+                .start_us,
+            6_000_000
+        );
     }
 
     #[test]

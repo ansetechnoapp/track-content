@@ -45,6 +45,7 @@ export function runLocalCommand(command, args, {
   signal,
   maxStdoutBytes = MAX_STDOUT_BYTES,
   maxStderrBytes = MAX_STDERR_BYTES,
+  stdio = ["ignore", "pipe", "pipe"],
   resources = { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: [] },
   additionalEnv = {},
   gracefulCancel = false,
@@ -91,7 +92,7 @@ export function runLocalCommand(command, args, {
       child = spawn(command, args, {
         cwd,
         env: { ...resourceLeaseEnvironment(), ...additionalEnv },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio,
         windowsHide: true,
       });
     } catch (error) {

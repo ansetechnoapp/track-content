@@ -15,8 +15,8 @@ pub use text_audio::{
     show_paged as text_audio_show_paged,
 };
 pub use timeline::{
-    create as timeline_create, edit as timeline_edit, insert_media as timeline_insert_media,
-    list as timeline_list, show as timeline_show,
+    create as timeline_create, cut_candidates as timeline_cut_candidates, edit as timeline_edit,
+    insert_media as timeline_insert_media, list as timeline_list, show as timeline_show,
 };
 
 pub const COMMANDS: &[&str] = &[
@@ -43,6 +43,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio design corrections release <project-id> <claim-id> <agent-id>",
     "editing-studio timeline list <project-id>",
     "editing-studio timeline show <project-id> <composition-id>",
+    "editing-studio timeline cut-candidates <request.json>",
     "editing-studio timeline create <request.json>",
     "editing-studio timeline edit <request.json>",
     "editing-studio timeline insert-media <request.json>",
@@ -69,13 +70,15 @@ pub fn catalog() -> serde_json::Value {
             "source_mapping": "video: source_in_us + round((timeline_time_us - start_us) * playback_rate); audio: source_in_us + (timeline_time_us - start_us)",
             "video_playback_rate": {"minimum": 0.25, "maximum": 4.0, "default": 1.0, "changes_timeline_duration": true, "preserves_source_in_and_out": true, "embedded_audio_follows_video_rate": true, "separate_audio_clips_follow_video_rate": false},
             "video_overlap": "same_track_rejected_cross_track_allowed",
+            "cut_candidates": {"command":"editing-studio timeline cut-candidates <request.json>","read_only":true,"scope":"one video clip from a native composition","signals":["FFmpeg visual scene-change candidates"],"candidate_limit":200,"requires_expected_revision":true,"example_clip_ids":"optional clips from the same video asset","does_not_infer_semantic_boundaries":true},
+            "cut_candidates_request": {"project_id":"project-id","composition_id":"composition-id","expected_revision":1,"clip_id":"remaining-video-clip-id","example_clip_ids":["first-segment-id","second-segment-id"]},
             "preview_video_layers": "single_active_video_clip",
             "track_order": "array_order_top_to_bottom; larger_index_is_higher_z_order",
             "animation_frame_unit": "zero_based_frame_offset_from_clip_start",
             "animation_curve": "cubic_bezier_x1_y1_x2_y2",
             "animation_curve_handle_ranges": {"x": [0, 1], "y": [-8, 8]},
             "actions": [
-                {"action":"split","fields":["clip_id","at_us"]},
+                {"action":"split","fields":["clip_id","at_us"],"requires_expected_asset_hash_for_video":true},
                 {"action":"trim","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]},
                 {"action":"set_bounds","fields":["clip_id","start_us","source_in_us","duration_us"],"applies_to":["video","audio"]},
                 {"action":"move","fields":["clip_id","start_us"]},
@@ -96,6 +99,7 @@ pub fn catalog() -> serde_json::Value {
             },
             "insert_media_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_media_revision":1,"media_id":"desktop-asset:...","track_id":"track-1","start_us":0,"source_in_us":0,"duration_us":3000000,"playback_rate":1.0,"audio_kind":"effect","gain":0.8},
             "create_request": {"project_id":"...","name":"Montage principal","source_path":"C:/media/source.mp4"},
+            "video_split_edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_asset_hashes":{"video-asset-id":"sha256-from-timeline-show"},"operations":[{"action":"split","clip_id":"remaining-video-clip-id","at_us":5000000}]},
             "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"set_keyframe","clip_id":"...","property":"opacity","frame":0,"value":0,"interpolation":{"kind":"cubic_bezier","x1":0.25,"y1":0.1,"x2":0.25,"y2":1}}]}
         },
         "text_audio": {

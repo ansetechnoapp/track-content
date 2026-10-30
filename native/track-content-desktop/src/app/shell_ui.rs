@@ -780,6 +780,9 @@ impl TrackContentApp {
             && ctx.viewport_rect().width() < crate::layout::EDITING_STUDIO_COMPACT_THRESHOLD;
         if compact && !self.shell.editing_studio_compact_layout && self.shell.project_panel_open {
             self.shell.project_panel_open = false;
+            self.shell
+                .project_panel_interaction
+                .close_for_compact_layout();
         }
         self.shell.editing_studio_compact_layout = compact;
     }
@@ -1336,7 +1339,6 @@ impl TrackContentApp {
         let panel_was_open = self.shell.project_panel_open;
         let mut menu_actions = ApplicationMenuActions::default();
         let mut window_control = None;
-        let mut project_panel_toggle_clicked = false;
         let mut action_responses = crate::app::native_titlebar::ActionButtonResponses::default();
         let mut work_panel_add_actions = WorkPanelAddActions::default();
         let (context_message_visible, context_message_error) = {
@@ -1366,8 +1368,13 @@ impl TrackContentApp {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.horizontal(|ui| {
                     ui.add_space(1.0);
-                    project_panel_toggle_clicked =
+                    let project_panel_toggle_response =
                         super::project_selector_ui::project_panel_toggle_button(ui, panel_was_open);
+                    self.shell.project_panel_interaction.observe_toggle(
+                        ctx,
+                        &project_panel_toggle_response,
+                        &mut self.shell.project_panel_open,
+                    );
                     if application_menus_visible {
                         ui.add_space(8.0);
                         menu_actions = self.draw_application_menus(ui);
@@ -1466,10 +1473,6 @@ impl TrackContentApp {
                 });
             });
 
-        if project_panel_toggle_clicked {
-            self.shell.project_panel_open = !panel_was_open;
-            ctx.request_repaint();
-        }
         self.apply_application_menu_actions(ctx, menu_actions);
         if let Some(tab) = work_panel_add_actions.tab {
             self.choose_right_panel_tab(tab, ctx);
@@ -2103,7 +2106,7 @@ impl TrackContentApp {
         let screen = self.shell.screen;
         let mut primary_section_popup_open = false;
         let mut requested_primary_section = None;
-        let selected_project = super::project_selector_ui::active_project_sidebar(
+        let sidebar = super::project_selector_ui::active_project_sidebar(
             ctx,
             panel_open,
             &self.project_catalog.registry_projects,
@@ -2115,6 +2118,9 @@ impl TrackContentApp {
                     primary_section_selector(ui, screen, &mut primary_section_popup_open);
             },
         );
+        self.shell
+            .project_panel_interaction
+            .update_hover_visibility(ctx, sidebar.rect, &mut self.shell.project_panel_open);
         if panel_open {
             self.shell.primary_section_popup_open = primary_section_popup_open;
         }
@@ -2130,7 +2136,7 @@ impl TrackContentApp {
             None => false,
         };
 
-        if let Some(project) = selected_project {
+        if let Some(project) = sidebar.selected_project {
             if let Err(error) = self.try_activate_project_identity(
                 &project.project_id,
                 &project.title,

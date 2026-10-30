@@ -44,8 +44,19 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
 const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
   ...(process.env.TRACK_GUI_SHARE_SELECTION_FIXTURE === "1" ? { TRACK_GUI_SHARE_SELECTION_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
-const run = (args) => runLocalCommand(executable, args, { cwd, additionalEnv,
-  resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024 });
+const run = (args, overrides = {}) => runLocalCommand(executable, args, { cwd, additionalEnv,
+  resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024,
+  ...overrides });
+const cleanupDiagnosticBrowserProcesses = async () => {
+  const result = await runLocalCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'track-content-browser.exe' -and $_.CommandLine -and $_.CommandLine.Contains($env:TRACK_CAPTURE_DATA_ROOT) } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }"], {
+    cwd,
+    additionalEnv: { TRACK_CAPTURE_DATA_ROOT: data },
+    timeoutMs: 15_000,
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native-gui-diagnostic"] },
+  });
+  if (result.code !== 0) throw new Error("Impossible de fermer le navigateur de la fixture diagnostique isolée.");
+};
 const initialized = await run(["operations", "gui-fixture"]);
 if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
@@ -217,7 +228,14 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);
   console.log(`Capture native : ${surface}`);
-  const result = await run(["--gui-snapshot", surface, destination, String(width), String(height)]);
+  let result;
+  try {
+    result = await run(["--gui-snapshot", surface, destination, String(width), String(height)], {
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+  } finally {
+    await cleanupDiagnosticBrowserProcesses();
+  }
   if (result.code !== 0) throw new Error(`Capture ${surface} échouée : ${result.stderr}`);
   const bytes = await readFile(destination);
   if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error("Signature PNG absente.");

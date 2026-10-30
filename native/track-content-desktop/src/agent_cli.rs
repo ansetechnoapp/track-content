@@ -101,6 +101,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             editing_studio::timeline_create(request_path)
         }
         [command, group, action, request_path]
+            if command == "editing-studio" && group == "timeline" && action == "cut-candidates" =>
+        {
+            editing_studio::timeline_cut_candidates(request_path)
+        }
+        [command, group, action, request_path]
             if command == "editing-studio" && group == "timeline" && action == "edit" =>
         {
             editing_studio::timeline_edit(request_path)

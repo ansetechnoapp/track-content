@@ -1,7 +1,123 @@
 use super::egui;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-pub(super) fn project_panel_toggle_button(ui: &mut egui::Ui, panel_open: bool) -> bool {
+pub(super) const PROJECT_PANEL_HOVER_CLOSE_DELAY: Duration = Duration::from_millis(180);
+
+#[cfg(windows)]
+pub(super) struct ProjectPanelInteraction {
+    pinned_open: bool,
+    hover_suppressed_until_trigger_exit: bool,
+    hover_close_at: Option<Instant>,
+    trigger_rect: Option<egui::Rect>,
+}
+
+#[cfg(windows)]
+impl Default for ProjectPanelInteraction {
+    fn default() -> Self {
+        Self {
+            pinned_open: true,
+            hover_suppressed_until_trigger_exit: false,
+            hover_close_at: None,
+            trigger_rect: None,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl ProjectPanelInteraction {
+    pub(super) fn observe_toggle(
+        &mut self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        panel_open: &mut bool,
+    ) {
+        self.trigger_rect = Some(response.rect);
+        if response.clicked() {
+            if self.pinned_open {
+                self.pinned_open = false;
+                self.hover_suppressed_until_trigger_exit = true;
+                self.hover_close_at = None;
+                *panel_open = false;
+            } else {
+                self.pinned_open = true;
+                self.hover_suppressed_until_trigger_exit = false;
+                self.hover_close_at = None;
+                *panel_open = true;
+            }
+            ctx.request_repaint();
+        } else if response.hovered()
+            && !self.pinned_open
+            && !self.hover_suppressed_until_trigger_exit
+        {
+            self.hover_close_at = None;
+            if !*panel_open {
+                *panel_open = true;
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    pub(super) fn close_for_compact_layout(&mut self) {
+        self.pinned_open = false;
+        self.hover_suppressed_until_trigger_exit = true;
+        self.hover_close_at = None;
+    }
+
+    pub(super) fn update_hover_visibility(
+        &mut self,
+        ctx: &egui::Context,
+        sidebar_rect: Option<egui::Rect>,
+        panel_open: &mut bool,
+    ) {
+        let pointer = ctx.input(|input| input.pointer.hover_pos());
+        let over_trigger = pointer.is_some_and(|position| {
+            self.trigger_rect
+                .is_some_and(|rect| rect.contains(position))
+        });
+        let over_sidebar = pointer
+            .is_some_and(|position| sidebar_rect.is_some_and(|rect| rect.contains(position)));
+
+        if self.hover_suppressed_until_trigger_exit && !over_trigger {
+            self.hover_suppressed_until_trigger_exit = false;
+        }
+
+        if self.pinned_open || !*panel_open {
+            self.hover_close_at = None;
+            return;
+        }
+        if over_trigger || over_sidebar {
+            self.hover_close_at = None;
+            return;
+        }
+
+        let now = Instant::now();
+        match self.hover_close_at {
+            Some(close_at) if close_at <= now => {
+                self.hover_close_at = None;
+                *panel_open = false;
+                ctx.request_repaint();
+            }
+            Some(close_at) => {
+                ctx.request_repaint_after(close_at.saturating_duration_since(now));
+            }
+            None => {
+                self.hover_close_at = Some(now + PROJECT_PANEL_HOVER_CLOSE_DELAY);
+                ctx.request_repaint_after(PROJECT_PANEL_HOVER_CLOSE_DELAY);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(super) struct ProjectSidebarOutput {
+    pub(super) selected_project: Option<crate::storage::ProjectRegistryProjection>,
+    pub(super) rect: Option<egui::Rect>,
+}
+
+#[cfg(windows)]
+pub(super) fn project_panel_toggle_button(ui: &mut egui::Ui, panel_open: bool) -> egui::Response {
     let (icon, tooltip) = if panel_open {
         (
             crate::shell_icons::Icon::CollapseSidebar,
@@ -13,7 +129,7 @@ pub(super) fn project_panel_toggle_button(ui: &mut egui::Ui, panel_open: bool) -
             "Afficher le panneau Projets",
         )
     };
-    crate::shell_icons::icon_button(
+    let response = crate::shell_icons::icon_button(
         ui,
         icon,
         panel_open,
@@ -21,8 +137,9 @@ pub(super) fn project_panel_toggle_button(ui: &mut egui::Ui, panel_open: bool) -
         tooltip,
         egui::vec2(32.0, 30.0),
         None,
-    )
-    .clicked()
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tooltip));
+    response
 }
 
 #[cfg(windows)]
@@ -34,9 +151,12 @@ pub(super) fn active_project_sidebar(
     active_project_title: &str,
     search_query: &mut String,
     draw_global_workspace_selector: impl FnOnce(&mut egui::Ui),
-) -> Option<crate::storage::ProjectRegistryProjection> {
+) -> ProjectSidebarOutput {
     if !panel_open {
-        return None;
+        return ProjectSidebarOutput {
+            selected_project: None,
+            rect: None,
+        };
     }
 
     let normalized_query = search_query.trim().to_lowercase();
@@ -63,7 +183,7 @@ pub(super) fn active_project_sidebar(
     };
     let mut selected_project_id = active_project_id.to_owned();
 
-    egui::SidePanel::left("active-project-sidebar")
+    let panel_response = egui::SidePanel::left("active-project-sidebar")
         .exact_width(crate::layout::PROJECT_SIDEBAR_WIDTH)
         .resizable(false)
         .frame(
@@ -292,15 +412,23 @@ pub(super) fn active_project_sidebar(
                 }
             }
         });
+    let panel_rect = panel_response.response.rect;
 
     if selected_project_id == active_project_id {
-        return None;
+        return ProjectSidebarOutput {
+            selected_project: None,
+            rect: Some(panel_rect),
+        };
     }
     search_query.clear();
-    projects
+    let selected_project = projects
         .iter()
         .find(|project| project.project_id == selected_project_id && !project.archived)
-        .cloned()
+        .cloned();
+    ProjectSidebarOutput {
+        selected_project,
+        rect: Some(panel_rect),
+    }
 }
 
 pub(super) fn active_project_selector(

@@ -40,6 +40,8 @@ pub(super) struct ShellUiState {
     pub(super) primary_section_popup_open: bool,
     pub(super) active_project_selector_popup_open: bool,
     pub(super) project_panel_open: bool,
+    #[cfg(windows)]
+    pub(super) project_panel_interaction: super::project_selector_ui::ProjectPanelInteraction,
     // Edge tracking for the responsive project dock; this is intentionally transient.
     pub(super) editing_studio_compact_layout: bool,
     pub(super) project_selector_search_query: String,
@@ -566,8 +568,8 @@ pub(super) enum EditingStudioLibraryTab {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum EditingStudioCompositionPanel {
-    Sequences,
     #[default]
+    Sequences,
     Media,
 }
 
@@ -587,7 +589,7 @@ pub(super) enum EditingStudioTimelineSidebar {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum EditingStudioView {
-    TextAudio,
+    MontageVideo,
     #[default]
     FrameReview,
     VideoReview,
@@ -736,6 +738,9 @@ impl TrackContentApp {
                     primary_section_popup_open: false,
                     active_project_selector_popup_open: false,
                     project_panel_open: true,
+                    #[cfg(windows)]
+                    project_panel_interaction:
+                        super::project_selector_ui::ProjectPanelInteraction::default(),
                     editing_studio_compact_layout: false,
                     project_selector_search_query: String::new(),
                     project_selector_popup_was_open: false,
@@ -1254,6 +1259,9 @@ impl TrackContentApp {
                     primary_section_popup_open: false,
                     active_project_selector_popup_open: false,
                     project_panel_open: true,
+                    #[cfg(windows)]
+                    project_panel_interaction:
+                        super::project_selector_ui::ProjectPanelInteraction::default(),
                     editing_studio_compact_layout: false,
                     project_selector_search_query: String::new(),
                     project_selector_popup_was_open: false,
@@ -2054,7 +2062,7 @@ impl TrackContentApp {
                     editor_ui.design_board_open = false;
                 }
                 "editing-studio-montage-video" => {
-                    editor_ui.view = EditingStudioView::TextAudio;
+                    editor_ui.view = EditingStudioView::MontageVideo;
                     editor_ui.design_board_open = false;
                 }
                 "editing-studio-library" => {
@@ -2094,6 +2102,48 @@ impl TrackContentApp {
                     "gui-fixture",
                     "Montage multi-assets",
                 );
+                composition.tracks = if share_selection_fixture {
+                    vec![
+                        crate::editing_studio::CompositionTrack {
+                            track_id: "track-1".into(),
+                            name: "Médias".into(),
+                            locked: false,
+                            visible: true,
+                            muted: false,
+                        },
+                        crate::editing_studio::CompositionTrack {
+                            track_id: "track-2".into(),
+                            name: "Texte".into(),
+                            locked: false,
+                            visible: true,
+                            muted: false,
+                        },
+                    ]
+                } else {
+                    vec![
+                        crate::editing_studio::CompositionTrack {
+                            track_id: "track-1".into(),
+                            name: "Plans".into(),
+                            locked: false,
+                            visible: true,
+                            muted: false,
+                        },
+                        crate::editing_studio::CompositionTrack {
+                            track_id: "track-2".into(),
+                            name: "Habillage".into(),
+                            locked: false,
+                            visible: true,
+                            muted: false,
+                        },
+                        crate::editing_studio::CompositionTrack {
+                            track_id: "track-3".into(),
+                            name: "Audio".into(),
+                            locked: false,
+                            visible: true,
+                            muted: false,
+                        },
+                    ]
+                };
                 composition.assets = vec![
                     crate::editing_studio::CompositionAsset {
                         asset_id: "mixed-video".into(),
@@ -2135,24 +2185,6 @@ impl TrackContentApp {
                         waveform_path: None,
                     },
                 ];
-                if share_selection_fixture {
-                    composition.tracks = vec![
-                        crate::editing_studio::CompositionTrack {
-                            track_id: "track-1".into(),
-                            name: "Médias".into(),
-                            locked: false,
-                            visible: true,
-                            muted: false,
-                        },
-                        crate::editing_studio::CompositionTrack {
-                            track_id: "track-2".into(),
-                            name: "Texte".into(),
-                            locked: false,
-                            visible: true,
-                            muted: false,
-                        },
-                    ];
-                }
                 composition
                     .video_clips
                     .push(crate::editing_studio::VideoClip {
@@ -2176,10 +2208,14 @@ impl TrackContentApp {
                     .text_clips
                     .push(crate::editing_studio::TextClip {
                         clip_id: "mixed-text".into(),
-                        track_id: "track-1".into(),
-                        start_us: 8_000_000,
+                        track_id: "track-2".into(),
+                        start_us: if share_selection_fixture {
+                            8_000_000
+                        } else {
+                            0
+                        },
                         duration_us: 4_000_000,
-                        text: "Titre sur la même piste".into(),
+                        text: "Titre de la séquence".into(),
                         font_size_px: 48.0,
                         color_hex: "#FFFFFF".into(),
                         x_percent: 50.0,
@@ -2187,20 +2223,16 @@ impl TrackContentApp {
                         alignment: crate::editing_studio::TextAlignment::Center,
                         bold: true,
                     });
-                if share_selection_fixture
-                    && let Some(clip) = composition
-                        .text_clips
-                        .iter_mut()
-                        .find(|clip| clip.clip_id == "mixed-text")
-                {
-                    clip.track_id = "track-2".into();
-                }
                 composition
                     .audio_clips
                     .push(crate::editing_studio::AudioClip {
                         clip_id: "mixed-audio-clip".into(),
                         asset_id: "mixed-audio".into(),
-                        track_id: "track-1".into(),
+                        track_id: if share_selection_fixture {
+                            "track-1".into()
+                        } else {
+                            "track-3".into()
+                        },
                         kind: crate::editing_studio::AudioClipKind::Music,
                         start_us: 12_000_000,
                         source_in_us: 0,
@@ -2210,6 +2242,24 @@ impl TrackContentApp {
                         fade_out_us: 0,
                         narration_text: String::new(),
                     });
+                composition
+                    .sequences
+                    .push(crate::editing_studio::CompositionSequence {
+                        sequence_id: "gui-fixture-sequence".into(),
+                        name: "Ordre narratif".into(),
+                        clip_ids: if share_selection_fixture {
+                            vec![
+                                "mixed-video-clip".to_owned(),
+                                "mixed-image-clip".to_owned(),
+                                "mixed-text".to_owned(),
+                            ]
+                        } else {
+                            vec!["mixed-video-clip".to_owned(), "mixed-image-clip".to_owned()]
+                        },
+                    });
+                if !share_selection_fixture {
+                    composition.link_clips("mixed-video-clip", "mixed-text")?;
+                }
                 workspace
                     .composition
                     .set_diagnostic_composition(composition)?;

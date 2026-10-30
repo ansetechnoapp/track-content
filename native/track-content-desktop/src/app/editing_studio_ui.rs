@@ -5,7 +5,7 @@ use super::editing_studio_theme::{
     ACCENT, APP_BG, ERROR, ON_ACCENT, PANEL, SEPARATOR, TEXT, install_fonts,
 };
 use super::{Screen, TrackContentApp, egui};
-use crate::editing_studio::{AudioClipKind, Workspace as StudioWorkspace};
+use crate::editing_studio::Workspace as StudioWorkspace;
 
 const COMPACT_HEADER_WIDTH: f32 = 1000.0;
 const STACKED_HEADER_WIDTH: f32 = 520.0;
@@ -68,7 +68,7 @@ pub(super) fn studio_navigation_is_inline(
 ) -> bool {
     #[cfg(windows)]
     {
-        let threshold = if editor_ui.view == super::app_state::EditingStudioView::TextAudio {
+        let threshold = if editor_ui.view == super::app_state::EditingStudioView::MontageVideo {
             MONTAGE_VIDEO_SINGLE_ROW_MIN_WIDTH
         } else {
             MERGED_TOOLBAR_SINGLE_ROW_MIN_WIDTH
@@ -114,7 +114,7 @@ impl TrackContentApp {
         let composition_preview_active = !editor_ui.design_board_open
             && matches!(
                 editor_ui.view,
-                super::app_state::EditingStudioView::TextAudio
+                super::app_state::EditingStudioView::MontageVideo
                     | super::app_state::EditingStudioView::Timeline
                     | super::app_state::EditingStudioView::TextAudioWorkshop
             );
@@ -157,13 +157,13 @@ impl TrackContentApp {
         let compact = page_width < COMPACT_HEADER_WIDTH;
         let editing_view_active = matches!(
             editor_ui.view,
-            super::app_state::EditingStudioView::TextAudio
+            super::app_state::EditingStudioView::MontageVideo
                 | super::app_state::EditingStudioView::Timeline
                 | super::app_state::EditingStudioView::TextAudioWorkshop
         );
         let subtitle = match editor_ui.view {
-            super::app_state::EditingStudioView::TextAudio => {
-                "Montage vidéo · pistes texte et audio"
+            super::app_state::EditingStudioView::MontageVideo => {
+                "Montage vidéo · séquences et raccords"
             }
             super::app_state::EditingStudioView::Timeline => "Montage vidéo · timeline",
             super::app_state::EditingStudioView::TextAudioWorkshop => {
@@ -482,7 +482,7 @@ impl TrackContentApp {
                 !editor.design_board_open
                     && matches!(
                         editor.view,
-                        super::app_state::EditingStudioView::TextAudio
+                        super::app_state::EditingStudioView::MontageVideo
                             | super::app_state::EditingStudioView::Timeline
                             | super::app_state::EditingStudioView::TextAudioWorkshop
                     )
@@ -550,6 +550,13 @@ pub(super) fn studio_action_bar(
     allow_wrap: bool,
 ) {
     let project_available = !workspace.project_id.is_empty();
+    let library_is_in_montage_tabs = editor_ui.view
+        == super::app_state::EditingStudioView::MontageVideo
+        && project_available
+        && !workspace.composition.loading
+        && workspace.composition.active.is_some()
+        && !editor_ui.design_board_open
+        && !super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
     ui.with_layout(
         egui::Layout::right_to_left(egui::Align::Center)
             .with_main_wrap(allow_wrap)
@@ -561,29 +568,27 @@ pub(super) fn studio_action_bar(
         |ui| {
             if matches!(order, StudioActionOrder::Wide) {
                 composition_export_button(ui, workspace, editing_view_active);
-                toggle_studio_library(
-                    ui,
-                    project_available,
-                    &mut editor_ui.library_drawer_open,
-                    false,
-                );
-                ui.add_enabled_ui(project_available, |ui| {
-                    composition_import_menu(ui, workspace, ctx);
-                });
+                if !library_is_in_montage_tabs {
+                    toggle_studio_library(
+                        ui,
+                        project_available,
+                        &mut editor_ui.library_drawer_open,
+                        false,
+                    );
+                }
                 super::editing_studio_editor_ui::studio_view_visibility_control(
                     ui, ctx, workspace, editor_ui,
                 );
             } else {
                 composition_export_button(ui, workspace, editing_view_active);
-                toggle_studio_library(
-                    ui,
-                    project_available,
-                    &mut editor_ui.library_drawer_open,
-                    true,
-                );
-                ui.add_enabled_ui(project_available, |ui| {
-                    composition_import_menu(ui, workspace, ctx);
-                });
+                if !library_is_in_montage_tabs {
+                    toggle_studio_library(
+                        ui,
+                        project_available,
+                        &mut editor_ui.library_drawer_open,
+                        true,
+                    );
+                }
                 super::editing_studio_editor_ui::studio_view_visibility_control(
                     ui, ctx, workspace, editor_ui,
                 );
@@ -608,30 +613,6 @@ fn toggle_studio_library(
             *library_drawer_open = !*library_drawer_open;
         }
     }
-}
-
-fn composition_import_menu(
-    ui: &mut egui::Ui,
-    workspace: &mut StudioWorkspace,
-    ctx: &egui::Context,
-) {
-    ui.menu_button("Importer des médias", |ui| {
-        if ui.button("Vidéo source MP4…").clicked() {
-            workspace.composition.request_video_import(ctx);
-            ui.close();
-        }
-        ui.separator();
-        for (kind, label) in [
-            (AudioClipKind::Voiceover, "Voix off…"),
-            (AudioClipKind::Music, "Musique…"),
-            (AudioClipKind::Effect, "Effet sonore…"),
-        ] {
-            if ui.button(label).clicked() {
-                workspace.composition.request_audio_import(kind, ctx);
-                ui.close();
-            }
-        }
-    });
 }
 
 fn composition_export_button(

@@ -13,6 +13,7 @@ pub enum Icon {
     SelectMedia,
     Settings,
     Context,
+    PanelLayout,
     RightPanel,
     BottomPanel,
     FocusPanel,
@@ -259,6 +260,15 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             );
             painter.circle_filled(point(rect, 0.5, 0.34), rect.width() * 0.045, color);
             line(painter, rect, &[(0.5, 0.48), (0.5, 0.72)], stroke);
+        }
+        Icon::PanelLayout => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.10, 0.16), point(rect, 0.90, 0.84)),
+                stroke,
+            );
+            line(painter, rect, &[(0.34, 0.17), (0.34, 0.83)], stroke);
+            line(painter, rect, &[(0.66, 0.17), (0.66, 0.83)], stroke);
         }
         Icon::RightPanel => {
             outline_rect(

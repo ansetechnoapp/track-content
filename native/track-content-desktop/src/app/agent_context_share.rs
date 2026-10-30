@@ -16,6 +16,14 @@ use crate::editing_studio::{
     extract_frame_png, hash_file, timeline_share_target_label,
 };
 
+#[path = "agent_context_share/continue_cuts.rs"]
+mod continue_cuts;
+#[path = "agent_context_share/share_menu.rs"]
+mod share_menu;
+
+pub(super) use continue_cuts::{continue_cuts_availability, continue_cuts_payload};
+pub(super) use share_menu::share_mode_icon_button;
+
 pub(super) enum FrameAttachment {
     RenderFile {
         source_path: PathBuf,
@@ -39,6 +47,7 @@ pub(super) struct ContextSharePayload {
     pub(super) manifest: Value,
     pub(super) summary_markdown: String,
     pub(super) target_label: String,
+    pub(super) clipboard_task_prompt: Option<String>,
     pub(super) frame: Option<FrameAttachment>,
 }
 
@@ -49,14 +58,26 @@ pub(super) struct ShareBundle {
     pub(super) summary_path: PathBuf,
     pub(super) frame_path: Option<PathBuf>,
     pub(super) clipboard_text: String,
+    clipboard_task_prompt: Option<String>,
     target_label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ShareSurface {
     ReviewInstant,
-    CompositionInstant,
     CompositionSelection,
+    CompositionShareMenu,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ContinuationAvailabilityKey {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) composition_revision: u64,
+    pub(super) edit_revision: u64,
+    pub(super) dirty: bool,
+    pub(super) saving: bool,
+    pub(super) selection_fingerprint: u64,
 }
 
 enum ShareWorkerEvent {
@@ -70,6 +91,8 @@ pub(super) struct ContextShareUiState {
     feedback_surface: Option<ShareSurface>,
     feedback: Option<ShareFeedback>,
     folder_open_error: Option<String>,
+    continuation_availability_key: Option<ContinuationAvailabilityKey>,
+    continuation_availability: Option<Result<(usize, usize), String>>,
 }
 
 enum ShareFeedback {
@@ -80,6 +103,33 @@ enum ShareFeedback {
 impl ContextShareUiState {
     pub(super) fn is_busy(&self) -> bool {
         self.busy
+    }
+
+    pub(super) fn report_error(&mut self, surface: ShareSurface, error: String) {
+        self.feedback_surface = Some(surface);
+        self.feedback = Some(ShareFeedback::Error(error));
+    }
+
+    pub(super) fn continuation_availability(
+        &mut self,
+        menu_open: bool,
+        key: impl FnOnce() -> ContinuationAvailabilityKey,
+        resolve: impl FnOnce() -> Result<(usize, usize), String>,
+    ) -> Option<Result<(usize, usize), String>> {
+        if !menu_open {
+            self.continuation_availability_key = None;
+            self.continuation_availability = None;
+            return None;
+        }
+        let key = key();
+        if self.continuation_availability_key.as_ref() != Some(&key) {
+            self.continuation_availability_key = Some(key);
+            self.continuation_availability = None;
+        }
+        if self.continuation_availability.is_none() {
+            self.continuation_availability = Some(resolve());
+        }
+        self.continuation_availability.clone()
     }
 
     pub(super) fn start(
@@ -149,14 +199,22 @@ impl ContextShareUiState {
         if self.feedback_surface.as_ref() != Some(surface) {
             return;
         }
-        let success_folder = match self.feedback.as_ref() {
-            Some(ShareFeedback::Success(bundle)) => Some(bundle.folder.clone()),
+        let success = match self.feedback.as_ref() {
+            Some(ShareFeedback::Success(bundle)) => Some((
+                bundle.folder.clone(),
+                bundle.clipboard_task_prompt.is_some(),
+            )),
             _ => None,
         };
-        if let Some(folder) = success_folder {
+        if let Some((folder, includes_task)) = success {
+            let message = if includes_task {
+                "Consigne et contexte copiés — colle-les dans ton agent"
+            } else {
+                "Contexte copié — colle-le dans ton agent"
+            };
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    egui::RichText::new("Contexte copié — colle-le dans ton agent")
+                    egui::RichText::new(message)
                         .color(egui::Color32::from_rgb(129, 205, 153))
                         .strong(),
                 );
@@ -322,6 +380,7 @@ pub(super) fn selection_payload(
         }),
         summary_markdown: summary,
         target_label,
+        clipboard_task_prompt: None,
         frame: None,
     })
 }
@@ -359,6 +418,7 @@ pub(super) fn review_instant_payload(
             version.version_id, version.version_number, frame.frame_index, frame.pts
         ),
         target_label: format!("Instant {timecode}"),
+        clipboard_task_prompt: None,
         frame: Some(FrameAttachment::RenderFile {
             source_path,
             expected_sha256: version.sha256.clone(),
@@ -431,6 +491,7 @@ pub(super) fn composition_instant_payload(
         }),
         summary_markdown: summary,
         target_label: format!("Instant {timecode}"),
+        clipboard_task_prompt: None,
         frame: Some(FrameAttachment::CapturedComposition {
             receiver: frame_capture,
             // The Pixi renderer seeks on the microsecond timeline, so describe
@@ -834,7 +895,12 @@ fn export_bundle_to(
     bundle.manifest_path = folder.join("manifest.json");
     bundle.summary_path = folder.join("summary.md");
     bundle.frame_path = bundle.frame_path.map(|_| folder.join("frame.png"));
-    bundle.clipboard_text = clipboard_reference(&folder, &bundle, &bundle.target_label);
+    bundle.clipboard_text = clipboard_reference(
+        &folder,
+        &bundle,
+        &bundle.target_label,
+        bundle.clipboard_task_prompt.as_deref(),
+    );
     Ok(bundle)
 }
 
@@ -965,6 +1031,7 @@ fn write_staged_bundle(
         summary_path,
         frame_path,
         clipboard_text: String::new(),
+        clipboard_task_prompt: payload.clipboard_task_prompt,
         target_label,
     })
 }
@@ -991,12 +1058,21 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     ))
 }
 
-fn clipboard_reference(folder: &Path, bundle: &ShareBundle, target: &str) -> String {
-    let mut lines = vec![
-        format!("Contexte de montage — {target}"),
-        format!("Résumé : {}", folder.join("summary.md").display()),
-        format!("Manifeste : {}", folder.join("manifest.json").display()),
-    ];
+fn clipboard_reference(
+    folder: &Path,
+    bundle: &ShareBundle,
+    target: &str,
+    task_prompt: Option<&str>,
+) -> String {
+    let mut lines = vec![format!("Contexte de montage — {target}")];
+    if let Some(task_prompt) = task_prompt {
+        lines.push(format!("Tâche demandée : {task_prompt}"));
+    }
+    lines.push(format!("Résumé : {}", folder.join("summary.md").display()));
+    lines.push(format!(
+        "Manifeste : {}",
+        folder.join("manifest.json").display()
+    ));
     if bundle.frame_path.is_some() {
         lines.push(format!("Image : {}", folder.join("frame.png").display()));
     }
@@ -1094,6 +1170,7 @@ mod tests {
             }),
             summary_markdown: "# Projet test\n\n- Cible : clip-test".into(),
             target_label: "clip-test".into(),
+            clipboard_task_prompt: None,
             frame: None,
         }
     }
