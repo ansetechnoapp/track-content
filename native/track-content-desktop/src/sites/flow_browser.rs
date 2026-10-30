@@ -17,6 +17,8 @@ mod media_import;
 mod page_recovery;
 #[path = "flow_browser/presentation.rs"]
 mod presentation;
+#[path = "flow_browser/profile_recovery.rs"]
+mod profile_recovery;
 #[path = "flow_browser/session_worker.rs"]
 mod session_worker;
 #[path = "flow_browser/status.rs"]
@@ -129,8 +131,14 @@ struct SessionRecord {
     runtime_identity: Option<embed::RuntimeIdentity>,
     process_id: u32,
     process_created_at: u64,
+    #[serde(default)]
     window: Option<u64>,
+    #[serde(default)]
     parent_window: u64,
+    #[serde(default)]
+    parent_process_id: u32,
+    #[serde(default)]
+    parent_process_created_at: u64,
     controlled: bool,
     #[serde(default)]
     requested_bounds: Option<Bounds>,
@@ -146,15 +154,24 @@ fn read_record(path: &Path) -> Result<Option<SessionRecord>, String> {
     file.take(8193)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
+    parse_record(&bytes).map(Some)
+}
+
+fn parse_record(bytes: &[u8]) -> Result<SessionRecord, String> {
     if bytes.len() > 8192 {
         return Err("Session navigateur trop grande; fichier conservé.".into());
     }
     let record: SessionRecord = serde_json::from_slice(&bytes)
         .map_err(|e| format!("Session navigateur illisible; fichier conservé : {e}"))?;
-    if record.schema_version != 4 || record.process_id == 0 || record.process_created_at == 0 {
+    if !matches!(record.schema_version, 3 | 4 | 5)
+        || record.process_id == 0
+        || record.process_created_at == 0
+        || (record.schema_version >= 5
+            && (record.parent_process_id == 0 || record.parent_process_created_at == 0))
+    {
         return Err("Version de session navigateur inconnue; fichier conservé.".into());
     }
-    Ok(Some(record))
+    Ok(record)
 }
 
 fn write_record(path: &Path, record: &SessionRecord) -> Result<(), String> {
@@ -1199,6 +1216,30 @@ impl FlowBrowser {
             && self.closing_started.is_none()
             && (self.startup_retry_used || !self.pages.is_empty())
             && (self.error_feedback.is_some() || self.closing_error.is_some())
+    }
+
+    /// Retries a failed CEF startup with its existing pending tab plan.
+    /// A user-entered URL still goes through `open`, which intentionally starts
+    /// a new navigation plan instead of being mistaken for a retry.
+    pub fn retry_pending_startup(&mut self) -> bool {
+        if !self.can_retry_open()
+            || !self.pages.is_empty()
+            || self.startup_pages.is_empty()
+            || self.startup_active_index >= self.startup_pages.len()
+            || self.restore_on_next_open
+            || self.snapshot_restore_generation.is_some()
+        {
+            return false;
+        }
+
+        self.startup_retry_used = false;
+        self.advance_session_generation();
+        self.requested_url = self.startup_pages[self.startup_active_index].url.clone();
+        self.pending_navigation_url = None;
+        self.pending_open = true;
+        self.closing_error = None;
+        self.set_status("Nouvelle tentative · reprise des onglets du Navigateur…");
+        true
     }
 
     /// Returns only the startup/close failures that the manual retry can address.
@@ -2581,6 +2622,39 @@ mod tests {
         session_start_is_current,
     };
 
+    fn failed_five_page_startup() -> FlowBrowser {
+        let mut browser = FlowBrowser::default();
+        browser.startup_pages = vec![
+            PageState {
+                url: "https://example.org/one".to_owned(),
+                session_id: DEFAULT_SESSION_ID.to_owned(),
+            },
+            PageState {
+                url: "https://example.org/two".to_owned(),
+                session_id: "work".to_owned(),
+            },
+            PageState {
+                url: "https://example.org/three".to_owned(),
+                session_id: DEFAULT_SESSION_ID.to_owned(),
+            },
+            PageState {
+                url: "https://example.org/four".to_owned(),
+                session_id: "research".to_owned(),
+            },
+            PageState {
+                url: "https://example.org/five".to_owned(),
+                session_id: "work".to_owned(),
+            },
+        ];
+        browser.startup_active_index = 3;
+        browser.requested_url = "https://example.org/four".to_owned();
+        browser.restore_on_next_open = false;
+        assert!(browser.schedule_startup_retry());
+        browser.pending_open = false;
+        browser.set_error_feedback("Chromium startup failed again");
+        browser
+    }
+
     #[test]
     fn flow_project_results_are_scoped_to_project_and_generation() {
         let result = ProjectPollResult {
@@ -2617,6 +2691,50 @@ mod tests {
 
         browser.pending_open = true;
         assert!(!browser.can_retry_open());
+    }
+
+    #[test]
+    fn manual_retry_preserves_five_pending_tabs_and_the_active_index_after_startup_failure() {
+        let mut browser = failed_five_page_startup();
+        let original_generation = browser.session_generation;
+
+        assert!(browser.can_retry_open());
+        assert!(browser.retry_pending_startup());
+
+        assert_eq!(browser.startup_pages.len(), 5);
+        assert_eq!(browser.startup_active_index, 3);
+        assert_eq!(
+            browser
+                .startup_pages
+                .iter()
+                .map(|page| (page.url.as_str(), page.session_id.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("https://example.org/one", DEFAULT_SESSION_ID),
+                ("https://example.org/two", "work"),
+                ("https://example.org/three", DEFAULT_SESSION_ID),
+                ("https://example.org/four", "research"),
+                ("https://example.org/five", "work"),
+            ]
+        );
+        assert_eq!(browser.requested_url, "https://example.org/four");
+        assert!(browser.pending_open);
+        assert!(!browser.startup_retry_used);
+        assert_ne!(browser.session_generation, original_generation);
+    }
+
+    #[test]
+    fn a_new_url_after_failed_startup_starts_a_new_single_page_plan() {
+        let mut browser = failed_five_page_startup();
+
+        browser.open("https://example.org/new", false).unwrap();
+
+        assert_eq!(browser.startup_pages.len(), 1);
+        assert_eq!(browser.startup_active_index, 0);
+        assert_eq!(browser.startup_pages[0].url, "https://example.org/new");
+        assert_eq!(browser.startup_pages[0].session_id, DEFAULT_SESSION_ID);
+        assert_eq!(browser.requested_url, "https://example.org/new");
+        assert!(browser.pending_open);
     }
 
     #[test]
@@ -2835,5 +2953,49 @@ mod tests {
             destination("https://example.org/path"),
             Some("https://example.org/path".to_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod session_record_schema_tests {
+    use super::parse_record;
+    use serde_json::json;
+
+    fn base_record(schema_version: u32) -> serde_json::Value {
+        json!({
+            "schema_version": schema_version,
+            "executable": "track-content-browser.exe",
+            "process_id": 47364,
+            "process_created_at": 42,
+            "window": 11477966,
+            "parent_window": 14418512,
+            "controlled": true
+        })
+    }
+
+    #[test]
+    fn legacy_schema_3_and_4_records_remain_readable_without_parent_identity() {
+        for version in [3, 4] {
+            let encoded = base_record(version).to_string();
+            let record = parse_record(encoded.as_bytes()).unwrap();
+            assert_eq!(record.schema_version, version);
+            assert_eq!(record.parent_process_id, 0);
+            assert_eq!(record.parent_process_created_at, 0);
+        }
+    }
+
+    #[test]
+    fn schema_5_requires_and_reads_the_parent_process_identity() {
+        let mut value = base_record(5);
+        value["parent_process_id"] = json!(27608);
+        value["parent_process_created_at"] = json!(7);
+
+        let record = parse_record(value.to_string().as_bytes()).unwrap();
+
+        assert_eq!(record.parent_process_id, 27608);
+        assert_eq!(record.parent_process_created_at, 7);
+
+        value["parent_process_created_at"] = json!(0);
+        assert!(parse_record(value.to_string().as_bytes()).is_err());
     }
 }

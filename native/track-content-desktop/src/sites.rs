@@ -2919,6 +2919,11 @@ impl Workspace {
             dismissed.source != BrowserErrorSource::Flow
                 || !flow_errors.iter().any(|error| error == &dismissed.message)
         });
+        if self.flow_browser.retry_pending_startup() {
+            self.open_requested = false;
+            self.restore_snapshot_requested = false;
+            return;
+        }
         self.request_browser_open();
     }
 

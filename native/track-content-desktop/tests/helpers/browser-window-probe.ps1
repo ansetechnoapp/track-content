@@ -31,6 +31,7 @@ public static class BrowserWindowProbe {
     public class ProcessInfo {
         public int pid, parent_pid;
         public long started_ticks;
+        public double cpu_seconds;
         public string executable;
         public bool alive;
     }
@@ -236,6 +237,7 @@ public static class BrowserWindowProbe {
         if(!QueryFullProcessImageName(handle,0,image,ref size) || size==0)return false;
         long fileTime=((long)created.high<<32)|created.low;
         info=new ProcessInfo { pid=pid,parent_pid=parentPid,started_ticks=DateTime.FromFileTimeUtc(fileTime).Ticks,
+            cpu_seconds=((((long)kernel.high<<32)|kernel.low)+(((long)user.high<<32)|user.low))/10000000.0,
             executable=image.ToString(),alive=WaitForSingleObject(handle,0)==WAIT_TIMEOUT };
         return true;
     }
@@ -324,6 +326,7 @@ public static class BrowserWindowProbe {
         foreach(var info in owned.Values) {
             ProcessInfo current;
             info.alive=ReadIdentity(info.pid,info.parent_pid,out current)&&current.alive&&SameIdentity(current,info);
+            if(info.alive)info.cpu_seconds=current.cpu_seconds;
         }
         return owned.Values.ToArray();
     }
@@ -373,6 +376,7 @@ public static class BrowserWindowProbe {
     public static object Foreground() { var hwnd=GetForegroundWindow(); uint pid; GetWindowThreadProcessId(hwnd,out pid); return new { hwnd=hwnd.ToInt64(), pid=(int)pid }; }
     public static void Minimize() { ShowWindow(AppWindow(),6); }
     public static void Restore() { ShowWindow(AppWindow(),9); }
+    public static void Maximize() { ShowWindow(AppWindow(),3); }
     public static void Close() { if(!PostMessage(AppWindow(),0x10,IntPtr.Zero,IntPtr.Zero))throw new Exception("WM_CLOSE failed."); }
     public static void ClickClient(int x, int y) {
         var hwnd=AppWindow(); RECT client;
@@ -554,6 +558,7 @@ try {
                     }
                     'minimize' { [BrowserWindowProbe]::Minimize() }
                     'restore' { [BrowserWindowProbe]::Restore() }
+                    'maximize' { [BrowserWindowProbe]::Maximize() }
                     'minimized' { $reply.minimized = [BrowserWindowProbe]::Minimized() }
                     'close' { [BrowserWindowProbe]::Close() }
                     'click-client' { [BrowserWindowProbe]::ClickClient([int]$request.x, [int]$request.y) }

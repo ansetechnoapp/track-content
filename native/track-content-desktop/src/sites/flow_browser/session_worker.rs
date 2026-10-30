@@ -16,6 +16,61 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+const PROFILE_LOCK_WAIT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProfileLockWait {
+    Acquired,
+    TimedOut,
+    Canceled,
+}
+
+fn wait_for_profile_lock(
+    lock: &File,
+    canceled: &dyn Fn() -> bool,
+) -> Result<ProfileLockWait, String> {
+    wait_for_profile_lock_with(
+        PROFILE_LOCK_WAIT,
+        || match lock.try_lock() {
+            Ok(()) => Ok(true),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(error)) => Err(error.to_string()),
+        },
+        canceled,
+        thread::sleep,
+    )
+}
+
+fn wait_for_profile_lock_with(
+    timeout: Duration,
+    mut try_lock: impl FnMut() -> Result<bool, String>,
+    canceled: &dyn Fn() -> bool,
+    mut sleep: impl FnMut(Duration),
+) -> Result<ProfileLockWait, String> {
+    let started = Instant::now();
+    loop {
+        if canceled() {
+            return Ok(ProfileLockWait::Canceled);
+        }
+        if try_lock()? {
+            let elapsed = started.elapsed().as_millis();
+            if elapsed > 0 {
+                eprintln!("[cef-profile-lock] acquired elapsed_ms={elapsed}");
+            }
+            return Ok(ProfileLockWait::Acquired);
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= timeout {
+            eprintln!(
+                "[cef-profile-lock] result=timeout elapsed_ms={}",
+                elapsed.as_millis()
+            );
+            return Ok(ProfileLockWait::TimedOut);
+        }
+        sleep((timeout - elapsed).min(Duration::from_millis(100)));
+    }
+}
 fn send_start_result(
     sender: &SyncSender<Result<SessionStartResult, String>>,
     ctx: &egui::Context,
@@ -73,20 +128,29 @@ pub(super) fn run_session_worker(
             return;
         }
     };
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
+    match wait_for_profile_lock(&lock, &canceled) {
+        Ok(ProfileLockWait::Acquired) => {}
+        Ok(ProfileLockWait::Canceled) => {
             send_start_result(
                 &start_sender,
                 &ctx,
-                Err(
-                    "Le profil navigateur est déjà utilisé par une autre fenêtre Track Content."
-                        .into(),
-                ),
+                Ok(SessionStartResult {
+                    generation: request.generation,
+                    session: None,
+                    error: None,
+                }),
             );
             return;
         }
-        Err(TryLockError::Error(error)) => {
+        Ok(ProfileLockWait::TimedOut) => {
+            send_start_result(
+                &start_sender,
+                &ctx,
+                Err("Le profil navigateur est resté verrouillé pendant 30 secondes; aucun nouveau composant n’a été lancé.".into()),
+            );
+            return;
+        }
+        Err(error) => {
             send_start_result(
                 &start_sender,
                 &ctx,
@@ -120,27 +184,96 @@ pub(super) fn run_session_worker(
             return;
         }
     };
-    if let Some(record) = prior_record
-        && let Some(process) = match windows::BrowserProcess::open_after_profile_lock(
+    if let Some(record) = prior_record {
+        let prior_identity = match windows::BrowserProcess::open_after_profile_lock(
             record.process_id,
             &record.executable,
+            &canceled,
         ) {
-            Ok(process) => process,
+            Ok(outcome) => outcome,
             Err(error) => {
                 drop(lock);
                 send_start_result(&start_sender, &ctx, Err(error));
                 return;
             }
+        };
+        let process = match prior_identity {
+            windows::ProfileIdentityOutcome::Matching(process)
+                if process.created_at == record.process_created_at =>
+            {
+                Some(process)
+            }
+            windows::ProfileIdentityOutcome::Matching(process) => {
+                drop(process);
+                eprintln!(
+                    "[cef-profile-identity] pid={} result=identity_changed proof=creation_time_mismatch",
+                    record.process_id
+                );
+                None
+            }
+            windows::ProfileIdentityOutcome::PidInvalid => {
+                eprintln!(
+                    "[cef-profile-identity] pid={} result=already_exited proof=invalid_pid",
+                    record.process_id
+                );
+                None
+            }
+            windows::ProfileIdentityOutcome::AlreadyExited => {
+                eprintln!(
+                    "[cef-profile-identity] pid={} result=already_exited proof=signaled_process_handle",
+                    record.process_id
+                );
+                None
+            }
+            windows::ProfileIdentityOutcome::DifferentProcess => {
+                eprintln!(
+                    "[cef-profile-identity] pid={} result=identity_changed proof=executable_mismatch",
+                    record.process_id
+                );
+                None
+            }
+            windows::ProfileIdentityOutcome::Canceled => {
+                eprintln!(
+                    "[cef-profile-identity] pid={} result=canceled phase=identity_read",
+                    record.process_id
+                );
+                drop(lock);
+                send_start_result(
+                    &start_sender,
+                    &ctx,
+                    Ok(SessionStartResult {
+                        generation: request.generation,
+                        session: None,
+                        error: None,
+                    }),
+                );
+                return;
+            }
+        };
+        if let Some(process) = process {
+            let mut recovery = windows::ProfileRecoveryBackend::new(process);
+            match super::profile_recovery::recover_orphan(&record, &mut recovery, &canceled) {
+                Ok(super::profile_recovery::RecoveryOutcome::Recovered) => {}
+                Ok(super::profile_recovery::RecoveryOutcome::Canceled) => {
+                    drop(lock);
+                    send_start_result(
+                        &start_sender,
+                        &ctx,
+                        Ok(SessionStartResult {
+                            generation: request.generation,
+                            session: None,
+                            error: None,
+                        }),
+                    );
+                    return;
+                }
+                Err(error) => {
+                    drop(lock);
+                    send_start_result(&start_sender, &ctx, Err(error));
+                    return;
+                }
+            }
         }
-        && process.created_at == record.process_created_at
-    {
-        drop(lock);
-        send_start_result(
-            &start_sender,
-            &ctx,
-            Err("Le précédent composant navigateur ferme encore son profil; réessaie dans un instant.".into()),
-        );
-        return;
     }
     match fs::remove_file(profile.join("DevToolsActivePort")) {
         Ok(()) => {}
@@ -241,14 +374,38 @@ pub(super) fn run_session_worker(
             return;
         }
     };
+    let parent_process_id = std::process::id();
+    let parent_process_created_at = match windows::current_process_created_at() {
+        Ok(created_at) => created_at,
+        Err(error) => {
+            finish_failed_start(
+                error,
+                request.generation,
+                child,
+                component,
+                lock,
+                config_file,
+                record_path,
+                worker_receiver,
+                worker_sender,
+                event_receiver,
+                start_sender,
+                event_sender,
+                ctx,
+            );
+            return;
+        }
+    };
     let record = SessionRecord {
-        schema_version: 4,
+        schema_version: 5,
         executable,
         runtime_identity: embed::runtime_identity().ok().cloned(),
         process_id: component.pid,
         process_created_at,
         window: None,
         parent_window: request.parent_window,
+        parent_process_id,
+        parent_process_created_at,
         controlled: request.controlled,
         requested_bounds: Some(component.requested_bounds()),
     };
@@ -404,4 +561,45 @@ fn supervise_child(
     alive.store(false, Ordering::Release);
     let _ = event_sender.try_send(SessionWorkerEvent::Exited);
     ctx.request_repaint();
+}
+
+#[cfg(test)]
+mod profile_lock_tests {
+    use super::{ProfileLockWait, wait_for_profile_lock_with};
+    use std::time::Duration;
+
+    #[test]
+    fn waits_for_owner_to_release_the_profile_lock() {
+        let mut attempts = 0;
+        let result = wait_for_profile_lock_with(
+            Duration::from_secs(1),
+            || {
+                attempts += 1;
+                Ok(attempts >= 3)
+            },
+            &|| false,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(result, ProfileLockWait::Acquired);
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn cancels_profile_lock_wait_without_relaunching() {
+        let result =
+            wait_for_profile_lock_with(Duration::from_secs(30), || Ok(false), &|| true, |_| {})
+                .unwrap();
+
+        assert_eq!(result, ProfileLockWait::Canceled);
+    }
+
+    #[test]
+    fn lock_wait_timeout_is_bounded() {
+        let result =
+            wait_for_profile_lock_with(Duration::ZERO, || Ok(false), &|| false, |_| {}).unwrap();
+
+        assert_eq!(result, ProfileLockWait::TimedOut);
+    }
 }

@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-10-29 — [Démarrage CEF : orphelin et vérification lente](2026-10-29/browser-startup-orphan-performance.md) : ancien helper sans parent confirmé; récupération bornée et watchdog indépendant ajoutés. Hachage du même runtime mesuré à environ 47 s avant et 3,6 s après optimisation locale de `sha2`; qualification finale en cours.
+
 - 2026-10-28 — [Menu « + » et navigateur blanc](2026-10-28/browser-plus-popup-occlusion.md) : découpe limitée au menu, protocole CEF 7 et capture souris avec ownership. Bundle `97d71c1c…` compilé/activé; quatre tests protocole et 44/44 contrôles du menu en fenêtre passent. Le run global reste 79/81 à cause de la fermeture générale du fixture; limites et essais intermédiaires conservés.
 
 - 2026-10-28 — [L15c — Démarrage récupérable des workers Comparaison](2026-10-28/rust-quality-l15c-comparison-worker-launch.md) : six créations de worker UI passent de `thread::spawn` à `Builder::spawn`; chargement, inspection, sélection de fichier, import, sauvegarde et export remontent l’erreur de création et nettoient leur état. Formatage, diff check et `cargo check --locked --offline --jobs 2` passent sur le code courant sous scheduler. Aucun test comportemental ni essai fenêtre; L15c reste ouvert.

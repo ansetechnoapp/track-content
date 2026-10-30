@@ -1,5 +1,21 @@
 # Piloter la fenêtre ouverte et partager le contexte
 
+### Récupération du démarrage CEF — 29 octobre 2026
+
+Le worker attend au plus 30 s le verrou du profil, avec annulation. Les nouveaux reçus `session.json` (schema 5, lecture compatible 3–5) enregistrent le PID et l’heure de création du parent. Si le helper enregistré est encore vivant, la récupération vérifie son exécutable, sa création et l’absence de son propriétaire; elle demande une fermeture gracieuse puis, après 5 s, peut terminer ce seul processus revérifié. Une identité ou un propriétaire incertain bloque cette action. Le profil et les onglets sauvegardés sont conservés.
+
+Le runtime surveille séparément le handle du processus Desktop et la perte définitive du canal IPC. Après demande de fermeture, un délai de 15 s borne également un blocage de l’interface ou de `shutdown()`: le watchdog ne peut terminer que son propre processus. Les logs `cef-profile-lock`, `cef-profile-recovery` et `CEF watchdog` donnent le motif et les délais; ils ne contiennent pas le jeton IPC.
+
+Chaque helper rejoint aussi un Job Object Windows avant la reprise de son thread initial. Le superviseur Desktop garde un handle du job et le helper racine reçoit un duplicata non héritable : une fermeture normale de Desktop conserve ainsi la grâce CEF; à la sortie du helper, les derniers descendants sont terminés à la fermeture du dernier handle. Aucun renderer ne reçoit ce duplicata. La propriété `KILL_ON_JOB_CLOSE` et les jobs imbriqués suivent le [contrat Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects); la compatibilité du sandbox doit être qualifiée sur le runtime réellement livré.
+
+Régression Windows ciblée, dans le même dépôt et sous bail partagé :
+
+```powershell
+node native/track-content-desktop/tests/browser-embedding-smoke.mjs <exe-absolu> <rapport-neuf-absolu> --parent-loss-only
+```
+
+Ce scénario exige un bundle construit avec `--diagnostics`. Le harnais d’intégration CEF utilise un profil synthétique de navigateur seul : `TRACK_GUI_BROWSER_ONLY=1`, actif uniquement avec `gui-diagnostics` et `TRACK_GUI_PROJECT_STATE=empty`, suspend l’autodémarrage Tools de ce fixture sans modifier les gardes de sauvegarde. La persistance authentifiée Tools doit être qualifiée séparément; aucun accusé de sauvegarde n’est fabriqué. Le test arrête uniquement le Desktop qu’il vient de créer, relance immédiatement ce profil, vérifie la sortie des anciens descendants, les onglets restaurés, les pixels écran natifs et la fermeture normale. Le rapport conserve les horodatages de lancement, les temps CPU cumulés des processus vérifiés et la mémoire libre du système; ces observations ne mesurent pas un pic mémoire et ne constituent pas à elles seules une comparaison de performances.
+
 Contrat du 28 octobre 2026 — menu « + » : le protocole CEF passe à **7** (le protocole de bundle reste **5**). `Bounds` transporte la zone du menu à découper du conteneur natif. Le status du navigateur expose `local_tools_menu_open`, `trigger_rect_dip` et `occlusion_rect_dip`; ces rectangles sont en DIP, la découpe est relative au viewport et le déclencheur relatif au client parent. Le scénario `--primary-selector-only` couvre aussi quatre cycles du « + », des pixels écran réels et la consommation du clic extérieur par une entrée souris Windows. Reconstruire le runtime puis le bundle ensemble; un runtime protocole 6 est refusé par les validateurs actuels. Voir l’état de qualification dans la [référence UI](../interface-ui-ux-reference.md).
 
 Préparation automatique des espaces — 24 octobre 2026 : Navigateur et Outils web sont préparés dès l’ouverture de Desktop; HyperFrames Studio suit le projet actif restauré ou sélectionné et crée automatiquement son espace manquant. Les pages locales restent chargées lorsqu’elles sont masquées. `desktop status` expose `state.browser_workspaces` : état de session/chargement/contexte Outils, état du démarrage/projet/URL/erreur HyperFrames, et `tools_target_id`/`hyperframes_target_id` issus de la sélection CEF exacte. Utiliser ces identifiants pour CDP même si plusieurs pages ont la même URL. Attendre `project_context_resolved` et le projet attendu avant une opération métier. Les preuves et limites sont consignées dans [la qualification du cycle automatique](../../../../memory/2026-10-24/browser-workspace-autostart.md).

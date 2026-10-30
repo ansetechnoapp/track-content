@@ -1,4 +1,6 @@
 //! Owns the authenticated CEF component and its child viewport; no external browser.
+#[path = "browser_job.rs"]
+mod browser_job;
 #[path = "../../../browser-runtime/src/protocol.rs"]
 pub(crate) mod protocol;
 use super::super::browser_tabs::PageState;
@@ -29,7 +31,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
-    System::Threading::GetCurrentThreadId,
+    System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentThreadId},
     UI::{
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
@@ -138,7 +140,13 @@ fn validate_runtime(root: &Path) -> Result<RuntimeIdentity, String> {
             .and_then(serde_json::Value::as_str)
             .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .ok_or_else(|| format!("Empreinte {name} absente du manifeste CEF."))?;
+        let verification_started = Instant::now();
         let actual = hash_file(&root.join(name))?;
+        eprintln!(
+            "[cef-runtime-validation] file={name} elapsed_ms={} matched={}",
+            verification_started.elapsed().as_millis(),
+            actual.eq_ignore_ascii_case(expected)
+        );
         if !actual.eq_ignore_ascii_case(expected) {
             return Err(format!(
                 "Empreinte runtime CEF incorrecte pour {name} : le bundle est incomplet ou mélangé."
@@ -389,11 +397,15 @@ pub(in crate::sites) struct BookmarkOperationResult {
     pub error: Option<String>,
 }
 
-// Own this file as soon as it is created, including all startup failure paths.
-pub(super) struct ConfigFile(PathBuf);
+// Own the config file and job handle through root-process supervision. Dropping
+// the Component UI object alone must not close the job before its grace path.
+pub(super) struct ConfigFile {
+    path: PathBuf,
+    _job: Option<browser_job::BrowserJob>,
+}
 impl Drop for ConfigFile {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_file(&self.0)
+        if let Err(error) = fs::remove_file(&self.path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             eprintln!("Configuration CEF conservée : {error}");
@@ -550,10 +562,14 @@ impl Component {
             .write(true)
             .open(&config_path)
             .map_err(|e| e.to_string())?;
-        let config_file = ConfigFile(config_path.clone());
+        let mut config_file = ConfigFile {
+            path: config_path.clone(),
+            _job: None,
+        };
         serde_json::to_writer(&mut file, &config).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
+        let job = browser_job::BrowserJob::create()?;
         let log =
             File::create(attempt_log_directory.join("component.log")).map_err(|e| e.to_string())?;
         let (sender, commands) = mpsc::sync_channel(MAX_PAGES + 8);
@@ -582,23 +598,40 @@ impl Component {
                 }
             })
             .map_err(|error| format!("Impossible de démarrer le transport CEF : {error}"))?;
-        let child = std::process::Command::new(&executable)
+        let mut child = std::process::Command::new(&executable)
             .arg(format!("--track-browser-config={}", config_path.display()))
             .current_dir(
                 executable
                     .parent()
                     .ok_or("Runtime navigateur introuvable.")?,
             )
-            .creation_flags(0x08000000)
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(log)
             .spawn()
             .map_err(|e| {
+                alive.store(false, Ordering::Release);
                 let _ = sender.try_send(Command::Close);
                 e.to_string()
             })?;
         let pid = child.id();
+        if let Err(error) = job.assign_child(&child) {
+            return Err(browser_job::terminate_spawned_child(
+                &mut child, &alive, error,
+            ));
+        }
+        if let Err(error) = job.resume_initial_thread(&child) {
+            return Err(browser_job::terminate_spawned_child(
+                &mut child, &alive, error,
+            ));
+        }
+        if let Err(error) = job.duplicate_into_child(&child) {
+            return Err(browser_job::terminate_spawned_child(
+                &mut child, &alive, error,
+            ));
+        }
+        config_file._job = Some(job);
         expected_pid.store(pid, Ordering::Release);
         Ok((
             Self {

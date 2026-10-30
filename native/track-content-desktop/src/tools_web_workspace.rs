@@ -633,6 +633,12 @@ struct WebLifecycleMessage {
 impl Default for Workspace {
     fn default() -> Self {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
+        // Browser lifecycle fixtures use a fresh isolated profile and have no
+        // authenticated Tools documents. Keep that diagnostic independent of
+        // the real D1 save handshake; ordinary builds always prepare Tools.
+        let session_requested = !(cfg!(feature = "gui-diagnostics")
+            && std::env::var("TRACK_GUI_BROWSER_ONLY").as_deref() == Ok("1")
+            && std::env::var("TRACK_GUI_PROJECT_STATE").as_deref() == Ok("empty"));
         Self {
             project_context: Default::default(),
             overlay_open: false,
@@ -643,7 +649,7 @@ impl Default for Workspace {
             pending_browser_error_feedback: Vec::new(),
             current_url: String::new(),
             open_requested: false,
-            session_requested: true,
+            session_requested,
             first_open_attempted: false,
             session_ready: false,
             session_instance_id: None,

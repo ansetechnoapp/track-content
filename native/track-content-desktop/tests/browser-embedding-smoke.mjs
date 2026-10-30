@@ -1,5 +1,5 @@
 // Real Windows GUI + embedded CEF. No external browser, user profile or Google login.
-// Usage: node tests/browser-embedding-smoke.mjs <absolute-exe> <new-absolute-output> [absolute-start-menu-shortcut] [--primary-selector-only]
+// Usage: node tests/browser-embedding-smoke.mjs <absolute-exe> <new-absolute-output> [absolute-start-menu-shortcut] [--primary-selector-only|--restored-startup-only|--parent-loss-only]
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,6 +8,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { findExecutable, native, selectSession, submit } from '../agent-control/core.mjs';
 import { call, screenshot, targets } from '../agent-control/cdp.mjs';
@@ -18,16 +19,17 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const helper = fileURLToPath(new URL('./helpers/browser-window-probe.ps1', import.meta.url));
 const [executableArgument, output, thirdArgument, fourthArgument] = process.argv.slice(2);
 const extraArguments = [thirdArgument, fourthArgument].filter(Boolean);
-const shortcutArgument = extraArguments.find((argument) => !['--primary-selector-only', '--restored-startup-only'].includes(argument));
-const primarySelectorOnly = extraArguments.includes('--primary-selector-only');
+const shortcutArgument = extraArguments.find((argument) => !['--primary-selector-only', '--browser-ui-only', '--restored-startup-only', '--parent-loss-only'].includes(argument));
+const primarySelectorOnly = extraArguments.includes('--primary-selector-only') || extraArguments.includes('--browser-ui-only');
 const restoredStartupOnly = extraArguments.includes('--restored-startup-only');
+const parentLossOnly = extraArguments.includes('--parent-loss-only');
 if (process.platform !== 'win32') throw new Error('This regression requires Windows and the real embedded CEF runtime.');
 if (!path.isAbsolute(executableArgument || '') || !path.isAbsolute(output || '')) throw new Error('Provide absolute executable and new output directory paths.');
 if (shortcutArgument && !path.isAbsolute(shortcutArgument)) throw new Error('The optional start-menu shortcut path must be absolute.');
 const executable = path.resolve(await findExecutable(executableArgument));
 const shortcut = shortcutArgument ? path.resolve(shortcutArgument) : undefined;
 await mkdir(output); // Never overwrite an earlier run's evidence.
-const mediaSamples = primarySelectorOnly ? [] : await prepareMedia(output);
+const mediaSamples = primarySelectorOnly || parentLossOnly ? [] : await prepareMedia(output);
 const profile = path.join(root, 'work/browser-embedding-fixtures', randomUUID());
 const data = path.join(profile, 'LocalAppData/TrackContent/Desktop');
 const probeDirectory = path.join(output, 'win32');
@@ -53,7 +55,7 @@ const report = {
   schema_version: 1, started_at: new Date().toISOString(), executable, profile,
   launch_mode: shortcut ? 'start-menu-shortcut' : 'executable', ...(shortcut ? { shortcut } : {}),
   checks: [], phases: [], receipts: [], screenshots: [], builds: [], processes: [],
-  scope: 'Real eframe app and hosted CEF on loopback, synthetic isolated profile. WinEvent notices are queued in the callback, then HWND state is inspected by the pump; event_received_at and observed_at distinguish those times. Also 200 ms HWND polling; taskbar eligibility is derived from Win32 style and owner. This does not authenticate Google, inspect its policies, or qualify media downloads.',
+  scope: 'Real eframe app and hosted CEF on loopback, synthetic isolated browser-only profile. Tools autostart is disabled by a diagnostic-only flag; authenticated Tools persistence/save is a separate qualification and no acknowledgement is fabricated. WinEvent notices are queued in the callback, then HWND state is inspected by the pump; event_received_at and observed_at distinguish those times. Also 200 ms HWND polling; taskbar eligibility is derived from Win32 style and owner. This does not authenticate Google, inspect its policies, or qualify media downloads.',
 };
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let fixturePageClicks = 0;
@@ -180,22 +182,6 @@ async function pageAt(url) {
   }, 20_000);
 }
 
-async function exercisePrimarySelector() {
-  for (let turn = 0; turn < 4; turn++) {
-    await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'click', x: 90, y: 59 } });
-    await until('primary section selector opens without masking CEF', async () => {
-      const current = await state();
-      return current.primary_section_popup_open && current.browser_profiles.runtime.viewport_visible;
-    });
-    await recordPhase(`primary-selector-open-${turn}`, true);
-    await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'key', key: 'Escape' } });
-    await until('primary section selector closes while CEF stays visible', async () => {
-      const current = await state();
-      return !current.primary_section_popup_open && current.browser_profiles.runtime.viewport_visible;
-    });
-  }
-}
-
 async function exerciseLocalToolsMenu() {
   await until('fixture click observer ready', async () => fixtureClickObserverReady);
   for (let turn = 0; turn < 4; turn++) {
@@ -243,6 +229,7 @@ async function hashBuild(file) {
 }
 
 async function launch() {
+  const launchedAtMs = Date.now();
   applicationError = '';
   if (shortcut) {
     const escapedShortcut = shortcut.replaceAll("'", "''");
@@ -275,7 +262,8 @@ async function launch() {
     return value.process_id === applicationPid || value.pid === applicationPid ? value : undefined;
   }, 90_000);
   sessionId = session.session_id;
-  report.processes.push({ pid: applicationPid, session_id: sessionId, started_at: new Date().toISOString() });
+  report.processes.push({ pid: applicationPid, session_id: sessionId,
+    started_at: new Date(launchedAtMs).toISOString(), live_session_at: new Date().toISOString() });
   process.stdout.write(`GUI fixture ready: PID ${applicationPid}\n`);
 }
 
@@ -284,6 +272,7 @@ async function closeNormally(context = 'normal operation') {
   const closeDeadline = Date.now() + 30_000;
   const remainingCloseTime = () => Math.max(0, closeDeadline - Date.now());
   const result = await Promise.race([applicationClosed, delay(remainingCloseTime()).then(() => undefined)]);
+  if (!result) report.failed_close_state = await state().catch((error) => ({ error: error.message }));
   check(`fixture closes normally after WM_CLOSE (${context})`, Array.isArray(result) && result[0] === 0, result);
   await releaseApplication(); releaseApplication = undefined;
   if (releaseLauncher) { await releaseLauncher(); releaseLauncher = undefined; }
@@ -304,6 +293,7 @@ try {
       LOCALAPPDATA: path.join(profile, 'LocalAppData'), APPDATA: path.join(profile, 'Roaming'),
       TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_GUI_PROJECT_STATE: 'empty',
       TRACK_GUI_INITIAL_SCREEN: 'home', TRACK_GUI_INITIAL_PANEL: 'agents',
+      TRACK_GUI_BROWSER_ONLY: '1',
     });
     try {
       await hashBuild(executable);
@@ -345,6 +335,61 @@ try {
       releaseProbe = await registerResourceProcess(probe.pid);
       report.win_event_hook = await until('WinEvent hooks before GUI launch', async () => JSON.parse(await readFile(path.join(probeDirectory, 'ready.json'), 'utf8')), primarySelectorOnly ? 60_000 : 15_000);
       await launch();
+      if (parentLossOnly) {
+        const firstReadyAt = Date.now();
+        await until('first embedded browser ready before parent loss', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return runtime.background_ready && runtime.process_alive && runtime.pages.length > 0;
+        }, 90_000);
+        const before = await probeCommand('snapshot');
+        report.parent_loss_before = before;
+        report.first_browser_ready_after_live_session_ms = Date.now() - firstReadyAt;
+        report.first_browser_ready_from_launch_ms = Date.now() - Date.parse(report.processes.at(-1).started_at);
+        report.resources_before_parent_loss = { system_free_memory_bytes: os.freemem(),
+          logical_processors: os.cpus().length,
+          fixture_cpu_seconds: before.processes.reduce((sum, entry) => sum + (entry.cpu_seconds || 0), 0) };
+        const lostPid = applicationPid;
+        const lostAt = Date.now();
+        // Kill only the exact ChildProcess created by this fixture, without /T:
+        // CEF must recover from losing its owner by itself.
+        check('parent fault uses the fixture ChildProcess', !shortcut && application.pid === lostPid);
+        application.kill();
+        await applicationClosed;
+        await releaseApplication(); releaseApplication = undefined;
+        application = undefined; sessionId = undefined; applicationPid = undefined;
+        const restartAt = Date.now();
+        // Relaunch immediately, including the race where the previous helper
+        // is still closing and its persistent profile has not been released.
+        await launch();
+        const lostIdentities = new Set(before.processes.map((entry) => `${entry.pid}:${entry.started_ticks}`));
+        await until('orphaned CEF descendants exit after parent loss', async () => {
+          const snapshot = await probeCommand('snapshot');
+          report.parent_loss_last_snapshot = snapshot;
+          return snapshot.processes.filter((entry) => lostIdentities.has(`${entry.pid}:${entry.started_ticks}`))
+            .every((entry) => !entry.alive);
+        }, 25_000);
+        report.parent_loss_cleanup_ms = Date.now() - lostAt;
+        check('parent loss leaves no live fixture browser', true, report.parent_loss_cleanup_ms);
+        await run({ action: 'navigate', destination: 'browser' });
+        const restarted = await until('same persistent profile opens after parent loss', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          report.parent_loss_restart_last_runtime = runtime;
+          return runtime.background_ready && runtime.process_alive && !runtime.error
+            && runtime.presentation_phase === 'visible'
+            && runtime.pages.some((page) => page.title === 'Track Content embedding fixture') ? runtime : undefined;
+        }, 90_000);
+        report.parent_loss_restart_ms = Date.now() - restartAt;
+        report.resources_after_restart = { system_free_memory_bytes: os.freemem(),
+          processes: (await probeCommand('snapshot')).processes };
+        check('persistent tabs survive parent loss', restarted.pages.length > 0, restarted);
+        await recordPhase('after-parent-loss', true);
+        const localWorkspaces = (await state()).browser_workspaces;
+        check('browser-only fixture does not mount unauthenticated Tools documents',
+          !localWorkspaces.tools_target_id && !localWorkspaces.tools.session_ready, localWorkspaces);
+        report.tools_save_scope = 'Excluded from this isolated browser-only fixture; must be verified separately with the authenticated Desktop session. No save acknowledgement is fabricated.';
+        await closeNormally('restart after parent loss');
+        return;
+      }
       if (primarySelectorOnly) {
         // Cold startup can briefly expire the five-second live heartbeat.
         // Only retry these idempotent navigation requests after that explicit
@@ -368,7 +413,7 @@ try {
         await navigateWhenResponsive({ action: 'panel', tab: 'browser' });
         await until('docked browser is exposed', async () => (await state()).browser_profiles.runtime.viewport_visible);
         await recordPhase('docked-browser', true);
-        await exercisePrimarySelector();
+        report.retired_ui_check = 'The old primary-selector coordinate (90,59) now belongs to the Studio tab strip. That removed control is not claimed as tested; the current titlebar local-tools menu is exercised below.';
         await exerciseLocalToolsMenu();
         await closeNormally();
         return;

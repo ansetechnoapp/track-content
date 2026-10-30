@@ -1,5 +1,9 @@
 # Réforme qualité du code — référence et plan
 
+### Démarrage CEF — 29 octobre 2026
+
+La récupération des anciens helpers est isolée dans `sites/flow_browser/profile_recovery.rs`; les handles et identités Win32 restent dans `windows.rs`. Le runtime possède son watchdog indépendant dans `browser-runtime/src/orphan_watchdog.rs`, avec raccordements limités dans `host.rs`. Ce lot ne clôt pas la modularisation de l’hôte CEF. Les mesures, validations et limites sont conservées dans [le compte rendu de démarrage](../../../memory/2026-10-29/browser-startup-orphan-performance.md); le [contrat live](agent-first/live-control.md) porte la procédure opérationnelle.
+
 ### Hébergement et cycle de vie CEF — 17 octobre 2026
 
 La garde de création Win32 appartient à `browser-runtime/src/native_window_guard.rs`; le routage des commandes Chrome appartient à `native_commands.rs`. `native_viewport.rs` conserve la géométrie et `host.rs` les callbacks et les registres des Browser vivants/admis. La reprise des onglets du shell reste dans `flow_browser/page_recovery.rs`; le remplacement du reçu Windows reste dans `media_import.rs`. Les grandes responsabilités encore concentrées dans `host.rs` et `sites.rs` demeurent au plan; ces corrections ne constituent pas une modularisation complète. [Preuves et limites du lot](../../../memory/2026-10-17/browser-window-lifecycle-integration.md).

@@ -13,6 +13,7 @@ use std::{cell::RefCell, fs::File, io::Read, sync::mpsc};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
 static PEER_CLOSED: AtomicBool = AtomicBool::new(false);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 struct State {
     config: Config,
@@ -203,6 +204,12 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     let startup_restore = config
         .startup_restore
         .map(|restore| (restore.active_index, restore.page_count));
+    // `execute_process` returned for helper processes above. Keep an exact
+    // parent process handle watched throughout init, the UI loop and shutdown.
+    let watchdog = crate::orphan_watchdog::Watchdog::start(
+        config.parent_window,
+        config.parent_process_id,
+    )?;
     std::fs::create_dir_all(&config.profile).map_err(|e| e.to_string())?;
     let events = ipc::start(&config);
     crate::native_chrome::set_hidden(config.hide_chrome);
@@ -256,7 +263,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         return Err(format!("Initialisation CEF échouée ({}).", get_exit_code()));
     }
     INITIALIZED.store(true, Ordering::Release);
-    if PEER_CLOSED.load(Ordering::Acquire) {
+    if CLOSE_REQUESTED.load(Ordering::Acquire) {
         post(Command::Close);
     }
     run_message_loop();
@@ -264,6 +271,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     INITIALIZED.store(false, Ordering::Release);
     STATE.with(|state| *state.borrow_mut() = None);
     shutdown();
+    watchdog.shutdown_complete();
     Ok(0)
 }
 
@@ -929,7 +937,19 @@ pub fn initialized() -> bool {
 
 pub fn peer_closed() {
     PEER_CLOSED.store(true, Ordering::Release);
-    if INITIALIZED.load(Ordering::Acquire) {
+    request_close();
+}
+
+pub(crate) fn ipc_connected() -> bool {
+    !PEER_CLOSED.load(Ordering::Acquire)
+}
+
+pub(crate) fn request_orphan_close() {
+    request_close();
+}
+
+fn request_close() {
+    if !CLOSE_REQUESTED.swap(true, Ordering::AcqRel) && INITIALIZED.load(Ordering::Acquire) {
         post(Command::Close);
     }
 }
@@ -1341,11 +1361,15 @@ wrap_task! {
     struct ParentWatch;
     impl Task {
         fn execute(&self) {
-            let alive = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| parent_alive(&s.config)));
-            if !alive {
+            let window_matches_owner = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| parent_alive(&s.config)));
+            // A transient HWND mismatch must not discard an active browser
+            // session while its owning process and authenticated IPC remain
+            // alive. The independent process-handle watchdog handles process
+            // death even if the TCP peer has not closed yet.
+            if !window_matches_owner && !crate::host::ipc_connected() {
                 close_runtime(true);
             } else {
-                if crate::native_chrome::enabled() {
+                if window_matches_owner && crate::native_chrome::enabled() {
                     let config = STATE.with(|s| s.borrow().as_ref().map(|s| (s.config.bounds, s.visible)));
                     if let Some((bounds, visible)) = config { show_active(bounds, visible); }
                 }
