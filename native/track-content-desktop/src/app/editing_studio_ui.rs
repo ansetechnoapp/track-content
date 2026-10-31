@@ -237,28 +237,12 @@ impl TrackContentApp {
             if page_width < STACKED_HEADER_WIDTH {
                 ui.vertical(|ui| {
                     studio_editor_label(ui);
-                    studio_action_bar(
-                        ui,
-                        workspace,
-                        editor_ui,
-                        ctx,
-                        editing_view_active,
-                        StudioActionOrder::Compact,
-                        true,
-                    );
+                    studio_action_bar(ui, workspace, editor_ui, ctx, editing_view_active, true);
                 });
             } else {
                 ui.horizontal_wrapped(|ui| {
                     studio_editor_label(ui);
-                    studio_action_bar(
-                        ui,
-                        workspace,
-                        editor_ui,
-                        ctx,
-                        editing_view_active,
-                        StudioActionOrder::Compact,
-                        true,
-                    );
+                    studio_action_bar(ui, workspace, editor_ui, ctx, editing_view_active, true);
                 });
             }
         } else if !merge_header_into_view && page_width >= INLINE_HEADER_MIN_WIDTH {
@@ -289,15 +273,7 @@ impl TrackContentApp {
                             );
                         });
                     }
-                    studio_action_bar(
-                        ui,
-                        workspace,
-                        editor_ui,
-                        ctx,
-                        editing_view_active,
-                        StudioActionOrder::Wide,
-                        false,
-                    );
+                    studio_action_bar(ui, workspace, editor_ui, ctx, editing_view_active, false);
                 },
             );
         } else if !merge_header_into_view {
@@ -327,15 +303,7 @@ impl TrackContentApp {
                         );
                     });
                 }
-                studio_action_bar(
-                    ui,
-                    workspace,
-                    editor_ui,
-                    ctx,
-                    editing_view_active,
-                    StudioActionOrder::Wide,
-                    true,
-                );
+                studio_action_bar(ui, workspace, editor_ui, ctx, editing_view_active, true);
             });
         }
         if !merge_header_into_view {
@@ -537,29 +505,14 @@ fn studio_editor_label(ui: &mut egui::Ui) {
     );
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum StudioActionOrder {
-    Wide,
-    Compact,
-}
-
 pub(super) fn studio_action_bar(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut super::app_state::EditingStudioUiState,
     ctx: &egui::Context,
     editing_view_active: bool,
-    order: StudioActionOrder,
     allow_wrap: bool,
 ) {
-    let project_available = !workspace.project_id.is_empty();
-    let library_is_in_montage_tabs = editor_ui.view
-        == super::app_state::EditingStudioView::MontageVideo
-        && project_available
-        && !workspace.composition.loading
-        && workspace.composition.active.is_some()
-        && !editor_ui.design_board_open
-        && !super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
     ui.with_layout(
         egui::Layout::right_to_left(egui::Align::Center)
             .with_main_wrap(allow_wrap)
@@ -569,53 +522,12 @@ pub(super) fn studio_action_bar(
                 egui::Align::Center
             }),
         |ui| {
-            if matches!(order, StudioActionOrder::Wide) {
-                composition_export_button(ui, workspace, editing_view_active);
-                if !library_is_in_montage_tabs {
-                    toggle_studio_library(
-                        ui,
-                        project_available,
-                        &mut editor_ui.library_drawer_open,
-                        false,
-                    );
-                }
-                super::editing_studio_editor_ui::studio_view_visibility_control(
-                    ui, ctx, workspace, editor_ui,
-                );
-            } else {
-                composition_export_button(ui, workspace, editing_view_active);
-                if !library_is_in_montage_tabs {
-                    toggle_studio_library(
-                        ui,
-                        project_available,
-                        &mut editor_ui.library_drawer_open,
-                        true,
-                    );
-                }
-                super::editing_studio_editor_ui::studio_view_visibility_control(
-                    ui, ctx, workspace, editor_ui,
-                );
-            }
+            composition_export_button(ui, workspace, editing_view_active);
+            super::editing_studio_editor_ui::studio_view_visibility_control(
+                ui, ctx, workspace, editor_ui,
+            );
         },
     );
-}
-
-fn toggle_studio_library(
-    ui: &mut egui::Ui,
-    project_available: bool,
-    library_drawer_open: &mut bool,
-    small: bool,
-) {
-    if project_available {
-        let response = if small {
-            ui.small_button("Bibliothèque")
-        } else {
-            ui.button("Bibliothèque")
-        };
-        if response.clicked() {
-            *library_drawer_open = !*library_drawer_open;
-        }
-    }
 }
 
 fn composition_export_button(

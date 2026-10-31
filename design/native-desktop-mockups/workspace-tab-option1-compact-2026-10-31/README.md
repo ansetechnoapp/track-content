@@ -5,24 +5,28 @@ L’utilisateur a validé l'Option 1 (Style « Fluent Capsule Studio ») avec de
 1. Rendu **compact et léger** (faible encombrement vertical, marges équilibrées, micro-croix de fermeture).
 2. **Pas de texte à la ligne** (mono-ligne stricte sans retour à la ligne ni troncature intempestive).
 
-## Diagnostic de l'existant
-- La capture de départ (`capture-before.png`) montre une double boîte parasite générée par `ui.selectable_label()` à l'intérieur d'un `egui::Frame` vert, un trait de soulignement coupant les arrondis de la pilule, des onglets inactifs sans consistance ni retour de survol, et une croix de fermeture lourde.
-- Le code source correspondant se trouve dans `native/track-content-desktop/src/app/shell_ui.rs::workspace_tab_strip`.
+## Diagnostic de l'existant (Deuxième capture utilisateur)
+Sur la capture de contrôle envoyée par l'utilisateur :
+- L'icône de l'onglet suivant (*Accueil agents*) était directement collée à la bordure droite de l'onglet actif (*Studio de montage*).
+- Les onglets inactifs étaient « nus » (sans fond ni bordure au repos) et leur texte en `weak_text_color()` paraissait délavé et inachevé.
+- La croix de fermeture était un simple caractère typographique "×" minuscule au lieu d'une pastille vectorielle soignée.
 
-## Maquette pré-code
-- `mockup-option1-compact.png` illustre la proposition :
-  - **Onglet actif** : capsule épurée (radius 6px), fond vert doux sans boîte imbriquée, icône accentuée, texte mono-ligne en 12.5px semi-bold, bouton de fermeture pastille 16×16 px.
-  - **Onglets inactifs** : légers et clairs, retour de survol doux au passage de la souris, hitbox active sur l’intégralité de la capsule.
-  - **Pas de texte à la ligne** : rendu avec `TextWrapMode::Extend` et conteneur horizontal continu.
-
-## Implémentation Rust egui
-- Remplacement de `selectable_label` par un conteneur interactif `ui.interact(rect, tab_id, Sense::click())`.
-- Utilisation de `egui::Label::new(...).wrap_mode(egui::TextWrapMode::Extend)` pour interdire tout saut de ligne.
-- Création d'un micro-bouton de fermeture compact (hitbox 16×16 px).
+## Corrections de finition appliquées dans `shell_ui.rs`
+1. **Espacement entre onglets garanti (8.0 pt)** : `ui.spacing_mut().item_spacing.x = 8.0` déclaré directement à l'intérieur de `ui.horizontal`. Les capsules ne se touchent plus jamais.
+2. **Structure de capsule pour tous les onglets** :
+   - Onglet actif : fond sélection vert doux + bordure accentuée `1.0 pt`.
+   - Onglets inactifs : fond doux `faint_bg_color` + fine bordure `widgets.noninteractive.bg_stroke` (les onglets ont une vraie consistance physique).
+   - Onglet au survol : éclairage dynamique `widgets.hovered.bg_fill` et bordure `widgets.hovered.bg_stroke`.
+3. **Typographie et contraste** :
+   - Remplacement de `weak_text_color` par `text_color` sur les inactifs pour une excellente lisibilité.
+   - Poids semi-bold réservé à l'onglet actif.
+   - Maintien strict du mono-ligne avec `TextWrapMode::Extend`.
+4. **Bouton Fermer vectoriel 16×16 px** :
+   - Tracé vectoriel précis avec `crate::shell_icons::Icon::Close`.
+   - Pastille douce à bords arrondis (`CornerRadius: 4`) au survol avec changement de curseur en main pointée.
 
 ## État de validation — 31 octobre 2026
 
-- Le code du survol peint le fond avant les icônes et les libellés; l’effet ne les recouvre donc pas.
-- La fermeture conserve une hitbox de 16×16 px, distincte de la hitbox complète de l’onglet.
-- La compilation native a été vérifiée par `cargo check --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop`.
-- La capture après build n’est pas disponible dans cette session; le rendu réel, l’échelle DPI et la navigation à la souris restent à confirmer.
+- `cargo check --message-format short --locked --offline --jobs 2` réussit via le scheduler partagé; Cargo signale 65 avertissements dans le crate, sans avertissement dans le code des onglets modifié.
+- `rustfmt --edition 2024 --config skip_children=true --check` et `git diff --check` réussissent.
+- Aucune capture post-build de cette finition n’est disponible. `capture-before.png` est la baseline et `mockup-option1-compact.png` reste une proposition; le rendu natif, l’échelle DPI, le survol et l’activation clavier/souris restent à qualifier.

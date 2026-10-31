@@ -123,19 +123,8 @@ pub(super) fn text_audio_workbench_ui(
             #[cfg(windows)]
             if !editor_ui.design_board_open && !separate_common_toolbar {
                 ui.separator();
-                let action_order = if inline_navigation {
-                    super::editing_studio_ui::StudioActionOrder::Wide
-                } else {
-                    super::editing_studio_ui::StudioActionOrder::Compact
-                };
                 super::editing_studio_ui::studio_action_bar(
-                    ui,
-                    workspace,
-                    editor_ui,
-                    ctx,
-                    true,
-                    action_order,
-                    false,
+                    ui, workspace, editor_ui, ctx, true, false,
                 );
             }
         });
@@ -145,13 +134,7 @@ pub(super) fn text_audio_workbench_ui(
                 let action_row_width = ui.available_width();
                 ui.set_width(action_row_width);
                 super::editing_studio_ui::studio_action_bar(
-                    ui,
-                    workspace,
-                    editor_ui,
-                    ctx,
-                    true,
-                    super::editing_studio_ui::StudioActionOrder::Compact,
-                    true,
+                    ui, workspace, editor_ui, ctx, true, true,
                 );
             });
         }
@@ -452,153 +435,248 @@ fn script_panel(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) {
-    panel(ui, "text-audio-script-scroll", "SCRIPT SOURCE", |ui| {
-        let Some(composition) = workspace.composition.active.as_ref() else {
-            return;
-        };
-        let mut script = composition.text_audio.script.clone();
-        let response = ui.add_sized(
-            egui::vec2(
-                ui.available_width(),
-                (ui.available_height() * 0.42).clamp(100.0, 260.0),
-            ),
-            egui::TextEdit::multiline(&mut script)
-                .desired_rows(7)
-                .hint_text("Colle ici le texte à comprendre et mettre en scène…"),
-        );
-        if response.changed() {
-            apply_edit(workspace, TextAudioEdit::SetScript { text: script });
-        }
-        ui.horizontal(|ui| {
-            ui.strong("Passages");
-            if ui.small_button("＋ Passage").clicked() {
-                let composition = workspace.composition.active.as_ref().unwrap();
-                let start_us = workspace.composition.playhead_us.max(0);
-                let duration = composition.duration_us();
-                let end_us = if duration > start_us {
-                    (start_us + 4_000_000).min(duration)
-                } else {
-                    start_us + 4_000_000
-                };
-                let text = composition.text_audio.script.trim().to_owned();
-                if !text.is_empty() {
-                    let passage = TextPassage {
-                        passage_id: uuid::Uuid::new_v4().to_string(),
-                        text,
-                        script_start_char: None,
-                        script_end_char: None,
-                        start_us,
-                        end_us: end_us.max(start_us + 1),
-                        timing_source: TimingSource::Estimated,
-                        intent: String::new(),
-                        accents: Vec::new(),
-                        placement_notes: String::new(),
-                        review_state: PassageReviewState::InProgress,
-                        linked_clip_ids: Vec::new(),
-                        tokens: Vec::new(),
-                        source_outdated: false,
-                        timeline_outdated: false,
-                        timeline_changed_clip_ids: Vec::new(),
-                    };
-                    let id = passage.passage_id.clone();
-                    apply_edit(workspace, TextAudioEdit::UpsertPassage { passage });
-                    editor_ui.text_audio_selected_passage = Some(id);
-                    editor_ui.text_audio_selected_token = None;
-                }
+    let design_board_open = editor_ui.design_board_open;
+    let library_tab_available = !design_board_open
+        && !workspace.project_id.is_empty()
+        && workspace.composition.active.is_some()
+        && !workspace.composition.loading;
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_height(ui.available_height());
+            if library_tab_available {
+                script_panel_header(ui, editor_ui);
+            } else {
+                ui.label(
+                    egui::RichText::new("SCRIPT SOURCE")
+                        .small()
+                        .strong()
+                        .color(ACCENT),
+                );
             }
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .id_salt("text-audio-script-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    script_panel_contents(ui, ctx, workspace, editor_ui);
+                });
         });
-        let passages = workspace
-            .composition
-            .active
-            .as_ref()
-            .unwrap()
-            .text_audio
-            .passages
-            .clone();
-        for passage in passages {
-            let selected =
-                editor_ui.text_audio_selected_passage.as_deref() == Some(&passage.passage_id);
-            let label = format!(
-                "{}  ·  {}",
-                passage.review_state.label(),
-                passage.text.chars().take(54).collect::<String>()
-            );
-            if ui.selectable_label(selected, label).clicked() {
-                select_passage(workspace, editor_ui, &passage);
+}
+
+fn script_panel_header(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
+    let tab_bar = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let active = ui.label(
+            egui::RichText::new("SCRIPT SOURCE")
+                .small()
+                .strong()
+                .color(ACCENT),
+        );
+        let selected = editor_ui.library_drawer_open;
+        let response = ui
+            .add_sized(
+                egui::vec2(96.0, 20.0),
+                egui::Button::new(
+                    egui::RichText::new("Bibliothèque")
+                        .small()
+                        .color(if selected { ACCENT } else { TEXT }),
+                )
+                .frame(false),
+            )
+            .on_hover_text(if selected {
+                "Fermer la bibliothèque du projet"
+            } else {
+                "Ouvrir la bibliothèque du projet"
+            });
+        let clicked = response.clicked();
+        (active.rect, response.rect, selected, clicked)
+    });
+    let (active_rect, tab_rect, selected, clicked) = tab_bar.inner;
+    let underline_y = tab_bar.response.rect.bottom() - 1.0;
+    ui.painter().line_segment(
+        [
+            egui::pos2(active_rect.left(), underline_y),
+            egui::pos2(active_rect.right(), underline_y),
+        ],
+        egui::Stroke::new(2.0, ACCENT),
+    );
+    if selected {
+        ui.painter().line_segment(
+            [
+                egui::pos2(tab_rect.left(), underline_y),
+                egui::pos2(tab_rect.right(), underline_y),
+            ],
+            egui::Stroke::new(2.0, ACCENT),
+        );
+    }
+    ui.painter().line_segment(
+        [
+            egui::pos2(tab_bar.response.rect.left(), tab_bar.response.rect.bottom()),
+            egui::pos2(ui.max_rect().right(), tab_bar.response.rect.bottom()),
+        ],
+        egui::Stroke::new(1.0, SEPARATOR),
+    );
+    if clicked {
+        editor_ui.library_drawer_open = !selected;
+    }
+}
+
+fn script_panel_contents(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
+    let Some(composition) = workspace.composition.active.as_ref() else {
+        return;
+    };
+    let mut script = composition.text_audio.script.clone();
+    let response = ui.add_sized(
+        egui::vec2(
+            ui.available_width(),
+            (ui.available_height() * 0.42).clamp(100.0, 260.0),
+        ),
+        egui::TextEdit::multiline(&mut script)
+            .desired_rows(7)
+            .hint_text("Colle ici le texte à comprendre et mettre en scène…"),
+    );
+    if response.changed() {
+        apply_edit(workspace, TextAudioEdit::SetScript { text: script });
+    }
+    ui.horizontal(|ui| {
+        ui.strong("Passages");
+        if ui.small_button("＋ Passage").clicked() {
+            let composition = workspace.composition.active.as_ref().unwrap();
+            let start_us = workspace.composition.playhead_us.max(0);
+            let duration = composition.duration_us();
+            let end_us = if duration > start_us {
+                (start_us + 4_000_000).min(duration)
+            } else {
+                start_us + 4_000_000
+            };
+            let text = composition.text_audio.script.trim().to_owned();
+            if !text.is_empty() {
+                let passage = TextPassage {
+                    passage_id: uuid::Uuid::new_v4().to_string(),
+                    text,
+                    script_start_char: None,
+                    script_end_char: None,
+                    start_us,
+                    end_us: end_us.max(start_us + 1),
+                    timing_source: TimingSource::Estimated,
+                    intent: String::new(),
+                    accents: Vec::new(),
+                    placement_notes: String::new(),
+                    review_state: PassageReviewState::InProgress,
+                    linked_clip_ids: Vec::new(),
+                    tokens: Vec::new(),
+                    source_outdated: false,
+                    timeline_outdated: false,
+                    timeline_changed_clip_ids: Vec::new(),
+                };
+                let id = passage.passage_id.clone();
+                apply_edit(workspace, TextAudioEdit::UpsertPassage { passage });
+                editor_ui.text_audio_selected_passage = Some(id);
+                editor_ui.text_audio_selected_token = None;
             }
-            ui.small(format!(
-                "{}–{} s · timing {}",
-                seconds(passage.start_us),
-                seconds(passage.end_us),
-                timing_label(passage.timing_source)
-            ));
-            for token in &passage.tokens {
-                let group = token
-                    .group_id
-                    .as_deref()
-                    .map(|group| format!(" · groupe {group}"))
-                    .unwrap_or_default();
-                if ui
-                    .small_button(format!(
-                        "{}{}  {}–{} s",
-                        token.text,
-                        group,
-                        seconds(token.start_us),
-                        seconds(token.end_us)
-                    ))
-                    .clicked()
-                {
-                    editor_ui.text_audio_selected_passage = Some(passage.passage_id.clone());
-                    editor_ui.text_audio_selected_token = Some(token.token_id.clone());
-                    editor_ui.text_audio_selected_group = None;
-                    set_playhead(workspace, token.start_us);
-                    if let Some(clip) = passage.linked_clip_ids.first() {
-                        workspace.composition.select_clip(Some(clip.clone()));
-                    }
+        }
+    });
+    let passages = workspace
+        .composition
+        .active
+        .as_ref()
+        .unwrap()
+        .text_audio
+        .passages
+        .clone();
+    for passage in passages {
+        let selected =
+            editor_ui.text_audio_selected_passage.as_deref() == Some(&passage.passage_id);
+        let label = format!(
+            "{}  ·  {}",
+            passage.review_state.label(),
+            passage.text.chars().take(54).collect::<String>()
+        );
+        if ui.selectable_label(selected, label).clicked() {
+            select_passage(workspace, editor_ui, &passage);
+        }
+        ui.small(format!(
+            "{}–{} s · timing {}",
+            seconds(passage.start_us),
+            seconds(passage.end_us),
+            timing_label(passage.timing_source)
+        ));
+        for token in &passage.tokens {
+            let group = token
+                .group_id
+                .as_deref()
+                .map(|group| format!(" · groupe {group}"))
+                .unwrap_or_default();
+            if ui
+                .small_button(format!(
+                    "{}{}  {}–{} s",
+                    token.text,
+                    group,
+                    seconds(token.start_us),
+                    seconds(token.end_us)
+                ))
+                .clicked()
+            {
+                editor_ui.text_audio_selected_passage = Some(passage.passage_id.clone());
+                editor_ui.text_audio_selected_token = Some(token.token_id.clone());
+                editor_ui.text_audio_selected_group = None;
+                set_playhead(workspace, token.start_us);
+                if let Some(clip) = passage.linked_clip_ids.first() {
+                    workspace.composition.select_clip(Some(clip.clone()));
                 }
             }
-            let mut groups = passage
+        }
+        let mut groups = passage
+            .tokens
+            .iter()
+            .filter_map(|token| token.group_id.clone())
+            .collect::<Vec<_>>();
+        groups.sort();
+        groups.dedup();
+        for group in groups {
+            let count = passage
                 .tokens
                 .iter()
-                .filter_map(|token| token.group_id.clone())
-                .collect::<Vec<_>>();
-            groups.sort();
-            groups.dedup();
-            for group in groups {
-                let count = passage
+                .filter(|token| token.group_id.as_deref() == Some(group.as_str()))
+                .count();
+            if ui
+                .small_button(format!("Groupe {group} · {count} mots"))
+                .clicked()
+            {
+                editor_ui.text_audio_selected_passage = Some(passage.passage_id.clone());
+                editor_ui.text_audio_selected_token = None;
+                editor_ui.text_audio_selected_group = Some(group.clone());
+                if let Some(token) = passage
                     .tokens
                     .iter()
-                    .filter(|token| token.group_id.as_deref() == Some(group.as_str()))
-                    .count();
-                if ui
-                    .small_button(format!("Groupe {group} · {count} mots"))
-                    .clicked()
+                    .find(|token| token.group_id.as_deref() == Some(group.as_str()))
                 {
-                    editor_ui.text_audio_selected_passage = Some(passage.passage_id.clone());
-                    editor_ui.text_audio_selected_token = None;
-                    editor_ui.text_audio_selected_group = Some(group.clone());
-                    if let Some(token) = passage
-                        .tokens
-                        .iter()
-                        .find(|token| token.group_id.as_deref() == Some(group.as_str()))
-                    {
-                        set_playhead(workspace, token.start_us);
-                    }
+                    set_playhead(workspace, token.start_us);
                 }
             }
-            ui.separator();
         }
-        let diagnostics = workspace
-            .composition
-            .active
-            .as_ref()
-            .unwrap()
-            .text_audio_diagnostics();
-        if !diagnostics.is_empty() {
-            ui.small(format!("{} points à contrôler", diagnostics.len()));
-        }
-        let _ = ctx;
-    });
+        ui.separator();
+    }
+    let diagnostics = workspace
+        .composition
+        .active
+        .as_ref()
+        .unwrap()
+        .text_audio_diagnostics();
+    if !diagnostics.is_empty() {
+        ui.small(format!("{} points à contrôler", diagnostics.len()));
+    }
+    let _ = ctx;
 }
 
 fn inspector_panel(

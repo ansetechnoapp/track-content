@@ -1950,12 +1950,12 @@ impl TrackContentApp {
         let mut activate_tab_index = None;
         let enabled = self.workspaces.pending_screen_after_tools.is_none();
         ui.add_enabled_ui(enabled, |ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
             egui::ScrollArea::horizontal()
                 .id_salt("workspace-tabs-scroll")
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         for (index, tab) in tabs.iter().enumerate() {
                             let (title, icon) = self.workspace_tab_label(index, tab);
                             let selected = self.shell.active_tab_index == index
@@ -1964,13 +1964,9 @@ impl TrackContentApp {
                             let icon_color = if selected {
                                 accent
                             } else {
-                                ui.visuals().weak_text_color()
-                            };
-                            let text_color = if selected {
                                 ui.visuals().text_color()
-                            } else {
-                                ui.visuals().weak_text_color()
                             };
+                            let text_color = ui.visuals().text_color();
 
                             let label_width = ui
                                 .painter()
@@ -1981,7 +1977,7 @@ impl TrackContentApp {
                                 )
                                 .size()
                                 .x;
-                            let tab_size = egui::vec2(label_width + 59.0, 28.0);
+                            let tab_size = egui::vec2(label_width + 54.0, 26.0);
                             let (tab_rect, tab_response) =
                                 ui.allocate_exact_size(tab_size, egui::Sense::click());
 
@@ -2004,6 +2000,24 @@ impl TrackContentApp {
                                     egui::CornerRadius::same(6),
                                     ui.visuals().widgets.hovered.bg_fill,
                                 );
+                                ui.painter().rect_stroke(
+                                    tab_rect,
+                                    egui::CornerRadius::same(6),
+                                    ui.visuals().widgets.hovered.bg_stroke,
+                                    egui::StrokeKind::Inside,
+                                );
+                            } else {
+                                ui.painter().rect_filled(
+                                    tab_rect,
+                                    egui::CornerRadius::same(6),
+                                    ui.visuals().faint_bg_color,
+                                );
+                                ui.painter().rect_stroke(
+                                    tab_rect,
+                                    egui::CornerRadius::same(6),
+                                    ui.visuals().widgets.noninteractive.bg_stroke,
+                                    egui::StrokeKind::Inside,
+                                );
                             }
 
                             let mut close_clicked = false;
@@ -2011,10 +2025,10 @@ impl TrackContentApp {
                             ui.scope_builder(
                                 egui::UiBuilder::new()
                                     .id_salt(("workspace-tab-content", index))
-                                    .max_rect(tab_rect.shrink2(egui::vec2(6.0, 2.0)))
+                                    .max_rect(tab_rect.shrink2(egui::vec2(7.0, 2.0)))
                                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.spacing_mut().item_spacing.x = 5.0;
 
                                     // Icône compacte 15×15
                                     let (icon_rect, _) = ui.allocate_exact_size(
@@ -2029,17 +2043,20 @@ impl TrackContentApp {
                                     );
 
                                     // Libellé mono-ligne, sans retour à la ligne
+                                    let label = if selected {
+                                        egui::RichText::new(&title)
+                                            .size(12.5)
+                                            .strong()
+                                            .color(text_color)
+                                    } else {
+                                        egui::RichText::new(&title).size(12.5).color(text_color)
+                                    };
                                     ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&title)
-                                                .size(12.5)
-                                                .strong()
-                                                .color(text_color),
-                                        )
-                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                        egui::Label::new(label)
+                                            .wrap_mode(egui::TextWrapMode::Extend),
                                     );
 
-                                    // Micro-bouton de fermeture : le fond est peint avant la croix.
+                                    // Micro-bouton de fermeture vectoriel (16×16)
                                     let (close_rect, close_response) = ui.allocate_exact_size(
                                         egui::vec2(16.0, 16.0),
                                         egui::Sense::click(),
@@ -2055,19 +2072,27 @@ impl TrackContentApp {
                                         )
                                     });
                                     close_hovered = close_response.hovered();
-                                    if close_response.hovered() {
+                                    if close_hovered {
                                         ui.painter().rect_filled(
                                             close_rect,
                                             egui::CornerRadius::same(4),
                                             ui.visuals().widgets.hovered.bg_fill,
                                         );
                                     }
-                                    ui.painter().text(
-                                        close_rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        "×",
-                                        egui::FontId::proportional(13.0),
-                                        ui.visuals().weak_text_color(),
+                                    let cross_color = if close_hovered {
+                                        ui.visuals().text_color()
+                                    } else if selected {
+                                        accent
+                                    } else {
+                                        ui.visuals().weak_text_color()
+                                    };
+                                    // The icon painter already leaves a 1.5 pt inset; use the full
+                                    // hitbox so the close glyph matches the 6 pt mockup mark.
+                                    crate::shell_icons::paint(
+                                        ui.painter(),
+                                        close_rect,
+                                        crate::shell_icons::Icon::Close,
+                                        cross_color,
                                     );
                                     close_clicked = close_response.clicked();
                                 },

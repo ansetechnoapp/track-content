@@ -141,13 +141,7 @@ pub(super) fn composition_editor_ui(
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     super::editing_studio_ui::studio_action_bar(
-                        ui,
-                        workspace,
-                        editor_ui,
-                        ctx,
-                        true,
-                        super::editing_studio_ui::StudioActionOrder::Compact,
-                        true,
+                        ui, workspace, editor_ui, ctx, true, true,
                     );
                 });
             });
@@ -221,19 +215,8 @@ pub(super) fn composition_editor_ui(
             #[cfg(windows)]
             if !editor_ui.design_board_open {
                 ui.separator();
-                let action_order = if inline_navigation {
-                    super::editing_studio_ui::StudioActionOrder::Wide
-                } else {
-                    super::editing_studio_ui::StudioActionOrder::Compact
-                };
                 super::editing_studio_ui::studio_action_bar(
-                    ui,
-                    workspace,
-                    editor_ui,
-                    ctx,
-                    true,
-                    action_order,
-                    false,
+                    ui, workspace, editor_ui, ctx, true, false,
                 );
             }
         });
@@ -347,6 +330,11 @@ pub(super) fn composition_editor_ui(
                         }
                         if ui.button("＋ Importer une vidéo…").clicked() {
                             workspace.composition.request_video_import(ctx);
+                        }
+                        if !workspace.project_id.is_empty()
+                            && ui.button("Ouvrir la bibliothèque").clicked()
+                        {
+                            editor_ui.library_drawer_open = true;
                         }
                     });
                     ui.add_space(16.0);
@@ -515,7 +503,11 @@ pub(super) fn composition_editor_ui(
                                         egui::vec2(tab_width, 30.0),
                                         egui::Button::selectable(selected, "Bibliothèque"),
                                     )
-                                    .on_hover_text("Ouvrir la bibliothèque du projet");
+                                    .on_hover_text(if selected {
+                                        "Fermer la bibliothèque du projet"
+                                    } else {
+                                        "Ouvrir la bibliothèque du projet"
+                                    });
                                 if response.clicked() {
                                     editor_ui.library_drawer_open = !selected;
                                 }
@@ -913,7 +905,11 @@ fn composition_library_tab_button(ui: &mut egui::Ui, editor_ui: &mut EditingStud
             )
             .frame(false),
         )
-        .on_hover_text("Ouvrir la bibliothèque du projet");
+        .on_hover_text(if selected {
+            "Fermer la bibliothèque du projet"
+        } else {
+            "Ouvrir la bibliothèque du projet"
+        });
     if selected {
         ui.painter().line_segment(
             [

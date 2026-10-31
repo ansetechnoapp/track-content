@@ -4,6 +4,10 @@
 
 [Capture de départ, maquette de l’Option 1 et état de validation](workspace-tab-option1-compact-2026-10-31/README.md) : capsule active légère, onglets inactifs avec retour de survol, libellés sur une ligne et fermeture compacte.
 
+## Bibliothèque dans Texte & audio — 31 octobre 2026
+
+[Maquette et captures post-build](studio-library-tab-text-audio-2026-10-31/README.md) : l’accès **Bibliothèque** devient un onglet après **SCRIPT SOURCE**; la commande commune supérieure est ensuite retirée au profit des accès propres aux vues.
+
 ## Refonte visuelle et ergonomique de Montage vidéo — 30 octobre 2026
 
 La [capture baseline, la maquette finale déterministe et la spécification](studio-montage-redesign-2026-10-30/README.md) proposent une refonte complète de la vue principale **Montage vidéo** : fin du double encadrement, en-têtes de 38 px dans la maquette (38 points egui dans le code), réorganisation des onglets Médias/Bibliothèque, aperçu portrait 9:16 avec cadre, Inspecteur structuré en groupes et timeline avec filmstrip. La capture post-build et la comparaison DPI restent à faire.

@@ -10,6 +10,7 @@ enum PanelChoice {
     Media,
     Sequences,
     Inspector,
+    Library,
 }
 
 pub(super) fn timeline_panel_menu_button(
@@ -23,6 +24,7 @@ pub(super) fn timeline_panel_menu_button(
     let sequences_selected = editor_ui.timeline_workspace_panel_open
         && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Sequences;
     let inspector_selected = editor_ui.timeline_inspector_panel_open;
+    let library_selected = editor_ui.library_drawer_open;
 
     let button_response = ui
         .push_id("timeline-panel-menu", |ui| {
@@ -100,6 +102,21 @@ pub(super) fn timeline_panel_menu_button(
                 action = Some(PanelChoice::Inspector);
                 menu.close();
             }
+            if menu
+                .selectable_label(
+                    library_selected,
+                    egui::RichText::new("Bibliothèque").color(TEXT),
+                )
+                .on_hover_text(if library_selected {
+                    "Fermer la bibliothèque du projet"
+                } else {
+                    "Ouvrir la bibliothèque du projet"
+                })
+                .clicked()
+            {
+                action = Some(PanelChoice::Library);
+                menu.close();
+            }
         });
 
     match action {
@@ -110,6 +127,9 @@ pub(super) fn timeline_panel_menu_button(
             toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Sequences)
         }
         Some(PanelChoice::Inspector) => toggle_inspector_panel(editor_ui),
+        Some(PanelChoice::Library) => {
+            editor_ui.library_drawer_open = !editor_ui.library_drawer_open;
+        }
         None => {}
     }
 }
