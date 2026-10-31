@@ -19,7 +19,10 @@ pub(super) const MERGED_TOOLBAR_SINGLE_ROW_MIN_WIDTH: f32 = 1800.0;
 #[cfg(windows)]
 // The Montage vidéo toolbar has fewer local controls than Timeline, so it can
 // match the reference composition at a narrower useful viewport.
-pub(super) const MONTAGE_VIDEO_SINGLE_ROW_MIN_WIDTH: f32 = 1440.0;
+// The Montage vidéo toolbar uses the unified studio band. It handles both wide
+// (single fluid row) and compact (balanced two-row layout) within its own band,
+// avoiding disconnected shell headers at any viewport width.
+pub(super) const MONTAGE_VIDEO_SINGLE_ROW_MIN_WIDTH: f32 = 0.0;
 
 #[cfg(windows)]
 pub(super) fn studio_project_heading(ui: &mut egui::Ui, project_title: &str) {

@@ -242,7 +242,8 @@ pub(super) fn render_studio_view_navigation_inline(
     editor_ui: &mut EditingStudioUiState,
 ) {
     let previous_spacing = ui.spacing().item_spacing.x;
-    ui.spacing_mut().item_spacing.x = 4.0;
+    ui.add_space(4.0);
+    ui.spacing_mut().item_spacing.x = 16.0;
     for view in visible_studio_views(workspace, editor_ui) {
         let label = studio_view_label(view);
         let selected = editor_ui.view == view;
@@ -255,8 +256,8 @@ pub(super) fn render_studio_view_navigation_inline(
         if selected {
             ui.painter().line_segment(
                 [
-                    egui::pos2(response.rect.left() + 4.0, response.rect.bottom()),
-                    egui::pos2(response.rect.right() - 4.0, response.rect.bottom()),
+                    egui::pos2(response.rect.left(), response.rect.bottom()),
+                    egui::pos2(response.rect.right(), response.rect.bottom()),
                 ],
                 egui::Stroke::new(2.0, ACCENT),
             );
@@ -268,6 +269,7 @@ pub(super) fn render_studio_view_navigation_inline(
         }
         response.on_hover_text(label);
     }
+    ui.add_space(6.0);
     ui.spacing_mut().item_spacing.x = previous_spacing;
 }
 

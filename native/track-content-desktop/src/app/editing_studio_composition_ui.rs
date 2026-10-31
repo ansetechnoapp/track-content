@@ -89,13 +89,72 @@ pub(super) fn composition_editor_ui(
     let composition_selector_in_header =
         inline_navigation || navigation_header_in_previous_row || (!compact && !expanded_timeline);
     #[cfg(windows)]
-    let separate_common_toolbar = ui.available_width() < 920.0;
+    let is_wide = ui.available_width() >= 1060.0;
     let preview_expanded = super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
 
     let band_bounds = ui.available_rect_before_wrap();
     let band_shape = ui.painter().add(egui::Shape::Noop);
     let band = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
+        #[cfg(windows)]
+        if inline_navigation && !is_wide && !editor_ui.design_board_open {
+            // ── COMPACT TWO-ROW LAYOUT IN UNIFIED BAND (< 1060 px) ───────────
+            // Row 1: Project Title + Navigation Tabs
+            ui.horizontal_wrapped(|ui| {
+                super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
+                ui.separator();
+                super::editing_studio_editor_ui::render_studio_view_navigation_inline(
+                    ui, workspace, editor_ui,
+                );
+            });
+            ui.add_space(2.0);
+            // Row 2: Composition selector + save status + right-aligned action bar
+            ui.horizontal_wrapped(|ui| {
+                composition_selector(ui, &mut workspace.composition);
+                if workspace.composition.active.is_none() || preview_expanded {
+                    let text_enabled = workspace.composition.active.is_some();
+                    super::editing_studio_rush_ui::add_clip_menu(ui, workspace, text_enabled);
+                }
+                ui.add_enabled(
+                    workspace.composition.dirty && !workspace.composition.saving,
+                    egui::Button::new("Enregistrer"),
+                )
+                .clicked()
+                .then(|| workspace.composition.retry_save());
+                let status = if workspace.composition.loading {
+                    "Chargement…"
+                } else if workspace.composition.saving {
+                    "Sauvegarde…"
+                } else if workspace.composition.dirty {
+                    "Modifications à enregistrer"
+                } else if workspace.composition.active.is_some() {
+                    "Enregistré"
+                } else {
+                    "Aucun montage"
+                };
+                ui.label(egui::RichText::new(status).small().color(
+                    if workspace.composition.error.is_some() {
+                        ERROR
+                    } else {
+                        TEXT_MUTED
+                    },
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    super::editing_studio_ui::studio_action_bar(
+                        ui,
+                        workspace,
+                        editor_ui,
+                        ctx,
+                        true,
+                        super::editing_studio_ui::StudioActionOrder::Compact,
+                        true,
+                    );
+                });
+            });
+            return;
+        }
+
+        // ── SINGLE-ROW FLUID LAYOUT (>= 1060 px OR other views) ──────────────
         ui.horizontal_wrapped(|ui| {
             #[cfg(windows)]
             {
@@ -160,7 +219,7 @@ pub(super) fn composition_editor_ui(
                 },
             ));
             #[cfg(windows)]
-            if !editor_ui.design_board_open && !separate_common_toolbar {
+            if !editor_ui.design_board_open {
                 ui.separator();
                 let action_order = if inline_navigation {
                     super::editing_studio_ui::StudioActionOrder::Wide
@@ -178,22 +237,6 @@ pub(super) fn composition_editor_ui(
                 );
             }
         });
-        #[cfg(windows)]
-        if !editor_ui.design_board_open && separate_common_toolbar {
-            ui.horizontal_wrapped(|ui| {
-                let action_row_width = ui.available_width();
-                ui.set_width(action_row_width);
-                super::editing_studio_ui::studio_action_bar(
-                    ui,
-                    workspace,
-                    editor_ui,
-                    ctx,
-                    true,
-                    super::editing_studio_ui::StudioActionOrder::Compact,
-                    true,
-                );
-            });
-        }
     });
     let band_rect = egui::Rect::from_min_max(
         egui::pos2(band_bounds.left() - 10.0, band.response.rect.top() - 2.0),
@@ -269,7 +312,7 @@ pub(super) fn composition_editor_ui(
         egui::Frame::new()
             .fill(PANEL)
             .stroke(egui::Stroke::new(1.0, SEPARATOR))
-            .corner_radius(egui::CornerRadius::same(10))
+            .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
             .inner_margin(egui::Margin::same(22))
             .show(ui, |ui| {
                 ui.set_min_height((ui.available_height() - 12.0).max(280.0));
@@ -396,11 +439,8 @@ pub(super) fn composition_editor_ui(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     content_ui.set_clip_rect(ui.clip_rect().intersect(content_rect));
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::same(if compact { 8 } else { 12 }))
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(if compact { 4 } else { 6 }, 0))
         .show(&mut content_ui, |ui| {
             ui.set_min_height(inner_height);
             ui.set_max_height(inner_height);
@@ -709,7 +749,7 @@ fn empty_state(ui: &mut egui::Ui, title: &str, detail: &str, action: Option<&str
     egui::Frame::new()
         .fill(PANEL)
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(9))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(22))
         .show(ui, |ui| {
             ui.set_min_height((ui.available_height() - 10.0).max(240.0));
@@ -766,45 +806,48 @@ fn composition_workspace_panel(
     egui::Frame::new()
         .fill(PANEL)
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(7))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(panel_margin))
         .show(ui, |ui| {
             ui.set_min_height((panel_height - 2.0 * panel_margin as f32).max(0.0));
             if show_composition_tabs {
-                let tab_bar = ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (tab, label, tab_width) in [
-                        (EditingStudioCompositionPanel::Sequences, "Séquences", 120.0),
-                        (EditingStudioCompositionPanel::Media, "Médias", 100.0),
-                    ] {
-                        let selected = editor_ui.composition_panel == tab;
-                        let response = ui.add_sized(
-                            egui::vec2(tab_width, 34.0),
-                            egui::Button::new(
-                                egui::RichText::new(label).small().color(if selected {
-                                    ACCENT
-                                } else {
-                                    TEXT
-                                }),
-                            )
-                            .frame(false),
-                        );
-                        if response.clicked() {
-                            editor_ui.composition_panel = tab;
-                        }
-                        if selected {
-                            ui.painter().line_segment(
-                                [
-                                    response.rect.left_bottom() - egui::vec2(0.0, 1.0),
-                                    response.rect.right_bottom() - egui::vec2(0.0, 1.0),
-                                ],
-                                egui::Stroke::new(2.0, ACCENT),
+                let tab_bar = egui::Frame::new().fill(PANEL_HEADER).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for (tab, label, tab_width) in [
+                            (EditingStudioCompositionPanel::Sequences, "Séquences", 120.0),
+                            (EditingStudioCompositionPanel::Media, "Médias", 100.0),
+                        ] {
+                            let selected = editor_ui.composition_panel == tab;
+                            let response = ui.add_sized(
+                                egui::vec2(tab_width, 38.0),
+                                egui::Button::new(
+                                    egui::RichText::new(label).small().color(if selected {
+                                        ACCENT
+                                    } else {
+                                        TEXT
+                                    }),
+                                )
+                                .frame(false),
                             );
+                            if response.clicked() {
+                                editor_ui.composition_panel = tab;
+                            }
+                            if selected {
+                                ui.painter().line_segment(
+                                    [
+                                        response.rect.left_bottom() - egui::vec2(0.0, 1.0),
+                                        response.rect.right_bottom() - egui::vec2(0.0, 1.0),
+                                    ],
+                                    egui::Stroke::new(2.0, ACCENT),
+                                );
+                            }
                         }
-                    }
-                    if !workspace.project_id.is_empty() {
-                        composition_library_tab_button(ui, editor_ui);
-                    }
+                        if !workspace.project_id.is_empty() {
+                            composition_library_tab_button(ui, editor_ui);
+                        }
+                    });
                 });
                 let divider_y = tab_bar.response.rect.bottom();
                 ui.painter().line_segment(
@@ -862,7 +905,7 @@ fn composition_library_tab_button(ui: &mut egui::Ui, editor_ui: &mut EditingStud
     let selected = editor_ui.library_drawer_open;
     let response = ui
         .add_sized(
-            egui::vec2(100.0, 34.0),
+            egui::vec2(100.0, 38.0),
             egui::Button::new(
                 egui::RichText::new("Bibliothèque")
                     .small()
@@ -1163,18 +1206,21 @@ pub(super) fn composition_assets_panel_ui(
     if reference_layout {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
+            let count = editor.active.as_ref().map_or(0, |c| c.assets.len());
             ui.label(
-                egui::RichText::new("MÉDIAS DE LA COMPOSITION")
+                egui::RichText::new(format!("SOURCES DU PROJET ({count})"))
                     .small()
                     .strong()
-                    .color(ACCENT),
+                    .color(TEXT_MUTED),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(12.0);
+                ui.add_space(6.0);
                 composition_import_menu(ui, ctx, editor, true)
             });
         });
-        ui.add_space(2.0);
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add_space(4.0);
     } else {
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -1240,9 +1286,9 @@ pub(super) fn composition_assets_panel_ui(
                     }
                 };
                 let card = egui::Frame::new()
-                    .fill(PANEL)
+                    .fill(PANEL_RAISED)
                     .stroke(egui::Stroke::new(1.0, SEPARATOR))
-                    .corner_radius(egui::CornerRadius::same(6))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_CLIP))
                     .inner_margin(if reference_layout {
                         egui::Margin {
                             left: 12,
@@ -1356,7 +1402,7 @@ pub(super) fn preview_panel(
     let mut preview_rect = None;
     let mut transport_rect = egui::Rect::NOTHING;
     panel_with_margin(ui, if compact { 6 } else { 10 }, |ui| {
-        const PREVIEW_HEADER_ROW_HEIGHT: f32 = 32.0;
+        const PREVIEW_HEADER_ROW_HEIGHT: f32 = 38.0;
         const PREVIEW_VERTICAL_GAP: f32 = 6.0;
         const TRANSPORT_ROW_HEIGHT: f32 = 30.0;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1408,6 +1454,18 @@ pub(super) fn preview_panel(
             } else {
                 3
             };
+        let header_height = header_rows as f32 * PREVIEW_HEADER_ROW_HEIGHT
+            + header_rows.saturating_sub(1) as f32 * PREVIEW_VERTICAL_GAP;
+        let header_band = egui::Rect::from_min_size(
+            ui.available_rect_before_wrap().min,
+            egui::vec2(preview_panel_width, header_height),
+        );
+        ui.painter()
+            .rect_filled(header_band, egui::CornerRadius::ZERO, PANEL_HEADER);
+        ui.painter().line_segment(
+            [header_band.left_bottom(), header_band.right_bottom()],
+            egui::Stroke::new(1.0, SEPARATOR),
+        );
         let header_row_size = egui::vec2(preview_panel_width, PREVIEW_HEADER_ROW_HEIGHT);
 
         if header_rows == 1 {
@@ -1508,8 +1566,6 @@ pub(super) fn preview_panel(
         } else {
             0.0
         };
-        let header_height = header_rows as f32 * PREVIEW_HEADER_ROW_HEIGHT
-            + header_rows.saturating_sub(1) as f32 * PREVIEW_VERTICAL_GAP;
         let panel_margin = if compact { 6.0 } else { 10.0 };
         let panel_edge_height = panel_margin * 2.0 + 2.0;
         let feedback_gap = if has_share_feedback { 4.0 } else { 0.0 };
@@ -1548,7 +1604,13 @@ pub(super) fn preview_panel(
             let video_rect =
                 egui::Rect::from_center_size(preview_area.center(), egui::vec2(width, height));
             ui.painter()
-                .rect_filled(video_rect, egui::CornerRadius::same(4), CANVAS);
+                .rect_filled(video_rect, egui::CornerRadius::same(RADIUS_CLIP), CANVAS);
+            ui.painter().rect_stroke(
+                video_rect,
+                egui::CornerRadius::same(RADIUS_CLIP),
+                egui::Stroke::new(1.0, SEPARATOR),
+                egui::StrokeKind::Inside,
+            );
             preview_rect = Some(video_rect);
             if media_loading {
                 ui.horizontal(|ui| {
@@ -1560,7 +1622,13 @@ pub(super) fn preview_panel(
             }
         } else {
             ui.painter()
-                .rect_filled(preview_area, egui::CornerRadius::same(4), CANVAS);
+                .rect_filled(preview_area, egui::CornerRadius::same(RADIUS_CLIP), CANVAS);
+            ui.painter().rect_stroke(
+                preview_area,
+                egui::CornerRadius::same(RADIUS_CLIP),
+                egui::Stroke::new(1.0, SEPARATOR),
+                egui::StrokeKind::Inside,
+            );
             ui.painter().text(
                 preview_area.center(),
                 egui::Align2::CENTER_CENTER,
@@ -1580,22 +1648,32 @@ pub(super) fn preview_panel(
             panel_menu_size,
         );
     });
-    if show_panel_menu {
-        let fullscreen_button_rect = egui::Rect::from_min_size(
+    let fullscreen_button_rect = if show_panel_menu {
+        egui::Rect::from_min_size(
             egui::pos2(
                 transport_rect.right() - panel_menu_size.x - control_gap - fullscreen_size.x,
                 transport_rect.center().y - fullscreen_size.y * 0.5,
             ),
             fullscreen_size,
-        );
-        let mut fullscreen_button_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("timeline-preview-fullscreen-button")
-                .max_rect(fullscreen_button_rect)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        preview_fullscreen_button(&mut fullscreen_button_ui, ctx, compact_controls);
+        )
+    } else {
+        egui::Rect::from_min_size(
+            egui::pos2(
+                transport_rect.right() - fullscreen_size.x,
+                transport_rect.center().y - fullscreen_size.y * 0.5,
+            ),
+            fullscreen_size,
+        )
+    };
+    let mut fullscreen_button_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("timeline-preview-fullscreen-button")
+            .max_rect(fullscreen_button_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    preview_fullscreen_button(&mut fullscreen_button_ui, ctx, compact_controls);
 
+    if show_panel_menu {
         let button_rect = egui::Rect::from_min_size(
             egui::pos2(
                 transport_rect.right() - panel_menu_size.x,
@@ -1657,13 +1735,24 @@ fn preview_header_identity(ui: &mut egui::Ui, dimensions: Option<&str>) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(
-            egui::RichText::new("APERÇU DU MONTAGE")
-                .small()
+            egui::RichText::new("Aperçu du montage")
+                .size(TEXT_PANEL_TITLE)
                 .strong()
-                .color(ACCENT),
+                .color(TEXT),
         );
         if let Some(dimensions) = dimensions {
-            ui.small(dimensions);
+            egui::Frame::new()
+                .fill(PANEL_RAISED)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(egui::CornerRadius::same(RADIUS_CLIP))
+                .inner_margin(egui::Margin::symmetric(6, 2))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(dimensions)
+                            .size(TEXT_MONO)
+                            .color(ACCENT),
+                    );
+                });
         }
     });
 }
@@ -1749,7 +1838,9 @@ fn composition_share_mode_controls(
             }
         },
         move || {
-            let snapshot = availability_composition.timeline_share_selection().snapshot();
+            let snapshot = availability_composition
+                .timeline_share_selection()
+                .snapshot();
             continue_cuts_availability(
                 snapshot.as_ref(),
                 availability_composition.active.as_ref(),
@@ -1779,7 +1870,9 @@ fn composition_share_mode_controls(
             let composition = continuation_composition.active.as_ref().ok_or_else(|| {
                 "Aucun montage actif ne permet de continuer les découpes.".to_owned()
             })?;
-            let snapshot = continuation_composition.timeline_share_selection().snapshot();
+            let snapshot = continuation_composition
+                .timeline_share_selection()
+                .snapshot();
             continue_cuts_payload(
                 project_title,
                 snapshot.as_ref(),
@@ -1923,6 +2016,7 @@ pub(super) fn transport_controls(
                 workspace.current_time_seconds = 0.0;
             }
             let mut seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
+            ui.spacing_mut().slider_width = slider_width;
             let response = ui.add_sized(
                 egui::vec2(slider_width, 20.0),
                 egui::Slider::new(&mut seconds, 0.0..=duration_seconds.max(0.01)).show_value(false),
@@ -1949,9 +2043,6 @@ pub(super) fn transport_controls(
                     );
                     ui.label(egui::RichText::new(&duration_label).small().color(TEXT));
                 });
-            }
-            if !show_panel_menu {
-                preview_fullscreen_button(ui, ctx, compact_controls);
             }
         },
     );
@@ -2023,39 +2114,60 @@ fn inspector_panel(
         && share_composition.is_some()
         && has_selection;
     panel(ui, |ui| {
-        ui.label(
-            egui::RichText::new("INSPECTEUR")
-                .small()
-                .strong()
-                .color(ACCENT),
-        );
-        ui.separator();
-        share_button(
-            ui,
-            &mut editor_ui.context_share,
-            ShareSurface::CompositionSelection,
-            share_enabled,
-            "Partager cette sélection",
-            move || {
-                let composition = share_composition.as_ref().ok_or_else(|| {
-                    "Aucun montage actif ne permet de partager la sélection.".to_owned()
-                })?;
-                selection_payload(
-                    project_title,
-                    share_snapshot.as_ref(),
-                    composition,
-                    share_edit_revision,
-                    share_dirty,
-                    share_playhead_us,
-                    fallback_clip_id.as_deref(),
-                )
+        // ── En-tête : titre gauche, bouton partage droite ────────────────────
+        let header_width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(header_width, 38.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |header| {
+                let rect = header.max_rect();
+                header
+                    .painter()
+                    .rect_filled(rect, egui::CornerRadius::ZERO, PANEL_HEADER);
+                header.painter().line_segment(
+                    [rect.left_bottom(), rect.right_bottom()],
+                    egui::Stroke::new(1.0, SEPARATOR),
+                );
+                header.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Inspecteur")
+                            .size(TEXT_PANEL_TITLE)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        share_button(
+                            ui,
+                            &mut editor_ui.context_share,
+                            ShareSurface::CompositionSelection,
+                            share_enabled,
+                            "Partager cette sélection",
+                            move || {
+                                let composition = share_composition.as_ref().ok_or_else(|| {
+                                    "Aucun montage actif ne permet de partager la sélection."
+                                        .to_owned()
+                                })?;
+                                selection_payload(
+                                    project_title,
+                                    share_snapshot.as_ref(),
+                                    composition,
+                                    share_edit_revision,
+                                    share_dirty,
+                                    share_playhead_us,
+                                    fallback_clip_id.as_deref(),
+                                )
+                            },
+                        );
+                    });
+                });
             },
         );
+        ui.add_space(6.0);
+        // ── Feedback compact sous le header ─────────────────────────────────
         editor_ui
             .context_share
-            .feedback_ui(ui, ctx, &ShareSurface::CompositionSelection);
-        ui.add_space(6.0);
-        ui.separator();
+            .card_feedback_ui(ui, ctx, &ShareSurface::CompositionSelection);
+        ui.add_space(4.0);
         egui::ScrollArea::vertical()
             .id_salt("studio-composition-inspector")
             .auto_shrink([false, false])
@@ -2601,10 +2713,16 @@ fn draw_timeline_panel(
         egui::Sense::hover(),
     );
     let panel_painter = ui.painter_at(panel_rect);
-    panel_painter.rect_filled(panel_rect, egui::CornerRadius::ZERO, CANVAS);
+    let timeline_corner = egui::CornerRadius {
+        nw: RADIUS_PANEL,
+        ne: RADIUS_PANEL,
+        sw: 0,
+        se: 0,
+    };
+    panel_painter.rect_filled(panel_rect, timeline_corner, PANEL);
     panel_painter.rect_stroke(
         panel_rect,
-        egui::CornerRadius::ZERO,
+        timeline_corner,
         egui::Stroke::new(1.0, SEPARATOR),
         egui::StrokeKind::Inside,
     );
@@ -4009,7 +4127,7 @@ fn panel_with_margin(ui: &mut egui::Ui, margin: i8, add_contents: impl FnOnce(&m
     egui::Frame::new()
         .fill(PANEL)
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(7))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(margin))
         .show(ui, add_contents);
 }

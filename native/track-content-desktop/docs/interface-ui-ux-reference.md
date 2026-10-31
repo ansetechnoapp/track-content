@@ -16,6 +16,24 @@ Le panneau a une largeur fixe de 260 points et environ 236 points de contenu; le
 
 **Conséquence UX et limites :** le sélecteur disparaît avec Projets, donc son accès demande d’abord la réouverture du panneau; cela suit la clarification utilisateur. La capture post-build vérifie cet état du shell, mais pas un projet réel, l’ordre de tabulation, l’accessibilité clavier, les autres DPI Windows ou le rendu des pages enfants WebView2/CEF.
 
+## Refonte visuelle et ergonomique de Montage vidéo — proposition déterministe — 30 octobre 2026
+
+Suite à l’autorisation utilisateur du 30 octobre 2026, la maquette déterministe de référence [studio-montage-redesign.png](../../../design/native-desktop-mockups/studio-montage-redesign-2026-10-30/mockup/studio-montage-redesign.png) (1919 × 1027 px) et sa [fiche détaillée](../../../design/native-desktop-mockups/studio-montage-redesign-2026-10-30/README.md) établissent la cible pour la vue principale **Montage vidéo** :
+- **Suppression du double encadrement** : retrait du conteneur parent englobant les 3 panneaux avec la même couleur de fond, créant des séparations nettes.
+- **En-têtes de panneaux harmonisés** : 38 px dans la maquette; l’implémentation utilise 38 points egui, avec séparateur #2C2C34 sur les panneaux Médias, Aperçu et Inspecteur. Le rendu après build et son échelle physique restent à vérifier.
+- **Panneau Médias épuré** : onglets Séquences / Médias / Bibliothèque dans l’en-tête, suppression du titre redondant en turquoise, sous-barre sobre « SOURCES DU PROJET (2) » avec bouton « + Importer ▾ » et zone de glisser-déposer meublée.
+- **Aperçu portrait 9:16 cinéma** : toile noire profonde #0A0A0D avec cadre subtil de 2 px autour du photogramme portrait et barre de transport ergonomique.
+- **Inspecteur hiérarchisé** : structuration en sections distinctes (« BORNES TEMPORELLES DU CLIP » et « CADRAGE & TRANSFORMATION ») avec alignement strict des champs.
+- **Timeline professionnelle** : barre d’outils équilibrée (outils de coupe et repère temporel à gauche, magnétisme et zoom à droite), filmstrip intégré dans le clip vidéo, et tête de lecture fine surmontée d’un diamant sur la règle.
+
+**Audit de code du 31 octobre 2026 :** les réglages d’échelle, position et opacité sont inactifs quand le curseur est hors du clip sélectionné; le curseur de la maquette est maintenant à 125.367 s, dans le clip de 105.200 à 145.400 s. Le résumé affiche le nom de piste exact sans déduire une « piste principale ». Le curseur de la barre de transport est celui du montage, pas un réglage de volume. La baseline reste une capture antérieure aux modifications; aucun rendu natif post-build ni contrôle DPI n’est consigné.
+
+## Navigation par onglets compacte — 31 octobre 2026
+
+La [maquette Option 1](../../../design/native-desktop-mockups/workspace-tab-option1-compact-2026-10-31/README.md) sert de référence au bandeau d’onglets natifs : capsule active compacte, onglets inactifs sans fond au repos, retour de survol, libellés sur une ligne, hitbox de fermeture de 16 × 16 points et capsule entièrement cliquable. Le code mesure le libellé avant d’allouer la capsule afin de préserver sa largeur dans la rangée défilante. Le survol est peint avant son contenu et la fermeture conserve un rôle accessible.
+
+**Validation du 31 octobre 2026 :** `cargo check --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop`, `rustfmt --edition 2024 --check` ciblé et `git diff --check` réussissent. La capture après build, le facteur DPI réel et le parcours de clic restent à vérifier.
+
 ## Partage de contexte Timeline — standard et continuation des découpes — 30 octobre 2026
 
 Le code local du contrôle icône à droite de l’en-tête **APERÇU DU MONTAGE** ouvre un menu **Partager le contexte**. **Standard** capture l’instant courant de l’aperçu, comme le contenu partagé avant l’ajout du menu; il faut maintenant choisir Standard dans le menu. **Continuer les découpes** prépare un bundle local avec la sélection vidéo comme exemples et la suite contiguë de la même source comme cible; le texte copié indique explicitement à l’agent de lire le bundle et d’exécuter les splits, puis de vérifier le montage. Le menu est documenté avec sa capture source, ses deux états et les critères d’éligibilité dans [la fiche de partage des découpes](../../../design/native-desktop-mockups/studio-continue-cuts-2026-10-30/README.md).

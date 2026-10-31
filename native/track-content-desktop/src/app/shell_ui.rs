@@ -1950,6 +1950,7 @@ impl TrackContentApp {
         let mut activate_tab_index = None;
         let enabled = self.workspaces.pending_screen_after_tools.is_none();
         ui.add_enabled_ui(enabled, |ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             egui::ScrollArea::horizontal()
                 .id_salt("workspace-tabs-scroll")
                 .auto_shrink([false, true])
@@ -1959,70 +1960,136 @@ impl TrackContentApp {
                             let (title, icon) = self.workspace_tab_label(index, tab);
                             let selected = self.shell.active_tab_index == index
                                 && self.shell.screen == tab.screen;
-                            let accent = if selected {
-                                ui.visuals().selection.stroke.color
+                            let accent = ui.visuals().selection.stroke.color;
+                            let icon_color = if selected {
+                                accent
                             } else {
-                                ui.visuals().text_color()
+                                ui.visuals().weak_text_color()
                             };
-                            let text_color = ui.visuals().text_color();
-                            let response = egui::Frame::new()
-                                .fill(if selected {
-                                    ui.visuals().selection.bg_fill
-                                } else {
-                                    egui::Color32::TRANSPARENT
-                                })
-                                .stroke(if selected {
-                                    egui::Stroke::new(1.0, ui.visuals().selection.stroke.color)
-                                } else {
-                                    egui::Stroke::NONE
-                                })
-                                .corner_radius(egui::CornerRadius::same(7))
-                                .inner_margin(egui::Margin::symmetric(8, 3))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        crate::shell_icons::inline(ui, icon, accent, &title);
-                                        if ui
-                                            .selectable_label(
-                                                selected,
-                                                egui::RichText::new(&title)
-                                                    .size(13.5)
-                                                    .strong()
-                                                    .color(text_color),
-                                            )
-                                            .on_hover_text(if selected {
-                                                format!("{title} · onglet actif")
-                                            } else {
-                                                title.clone()
-                                            })
-                                            .clicked()
-                                        {
-                                            activate_tab_index = Some(index);
-                                        }
-                                        if crate::shell_icons::icon_button(
-                                            ui,
-                                            crate::shell_icons::Icon::Close,
-                                            false,
-                                            true,
-                                            "Fermer l’onglet",
-                                            egui::vec2(22.0, 22.0),
-                                            None,
-                                        )
-                                        .clicked()
-                                        {
-                                            close_tab_index = Some(index);
-                                        }
-                                    });
-                                });
+                            let text_color = if selected {
+                                ui.visuals().text_color()
+                            } else {
+                                ui.visuals().weak_text_color()
+                            };
+
+                            let label_width = ui
+                                .painter()
+                                .layout_no_wrap(
+                                    title.clone(),
+                                    egui::FontId::proportional(12.5),
+                                    text_color,
+                                )
+                                .size()
+                                .x;
+                            let tab_size = egui::vec2(label_width + 59.0, 28.0);
+                            let (tab_rect, tab_response) =
+                                ui.allocate_exact_size(tab_size, egui::Sense::click());
+
+                            // Paint the capsule before its contents so hover never covers text.
                             if selected {
-                                let rect = response.response.rect;
                                 ui.painter().rect_filled(
-                                    egui::Rect::from_min_max(
-                                        egui::pos2(rect.left() + 9.0, rect.bottom() - 2.0),
-                                        egui::pos2(rect.right() - 9.0, rect.bottom()),
-                                    ),
-                                    egui::CornerRadius::same(1),
-                                    accent,
+                                    tab_rect,
+                                    egui::CornerRadius::same(6),
+                                    ui.visuals().selection.bg_fill,
                                 );
+                                ui.painter().rect_stroke(
+                                    tab_rect,
+                                    egui::CornerRadius::same(6),
+                                    egui::Stroke::new(1.0, accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            } else if tab_response.hovered() {
+                                ui.painter().rect_filled(
+                                    tab_rect,
+                                    egui::CornerRadius::same(6),
+                                    ui.visuals().widgets.hovered.bg_fill,
+                                );
+                            }
+
+                            let mut close_clicked = false;
+                            let mut close_hovered = false;
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .id_salt(("workspace-tab-content", index))
+                                    .max_rect(tab_rect.shrink2(egui::vec2(6.0, 2.0)))
+                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+
+                                    // Icône compacte 15×15
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(15.0, 15.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    crate::shell_icons::paint(
+                                        ui.painter(),
+                                        icon_rect,
+                                        icon,
+                                        icon_color,
+                                    );
+
+                                    // Libellé mono-ligne, sans retour à la ligne
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&title)
+                                                .size(12.5)
+                                                .strong()
+                                                .color(text_color),
+                                        )
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                    );
+
+                                    // Micro-bouton de fermeture : le fond est peint avant la croix.
+                                    let (close_rect, close_response) = ui.allocate_exact_size(
+                                        egui::vec2(16.0, 16.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let close_response = close_response
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text("Fermer l’onglet");
+                                    close_response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::WidgetType::Button,
+                                            ui.is_enabled(),
+                                            "Fermer l’onglet",
+                                        )
+                                    });
+                                    close_hovered = close_response.hovered();
+                                    if close_response.hovered() {
+                                        ui.painter().rect_filled(
+                                            close_rect,
+                                            egui::CornerRadius::same(4),
+                                            ui.visuals().widgets.hovered.bg_fill,
+                                        );
+                                    }
+                                    ui.painter().text(
+                                        close_rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        "×",
+                                        egui::FontId::proportional(13.0),
+                                        ui.visuals().weak_text_color(),
+                                    );
+                                    close_clicked = close_response.clicked();
+                                },
+                            );
+
+                            if close_clicked {
+                                close_tab_index = Some(index);
+                            }
+
+                            let tab_response =
+                                tab_response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let tab_response = if close_hovered {
+                                tab_response
+                            } else {
+                                tab_response.on_hover_text(if selected {
+                                    format!("{title} · onglet actif")
+                                } else {
+                                    title.clone()
+                                })
+                            };
+                            if close_tab_index.is_none() && tab_response.clicked() {
+                                activate_tab_index = Some(index);
                             }
                         }
                     });

@@ -236,6 +236,101 @@ impl ContextShareUiState {
             });
         }
     }
+
+    pub(super) fn card_feedback_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        surface: &ShareSurface,
+    ) {
+        self.poll(ctx);
+        if self.feedback_surface.as_ref() != Some(surface) {
+            return;
+        }
+        let success = match self.feedback.as_ref() {
+            Some(ShareFeedback::Success(bundle)) => Some((
+                bundle.folder.clone(),
+                bundle.clipboard_task_prompt.is_some(),
+            )),
+            _ => None,
+        };
+        let error = match self.feedback.as_ref() {
+            Some(ShareFeedback::Error(error)) => Some(error.clone()),
+            _ => None,
+        };
+        if success.is_none() && error.is_none() {
+            return;
+        }
+        let is_success = success.is_some();
+        egui::Frame::new()
+            .fill(if is_success {
+                egui::Color32::from_rgb(22, 38, 30)
+            } else {
+                egui::Color32::from_rgb(45, 30, 29)
+            })
+            .stroke(egui::Stroke::new(
+                1.0,
+                if is_success {
+                    egui::Color32::from_rgb(32, 64, 46)
+                } else {
+                    egui::Color32::from_rgb(76, 45, 42)
+                },
+            ))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                if let Some((folder, includes_task)) = success {
+                    let message = if includes_task {
+                        "Consigne et contexte copiés — colle-les dans ton agent"
+                    } else {
+                        "Contexte copié — colle-le dans ton agent"
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new("•")
+                                .color(egui::Color32::from_rgb(74, 222, 128))
+                                .size(12.0),
+                        );
+                        ui.label(
+                            egui::RichText::new(message)
+                                .color(egui::Color32::from_rgb(129, 205, 153))
+                                .size(11.0),
+                        );
+                        if ui
+                            .link(
+                                egui::RichText::new("Ouvrir le dossier ↗")
+                                    .color(super::editing_studio_theme::ACCENT)
+                                    .size(11.0),
+                            )
+                            .clicked()
+                        {
+                            if let Err(error) = open_folder(&folder) {
+                                self.folder_open_error = Some(error);
+                            }
+                        }
+                    });
+                    if let Some(error) = self.folder_open_error.as_deref() {
+                        ui.label(
+                            egui::RichText::new(error)
+                                .color(ui.visuals().error_fg_color)
+                                .size(11.0),
+                        );
+                    }
+                } else if let Some(error) = error {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("• {error}"))
+                                .color(ui.visuals().error_fg_color)
+                                .size(11.0),
+                        );
+                        ui.label("Corrige le problème puis relance le partage.")
+                            .on_hover_text(
+                                "Le montage et le presse-papiers n’ont pas été modifiés.",
+                            );
+                    });
+                }
+            });
+    }
 }
 
 pub(super) fn share_button(
