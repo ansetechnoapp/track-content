@@ -434,6 +434,9 @@ pub(super) fn render_editor_workspace(
     ui.set_max_width(studio_content_width(ui, ctx));
     ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
     reconcile_studio_view(workspace, editor_ui);
+    if editor_ui.view != EditingStudioView::MontageVideo {
+        editor_ui.video_ab_assembly.reset();
+    }
     let navigation_inline =
         super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
     #[cfg(windows)]
@@ -464,21 +467,66 @@ pub(super) fn render_editor_workspace(
                 if !navigation_inline {
                     ui.add_space(8.0);
                 }
-                reader_rect = super::editing_studio_composition_ui::composition_editor_ui(
-                    ui,
-                    ctx,
-                    workspace,
-                    editor_ui,
-                    false,
-                    project_title,
-                );
+                let preview_locked = workspace.composition.read_only();
+                if workspace.composition.proposal_preview_read_only {
+                    ui.small(
+                        "Preview d’une variante en cours · édition temporairement désactivée.",
+                    );
+                } else if workspace.composition.cached_state_stale() {
+                    ui.small(if workspace.composition.load_failed {
+                        "Montage mémorisé · actualisation impossible pour le moment."
+                    } else {
+                        "Montage mémorisé · vérification du projet en cours."
+                    });
+                    if workspace.composition.load_failed
+                        && ui.small_button("Réessayer l’actualisation").clicked()
+                    {
+                        workspace.composition.retry_load(ctx);
+                    }
+                }
+                reader_rect = ui
+                    .add_enabled_ui(!preview_locked, |ui| {
+                        super::editing_studio_composition_ui::composition_editor_ui(
+                            ui,
+                            ctx,
+                            workspace,
+                            editor_ui,
+                            false,
+                            project_title,
+                        )
+                    })
+                    .inner;
             }
             EditingStudioView::FrameReview => {
                 ui.add_space(8.0);
-                frame_review_layout(ui, ctx, workspace, editor_ui);
+                if workspace.design.stale_cache {
+                    ui.horizontal(|ui| {
+                        ui.small(if workspace.design.loading {
+                            "Planche mémorisée · vérification du projet en cours."
+                        } else if workspace.design.error.is_some() {
+                            "Planche mémorisée · actualisation impossible pour le moment."
+                        } else {
+                            "Planche mémorisée · actualisation à venir."
+                        });
+                        if workspace.design.error.is_some()
+                            && ui.small_button("Réessayer").clicked()
+                        {
+                            workspace.refresh_design(true);
+                        }
+                    });
+                }
+                let cached_design_read_only = workspace.design.stale_cache;
+                ui.add_enabled_ui(!cached_design_read_only, |ui| {
+                    frame_review_layout(ui, ctx, workspace, editor_ui);
+                });
             }
             EditingStudioView::VideoReview => {
                 ui.add_space(8.0);
+                if workspace.render_list_loading()
+                    && workspace.renders_loaded_for(&workspace.project_id)
+                {
+                    ui.small("Rendus mémorisés · vérification du projet en cours.");
+                }
                 reader_rect = video_review_layout(
                     ui,
                     ctx,
@@ -495,14 +543,35 @@ pub(super) fn render_editor_workspace(
                 if !navigation_inline {
                     ui.add_space(8.0);
                 }
-                reader_rect = super::editing_studio_composition_ui::composition_editor_ui(
-                    ui,
-                    ctx,
-                    workspace,
-                    editor_ui,
-                    true,
-                    project_title,
-                );
+                let preview_locked = workspace.composition.read_only();
+                if workspace.composition.proposal_preview_read_only {
+                    ui.small(
+                        "Preview d’une variante en cours · édition temporairement désactivée.",
+                    );
+                } else if workspace.composition.cached_state_stale() {
+                    ui.small(if workspace.composition.load_failed {
+                        "Montage mémorisé · actualisation impossible pour le moment."
+                    } else {
+                        "Montage mémorisé · vérification du projet en cours."
+                    });
+                    if workspace.composition.load_failed
+                        && ui.small_button("Réessayer l’actualisation").clicked()
+                    {
+                        workspace.composition.retry_load(ctx);
+                    }
+                }
+                reader_rect = ui
+                    .add_enabled_ui(!preview_locked, |ui| {
+                        super::editing_studio_composition_ui::composition_editor_ui(
+                            ui,
+                            ctx,
+                            workspace,
+                            editor_ui,
+                            true,
+                            project_title,
+                        )
+                    })
+                    .inner;
             }
             EditingStudioView::TextAudioWorkshop => {
                 workspace
@@ -511,13 +580,34 @@ pub(super) fn render_editor_workspace(
                 if !navigation_inline {
                     ui.add_space(8.0);
                 }
-                reader_rect = super::editing_studio_text_audio_ui::text_audio_workbench_ui(
-                    ui,
-                    ctx,
-                    workspace,
-                    editor_ui,
-                    project_title,
-                );
+                let preview_locked = workspace.composition.read_only();
+                if workspace.composition.proposal_preview_read_only {
+                    ui.small(
+                        "Preview d’une variante en cours · édition temporairement désactivée.",
+                    );
+                } else if workspace.composition.cached_state_stale() {
+                    ui.small(if workspace.composition.load_failed {
+                        "Montage mémorisé · actualisation impossible pour le moment."
+                    } else {
+                        "Montage mémorisé · vérification du projet en cours."
+                    });
+                    if workspace.composition.load_failed
+                        && ui.small_button("Réessayer l’actualisation").clicked()
+                    {
+                        workspace.composition.retry_load(ctx);
+                    }
+                }
+                reader_rect = ui
+                    .add_enabled_ui(!preview_locked, |ui| {
+                        super::editing_studio_text_audio_ui::text_audio_workbench_ui(
+                            ui,
+                            ctx,
+                            workspace,
+                            editor_ui,
+                            project_title,
+                        )
+                    })
+                    .inner;
             }
         }
     } else {
@@ -931,22 +1021,9 @@ fn design_board_modal(
     let work_area = design_board_work_area(screen, studio_bounds);
     let id = egui::Id::new("editing-studio-design-board-modal");
     let panel_rect = design_board_panel_rect(work_area, navigation_rect);
-    let backdrop_response = egui::Area::new(id.with("backdrop"))
-        .fixed_pos(work_area.min)
-        .order(egui::Order::Middle)
-        .constrain(false)
-        .movable(false)
-        .interactable(true);
+    let backdrop_response = studio_backdrop(ctx, id.with("backdrop"), work_area);
 
     let mut close_button_clicked = false;
-    let backdrop_response = backdrop_response
-        .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(work_area.size(), egui::Sense::click());
-            ui.painter()
-                .rect_filled(rect, egui::CornerRadius::ZERO, BACKDROP);
-            response
-        })
-        .inner;
     egui::Area::new(id.with("panel"))
         .fixed_pos(panel_rect.min)
         .default_size(panel_rect.size())
@@ -998,6 +1075,21 @@ fn design_board_modal(
 
 fn design_board_work_area(screen: egui::Rect, studio_bounds: egui::Rect) -> egui::Rect {
     studio_bounds.intersect(screen)
+}
+
+fn studio_backdrop(ctx: &egui::Context, id: egui::Id, bounds: egui::Rect) -> egui::Response {
+    egui::Area::new(id)
+        .fixed_pos(bounds.min)
+        .order(egui::Order::Middle)
+        .constrain(false)
+        .movable(false)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(bounds.size(), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(rect, egui::CornerRadius::ZERO, BACKDROP);
+        })
+        .response
 }
 
 fn design_board_panel_rect(work_area: egui::Rect, navigation_rect: egui::Rect) -> egui::Rect {
@@ -1111,7 +1203,7 @@ fn video_review_layout(
 
 fn video_review_stage_panel(
     ui: &mut egui::Ui,
-    ctx: &egui::Context,
+    _ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
@@ -1181,14 +1273,10 @@ fn library_drawer(
 ) -> bool {
     let screen = ctx.content_rect();
     let studio_bounds = studio_rect.intersect(screen);
-    let overlay = egui::LayerId::new(egui::Order::Middle, egui::Id::new("studio-library-scrim"));
-    ctx.layer_painter(overlay)
-        .rect_filled(studio_bounds, egui::CornerRadius::ZERO, BACKDROP);
+    let backdrop_response =
+        studio_backdrop(ctx, egui::Id::new("studio-library-scrim"), studio_bounds);
     let mut add_render_requested = false;
-    let drawer_width = workspace
-        .left_width
-        .clamp(290.0, 440.0)
-        .min((studio_bounds.width() - 16.0).max(1.0));
+    let drawer_width = (studio_bounds.width() * 0.5).max(1.0);
     let drawer_top = studio_bounds.top() + 8.0;
     let drawer_left = (studio_bounds.right() - 18.0 - drawer_width).max(studio_bounds.left() + 8.0);
     egui::Area::new(egui::Id::new("editing-studio-library-drawer"))
@@ -1223,6 +1311,9 @@ fn library_drawer(
                         });
                 });
         });
+    if backdrop_response.clicked() {
+        editor_ui.library_drawer_open = false;
+    }
     add_render_requested
 }
 
@@ -1711,7 +1802,49 @@ fn paint_timeline(
 
 #[cfg(test)]
 mod tests {
-    use super::{design_board_panel_rect, design_board_work_area, egui, frame_review_stage_layout};
+    use super::{
+        design_board_modal, design_board_panel_rect, design_board_work_area, egui,
+        frame_review_stage_layout, library_drawer,
+    };
+    use crate::{app::app_state::EditingStudioUiState, editing_studio::Workspace};
+
+    fn click_at(
+        ctx: &egui::Context,
+        screen: egui::Rect,
+        position: egui::Pos2,
+        mut render_ui: impl FnMut(&egui::Context),
+    ) {
+        let mut render = |events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| render_ui(ctx),
+            );
+        };
+
+        render(vec![egui::Event::PointerMoved(position)]);
+        render(vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        render(vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+    }
 
     #[test]
     fn frame_review_stage_keeps_preview_and_board_accessible_at_compact_sizes() {
@@ -1753,5 +1886,75 @@ mod tests {
             egui::Rect::from_min_max(egui::pos2(0.0, 64.0), egui::pos2(500.0, 920.0));
         let narrow_panel = design_board_panel_rect(narrow_work_area, navigation);
         assert!(narrow_panel.width() <= narrow_work_area.width() - 16.0);
+    }
+
+    #[test]
+    fn library_drawer_backdrop_click_closes_drawer_without_clicking_content_behind_it() {
+        let ctx = egui::Context::default();
+        let studio = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let click_pos = egui::pos2(80.0, 80.0);
+        let mut workspace = Workspace::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        editor_ui.library_drawer_open = true;
+        let background_clicks = std::cell::Cell::new(0);
+
+        click_at(&ctx, studio, click_pos, |ctx| {
+            let background_response = egui::Area::new(egui::Id::new(
+                "library-drawer-backdrop-click-test-background",
+            ))
+            .fixed_pos(studio.min)
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                ui.allocate_exact_size(studio.size(), egui::Sense::click())
+                    .1
+            })
+            .inner;
+            if background_response.clicked() {
+                background_clicks.set(background_clicks.get() + 1);
+            }
+            library_drawer(ctx, &mut workspace, &mut editor_ui, studio);
+        });
+
+        assert_eq!(
+            background_clicks.get(),
+            0,
+            "the backdrop click must not reach the content behind the drawer"
+        );
+        assert!(!editor_ui.library_drawer_open);
+    }
+
+    #[test]
+    fn design_board_backdrop_click_closes_modal_without_clicking_content_behind_it() {
+        let ctx = egui::Context::default();
+        let studio = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let navigation = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 50.0));
+        let click_pos = egui::pos2(80.0, 20.0);
+        let mut workspace = Workspace::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        editor_ui.design_board_open = true;
+        let background_clicks = std::cell::Cell::new(0);
+
+        click_at(&ctx, studio, click_pos, |ctx| {
+            let background_response =
+                egui::Area::new(egui::Id::new("design-board-backdrop-click-test-background"))
+                    .fixed_pos(studio.min)
+                    .order(egui::Order::Middle)
+                    .show(ctx, |ui| {
+                        ui.allocate_exact_size(studio.size(), egui::Sense::click())
+                            .1
+                    })
+                    .inner;
+            if background_response.clicked() {
+                background_clicks.set(background_clicks.get() + 1);
+            }
+            design_board_modal(ctx, &mut workspace, &mut editor_ui, navigation, studio);
+        });
+
+        assert_eq!(
+            background_clicks.get(),
+            0,
+            "the backdrop click must not reach the content behind the modal"
+        );
+        assert!(!editor_ui.design_board_open);
     }
 }

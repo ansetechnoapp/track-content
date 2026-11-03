@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
+import { makeSceneHtml } from "./studio-hyperframes-scene.mjs";
+
+const urlFor = (assetId) => "http://127.0.0.1:45231/asset/" + encodeURIComponent(assetId) + "?token=local-test";
+
+test("HyperFrames HTML follows the clip timing contract and keeps timed visibility engine-owned", () => {
+  const prepared = {
+    compositionId: "creative-scene",
+    width: 540,
+    height: 960,
+    fps: 30,
+    durationSeconds: 2,
+    costProfile: "cinematic",
+    range: { startUs: 500_000, endUs: 2_500_000 },
+    assets: new Map([
+      ["poster", { path: "poster.png" }],
+      ["video", { path: "shot.mp4" }],
+    ]),
+    layers: [
+      { kind: "image", clipId: "image-1", assetId: "poster", startUs: 0, endUs: 3_000_000, trackIndex: 0, visible: true, order: 0 },
+      { kind: "video", clipId: "video-1", assetId: "video", startUs: 500_000, endUs: 2_500_000, sourceInUs: 1_000_000, trackIndex: 0, visible: true, order: 1, keyframes: [] },
+      {
+        kind: "text", clipId: "title-1", text: "A <script> sûre", startUs: 1_000_000, endUs: 2_500_000,
+        trackIndex: 1, visible: true, order: 0, fontSize: 54, xPercent: 50, yPercent: 35,
+        color: "#FFFFFF", alignment: "center", bold: true, treatment: { frame: { color_hex: "#FFFFFF", width_px: 2, padding_px: 8, radius_px: 6 } },
+        decorations: [{ kind: "underline", token_ids: ["word-1"], color_hex: "#55D6A1", thickness_px: 3, offset_px: 4 }],
+        animations: [], keyframes: [{ property: "position_y", frame: 0, value: 18, interpolation: { kind: "linear" } }],
+        tokens: [{ token_id: "word-1", start_us: 1_200_000, end_us: 1_400_000 }],
+      },
+      {
+        kind: "motion", clipId: "motion-depth", startUs: 1_000_000, endUs: 2_000_000, trackIndex: 2, visible: true, order: 0,
+        xPercent: 72, yPercent: 60, keyframes: [], animations: [], decorations: [],
+        style: { kind: "depth_text", text: "PROFONDEUR", color_hex: "#FFFFFF", extrusion_color_hex: "#FF5C35", font_size_px: 34, depth_px: 4, rotation_x_deg: 8, rotation_y_deg: -12, perspective_px: 800 },
+      },
+    ],
+  };
+
+  const html = makeSceneHtml(prepared, urlFor);
+  assert.match(html, /data-composition-id="creative-scene"/u);
+  assert.match(html, /<img[^>]+class="clip"[^>]+data-start="0"[^>]+data-duration="2"[^>]+data-track-index="1"/u);
+  assert.match(html, /<video[^>]+data-start="0"[^>]+data-duration="2"[^>]+data-media-start="1"[^>]+data-volume="0"/u);
+  assert.match(html, /<div[^>]+class="clip"[^>]+data-start="0\.5"[^>]+data-duration="1\.5"/u);
+  assert.match(html, /window\.__timelines\[c\.compositionId\]=tl/u);
+  assert.match(html, /seek:function\(v\)/u);
+  assert.match(html, /translate\('\+px\+'px,'\+py\+'px\)/u);
+  assert.match(html, /&lt;script&gt;/u);
+  assert.doesNotMatch(html, /visibility\s*:\s*hidden|style\.visibility|https:\/\/cdn\./iu);
+  assert.match(html, /img-src 'self' data: http:\/\/127\.0\.0\.1:45231/u);
+  assert.match(html, /media-src 'self' http:\/\/127\.0\.0\.1:45231/u);
+});
+
+test("HyperFrames audio plan trims previews and mixes voice, music, effects, envelopes and ducking", () => {
+  const prepared = {
+    range: { startUs: 1_500_000, endUs: 4_000_000 },
+    durationSeconds: 2.5,
+  };
+  const sources = [
+    {
+      clipId: "music-1", assetId: "music", sourceKind: "audio", kind: "music", path: "C:/media/music.wav",
+      startUs: 0, endUs: 5_000_000, sourceInUs: 1_000_000, durationUs: 5_000_000, playbackRate: 1,
+      gain: 0.25, fadeInUs: 500_000, fadeOutUs: 800_000,
+      envelope: [{ timeUs: 0, gain: 1 }, { timeUs: 4_000_000, gain: 0.8 }],
+      ducking: { voice_clip_ids: ["voice-1"], target_gain: 0.3, attack_us: 100_000, release_us: 200_000 },
+    },
+    {
+      clipId: "voice-1", assetId: "voice", sourceKind: "audio", kind: "voiceover", path: "C:/media/voice.wav",
+      startUs: 1_000_000, endUs: 2_000_000, sourceInUs: 200_000, durationUs: 1_000_000, playbackRate: 1,
+      gain: 1, fadeInUs: 0, fadeOutUs: 0, envelope: [], ducking: null,
+    },
+    {
+      clipId: "effect-1", assetId: "effect", sourceKind: "audio", kind: "effect", path: "C:/media/hit.wav",
+      startUs: 3_000_000, endUs: 3_500_000, sourceInUs: 0, durationUs: 500_000, playbackRate: 1,
+      gain: 0.7, fadeInUs: 10_000, fadeOutUs: 40_000, envelope: [], ducking: null,
+    },
+  ];
+  const plan = buildAudioMixPlan(prepared, sources, 1);
+  assert.equal(plan.hasAudio, true);
+  assert.equal(plan.tracks.length, 3);
+  assert.equal(plan.tracks[0].outputStartUs, 0);
+  assert.equal(plan.tracks[1].outputStartUs, 0);
+  assert.equal(plan.tracks[2].outputStartUs, 1_500_000);
+  assert.equal(plan.inputArgs.filter((argument) => argument === "-i").length, 3);
+  assert.match(plan.filterComplex, /\[1:a:0\]/u);
+  assert.match(plan.filterComplex, /\[2:a:0\]/u);
+  assert.match(plan.filterComplex, /\[3:a:0\]/u);
+  assert.match(plan.filterComplex, /amix=inputs=3/u);
+  assert.match(plan.filterComplex, /aeval=exprs='val\(ch\)\*/u);
+  assert.ok(plan.filterComplex.includes("if(lt((t+"));
+  assert.doesNotMatch(plan.filterComplex, /volume=/u);
+  assert.match(plan.filterComplex, /adelay=1500\|1500/u);
+
+  const silence = buildAudioMixPlan(prepared, [], 1);
+  assert.equal(silence.hasAudio, false);
+  assert.deepEqual(silence.inputArgs, []);
+});

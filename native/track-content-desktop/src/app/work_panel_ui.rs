@@ -491,7 +491,7 @@ fn work_panel_view_card(ui: &mut egui::Ui, tab: RightPanelTab) -> egui::Response
         RightPanelTab::Home => "Retrouver les vues et l’activité récente",
         RightPanelTab::Agents => "Accueil du panneau",
         RightPanelTab::Browser => "Ouvrir le navigateur intégré",
-        RightPanelTab::Terminal => "Accéder aux sessions PowerShell",
+        RightPanelTab::Terminal => "Accéder au shell système et aux services intégrés",
         RightPanelTab::Journal => "Suivre le journal de /tools",
         RightPanelTab::Ports => "Repérer les ports locaux actifs",
         RightPanelTab::Output => "Consulter les sorties d’exécution",

@@ -153,7 +153,9 @@ pub fn prepare_preview(
     std::fs::create_dir_all(&cache_directory)
         .map_err(|error| format!("Impossible de préparer le cache audio temporaire : {error}"))?;
     let destination = cache_directory.join(format!("{}.wav", uuid::Uuid::new_v4()));
-    let output = Command::new(ffmpeg)
+    let mut command = Command::new(ffmpeg);
+    crate::worker::hide_background_console(&mut command);
+    let output = command
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-i"])
         .arg(source)
         .args([

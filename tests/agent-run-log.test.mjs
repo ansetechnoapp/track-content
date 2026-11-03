@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { appendAgentRunLog, MAX_AGENT_RUN_LOG_LINE_CHARACTERS, MAX_AGENT_RUN_LOG_LINES } from "../tools/agent-run-log.mjs";
+import {
+  appendAgentRunLog,
+  MAX_AGENT_RUN_LOG_LINE_CHARACTERS,
+  MAX_AGENT_RUN_LOG_LINES,
+  MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS,
+} from "../tools/agent-run-log.mjs";
 import { parseAgentScriptRunResponse } from "../app/domain/agent-scripts.ts";
 
 function makeRun(overrides = {}) {
@@ -45,6 +50,38 @@ test("runner helper counts characters removed from an overlong line", () => {
   assert.equal(run.droppedLogLines, 0);
   assert.equal(run.droppedLogCharacters, 7);
   assert.equal(run.logsTruncated, true);
+});
+
+test("runner helper preserves bounded Audacity run-file JSON above the ordinary line cap", () => {
+  const run = makeRun({ scriptId: "audacity.run-files" });
+  const runRoot = `C:\\Users\\kevin\\AppData\\Local\\TrackContent\\Desktop\\artifacts\\audacity-pipeline\\${"0".repeat(36)}\\${"1".repeat(36)}\\${"2".repeat(36)}`;
+  const kinds = ["source", "manifest", "report", "report-claire", "report-secours", "audio-naturelle", "audio-claire", "audio-secours", "srt", "cues"];
+  const files = kinds.map((kind, index) => ({
+    kind,
+    name: `sortie-${kind}-${index}.json`,
+    mimeType: kind.startsWith("audio") || kind === "source" ? "audio/wav" : "application/json",
+    storageRef: `${runRoot}\\sortie-${kind}-${index}.json`,
+    sizeBytes: 123_456_789,
+    sha256: "a".repeat(64),
+    available: true,
+  }));
+  const message = JSON.stringify({
+    format: "track-content-audacity-run-files-v1",
+    schemaVersion: 1,
+    projectId: "0".repeat(36),
+    runId: "2".repeat(36),
+    files,
+  });
+
+  assert.ok(message.length > MAX_AGENT_RUN_LOG_LINE_CHARACTERS);
+  assert.ok(message.length < MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS);
+  appendAgentRunLog(run, "stdout", message, {
+    maxLineCharacters: MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS,
+  });
+
+  assert.equal(run.logs[0].message, message);
+  assert.equal(run.droppedLogCharacters, undefined);
+  assert.equal(run.logsTruncated, undefined);
 });
 
 test("old run snapshots without truncation metadata remain readable and unmarked until a loss is observed", () => {

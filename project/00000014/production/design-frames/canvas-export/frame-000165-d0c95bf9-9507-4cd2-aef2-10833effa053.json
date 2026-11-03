@@ -1,0 +1,41 @@
+{
+  "format": "track-content-canvas-styleframe",
+  "schemaVersion": 1,
+  "toolId": "video.canvas-webcodecs-styleframe",
+  "runId": "d0c95bf9-9507-4cd2-aef2-10833effa053",
+  "projectId": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+  "projectFolder": "00000014",
+  "projectTitle": "60 secondes pour commencer",
+  "manifest": "project/00000014/production/revision-v6/render-manifest-v6.json",
+  "manifestSha256": "89b28118c766c7ee85349394cd7c9d80821424848856b7339062e713d54d16de",
+  "composition": "project/00000014/production/revision-v6/composition-v6.mjs",
+  "compositionSha256": "03b8aef7d52bdf998b253d8cb39a554f5d882ad01ef7d9e608ac5c53749c4565",
+  "frameIndex": 165,
+  "timeSeconds": 2.75,
+  "width": 1080,
+  "height": 1920,
+  "assets": [
+    {
+      "id": "pexels-cottonbro-4769547",
+      "type": "video",
+      "projectPath": "production/revision-v5/media/pexels-cottonbro-4769547.mp4",
+      "sha256": "75544c3b644afe68ad4833b9fe9f66ee50d65c33a0a39244baf2252ca3177799"
+    },
+    {
+      "id": "pexels-cottonbro-4769553",
+      "type": "video",
+      "projectPath": "production/revision-v5/media/pexels-cottonbro-4769553.mp4",
+      "sha256": "5824179637c8696bde5de0f88a87e36347774698ec7325cf26b6443d1e65712d"
+    },
+    {
+      "id": "pexels-cottonbro-4769541",
+      "type": "video",
+      "projectPath": "production/revision-v5/media/pexels-cottonbro-4769541.mp4",
+      "sha256": "b6c67d45d169aa938756ed17b17fc5776fb8fcb0e40f710ca488c459d5e1deb3"
+    }
+  ],
+  "output": "project/00000014/production/design-frames/canvas-export/frame-000165-d0c95bf9-9507-4cd2-aef2-10833effa053.png",
+  "outputSha256": "66eb7f0d3d968ca19ff03da5b9b7f8488c24d60272428a26351d06ca7620ec8b",
+  "renderedAt": "2026-10-31T14:21:41.194Z",
+  "status": "completed"
+}

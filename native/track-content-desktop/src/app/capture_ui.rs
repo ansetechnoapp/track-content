@@ -185,7 +185,7 @@ fn load_capture_report_at(
     if !canonical_report.starts_with(&root) {
         return Err("Le rapport se trouve hors de la bibliothèque de captures Desktop.".to_owned());
     }
-    let mut file = File::open(&canonical_report)
+    let file = File::open(&canonical_report)
         .map_err(|error| format!("Ouverture du rapport impossible : {error}"))?;
     let opened_metadata = file
         .metadata()
@@ -298,7 +298,7 @@ fn read_capture_preview(path: &Path, report_path: &Path) -> Result<CapturePrevie
     {
         return Err("La planche se trouve hors du dossier du rapport.".to_owned());
     }
-    let mut file = File::open(&canonical_path)
+    let file = File::open(&canonical_path)
         .map_err(|error| format!("Lecture de la planche impossible : {error}"))?;
     let metadata = file
         .metadata()

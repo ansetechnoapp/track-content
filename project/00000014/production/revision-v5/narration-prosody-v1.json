@@ -1,0 +1,312 @@
+{
+  "format": "track-content-narration-prosody-v1",
+  "schemaVersion": 1,
+  "projectId": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+  "source": "project/00000014/production/revision-v5/audio/narration.wav",
+  "measured_at": "2026-10-31",
+  "detector": "ffmpeg silencedetect noise=-38dB d=0.22",
+  "duration_seconds": 39.893,
+  "limits": [
+    "Les onsets de mots viennent de whisper.cpp ggml-base (-ml 1) : leurs intervals sont contigus par construction et ne mesurent pas les pauses ; e = début du token suivant. Précision estimée ±0,2 s (écart maximal observé audio vs whisper: voir boundaries).",
+    "Le seuil -38 dB / 0,22 s ne retient que les respirations longues ; une pause plus courte nest pas comptée comme silence."
+  ],
+  "silences": [
+    [
+      0,
+      0.314
+    ],
+    [
+      1.534,
+      1.823
+    ],
+    [
+      2.905,
+      3.131
+    ],
+    [
+      5.367,
+      5.646
+    ],
+    [
+      7.691,
+      7.996
+    ],
+    [
+      11.644,
+      12.254
+    ],
+    [
+      14.121,
+      14.526
+    ],
+    [
+      15.272,
+      15.925
+    ],
+    [
+      18.228,
+      18.801
+    ],
+    [
+      19.915,
+      20.246
+    ],
+    [
+      21.393,
+      22.317
+    ],
+    [
+      24.318,
+      24.936
+    ],
+    [
+      26.395,
+      26.796
+    ],
+    [
+      27.813,
+      28.242
+    ],
+    [
+      28.981,
+      29.572
+    ],
+    [
+      30.529,
+      31.003
+    ],
+    [
+      32.292,
+      32.688
+    ],
+    [
+      34.493,
+      35.233
+    ],
+    [
+      36.425,
+      36.862
+    ],
+    [
+      38.028,
+      38.643
+    ],
+    [
+      39.534,
+      39.893
+    ]
+  ],
+  "scene_boundaries_v5": [
+    0,
+    5.64,
+    12.04,
+    15.66,
+    22,
+    26.64,
+    32.68,
+    39.9
+  ],
+  "boundaries": [
+    {
+      "scene_from": 1,
+      "scene_to": 2,
+      "cut": 5.64,
+      "silence_before": [
+        5.367,
+        5.646
+      ],
+      "speech_stopped_at": 5.367,
+      "audio_resume": 5.646,
+      "margin_after_cut": 0.006,
+      "whisper_next_word": "mais",
+      "whisper_onset": 5.64,
+      "onset_vs_audio": -0.006
+    },
+    {
+      "scene_from": 2,
+      "scene_to": 3,
+      "cut": 12.04,
+      "silence_before": [
+        11.644,
+        12.254
+      ],
+      "speech_stopped_at": 11.644,
+      "audio_resume": 12.254,
+      "margin_after_cut": 0.214,
+      "whisper_next_word": "La",
+      "whisper_onset": 12.04,
+      "onset_vs_audio": -0.214
+    },
+    {
+      "scene_from": 3,
+      "scene_to": 4,
+      "cut": 15.66,
+      "silence_before": [
+        15.272,
+        15.925
+      ],
+      "speech_stopped_at": 15.272,
+      "audio_resume": 15.925,
+      "margin_after_cut": 0.265,
+      "whisper_next_word": "Elle",
+      "whisper_onset": 15.68,
+      "onset_vs_audio": -0.245
+    },
+    {
+      "scene_from": 4,
+      "scene_to": 5,
+      "cut": 22,
+      "silence_before": [
+        21.393,
+        22.317
+      ],
+      "speech_stopped_at": 21.393,
+      "audio_resume": 22.317,
+      "margin_after_cut": 0.317,
+      "whisper_next_word": "L'erreur",
+      "whisper_onset": 22,
+      "onset_vs_audio": -0.317
+    },
+    {
+      "scene_from": 5,
+      "scene_to": 6,
+      "cut": 26.64,
+      "silence_before": [
+        26.395,
+        26.796
+      ],
+      "speech_stopped_at": 26.395,
+      "audio_resume": 26.796,
+      "margin_after_cut": 0.156,
+      "whisper_next_word": "écrit",
+      "whisper_onset": 26.96,
+      "onset_vs_audio": 0.164
+    },
+    {
+      "scene_from": 6,
+      "scene_to": 7,
+      "cut": 32.68,
+      "silence_before": [
+        32.292,
+        32.688
+      ],
+      "speech_stopped_at": 32.292,
+      "audio_resume": 32.688,
+      "margin_after_cut": 0.008,
+      "whisper_next_word": "fait",
+      "whisper_onset": 32.68,
+      "onset_vs_audio": -0.008
+    }
+  ],
+  "beats_by_scene": [
+    {
+      "scene": 1,
+      "start": 0,
+      "end": 5.64,
+      "breaths": [
+        [
+          0,
+          0.314
+        ],
+        [
+          1.534,
+          1.823
+        ],
+        [
+          2.905,
+          3.131
+        ]
+      ]
+    },
+    {
+      "scene": 2,
+      "start": 5.64,
+      "end": 12.04,
+      "breaths": [
+        [
+          7.691,
+          7.996
+        ]
+      ]
+    },
+    {
+      "scene": 3,
+      "start": 12.04,
+      "end": 15.66,
+      "breaths": [
+        [
+          14.121,
+          14.526
+        ]
+      ]
+    },
+    {
+      "scene": 4,
+      "start": 15.66,
+      "end": 22,
+      "breaths": [
+        [
+          18.228,
+          18.801
+        ],
+        [
+          19.915,
+          20.246
+        ]
+      ]
+    },
+    {
+      "scene": 5,
+      "start": 22,
+      "end": 26.64,
+      "breaths": [
+        [
+          24.318,
+          24.936
+        ]
+      ]
+    },
+    {
+      "scene": 6,
+      "start": 26.64,
+      "end": 32.68,
+      "breaths": [
+        [
+          27.813,
+          28.242
+        ],
+        [
+          28.981,
+          29.572
+        ],
+        [
+          30.529,
+          31.003
+        ]
+      ]
+    },
+    {
+      "scene": 7,
+      "start": 32.68,
+      "end": 39.9,
+      "breaths": [
+        [
+          34.493,
+          35.233
+        ],
+        [
+          36.425,
+          36.862
+        ],
+        [
+          38.028,
+          38.643
+        ],
+        [
+          39.534,
+          39.893
+        ]
+      ]
+    }
+  ]
+}

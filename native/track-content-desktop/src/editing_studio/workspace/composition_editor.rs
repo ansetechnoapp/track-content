@@ -33,6 +33,10 @@ pub struct CompositionEditorState {
     pub saving: bool,
     pub loading: bool,
     pub load_failed: bool,
+    /// A cached composition is visible while the project is revalidated.
+    pub cached_state_stale: bool,
+    /// Verrou temporaire pendant le rendu d'une variante proposée.
+    pub proposal_preview_read_only: bool,
     pub error: Option<String>,
     pub notice: Option<String>,
     edit_revision: u64,
@@ -51,6 +55,7 @@ pub struct CompositionEditorState {
     timeline_drag: Option<TimelineDrag>,
     timeline_tools: TimelineToolsState,
     timeline_drag_history: Option<TimelineDragHistory>,
+    inactive_project_cache: Option<CompositionProjectCache>,
     video_preview_textures: HashMap<String, egui::TextureHandle>,
     video_preview_attempted: HashSet<String>,
     video_preview_errors: HashMap<String, String>,
@@ -60,6 +65,17 @@ pub struct CompositionEditorState {
     waveform_rx: Option<Receiver<WaveformPreviewMessage>>,
     sync_rx: Option<(u64, Receiver<CompositionLoadMessage>)>,
     sync_at: Instant,
+}
+
+struct CompositionProjectCache {
+    project_id: String,
+    compositions: Vec<Composition>,
+    active: Option<Composition>,
+    video_preview_textures: HashMap<String, egui::TextureHandle>,
+    video_preview_attempted: HashSet<String>,
+    video_preview_errors: HashMap<String, String>,
+    waveform_textures: HashMap<String, egui::TextureHandle>,
+    waveform_attempted: HashSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -146,6 +162,8 @@ impl Default for CompositionEditorState {
             saving: false,
             loading: false,
             load_failed: false,
+            cached_state_stale: false,
+            proposal_preview_read_only: false,
             error: None,
             notice: None,
             edit_revision: 0,
@@ -164,6 +182,7 @@ impl Default for CompositionEditorState {
             timeline_drag: None,
             timeline_tools: TimelineToolsState::default(),
             timeline_drag_history: None,
+            inactive_project_cache: None,
             video_preview_textures: HashMap::new(),
             video_preview_attempted: HashSet::new(),
             video_preview_errors: HashMap::new(),
@@ -182,14 +201,44 @@ impl CompositionEditorState {
         !project_id.trim().is_empty() && self.loaded_project_id == project_id
     }
 
+    pub fn read_only(&self) -> bool {
+        self.proposal_preview_read_only || self.cached_state_stale
+    }
+
+    pub fn cached_state_stale(&self) -> bool {
+        self.cached_state_stale
+    }
+
+    fn reject_read_only_edit(&mut self) {
+        if self.proposal_preview_read_only {
+            self.reject_proposal_preview_edit();
+        } else if self.cached_state_stale {
+            self.error = Some(
+                "Le montage affiché vient du cache; attends la fin de sa vérification avant de le modifier."
+                    .into(),
+            );
+        }
+    }
+
     pub fn media_import_pending(&self) -> bool {
         self.file_dialog_rx.is_some()
             || self.import_rx.is_some()
             || self.timeline_tools.recording_active()
     }
 
+    pub(crate) fn reject_proposal_preview_edit(&mut self) {
+        self.error = Some(
+            "Le preview d’une variante est en cours; l’édition du montage est temporairement désactivée."
+                .into(),
+        );
+    }
+
     pub fn ensure_loaded(&mut self, project_id: &str, ctx: &egui::Context) {
         if self.project_id != project_id {
+            if self.proposal_preview_read_only {
+                self.reject_proposal_preview_edit();
+                return;
+            }
             self.switch_project(project_id);
         }
         if self.loaded_project_id == project_id
@@ -226,6 +275,9 @@ impl CompositionEditorState {
     }
 
     pub fn switch_project(&mut self, project_id: &str) {
+        if self.project_id == project_id {
+            return;
+        }
         let share_notice = {
             let selection = self.timeline_tools.share_selection_mut();
             selection.invalidate_for_context_change();
@@ -233,6 +285,15 @@ impl CompositionEditorState {
         };
         let _ = self.timeline_tools.stop_recording();
         self.timeline_tools.cancel_link();
+
+        let outgoing_cache = self.take_project_cache();
+        let previous_cache = self.inactive_project_cache.take();
+        let (restored_cache, previous_cache) = match previous_cache {
+            Some(cache) if cache.project_id == project_id => (Some(cache), None),
+            cache => (None, cache),
+        };
+        self.inactive_project_cache = outgoing_cache.or(previous_cache);
+
         self.project_id = project_id.to_owned();
         self.compositions.clear();
         self.active = None;
@@ -243,6 +304,8 @@ impl CompositionEditorState {
         self.saving = false;
         self.loading = false;
         self.load_failed = false;
+        self.cached_state_stale = false;
+        self.proposal_preview_read_only = false;
         self.error = None;
         self.notice = share_notice;
         self.edit_revision = 0;
@@ -269,9 +332,59 @@ impl CompositionEditorState {
         self.waveform_rx = None;
         self.sync_rx = None;
         self.sync_at = Instant::now();
+
+        if let Some(cache) = restored_cache {
+            self.compositions = cache.compositions;
+            self.active = cache.active;
+            self.video_preview_textures = cache.video_preview_textures;
+            self.video_preview_attempted = cache.video_preview_attempted;
+            self.video_preview_errors = cache.video_preview_errors;
+            self.waveform_textures = cache.waveform_textures;
+            self.waveform_attempted = cache.waveform_attempted;
+            self.cached_state_stale = true;
+        }
+    }
+
+    fn take_project_cache(&mut self) -> Option<CompositionProjectCache> {
+        if self.project_id.is_empty()
+            || self.dirty
+            || self.saving
+            || (self.compositions.is_empty()
+                && self.active.is_none()
+                && self.video_preview_textures.is_empty()
+                && self.waveform_textures.is_empty())
+        {
+            return None;
+        }
+
+        let mut video_preview_textures = std::mem::take(&mut self.video_preview_textures);
+        let mut waveform_textures = std::mem::take(&mut self.waveform_textures);
+        limit_texture_cache(&mut video_preview_textures, 24 * 1024 * 1024, None);
+        limit_texture_cache(&mut waveform_textures, 24 * 1024 * 1024, None);
+        let video_preview_errors = std::mem::take(&mut self.video_preview_errors);
+        let mut video_preview_attempted = std::mem::take(&mut self.video_preview_attempted);
+        video_preview_attempted.retain(|key| {
+            video_preview_textures.contains_key(key) || video_preview_errors.contains_key(key)
+        });
+        let mut waveform_attempted = std::mem::take(&mut self.waveform_attempted);
+        waveform_attempted.retain(|key| waveform_textures.contains_key(key));
+
+        Some(CompositionProjectCache {
+            project_id: self.project_id.clone(),
+            compositions: std::mem::take(&mut self.compositions),
+            active: self.active.take(),
+            video_preview_textures,
+            video_preview_attempted,
+            video_preview_errors,
+            waveform_textures,
+            waveform_attempted,
+        })
     }
 
     pub fn prepare_project_change(&mut self) -> Result<(), String> {
+        if self.proposal_preview_read_only {
+            return Err("Le preview d’une variante est en cours. Attends sa fin avant de changer de projet.".into());
+        }
         if self.dirty {
             self.start_save();
             return Err("Le montage est en cours de sauvegarde. Attends sa confirmation avant de changer de projet.".into());
@@ -317,9 +430,21 @@ impl CompositionEditorState {
                             Ok(compositions) => {
                                 self.loaded_project_id = message.project_id;
                                 self.load_failed = false;
+                                let active_id = self
+                                    .active
+                                    .as_ref()
+                                    .map(|active| active.composition_id.as_str());
+                                let next = active_id
+                                    .and_then(|active_id| {
+                                        compositions
+                                            .iter()
+                                            .find(|item| item.composition_id.as_str() == active_id)
+                                    })
+                                    .cloned()
+                                    .or_else(|| compositions.first().cloned());
                                 self.compositions = compositions;
-                                let first = self.compositions.first().cloned();
-                                self.set_active_after_load(first);
+                                self.set_active_after_load(next);
+                                self.cached_state_stale = false;
                             }
                             Err(error) => {
                                 self.load_failed = true;
@@ -405,6 +530,7 @@ impl CompositionEditorState {
                         && *revision == self.edit_revision
                         && !self.dirty
                         && !self.saving
+                        && !self.proposal_preview_read_only
                         && self.timeline_drag.is_none()
                         && let Ok(compositions) = message.result
                     {
@@ -459,6 +585,7 @@ impl CompositionEditorState {
             && !self.load_failed
             && !self.dirty
             && !self.saving
+            && !self.proposal_preview_read_only
             && !self.media_import_pending()
             && self.timeline_drag.is_none()
             && !self.project_id.is_empty()
@@ -484,6 +611,10 @@ impl CompositionEditorState {
     }
 
     pub fn retry_save(&mut self) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         if self.dirty && !self.saving {
             self.error = None;
             self.start_save();
@@ -491,18 +622,34 @@ impl CompositionEditorState {
     }
 
     pub fn request_video_import(&mut self, ctx: &egui::Context) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         self.request_file_import(ImportIntent::Video, ctx);
     }
 
     pub fn request_image_import(&mut self, ctx: &egui::Context) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         self.request_file_import(ImportIntent::Image, ctx);
     }
 
     pub fn request_audio_import(&mut self, kind: AudioClipKind, ctx: &egui::Context) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         self.request_file_import(ImportIntent::Audio(kind), ctx);
     }
 
     pub fn create_blank(&mut self, project_id: &str) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         if self.dirty || self.saving {
             self.error = Some(
                 "Enregistre les modifications du montage actif avant d’en créer un autre.".into(),
@@ -523,6 +670,10 @@ impl CompositionEditorState {
     }
 
     pub fn create_from_version(&mut self, project_id: &str, version: &Version) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         if self.dirty || self.saving {
             self.error = Some(
                 "Enregistre les modifications du montage actif avant d’en créer un autre.".into(),
@@ -543,7 +694,12 @@ impl CompositionEditorState {
     }
 
     pub fn select_composition(&mut self, composition_id: &str) -> bool {
-        if self.dirty || self.saving || self.file_dialog_rx.is_some() || self.import_rx.is_some() {
+        if self.read_only()
+            || self.dirty
+            || self.saving
+            || self.file_dialog_rx.is_some()
+            || self.import_rx.is_some()
+        {
             return false;
         }
         let Some(composition) = self
@@ -559,6 +715,10 @@ impl CompositionEditorState {
     }
 
     pub fn set_active(&mut self, mut composition: Composition, persist: bool) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         let share_notice = {
             let selection = self.timeline_tools.share_selection_mut();
             selection.invalidate_for_context_change();
@@ -643,6 +803,10 @@ impl CompositionEditorState {
     }
 
     pub fn undo(&mut self) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
         let Some(mut previous) = self.undo.pop() else {
@@ -658,6 +822,10 @@ impl CompositionEditorState {
     }
 
     pub fn redo(&mut self) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
         let Some(mut next) = self.redo.pop() else {
@@ -722,15 +890,21 @@ impl CompositionEditorState {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.read_only() && !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        !self.read_only() && !self.redo.is_empty()
     }
 
     pub fn edit_revision(&self) -> u64 {
         self.edit_revision
+    }
+
+    /// Force le lecteur à transmettre un manifeste temporaire ou restauré,
+    /// sans marquer la composition modifiée ni déclencher une sauvegarde.
+    pub fn invalidate_preview_manifest(&mut self) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
     }
 
     pub fn timeline_share_selection(&self) -> &super::timeline_tools::TimelineShareSelection {
@@ -744,6 +918,10 @@ impl CompositionEditorState {
     }
 
     pub fn mark_changed(&mut self) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         let Some(active) = &mut self.active else {
             return;
         };
@@ -763,6 +941,10 @@ impl CompositionEditorState {
     }
 
     pub fn add_text_clip(&mut self) -> Option<String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return None;
+        }
         let track_id = self.active_track_id()?;
         if self
             .active
@@ -815,6 +997,10 @@ impl CompositionEditorState {
         asset: &CompositionAsset,
         kind: AudioClipKind,
     ) -> Option<String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return None;
+        }
         if asset.kind != CompositionAssetKind::Audio {
             return None;
         }
@@ -894,7 +1080,41 @@ impl CompositionEditorState {
         self.apply_edits(&[edit])
     }
 
+    /// Commits the A/B timeline transformation as one undoable composition edit.
+    pub fn assemble_video_ab(&mut self, clip_a_id: &str, clip_b_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(mut updated) = self.active.clone() else {
+            return false;
+        };
+        let result = match updated.assemble_video_ab(clip_a_id, clip_b_id) {
+            Ok(result) => result,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.selected_clip_id = Some(result.first_clip_id);
+        self.clear_stale_selection();
+        self.set_playhead_us(result.start_us);
+        self.mark_changed();
+        self.notice = Some(
+            "Alternance A/B créée dans la séquence active. Annuler restaure l’ordre précédent."
+                .into(),
+        );
+        true
+    }
+
     pub fn apply_edits(&mut self, edits: &[TimelineEdit]) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
         let Some(mut updated) = self.active.clone() else {
             return false;
         };
@@ -934,6 +1154,10 @@ impl CompositionEditorState {
         change: impl FnOnce(&mut Composition) -> Result<(), String>,
         success_notice: &'static str,
     ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
         let Some(mut updated) = self.active.clone() else {
             return false;
         };
@@ -1346,6 +1570,10 @@ impl CompositionEditorState {
     }
 
     pub fn add_track(&mut self) -> Option<String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return None;
+        }
         if self.active.as_ref().is_none_or(|composition| {
             composition.tracks.len() >= crate::editing_studio::composition::MAX_COMPOSITION_TRACKS
         }) {
@@ -1582,6 +1810,10 @@ impl CompositionEditorState {
     }
 
     pub fn begin_timeline_drag(&mut self, clip_id: &str, mode: TimelineDragMode) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
         let Some(active) = &self.active else { return };
         let original = timeline_clip_data(active, clip_id);
         let Some(original) = original else { return };
@@ -2541,6 +2773,14 @@ impl CompositionEditorState {
     }
 
     fn set_active_after_load(&mut self, composition: Option<Composition>) {
+        let preserve_previews =
+            self.active
+                .as_ref()
+                .zip(composition.as_ref())
+                .is_some_and(|(previous, next)| {
+                    previous.composition_id == next.composition_id
+                        && previous.revision == next.revision
+                });
         let share_notice = {
             let selection = self.timeline_tools.share_selection_mut();
             selection.invalidate_for_context_change();
@@ -2567,10 +2807,41 @@ impl CompositionEditorState {
         self.redo.clear();
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
-        self.video_preview_textures.clear();
-        self.video_preview_attempted.clear();
-        self.video_preview_errors.clear();
+        if !preserve_previews {
+            self.video_preview_textures.clear();
+            self.video_preview_attempted.clear();
+            self.video_preview_errors.clear();
+            self.waveform_textures.clear();
+            self.waveform_attempted.clear();
+        }
         self.video_preview_rx = None;
+        self.waveform_rx = None;
+    }
+}
+
+fn limit_texture_cache<K: Eq + std::hash::Hash>(
+    textures: &mut HashMap<K, egui::TextureHandle>,
+    max_bytes: usize,
+    preferred: Option<&K>,
+) {
+    let mut entries = std::mem::take(textures).into_iter().collect::<Vec<_>>();
+    entries.sort_by_key(|(key, texture)| {
+        let [width, height] = texture.size();
+        let estimated_bytes = width.saturating_mul(height).saturating_mul(4);
+        (
+            !preferred.is_some_and(|preferred| preferred == key),
+            estimated_bytes,
+        )
+    });
+
+    let mut used_bytes = 0usize;
+    for (key, texture) in entries {
+        let [width, height] = texture.size();
+        let estimated_bytes = width.saturating_mul(height).saturating_mul(4);
+        if estimated_bytes <= max_bytes.saturating_sub(used_bytes) {
+            used_bytes = used_bytes.saturating_add(estimated_bytes);
+            textures.insert(key, texture);
+        }
     }
 }
 
@@ -3433,6 +3704,150 @@ mod tests {
     use super::*;
 
     #[test]
+    fn video_ab_assembly_is_one_undoable_and_redoable_composition_edit() {
+        let mut composition = Composition::blank("synthetic-ab-project", "A/B test");
+        composition.assets = vec![
+            CompositionAsset {
+                asset_id: "asset-a".into(),
+                kind: crate::editing_studio::CompositionAssetKind::Video,
+                name: "a.mp4".into(),
+                path: std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                sha256: "a".repeat(64),
+                duration_us: 12_000_000,
+                width: 1280,
+                height: 720,
+                fps_num: 30,
+                fps_den: 1,
+                waveform_path: None,
+            },
+            CompositionAsset {
+                asset_id: "asset-b".into(),
+                kind: crate::editing_studio::CompositionAssetKind::Video,
+                name: "b.mp4".into(),
+                path: std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                sha256: "b".repeat(64),
+                duration_us: 12_000_000,
+                width: 1280,
+                height: 720,
+                fps_num: 30,
+                fps_den: 1,
+                waveform_path: None,
+            },
+        ];
+        composition.video_clips = vec![
+            VideoClip {
+                clip_id: "video-a".into(),
+                asset_id: "asset-a".into(),
+                track_id: "track-1".into(),
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 6_000_000,
+            },
+            VideoClip {
+                clip_id: "video-b".into(),
+                asset_id: "asset-b".into(),
+                track_id: "track-1".into(),
+                start_us: 6_000_000,
+                source_in_us: 0,
+                duration_us: 6_000_000,
+            },
+        ];
+        composition
+            .sequences
+            .push(crate::editing_studio::CompositionSequence {
+                sequence_id: "sequence-ab".into(),
+                name: "Séquence A/B".into(),
+                clip_ids: vec!["video-a".into(), "video-b".into()],
+            });
+        composition.validate().unwrap();
+        let before = composition.clone();
+
+        // An empty editor project ID keeps this synthetic fixture in memory;
+        // mark_changed() cannot open the canonical project store for it.
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        assert!(editor.assemble_video_ab("video-a", "video-b"));
+        let after = editor.active.as_ref().unwrap().clone();
+        assert_eq!(editor.undo.len(), 1);
+        assert_eq!(editor.selected_clip_id.as_deref(), Some("video-a"));
+        assert_eq!(editor.playhead_us, 0);
+        assert!(editor.dirty);
+        assert!(editor.can_undo());
+
+        editor.undo();
+        let undone = editor.active.as_ref().unwrap();
+        let mut restored_before = undone.clone();
+        restored_before.updated_at_ms = before.updated_at_ms;
+        assert_eq!(restored_before, before);
+        assert_eq!(undone.video_clips, before.video_clips);
+        assert_eq!(undone.sequences, before.sequences);
+        assert!(undone.source_audio_muted_clip_ids.is_empty());
+        assert!(!editor.can_undo());
+        assert!(editor.can_redo());
+
+        editor.redo();
+        let redone = editor.active.as_ref().unwrap();
+        let mut restored_after = redone.clone();
+        restored_after.updated_at_ms = after.updated_at_ms;
+        assert_eq!(restored_after, after);
+        assert_eq!(redone.video_clips, after.video_clips);
+        assert_eq!(redone.sequences, after.sequences);
+        assert_eq!(
+            redone.source_audio_muted_clip_ids,
+            after.source_audio_muted_clip_ids
+        );
+        assert!(!editor.can_redo());
+    }
+
+    #[test]
+    fn proposal_preview_locks_edits_and_project_switching() {
+        let composition = Composition::blank("project-one", "Preview");
+        let composition_id = composition.composition_id.clone();
+        let mut editor = CompositionEditorState::default();
+        editor.set_active(composition.clone(), false);
+        editor.undo.push(composition.clone());
+        editor.proposal_preview_read_only = true;
+
+        let edit = TimelineEdit::AddTrack {
+            track_id: "blocked-track".into(),
+            name: "Modifiée pendant le preview".into(),
+        };
+        assert!(!editor.apply_edits(&[edit]));
+        assert_eq!(editor.active.as_ref().unwrap(), &composition);
+        assert!(!editor.dirty);
+        assert!(!editor.can_undo());
+        assert!(editor.prepare_project_change().is_err());
+        assert!(!editor.select_composition(&composition_id));
+        assert!(
+            editor
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("preview"))
+        );
+    }
+
+    #[test]
+    fn invalidating_preview_manifest_refreshes_the_player_without_marking_dirty() {
+        let composition = Composition::blank("project", "Aperçu temporaire");
+        let mut editor = CompositionEditorState::default();
+        editor.set_active(composition.clone(), false);
+        let revision_before = editor.edit_revision();
+
+        editor.invalidate_preview_manifest();
+
+        assert_eq!(editor.edit_revision(), revision_before.wrapping_add(1));
+        assert_eq!(editor.active.as_ref(), Some(&composition));
+        assert!(!editor.dirty);
+        assert!(!editor.saving);
+    }
+
+    #[test]
     fn empty_tracks_survive_activation_and_reload_for_explicit_management() {
         let mut composition = Composition::blank("project", "Timeline");
         let empty_track_id = composition.add_track().unwrap();
@@ -3458,6 +3873,19 @@ mod tests {
     #[test]
     fn link_tool_pairs_selected_clips_and_undo_restores_the_group() {
         let mut composition = Composition::blank("project", "Timeline");
+        composition.assets.push(CompositionAsset {
+            asset_id: "audio-asset".into(),
+            kind: CompositionAssetKind::Audio,
+            name: "voice.wav".into(),
+            path: "C:/fixture/voice.wav".into(),
+            sha256: "a".repeat(64),
+            duration_us: 1_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 0,
+            waveform_path: None,
+        });
         composition.text_clips.push(TextClip {
             clip_id: "title".into(),
             track_id: "track-1".into(),

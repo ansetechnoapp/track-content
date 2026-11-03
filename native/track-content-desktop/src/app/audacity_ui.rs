@@ -383,10 +383,22 @@ fn persist_audacity_script_result(
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if files.len() > MAX_AUDACITY_RUN_FILES {
+            operation_status = "failed";
+            operation_error = Some(format!(
+                "Le catalogue Audacity contient {} entrées; la limite est de {}.",
+                files.len(),
+                MAX_AUDACITY_RUN_FILES
+            ));
+        }
+        let mut total_artifact_bytes = 0u64;
         for item in files
             .iter()
             .filter(|item| item.get("available").and_then(Value::as_bool) == Some(true))
         {
+            if operation_status != "completed" {
+                break;
+            }
             let Some(kind) = item.get("kind").and_then(Value::as_str) else {
                 operation_status = "failed";
                 operation_error =
@@ -421,63 +433,57 @@ fn persist_audacity_script_result(
                     break;
                 }
             };
-            let mut file = match std::fs::File::open(&file_path) {
-                Ok(file) => file,
-                Err(error) => {
-                    operation_status = "failed";
-                    operation_error = Some(format!(
-                        "Impossible de lire le résultat Audacity {name} : {error}"
-                    ));
-                    break;
-                }
-            };
-            let mut digest = Sha256::new();
-            let mut buffer = [0u8; 64 * 1024];
-            loop {
-                match file.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(count) => digest.update(&buffer[..count]),
-                    Err(error) => {
-                        operation_status = "failed";
-                        operation_error = Some(format!(
-                            "Lecture interrompue pendant la vérification de {name} : {error}"
-                        ));
-                        break;
-                    }
-                }
-            }
-            if operation_status != "completed" {
-                break;
-            }
-            let actual_sha = format!("{:x}", digest.finalize());
-            let expected_sha = item
-                .get("sha256")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let size_bytes = match std::fs::metadata(&file_path) {
-                Ok(metadata) => metadata.len(),
-                Err(error) => {
-                    operation_status = "failed";
-                    operation_error = Some(format!(
-                        "Métadonnées du fichier Audacity {name} indisponibles : {error}"
-                    ));
-                    break;
-                }
-            };
-            if actual_sha != expected_sha
-                || item.get("sizeBytes").and_then(Value::as_u64) != Some(size_bytes)
-            {
-                operation_status = "failed";
-                operation_error = Some(format!(
-                    "L’empreinte ou la taille du fichier Audacity {name} ne correspond pas au catalogue reçu."
-                ));
-                break;
-            }
             let mime_type = item
                 .get("mimeType")
                 .and_then(Value::as_str)
                 .unwrap_or("application/octet-stream")
                 .to_owned();
+            let Some(limit) = audacity_artifact_limit(kind, &mime_type) else {
+                operation_status = "failed";
+                operation_error = Some(format!(
+                    "Le type ou MIME du fichier Audacity {name} n’est pas pris en charge."
+                ));
+                break;
+            };
+            let Some(expected_size) = item.get("sizeBytes").and_then(Value::as_u64) else {
+                operation_status = "failed";
+                operation_error = Some(format!(
+                    "La taille du fichier Audacity {name} n’est pas vérifiable."
+                ));
+                break;
+            };
+            let Some(next_total_artifact_bytes) = total_artifact_bytes
+                .checked_add(expected_size)
+                .filter(|total| *total <= MAX_AUDACITY_TOTAL_ARTIFACT_BYTES)
+            else {
+                operation_status = "failed";
+                operation_error = Some(format!(
+                    "Les artefacts Audacity dépassent la limite totale de {} octets.",
+                    MAX_AUDACITY_TOTAL_ARTIFACT_BYTES
+                ));
+                break;
+            };
+            let (size_bytes, actual_sha) =
+                match hash_audacity_artifact(&file_path, name, expected_size, limit) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        operation_status = "failed";
+                        operation_error = Some(error);
+                        break;
+                    }
+                };
+            let expected_sha = item
+                .get("sha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if actual_sha != expected_sha {
+                operation_status = "failed";
+                operation_error = Some(format!(
+                    "L’empreinte SHA-256 du fichier Audacity {name} ne correspond pas au catalogue reçu."
+                ));
+                break;
+            }
+            total_artifact_bytes = next_total_artifact_bytes;
             artifacts.push(ArtifactRecord {
                 artifact_id: format!("audacity-agent-{run_id}-{kind}"),
                 project_id: project_id.to_owned(),
@@ -502,7 +508,7 @@ fn persist_audacity_script_result(
             "schemaVersion": 1,
             "scriptId": script_id,
             "status": script_status,
-            "logs": run.get("logs").cloned().unwrap_or_else(|| json!([])),
+            "logs": bounded_audacity_log_snapshot(run),
         })
     });
     let project = database

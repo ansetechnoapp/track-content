@@ -36,6 +36,11 @@ fn communicate(config: Config, events: mpsc::Receiver<Event>) -> Result<(), Stri
     socket
         .set_write_timeout(Some(Duration::from_secs(2)))
         .map_err(|e| e.to_string())?;
+    eprintln!(
+        "Browser IPC: sending authenticated Hello (pid={}, schema={}).",
+        std::process::id(),
+        crate::protocol::PROTOCOL_VERSION
+    );
     write(
         &mut socket,
         &Event::Hello {
@@ -44,6 +49,7 @@ fn communicate(config: Config, events: mpsc::Receiver<Event>) -> Result<(), Stri
             process_id: std::process::id(),
         },
     )?;
+    eprintln!("Browser IPC: authenticated Hello sent; awaiting Desktop commands.");
     let mut buffer = Vec::new();
     let mut bytes = [0; 4096];
     let mut pending = VecDeque::new();

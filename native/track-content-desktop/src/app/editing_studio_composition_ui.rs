@@ -65,7 +65,16 @@ pub(super) fn composition_editor_ui(
     expanded_timeline: bool,
     project_title: &str,
 ) -> Option<egui::Rect> {
-    if !workspace.composition.timeline_share_selection().enabled() {
+    if editor_ui.video_ab_assembly.active
+        && !ctx.wants_keyboard_input()
+        && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+    {
+        editor_ui.video_ab_assembly.reset();
+        ctx.request_repaint();
+    }
+    if !workspace.composition.timeline_share_selection().enabled()
+        && !editor_ui.video_ab_assembly.active
+    {
         handle_shortcuts(ctx, workspace);
     }
     if let Some(notice) = workspace
@@ -280,7 +289,7 @@ pub(super) fn composition_editor_ui(
         );
         return None;
     }
-    if workspace.composition.loading {
+    if workspace.composition.loading && workspace.composition.active.is_none() {
         ui.add_space(24.0);
         ui.horizontal(|ui| {
             ui.spinner();
@@ -412,7 +421,7 @@ pub(super) fn composition_editor_ui(
         .unwrap_or(automatic_timeline_height)
         .clamp(minimum_height, maximum_height);
     let content_height = (total_height - timeline_height - 20.0).max(150.0);
-    let inner_height = (content_height - if compact { 16.0 } else { 24.0 }).max(120.0);
+    let inner_height = content_height;
     let (timeline_workspace_open, timeline_inspector_open) = timeline_visible_sidebars(editor_ui);
 
     let mut preview_rect = None;
@@ -691,11 +700,11 @@ pub(super) fn composition_editor_ui(
             }
         });
 
-    ui.add_space(8.0);
     let timeline_panel_rect = draw_timeline_panel(
         ui,
         ctx,
         workspace,
+        editor_ui,
         timeline_height,
         expanded_timeline,
         compact,
@@ -759,6 +768,17 @@ fn empty_state(ui: &mut egui::Ui, title: &str, detail: &str, action: Option<&str
 }
 
 pub(super) fn composition_selector(ui: &mut egui::Ui, editor: &mut CompositionEditorState) {
+    if editor.compositions.len() <= 1 {
+        if let Some(composition) = &editor.active {
+            ui.label(
+                egui::RichText::new(&composition.name)
+                    .small()
+                    .color(TEXT_MUTED),
+            );
+        }
+        return;
+    }
+
     let current = editor
         .active
         .as_ref()
@@ -1423,13 +1443,18 @@ pub(super) fn preview_panel(
                     .x
             });
         let selection_label = if editor_ui.context_share.is_busy() {
-            "Préparation…"
+            "Préparation…".to_owned()
         } else {
-            "Partager cette sélection"
+            let selection = workspace.composition.timeline_share_selection();
+            let target_count = selection
+                .snapshot()
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.targets.len());
+            composition_selection_share_label(selection.enabled(), target_count)
         };
         let selection_button_width = ui
             .painter()
-            .layout_no_wrap(selection_label.to_owned(), button_font, TEXT)
+            .layout_no_wrap(selection_label, button_font, TEXT)
             .size()
             .x
             + ui.spacing().button_padding.x * 2.0;
@@ -1888,7 +1913,13 @@ fn composition_selection_share_controls(
     project_title: &str,
 ) {
     let composition = workspace.composition.active.clone();
-    let snapshot = workspace.composition.timeline_share_selection().snapshot();
+    let selection = workspace.composition.timeline_share_selection();
+    let selection_enabled = selection.enabled();
+    let snapshot = selection.snapshot();
+    let target_count = snapshot
+        .as_ref()
+        .map_or(0, |snapshot| snapshot.targets.len());
+    let share_label = composition_selection_share_label(selection_enabled, target_count);
     let edit_revision = workspace.composition.edit_revision();
     let dirty = workspace.composition.dirty;
     let playhead_us = workspace.composition.playhead_us;
@@ -1908,7 +1939,7 @@ fn composition_selection_share_controls(
         &mut editor_ui.context_share,
         ShareSurface::CompositionSelection,
         enabled,
-        "Partager cette sélection",
+        &share_label,
         move || {
             let composition = composition.as_ref().ok_or_else(|| {
                 "Aucun montage actif ne permet de partager la sélection.".to_owned()
@@ -1924,6 +1955,15 @@ fn composition_selection_share_controls(
             )
         },
     );
+}
+
+fn composition_selection_share_label(selection_enabled: bool, target_count: usize) -> String {
+    let pending_target_count = if selection_enabled { 0 } else { target_count };
+    if pending_target_count > 0 {
+        format!("Partager cette sélection · {pending_target_count}")
+    } else {
+        "Partager cette sélection".to_owned()
+    }
 }
 
 pub(super) fn transport_controls(
@@ -2097,6 +2137,12 @@ fn inspector_panel(
     let share_edit_revision = workspace.composition.edit_revision();
     let share_dirty = workspace.composition.dirty;
     let share_playhead_us = workspace.composition.playhead_us;
+    let share_label = composition_selection_share_label(
+        workspace.composition.timeline_share_selection().enabled(),
+        share_snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.targets.len()),
+    );
     let fallback_clip_id = selected.clone();
     let has_selection = share_snapshot
         .as_ref()
@@ -2137,7 +2183,7 @@ fn inspector_panel(
                             &mut editor_ui.context_share,
                             ShareSurface::CompositionSelection,
                             share_enabled,
-                            "Partager cette sélection",
+                            &share_label,
                             move || {
                                 let composition = share_composition.as_ref().ok_or_else(|| {
                                     "Aucun montage actif ne permet de partager la sélection."
@@ -2681,6 +2727,7 @@ fn draw_timeline_panel(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
     height: f32,
     expanded: bool,
     compact: bool,
@@ -2734,12 +2781,22 @@ fn draw_timeline_panel(
     let panel_top = panel_ui.cursor().min.y;
     super::editing_studio_rush_ui::toolbar(
         &mut panel_ui,
+        ctx,
         workspace,
+        editor_ui,
         max_duration_seconds,
         true,
         super::TrackContentApp::ffmpeg_executable(),
         expanded,
     );
+    if !expanded {
+        super::editing_studio_ab_ui::draw_timeline_controls(
+            &mut panel_ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+    }
     let share_targets = workspace
         .composition
         .timeline_share_selection()
@@ -2809,6 +2866,7 @@ fn draw_timeline_panel(
                 create_track_drop_active,
                 tracks_scrollable,
                 expanded,
+                &mut editor_ui.video_ab_assembly,
             );
             if create_track_drop_active
                 && let Some(position) = ctx.input(|input| input.pointer.hover_pos())
@@ -3079,11 +3137,13 @@ fn paint_timeline(
     create_track_drop_active: bool,
     tracks_scrollable: bool,
     composition_layers: bool,
+    ab_assembly: &mut super::app_state::VideoAbAssemblyUiState,
 ) {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, egui::CornerRadius::ZERO, CANVAS);
     let scale = timeline_time_scale(rect, workspace, duration_seconds);
     let share_mode = workspace.composition.timeline_share_selection().enabled();
+    let ab_mode = ab_assembly.active;
     let (share_targets, share_preview) = {
         let selection = workspace.composition.timeline_share_selection();
         (selection.targets().to_vec(), selection.range_preview())
@@ -3104,8 +3164,11 @@ fn paint_timeline(
         span,
         px_per_second,
     } = scale;
-    let dragged_asset_id = egui::DragAndDrop::payload::<String>(ctx);
+    let dragged_asset_id = (!ab_mode)
+        .then(|| egui::DragAndDrop::payload::<String>(ctx))
+        .flatten();
     let dragged_media_asset = !share_mode
+        && !ab_mode
         && dragged_asset_id.as_ref().is_some_and(|asset_id| {
             workspace
                 .composition
@@ -3114,6 +3177,7 @@ fn paint_timeline(
                 .is_some_and(|composition| composition.asset(asset_id.as_str()).is_some())
         });
     let drop_row = if !share_mode
+        && !ab_mode
         && (workspace.composition.timeline_drag_active() || dragged_asset_id.is_some())
     {
         ctx.input(|input| input.pointer.hover_pos())
@@ -3418,10 +3482,21 @@ fn paint_timeline(
             egui::pos2(right.max(left + 6.0), top + row_height - 6.0),
         );
         let id = egui::Id::new(("studio-composition-clip", clip.id.as_str()));
-        let response = ui.interact(clip_rect, id, egui::Sense::click_and_drag());
+        let response = ui.interact(
+            clip_rect,
+            id,
+            if ab_mode {
+                egui::Sense::click()
+            } else {
+                egui::Sense::click_and_drag()
+            },
+        );
         let selected = workspace.composition.selected_clip_id.as_deref() == Some(clip.id.as_str());
-        let share_target_index =
-            share_selection::selection_clip_target_index(&share_targets, &clip.id);
+        let share_target_index = if share_mode {
+            share_selection::selection_clip_target_index(&share_targets, &clip.id)
+        } else {
+            None
+        };
         painter.rect_filled(clip_rect, egui::CornerRadius::same(RADIUS_CLIP), clip.fill);
         painter.rect_stroke(
             clip_rect,
@@ -3624,6 +3699,11 @@ fn paint_timeline(
             if response.dragged() || response.drag_stopped() {
                 ctx.request_repaint();
             }
+        } else if response.clicked() && ab_mode {
+            if let Some(track) = track_layout.get(clip.row) {
+                workspace.composition.select_track(&track.track_id);
+            }
+            super::editing_studio_ab_ui::select_timeline_clip(ab_assembly, workspace, &clip.id);
         } else if response.clicked() {
             if let Some(track) = track_layout.get(clip.row) {
                 workspace.composition.select_track(&track.track_id);
@@ -3965,6 +4045,7 @@ fn paint_timeline(
         }
     }
     if !share_mode
+        && !ab_mode
         && (background_response.clicked() || background_response.dragged())
         && let Some(position) = background_response.interact_pointer_pos()
         && position.x >= timeline_left

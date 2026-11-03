@@ -27,6 +27,25 @@ fn request(id: &str, session: &str) -> Request {
 }
 
 #[test]
+fn deferred_studio_preview_allows_cold_start_deadline_only_for_preview_commands() {
+    let mut preview = request("preview", "window-a");
+    preview.timeout_ms = 180_000;
+    preview.command = Command::StudioPreview {
+        project_id: "project-a".into(),
+        composition_id: "composition-a".into(),
+        expected_revision: 1,
+        start_us: 0,
+        end_us: 1_000_000,
+        frame_times_us: vec![],
+    };
+    assert!(preview.validate().is_ok());
+
+    let mut navigation = request("navigation", "window-a");
+    navigation.timeout_ms = 180_000;
+    assert!(navigation.validate().unwrap_err().contains("60000"));
+}
+
+#[test]
 fn mailbox_rejects_absent_closed_and_expired_windows() {
     let mut store = store();
     let req = request("one", "window-a");
@@ -243,6 +262,27 @@ fn request_schema_and_serde_agree_on_all_command_variants() {
         },
         Command::SelectProject {
             project_id: "project-a".into(),
+        },
+        Command::CanvasRendererAcquire {
+            project_id: "project-a".into(),
+            lease_id: "lease-a".into(),
+            owner_run_id: "run-a".into(),
+        },
+        Command::CanvasRendererRelease {
+            project_id: "project-a".into(),
+            lease_id: "lease-a".into(),
+            owner_run_id: "run-a".into(),
+        },
+        Command::CanvasRendererAuthorize {
+            project_id: "project-a".into(),
+            lease_id: "lease-a".into(),
+            owner_run_id: "run-a".into(),
+            url: "http://127.0.0.1:3000/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=project-a&runId=run-a&compositionId=composition-a&revision=1&renderMode=cef_osr&tcRenderer=1".into(),
+        },
+        Command::CanvasRendererQuarantine {
+            project_id: "project-a".into(),
+            lease_id: "lease-a".into(),
+            owner_run_id: "run-a".into(),
         },
         Command::Panel {
             tab: "agents".into(),

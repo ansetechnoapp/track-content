@@ -106,6 +106,19 @@ test("the package validates HyperFrames in its bundled runtime, not the root pnp
   assert.doesNotMatch(buildScript, /\{ path = 'node_modules\/hyperframes\/package\.json'; expected/u);
 });
 
+test("the installed Studio package includes the explicit HyperFrames composition adapter and helpers", async () => {
+  const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
+  for (const relativePath of [
+    "tools/studio-hyperframes-composition-render.mjs",
+    "tools/studio-hyperframes-scene.mjs",
+    "tools/studio-hyperframes-audio.mjs",
+    "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
+    "native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json",
+  ]) {
+    assert.ok(buildScript.includes(`'${relativePath}'`), `package whitelist must include ${relativePath}`);
+  }
+});
+
 test("the package smoke runs the dossier test and installation scripts from its source snapshot", async () => {
   const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
   const runtimeSmoke = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "test-runtime-package.ps1"), "utf8");

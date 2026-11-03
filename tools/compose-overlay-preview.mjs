@@ -21,7 +21,12 @@ function argValue(args, name, fallback = "") {
 
 function run(args, label) {
   try {
-    execFileSync(ffmpegStatic, args, { stdio: ["ignore", "ignore", "ignore"], timeout: 900_000, env: resourceLeaseEnvironment() });
+    execFileSync(ffmpegStatic, args, {
+      stdio: ["ignore", "ignore", "ignore"],
+      timeout: 900_000,
+      env: resourceLeaseEnvironment(),
+      windowsHide: true,
+    });
   } catch (error) {
     throw new Error(`FFmpeg a échoué (${label}) : ${(error.stderr || error.message || "").toString().slice(-1200)}`);
   }

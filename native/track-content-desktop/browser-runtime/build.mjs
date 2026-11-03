@@ -12,6 +12,10 @@ const workspace = path.resolve(desktop, '../..');
 const runtime = path.join(desktop, 'runtime/cef');
 const defaultOutput = path.join(runtime, '154.0.34');
 let output = defaultOutput;
+const protocolSource = await readFile(path.join(component, 'src/protocol.rs'), 'utf8');
+const protocolMatch = protocolSource.match(/pub const PROTOCOL_VERSION: u32 = (\d+);/);
+if (!protocolMatch) throw new Error('Version de protocole absente de browser-runtime/src/protocol.rs.');
+const protocolVersion = Number(protocolMatch[1]);
 // MSVC cannot emit a few long CEF wrapper object names in a deeply nested target.
 // This is only a generated Cargo cache inside the existing repository.
 let cargoTarget = path.join(workspace, '.tmp/cef');
@@ -198,7 +202,7 @@ if (result.code !== 0) { process.exitCode=result.code; } else {
   await install(path.join(release,'bootstrap.exe'),path.join(output,'track-content-browser.exe'));
   await install(path.join(cefPath,'CREDITS.html'),path.join(output,'CREDITS.html'));
   const sha256 = async name => createHash('sha256').update(await readFile(path.join(output,name))).digest('hex');
-  const manifest={schema_version:2,protocol_version:7,cef:'154.0.34',chromium:'154.0.8037.98',architecture:'x64',sandbox:'cef_bootstrap',source:customCefPath?'https://github.com/chromiumembedded/cef':'https://github.com/tauri-apps/cef-rs',...(customCefPath?{proprietary_codecs:true,ffmpeg_branding:'Chrome',cef_distribution:codecArchiveName}:{}),startedAt,completedAt:new Date().toISOString(),files:{}};
+  const manifest={schema_version:2,protocol_version:protocolVersion,offscreen_renderer:true,cef:'154.0.34',chromium:'154.0.8037.98',architecture:'x64',sandbox:'cef_bootstrap',source:customCefPath?'https://github.com/chromiumembedded/cef':'https://github.com/tauri-apps/cef-rs',...(customCefPath?{proprietary_codecs:true,ffmpeg_branding:'Chrome',cef_distribution:codecArchiveName}:{}),startedAt,completedAt:new Date().toISOString(),files:{}};
   for (const name of ['track-content-browser.exe','track-content-browser.dll','libcef.dll']) manifest.files[name]=await sha256(name);
   await writeFile(path.join(output,'runtime.json'),JSON.stringify(manifest,null,2)+'\n');
   console.log(`Runtime installé : ${output}`);

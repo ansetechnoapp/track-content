@@ -42,7 +42,6 @@ struct ArtifactDialogContext {
 
 #[derive(Clone)]
 struct ArtifactJobContext {
-    generation: u64,
     project_id: String,
     artifact: ArtifactRecord,
     action: ArtifactAction,
@@ -590,7 +589,6 @@ impl TrackContentApp {
             Ok(()) => {
                 self.artifacts.io.generation = self.artifacts.io.generation.wrapping_add(1).max(1);
                 let job_context = ArtifactJobContext {
-                    generation: self.artifacts.io.generation,
                     project_id: self.shell.project_id.clone(),
                     artifact: artifact.clone(),
                     action,
@@ -880,7 +878,7 @@ impl TrackContentApp {
             ui.colored_label(crate::ui_theme::error(ui), error);
             return;
         }
-        let Some(path) = self.stickman.stickman_player.external_video_path.as_ref() else {
+        let Some(_path) = self.stickman.stickman_player.external_video_path.as_ref() else {
             return;
         };
         let duration_ms = self.stickman.stickman_player.active_duration_ms();
@@ -1495,7 +1493,7 @@ impl TrackContentApp {
         let mut child = command
             .spawn()
             .map_err(|error| format!("Le décodeur FFmpeg n’a pas démarré : {error}"))?;
-        let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             let _ = child.wait();
             return Err("Les sorties du décodeur FFmpeg sont indisponibles.".to_owned());

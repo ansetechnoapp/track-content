@@ -2,11 +2,23 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[path = "../../src/offscreen_renderer_contract.rs"]
+#[allow(dead_code)] // The CEF runtime consumes this shared contract; Desktop compiles it here too.
+mod offscreen_renderer_contract;
+#[allow(unused_imports)] // These exports are consumed by the CEF runtime build of this shared file.
+pub use offscreen_renderer_contract::{
+    OffscreenRendererRoute, OffscreenRendererUrlClaims, parse_offscreen_renderer_url,
+};
+
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 pub type PageId = i32;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 #[allow(dead_code)] // Used by the shell; this shared protocol file is also compiled into the CEF host.
 pub const fn is_current_presentation_revision(current: u64, received: u64) -> bool {
@@ -56,6 +68,7 @@ pub struct DipRect {
 }
 
 impl DipRect {
+    #[allow(dead_code)] // Used by the CEF runtime; this shared protocol file is also compiled into Desktop.
     pub fn clipped_to(self, width: i32, height: i32) -> Option<Self> {
         let left = self.x.max(0).min(width.max(0));
         let top = self.y.max(0).min(height.max(0));
@@ -107,6 +120,8 @@ pub struct Config {
     pub startup_restore: Option<StartupRestore>,
     #[serde(default)]
     pub hide_chrome: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub offscreen_renderer_enabled: bool,
     #[serde(default)]
     pub surface_policy: Option<SurfacePolicy>,
 }
@@ -146,6 +161,7 @@ pub struct StartupRestore {
 }
 
 impl StartupRestore {
+    #[allow(dead_code)] // Used by the CEF runtime; this shared protocol file is also compiled into Desktop.
     pub fn is_valid(self) -> bool {
         (2..=MAX_PAGES).contains(&self.page_count) && self.active_index < self.page_count
     }
@@ -154,8 +170,8 @@ impl StartupRestore {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bounds, Command, DipRect, Event, PROTOCOL_VERSION, PresentationPhase, StartupRestore,
-        accepts_bounds_revision, is_current_presentation_revision,
+        Bounds, Command, Config, DipRect, Event, PROTOCOL_VERSION, PresentationPhase,
+        StartupRestore, accepts_bounds_revision, is_current_presentation_revision,
     };
 
     #[test]
@@ -198,6 +214,30 @@ mod tests {
     }
 
     #[test]
+    fn legacy_config_does_not_enable_the_windowless_preview() {
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "schema_version": PROTOCOL_VERSION,
+            "parent_window": 1,
+            "parent_process_id": 2,
+            "bounds": {"x": 0, "y": 0, "width": 1, "height": 1},
+            "url": "http://127.0.0.1/",
+            "profile": "profile",
+            "log_file": "cef.log",
+            "port": 18999,
+            "token": "test-token",
+            "controlled": true,
+            "session_id": "default",
+            "session_ids": ["default"]
+        }))
+        .expect("deserialize the pre-preview component config");
+
+        assert!(!config.offscreen_renderer_enabled);
+        let serialized =
+            serde_json::to_value(config).expect("serialize the pre-preview component config");
+        assert!(serialized.get("offscreen_renderer_enabled").is_none());
+    }
+
+    #[test]
     fn bounds_carries_a_revision_and_presentation_ack_is_versioned() {
         let command = Command::Bounds {
             bounds: Bounds {
@@ -228,7 +268,7 @@ mod tests {
         assert_eq!(value["bounds"]["occlusion"]["x"], 900);
         assert_eq!(value["bounds"]["local_tools_menu_open"], true);
         assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
-        assert_eq!(PROTOCOL_VERSION, 7);
+        assert_eq!(PROTOCOL_VERSION, 8);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -238,6 +278,36 @@ mod tests {
         assert_eq!(value["event"], "presentation_changed");
         assert_eq!(value["phase"], "preparing");
         assert_eq!(value["presentation_revision"], 7);
+    }
+
+    #[test]
+    fn renderer_authorization_command_and_ack_keep_all_correlation_ids() {
+        let command = Command::SetOffscreenRendererAuthorization {
+            request_id: "123e4567-e89b-12d3-a456-426614174000".into(),
+            lease_id: "123e4567-e89b-12d3-a456-426614174001".into(),
+            owner_run_id: "agent_run.123e4567-e89b-12d3-a456-426614174000".into(),
+            url: Some("http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&runId=agent-run-123e4567-e89b-12d3-a456-426614174000&renderer=canvas-webcodecs&action=render&renderMode=cef_osr&tcRenderer=1".into()),
+        };
+        let command = serde_json::to_value(command).expect("encode authorization command");
+        assert_eq!(command["command"], "set_offscreen_renderer_authorization");
+        assert_eq!(command["request_id"], "123e4567-e89b-12d3-a456-426614174000");
+        assert_eq!(command["lease_id"], "123e4567-e89b-12d3-a456-426614174001");
+        assert_eq!(command["owner_run_id"], "agent_run.123e4567-e89b-12d3-a456-426614174000");
+        assert!(command["url"].as_str().is_some());
+
+        let event = Event::OffscreenRendererAuthorizationResult {
+            request_id: "123e4567-e89b-12d3-a456-426614174000".into(),
+            lease_id: "123e4567-e89b-12d3-a456-426614174001".into(),
+            owner_run_id: "agent_run.123e4567-e89b-12d3-a456-426614174000".into(),
+            accepted: true,
+            error: None,
+        };
+        let event = serde_json::to_value(event).expect("encode authorization acknowledgement");
+        assert_eq!(event["event"], "offscreen_renderer_authorization_result");
+        assert_eq!(event["request_id"], command["request_id"]);
+        assert_eq!(event["lease_id"], command["lease_id"]);
+        assert_eq!(event["owner_run_id"], command["owner_run_id"]);
+        assert_eq!(event["accepted"], true);
     }
 
     #[test]
@@ -347,6 +417,14 @@ pub enum Command {
     Reload {
         page_id: PageId,
     },
+    /// Change the single authorized renderer URL. `None` clears the URL for
+    /// the matching lease. The result is acknowledged asynchronously.
+    SetOffscreenRendererAuthorization {
+        request_id: String,
+        lease_id: String,
+        owner_run_id: String,
+        url: Option<String>,
+    },
     Bounds {
         bounds: Bounds,
         visible: bool,
@@ -379,6 +457,13 @@ pub enum Event {
     PresentationError {
         presentation_revision: u64,
         message: String,
+    },
+    OffscreenRendererAuthorizationResult {
+        request_id: String,
+        lease_id: String,
+        owner_run_id: String,
+        accepted: bool,
+        error: Option<String>,
     },
     Activated {
         page_id: PageId,

@@ -1,7 +1,9 @@
 //! Small browser controls in the existing Sites toolbar.
 #[cfg(test)]
 use super::BROWSER_HOME_URL;
-use super::{FlowBrowser, controller, media_import};
+#[cfg(feature = "gui-diagnostics")]
+use super::media_import;
+use super::{FlowBrowser, controller};
 use eframe::egui;
 
 fn select_media_button(

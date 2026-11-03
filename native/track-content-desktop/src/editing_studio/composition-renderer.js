@@ -48,8 +48,15 @@
     return keys[keys.length - 1].value;
   }
 
+  function videoSourceAudioMuted(clip) {
+    return clip.muted === true || clip.sourceAudioMuted === true;
+  }
+
   function normalizeComposition(source) {
     const videoPlaybackRates = first(source, "videoPlaybackRates", "video_playback_rates", {}) || {};
+    const sourceAudioMutedClipIds = new Set(
+      first(source, "sourceAudioMutedClipIds", "source_audio_muted_clip_ids", []) || [],
+    );
     const tracks = (first(source, "tracks", "tracks", []) || []).map((track) => ({
       locked: Boolean(track.locked),
       visible: first(track, "visible", "visible", true) !== false,
@@ -61,7 +68,8 @@
       return {
         trackIndex,
         visible: first(clip, "visible", "visible", track.visible ?? true) !== false,
-        muted: first(clip, "muted", "muted", track.muted ?? false) === true,
+        muted: first(clip, "muted", "muted", false) === true
+          || track.muted === true,
       };
     };
     return {
@@ -93,6 +101,8 @@
         sourceInUs: Number(first(clip, "sourceInUs", "source_in_us", 0)),
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
         playbackRate: Number(first(clip, "playbackRate", "playback_rate", videoPlaybackRates[first(clip, "id", "clip_id", "")] ?? 1)),
+        sourceAudioMuted: first(clip, "sourceAudioMuted", "source_audio_muted", false) === true
+          || sourceAudioMutedClipIds.has(first(clip, "id", "clip_id", "")),
         ...trackState(clip),
         sourceFpsNum: Number(first(clip, "sourceFpsNum", "source_fps_num", 0)),
         sourceFpsDen: Number(first(clip, "sourceFpsDen", "source_fps_den", 0)),
@@ -222,6 +232,21 @@
           releaseUs: Number(first(treatment.ducking, "releaseUs", "release_us", 0)),
         } : null,
       })),
+      creative: first(source, "creative", "creative", {}) || {},
+      motionElements: (first(source, "motionElements", "motion_elements", []) || []).map((element) => ({
+        ...element,
+        elementId: first(element, "elementId", "element_id", ""),
+        xPercent: Number(first(element, "xPercent", "x_percent", 50)),
+        yPercent: Number(first(element, "yPercent", "y_percent", 50)),
+        anchor: element.anchor || {},
+        style: element.style || {},
+        keys: (element.keys || []).map((key) => ({
+          property: key.property || "",
+          frame: Number(key.frame || 0),
+          value: Number(key.value),
+          interpolation: key.interpolation || "linear",
+        })),
+      })),
     };
   }
 
@@ -308,8 +333,18 @@
     let composition = null;
     const videoRuntimes = new Map();
     let lastTimeUs = 0;
+    let renderWidth = 1920;
+    let renderHeight = 1080;
     let textSprites = [];
     const imageSprites = new Map();
+    const creativeMotion = global.StudioCreativeMotion?.create(
+      PIXI,
+      stage,
+      () => composition,
+      () => textSprites,
+      videoRuntimes,
+      imageSprites,
+    ) || null;
     let disposed = false;
     let previewGeneration = 0;
     let previewShouldPlay = false;
@@ -356,6 +391,8 @@
       const video = document.createElement("video");
       video.playsInline = true;
       video.preload = "auto";
+      video.muted = videoSourceAudioMuted(clip);
+      video.defaultMuted = video.muted;
       try {
         if (new URL(clip.url, document.baseURI).origin !== location.origin) video.crossOrigin = "anonymous";
       } catch { video.crossOrigin = "anonymous"; }
@@ -738,6 +775,7 @@
         imageSprites.set(clip.id, record);
       }
       const loaded = await record.promise;
+      record.sprite = loaded.sprite;
       loaded.sprite.zIndex = trackLayerZ(clip.trackIndex, 1);
       containImage(loaded.sprite, loaded.texture);
       return loaded;
@@ -770,13 +808,14 @@
       stage.sortChildren();
     }
 
-    function setComposition(source, timeUs = lastTimeUs) {
+    function setComposition(source, timeUs = lastTimeUs, renderOptions = {}) {
       const nextComposition = normalizeComposition(source);
       previewGeneration += 1;
       previewShouldPlay = false;
       pendingPreview = null;
       const nextTimeUs = Math.max(0, Math.min(nextComposition.durationUs, Number(timeUs) || 0));
       composition = nextComposition;
+      creativeMotion?.reset();
       syncVideoRuntimes(composition.videoClips);
       for (const runtime of videoRuntimes.values()) {
         runtime.video.pause();
@@ -790,7 +829,26 @@
         || composition.width < 1 || composition.height < 1) {
         throw new Error("La résolution du montage est invalide.");
       }
-      app.renderer.resize(composition.width, composition.height);
+      const outputWidth = renderOptions.width ?? composition.width;
+      const outputHeight = renderOptions.height ?? composition.height;
+      const expectedScale = Math.min(outputWidth / composition.width, outputHeight / composition.height);
+      const outputScale = renderOptions.scale ?? expectedScale;
+      if (!Number.isSafeInteger(outputWidth) || !Number.isSafeInteger(outputHeight)
+        || outputWidth < 1 || outputHeight < 1
+        || outputWidth > composition.width || outputHeight > composition.height
+        || !Number.isFinite(outputScale) || outputScale <= 0 || outputScale > 1
+        || Math.abs(outputScale - expectedScale) > 0.000001) {
+        throw new Error("La résolution réduite du rendu est invalide.");
+      }
+      renderWidth = outputWidth;
+      renderHeight = outputHeight;
+      app.renderer.resize(renderWidth, renderHeight);
+      if (typeof stage.scale?.set === "function") stage.scale.set(outputScale);
+      else if (outputScale !== 1) throw new Error("Le stage PixiJS ne peut pas appliquer l’échelle de prévisualisation.");
+      const offsetX = (renderWidth - composition.width * outputScale) / 2;
+      const offsetY = (renderHeight - composition.height * outputScale) / 2;
+      if (typeof stage.position?.set === "function") stage.position.set(offsetX, offsetY);
+      else if (offsetX !== 0 || offsetY !== 0) throw new Error("Le stage PixiJS ne peut pas centrer la prévisualisation.");
       clearText();
       textSprites = composition.textClips.map(buildTextRuntime);
     }
@@ -912,6 +970,7 @@
         }
       }
       stage.sortChildren();
+      creativeMotion?.update(timeUs);
       app.renderer.render(stage);
     }
 
@@ -934,6 +993,7 @@
       await Promise.all(loaded.map(async ({ clip, runtime }) => {
         const video = runtime.video;
         video.playbackRate = clip.playbackRate;
+        video.muted = videoSourceAudioMuted(clip);
         if ("preservesPitch" in video) video.preservesPitch = true;
         const target = previewTargetSeconds(clip, latestTimeUs);
         if (request.shouldPlay) {
@@ -1043,6 +1103,7 @@
       await updateImages(lastTimeUs);
       for (const { clip, runtime } of loaded) updateVideoTransform(runtime, clip, lastTimeUs);
       updateText(lastTimeUs);
+      creativeMotion?.update(lastTimeUs);
       stage.sortChildren();
       app.renderer.render(stage);
       const topmostClip = clips.at(-1);
@@ -1050,8 +1111,8 @@
       return {
         canvas: app.canvas,
         mediaTimeSeconds: topmostRuntime?.video.currentTime ?? null,
-        width: composition.width,
-        height: composition.height,
+        width: renderWidth,
+        height: renderHeight,
       };
     }
 
@@ -1075,6 +1136,7 @@
         pendingPreview = null;
         for (const runtime of videoRuntimes.values()) removeVideoRuntime(runtime);
         videoRuntimes.clear();
+        creativeMotion?.destroy();
         clearText();
         clearImages();
         app.destroy(true);
@@ -1082,21 +1144,63 @@
     };
   }
 
-  function makeIvfHeader(width, height, fpsNum, fpsDen, frameCount) {
-    const header = new Uint8Array(32);
-    header.set([68, 75, 73, 70, 0, 0, 32, 0, 86, 80, 56, 48]);
-    const view = new DataView(header.buffer);
-    view.setUint16(12, width, true);
-    view.setUint16(14, height, true);
-    view.setUint32(16, fpsNum, true);
-    view.setUint32(20, fpsDen, true);
-    view.setUint32(24, frameCount, true);
-    return header;
+  function baselineH264Codec(width, height, fps) {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)
+      || width < 2 || height < 2 || width % 2 !== 0 || height % 2 !== 0
+      || !Number.isFinite(fps) || fps <= 0) {
+      throw new Error("Les dimensions ou la cadence ne permettent pas de configurer H.264 Baseline.");
+    }
+    const frameMacroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+    const macroblocksPerSecond = Math.ceil(frameMacroblocks * fps);
+    const levels = [
+      { idc: 30, maxFrameMacroblocks: 1620, maxMacroblocksPerSecond: 40_500 },
+      { idc: 31, maxFrameMacroblocks: 3600, maxMacroblocksPerSecond: 108_000 },
+      { idc: 32, maxFrameMacroblocks: 5120, maxMacroblocksPerSecond: 216_000 },
+      { idc: 40, maxFrameMacroblocks: 8192, maxMacroblocksPerSecond: 245_760 },
+      { idc: 41, maxFrameMacroblocks: 8192, maxMacroblocksPerSecond: 245_760 },
+      { idc: 42, maxFrameMacroblocks: 8704, maxMacroblocksPerSecond: 522_240 },
+      { idc: 50, maxFrameMacroblocks: 22_080, maxMacroblocksPerSecond: 589_824 },
+      { idc: 51, maxFrameMacroblocks: 36_864, maxMacroblocksPerSecond: 983_040 },
+      { idc: 52, maxFrameMacroblocks: 36_864, maxMacroblocksPerSecond: 2_073_600 },
+    ];
+    const level = levels.find((candidate) => frameMacroblocks <= candidate.maxFrameMacroblocks
+      && macroblocksPerSecond <= candidate.maxMacroblocksPerSecond);
+    if (!level) throw new Error("La résolution et la cadence dépassent le niveau H.264 Baseline maximal pris en charge.");
+    return `avc1.4200${level.idc.toString(16).padStart(2, "0")}`;
+  }
+
+  async function probeH264Encoder(width, height, fps) {
+    if (typeof VideoEncoder === "undefined") {
+      throw new Error("VideoEncoder WebCodecs n’est pas disponible dans la surface CEF Outils web.");
+    }
+    const config = {
+      codec: baselineH264Codec(width, height, fps),
+      width,
+      height,
+      bitrate: Math.round(width * height * fps * 0.24),
+      bitrateMode: "variable",
+      framerate: fps,
+      hardwareAcceleration: "prefer-hardware",
+      latencyMode: "realtime",
+      avc: { format: "annexb" },
+    };
+    let supported;
+    try {
+      supported = await VideoEncoder.isConfigSupported(config);
+    } catch (error) {
+      throw new Error("La surface CEF Outils web n’a pas pu vérifier son encodeur H.264 Annex B.", { cause: error });
+    }
+    if (!supported.supported || supported.config?.codec !== config.codec
+      || supported.config?.width !== width || supported.config?.height !== height
+      || supported.config?.avc?.format !== "annexb") {
+      throw new Error(`La surface CEF Outils web ne peut pas encoder ${width} × ${height} à ${fps} i/s en H.264 Baseline Annex B (${config.codec}).`);
+    }
+    return supported.config;
   }
 
   async function encodeComposition(renderer, source, uploadUrl, options) {
     if (!renderer || typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
-      throw new Error("VideoEncoder VP8 et VideoFrame WebCodecs doivent être disponibles dans la surface CEF Outils web.");
+      throw new Error("VideoEncoder H.264 et VideoFrame WebCodecs doivent être disponibles dans la surface CEF Outils web.");
     }
     const composition = normalizeComposition(source);
     const fps = composition.fpsNum / composition.fpsDen;
@@ -1108,34 +1212,48 @@
     if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(frameCount) || frameCount < 1 || frameCount > 36000) {
       throw new Error("Le montage doit durer entre une image et 10 minutes pour être exporté.");
     }
-    const pixels = composition.width * composition.height;
-    const codec = "vp8";
-    const config = {
-      codec,
-      width: composition.width,
-      height: composition.height,
-      bitrate: Math.round(composition.width * composition.height * fps * 0.24),
-      bitrateMode: "variable",
-      framerate: fps,
-      latencyMode: "quality",
-    };
-    const supported = await VideoEncoder.isConfigSupported(config);
-    if (!supported.supported) throw new Error("La surface CEF Outils web ne peut pas encoder cette résolution en VP8.");
+    const outputWidth = options.outputWidth ?? composition.width;
+    const outputHeight = options.outputHeight ?? composition.height;
+    const outputScale = options.renderScale
+      ?? Math.min(outputWidth / composition.width, outputHeight / composition.height);
+    const actualStartUs = Math.round(frameStart * 1000000 * composition.fpsDen / composition.fpsNum);
+    const actualEndUs = Math.round(frameEnd * 1000000 * composition.fpsDen / composition.fpsNum);
+    renderer.setComposition(composition, actualStartUs, {
+      width: outputWidth,
+      height: outputHeight,
+      scale: outputScale,
+    });
+    if (renderer.canvas.width !== outputWidth || renderer.canvas.height !== outputHeight) {
+      throw new Error("Le canvas PixiJS ne correspond pas aux dimensions WebCodecs prévues.");
+    }
+    const encoderConfig = options.encoderConfig || await probeH264Encoder(outputWidth, outputHeight, fps);
+    if (encoderConfig.codec !== baselineH264Codec(outputWidth, outputHeight, fps)
+      || encoderConfig.width !== outputWidth || encoderConfig.height !== outputHeight
+      || encoderConfig.avc?.format !== "annexb") {
+      throw new Error("La configuration WebCodecs H.264 ne correspond pas aux dimensions préparées.");
+    }
 
     let sequence = 0;
-    let bytesTotal = 32;
+    let bytesTotal = 0;
     let pendingBytes = 0;
     let pendingChunks = [];
     let uploadError = null;
     let uploadChain = Promise.resolve();
     let expectedOutputFrame = 0;
-    const ivfHeader = makeIvfHeader(composition.width, composition.height, composition.fpsNum, composition.fpsDen, frameCount);
     const beginUpload = await fetch(uploadUrl + "/start", {
       method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: ivfHeader,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        codec: "h264_annexb",
+        profile: encoderConfig.codec,
+        width: outputWidth,
+        height: outputHeight,
+        fpsNum: composition.fpsNum,
+        fpsDen: composition.fpsDen,
+        frameCount,
+      }),
     });
-    if (!beginUpload.ok) throw new Error("Le flux VP8/IVF temporaire n’a pas pu être initialisé.");
+    if (!beginUpload.ok) throw new Error("Le flux H.264 Annex B temporaire n’a pas pu être initialisé.");
     const sendPending = () => {
       if (!pendingBytes) return;
       const payload = new Uint8Array(pendingBytes);
@@ -1153,7 +1271,7 @@
           headers: { "Content-Type": "application/octet-stream", "X-Sequence": String(currentSequence) },
           body: payload,
         });
-        if (!response.ok) throw new Error("Le flux vidéo temporaire a refusé un bloc VP8.");
+        if (!response.ok) throw new Error("Le flux vidéo temporaire a refusé un bloc H.264.");
       }).catch((error) => { uploadError = error; });
     };
     const encoder = new VideoEncoder({
@@ -1161,30 +1279,20 @@
         if (uploadError) return;
         const frameIndex = Math.round(chunk.timestamp * composition.fpsNum / (1000000 * composition.fpsDen));
         if (!Number.isSafeInteger(frameIndex) || frameIndex !== expectedOutputFrame || frameIndex >= frameCount) {
-          uploadError = new Error("WebCodecs a renvoyé une image VP8 hors ordre ou dupliquée.");
+          uploadError = new Error("WebCodecs a renvoyé une image H.264 hors ordre ou dupliquée.");
           return;
         }
         expectedOutputFrame += 1;
-        const frameHeader = new Uint8Array(12);
-        const frameHeaderView = new DataView(frameHeader.buffer);
-        frameHeaderView.setUint32(0, chunk.byteLength, true);
-        frameHeaderView.setBigUint64(4, BigInt(frameIndex), true);
         const bytes = new Uint8Array(chunk.byteLength);
         chunk.copyTo(bytes);
-        pendingChunks.push(frameHeader);
-        pendingBytes += frameHeader.byteLength;
         pendingChunks.push(bytes);
         pendingBytes += bytes.byteLength;
         bytesTotal += bytes.byteLength;
-        bytesTotal += frameHeader.byteLength;
         if (pendingBytes >= 4 * 1024 * 1024) sendPending();
       },
       error(error) { uploadError = error; },
     });
-    encoder.configure(supported.config);
-    const actualStartUs = Math.round(frameStart * 1000000 * composition.fpsDen / composition.fpsNum);
-    const actualEndUs = Math.round(frameEnd * 1000000 * composition.fpsDen / composition.fpsNum);
-    renderer.setComposition(composition, actualStartUs);
+    encoder.configure(encoderConfig);
     try {
       for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
         if (options.shouldCancel?.()) throw new Error("Rendu annulé.");
@@ -1192,13 +1300,17 @@
         const timestamp = Math.round(frameIndex * 1000000 * composition.fpsDen / composition.fpsNum);
         const frameDuration = Math.round(1000000 * composition.fpsDen / composition.fpsNum);
         const sourceTime = Math.round((frameStart + frameIndex) * 1000000 * composition.fpsDen / composition.fpsNum);
+        const traceFrame = frameIndex < 2 || (frameIndex + 1) % Math.max(1, Math.round(fps * 30)) === 0;
+        if (traceFrame) await options.onFrameStage?.(frameIndex + 1, "seek_started");
         const rendered = await renderer.seekAndRender(sourceTime);
-        if (rendered.width !== composition.width || rendered.height !== composition.height) {
+        if (traceFrame) await options.onFrameStage?.(frameIndex + 1, "seek_completed");
+        if (rendered.width !== outputWidth || rendered.height !== outputHeight) {
           throw new Error("PixiJS a rendu une image dont la résolution ne correspond pas au montage.");
         }
         const frame = new VideoFrame(rendered.canvas, { timestamp, duration: frameDuration });
         encoder.encode(frame, { keyFrame: frameIndex === 0 || frameIndex % Math.max(1, Math.round(fps * 5)) === 0 });
         frame.close();
+        if (traceFrame) await options.onFrameStage?.(frameIndex + 1, "encoded");
         if (encoder.encodeQueueSize > 8) {
           await new Promise((resolve) => encoder.addEventListener("dequeue", resolve, { once: true }));
         }
@@ -1209,7 +1321,7 @@
       }
       await encoder.flush();
       if (uploadError) throw uploadError;
-      if (expectedOutputFrame !== frameCount) throw new Error("WebCodecs n’a pas encodé toutes les images prévues dans le flux VP8.");
+      if (expectedOutputFrame !== frameCount) throw new Error("WebCodecs n’a pas encodé toutes les images prévues en H.264.");
       sendPending();
       await uploadChain;
       if (uploadError) throw uploadError;
@@ -1217,23 +1329,24 @@
       const response = await fetch(uploadUrl + "/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sequence, bytes: bytesTotal }),
+        body: JSON.stringify({ sequence, bytes: bytesTotal, frames: expectedOutputFrame }),
       });
-      if (!response.ok) throw new Error("Le flux VP8 reçu est incomplet; le rendu n’est pas validé.");
+      if (!response.ok) throw new Error("Le flux H.264 reçu est incomplet; le rendu n’est pas validé.");
       return {
-        codec,
-        encoder: supported.config,
+        codec: "h264",
+        bitstreamFormat: "annexb",
+        encoder: encoderConfig,
         frameCount,
         fpsNum: composition.fpsNum,
         fpsDen: composition.fpsDen,
-        width: composition.width,
-        height: composition.height,
+        width: outputWidth,
+        height: outputHeight,
         startUs: actualStartUs,
         endUs: actualEndUs,
         bytes: bytesTotal,
         pixiVersion: renderer.pixiVersion,
         backend: renderer.backend,
-        hardwareAccelerationRequested: supported.config.hardwareAcceleration || "no-preference",
+        hardwareAccelerationRequested: encoderConfig.hardwareAcceleration || "no-preference",
         hardwareAccelerationSelected: "non communiqué par WebCodecs",
       };
     } catch (error) {
@@ -1245,9 +1358,11 @@
   global.TCCompositionRenderer = {
     createCompositionRenderer,
     encodeComposition,
-    makeIvfHeader,
+    baselineH264Codec,
+    probeH264Encoder,
     evaluateProperty,
     normalizeComposition,
     activeVideoClipsAt,
+    videoSourceAudioMuted,
   };
 })(window);

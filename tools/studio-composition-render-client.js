@@ -5,6 +5,7 @@
   const status = document.getElementById("status");
   let cancelRequested = false;
   let cancelPoll = null;
+  let visibilityFailureReported = false;
 
   async function api(route, options = {}) {
     const separator = route.includes("?") ? "&" : "?";
@@ -35,6 +36,18 @@
     if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("WebCodecs VideoEncoder n’est pas disponible dans la surface CEF.");
 
     const bootstrap = await api("/bootstrap");
+    const query = new URLSearchParams(location.search);
+    const renderMode = bootstrap.renderMode;
+    const rendererSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+    if (document.visibilityState !== "visible"
+      || !["tools_iframe", "cef_osr"].includes(renderMode)
+      || query.get("renderMode") !== renderMode
+      || query.get("projectId") !== bootstrap.manifest.project_id
+      || query.get("compositionId") !== bootstrap.manifest.composition_id
+      || query.get("revision") !== String(bootstrap.manifest.revision)
+      || query.get("runId") !== bootstrap.runId) {
+      throw new Error("Le contexte CEF ne correspond pas au mode, au projet ou à la révision du rendu, ou il est masqué.");
+    }
     const renderer = await window.TCCompositionRenderer.createCompositionRenderer(document.getElementById("stage"), {
       onVideoRuntime(clipId, video) {
         const report = (event) => {
@@ -53,19 +66,41 @@
       onError: (error) => { void reportError(error); },
     });
     if (renderer.backend !== "webgl2") throw new Error("Le renderer PixiJS n’utilise pas WebGL 2 dans la surface CEF.");
+    renderer.setComposition(bootstrap.manifest, bootstrap.startUs, {
+      width: bootstrap.renderWidth,
+      height: bootstrap.renderHeight,
+      scale: bootstrap.renderScale,
+    });
+    if (renderer.canvas.width !== bootstrap.renderWidth || renderer.canvas.height !== bootstrap.renderHeight) {
+      throw new Error("Le canvas PixiJS ne correspond pas aux dimensions préparées avant l’encodage.");
+    }
 
+    const encoderConfig = await window.TCCompositionRenderer.probeH264Encoder(
+      bootstrap.renderWidth,
+      bootstrap.renderHeight,
+      bootstrap.manifest.fps_num / bootstrap.manifest.fps_den,
+    );
     await api("/preflight", {
       method: "POST",
       body: JSON.stringify({
         ok: true,
-        surface: "tools_cef",
+        surface: rendererSurface,
+        renderMode,
+        visibilityState: document.visibilityState,
+        projectId: bootstrap.manifest.project_id,
+        compositionId: bootstrap.manifest.composition_id,
+        compositionRevision: bootstrap.manifest.revision,
+        runId: bootstrap.runId,
         pixiVersion: renderer.pixiVersion,
         backend: renderer.backend,
         webglVersion: 2,
-        width: bootstrap.manifest.width,
-        height: bootstrap.manifest.height,
+        width: renderer.canvas.width,
+        height: renderer.canvas.height,
         fpsNum: bootstrap.manifest.fps_num,
         fpsDen: bootstrap.manifest.fps_den,
+        codec: "h264",
+        bitstreamFormat: "annexb",
+        encoder: encoderConfig,
       }),
     });
 
@@ -99,10 +134,21 @@
     }
 
     cancelPoll = setInterval(() => {
+      if (document.visibilityState !== "visible") {
+        cancelRequested = true;
+        if (!visibilityFailureReported) {
+          visibilityFailureReported = true;
+          void api("/error", {
+            method: "POST",
+            body: JSON.stringify({ message: "La surface CEF est devenue masquée pendant le rendu." }),
+          }).catch(() => {});
+        }
+        return;
+      }
       void api("/cancel").then((result) => { cancelRequested = result.cancelled === true; }).catch(() => {});
     }, 150);
 
-    status.textContent = "Rendu PixiJS · WebGL 2 · WebCodecs VP8";
+    status.textContent = `Rendu ${renderMode} · PixiJS · WebGL 2 · WebCodecs H.264`;
     const receipt = await window.TCCompositionRenderer.encodeComposition(
       renderer,
       bootstrap.manifest,
@@ -110,7 +156,14 @@
       {
         startUs: bootstrap.startUs,
         endUs: bootstrap.endUs,
+        outputWidth: bootstrap.renderWidth,
+        outputHeight: bootstrap.renderHeight,
+        renderScale: bootstrap.renderScale,
+        encoderConfig,
         shouldCancel: () => cancelRequested,
+        onFrameStage: async (frame, stage) => {
+          await api("/frame-stage", { method: "POST", body: JSON.stringify({ frame, stage }) });
+        },
         onProgress: (frame, frames) => {
           status.textContent = `Rendu PixiJS · image ${frame} / ${frames}`;
           void api("/progress", { method: "POST", body: JSON.stringify({ frame, frames }) }).catch(() => {});
@@ -119,7 +172,16 @@
     );
     clearInterval(cancelPoll);
     cancelPoll = null;
-    await api("/renderer-result", { method: "POST", body: JSON.stringify({ ...receipt, surface: "tools_cef" }) });
+    await api("/renderer-result", { method: "POST", body: JSON.stringify({
+      ...receipt,
+      surface: rendererSurface,
+      renderMode,
+      visibilityState: document.visibilityState,
+      projectId: bootstrap.manifest.project_id,
+      compositionId: bootstrap.manifest.composition_id,
+      compositionRevision: bootstrap.manifest.revision,
+      runId: bootstrap.runId,
+    }) });
     status.textContent = "Rendu terminé.";
   }
 

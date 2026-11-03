@@ -118,6 +118,8 @@ test("le catalogue de run Desktop rend chaque variante et son rapport consultabl
       assert.ok(files.some((file) => file.kind === kind), `sortie manquante : ${kind}`);
       assert.ok(pipeline.readAudacityRunFile(runId, kind), `fichier non résolu : ${kind}`);
     }
+    const report = pipeline.readAudacityRunFile(runId, "report");
+    assert.equal(report.name, path.basename(report.file));
   } finally {
     if (previousDataDir === undefined) delete process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
     else process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = previousDataDir;

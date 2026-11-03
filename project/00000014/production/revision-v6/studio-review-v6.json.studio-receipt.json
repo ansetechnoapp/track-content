@@ -1,0 +1,676 @@
+{
+  "format": "track-content-studio-review-receipt-v1",
+  "schemaVersion": 1,
+  "status": "in_review",
+  "projectId": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+  "manifestSha256": "8ebafaf9027e775117485a639474d19fd04d591746c925c91cd379130894d3fb",
+  "inputFingerprint": "fd9fd19baf3544526b975a0f66afbbd89dee49968ff2498216154774fb1260a3",
+  "sceneCount": 7,
+  "frameCount": 84,
+  "videoCount": 0,
+  "boardRevision": 119,
+  "canApprove": true,
+  "approvalCurrent": false,
+  "receipts": [
+    {
+      "key": "plan",
+      "status": "already_current",
+      "boardRevision": 118
+    },
+    {
+      "key": "scene-1-frame-1",
+      "status": "already_current",
+      "revisionId": "8114e4cd-0c5c-46ac-a60f-b0c97a0f570d"
+    },
+    {
+      "key": "scene-1-frame-2",
+      "status": "already_current",
+      "revisionId": "0135836b-015f-45ef-8b2d-aca898ad08f1"
+    },
+    {
+      "key": "scene-1-frame-3",
+      "status": "already_current",
+      "revisionId": "88d846a1-bd9c-4460-9db1-12efef970c08"
+    },
+    {
+      "key": "scene-1-frame-4",
+      "status": "already_current",
+      "revisionId": "7af79218-5aa7-4625-ad93-e5fb0a512ad4"
+    },
+    {
+      "key": "scene-1-frame-5",
+      "status": "already_current",
+      "revisionId": "31202c87-e82c-4ee1-b517-e0003f45cdb6"
+    },
+    {
+      "key": "scene-1-frame-6",
+      "status": "already_current",
+      "revisionId": "8d2702ad-14a6-4ba1-8659-748fe1db3b48"
+    },
+    {
+      "key": "scene-1-frame-7",
+      "status": "already_current",
+      "revisionId": "7818f426-0a0f-49ce-b872-9d0c1011fc4e"
+    },
+    {
+      "key": "scene-1-frame-8",
+      "status": "already_current",
+      "revisionId": "125025d9-5309-453f-a176-70372bf8b614"
+    },
+    {
+      "key": "scene-1-frame-9",
+      "status": "already_current",
+      "revisionId": "55de800d-251b-4041-b6ab-637e83546407"
+    },
+    {
+      "key": "scene-1-frame-10",
+      "status": "already_current",
+      "revisionId": "28604a1b-df43-45ac-8320-5d30a5b389f2"
+    },
+    {
+      "key": "scene-1-frame-11",
+      "status": "already_current",
+      "revisionId": "8f313294-00b2-41b4-a637-18676a1d8309"
+    },
+    {
+      "key": "scene-1-frame-12",
+      "status": "already_current",
+      "revisionId": "c48b91b0-3833-477e-98b2-49dc40e7f2cc"
+    },
+    {
+      "key": "scene-2-frame-1",
+      "status": "already_current",
+      "revisionId": "3b588086-7063-412f-a94b-cd9f0e9bd26c"
+    },
+    {
+      "key": "scene-2-frame-2",
+      "status": "already_current",
+      "revisionId": "36626885-8ee9-4589-9667-d8657e7662e9"
+    },
+    {
+      "key": "scene-2-frame-3",
+      "status": "already_current",
+      "revisionId": "8683e716-a82a-4301-bac5-e49eabbe6b97"
+    },
+    {
+      "key": "scene-2-frame-4",
+      "status": "already_current",
+      "revisionId": "961927e0-9ad5-4bb6-9cfc-58f8c95d16cc"
+    },
+    {
+      "key": "scene-2-frame-5",
+      "status": "already_current",
+      "revisionId": "cd2ec790-660a-42e0-bea6-c7d7710d01c1"
+    },
+    {
+      "key": "scene-2-frame-6",
+      "status": "already_current",
+      "revisionId": "07b4e779-b10b-4633-ba91-13e4127466d0"
+    },
+    {
+      "key": "scene-2-frame-7",
+      "status": "already_current",
+      "revisionId": "0dac8aa4-c40b-497d-9e7c-32180562a042"
+    },
+    {
+      "key": "scene-2-frame-8",
+      "status": "already_current",
+      "revisionId": "71ba8193-db77-4d90-90f8-ad6618605ab2"
+    },
+    {
+      "key": "scene-2-frame-9",
+      "status": "already_current",
+      "revisionId": "7a80cc64-117c-4a9e-a7c2-fc7e197bec07"
+    },
+    {
+      "key": "scene-2-frame-10",
+      "status": "already_current",
+      "revisionId": "f64160f6-b2ce-4f73-bccf-15a5c3511164"
+    },
+    {
+      "key": "scene-2-frame-11",
+      "status": "already_current",
+      "revisionId": "9fe8d524-71c6-4dad-a49b-ed7a5df014fc"
+    },
+    {
+      "key": "scene-2-frame-12",
+      "status": "already_current",
+      "revisionId": "c00ac606-e26d-4451-831e-981fec4c6047"
+    },
+    {
+      "key": "scene-3-frame-1",
+      "status": "already_current",
+      "revisionId": "d78cbaf5-b73e-440a-93e7-8081cbc63ae1"
+    },
+    {
+      "key": "scene-3-frame-2",
+      "status": "already_current",
+      "revisionId": "b3b4109b-19cd-4624-a8e7-522170ea297b"
+    },
+    {
+      "key": "scene-3-frame-3",
+      "status": "already_current",
+      "revisionId": "8a95634c-ed29-42ee-b81b-4438e6007121"
+    },
+    {
+      "key": "scene-3-frame-4",
+      "status": "already_current",
+      "revisionId": "54696fd6-c3ff-429e-b6a6-769814200dfb"
+    },
+    {
+      "key": "scene-3-frame-5",
+      "status": "already_current",
+      "revisionId": "5142d551-a5ee-49c2-804e-20c703e70c0c"
+    },
+    {
+      "key": "scene-3-frame-6",
+      "status": "already_current",
+      "revisionId": "96d961eb-dbe3-4fc2-8180-ba8e6e9ae446"
+    },
+    {
+      "key": "scene-3-frame-7",
+      "status": "already_current",
+      "revisionId": "4610ea76-1fdc-4e07-ad10-f7c6415b24dc"
+    },
+    {
+      "key": "scene-3-frame-8",
+      "status": "already_current",
+      "revisionId": "f1ef8447-77c6-48bc-b93c-d2afbdb1c5fe"
+    },
+    {
+      "key": "scene-3-frame-9",
+      "status": "already_current",
+      "revisionId": "507745ac-a542-4be0-b53c-613b6c335fe9"
+    },
+    {
+      "key": "scene-3-frame-10",
+      "status": "already_current",
+      "revisionId": "3367eaa6-d982-4f87-b90a-cb06624e8a21"
+    },
+    {
+      "key": "scene-3-frame-11",
+      "status": "already_current",
+      "revisionId": "412165ad-0786-4171-b4df-dd5b454d63f9"
+    },
+    {
+      "key": "scene-3-frame-12",
+      "status": "already_current",
+      "revisionId": "093e8a81-57bc-4ae0-a660-26b4e73eacda"
+    },
+    {
+      "key": "scene-4-frame-1",
+      "status": "already_current",
+      "revisionId": "e30a90fd-9d49-4dbb-b976-4ecfebc4f795"
+    },
+    {
+      "key": "scene-4-frame-2",
+      "status": "already_current",
+      "revisionId": "d27bf32b-cfcc-4ebd-bb00-88e11636bfae"
+    },
+    {
+      "key": "scene-4-frame-3",
+      "status": "already_current",
+      "revisionId": "af3b16a7-95ce-406f-9e8c-d0a6d8d9d541"
+    },
+    {
+      "key": "scene-4-frame-4",
+      "status": "already_current",
+      "revisionId": "dd9d0057-de64-43cf-9785-17cbda947de9"
+    },
+    {
+      "key": "scene-4-frame-5",
+      "status": "already_current",
+      "revisionId": "0b052cfa-4c97-4a2d-8f88-498a8e3c452e"
+    },
+    {
+      "key": "scene-4-frame-6",
+      "status": "already_current",
+      "revisionId": "be500131-160d-485d-8eb8-6a807f1cf8da"
+    },
+    {
+      "key": "scene-4-frame-7",
+      "status": "already_current",
+      "revisionId": "fa009df5-81cf-4a77-bc42-8e23cde88f50"
+    },
+    {
+      "key": "scene-4-frame-8",
+      "status": "already_current",
+      "revisionId": "2841beae-2c0e-4eb2-bcfa-4da6175dfe14"
+    },
+    {
+      "key": "scene-4-frame-9",
+      "status": "already_current",
+      "revisionId": "6a60b406-6544-447c-893b-3993d8fb77f1"
+    },
+    {
+      "key": "scene-4-frame-10",
+      "status": "already_current",
+      "revisionId": "0468aa09-e611-4ba5-8e63-d97d4bb7cea0"
+    },
+    {
+      "key": "scene-4-frame-11",
+      "status": "already_current",
+      "revisionId": "26922ee3-d3b4-40b1-b773-23e613b36f64"
+    },
+    {
+      "key": "scene-4-frame-12",
+      "status": "already_current",
+      "revisionId": "1823282b-f292-4790-91b2-3826c3dae7a1"
+    },
+    {
+      "key": "scene-5-frame-1",
+      "status": "already_current",
+      "revisionId": "f4886177-5370-49f5-b130-3f0ea7f25367"
+    },
+    {
+      "key": "scene-5-frame-2",
+      "status": "already_current",
+      "revisionId": "92a84b4e-ce01-4a50-bff8-4a61d4568e21"
+    },
+    {
+      "key": "scene-5-frame-3",
+      "status": "already_current",
+      "revisionId": "4438190c-0c4d-4d34-bbba-fcbae0a1fa8e"
+    },
+    {
+      "key": "scene-5-frame-4",
+      "status": "already_current",
+      "revisionId": "5923ef34-c53c-43ea-8b9d-168b7ad8e850"
+    },
+    {
+      "key": "scene-5-frame-5",
+      "status": "already_current",
+      "revisionId": "1474e129-b056-42c8-a309-7185c5d4bd0b"
+    },
+    {
+      "key": "scene-5-frame-6",
+      "status": "already_current",
+      "revisionId": "1032ff5b-4ecb-47ee-857e-5f7805887c71"
+    },
+    {
+      "key": "scene-5-frame-7",
+      "status": "already_current",
+      "revisionId": "94ab0f39-5366-4a4e-b803-9051a670d53b"
+    },
+    {
+      "key": "scene-5-frame-8",
+      "status": "already_current",
+      "revisionId": "6a793a95-f936-47b0-9511-6c384647d271"
+    },
+    {
+      "key": "scene-5-frame-9",
+      "status": "already_current",
+      "revisionId": "06a0a39c-aaad-4f1f-9593-8b1d73dda61c"
+    },
+    {
+      "key": "scene-5-frame-10",
+      "status": "already_current",
+      "revisionId": "4d461167-0946-455b-a85b-4e688b1b5a1a"
+    },
+    {
+      "key": "scene-5-frame-11",
+      "status": "already_current",
+      "revisionId": "01f59362-0e0e-49eb-a46a-b24751912438"
+    },
+    {
+      "key": "scene-5-frame-12",
+      "status": "already_current",
+      "revisionId": "350b13bd-02ee-4210-809b-e07a45927a3c"
+    },
+    {
+      "key": "scene-6-frame-1",
+      "status": "already_current",
+      "revisionId": "b20a8cad-6ad6-46c4-9164-ba1e3647a9e8"
+    },
+    {
+      "key": "scene-6-frame-2",
+      "status": "already_current",
+      "revisionId": "bae04bcf-7da9-4369-b493-90d944c67c83"
+    },
+    {
+      "key": "scene-6-frame-3",
+      "status": "already_current",
+      "revisionId": "8dc5cad7-ed39-46eb-afcd-29b2c76fab2e"
+    },
+    {
+      "key": "scene-6-frame-4",
+      "status": "already_current",
+      "revisionId": "862d8610-55ca-4832-adc5-85ef6fc4d0f0"
+    },
+    {
+      "key": "scene-6-frame-5",
+      "status": "already_current",
+      "revisionId": "85f62779-a1f7-4982-b3fb-67a0929780fa"
+    },
+    {
+      "key": "scene-6-frame-6",
+      "status": "already_current",
+      "revisionId": "20c27178-aa75-43ae-a597-24b4dba5e499"
+    },
+    {
+      "key": "scene-6-frame-7",
+      "status": "already_current",
+      "revisionId": "1e92fcca-b303-4d65-8cfe-e44e2d5e9f69"
+    },
+    {
+      "key": "scene-6-frame-8",
+      "status": "already_current",
+      "revisionId": "2f4aa56f-6a72-4723-8ca5-58f43efb5afd"
+    },
+    {
+      "key": "scene-6-frame-9",
+      "status": "already_current",
+      "revisionId": "f432524c-1e08-49c8-90e2-86656bebe208"
+    },
+    {
+      "key": "scene-6-frame-10",
+      "status": "already_current",
+      "revisionId": "b3c0f0ee-c60b-4786-bcff-bbce9a5eeec3"
+    },
+    {
+      "key": "scene-6-frame-11",
+      "status": "already_current",
+      "revisionId": "1c0cc443-ec28-4bbb-bcae-5f1547b7eb02"
+    },
+    {
+      "key": "scene-6-frame-12",
+      "status": "already_current",
+      "revisionId": "aa666893-e65f-4e6b-ace6-99a73e3c16cc"
+    },
+    {
+      "key": "scene-7-frame-1",
+      "status": "already_current",
+      "revisionId": "d09a153f-e46f-4cec-9535-31f7388687cf"
+    },
+    {
+      "key": "scene-7-frame-2",
+      "status": "already_current",
+      "revisionId": "59256f5d-7892-43b1-949f-6c9fd1ac0d96"
+    },
+    {
+      "key": "scene-7-frame-3",
+      "status": "already_current",
+      "revisionId": "c7df8fea-c741-463f-a70d-34d9c7be367d"
+    },
+    {
+      "key": "scene-7-frame-4",
+      "status": "already_current",
+      "revisionId": "5817872d-f9ab-4bf8-9200-202a2be49a4c"
+    },
+    {
+      "key": "scene-7-frame-5",
+      "status": "already_current",
+      "revisionId": "5f46077e-8026-428b-ade6-4cb1c9f74ff1"
+    },
+    {
+      "key": "scene-7-frame-6",
+      "status": "already_current",
+      "revisionId": "03c91277-0326-415a-aefd-0f40335e4feb"
+    },
+    {
+      "key": "scene-7-frame-7",
+      "status": "already_current",
+      "revisionId": "9a4bae1d-54bb-4df8-b80b-e3bf10c0525f"
+    },
+    {
+      "key": "scene-7-frame-8",
+      "status": "already_current",
+      "revisionId": "3b4f2202-59a3-4d14-9332-83384aabcec3"
+    },
+    {
+      "key": "scene-7-frame-9",
+      "status": "already_current",
+      "revisionId": "7b8087a4-3307-47d6-b690-b8b14e171e2f"
+    },
+    {
+      "key": "scene-7-frame-10",
+      "request_id": "29f169f5-63f0-47d6-9e51-2cc5f15d4817",
+      "result": {
+        "receipt": {
+          "board_revision": 119,
+          "frame_id": "0a2bbf69-ad0e-443c-966f-94411b1e56a2",
+          "presented": true,
+          "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+          "request_id": "29f169f5-63f0-47d6-9e51-2cc5f15d4817",
+          "revision": {
+            "agent_id": "qoder",
+            "claim_id": null,
+            "created_at_ms": 1793548336401,
+            "decision_status": "proposed",
+            "frame_id": "0a2bbf69-ad0e-443c-966f-94411b1e56a2",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Frame 2274 (37.90 s) — L'INERTIE, impact et fissure.",
+            "mime_type": "image/png",
+            "motion_plan": "Frappe 37,73 s : secousse de 12 px sur la poussée continue, rotation −1,2° tenue jusqu'à la coupe ; la fissure s'ouvre dans l'espace naturel R–T du mot, jamais au milieu d'une lettre.",
+            "origin": "agent",
+            "previous_revision_id": "7ab9ee41-e325-49c1-805a-7951f38686f0",
+            "relative_path": "production/design-frames/0a2bbf69-ad0e-443c-966f-94411b1e56a2/10498891-6b1e-4b44-a52b-7d9a4fddf73b.png",
+            "response_explanation": null,
+            "revision_id": "10498891-6b1e-4b44-a52b-7d9a4fddf73b",
+            "revision_number": 3,
+            "sha256": "0dffe175113c59f6d5d69c1810c3d7ae03f7918d33fc808d8dbd11afd77e3c06",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000014\\production\\design-frames\\0a2bbf69-ad0e-443c-966f-94411b1e56a2\\10498891-6b1e-4b44-a52b-7d9a4fddf73b.png",
+            "visual_rationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+            "width": 1080
+          },
+          "scene_id": "6134501b-b3e9-4bd0-ae94-68c24f3466d8",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "scene-7-frame-11",
+      "status": "already_current",
+      "revisionId": "50698036-2327-4f94-b9f3-bc5a93b8c351"
+    },
+    {
+      "key": "scene-7-frame-12",
+      "status": "already_current",
+      "revisionId": "7d9b73ae-263a-46f2-8874-afeb7504a17f"
+    }
+  ],
+  "reveal": {
+    "completed_at_ms": 1793548337619,
+    "effect_verification_required": false,
+    "expires_at_ms": 1793548352556,
+    "request_id": "41bf13d2-3b2c-4077-9571-bdbc01e39f66",
+    "requested_at_ms": 1793548337556,
+    "result": {
+      "ok": true,
+      "value": {
+        "disposition": "deferred",
+        "state": {
+          "browser_discovery": "browser cdp",
+          "browser_profiles": {
+            "active_session_id": "default",
+            "runtime": {
+              "active_page_id": 1,
+              "active_target_id": null,
+              "attempt_log_directory": null,
+              "background_ready": false,
+              "background_requested": true,
+              "closing_error": "Index de restauration CEF dupliqué ou inattendu; cette page est refusée.",
+              "controlled": false,
+              "controller_connected": false,
+              "controller_error": null,
+              "controller_target_id": null,
+              "error": "Index de restauration CEF dupliqué ou inattendu; cette page est refusée.",
+              "generation": 1,
+              "ipc_connected": false,
+              "local_tools_menu_open": false,
+              "occlusion_rect_dip": null,
+              "page_view_attached": false,
+              "pages": [
+                {
+                  "page_id": 1,
+                  "session_id": "default",
+                  "target_id": null,
+                  "title": ""
+                }
+              ],
+              "pending_open": false,
+              "pending_snapshot_load": false,
+              "pending_startup_pages": 8,
+              "presentation_evidence": "native_window_state_only",
+              "presentation_phase": "hidden",
+              "presentation_revision": 0,
+              "process_alive": false,
+              "process_id": null,
+              "restore_on_next_open": false,
+              "restore_tabs_enabled": true,
+              "restoring": false,
+              "retry_available": true,
+              "runtime_identity": {
+                "cef": "154.0.34",
+                "chromium": "154.0.8037.98",
+                "files": {
+                  "libcef.dll": "66397adf92e7a9265e50d89e14d16fdf00f34b96bec35aca8099e16658e80534",
+                  "track-content-browser.dll": "4402214c854cdf3ae03f926f0631533653e989aa007b085d040365374b0141d8",
+                  "track-content-browser.exe": "cddab4dccb6c4d0ac01416864a9db5a021341514bb66570fa9716ce0a56a935c"
+                },
+                "protocol_version": 7,
+                "root": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\1a17863bb2c19a591784969a04b7d519828f7dac8cd12cabb52adad01a61f095\\runtime\\cef\\154.0.34"
+              },
+              "runtime_identity_validation": "verified",
+              "snapshot_restore_generation": null,
+              "startup_generation": null,
+              "state": "stopped",
+              "status": "Index de restauration CEF dupliqué ou inattendu; cette page est refusée.",
+              "tab_actions_locked": false,
+              "tab_lock_reasons": [],
+              "trigger_rect_dip": null,
+              "view_created": false,
+              "viewport_visible": false,
+              "workspace_active": false
+            },
+            "sessions": [
+              {
+                "id": "default",
+                "name": "Personnel"
+              },
+              {
+                "id": "5414d39d-440f-4b6f-a661-9483465e1ad3",
+                "name": "Recherche B-roll"
+              },
+              {
+                "id": "8039679e-14b2-4fe4-80ce-341fbb6e70af",
+                "name": "test"
+              }
+            ],
+            "startup_request": {
+              "address_edited": false,
+              "flow_mode": true,
+              "open_requested": false,
+              "pending_navigation": false,
+              "restore_snapshot_requested": false,
+              "restore_tabs_enabled": true
+            }
+          },
+          "browser_surface": "tools",
+          "browser_workspaces": {
+            "hyperframes_studio": {
+              "checking": false,
+              "connected": true,
+              "error": null,
+              "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+              "starting": false,
+              "url": "http://localhost:13016/#project/hyperframes?v=1&t=0&tab=design&rc=0"
+            },
+            "hyperframes_target_id": "2D2DDAE863456AEE1301C343D0290D7F",
+            "tools": {
+              "document_loaded": true,
+              "project_context_resolved": true,
+              "session_probe": null,
+              "session_ready": true,
+              "status": "Synchronisation des documents avant surface-change…",
+              "url": "http://127.0.0.1:3100/tools?projectId=projet-33d9a771-485a-485a-ad2b-e2cfff921104&tool=reuse"
+            },
+            "tools_target_id": "F1A018013EBEB69A13240B75695ACCC6"
+          },
+          "business_catalog": "agent capabilities",
+          "destination": "browser",
+          "draft_id": "6B51DAEF-6F73-4014-9145-EA874FA6C492",
+          "error": null,
+          "live_contract_revision": 1,
+          "media_import_busy": false,
+          "module_id": null,
+          "notice": "Projet actif : 60 secondes pour commencer · liaison CapCut vérifiée.",
+          "panel": {
+            "dock": "right",
+            "tab": "browser",
+            "visible": false
+          },
+          "pending_browser_surface": null,
+          "pending_destination": "editing-studio",
+          "primary_section_popup_open": false,
+          "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+          "project_title": "60 secondes pour commencer",
+          "reference_id": null,
+          "screen": "browser",
+          "studio": {
+            "approval_current": false,
+            "board_revision": 118,
+            "design_board_columns": 6,
+            "design_board_open": true,
+            "design_revision_id": "8114e4cd-0c5c-46ac-a60f-b0c97a0f570d",
+            "main_view": "frame",
+            "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+            "render_id": "",
+            "version_id": "",
+            "view": "design"
+          },
+          "tabs": [
+            {
+              "browser_surface": null,
+              "module_id": null,
+              "reference_id": null,
+              "screen": "editing-studio"
+            },
+            {
+              "browser_surface": null,
+              "module_id": null,
+              "reference_id": null,
+              "screen": "home"
+            },
+            {
+              "browser_surface": "tools",
+              "module_id": null,
+              "reference_id": null,
+              "screen": "browser"
+            }
+          ],
+          "timeline": {
+            "composition_id": null,
+            "dirty": false,
+            "playhead_us": 0,
+            "revision": null,
+            "saving": false,
+            "selected_clip_id": null,
+            "start_seconds": 0,
+            "zoom": 1
+          },
+          "timeline_share_selection": {
+            "enabled": false,
+            "snapshot": null,
+            "targets": []
+          },
+          "viewport": {
+            "height_points": 820,
+            "pixels_per_point": 1,
+            "width_points": 1280
+          },
+          "worker_active": false
+        }
+      }
+    },
+    "result_state": "completed",
+    "schema_version": 1,
+    "session_id": "57244c64-fcd1-4824-a44a-2ec5cf919551",
+    "session_live": true,
+    "started_at_ms": 1793548337579,
+    "status": "completed"
+  },
+  "completedAt": "2026-11-01T15:52:18.069Z"
+}

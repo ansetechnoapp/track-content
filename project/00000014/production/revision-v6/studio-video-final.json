@@ -1,0 +1,15 @@
+{
+ "format": "track-content-studio-review-v2",
+ "schemaVersion": 2,
+ "projectId": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+ "agentId": "qoder",
+ "view": "video",
+ "scenes": [],
+ "videos": [
+  {
+   "name": "60 secondes pour commencer v6 final",
+   "path": "production/canvas-webcodecs/renders/ccf761f4-8107-4f21-a4d0-10844dcfaebe-final.mp4",
+   "sha256": "44a8da0c714144c792a67bee97e88d229b7d770fd504202c0d3dd123a515405d"
+  }
+ ]
+}

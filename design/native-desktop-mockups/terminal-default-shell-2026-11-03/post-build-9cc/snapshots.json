@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:/Users/kevin/Allproject/track_content/native/track-content-desktop/target/agent-updates/9cc81059d521a348d942dfdd4cbdd6ba0ccde034068edc1fb1502ff0394c75ac/track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "executableSha256": "bcd2fdd94517fd555d23e6ac4bd0f3fc900b114f9ef4bf74800cab43521880cc",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-GuraHS",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-terminal",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\terminal-default-shell-2026-11-03\\post-build-9cc\\editing-studio-terminal.png",
+      "sha256": "77772c3aac1e6129fa1ea996c8e229225c4cef0d225e750109202a9ea6975ef3",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

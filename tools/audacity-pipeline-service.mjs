@@ -861,7 +861,10 @@ export async function approveAudacityRun(runId, { variantProfile = null, audioAp
 function resolveRunFile(run, kind) {
   const directory = runRoot(run);
   if (kind === "manifest") return { file: path.join(directory, "manifeste.json"), name: "manifeste.json", mime: "application/json" };
-  if (kind === "report") return { file: path.join(directory, run.variants[0]?.reportFile || "rapport-naturelle.json"), name: "rapport.json", mime: "application/json" };
+  if (kind === "report") {
+    const reportFile = run.variants[0]?.reportFile || "rapport-naturelle.json";
+    return { file: path.join(directory, reportFile), name: reportFile, mime: "application/json" };
+  }
   const reportMatch = /^report-([a-z]+)$/.exec(String(kind));
   if (reportMatch) {
     const variant = run.variants.find((item) => item.profile === reportMatch[1]);

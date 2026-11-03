@@ -32,6 +32,8 @@ Un brief ou storyboard existant sert de point de reprise. Une correction précis
 
 Le choix du moteur se lit dans le fichier 08, pas dans le nom historique de ce skill, celui d'un outil, un manifeste ancien ou un exemple de référence. Le guide d'exécution et le registre des scripts définissent les commandes réellement supportées.
 
+Dans **Studio → Texte & audio**, HyperFrames est une cible explicite de composition, chargée depuis le runtime Desktop épinglé à 0.8.41. Lire le contrat Studio décrit dans [08 — moteur et historique](../../../memory/agents/08-remotion-hyperframes.md) avant d’activer cette cible. L’adaptateur refuse les fonctions qu’il ne sait pas préserver; il ne remplace jamais un rendu demandé par PixiJS. Le smoke synthétique du runtime installé passe; la qualification d’une composition représentative et la revue visuelle native restent distinctes et ouvertes.
+
 ## Portée des références conservées
 
 Les fichiers `references/brief-format.md`, `storyboard-format.md` et `review-loop.md` peuvent éclairer des documents historiques. Les routes, procédures d'installation, workers et contrats HTML contenus dans les autres références sont des traces du workflow HyperFrames. Pour une nouvelle direction artistique ou une revue de qualité, charger les références de motion-design.

@@ -2,9 +2,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-use super::{Composition, TextAlignment, TextClip};
+use super::composition::{Composition, MAX_COMPOSITION_DURATION_US, TextAlignment, TextClip};
+use super::creative_system::{
+    CreativeDirection, MAX_MOTION_ELEMENTS, MotionAnchorKind, MotionElement,
+    deserialize_motion_elements, validate_creative_direction, validate_motion_budget_for_profile,
+    validate_motion_element, validate_motion_element_against,
+};
 
-pub const TEXT_AUDIO_SCHEMA_VERSION: u32 = 1;
+pub const TEXT_AUDIO_SCHEMA_VERSION: u32 = 2;
 pub const MAX_SCRIPT_CHARS: usize = 200_000;
 pub const MAX_TEXT_AUDIO_PASSAGES: usize = 10_000;
 pub const MAX_TEXT_AUDIO_ITEMS: usize = 50_000;
@@ -27,6 +32,10 @@ pub struct TextAudioStudio {
     pub audio: Vec<AudioTreatment>,
     #[serde(default)]
     pub reviews: Vec<ReviewRecord>,
+    #[serde(default)]
+    pub creative: CreativeDirection,
+    #[serde(default, deserialize_with = "deserialize_motion_elements")]
+    pub motion_elements: Vec<MotionElement>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -369,6 +378,29 @@ pub enum TextAudioEdit {
     SetScript {
         text: String,
     },
+    AddTextClip {
+        clip: TextClip,
+        #[serde(default)]
+        treatment: Option<TextTreatment>,
+    },
+    UpdateTextClip {
+        clip: TextClip,
+    },
+    RemoveTextClip {
+        clip_id: String,
+    },
+    AddMotionElement {
+        element: MotionElement,
+    },
+    UpdateMotionElement {
+        element: MotionElement,
+    },
+    RemoveMotionElement {
+        element_id: String,
+    },
+    SetCreativeDirection {
+        direction: CreativeDirection,
+    },
     UpsertPassage {
         passage: TextPassage,
     },
@@ -450,6 +482,124 @@ impl Composition {
         })
     }
 
+    fn upsert_text_clip(&mut self, clip: &TextClip, require_existing: bool) -> Result<(), String> {
+        if clip.clip_id.trim().is_empty() || clip.clip_id.len() > 160 {
+            return Err(
+                "L’identifiant du clip texte est obligatoire (160 caractères maximum).".into(),
+            );
+        }
+        if self
+            .video_clips
+            .iter()
+            .any(|item| item.clip_id == clip.clip_id)
+            || self
+                .image_clips
+                .iter()
+                .any(|item| item.clip_id == clip.clip_id)
+            || self
+                .audio_clips
+                .iter()
+                .any(|item| item.clip_id == clip.clip_id)
+        {
+            return Err(format!(
+                "L’identifiant « {} » est déjà utilisé par un autre type de clip.",
+                clip.clip_id
+            ));
+        }
+        if !self
+            .tracks
+            .iter()
+            .any(|track| track.track_id == clip.track_id)
+        {
+            return Err("Le clip texte pointe vers une piste absente de la composition.".into());
+        }
+        if clip.start_us < 0
+            || clip.duration_us <= 0
+            || clip.start_us.saturating_add(clip.duration_us) > MAX_COMPOSITION_DURATION_US
+        {
+            return Err("Les bornes de durée du clip texte sont invalides.".into());
+        }
+        check_text_length(&clip.text, 20_000, "Le texte du clip")?;
+        let existing_text_clip = self
+            .text_clips
+            .iter()
+            .any(|item| item.clip_id == clip.clip_id);
+        if require_existing && !existing_text_clip {
+            return Err(format!(
+                "Le clip texte « {} » n’existe pas; utilisez add_text_clip.",
+                clip.clip_id
+            ));
+        }
+        if !require_existing && existing_text_clip {
+            return Err(format!(
+                "Le clip texte « {} » existe déjà; utilisez update_text_clip pour le modifier.",
+                clip.clip_id
+            ));
+        }
+        if let Some(existing) = self
+            .text_clips
+            .iter_mut()
+            .find(|item| item.clip_id == clip.clip_id)
+        {
+            *existing = clip.clone();
+        } else {
+            self.text_clips.push(clip.clone());
+        }
+        Ok(())
+    }
+
+    fn remove_text_clip(&mut self, clip_id: &str) -> Result<serde_json::Value, String> {
+        if !self.text_clips.iter().any(|clip| clip.clip_id == clip_id) {
+            return Err("Ce clip texte n’existe pas.".into());
+        }
+        if self
+            .sequences
+            .iter()
+            .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+        {
+            return Err(
+                "Ce clip texte appartient à une séquence narrative; retirez-le d’abord de la séquence.".into(),
+            );
+        }
+        self.text_clips.retain(|clip| clip.clip_id != clip_id);
+        self.text_audio
+            .treatments
+            .retain(|treatment| treatment.clip_id != clip_id);
+        self.text_audio
+            .decorations
+            .retain(|decoration| decoration.clip_id != clip_id);
+        self.text_audio
+            .animations
+            .retain(|animation| animation.clip_id != clip_id);
+        self.text_audio.motion_elements.retain(|element| {
+            element.anchor.kind != MotionAnchorKind::Clip
+                || element.anchor.clip_id.as_deref() != Some(clip_id)
+        });
+        self.keyframes.retain(|key| key.clip_id != clip_id);
+        for passage in &mut self.text_audio.passages {
+            if passage
+                .linked_clip_ids
+                .iter()
+                .any(|linked| linked == clip_id)
+            {
+                passage.linked_clip_ids.retain(|linked| linked != clip_id);
+                passage.timeline_outdated = true;
+                if !passage
+                    .timeline_changed_clip_ids
+                    .iter()
+                    .any(|changed| changed == clip_id)
+                {
+                    passage.timeline_changed_clip_ids.push(clip_id.to_owned());
+                }
+                if passage.review_state == PassageReviewState::Reviewed {
+                    passage.review_state = PassageReviewState::NeedsReview;
+                }
+            }
+        }
+        self.normalize_linked_clip_groups();
+        Ok(serde_json::json!({"deleted": clip_id}))
+    }
+
     pub fn apply_text_audio_edits(
         &mut self,
         edits: &[TextAudioEdit],
@@ -500,6 +650,105 @@ impl Composition {
                     }
                 }
                 Ok(serde_json::json!({"script_revision": self.text_audio.script_revision}))
+            }
+            TextAudioEdit::AddTextClip { clip, treatment } => {
+                let mut candidate = self.clone();
+                candidate.upsert_text_clip(clip, false)?;
+                if let Some(treatment) = treatment {
+                    if treatment.clip_id != clip.clip_id {
+                        return Err(
+                            "Le traitement textuel doit viser le clip texte qu’il accompagne."
+                                .into(),
+                        );
+                    }
+                    upsert_by(
+                        &mut candidate.text_audio.treatments,
+                        treatment.clone(),
+                        |item| item.clip_id.clone(),
+                        MAX_TEXT_AUDIO_ITEMS,
+                        "traitements texte",
+                    )?;
+                }
+                *self = candidate;
+                Ok(serde_json::json!({"clip_id": clip.clip_id, "created": true}))
+            }
+            TextAudioEdit::UpdateTextClip { clip } => {
+                self.upsert_text_clip(clip, true)?;
+                Ok(serde_json::json!({"clip_id": clip.clip_id, "updated": true}))
+            }
+            TextAudioEdit::RemoveTextClip { clip_id } => self.remove_text_clip(clip_id),
+            TextAudioEdit::AddMotionElement { element } => {
+                validate_motion_element(element)?;
+                validate_motion_element_against(self, element)?;
+                if self.text_audio.motion_elements.len() >= MAX_MOTION_ELEMENTS {
+                    return Err(format!(
+                        "L’atelier atteint la limite de {MAX_MOTION_ELEMENTS} éléments de motion design."
+                    ));
+                }
+                if self
+                    .text_audio
+                    .motion_elements
+                    .iter()
+                    .any(|existing| existing.element_id == element.element_id)
+                {
+                    return Err(format!(
+                        "L’élément de motion design « {} » existe déjà.",
+                        element.element_id
+                    ));
+                }
+                self.text_audio.motion_elements.push(element.clone());
+                if let Err(error) = validate_motion_budget_for_profile(
+                    &self.text_audio.motion_elements,
+                    self.text_audio.creative.cost_profile,
+                ) {
+                    self.text_audio.motion_elements.pop();
+                    return Err(error);
+                }
+                Ok(serde_json::json!({"element_id": element.element_id, "created": true}))
+            }
+            TextAudioEdit::UpdateMotionElement { element } => {
+                validate_motion_element(element)?;
+                validate_motion_element_against(self, element)?;
+                let index = self
+                    .text_audio
+                    .motion_elements
+                    .iter()
+                    .position(|existing| existing.element_id == element.element_id)
+                    .ok_or_else(|| {
+                        format!(
+                            "L’élément de motion design « {} » n’existe pas; utilisez add_motion_element.",
+                            element.element_id
+                        )
+                    })?;
+                let previous =
+                    std::mem::replace(&mut self.text_audio.motion_elements[index], element.clone());
+                if let Err(error) = validate_motion_budget_for_profile(
+                    &self.text_audio.motion_elements,
+                    self.text_audio.creative.cost_profile,
+                ) {
+                    self.text_audio.motion_elements[index] = previous;
+                    return Err(error);
+                }
+                Ok(serde_json::json!({"element_id": element.element_id, "updated": true}))
+            }
+            TextAudioEdit::RemoveMotionElement { element_id } => {
+                let before = self.text_audio.motion_elements.len();
+                self.text_audio
+                    .motion_elements
+                    .retain(|existing| existing.element_id != *element_id);
+                if before == self.text_audio.motion_elements.len() {
+                    return Err("Cet élément de motion design n’existe pas.".into());
+                }
+                Ok(serde_json::json!({"deleted": element_id}))
+            }
+            TextAudioEdit::SetCreativeDirection { direction } => {
+                validate_creative_direction(direction)?;
+                validate_motion_budget_for_profile(
+                    &self.text_audio.motion_elements,
+                    direction.cost_profile,
+                )?;
+                self.text_audio.creative = direction.clone();
+                Ok(serde_json::json!({"creative_direction_updated": true}))
             }
             TextAudioEdit::UpsertPassage { passage } => {
                 validate_passage(passage)?;
@@ -1048,6 +1297,59 @@ impl Composition {
                 }
             }
         }
+        for element in &self.text_audio.motion_elements {
+            let anchored_passage = match element.anchor.kind {
+                MotionAnchorKind::Passage => {
+                    element.anchor.passage_id.as_deref().and_then(|passage_id| {
+                        self.text_audio
+                            .passages
+                            .iter()
+                            .find(|passage| passage.passage_id == passage_id)
+                    })
+                }
+                MotionAnchorKind::Token => {
+                    element.anchor.token_id.as_deref().and_then(|token_id| {
+                        self.text_audio.passages.iter().find(|passage| {
+                            passage
+                                .tokens
+                                .iter()
+                                .any(|token| token.token_id == token_id)
+                        })
+                    })
+                }
+                _ => None,
+            };
+            if let Some(passage) = anchored_passage
+                && (passage.source_outdated || passage.timeline_outdated)
+            {
+                diagnostic(
+                    &mut diagnostics,
+                    "motion_element_anchor_outdated",
+                    "warning",
+                    &element.element_id,
+                    passage.start_us,
+                    passage.end_us,
+                    "L’élément suit un passage dont la synchronisation doit être revue.",
+                );
+            }
+            if element.anchor.kind == MotionAnchorKind::Clip
+                && element
+                    .anchor
+                    .clip_id
+                    .as_deref()
+                    .is_some_and(|clip_id| !clip_exists(clip_id))
+            {
+                diagnostic(
+                    &mut diagnostics,
+                    "motion_element_clip_missing",
+                    "warning",
+                    &element.element_id,
+                    0,
+                    0,
+                    "Le clip ancré à cet élément de motion design n’existe plus.",
+                );
+            }
+        }
         diagnostics.extend(text_layout_diagnostics(self));
         diagnostics
     }
@@ -1099,6 +1401,21 @@ impl Composition {
 
     pub fn validate_text_audio(&self) -> Result<(), String> {
         check_text_length(&self.text_audio.script, MAX_SCRIPT_CHARS, "Le script")?;
+        validate_creative_direction(&self.text_audio.creative)?;
+        validate_motion_budget_for_profile(
+            &self.text_audio.motion_elements,
+            self.text_audio.creative.cost_profile,
+        )?;
+        let mut motion_element_ids = HashSet::new();
+        for element in &self.text_audio.motion_elements {
+            if !motion_element_ids.insert(element.element_id.as_str()) {
+                return Err(
+                    "Chaque élément de motion design doit conserver un identifiant unique.".into(),
+                );
+            }
+            validate_motion_element(element)?;
+            validate_motion_element_against(self, element)?;
+        }
         if self.text_audio.passages.len() > MAX_TEXT_AUDIO_PASSAGES
             || self.text_audio.treatments.len() > MAX_TEXT_AUDIO_ITEMS
             || self.text_audio.decorations.len() > MAX_TEXT_AUDIO_ITEMS
@@ -1490,7 +1807,7 @@ fn validate_animation(animation: &TextAnimation) -> Result<(), String> {
     Ok(())
 }
 
-fn valid_text_color(color: &str) -> bool {
+pub(crate) fn valid_text_color(color: &str) -> bool {
     let value = color.strip_prefix('#').unwrap_or(color);
     matches!(value.len(), 6 | 8) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -1938,5 +2255,427 @@ mod tests {
             composition.text_audio.passages[0].review_state,
             PassageReviewState::NeedsReview
         );
+    }
+
+    fn sample_text_clip(clip_id: &str, start_us: i64) -> TextClip {
+        TextClip {
+            clip_id: clip_id.into(),
+            track_id: "track-1".into(),
+            start_us,
+            duration_us: 1_000_000,
+            text: "Titre".into(),
+            font_size_px: 64.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 20.0,
+            alignment: TextAlignment::Center,
+            bold: true,
+        }
+    }
+
+    #[test]
+    fn add_text_clip_creates_clip_and_treatment_atomically() {
+        let mut composition = Composition::blank("project", "Création texte");
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: Some(TextTreatment::neutral_for_clip("title-1")),
+            }])
+            .unwrap();
+        assert!(
+            composition
+                .text_clips
+                .iter()
+                .any(|clip| clip.clip_id == "title-1")
+        );
+        assert!(
+            composition
+                .text_audio
+                .treatments
+                .iter()
+                .any(|treatment| treatment.clip_id == "title-1")
+        );
+        assert!(composition.validate().is_ok());
+
+        let before = composition.text_clips.len();
+        assert!(
+            composition
+                .apply_text_audio_edits(&[TextAudioEdit::AddTextClip {
+                    clip: sample_text_clip("title-2", 2_000_000),
+                    treatment: Some(TextTreatment::neutral_for_clip("autre-clip")),
+                }])
+                .is_err()
+        );
+        assert_eq!(composition.text_clips.len(), before);
+        assert!(
+            !composition
+                .text_audio
+                .treatments
+                .iter()
+                .any(|treatment| treatment.clip_id == "title-2")
+        );
+    }
+
+    #[test]
+    fn add_text_clip_refuses_same_id_without_overwriting() {
+        let mut composition = Composition::blank("project", "Ajout texte sans écrasement");
+        composition
+            .apply_text_audio_edit(&TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: None,
+            })
+            .unwrap();
+
+        let mut duplicate = sample_text_clip("title-1", 0);
+        duplicate.text = "Texte de remplacement".into();
+        let error = composition
+            .apply_text_audio_edit(&TextAudioEdit::AddTextClip {
+                clip: duplicate,
+                treatment: None,
+            })
+            .unwrap_err();
+
+        assert!(error.contains("update_text_clip"));
+        assert_eq!(composition.text_clips.len(), 1);
+        assert_eq!(composition.text_clips[0].text, "Titre");
+    }
+
+    #[test]
+    fn add_text_clip_with_mismatched_treatment_is_atomic_for_single_edits() {
+        let mut composition = Composition::blank("project", "Ajout texte atomique");
+        let before = composition.clone();
+
+        let error = composition
+            .apply_text_audio_edit(&TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: Some(TextTreatment::neutral_for_clip("other-clip")),
+            })
+            .unwrap_err();
+
+        assert!(error.contains("doit viser le clip"));
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn update_text_clip_requires_an_existing_clip() {
+        let mut composition = Composition::blank("project", "Mise à jour texte");
+        assert!(
+            composition
+                .apply_text_audio_edits(&[TextAudioEdit::UpdateTextClip {
+                    clip: sample_text_clip("absent", 0),
+                }])
+                .is_err()
+        );
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: None,
+            }])
+            .unwrap();
+        let mut updated = sample_text_clip("title-1", 0);
+        updated.text = "Nouveau titre".into();
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::UpdateTextClip { clip: updated }])
+            .unwrap();
+        assert_eq!(composition.text_clips[0].text, "Nouveau titre");
+    }
+
+    #[test]
+    fn set_creative_direction_is_validated_and_saved_atomically() {
+        let mut composition = Composition::blank("project", "Direction créative");
+        let direction = CreativeDirection {
+            intention: "Faire ressortir une seule idée.".into(),
+            pack_id: Some("epuree-lecture".into()),
+            constraints: vec!["Laisser respirer le sujet.".into()],
+            ..CreativeDirection::default()
+        };
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::SetCreativeDirection {
+                direction: direction.clone(),
+            }])
+            .unwrap();
+        assert_eq!(composition.text_audio.creative, direction);
+
+        let invalid = CreativeDirection {
+            constraints: vec!["contrainte".into(); 11],
+            ..CreativeDirection::default()
+        };
+        assert!(
+            composition
+                .apply_text_audio_edits(&[TextAudioEdit::SetCreativeDirection {
+                    direction: invalid,
+                }])
+                .is_err()
+        );
+        assert_eq!(composition.text_audio.creative, direction);
+    }
+
+    #[test]
+    fn remove_text_clip_cleans_dependents_and_flags_linked_passages() {
+        use super::super::creative_system::{MotionAnchor, MotionElementStyle};
+        use super::super::{AnimationProperty, CompositionKeyframe, KeyframeInterpolation};
+        let mut composition = Composition::blank("project", "Suppression texte");
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: Some(TextTreatment::neutral_for_clip("title-1")),
+            }])
+            .unwrap();
+        composition.text_audio.animations.push(TextAnimation {
+            animation_id: "anim-1".into(),
+            clip_id: "title-1".into(),
+            target: TextAnimationTarget::Block,
+            target_id: None,
+            recipe: Some(TextRecipe::Fade),
+            keys: vec![TextAnimationKey {
+                property: TextAnimationProperty::Opacity,
+                frame: 0,
+                value: 0.0,
+                interpolation: "linear".into(),
+            }],
+        });
+        composition.text_audio.decorations.push(TextDecoration {
+            decoration_id: "deco-1".into(),
+            clip_id: "title-1".into(),
+            kind: TextDecorationKind::Underline,
+            token_ids: vec!["token-1".into()],
+            color_hex: "#FFFFFF".into(),
+            thickness_px: 2.0,
+            offset_px: 0.0,
+        });
+        composition.text_audio.passages.push(TextPassage {
+            passage_id: "p1".into(),
+            text: "Passage".into(),
+            script_start_char: None,
+            script_end_char: None,
+            start_us: 0,
+            end_us: 1_000_000,
+            timing_source: TimingSource::Imported,
+            intent: String::new(),
+            accents: Vec::new(),
+            placement_notes: String::new(),
+            review_state: PassageReviewState::Reviewed,
+            linked_clip_ids: vec!["title-1".into()],
+            tokens: Vec::new(),
+            source_outdated: false,
+            timeline_outdated: false,
+            timeline_changed_clip_ids: Vec::new(),
+        });
+        composition.text_audio.motion_elements.push(MotionElement {
+            element_id: "element-1".into(),
+            label: "Cadre".into(),
+            anchor: MotionAnchor {
+                kind: MotionAnchorKind::Clip,
+                clip_id: Some("title-1".into()),
+                passage_id: None,
+                token_id: None,
+                start_us: None,
+                end_us: None,
+                offset_us: 0,
+            },
+            style: MotionElementStyle::Frame {
+                color_hex: "#101014".into(),
+                width_px: 4.0,
+                padding_px: 24.0,
+                radius_px: 12.0,
+                fill_color_hex: None,
+            },
+            x_percent: 50.0,
+            y_percent: 50.0,
+            keys: Vec::new(),
+            note: String::new(),
+        });
+        composition.keyframes.push(CompositionKeyframe {
+            keyframe_id: "key-1".into(),
+            clip_id: "title-1".into(),
+            property: AnimationProperty::Opacity,
+            frame: 0,
+            value: 1.0,
+            interpolation: KeyframeInterpolation::Linear,
+        });
+
+        composition
+            .apply_text_audio_edit(&TextAudioEdit::RemoveTextClip {
+                clip_id: "title-1".into(),
+            })
+            .unwrap();
+
+        assert!(composition.text_clips.is_empty());
+        assert!(composition.text_audio.treatments.is_empty());
+        assert!(composition.text_audio.animations.is_empty());
+        assert!(composition.text_audio.decorations.is_empty());
+        assert!(composition.text_audio.motion_elements.is_empty());
+        assert!(composition.keyframes.is_empty());
+        let passage = &composition.text_audio.passages[0];
+        assert!(passage.linked_clip_ids.is_empty());
+        assert!(passage.timeline_outdated);
+        assert_eq!(passage.review_state, PassageReviewState::NeedsReview);
+        assert_eq!(passage.timeline_changed_clip_ids, ["title-1"]);
+        assert!(composition.validate().is_ok());
+    }
+
+    #[test]
+    fn remove_text_clip_refuses_sequence_members() {
+        let mut composition = Composition::blank("project", "Séquence texte");
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: None,
+            }])
+            .unwrap();
+        composition
+            .sequences
+            .push(super::super::CompositionSequence {
+                sequence_id: "sequence-1".into(),
+                name: "Séquence".into(),
+                clip_ids: vec!["title-1".into()],
+            });
+        assert!(
+            composition
+                .apply_text_audio_edit(&TextAudioEdit::RemoveTextClip {
+                    clip_id: "title-1".into(),
+                })
+                .is_err()
+        );
+        assert_eq!(composition.text_clips.len(), 1);
+    }
+
+    #[test]
+    fn text_audio_v2_defaults_creative_and_motion_fields_for_older_documents() {
+        let mut composition = Composition::blank("project", "Migration atelier");
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: None,
+            }])
+            .unwrap();
+        let mut value = serde_json::to_value(&composition).unwrap();
+        value["text_audio"]
+            .as_object_mut()
+            .unwrap()
+            .remove("creative");
+        value["text_audio"]
+            .as_object_mut()
+            .unwrap()
+            .remove("motion_elements");
+        let decoded: Composition = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            decoded.text_audio.creative,
+            super::super::creative_system::CreativeDirection::default()
+        );
+        assert!(decoded.text_audio.motion_elements.is_empty());
+        assert!(decoded.validate().is_ok());
+    }
+
+    #[test]
+    fn composition_deserialization_rejects_aggregate_motion_overages_early() {
+        let element = |element_id: String, keys: Vec<Value>| {
+            json!({
+                "element_id": element_id,
+                "label": "Accent",
+                "anchor": { "kind": "time", "start_us": 0, "end_us": 1_000_000, "offset_us": 0 },
+                "style": { "kind": "accent", "shape": "line", "color_hex": "#FFFFFF", "thickness_px": 2.0, "length_percent": 20.0 },
+                "x_percent": 50.0,
+                "y_percent": 50.0,
+                "keys": keys,
+                "note": ""
+            })
+        };
+        let key =
+            json!({ "property": "opacity", "frame": 0, "value": 1.0, "interpolation": "linear" });
+        let mut with_too_many_keys =
+            serde_json::to_value(Composition::blank("project", "Trop de clés")).unwrap();
+        with_too_many_keys["text_audio"]["motion_elements"] = Value::Array(vec![
+            element(
+                "key-heavy-a".into(),
+                vec![key.clone(); super::super::creative_system::MAX_TOTAL_MOTION_KEYS / 2 + 1],
+            ),
+            element(
+                "key-heavy-b".into(),
+                vec![key; super::super::creative_system::MAX_TOTAL_MOTION_KEYS / 2],
+            ),
+        ]);
+        let error = serde_json::from_value::<Composition>(with_too_many_keys).unwrap_err();
+        assert!(error.to_string().contains("images clés au total"));
+
+        let mut with_too_many_elements =
+            serde_json::to_value(Composition::blank("project", "Trop d’éléments")).unwrap();
+        with_too_many_elements["text_audio"]["motion_elements"] = Value::Array(
+            (0..=super::super::creative_system::MAX_MOTION_ELEMENTS)
+                .map(|index| element(format!("accent-{index}"), Vec::new()))
+                .collect(),
+        );
+        let error = serde_json::from_value::<Composition>(with_too_many_elements).unwrap_err();
+        assert!(error.to_string().contains("éléments motion"));
+
+        let mut with_too_many_checklist_items =
+            serde_json::to_value(Composition::blank("project", "Trop de lignes")).unwrap();
+        let mut checklist = element("list-heavy".into(), Vec::new());
+        checklist["style"] = json!({
+            "kind": "checklist",
+            "items": (0..=super::super::creative_system::MAX_CHECKLIST_ITEMS)
+                .map(|index| json!({ "text": format!("Ligne {index}"), "done": false }))
+                .collect::<Vec<_>>(),
+            "marker": "check",
+            "text_color_hex": "#FFFFFF",
+            "font_size_px": 24.0,
+            "row_gap_px": 4.0
+        });
+        with_too_many_checklist_items["text_audio"]["motion_elements"] =
+            Value::Array(vec![checklist]);
+        let error =
+            serde_json::from_value::<Composition>(with_too_many_checklist_items).unwrap_err();
+        assert!(error.to_string().contains("dépasse 24 lignes"));
+    }
+
+    #[test]
+    fn motion_elements_and_creative_direction_round_trip_and_validate() {
+        use super::super::creative_system::{MotionAnchor, MotionElementStyle};
+        let mut composition = Composition::blank("project", "Système créatif");
+        composition
+            .apply_text_audio_edits(&[TextAudioEdit::AddTextClip {
+                clip: sample_text_clip("title-1", 0),
+                treatment: None,
+            }])
+            .unwrap();
+        composition.text_audio.creative = CreativeDirection {
+            intention: "Accroche dynamique".into(),
+            pack_id: Some("dynamique-titres-listes".into()),
+            constraints: vec!["Rester lisible à 540p".into()],
+            ..CreativeDirection::default()
+        };
+        composition.text_audio.motion_elements.push(MotionElement {
+            element_id: "element-1".into(),
+            label: "Badge".into(),
+            anchor: MotionAnchor {
+                kind: MotionAnchorKind::Clip,
+                clip_id: Some("title-1".into()),
+                passage_id: None,
+                token_id: None,
+                start_us: None,
+                end_us: None,
+                offset_us: 0,
+            },
+            style: MotionElementStyle::Badge {
+                text: "Nouveau".into(),
+                color_hex: "#FF6B6B".into(),
+                text_color_hex: "#101014".into(),
+                font_size_px: 48.0,
+                padding_px: 12.0,
+                radius_px: 8.0,
+                corner: super::super::creative_system::BadgeCorner::TopRight,
+            },
+            x_percent: 50.0,
+            y_percent: 50.0,
+            keys: Vec::new(),
+            note: "Apparaît avec le mot accentué".into(),
+        });
+        assert!(composition.validate().is_ok());
+        let encoded = serde_json::to_string(&composition).unwrap();
+        let decoded: Composition = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.text_audio, composition.text_audio);
+
+        composition.text_audio.motion_elements[0].anchor.clip_id = Some("absent".into());
+        assert!(composition.validate().is_err());
     }
 }

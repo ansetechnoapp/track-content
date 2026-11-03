@@ -3,7 +3,8 @@ import { appendFile, open, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { desktopCanvasContext, openDesktopCanvasPage } from "./canvas-desktop-browser.mjs";
+import { desktopCanvasContext, desktopCanvasRenderMode, openDesktopCanvasPage, writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
+import { validateRenderedDimensions } from "./render-dimensions.mjs";
 
 const MAX_CHUNK_BYTES = 8 * 1024 * 1024;
 const MAX_RENDER_BYTES = 1024 ** 3;
@@ -35,8 +36,17 @@ async function readBody(request, limit) {
   return Buffer.concat(chunks, bytes);
 }
 
-export async function appendIvfChunk(rawPath, chunk) {
+export async function appendH264Chunk(rawPath, chunk) {
   await appendFile(rawPath, chunk);
+}
+
+export function hasAnnexBStartCode(bytes) {
+  return bytes.length >= 4 && bytes[0] === 0 && bytes[1] === 0
+    && ((bytes[2] === 1) || (bytes[2] === 0 && bytes[3] === 1));
+}
+
+export function isBaselineH264Codec(value) {
+  return /^avc1\.4200(?:1e|1f|20|28|29|2a|32|33|34)$/iu.test(String(value || ""));
 }
 
 function mimeType(file) {
@@ -99,23 +109,45 @@ export function rendererManifest(composition, assets, origin, token, durationUs 
   };
 }
 
-export function validateRendererReceipt(receipt, prepared) {
-  if (!receipt || receipt.surface !== "tools_cef" || receipt.backend !== "webgl2"
+export function validateRendererReceipt(receipt, prepared, runId, renderMode) {
+  const expectedSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+  let dimensionsMatch = false;
+  try {
+    validateRenderedDimensions(receipt?.width, receipt?.height, prepared.width, prepared.height,
+      prepared.isPreview, prepared.previewShortSidePx);
+    dimensionsMatch = true;
+  } catch { /* Le reçu est refusé avec l'erreur compositionnelle ci-dessous. */ }
+  if (!receipt || !["tools_iframe", "cef_osr"].includes(renderMode)
+    || receipt.surface !== expectedSurface || receipt.backend !== "webgl2"
+    || receipt.renderMode !== renderMode || receipt.visibilityState !== "visible"
+    || receipt.projectId !== prepared.composition.project_id
+    || receipt.compositionId !== prepared.composition.composition_id
+    || receipt.compositionRevision !== prepared.composition.revision
+    || receipt.runId !== runId
     || receipt.pixiVersion !== "8.19.0" || receipt.frameCount !== prepared.frameCount
-    || receipt.width !== prepared.width || receipt.height !== prepared.height
+    || !dimensionsMatch
     || receipt.fpsNum !== prepared.fpsNum || receipt.fpsDen !== prepared.fpsDen
     || receipt.startUs !== prepared.range.startUs || receipt.endUs !== prepared.range.endUs
-    || receipt.codec !== "vp8"
-    || receipt.encoder?.codec !== receipt.codec) {
-    throw new Error("La preuve du rendu CEF/WebGL 2/WebCodecs VP8 ne correspond pas à la composition.");
+    || receipt.codec !== "h264" || receipt.bitstreamFormat !== "annexb"
+    || !isBaselineH264Codec(receipt.encoder?.codec)
+    || receipt.encoder?.avc?.format !== "annexb") {
+    throw new Error("La preuve du rendu CEF/WebGL 2/WebCodecs H.264 Annex B ne correspond pas à la composition.");
   }
   return receipt;
+}
+
+export function rendererTargetMatchesMode(renderMode, rendererTargetId, rendererHostTargetId) {
+  if (!rendererTargetId || !rendererHostTargetId) return false;
+  if (renderMode === "cef_osr") return rendererTargetId !== rendererHostTargetId;
+  if (renderMode === "tools_iframe") return rendererTargetId === rendererHostTargetId;
+  return false;
 }
 
 export async function renderCompositionFramesInDesktopCef({
   prepared,
   rawPath,
   pixiBundlePath,
+  creativeMotionRendererPath,
   compositionRendererPath,
   clientPath,
   pagePath,
@@ -123,8 +155,12 @@ export async function renderCompositionFramesInDesktopCef({
   runId,
   onProgress = () => {},
 }) {
-  const desktopContext = await desktopCanvasContext(prepared.composition.project_id);
-  if (!desktopContext.toolsTargetId) throw new Error("La cible CEF exacte de la surface Outils web n’est pas confirmée pour ce projet.");
+  const renderMode = desktopCanvasRenderMode();
+  await writeCanvasRendererDiagnostic("studio_render_context_acquire_started", { run_id: runId, render_mode: renderMode });
+  const desktopContext = await desktopCanvasContext(prepared.composition.project_id, renderMode, runId);
+  await writeCanvasRendererDiagnostic("studio_render_context_acquired", { run_id: runId, render_mode: renderMode, host_target_id: desktopContext.rendererHostTargetId });
+  try {
+  if (!desktopContext.rendererHostTargetId) throw new Error("La cible CEF exacte du moteur de rendu n’est pas confirmée pour ce projet.");
   const token = randomBytes(24).toString("hex");
   const assets = prepared.assets;
   const mediaRequestAttempts = [];
@@ -145,7 +181,9 @@ export async function renderCompositionFramesInDesktopCef({
   const pageTemplate = await readFile(pagePath, "utf8");
   const client = await readFile(clientPath);
   const pixiBundle = await readFile(pixiBundlePath);
+  const creativeMotionRenderer = await readFile(creativeMotionRendererPath);
   const compositionRenderer = await readFile(compositionRendererPath);
+  await writeCanvasRendererDiagnostic("studio_render_assets_loaded", { run_id: runId, assets: assets.size, pixi_bytes: pixiBundle.length, client_bytes: client.length });
 
   const serverInstance = createServer(async (request, response) => {
     try {
@@ -157,6 +195,7 @@ export async function renderCompositionFramesInDesktopCef({
       }
       if ((uploadToken || url.searchParams.get("token")) !== token) return json(response, 403, { error: "Jeton local invalide." });
       if (request.method === "GET" && url.pathname === "/") {
+        await writeCanvasRendererDiagnostic("studio_render_page_requested", { method: request.method, render_mode: renderMode });
         response.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
@@ -169,6 +208,10 @@ export async function renderCompositionFramesInDesktopCef({
         response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
         return response.end(pixiBundle);
       }
+      if (request.method === "GET" && url.pathname === "/creative-motion-renderer.js") {
+        response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        return response.end(creativeMotionRenderer);
+      }
       if (request.method === "GET" && url.pathname === "/composition-renderer.js") {
         response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
         return response.end(compositionRenderer);
@@ -178,7 +221,16 @@ export async function renderCompositionFramesInDesktopCef({
         return response.end(client);
       }
       if (request.method === "GET" && url.pathname === "/bootstrap") {
-        return json(response, 200, { manifest: manifestValue, startUs: prepared.range.requestedStartUs, endUs: prepared.range.requestedEndUs });
+        return json(response, 200, {
+          manifest: manifestValue,
+          startUs: prepared.range.requestedStartUs,
+          endUs: prepared.range.requestedEndUs,
+          renderWidth: prepared.width,
+          renderHeight: prepared.height,
+          renderScale: prepared.renderScale,
+          runId,
+          renderMode,
+        });
       }
       if (request.method === "OPTIONS" && url.pathname.startsWith("/asset/")) {
         const requestedHeaders = String(request.headers["access-control-request-headers"] || "")
@@ -239,12 +291,22 @@ export async function renderCompositionFramesInDesktopCef({
       if (request.method === "POST" && url.pathname === "/preflight") {
         if (preflight) return json(response, 409, { error: "Le précontrôle CEF a déjà été reçu." });
         preflight = JSON.parse((await readBody(request, 32_000)).toString("utf8"));
-        if (preflight.ok !== true || preflight.surface !== "tools_cef" || preflight.backend !== "webgl2"
+        const expectedSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+        if (preflight.ok !== true || preflight.surface !== expectedSurface || preflight.renderMode !== renderMode
+          || preflight.visibilityState !== "visible" || preflight.backend !== "webgl2"
+          || preflight.projectId !== prepared.composition.project_id
+          || preflight.compositionId !== prepared.composition.composition_id
+          || preflight.compositionRevision !== prepared.composition.revision
+          || preflight.runId !== runId
           || preflight.pixiVersion !== "8.19.0" || preflight.webglVersion !== 2
           || preflight.width !== prepared.width || preflight.height !== prepared.height
-          || preflight.fpsNum !== prepared.fpsNum || preflight.fpsDen !== prepared.fpsDen) {
-          throw new Error("Le précontrôle CEF ne correspond pas au moteur ou au manifeste.");
+          || preflight.fpsNum !== prepared.fpsNum || preflight.fpsDen !== prepared.fpsDen
+          || preflight.codec !== "h264" || preflight.bitstreamFormat !== "annexb"
+          || !isBaselineH264Codec(preflight.encoder?.codec)
+          || preflight.encoder?.avc?.format !== "annexb") {
+          throw new Error("Le précontrôle CEF ne correspond pas au mode de rendu, au projet, à la révision ou au manifeste.");
         }
+        await writeCanvasRendererDiagnostic("studio_render_preflight_accepted", { render_mode: renderMode, surface: preflight.surface, backend: preflight.backend, width: preflight.width, height: preflight.height, frames: prepared.frameCount });
         return json(response, 200, { accepted: true });
       }
       if (request.method === "POST" && url.pathname === "/progress") {
@@ -254,6 +316,20 @@ export async function renderCompositionFramesInDesktopCef({
           throw new Error("Progression du rendu CEF invalide.");
         }
         onProgress(frame, frames);
+        if (frame === 1 || frame === frames || frame % 30 === 0) {
+          await writeCanvasRendererDiagnostic("studio_render_frame_progress", { frame, frames, render_mode: renderMode });
+        }
+        response.writeHead(204); return response.end();
+      }
+      if (request.method === "POST" && url.pathname === "/frame-stage") {
+        const detail = JSON.parse((await readBody(request, 2_000)).toString("utf8"));
+        const frame = Number(detail.frame);
+        const stage = String(detail.stage || "");
+        if (!Number.isSafeInteger(frame) || frame < 1 || frame > prepared.frameCount
+          || !["seek_started", "seek_completed", "encoded"].includes(stage)) {
+          throw new Error("Étape de rendu CEF invalide.");
+        }
+        await writeCanvasRendererDiagnostic("studio_render_frame_stage", { frame, stage, render_mode: renderMode });
         response.writeHead(204); return response.end();
       }
       if (request.method === "POST" && url.pathname === "/media-probe") {
@@ -263,24 +339,26 @@ export async function renderCompositionFramesInDesktopCef({
       }
       if (request.method === "POST" && url.pathname === `/render-upload/${token}/start`) {
         if (!preflight || uploadStarted || uploaded || failure) return json(response, 409, { error: "Le précontrôle n’est pas prêt ou le flux est déjà démarré." });
-        const header = await readBody(request, 4_000);
-        if (header.length !== 32 || header.toString("ascii", 0, 4) !== "DKIF"
-          || header.toString("ascii", 8, 12) !== "VP80"
-          || header.readUInt16LE(12) !== prepared.width || header.readUInt16LE(14) !== prepared.height) {
-          throw new Error("L’en-tête vidéo VP8/IVF ne correspond pas à la composition.");
+        const upload = JSON.parse((await readBody(request, 4_000)).toString("utf8"));
+        if (upload.codec !== "h264_annexb" || upload.profile !== preflight.encoder?.codec
+          || upload.width !== prepared.width || upload.height !== prepared.height
+          || upload.fpsNum !== prepared.fpsNum || upload.fpsDen !== prepared.fpsDen
+          || upload.frameCount !== prepared.frameCount) {
+          throw new Error("Le manifeste vidéo H.264 Annex B ne correspond pas à la composition.");
         }
-        await writeFile(rawPath, header, { flag: "wx" });
-        uploadedBytes = header.length;
+        await writeFile(rawPath, Buffer.alloc(0), { flag: "wx" });
+        uploadedBytes = 0;
         uploadStarted = true;
         response.writeHead(204); return response.end();
       }
       if (request.method === "POST" && url.pathname === `/render-upload/${token}/chunk`) {
-        if (!preflight || !uploadStarted || uploaded || failure) return json(response, 409, { error: "Le précontrôle ou l’initialisation IVF n’est pas prêt." });
+        if (!preflight || !uploadStarted || uploaded || failure) return json(response, 409, { error: "Le précontrôle ou l’initialisation H.264 n’est pas prêt." });
         const sequence = Number(request.headers["x-sequence"]);
-        if (!Number.isSafeInteger(sequence) || sequence !== uploadSequence) return json(response, 409, { error: "Séquence VP8 inattendue." });
+        if (!Number.isSafeInteger(sequence) || sequence !== uploadSequence) return json(response, 409, { error: "Séquence H.264 inattendue." });
         const body = await readBody(request, MAX_CHUNK_BYTES);
-        if (!body.length || uploadedBytes + body.length > MAX_RENDER_BYTES) return json(response, 413, { error: "Le flux VP8 dépasse la limite autorisée." });
-        await appendIvfChunk(rawPath, body);
+        if (!body.length || uploadedBytes + body.length > MAX_RENDER_BYTES) return json(response, 413, { error: "Le flux H.264 dépasse la limite autorisée." });
+        if (uploadSequence === 0 && !hasAnnexBStartCode(body)) throw new Error("Le flux H.264 ne commence pas par un code Annex B valide.");
+        await appendH264Chunk(rawPath, body);
         uploadedBytes += body.length;
         uploadSequence += 1;
         response.writeHead(204); return response.end();
@@ -289,8 +367,8 @@ export async function renderCompositionFramesInDesktopCef({
         const complete = JSON.parse((await readBody(request, 4_000)).toString("utf8"));
         const rawInfo = await stat(rawPath);
         if (uploaded || !preflight || !uploadStarted || uploadSequence < 1 || complete.sequence !== uploadSequence
-          || complete.bytes !== uploadedBytes || rawInfo.size !== uploadedBytes) {
-          throw new Error("Le flux VP8/IVF reçu est vide ou incomplet.");
+          || complete.bytes !== uploadedBytes || complete.frames !== prepared.frameCount || rawInfo.size !== uploadedBytes) {
+          throw new Error("Le flux H.264 Annex B reçu est vide ou incomplet.");
         }
         const handle = await open(rawPath, "r+");
         try { await handle.sync(); } finally { await handle.close(); }
@@ -299,13 +377,14 @@ export async function renderCompositionFramesInDesktopCef({
         response.writeHead(204); return response.end();
       }
       if (request.method === "POST" && url.pathname === "/renderer-result") {
-        rendererReceipt = validateRendererReceipt(JSON.parse((await readBody(request, 32_000)).toString("utf8")), prepared);
+        rendererReceipt = validateRendererReceipt(JSON.parse((await readBody(request, 32_000)).toString("utf8")), prepared, runId, renderMode);
         resolveState();
         return json(response, 200, { accepted: true });
       }
       if (request.method === "POST" && url.pathname === "/error") {
         const value = JSON.parse((await readBody(request, 20_000)).toString("utf8"));
         failure = String(value.message || "Le rendu CEF s’est interrompu.").slice(0, 1000);
+        await writeCanvasRendererDiagnostic("studio_render_page_failed", { message: failure });
         failure += ` Diagnostics médias CEF : ${JSON.stringify({ attempts: mediaRequestAttempts, requests: assetDiagnostics.map(({ assetId, origin, range, status, sizeBytes, streamError }) => ({ assetId, origin, range, status, sizeBytes, streamError })), probes: mediaProbeDiagnostics })}.`;
         resolveState();
         response.writeHead(204); return response.end();
@@ -326,11 +405,20 @@ export async function renderCompositionFramesInDesktopCef({
     serverInstance.listen(0, "127.0.0.1", resolve);
   });
   server = serverInstance;
+  await writeCanvasRendererDiagnostic("studio_render_server_listening", { run_id: runId, port: server.address().port });
   const origin = `http://127.0.0.1:${server.address().port}`;
   manifestValue = rendererManifest(prepared.composition, assets, origin, token, prepared.durationUs);
-  const pageUrl = `${origin}/?token=${encodeURIComponent(token)}`;
+  const pageUrl = new URL(origin);
+  pageUrl.searchParams.set("token", token);
+  pageUrl.searchParams.set("projectId", prepared.composition.project_id);
+  pageUrl.searchParams.set("compositionId", prepared.composition.composition_id);
+  pageUrl.searchParams.set("revision", String(prepared.composition.revision));
+  pageUrl.searchParams.set("runId", runId);
+  pageUrl.searchParams.set("renderMode", renderMode);
   try {
-    browser = await openDesktopCanvasPage(desktopContext, pageUrl, { allowNavigate: false });
+    await writeCanvasRendererDiagnostic("studio_render_open_page_started", { run_id: runId, render_mode: renderMode });
+    browser = await openDesktopCanvasPage(desktopContext, pageUrl.href, { mode: renderMode, allowNavigate: false });
+    await writeCanvasRendererDiagnostic("studio_render_open_page_completed", { run_id: runId, target_id: browser.targetId, host_target_id: browser.rendererHostTargetId, visibility: browser.visibilityState });
     const startedAt = Date.now();
     while (!uploaded || !rendererReceipt) {
       if (signal?.aborted) throw new Error("Rendu annulé.");
@@ -348,17 +436,23 @@ export async function renderCompositionFramesInDesktopCef({
     const verifiedReceipt = {
       ...rendererReceipt,
       targetId: browser.targetId,
+      rendererHostTargetId: browser.rendererHostTargetId,
+      renderMode,
       description: browser.description,
       bytes: uploadedBytes,
       runId,
     };
-    if (verifiedReceipt.targetId !== desktopContext.toolsTargetId) {
-      throw new Error("Le reçu ne correspond pas à la cible CEF Outils web vérifiée.");
+    if (!rendererTargetMatchesMode(renderMode, browser.targetId, verifiedReceipt.rendererHostTargetId)
+      || verifiedReceipt.rendererHostTargetId !== desktopContext.rendererHostTargetId) {
+      throw new Error("Le reçu ne correspond pas à la cible CEF attendue pour le mode de rendu sélectionné.");
     }
     return verifiedReceipt;
   } finally {
     try { await browser?.close(); } finally {
       if (server) await new Promise((resolve) => server.close(resolve));
     }
+  }
+  } finally {
+    await desktopContext.releaseRendererLease();
   }
 }

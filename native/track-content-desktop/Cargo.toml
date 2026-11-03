@@ -17,7 +17,7 @@ path = "src/main.rs"
 # This output is published as a versioned update, never launched under this name.
 [[bin]]
 name = "track-content-desktop-agent-update"
-path = "src/main.rs"
+path = "src/agent_update.rs"
 test = false
 
 [features]

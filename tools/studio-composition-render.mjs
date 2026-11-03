@@ -7,8 +7,12 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerResourceProcess, withResourceLease } from "./resource-scheduler.mjs";
+import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
+import { validateRenderedDuration } from "./render-duration.mjs";
 import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { desktopCanvasRenderMode } from "./canvas-desktop-browser.mjs";
 import { renderCompositionFramesInDesktopCef } from "./studio-composition-render-browser.mjs";
+import { writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
 
 const MAX_FRAMES = 36_000;
 const MAX_RENDER_SECONDS = 600;
@@ -17,6 +21,8 @@ const MAX_ASSET_BYTES = 8 * 1024 ** 3;
 const MAX_TOTAL_ASSET_BYTES = 32 * 1024 ** 3;
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 let cleanupPaths = [];
+
+export { renderOutputDimensions } from "./render-dimensions.mjs";
 
 function emit(type, fields = {}) {
   process.stdout.write(JSON.stringify({ type, ...fields }) + "\n");
@@ -102,15 +108,112 @@ export function parseStreamFrameRate(stream) {
 }
 
 export function isSupportedCompositionSchemaVersion(schemaVersion) {
-  return [1, 2, 3, 4, 5, 6].includes(Number(schemaVersion));
+  return [1, 2, 3, 4, 5, 6, 7, 8].includes(Number(schemaVersion));
+}
+
+export function validateCompositionRenderCompatibility(composition) {
+  if (!isSupportedCompositionSchemaVersion(composition?.schema_version)) {
+    fail("Cette version de composition n’est pas prise en charge par le moteur de rendu.");
+  }
+
+  const engineKey = Object.hasOwn(composition, "render_engine")
+    ? "render_engine"
+    : Object.hasOwn(composition, "renderEngine")
+      ? "renderEngine"
+      : null;
+  if (engineKey && composition[engineKey] !== "pixi_webcodecs") {
+    fail("Le moteur de rendu demandé n’est pas raccordé à PixiJS; aucun remplacement silencieux n’est effectué.");
+  }
+
+  const textAudio = composition.text_audio ?? composition.textAudio;
+  const motionKey = textAudio && Object.hasOwn(textAudio, "motion_elements")
+    ? "motion_elements"
+    : textAudio && Object.hasOwn(textAudio, "motionElements")
+      ? "motionElements"
+      : null;
+  if (motionKey) {
+    const motionElements = textAudio[motionKey];
+    if (!Array.isArray(motionElements)) {
+      fail("La liste des éléments de motion design est invalide.");
+    }
+    validateMotionRenderBudget(motionElements);
+  }
+}
+
+export function validateCompositionExportReadiness(composition) {
+  validateCompositionRenderCompatibility(composition);
+  const textAudio = composition.text_audio ?? composition.textAudio;
+  const motionElements = textAudio?.motion_elements ?? textAudio?.motionElements ?? [];
+  if (motionElements.length > 0) {
+    fail("L’export Studio avec motion design reste bloqué jusqu’à la validation visuelle de bout en bout du parcours PixiJS/WebGL 2/WebCodecs.");
+  }
+}
+
+export function validateCompositionReadiness(composition, { preview = false } = {}) {
+  if (preview) {
+    validateCompositionRenderCompatibility(composition);
+    return;
+  }
+  validateCompositionExportReadiness(composition);
+}
+
+function validateMotionRenderBudget(elements) {
+  const maximumElements = 256;
+  const maximumKeys = 4_000;
+  const maximumChecklistItems = 24;
+  const maximumRenderNodes = 4_096;
+  const maximumDepthLayers = 8;
+  const supportedKinds = new Set(["frame", "badge", "checklist", "accent", "depth_text"]);
+  if (elements.length > maximumElements) {
+    fail("Le motion design dépasse la limite de " + maximumElements + " éléments.");
+  }
+  let totalKeys = 0;
+  let totalRenderNodes = 0;
+  for (const element of elements) {
+    const style = element?.style;
+    const kind = String(style?.kind || "");
+    if (!supportedKinds.has(kind)) {
+      fail("Le type d’élément motion « " + (kind || "absent") + " » n’est pas pris en charge par PixiJS.");
+    }
+    const keys = element.keys ?? [];
+    if (!Array.isArray(keys) || keys.length > maximumKeys) {
+      fail("Un élément motion dépasse la limite de " + maximumKeys + " images clés.");
+    }
+    totalKeys += keys.length;
+    if (totalKeys > maximumKeys) {
+      fail("Le motion design dépasse la limite de " + maximumKeys + " images clés au total.");
+    }
+    let specificNodes = 0;
+    if (kind === "badge") {
+      specificNodes = 1;
+    } else if (kind === "checklist") {
+      if (!Array.isArray(style.items) || style.items.length < 1 || style.items.length > maximumChecklistItems) {
+        fail("Une checklist doit contenir de 1 à " + maximumChecklistItems + " lignes.");
+      }
+      specificNodes = style.items.length * 3;
+    } else if (kind === "depth_text") {
+      const depth = Number(style.depth_px ?? style.depthPx ?? 0);
+      if (!Number.isFinite(depth) || depth < 0 || depth > 256) {
+        fail("La profondeur d’un texte motion est invalide.");
+      }
+      specificNodes = Math.min(maximumDepthLayers, Math.max(1, Math.ceil(depth))) + 1;
+    }
+    totalRenderNodes += 3 + specificNodes;
+    if (totalRenderNodes > maximumRenderNodes) {
+      fail("Le motion design dépasse le budget de " + maximumRenderNodes + " objets PixiJS.");
+    }
+  }
 }
 
 export function createTrackMutePredicate(composition) {
   const mutedTrackIds = new Set((composition.tracks || [])
     .filter((track) => track.muted === true)
     .map((track) => String(track.track_id ?? track.trackId ?? "")));
+  const mutedSourceAudioClipIds = new Set((composition.source_audio_muted_clip_ids
+    ?? composition.sourceAudioMutedClipIds ?? []).map(String));
   return (clip) => clip.muted === true
-    || mutedTrackIds.has(String(clip.track_id ?? clip.trackId ?? ""));
+    || mutedTrackIds.has(String(clip.track_id ?? clip.trackId ?? ""))
+    || mutedSourceAudioClipIds.has(String(clip.clip_id ?? clip.clipId ?? ""));
 }
 
 export function resolveTextAudioAnchorTimeUs(composition, clipId, fallbackUs) {
@@ -367,7 +470,8 @@ async function prepare(args, runtime, desktop) {
   }
   const manifestBytes = await readFile(manifestFile);
   const composition = JSON.parse(manifestBytes.toString("utf8"));
-  if (!isSupportedCompositionSchemaVersion(composition.schema_version)) fail("Cette version de composition n’est pas prise en charge par le moteur de rendu.");
+  const isPreview = args.previewStartUs !== null;
+  validateCompositionReadiness(composition, { preview: isPreview });
   const projectId = safeComponent(composition.project_id, "L’identifiant du projet");
   const compositionId = safeComponent(composition.composition_id, "L’identifiant du montage");
   const renderRoot = await realpath(path.join(desktop.path, "editing-studio"));
@@ -384,9 +488,7 @@ async function prepare(args, runtime, desktop) {
     assertInside(compositionRoot, parent, "La sortie du rendu");
     resolvedPaths[key] = path.join(parent, path.basename(candidate));
   }
-  const h264IntermediatePath = path.join(path.dirname(resolvedPaths.raw), path.basename(resolvedPaths.raw) + ".mkv");
-  assertInside(compositionRoot, h264IntermediatePath, "Le flux H.264 intermédiaire");
-  for (const output of [resolvedPaths.raw, h264IntermediatePath, resolvedPaths.output, resolvedPaths.report]) {
+  for (const output of [resolvedPaths.raw, resolvedPaths.output, resolvedPaths.report]) {
     try {
       await access(output);
       fail("Un fichier existe déjà à l’emplacement réservé au rendu.");
@@ -406,10 +508,10 @@ async function prepare(args, runtime, desktop) {
       : Number(clip.start_us);
     return Math.max(duration, startUs + Number(clip.duration_us));
   }, 0);
-  const isPreview = args.previewStartUs !== null;
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 360 || height < 360
-    || width > 3840 || height > 3840 || width % 2 || height % 2) {
-    fail("La résolution du rendu doit être paire et comprise entre 360 et 3840 px.");
+  try { validateRenderSourceDimensions(width, height); }
+  catch (error) { fail(error instanceof Error ? error.message : "Les dimensions source du montage sont invalides."); }
+  if (!isPreview && (width < 360 || height < 360)) {
+    fail("L’export final doit mesurer au moins 360 px de chaque côté.");
   }
   if (!Number.isInteger(fpsNum) || !Number.isInteger(fpsDen) || fpsNum < 1 || fpsDen < 1 || fps > 60) {
     fail("La cadence du rendu doit être comprise entre 1 et 60 images par seconde.");
@@ -417,15 +519,24 @@ async function prepare(args, runtime, desktop) {
   const frameRange = calculateFrameRange(durationUs, fpsNum, fpsDen, isPreview
     ? { startUs: args.previewStartUs, endUs: args.previewEndUs, frameTimesUs: args.previewFrameTimesUs }
     : null);
+  const costProfile = composition.text_audio?.creative?.cost_profile ?? "balanced";
+  const previewShortSideByProfile = { light: 360, balanced: 450, cinematic: 540 };
+  if (!Object.hasOwn(previewShortSideByProfile, costProfile)) {
+    fail("Le profil de coût de l’aperçu est inconnu.");
+  }
+  const previewShortSidePx = previewShortSideByProfile[costProfile];
+  const output = renderOutputDimensions(width, height, isPreview, {
+    maxShortSidePx: previewShortSidePx,
+  });
   const { frameStart, frameEnd, frameCount } = frameRange;
   const durationSeconds = frameCount * fpsDen / fpsNum;
-  const expectedVideoBytes = Math.ceil(width * height * fps * 0.24 * durationSeconds / 8 * 1.25);
-  const targetFrameBytes = frameRange.frameTimesUs.length * width * height * 4;
+  const expectedVideoBytes = Math.ceil(output.width * output.height * fps * 0.24 * durationSeconds / 8 * 1.25);
+  const targetFrameBytes = frameRange.frameTimesUs.length * output.width * output.height * 4;
   if (!Number.isSafeInteger(frameCount) || frameCount < 1 || frameCount > MAX_FRAMES || durationSeconds > MAX_RENDER_SECONDS) {
     fail("La durée du rendu doit être comprise entre une image et 10 minutes.");
   }
   if (!Number.isSafeInteger(expectedVideoBytes) || expectedVideoBytes > MAX_RENDER_UPLOAD_BYTES * 0.8) {
-    fail("Le flux VP8 temporaire estimé dépasserait la limite de 1 Gio. Réduis la résolution ou la durée du montage.");
+    fail("Le flux H.264 temporaire estimé dépasserait la limite de 1 Gio. Réduis la résolution ou la durée du montage.");
   }
   if (new Set(clips.map((clip) => clip.clip_id)).size !== clips.length) fail("Les identifiants des clips doivent être uniques.");
   validateVideoTrackOverlaps(composition);
@@ -468,9 +579,10 @@ async function prepare(args, runtime, desktop) {
   return {
     composition,
     assets,
-    paths: { ...resolvedPaths, ivf: resolvedPaths.raw, h264Intermediate: h264IntermediatePath, manifestSha256: sha256(manifestBytes), startedAt: new Date().toISOString() },
-    width, height, fpsNum, fpsDen, fps, durationUs, durationSeconds, frameCount, expectedVideoBytes, targetFrameBytes,
-    range: frameRange,
+    paths: { ...resolvedPaths, h264: resolvedPaths.raw, manifestSha256: sha256(manifestBytes), startedAt: new Date().toISOString() },
+    width: output.width, height: output.height, sourceWidth: width, sourceHeight: height,
+    renderScale: output.scale, fpsNum, fpsDen, fps, durationUs, durationSeconds, frameCount, expectedVideoBytes, targetFrameBytes,
+    range: frameRange, isPreview, previewShortSidePx,
     renderRoot,
   };
 }
@@ -633,74 +745,52 @@ export function parseAudioAnalysis(stderr) {
   };
 }
 
-export function selectH264Encoder(encoderList) {
-  const available = new Set(String(encoderList).split(/\r?\n/u)
-    .map((line) => line.match(/^\s*V[.A-Z]{5}\s+(libx264|libopenh264)\b/u)?.[1])
-    .filter(Boolean));
-  if (available.has("libx264")) return { name: "libx264", mode: "crf", quality: 16, preset: "veryfast" };
-  if (available.has("libopenh264")) return { name: "libopenh264", mode: "bitrate" };
-  fail("FFmpeg local ne fournit ni libx264 ni libopenh264 pour finaliser le flux VP8 en H.264.");
-}
-
-async function transcodeIvfToH264Intermediate(prepared, runtime, signal, runId) {
-  const listing = await runTool(runtime.ffmpeg, ["-hide_banner", "-encoders"], { signal, timeoutMs: 30_000 });
-  const encoder = selectH264Encoder(listing.stdout + "\n" + listing.stderr);
-  const bitrate = Math.round(prepared.width * prepared.height * prepared.fps * 0.24);
-  const args = [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", prepared.paths.ivf,
-    "-map", "0:v:0", "-an", "-frames:v", String(prepared.frameCount),
-    "-c:v", encoder.name,
-  ];
-  if (encoder.name === "libx264") args.push("-preset", encoder.preset, "-crf", String(encoder.quality));
-  else args.push("-rc_mode", "bitrate", "-b:v", String(bitrate));
-  args.push(
-    "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709",
-    "-colorspace", "bt709", "-color_range", "tv", "-f", "matroska", prepared.paths.h264Intermediate,
-  );
-  emit("progress", { runId, progress: "Conversion locale VP8 → H.264 avec timestamps conservés…", encoder: encoder.name });
-  await runTool(runtime.ffmpeg, args, { signal, timeoutMs: 15 * 60_000, maxOutput: 1_000_000 });
-  const intermediateInfo = await stat(prepared.paths.h264Intermediate);
-  if (!intermediateInfo.isFile() || intermediateInfo.size < 1 || intermediateInfo.size > 1024 ** 3) {
-    fail("La conversion locale H.264/Matroska est vide ou dépasse la limite temporaire de 1 Gio.");
-  }
-  return { ...encoder, bitrate, h264IntermediateBytes: intermediateInfo.size };
-}
-
-async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererReceipt, h264Encoder, runId) {
+async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererReceipt, runId) {
   const { composition, paths, width, height, fpsNum, fpsDen, fps, durationSeconds, frameCount, range } = prepared;
-  const intermediateStatBeforeMux = await stat(paths.h264Intermediate);
-  if (!intermediateStatBeforeMux.isFile() || intermediateStatBeforeMux.size < 1 || intermediateStatBeforeMux.size > 1024 ** 3) {
-    fail("Le flux H.264/Matroska intermédiaire est vide ou dépasse 1 Gio.");
+  const rawVideoStatBeforeMux = await stat(paths.h264);
+  if (!rawVideoStatBeforeMux.isFile() || rawVideoStatBeforeMux.size < 1 || rawVideoStatBeforeMux.size > 1024 ** 3) {
+    fail("Le flux WebCodecs H.264 Annex B est vide ou dépasse 1 Gio.");
   }
   const audioDuration = durationSeconds.toFixed(6);
   const args = [
     "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-    "-i", paths.h264Intermediate,
+    "-f", "h264", "-framerate", fpsNum + "/" + fpsDen, "-i", paths.h264,
   ];
   for (const track of audioTracks) args.push("-i", track.path);
-  args.push("-map", "0:v:0");
+  args.push("-map", "0:v:0", "-frames:v", String(frameCount));
   if (audioTracks.length) args.push("-filter_complex", audioFilter(audioTracks, audioDuration), "-map", "[mix]");
   else args.push("-an");
+  // WebCodecs Annex B packets can carry bitstream timing that disagrees with
+  // the composition cadence. Stream copy preserves that timing, so assign
+  // explicit presentation timestamps at the requested rational frame rate.
+  const frameTimestamp = `N*${fpsDen}/(${fpsNum}*TB)`;
   args.push(
     "-c:v", "copy",
+    "-bsf:v", `setts=pts=${frameTimestamp}:dts=${frameTimestamp}:duration=${fpsDen}/(${fpsNum}*TB)`,
+    "-video_track_timescale", String(fpsNum),
     "-r", fpsNum + "/" + fpsDen,
     "-fps_mode", "cfr",
     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
     ...(audioTracks.length ? ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"] : []),
     "-t", audioDuration,
     "-movflags", "+faststart",
-    "-metadata", "encoder=Track Content Studio · PixiJS 8 / WebGL 2 / WebCodecs VP8 / FFmpeg H.264",
-    "-metadata", "comment=Composition " + composition.composition_id + " revision " + composition.revision + "; VP8 intermediate, H.264 final",
+    "-metadata", "encoder=Track Content Studio · PixiJS 8 / WebGL 2 / WebCodecs H.264 Annex B",
+    "-metadata", "comment=Composition " + composition.composition_id + " revision " + composition.revision + "; WebCodecs H.264 stream copy",
     "-threads", "2",
     paths.output,
   );
   emit("progress", { progress: "Assemblage de la vidéo et mixage audio…" });
+  await writeCanvasRendererDiagnostic("studio_render_mux_started", { run_id: runId, frame_count: frameCount, audio_tracks: audioTracks.length });
   await runTool(runtime.ffmpeg, args, { signal, timeoutMs: 15 * 60_000, maxOutput: 1_000_000 });
+  await writeCanvasRendererDiagnostic("studio_render_mux_completed", { run_id: runId, output_bytes: (await stat(paths.output)).size });
   const probe = await probeJson(runtime, paths.output, ["-count_frames", "-show_streams", "-show_format"], signal);
   const video = probe.streams?.find((stream) => stream.codec_type === "video");
   const audio = probe.streams?.find((stream) => stream.codec_type === "audio");
-  if (!video || video.codec_name !== "h264" || Number(video.width) !== width || Number(video.height) !== height) {
-    fail("Le MP4 assemblé ne correspond pas au codec H.264 ou aux dimensions déclarées.");
+  if (!video || video.codec_name !== "h264") fail("Le MP4 assemblé ne correspond pas au codec H.264 attendu.");
+  try {
+    validateRenderedDimensions(Number(video.width), Number(video.height), width, height, prepared.isPreview, prepared.previewShortSidePx);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "Le MP4 assemblé ne correspond pas aux dimensions préparées.");
   }
   if (video.pix_fmt !== "yuv420p") fail("Le flux H.264 utilise un format de pixels non validé (" + (video.pix_fmt || "inconnu") + ").");
   if (video.color_primaries !== "bt709" || video.color_transfer !== "bt709"
@@ -715,9 +805,11 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
   if (!Number.isFinite(outputFrames) || outputFrames !== frameCount) {
     fail("Le MP4 ne contient pas le nombre complet d’images attendu par la composition.");
   }
-  const outputDuration = Number(video.duration || probe.format?.duration || 0);
-  if (!Number.isFinite(outputDuration) || Math.abs(outputDuration - durationSeconds) > Math.max(0.05, 1 / fps)) {
-    fail("La durée du MP4 assemblé ne correspond pas à la composition.");
+  let outputDuration;
+  try {
+    outputDuration = validateRenderedDuration(video.duration, probe.format?.duration, durationSeconds, fps);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "La durée du MP4 assemblé ne correspond pas à la composition.");
   }
   if (audioTracks.length && (!audio || audio.codec_name !== "aac"
     || Number(audio.sample_rate) !== 48000 || Number(audio.channels) !== 2)) {
@@ -725,9 +817,11 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
   }
   if (!audioTracks.length && audio) fail("Le MP4 contient une piste audio inattendue.");
   emit("progress", { progress: "Vérification complète du décodage audio et vidéo…" });
+  await writeCanvasRendererDiagnostic("studio_render_full_decode_started", { run_id: runId });
   await runTool(runtime.ffmpeg, [
     "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-i", paths.output, "-f", "null", "-",
   ], { signal, timeoutMs: 15 * 60_000, maxOutput: 1_000_000 });
+  await writeCanvasRendererDiagnostic("studio_render_full_decode_completed", { run_id: runId });
   let audioAnalysis = null;
   if (audioTracks.length) {
     emit("progress", { progress: "Mesure du mix audio encodé…" });
@@ -739,24 +833,42 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
   }
   const targetFrames = [];
   if (range.frameTimesUs.length) {
+    await writeCanvasRendererDiagnostic("studio_render_target_frames_started", { run_id: runId, count: range.frameTimesUs.length });
     const frameDirectory = path.join(path.dirname(paths.output), "frames");
     await mkdir(frameDirectory, { recursive: true });
-    for (let index = 0; index < range.frameTimesUs.length; index += 1) {
-      const timeUs = range.frameTimesUs[index];
+    const requestedTargetFrames = range.frameTimesUs.map((timeUs) => {
       const sourceFrame = Math.floor(timeUs * fpsNum / (1_000_000 * fpsDen));
       const relativeFrame = sourceFrame - range.frameStart;
       if (relativeFrame < 0 || relativeFrame >= frameCount) fail("Une image ciblée tombe hors du flux vidéo rendu.");
-      const framePath = path.join(frameDirectory, "frame-" + String(index + 1).padStart(3, "0") + ".png");
-      await runTool(runtime.ffmpeg, [
-        "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", paths.output,
-        "-vf", "select=eq(n\\," + relativeFrame + ")", "-vsync", "0", "-frames:v", "1", framePath,
-      ], { signal, timeoutMs: 30_000, maxOutput: 1_000_000 });
+      return { timeUs, relativeFrame };
+    });
+    const uniqueTargetFrames = [...new Set(requestedTargetFrames.map(({ relativeFrame }) => relativeFrame))];
+    const selection = uniqueTargetFrames.map((frame) => `eq(n\\,${frame})`).join("+");
+    await writeCanvasRendererDiagnostic("studio_render_target_frame_extract_started", {
+      run_id: runId,
+      frame_indices: uniqueTargetFrames,
+      extraction: "single-ffmpeg-decode",
+    });
+    await runTool(runtime.ffmpeg, [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", paths.output,
+      "-vf", `select=${selection}`, "-vsync", "0", "-frames:v", String(uniqueTargetFrames.length),
+      "-start_number", "1", path.join(frameDirectory, "frame-%03d.png"),
+    ], { signal, timeoutMs: 120_000, maxOutput: 1_000_000 });
+    await writeCanvasRendererDiagnostic("studio_render_target_frame_extract_completed", {
+      run_id: runId,
+      unique_frames: uniqueTargetFrames.length,
+    });
+    for (let index = 0; index < range.frameTimesUs.length; index += 1) {
+      const { timeUs, relativeFrame } = requestedTargetFrames[index];
+      const extractedIndex = uniqueTargetFrames.indexOf(relativeFrame) + 1;
+      const framePath = path.join(frameDirectory, "frame-" + String(extractedIndex).padStart(3, "0") + ".png");
       const frameStat = await stat(framePath);
       if (!frameStat.isFile() || frameStat.size < 1) fail("Une image ciblée du preview est vide.");
       targetFrames.push({ timeUs, frameIndex: relativeFrame, path: framePath, sizeBytes: frameStat.size, sha256: await hashFile(framePath) });
     }
+    await writeCanvasRendererDiagnostic("studio_render_target_frames_completed", { run_id: runId, count: targetFrames.length });
   }
-  const intermediateStat = await stat(paths.h264Intermediate);
+  const rawVideoStat = await stat(paths.h264);
   const ffprobeVersion = (await runTool(runtime.ffprobe, ["-version"], { signal, timeoutMs: 10_000 })).stdout.split(/\r?\n/u)[0];
   const report = {
     format: "track-content-studio-pixi-render",
@@ -773,7 +885,13 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
       sha256: asset.sha256,
       sizeBytes: asset.size,
     })),
-    resolution: { width, height },
+    resolution: {
+      width,
+      height,
+      sourceWidth: prepared.sourceWidth,
+      sourceHeight: prepared.sourceHeight,
+      renderScale: prepared.renderScale,
+    },
     frameRate: { numerator: fpsNum, denominator: fpsDen },
     color: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "limited" },
     frameCount,
@@ -785,9 +903,19 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
       renderedEndUs: range.endUs,
     },
     targetFrames,
-    renderEngine: "PixiJS 8.19.0 / WebGL 2; WebCodecs VP8 → FFmpeg H.264",
+    engine: {
+      id: "pixi_webcodecs",
+      version: `PixiJS ${rendererReceipt.pixiVersion} / WebCodecs ${rendererReceipt.encoder.codec}`,
+      renderer: "WebGL 2",
+      codec: "h264",
+      bitstreamFormat: "annexb",
+    },
+    renderEngine: "PixiJS 8.19.0 / WebGL 2; WebCodecs H.264 Baseline Annex B",
     renderSurface: rendererReceipt.surface,
+    renderMode: rendererReceipt.renderMode,
     renderTargetId: rendererReceipt.targetId,
+    rendererHostTargetId: rendererReceipt.rendererHostTargetId,
+    rendererVisibilityState: rendererReceipt.visibilityState,
     pixiVersion: rendererReceipt.pixiVersion,
     webglBackend: rendererReceipt.backend,
     rendererEncoder: {
@@ -798,12 +926,13 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
     },
     encoder: {
       codec: video.codec_name,
-      backend: h264Encoder.name,
-      intermediateCodec: rendererReceipt.codec,
-      mode: h264Encoder.mode,
-      ...(h264Encoder.quality === undefined ? {} : { quality: h264Encoder.quality }),
-      ...(h264Encoder.preset === undefined ? {} : { preset: h264Encoder.preset }),
-      targetBitrate: h264Encoder.bitrate,
+      backend: "WebCodecs",
+      profile: rendererReceipt.encoder.codec,
+      bitstreamFormat: rendererReceipt.bitstreamFormat,
+      targetBitrate: rendererReceipt.encoder.bitrate,
+      hardwareAccelerationRequested: rendererReceipt.hardwareAccelerationRequested,
+      hardwareAccelerationSelected: rendererReceipt.hardwareAccelerationSelected,
+      videoMuxMode: "copy",
     },
     audioTracks: audioTracks.map((track) => ({
       assetId: track.assetId,
@@ -827,13 +956,12 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
       pixelFormat: video.pix_fmt,
       frameRate: video.avg_frame_rate || video.r_frame_rate,
     },
-    rawIvf: { sizeBytes: (await stat(paths.ivf)).size, sha256: await hashFile(paths.ivf), codec: "vp8" },
-    h264Intermediate: {
-      sizeBytes: intermediateStat.size,
-      sha256: await hashFile(paths.h264Intermediate),
+    rawH264: {
+      sizeBytes: rawVideoStat.size,
+      sha256: await hashFile(paths.h264),
       codec: "h264",
-      container: "matroska",
-      backend: h264Encoder.name,
+      bitstreamFormat: "annexb",
+      profile: rendererReceipt.encoder.codec,
     },
     ffprobeVersion,
     startedAt: paths.startedAt,
@@ -841,14 +969,14 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
     status: "completed",
   };
   await writeFile(paths.report, JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
-  await rm(paths.h264Intermediate, { force: true });
-  await rm(paths.ivf, { force: true });
+  await writeCanvasRendererDiagnostic("studio_render_report_written", { run_id: runId, frame_count: frameCount, target_frames: targetFrames.length });
+  await rm(paths.h264, { force: true });
   return report;
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  cleanupPaths = [args.output, args.report, args.raw, args.raw + ".mkv"];
+  cleanupPaths = [args.output, args.report, args.raw];
   const desktop = resolveDesktopDataRoot();
   if (!desktop.ready) fail(desktop.reason || "Stockage Desktop indisponible.");
   const runtime = resolveRuntime();
@@ -861,11 +989,18 @@ async function main() {
   try {
     await withResourceLease(resources, async () => {
     try {
+      await writeCanvasRendererDiagnostic("studio_render_prepare_started", { run_id: runId, width: composition.width, height: composition.height });
       const prepared = await prepare(args, runtime, desktop);
+      await writeCanvasRendererDiagnostic("studio_render_prepare_completed", { run_id: runId, frame_count: prepared.frameCount, assets: prepared.assets.size, width: prepared.width, height: prepared.height });
+      await writeCanvasRendererDiagnostic("studio_render_audio_scan_started", { run_id: runId });
       const audioTracks = await collectAudioTracks(prepared, runtime, controller.signal);
+      await writeCanvasRendererDiagnostic("studio_render_audio_scan_completed", { run_id: runId, audio_tracks: audioTracks.length });
+      const renderMode = desktopCanvasRenderMode();
       emit("ready", {
         runId,
-        surface: "tools_cef",
+        engine: { id: "pixi_webcodecs", version: "8.19.0" },
+        surface: renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef",
+        renderMode,
         resolution: { width: prepared.width, height: prepared.height },
         frameCount: prepared.frameCount,
         durationSeconds: prepared.durationSeconds,
@@ -874,8 +1009,9 @@ async function main() {
       });
       const rendererReceipt = await renderCompositionFramesInDesktopCef({
         prepared,
-        rawPath: prepared.paths.ivf,
+        rawPath: prepared.paths.h264,
         pixiBundlePath: path.join(ROOT, "native/track-content-desktop/src/editing_studio/pixi-studio.bundle.js"),
+        creativeMotionRendererPath: path.join(ROOT, "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js"),
         compositionRendererPath: path.join(ROOT, "native/track-content-desktop/src/editing_studio/composition-renderer.js"),
         clientPath: path.join(ROOT, "tools/studio-composition-render-client.js"),
         pagePath: path.join(ROOT, "tools/studio-composition-render-page.html"),
@@ -889,11 +1025,14 @@ async function main() {
         }),
       });
       if (controller.signal.aborted) throw new Error("Rendu annulé.");
-      if (!rendererReceipt || rendererReceipt.surface !== "tools_cef"
+      const expectedSurface = renderMode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+      if (!rendererReceipt || rendererReceipt.surface !== expectedSurface
         || rendererReceipt.backend !== "webgl2"
         || rendererReceipt.pixiVersion !== "8.19.0"
-        || rendererReceipt.codec !== "vp8"
-        || rendererReceipt.encoder?.codec !== "vp8"
+        || rendererReceipt.codec !== "h264"
+        || rendererReceipt.bitstreamFormat !== "annexb"
+        || !/^avc1\.4200(?:1e|1f|20|28|29|2a|32|33|34)$/iu.test(String(rendererReceipt.encoder?.codec || ""))
+        || rendererReceipt.encoder?.avc?.format !== "annexb"
         || rendererReceipt.frameCount !== prepared.frameCount
         || rendererReceipt.width !== prepared.width
         || rendererReceipt.height !== prepared.height
@@ -901,25 +1040,31 @@ async function main() {
         || rendererReceipt.fpsDen !== prepared.fpsDen
         || rendererReceipt.startUs !== prepared.range.startUs
         || rendererReceipt.endUs !== prepared.range.endUs) {
-        fail("La preuve du moteur WebGL 2/WebCodecs ne correspond pas au manifeste.");
+        fail("La preuve du moteur WebGL 2/WebCodecs H.264 ne correspond pas au manifeste.");
       }
-      const h264Encoder = await transcodeIvfToH264Intermediate(prepared, runtime, controller.signal, runId);
-      const report = await muxAndVerify(prepared, audioTracks, runtime, controller.signal, rendererReceipt, h264Encoder, runId);
+      const report = await muxAndVerify(prepared, audioTracks, runtime, controller.signal, rendererReceipt, runId);
       emit("complete", { runId, output: prepared.paths.output, report: prepared.paths.report, sha256: report.renderedVideo.sha256 });
     } catch (error) {
       controller.abort();
-      for (const file of [args.output, args.report, args.raw, args.raw + ".mkv"]) await rm(file, { force: true }).catch(() => {});
+      for (const file of [args.output, args.report, args.raw]) await rm(file, { force: true }).catch(() => {});
       if (args.previewStartUs !== null) {
         await rm(path.join(path.dirname(args.output), "frames"), { recursive: true, force: true }).catch(() => {});
       }
       const message = error instanceof Error ? error.message : String(error);
+      await writeCanvasRendererDiagnostic("studio_render_failed", { run_id: runId, error: message });
       emit("error", { runId, message });
       process.exitCode = message === "Rendu annulé." ? 2 : 1;
     }
   }, {
     signal: controller.signal,
-    onWaiting: () => emit("waiting", { message: "Le scheduler attend la mémoire et le verrou de rendu…" }),
-    onAcquired: () => emit("resource", { message: "Ressources réservées pour le rendu." }),
+    onWaiting: async () => {
+      await writeCanvasRendererDiagnostic("studio_render_waiting_for_resources", { run_id: runId, memory_mib: resources.memoryMiB, cpu_threads: resources.cpuThreads });
+      emit("waiting", { message: "Le scheduler attend la mémoire et le verrou de rendu…" });
+    },
+    onAcquired: () => {
+      void writeCanvasRendererDiagnostic("studio_render_resources_acquired", { run_id: runId, memory_mib: resources.memoryMiB, cpu_threads: resources.cpuThreads });
+      emit("resource", { message: "Ressources réservées pour le rendu." });
+    },
     waitTimeoutMs: 30 * 60_000,
     });
   } finally {

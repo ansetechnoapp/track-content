@@ -62,7 +62,7 @@ if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
-const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-text-audio-compact", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
 surfaces.push("editing-studio-video", "editing-studio-montage-video");
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
@@ -73,7 +73,7 @@ if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 980x
 const projectState = values.get("--project-state") || "active";
 if (!["active", "empty"].includes(projectState)) throw new Error("États projet pris en charge : active ou empty.");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review ou composition.");
+if (!["empty", "review", "composition", "creative"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition ou creative.");
 await mkdir(outputDir); // Never replace a previous report; validate arguments before creating it.
 const databasePath = path.join(data, "track-content.db");
 const db = new DatabaseSync(databasePath);
@@ -154,7 +154,7 @@ if (studioFixture === "review") {
   db.prepare("INSERT INTO studio_comment_revisions(comment_id,revision,body,actor,created_at_ms) VALUES(?,1,?,'user',?)").run(commentId, "Le sujet est trop proche du bord à cet instant.", now);
   db.prepare("INSERT INTO studio_events(project_id,entity_type,entity_id,actor,event_type,payload_json,created_at_ms) VALUES('gui-fixture','version',?,'diagnostic','presented','{}',?)").run(versionId, now);
 }
-if (studioFixture === "composition") {
+if (studioFixture === "composition" || studioFixture === "creative") {
   const compositionId = "c0000000-0000-4000-8000-000000000001";
   const videoAssetId = "c0000000-0000-4000-8000-000000000002";
   const audioAssetId = "c0000000-0000-4000-8000-000000000003";
@@ -209,11 +209,71 @@ if (studioFixture === "composition") {
     audio_clips: [{ clip_id: "c0000000-0000-4000-8000-000000000006", asset_id: audioAssetId, kind: "voiceover",
       start_us: 0, source_in_us: 0, duration_us: 6_000_000, gain: 1, fade_in_us: 250_000, fade_out_us: 500_000,
       narration_text: "Voix de démonstration issue d’un signal audio synthétique." }],
+    ...(studioFixture === "creative" ? {
+      text_audio: {
+        script: "Expérience Mirinda. La réaction en temps réel. Le résultat est surprenant.",
+        script_revision: 1,
+        passages: [],
+        treatments: [{ clip_id: "c0000000-0000-4000-8000-000000000005", role: "graphic", font_family: "Aptos", font_weight: 800 }],
+        decorations: [],
+        animations: [{ animation_id: "creative-animation", clip_id: "c0000000-0000-4000-8000-000000000005", target: "block", recipe: "slide", keys: [] }],
+        audio: [{ clip_id: "c0000000-0000-4000-8000-000000000006", envelope: [], anchor: { kind: "time", passage_id: null, token_id: null, event: "playhead", time_us: 0, offset_us: 0 }, ducking: null }],
+        reviews: [],
+        creative: { intention: "Présenter la réaction en trois temps avec un habillage vif et lisible.", pack_id: null, constraints: ["Conserver la voix au premier plan", "Garder les textes lisibles sur mobile"], cost_profile: "balanced" },
+        motion_elements: [
+          { element_id: "creative-frame", label: "Cadre résultat", anchor: { kind: "time", clip_id: null, passage_id: null, token_id: null, start_us: 3_000_000, end_us: 6_000_000, offset_us: 0 }, style: { kind: "frame", color_hex: "#F0AB28", width_px: 4, padding_px: 12, radius_px: 10, fill_color_hex: null }, x_percent: 50, y_percent: 65, keys: [], note: "Accent final" },
+          { element_id: "creative-badge", label: "Badge réaction", anchor: { kind: "time", clip_id: null, passage_id: null, token_id: null, start_us: 1_000_000, end_us: 4_000_000, offset_us: 0 }, style: { kind: "badge", text: "EN DIRECT", color_hex: "#A45CEB", text_color_hex: "#FFFFFF", font_size_px: 22, padding_px: 8, radius_px: 8, corner: "top_right" }, x_percent: 78, y_percent: 20, keys: [], note: "" },
+          { element_id: "creative-list", label: "Étapes", anchor: { kind: "time", clip_id: null, passage_id: null, token_id: null, start_us: 0, end_us: 4_000_000, offset_us: 0 }, style: { kind: "checklist", items: [{ text: "Préparation", done: true }, { text: "Réaction", done: true }, { text: "Résultat", done: false }], marker: "check", text_color_hex: "#FFFFFF", font_size_px: 18, row_gap_px: 7 }, x_percent: 72, y_percent: 46, keys: [], note: "" },
+          { element_id: "creative-depth", label: "Texte résultat", anchor: { kind: "time", clip_id: null, passage_id: null, token_id: null, start_us: 4_000_000, end_us: 6_000_000, offset_us: 0 }, style: { kind: "depth_text", text: "SURPRENANT", font_size_px: 48, color_hex: "#FFFFFF", extrusion_color_hex: "#A45CEB", depth_px: 8, rotation_x_deg: 4, rotation_y_deg: -6, perspective_px: 900 }, x_percent: 50, y_percent: 82, keys: [], note: "" },
+          { element_id: "creative-accent", label: "Accent lumineux", anchor: { kind: "time", clip_id: null, passage_id: null, token_id: null, start_us: 1_000_000, end_us: 3_000_000, offset_us: 0 }, style: { kind: "accent", shape: "line", color_hex: "#F0AB28", thickness_px: 4, length_percent: 16 }, x_percent: 84, y_percent: 16, keys: [], note: "" },
+        ],
+      },
+    } : {}),
     created_at_ms: now,
     updated_at_ms: now,
   };
   db.prepare("INSERT INTO studio_compositions(composition_id,project_id,revision,payload_json,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?)")
     .run(compositionId, "gui-fixture", 1, JSON.stringify(composition), now, now);
+
+  if (studioFixture === "creative") {
+    const textClip = (clipId, text, yPercent) => ({
+      clip_id: clipId,
+      track_id: "track-1",
+      start_us: 500_000,
+      duration_us: 2_500_000,
+      text,
+      font_size_px: 64,
+      color_hex: "#FFFFFF",
+      x_percent: 50,
+      y_percent: yPercent,
+      alignment: "center",
+      bold: true,
+    });
+    const previewStatus = ["pending", "rendering", "failed"];
+    const proposalLabels = ["Dynamique", "Épurée", "Cinématique"];
+    const proposalSet = {
+      schema_version: 1,
+      set_id: "creative-fixture-set",
+      project_id: "gui-fixture",
+      composition_id: compositionId,
+      created_at_ms: now,
+      status: "active",
+      proposals: proposalLabels.map((label, index) => ({
+        proposal_id: `creative-fixture-${String.fromCharCode(97 + index)}`,
+        label,
+        engine: index === 2 ? "hyperframes" : "pixi_webcodecs",
+        intention: ["Entrée vive, accents courts et checklist rythmée.", "Lecture claire avec peu d’éléments à l’écran.", "Mise en scène plus profonde pour souligner le résultat."][index],
+        explanation: "Variante synthétique pour contrôler l’affichage des propositions dans le diagnostic visuel.",
+        base_revision: 1,
+        operations: [{ action: "add_text_clip", clip: textClip(`creative-fixture-title-${index}`, label, 22 + index * 8), treatment: null }],
+        previews: [{ run_id: `creative-fixture-run-${index}`, status: previewStatus[index], start_us: 0, end_us: 6_000_000, error: index === 2 ? "Échec synthétique de fixture — aucun MP4 fourni." : null }],
+      })),
+    };
+    db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES(?,?,?)")
+      .run(`creative-proposals:set:${proposalSet.set_id}`, JSON.stringify(JSON.stringify(proposalSet)), now);
+    db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES(?,?,?)")
+      .run(`creative-proposals:active:gui-fixture:${compositionId}`, JSON.stringify(proposalSet.set_id), now);
+  }
 }
 db.close();
 const snapshots = [];
@@ -223,7 +283,7 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
   projectState, projectTitle,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
-  fixture: studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
+  fixture: studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : studioFixture === "creative" ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);
@@ -232,6 +292,7 @@ for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   try {
     result = await run(["--gui-snapshot", surface, destination, String(width), String(height)], {
       stdio: ["ignore", "ignore", "ignore"],
+      additionalEnv: { ...additionalEnv, TRACK_GUI_SNAPSHOT_SURFACE: surface },
     });
   } finally {
     await cleanupDiagnosticBrowserProcesses();

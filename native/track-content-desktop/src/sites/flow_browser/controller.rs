@@ -1,6 +1,8 @@
 //! Software-owned browser controls and media selection; no companion extension.
 #[path = "controller/downloads.rs"]
 mod downloads;
+#[path = "controller/page_stream.rs"]
+mod page_stream;
 use super::{cdp, media_import};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,8 @@ use std::time::{Duration, Instant};
 struct Media {
     url: String,
     name: String,
+    #[serde(default)]
+    source_scheme: String,
     #[serde(default)]
     selection_index: usize,
 }
@@ -732,7 +736,7 @@ impl Worker {
         Ok(result["result"]["value"].clone())
     }
 
-    fn picker_keep(&mut self, retained_urls: &[String]) -> Result<(), String> {
+    fn picker_keep(&mut self, retained_selection_indexes: &[usize]) -> Result<(), String> {
         let token = self
             .project
             .as_ref()
@@ -743,7 +747,7 @@ impl Worker {
             include_str!("picker.js"),
             serde_json::to_string("keep").map_err(|error| error.to_string())?,
             serde_json::to_string(token).map_err(|error| error.to_string())?,
-            serde_json::to_string(retained_urls).map_err(|error| error.to_string())?
+            serde_json::to_string(retained_selection_indexes).map_err(|error| error.to_string())?
         );
         let result = self.call_page(
             "Runtime.evaluate",
@@ -926,10 +930,10 @@ impl Worker {
             .filter(|failure| failure.selection_index > 0)
             .map(|failure| failure.selection_index)
             .collect::<Vec<_>>();
-        let retained_urls = selection
+        let retained_selection_indexes = selection
             .iter()
             .filter(|item| failed_indexes.contains(&item.selection_index))
-            .map(|item| item.url.clone())
+            .map(|item| item.selection_index)
             .collect::<Vec<_>>();
         if failed_indexes.is_empty() && report.verified {
             if let Err(error) = self.picker("stop") {
@@ -939,7 +943,7 @@ impl Worker {
             }
             self.selection.clear();
         } else {
-            if let Err(error) = self.picker_keep(&retained_urls) {
+            if let Err(error) = self.picker_keep(&retained_selection_indexes) {
                 report.cleanup_warnings.push(format!(
                     "La sélection des médias en échec n’a pas pu être conservée dans le navigateur : {error}"
                 ));
@@ -966,7 +970,24 @@ impl Worker {
         frame: &Value,
         stop: &AtomicBool,
     ) -> Result<(), String> {
+        let scheme = if item.source_scheme.is_empty() {
+            url::Url::parse(&item.url)
+                .map_err(|_| "Adresse du média invalide.".to_owned())?
+                .scheme()
+                .to_owned()
+        } else {
+            item.source_scheme.clone()
+        };
+        if matches!(scheme.as_str(), "blob" | "data") {
+            return self.import_page_stream(batch, item, &scheme, stop);
+        }
+        if !matches!(scheme.as_str(), "http" | "https") {
+            return Err("Le type de source du média n’est pas pris en charge.".to_owned());
+        }
         let url = super::super::normalize_navigation_url(&item.url)?;
+        if url.scheme() != scheme {
+            return Err("La source du média a changé depuis sa sélection.".to_owned());
+        }
         if !is_page_allowed(url.as_str()) {
             return Err("Cette source exige le téléchargement du site.".to_owned());
         }
@@ -1014,6 +1035,39 @@ impl Worker {
             (_, Err(error)) => Err(error),
         }
     }
+
+    fn import_page_stream(
+        &mut self,
+        batch: &mut media_import::Batch,
+        item: &Media,
+        scheme: &str,
+        stop: &AtomicBool,
+    ) -> Result<(), String> {
+        if !matches!(scheme, "blob" | "data") || item.selection_index == 0 {
+            return Err("La source temporaire du média n’est plus disponible.".to_owned());
+        }
+        let token = self
+            .project
+            .as_ref()
+            .map(|project| project.project_id.as_str())
+            .unwrap_or("");
+        let expression = format!(
+            "{}({}, {}, {})",
+            include_str!("picker.js"),
+            serde_json::to_string("open-transfer").map_err(|error| error.to_string())?,
+            serde_json::to_string(token).map_err(|error| error.to_string())?,
+            serde_json::to_string(&item.selection_index).map_err(|error| error.to_string())?
+        );
+        let session = self
+            .session
+            .clone()
+            .ok_or("Onglet fermé pendant l’import.")?;
+        let mut reader = page_stream::Reader::open(&mut self.client, &session, &expression)?;
+        let content_length = reader.content_length();
+        let result = batch.stage_with_expected_bytes(&mut reader, &item.name, stop, content_length);
+        let closed = reader.close();
+        batch.finish_page_stream_stage(result, closed)
+    }
 }
 
 fn has_import_receipt(directory: &str) -> bool {
@@ -1050,6 +1104,19 @@ mod tests {
             },
             events,
         )
+    }
+
+    #[test]
+    fn picker_snapshot_keeps_temporary_source_scheme_and_retry_index() {
+        let selected: Vec<Media> = serde_json::from_value(json!([
+            {"url":"","name":"Flow frame","source_scheme":"blob","selection_index":9},
+            {"url":"https://cdn.example.test/image.png","name":"Flow image","source_scheme":"https","selection_index":10}
+        ])).unwrap();
+        assert_eq!(selected[0].source_scheme, "blob");
+        assert!(selected[0].url.is_empty());
+        assert_eq!(selected[0].selection_index, 9);
+        assert_eq!(selected[1].source_scheme, "https");
+        assert_eq!(selected[1].selection_index, 10);
     }
 
     #[test]

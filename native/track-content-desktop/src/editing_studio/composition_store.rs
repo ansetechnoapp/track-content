@@ -42,6 +42,17 @@ impl StudioStore {
     }
 
     pub fn save_composition(&mut self, composition: &Composition) -> Result<Composition, String> {
+        self.save_composition_with_transaction(composition, |_| Ok(()))
+    }
+
+    pub(crate) fn save_composition_with_transaction<F>(
+        &mut self,
+        composition: &Composition,
+        before_commit: F,
+    ) -> Result<Composition, String>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<(), String>,
+    {
         composition.validate()?;
         let project = self.active_project(&composition.project_id)?;
         if project.archived {
@@ -136,6 +147,7 @@ impl StudioStore {
                 );
             }
         }
+        before_commit(&tx)?;
         tx.commit().map_err(|error| {
             format!("Impossible de valider l’enregistrement de la composition : {error}")
         })?;

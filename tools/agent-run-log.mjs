@@ -1,5 +1,6 @@
 export const MAX_AGENT_RUN_LOG_LINES = 500;
 export const MAX_AGENT_RUN_LOG_LINE_CHARACTERS = 4_000;
+export const MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS = 16_384;
 
 function knownNonNegativeCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -20,9 +21,15 @@ function truncateCodePoints(value, maximum) {
 }
 
 /** Append runner output while keeping a bounded receipt and recording runner-side losses. */
-export function appendAgentRunLog(run, stream, message, { now = () => new Date().toISOString() } = {}) {
+export function appendAgentRunLog(run, stream, message, {
+  now = () => new Date().toISOString(),
+  maxLineCharacters = MAX_AGENT_RUN_LOG_LINE_CHARACTERS,
+} = {}) {
   const text = String(message ?? "");
   if (!text) return run;
+  const lineLimit = Number.isSafeInteger(maxLineCharacters)
+    ? Math.min(Math.max(maxLineCharacters, 1), MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS)
+    : MAX_AGENT_RUN_LOG_LINE_CHARACTERS;
 
   if (!Array.isArray(run.logs)) run.logs = [];
   const previousDroppedLines = knownNonNegativeCount(run.droppedLogLines);
@@ -32,7 +39,7 @@ export function appendAgentRunLog(run, stream, message, { now = () => new Date()
   const lines = text.split(/\r?\n/);
   if (text.endsWith("\n")) lines.pop();
   for (const line of lines) {
-    const { text: storedMessage, dropped } = truncateCodePoints(line, MAX_AGENT_RUN_LOG_LINE_CHARACTERS);
+    const { text: storedMessage, dropped } = truncateCodePoints(line, lineLimit);
     droppedCharacters += dropped;
     run.logs.push({ timestamp: now(), stream, message: storedMessage });
   }

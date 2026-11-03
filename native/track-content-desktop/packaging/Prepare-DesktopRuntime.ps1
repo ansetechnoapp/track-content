@@ -191,7 +191,7 @@ $provenance = [ordered]@{
     ffmpeg = [ordered]@{ version = [string]$ffmpegVersionLine; sha256 = (Get-FileHash -LiteralPath $ffmpeg -Algorithm SHA256).Hash.ToLowerInvariant(); source = 'local WinGet FFmpeg package'; encoders = @('libopenh264', 'h264_mf', 'h264_qsv', 'mpeg4') }
     ffprobe = [ordered]@{ sha256 = (Get-FileHash -LiteralPath $ffprobe -Algorithm SHA256).Hash.ToLowerInvariant(); source = 'local WinGet FFmpeg package' }
     python = [ordered]@{ version = $pythonVersion; archive = $pythonUrl; sha256 = $pythonActualHash; wheels = @($wheelVtracer, $wheelPillow) }
-    hyperframes = [ordered]@{ version = $hyperframesVersion; resolvedBy = "pnpm $pnpmVersion"; nodeLinker = 'hoisted'; installScripts = 'disabled'; offlineFontPatch = 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1'; gpuEncoderProbePatch = 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1' }
+    hyperframes = [ordered]@{ version = $hyperframesVersion; resolvedBy = "pnpm $pnpmVersion"; nodeLinker = 'hoisted'; installScripts = 'disabled'; offlineFontPatch = 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1'; gpuEncoderProbePatch = 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1'; hiddenPreviewPatch = 'TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1' }
     chromium = [ordered]@{ version = $chromeVersion; archive = $chromeUrl; sha256 = (Get-FileHash -LiteralPath $chromeArchive -Algorithm SHA256).Hash.ToLowerInvariant(); executable = 'hyperframes/chrome/chrome-headless-shell.exe' }
 }
 $provenance | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $staging 'runtime-provenance.json') -Encoding utf8

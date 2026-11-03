@@ -146,7 +146,9 @@ fn read_listening_ports() -> Result<Vec<ListeningPort>, String> {
             executable.display()
         ));
     }
-    let output = Command::new(executable)
+    let mut command = Command::new(executable);
+    crate::worker::hide_background_console(&mut command);
+    let output = command
         .args(["-ano"])
         .output()
         .map_err(|error| format!("Impossible de lire les ports Windows : {error}"))?;

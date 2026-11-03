@@ -3,6 +3,13 @@ pub enum Surface {
     Tools,
     Sites,
     HyperframesStudio,
+    /// Dedicated CEF process/profile kept warm for Canvas/WebCodecs and Studio renders.
+    CanvasRenderer,
+}
+
+#[cfg(windows)]
+fn offscreen_renderer_preview_enabled(surface: Surface) -> bool {
+    surface == Surface::CanvasRenderer
 }
 
 #[cfg(windows)]
@@ -74,6 +81,7 @@ impl EmbeddedWebViewHost {
             rect,
             pixels_per_point,
             profile_name,
+            offscreen_renderer_preview_enabled(surface),
             url,
             policy,
         )?;
@@ -99,6 +107,7 @@ impl EmbeddedWebViewHost {
             rect,
             pixels_per_point,
             profile_name,
+            offscreen_renderer_preview_enabled(surface),
             url,
             policy,
         )?;
@@ -109,6 +118,37 @@ impl EmbeddedWebViewHost {
             local.sync(ctx, false, None, pixels_per_point)?;
         }
         Ok(None)
+    }
+
+    /// Starts the dedicated OSR browser worker without opening or activating
+    /// the Tools surface. Repeated calls are idempotent while the CEF surface
+    /// is starting or ready.
+    pub fn prepare_canvas_renderer(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        frame: &eframe::Frame,
+        data_root: &std::path::Path,
+    ) -> Result<(), String> {
+        let policy = crate::sites::CefSurfacePolicy {
+            navigation_origins: Some(Vec::new()),
+            download_directory: data_root.join("canvas-renderer-downloads"),
+            allowed_download_extensions: Vec::new(),
+            filename_prefix: "canvas-render".to_owned(),
+            allow_data_downloads: false,
+            allow_blob_downloads: false,
+            download_origins: Some(Vec::new()),
+        };
+        self.prepare_cef(
+            ctx,
+            frame,
+            Surface::CanvasRenderer,
+            ctx.content_rect(),
+            ctx.pixels_per_point(),
+            "canvas-renderer-cef-profile",
+            "about:blank".to_owned(),
+            policy,
+        )?;
+        Ok(())
     }
 
     pub fn activate_cef(&mut self, surface: Surface) -> Result<Option<Surface>, String> {
@@ -159,6 +199,20 @@ impl EmbeddedWebViewHost {
             .get_mut(&surface)
             .map(crate::sites::CefLocalSurface::take_events)
             .unwrap_or_default()
+    }
+
+    pub fn set_offscreen_renderer_authorization(
+        &mut self,
+        surface: Surface,
+        request_id: &str,
+        lease_id: &str,
+        owner_run_id: &str,
+        url: Option<String>,
+    ) -> Result<(), String> {
+        self.cef_views
+            .get(&surface)
+            .ok_or("La surface CanvasRenderer n’est pas disponible.")?
+            .set_offscreen_renderer_authorization(request_id, lease_id, owner_run_id, url)
     }
 
     pub fn url(&self, surface: Surface) -> Option<String> {

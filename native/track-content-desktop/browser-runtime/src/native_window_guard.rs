@@ -4,6 +4,7 @@
 //! Chrome style constructs its HWND after OnAfterCreated and can show it before
 //! a posted task can attach it. A hook on this UI thread installs the visibility
 //! guard before WM_NCCREATE, including for Chrome commands and profile restore.
+use crate::protocol::PresentationPhase;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -16,7 +17,6 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
-use crate::protocol::PresentationPhase;
 
 const SUBCLASS_ID: usize = 0x5443_4345;
 
@@ -287,7 +287,10 @@ fn may_show(window: HWND) -> bool {
         let state = state.borrow();
         let state = state.as_ref()?;
         if let Some(binding) = state.windows.get(&(window as usize)) {
-            return Some((binding.phase != PresentationPhase::Hidden && attached(window), None));
+            return Some((
+                binding.phase != PresentationPhase::Hidden && attached(window),
+                None,
+            ));
         }
         let transient = state.transients.get(&(window as usize))?;
         let root = root_for_handle(state, transient.owner)?;

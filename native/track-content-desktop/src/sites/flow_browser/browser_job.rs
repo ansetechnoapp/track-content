@@ -268,7 +268,10 @@ mod tests {
                 thread::sleep(Duration::from_secs(1));
             },
             Ok("root") => {
-                let marker = std::env::var_os(TEST_MARKER).expect("marker path");
+                let marker = std::path::PathBuf::from(
+                    std::env::var_os(TEST_MARKER).expect("marker path"),
+                );
+                let temporary_marker = marker.with_extension("pid.tmp");
                 let executable = std::env::current_exe().expect("test executable");
                 let child = Command::new(executable)
                     .args(["--nocapture", "__browser_job_probe"])
@@ -280,7 +283,9 @@ mod tests {
                     .stderr(Stdio::null())
                     .spawn()
                     .expect("spawn descendant probe");
-                fs::write(marker, child.id().to_string()).expect("write descendant pid");
+                fs::write(&temporary_marker, child.id().to_string())
+                    .expect("write descendant pid");
+                fs::rename(&temporary_marker, marker).expect("publish descendant pid");
                 loop {
                     thread::sleep(Duration::from_secs(1));
                 }
@@ -301,7 +306,9 @@ mod tests {
                 .as_nanos(),
             sequence
         ));
+        let temporary_marker = marker.with_extension("pid.tmp");
         let _ = fs::remove_file(&marker);
+        let _ = fs::remove_file(&temporary_marker);
 
         let job = BrowserJob::create().expect("create kill-on-close job");
         let executable = std::env::current_exe().expect("test executable");
@@ -340,11 +347,17 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         let leaf_pid = loop {
             match fs::read_to_string(&marker) {
-                Ok(pid) => break pid.trim().parse::<u32>().expect("leaf pid"),
+                Ok(pid) => match pid.trim().parse::<u32>() {
+                    Ok(pid) if pid != 0 => break pid,
+                    _ => {}
+                },
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => panic!("read leaf marker: {error}"),
             }
-            assert!(Instant::now() < deadline, "leaf probe did not start");
+            assert!(
+                Instant::now() < deadline,
+                "leaf probe did not publish a valid pid"
+            );
             thread::sleep(Duration::from_millis(20));
         };
         let root_handle = OwnedHandle(open_process_handle(root_pid));
@@ -395,6 +408,7 @@ mod tests {
             "closing the root helper's Job handle must terminate its descendant"
         );
         let _ = fs::remove_file(marker);
+        let _ = fs::remove_file(temporary_marker);
     }
 
     fn open_process_handle(process_id: u32) -> HANDLE {

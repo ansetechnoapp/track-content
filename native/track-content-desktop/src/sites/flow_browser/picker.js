@@ -1,5 +1,5 @@
 // Executed only after the user activates media controls, outside Google sign-in.
-(function (command, projectToken, retainedUrls) {
+(function (command, projectToken, retainedSelectionIndexes) {
   "use strict";
   const key = "__trackContentMediaPickerV1";
   const old = globalThis[key];
@@ -7,6 +7,11 @@
     if (old) old.stop();
     delete globalThis[key];
     if (command === "stop") return { active: false, items: [], page: location.href };
+  }
+  function restore(state, url) {
+    const mark = state.marks.get(url);
+    if (mark) { mark.node.style.outline = mark.outline; mark.node.style.outlineOffset = mark.offset; }
+    state.marks.delete(url);
   }
   if (command === "start" && !globalThis[key]) {
     if (!/^https?:$/.test(location.protocol) || location.hostname === "accounts.google.com") {
@@ -25,6 +30,21 @@
       const interactive = node => node.matches(
         "button,a,input,select,textarea,summary,[role=button],[role=menuitem],[contenteditable=true]"
       );
+      function sourceFor(raw) {
+        if (!raw) return null;
+        let url;
+        try { url = new URL(raw, location.href); } catch { return null; }
+        const scheme = url.protocol.slice(0, -1).toLowerCase();
+        if ((scheme === "http" || scheme === "https") &&
+            url.hostname !== "accounts.google.com") {
+          return { url: url.href, scheme };
+        }
+        if (scheme === "blob" && url.origin === location.origin) {
+          return { url: url.href, scheme };
+        }
+        if (scheme === "data") return { url: url.href, scheme };
+        return null;
+      }
       const mediaIndex = path.findIndex(node => node.matches("img,video"));
       if (mediaIndex >= 0) {
         const media = path[mediaIndex];
@@ -34,9 +54,9 @@
         const rect = media.getBoundingClientRect();
         if (rect.width < 64 || rect.height < 64) return null;
         const video = media instanceof HTMLVideoElement;
-        const src = media.currentSrc || media.src;
-        if (!src) return null;
-        return { node: media, url: new URL(src, location.href).href,
+        const source = sourceFor(media.currentSrc || media.src);
+        if (!source) return null;
+        return { node: media, ...source,
           kind: video ? "video" : "image", width: Math.round(rect.width),
           height: Math.round(rect.height), name: media.getAttribute("alt") || "" };
       }
@@ -52,13 +72,10 @@
       const match = /^url\(["']?(.*?)["']?\)$/.exec(getComputedStyle(node).backgroundImage);
       const rect = node.getBoundingClientRect();
       if (!match || rect.width < 64 || rect.height < 64) return null;
-      return { node, url: new URL(match[1], location.href).href, kind: "image",
+      const source = sourceFor(match[1]);
+      if (!source) return null;
+      return { node, ...source, kind: "image",
         width: Math.round(rect.width), height: Math.round(rect.height), name: "" };
-    }
-    function restore(url) {
-      const mark = state.marks.get(url);
-      if (mark) { mark.node.style.outline = mark.outline; mark.node.style.outlineOffset = mark.offset; }
-      state.marks.delete(url);
     }
     function clicked(event) {
       if (location.href !== state.page) { state.stop(); delete globalThis[key]; return; }
@@ -67,20 +84,21 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       if (state.items.has(item.url)) {
-        state.items.delete(item.url); restore(item.url);
+        state.items.delete(item.url); restore(state, item.url);
       } else if (state.items.size < 100) {
         state.marks.set(item.url, { node: item.node, outline: item.node.style.outline,
           offset: item.node.style.outlineOffset });
         item.node.style.outline = "4px solid #d8f97d";
         item.node.style.outlineOffset = "-4px";
-        state.items.set(item.url, { url: item.url, selection_index: state.nextSelectionIndex++, kind: item.kind,
+        state.items.set(item.url, { url: item.url, scheme: item.scheme,
+          selection_index: state.nextSelectionIndex++, kind: item.kind,
           width: item.width, height: item.height, name: item.name.slice(0, 160) });
       }
       badge.textContent = "Track Content · " + state.items.size + " média(s) sélectionné(s)";
     }
     state.stop = function () {
       document.removeEventListener("click", clicked, true);
-      for (const url of state.marks.keys()) restore(url);
+      for (const url of state.marks.keys()) restore(state, url);
       badge.remove();
     };
     state.enable = function () {
@@ -99,19 +117,110 @@
   }
   const current = globalThis[key];
   if (current && command === "keep") {
-    const retained = new Set(Array.isArray(retainedUrls) ? retainedUrls : []);
+    const retained = new Set(Array.isArray(retainedSelectionIndexes) ? retainedSelectionIndexes : []);
     for (const url of Array.from(current.items.keys())) {
-      if (!retained.has(url)) { current.items.delete(url); restore(url); }
+      const item = current.items.get(url);
+      if (!retained.has(item.selection_index)) {
+        current.items.delete(url);
+        restore(current, url);
+      }
     }
     current.pause();
-    return { active: false, items: Array.from(current.items.values()), page: location.href };
+    return { active: false, items: publicItems(current), page: location.href };
   }
   if (current && current.page !== location.href) {
     current.stop(); delete globalThis[key];
     return { active: false, items: [], page: location.href };
   }
+  if (current && command === "open-transfer") {
+    const selectionIndex = Number(retainedSelectionIndexes);
+    const item = Array.from(current.items.values())
+      .find(candidate => candidate.selection_index === selectionIndex);
+    if (!item || !["blob", "data"].includes(item.scheme)) {
+      throw new Error("La source temporaire du média n’est plus disponible.");
+    }
+    return fetch(item.url, { credentials: "include" }).then(async response => {
+      if (!response.ok || !response.body) {
+        if (response.body) { try { await response.body.cancel(); } catch {} }
+        throw new Error("Le média temporaire du site ne peut pas être lu.");
+      }
+      const reader = response.body.getReader();
+      const contentLengthHeader = response.headers.get("content-length");
+      const contentLength = contentLengthHeader && /^\d+$/.test(contentLengthHeader)
+        ? Number(contentLengthHeader) : null;
+      return {
+        reader,
+        pending: null,
+        pendingOffset: 0,
+        ended: false,
+        contentLength,
+        async read(maximum) {
+          const limit = Math.max(1, Math.min(Number(maximum) || 262144, 1048576));
+          const chunks = [];
+          let size = 0;
+          while (size < limit) {
+            if (this.pending !== null) {
+              if (this.pendingOffset < this.pending.length) {
+                const count = Math.min(limit - size, this.pending.length - this.pendingOffset);
+                chunks.push(this.pending.subarray(this.pendingOffset, this.pendingOffset + count));
+                this.pendingOffset += count;
+                size += count;
+                if (this.pendingOffset >= this.pending.length) {
+                  this.pending = null;
+                  this.pendingOffset = 0;
+                }
+                continue;
+              }
+              this.pending = null;
+              this.pendingOffset = 0;
+            }
+            if (this.ended) break;
+            const part = await this.reader.read();
+            if (part.done) {
+              this.ended = true;
+              break;
+            }
+            this.pending = part.value;
+          }
+          const bytes = new Uint8Array(size);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.length;
+          }
+          let binary = "";
+          for (let index = 0; index < bytes.length; index += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+          }
+          return {
+            base64: btoa(binary),
+            eof: this.ended && this.pending === null,
+            bytes: size,
+          };
+        },
+        async close() {
+          try { await this.reader.cancel(); } catch {}
+          this.pending = null;
+          this.ended = true;
+          return true;
+        },
+      };
+    });
+  }
   if (current && command === "start") current.enable();
   if (current && command === "pause") current.pause();
-  return { active: !!current && current.active, items: current ? Array.from(current.items.values()) : [],
+  return { active: !!current && current.active, items: current ? publicItems(current) : [],
     page: location.href };
+
+  function publicItems(state) {
+    return Array.from(state.items.values()).map(item => ({
+      url: item.scheme === "http" || item.scheme === "https" ? item.url : "",
+      source_scheme: item.scheme,
+      selection_index: item.selection_index,
+      kind: item.kind,
+      width: item.width,
+      height: item.height,
+      name: item.name,
+    }));
+  }
 })

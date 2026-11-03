@@ -3,17 +3,28 @@ use crate::{
     ipc,
     protocol::{
         Bounds, Command, Config, DEFAULT_HOME_URL, Event, MAX_MESSAGE, MAX_PAGES,
-        PresentationPhase, SurfacePolicy, valid_session_id,
+        PresentationPhase, SurfacePolicy,
+        parse_offscreen_renderer_url, valid_session_id,
     },
 };
 use cef::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{cell::RefCell, fs::File, io::Read, sync::mpsc};
+use std::{cell::RefCell, fs::File, io::Read, sync::{RwLock, mpsc}};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
 static PEER_CLOSED: AtomicBool = AtomicBool::new(false);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveOffscreenRendererAuthorization {
+    lease_id: String,
+    owner_run_id: String,
+    url: String,
+}
+
+static OFFSCREEN_RENDERER_AUTHORIZATION: RwLock<Option<ActiveOffscreenRendererAuthorization>> =
+    RwLock::new(None);
 
 struct State {
     config: Config,
@@ -22,6 +33,9 @@ struct State {
     // CEF shutdown must also await rejected/restored browsers that never join
     // the shell's admitted pages or session catalogue.
     live_browsers: HashMap<i32, Browser>,
+    offscreen_context: Option<RequestContext>,
+    offscreen_browser_id: Option<i32>,
+    pending_offscreen_renderer_reset: Option<PendingOffscreenRendererReset>,
     unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst,
     page_order: Vec<i32>,
     page_sessions: HashMap<i32, String>,
@@ -37,6 +51,13 @@ struct State {
     last_presentation_event: Option<(u64, PresentationPhase)>,
     last_created_active: Option<i32>,
     closing: bool,
+}
+
+#[derive(Clone, Debug)]
+struct PendingOffscreenRendererReset {
+    request_id: String,
+    lease_id: String,
+    owner_run_id: String,
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
@@ -206,10 +227,8 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         .map(|restore| (restore.active_index, restore.page_count));
     // `execute_process` returned for helper processes above. Keep an exact
     // parent process handle watched throughout init, the UI loop and shutdown.
-    let watchdog = crate::orphan_watchdog::Watchdog::start(
-        config.parent_window,
-        config.parent_process_id,
-    )?;
+    let watchdog =
+        crate::orphan_watchdog::Watchdog::start(config.parent_window, config.parent_process_id)?;
     std::fs::create_dir_all(&config.profile).map_err(|e| e.to_string())?;
     let events = ipc::start(&config);
     crate::native_chrome::set_hidden(config.hide_chrome);
@@ -219,6 +238,9 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             events,
             browsers: Vec::new(),
             live_browsers: HashMap::new(),
+            offscreen_context: None,
+            offscreen_browser_id: None,
+            pending_offscreen_renderer_reset: None,
             unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst::default(),
             page_order: Vec::new(),
             page_sessions: HashMap::new(),
@@ -240,6 +262,11 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         locale: CefString::from("fr"),
         root_cache_path: CefString::from(config.profile.to_string_lossy().as_ref()),
         cache_path: CefString::from(config.profile.join("Default").to_string_lossy().as_ref()),
+        windowless_rendering_enabled: if config.offscreen_renderer_enabled {
+            1
+        } else {
+            0
+        },
         persist_session_cookies: 1,
         log_file: CefString::from(config.log_file.to_string_lossy().as_ref()),
         ..Default::default()
@@ -308,6 +335,12 @@ fn navigation_allowed(url: &str, policy: Option<&SurfacePolicy>) -> bool {
     let Some(policy) = policy else {
         return valid_navigation_url(url);
     };
+    // Local surfaces use an inert blank document while their isolated page is
+    // prepared. It has no network origin and must remain available even when
+    // the surface policy intentionally allows no navigation origins.
+    if url == "about:blank" {
+        return true;
+    }
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
@@ -367,9 +400,13 @@ fn download_rejection_filename(url: &str) -> String {
 }
 
 fn download_blocked_event(url: &str, policy: &SurfacePolicy) -> Option<Event> {
-    (!download_allowed(url, policy)).then(|| Event::DownloadRejected {
+    (!surface_can_download(url, policy)).then(|| Event::DownloadRejected {
         filename: download_rejection_filename(url),
     })
+}
+
+fn surface_can_download(url: &str, policy: &SurfacePolicy) -> bool {
+    !policy.allowed_download_extensions.is_empty() && download_allowed(url, policy)
 }
 
 fn validate_surface_policy(policy: &SurfacePolicy) -> Result<(), String> {
@@ -379,7 +416,6 @@ fn validate_surface_policy(policy: &SurfacePolicy) -> Result<(), String> {
             .filename_prefix
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        || policy.allowed_download_extensions.is_empty()
         || policy.allowed_download_extensions.len() > 64
     {
         return Err("Politique CEF locale invalide.".into());
@@ -446,6 +482,29 @@ fn surface_download_path(suggested: &str, policy: &SurfacePolicy) -> Option<std:
         },
         extension
     )))
+}
+
+struct BeforeDownloadDecision {
+    return_value: i32,
+    path: Option<std::path::PathBuf>,
+}
+
+fn before_download_decision(
+    url: &str,
+    suggested_name: &str,
+    policy: &SurfacePolicy,
+) -> BeforeDownloadDecision {
+    let path = if surface_can_download(url, policy) {
+        surface_download_path(suggested_name, policy)
+    } else {
+        None
+    };
+    BeforeDownloadDecision {
+        // Consume rejected downloads. Returning false delegates to Chrome's
+        // default handling and can expose its download shelf.
+        return_value: 1,
+        path,
+    }
 }
 
 fn current_surface_policy() -> Option<SurfacePolicy> {
@@ -667,6 +726,29 @@ fn create_browser_with_focus(
         return false;
     }
     true
+}
+
+fn create_offscreen_renderer_browser() -> bool {
+    let context = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .and_then(|state| state.offscreen_context.clone())
+    });
+    let Some(mut context) = context else {
+        return false;
+    };
+    let window = crate::offscreen_renderer::window_info();
+    let settings = crate::offscreen_renderer::browser_settings();
+    let mut client = OffscreenClient::new();
+    browser_host_create_browser(
+        Some(&window),
+        Some(&mut client),
+        Some(&CefString::from(crate::offscreen_renderer::TARGET_URL)),
+        Some(&settings),
+        None,
+        Some(&mut context),
+    ) == 1
 }
 
 pub(crate) fn command_error(message: &str) {
@@ -1351,6 +1433,63 @@ wrap_task! {
                 Command::Back { page_id } => if let Some(browser) = page(*page_id) { browser.go_back(); },
                 Command::Forward { page_id } => if let Some(browser) = page(*page_id) { browser.go_forward(); },
                 Command::Reload { page_id } => if let Some(browser) = page(*page_id) { browser.reload(); },
+                Command::SetOffscreenRendererAuthorization { request_id, lease_id, owner_run_id, url } => {
+                    if !valid_request_id(request_id)
+                        || !valid_request_id(lease_id)
+                        || !valid_offscreen_renderer_run_id(owner_run_id)
+                    {
+                        emit(Event::Error {
+                            message: "Identité de commande OSR invalide.".into(),
+                        });
+                        return;
+                    }
+                    let result = STATE.with(|state| {
+                        let state = state.borrow();
+                        let Some(state) = state.as_ref() else {
+                            return Err("Runtime CEF indisponible.".to_owned());
+                        };
+                        if state.closing || !state.config.offscreen_renderer_enabled {
+                            return Err("Surface windowless indisponible.".to_owned());
+                        }
+                        if state.pending_offscreen_renderer_reset.is_some() {
+                            return Err("Une remise au repos OSR est déjà en cours.".to_owned());
+                        }
+                        if state.offscreen_browser_id.is_none() {
+                            return Err("Cible windowless non prête.".to_owned());
+                        }
+                        update_offscreen_renderer_authorization(
+                            lease_id,
+                            owner_run_id,
+                            url.as_deref(),
+                        )
+                    });
+                    let accepted = result.is_ok();
+                    let error = result.err();
+                    if accepted && url.is_some() {
+                        wake_offscreen_renderer();
+                    }
+                    if url.is_none() && accepted {
+                        match begin_offscreen_renderer_reset(
+                            request_id.clone(), lease_id.clone(), owner_run_id.clone(),
+                        ) {
+                            None => return,
+                            Some(Ok(())) => emit_offscreen_renderer_authorization_result(
+                                request_id.clone(), lease_id.clone(), owner_run_id.clone(), None,
+                            ),
+                            Some(Err(error)) => emit_offscreen_renderer_authorization_result(
+                                request_id.clone(), lease_id.clone(), owner_run_id.clone(), Some(error),
+                            ),
+                        }
+                        return;
+                    }
+                    emit(Event::OffscreenRendererAuthorizationResult {
+                        request_id: request_id.clone(),
+                        lease_id: lease_id.clone(),
+                        owner_run_id: owner_run_id.clone(),
+                        accepted,
+                        error,
+                    });
+                }
                 _ => {}
             }
         }
@@ -1422,11 +1561,35 @@ wrap_browser_process_handler! {
                 close_runtime(true);
                 return;
             }
+            let offscreen_context_ready = if config.offscreen_renderer_enabled {
+                match crate::offscreen_renderer::create_context(&config.profile) {
+                    Ok(context) => {
+                        STATE.with(|state| {
+                            if let Some(state) = state.borrow_mut().as_mut() {
+                                state.offscreen_context = Some(context);
+                            }
+                        });
+                        true
+                    }
+                    Err(message) => {
+                        // The preview is experimental and must never prevent the Tools page from opening.
+                        eprintln!("Surface windowless de rendu indisponible : {message}");
+                        false
+                    }
+                }
+            } else {
+                false
+            };
             // Assign restore slot zero before CEF can replay another profile page.
             let initial_restore_index = config.startup_restore.map(|_| 0);
             if !create_browser(&config.url, &config.session_id, initial_restore_index) {
                 emit(Event::Error { message: "Création du composant Chromium impossible.".into() });
                 close_runtime(true);
+                return;
+            }
+            if offscreen_context_ready && !create_offscreen_renderer_browser() {
+                // Keep the visible Tools browser alive; the renderer CLI will fail closed if the preview is absent.
+                eprintln!("Création de la surface windowless de rendu impossible.");
             }
             let _ = post_delayed_task(ThreadId::UI, Some(&mut ParentWatch::new()), 500);
         }
@@ -1447,6 +1610,327 @@ wrap_client! {
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
             current_surface_policy().map(|_| SurfaceDownloads::new())
+        }
+    }
+}
+
+wrap_client! {
+    struct OffscreenClient;
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OffscreenLifetime::new()) }
+        fn render_handler(&self) -> Option<RenderHandler> { Some(crate::offscreen_renderer::handler()) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(OffscreenRequest::new()) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(OffscreenVisibility::new()) }
+    }
+}
+
+wrap_life_span_handler! {
+    struct OffscreenLifetime;
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: i32,
+            _target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: i32,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            1
+        }
+
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(browser) = browser else { return; };
+            let closing = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let Some(state) = state.as_mut() else { return true; };
+                state.live_browsers.insert(browser.identifier(), browser.clone());
+                state.offscreen_browser_id = Some(browser.identifier());
+                state.closing
+            });
+            if let Some(host) = browser.host() {
+                if closing {
+                    host.close_browser(1);
+                } else {
+                    host.was_hidden(1);
+                    host.set_windowless_frame_rate(1);
+                }
+            }
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            let Some(browser) = browser else { return; };
+            let identifier = browser.identifier();
+            let runtime_closed = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let Some(state) = state.as_mut() else { return false; };
+                state.live_browsers.remove(&identifier);
+                if state.offscreen_browser_id == Some(identifier) {
+                    state.offscreen_browser_id = None;
+                }
+                if !parent_alive(&state.config) { state.closing = true; }
+                state.closing && state.live_browsers.is_empty()
+            });
+            if runtime_closed {
+                emit(Event::Closed);
+                quit_message_loop();
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct OffscreenRequest;
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            let is_main_frame = frame.is_some_and(|frame| frame.is_main() != 0);
+            let Some(request) = request else { return 1; };
+            let target = CefString::from(&request.url()).to_string();
+            let authorization = active_offscreen_renderer_authorization();
+            if offscreen_navigation_allowed(is_main_frame, &target, authorization.as_ref()) {
+                0
+            } else {
+                1
+            }
+        }
+    }
+}
+
+fn update_offscreen_renderer_authorization(
+    lease_id: &str,
+    owner_run_id: &str,
+    url: Option<&str>,
+) -> Result<(), String> {
+    if !valid_request_id(lease_id) || !valid_offscreen_renderer_run_id(owner_run_id) {
+        return Err("Identité de bail ou de run OSR invalide.".into());
+    }
+    let claims = url.map(parse_offscreen_renderer_url).transpose()?;
+    if claims
+        .as_ref()
+        .is_some_and(|claims| claims.run_id != owner_run_id)
+    {
+        return Err("L’URL autorisée désigne un autre run.".into());
+    }
+
+    let mut active = OFFSCREEN_RENDERER_AUTHORIZATION
+        .write()
+        .map_err(|_| "État d’autorisation OSR indisponible.".to_owned())?;
+    match (active.as_ref(), claims) {
+        (None, Some(claims)) => {
+            *active = Some(ActiveOffscreenRendererAuthorization {
+                lease_id: lease_id.to_owned(),
+                owner_run_id: owner_run_id.to_owned(),
+                url: claims.canonical_url,
+            });
+            Ok(())
+        }
+        (Some(current), Some(claims))
+            if current.lease_id == lease_id
+                && current.owner_run_id == owner_run_id
+                && current.url == claims.canonical_url =>
+        {
+            Ok(())
+        }
+        (Some(current), Some(_))
+            if current.lease_id == lease_id && current.owner_run_id == owner_run_id =>
+        {
+            Err("L’URL autorisée pour ce bail est déjà fixée et ne peut pas être remplacée.".into())
+        }
+        (Some(_), Some(_)) => Err("Une autre autorisation OSR est déjà active.".into()),
+        (Some(current), None)
+            if current.lease_id == lease_id && current.owner_run_id == owner_run_id =>
+        {
+            *active = None;
+            Ok(())
+        }
+        (None, None) => Ok(()),
+        (Some(_), None) => Err("Le bail et le run ne correspondent pas à l’autorisation OSR.".into()),
+    }
+}
+
+fn active_offscreen_renderer_authorization() -> Option<ActiveOffscreenRendererAuthorization> {
+    OFFSCREEN_RENDERER_AUTHORIZATION
+        .read()
+        .ok()
+        .and_then(|authorization| authorization.clone())
+}
+
+fn offscreen_render_url_allowed(
+    target: &str,
+    authorization: Option<&ActiveOffscreenRendererAuthorization>,
+) -> bool {
+    target == crate::offscreen_renderer::TARGET_URL
+        || authorization.is_some_and(|active| target == active.url)
+}
+
+fn offscreen_render_url_active(
+    target: &str,
+    authorization: Option<&ActiveOffscreenRendererAuthorization>,
+) -> bool {
+    authorization.is_some_and(|active| target == active.url)
+}
+
+fn offscreen_navigation_allowed(
+    is_main_frame: bool,
+    target: &str,
+    authorization: Option<&ActiveOffscreenRendererAuthorization>,
+) -> bool {
+    is_main_frame && offscreen_render_url_allowed(target, authorization)
+}
+
+fn emit_offscreen_renderer_authorization_result(
+    request_id: String,
+    lease_id: String,
+    owner_run_id: String,
+    error: Option<String>,
+) {
+    emit(Event::OffscreenRendererAuthorizationResult {
+        request_id,
+        lease_id,
+        owner_run_id,
+        accepted: error.is_none(),
+        error,
+    });
+}
+
+// `None` means the blank-slot navigation is pending. The release ACK is sent
+// only by `on_load_end`, after CEF confirms that the main frame reached it.
+fn begin_offscreen_renderer_reset(
+    request_id: String,
+    lease_id: String,
+    owner_run_id: String,
+) -> Option<Result<(), String>> {
+    let browser = STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref()?;
+        state.offscreen_browser_id
+            .and_then(|identifier| state.live_browsers.get(&identifier).cloned())
+    });
+    let Some(browser) = browser else {
+        return Some(Err("Cible windowless non prête pour sa remise au repos.".into()));
+    };
+    let Some(frame) = browser.main_frame() else {
+        return Some(Err("Frame principale windowless indisponible.".into()));
+    };
+    let current_url = CefString::from(&frame.url()).to_string();
+    if current_url == crate::offscreen_renderer::TARGET_URL {
+        hide_offscreen_renderer();
+        return Some(Ok(()));
+    }
+    let accepted = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else { return false; };
+        if state.pending_offscreen_renderer_reset.is_some() { return false; }
+        state.pending_offscreen_renderer_reset = Some(PendingOffscreenRendererReset {
+            request_id, lease_id, owner_run_id,
+        });
+        true
+    });
+    if !accepted {
+        return Some(Err("Une remise au repos OSR est déjà en cours.".into()));
+    }
+    frame.load_url(Some(&CefString::from(crate::offscreen_renderer::TARGET_URL)));
+    None
+}
+
+fn hide_offscreen_renderer() {
+    let browser = STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref()?;
+        state
+            .offscreen_browser_id
+            .and_then(|identifier| state.live_browsers.get(&identifier).cloned())
+    });
+    if let Some(browser) = browser
+        && let Some(host) = browser.host()
+    {
+        host.set_windowless_frame_rate(1);
+        host.was_hidden(1);
+    }
+}
+
+fn wake_offscreen_renderer() {
+    let browser = STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref()?;
+        state
+            .offscreen_browser_id
+            .and_then(|identifier| state.live_browsers.get(&identifier).cloned())
+    });
+    if let Some(browser) = browser
+        && let Some(host) = browser.host()
+    {
+        // A hidden windowless renderer may stop servicing DevTools commands.
+        // Wake it before the controller navigates or evaluates the render page.
+        host.set_windowless_frame_rate(60);
+        host.was_hidden(0);
+    }
+}
+
+wrap_load_handler! {
+    struct OffscreenVisibility;
+    impl LoadHandler {
+        fn on_load_start(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            let (Some(browser), Some(frame)) = (browser, frame) else { return; };
+            if frame.is_main() == 0 { return; }
+            let authorization = active_offscreen_renderer_authorization();
+            let active = offscreen_render_url_active(
+                &CefString::from(&frame.url()).to_string(),
+                authorization.as_ref(),
+            );
+            if let Some(host) = browser.host() {
+                host.set_windowless_frame_rate(if active { 60 } else { 1 });
+                host.was_hidden(if active { 0 } else { 1 });
+            }
+        }
+
+        fn on_load_end(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _http_status_code: i32,
+        ) {
+            let (Some(browser), Some(frame)) = (browser, frame) else { return; };
+            if frame.is_main() == 0
+                || CefString::from(&frame.url()).to_string()
+                    != crate::offscreen_renderer::TARGET_URL
+            {
+                return;
+            }
+            let pending = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let state = state.as_mut()?;
+                if state.offscreen_browser_id != Some(browser.identifier()) { return None; }
+                state.pending_offscreen_renderer_reset.take()
+            });
+            if let Some(pending) = pending {
+                hide_offscreen_renderer();
+                emit_offscreen_renderer_authorization_result(
+                    pending.request_id,
+                    pending.lease_id,
+                    pending.owner_run_id,
+                    None,
+                );
+            }
         }
     }
 }
@@ -1526,30 +2010,32 @@ wrap_download_handler! {
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
-            let Some(policy) = current_surface_policy() else { return 0; };
+            let Some(policy) = current_surface_policy() else { return 1; };
             let (Some(item), Some(suggested_name), Some(callback)) =
-                (download_item, suggested_name, callback) else { return 0; };
+                (download_item, suggested_name, callback) else { return 1; };
             let target = CefString::from(&item.url()).to_string();
             let suggested = suggested_name.to_string();
-            if !download_allowed(&target, &policy) {
+            let decision = before_download_decision(&target, &suggested, &policy);
+            let Some(path) = decision.path else {
                 emit(Event::DownloadRejected { filename: suggested });
-                return 0;
-            }
-            let Some(path) = surface_download_path(&suggested, &policy) else {
-                emit(Event::DownloadRejected { filename: suggested });
-                return 0;
+                // Do not call Continue for a rejected suggestion. Returning 1
+                // absorbs it; returning 0 would invoke Chrome's default shelf.
+                return decision.return_value;
             };
-            let Some(parent) = path.parent() else { return 0; };
+            let Some(parent) = path.parent() else {
+                emit(Event::DownloadRejected { filename: suggested });
+                return decision.return_value;
+            };
             if std::fs::create_dir_all(parent).is_err() {
                 emit(Event::DownloadRejected { filename: suggested });
-                return 0;
+                return decision.return_value;
             }
             let filename = path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
             callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
             emit(Event::DownloadStarted { filename });
-            1
+            decision.return_value
         }
 
         fn on_download_updated(
@@ -1652,6 +2138,14 @@ fn valid_request_id(request_id: &str) -> bool {
         && request_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn valid_offscreen_renderer_run_id(run_id: &str) -> bool {
+    !run_id.is_empty()
+        && run_id.len() <= 128
+        && run_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
 }
 
 fn valid_bookmark_import(request_id: &str, title: &str, url: &str, folder_title: &str) -> bool {
@@ -1972,8 +2466,14 @@ wrap_life_span_handler! {
 mod tests {
     use super::{
         BeginRestoreOutcome, BrowserAdmission, Event, RestoreProgress, SurfacePolicy,
-        assign_restore_slot, begin_restore, classify_browser_creation, download_blocked_event,
+        assign_restore_slot, before_download_decision, begin_restore, classify_browser_creation,
+        download_blocked_event, navigation_allowed, offscreen_navigation_allowed,
+        offscreen_render_url_allowed, surface_can_download, surface_download_path,
+        validate_surface_policy,
     };
+
+    const VALID_OFFSCREEN_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&compositionId=123e4567-e89b-12d3-a456-426614174000&revision=1&runId=123e4567-e89b-12d3-a456-426614174001&renderMode=cef_osr&tcRenderer=1";
+    const VALID_CANVAS_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&runId=agent-run-123e4567-e89b-12d3-a456-426614174000&renderer=canvas-webcodecs&action=render&renderMode=cef_osr&tcRenderer=1";
 
     fn hyperframes_download_policy() -> SurfacePolicy {
         SurfacePolicy {
@@ -2010,6 +2510,118 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn empty_surface_policy_allows_blank_but_rejects_network_and_file_navigation() {
+        let policy = SurfacePolicy {
+            navigation_origins: Some(Vec::new()),
+            download_directory: std::env::temp_dir(),
+            allowed_download_extensions: Vec::new(),
+            filename_prefix: "canvas-render".to_owned(),
+            allow_data_downloads: false,
+            allow_blob_downloads: false,
+            download_origins: Some(Vec::new()),
+        };
+
+        validate_surface_policy(&policy)
+            .expect("an empty extension allow-list is a valid deny-all download policy");
+        assert!(surface_download_path("capture.mp4", &policy).is_none());
+        assert!(download_blocked_event("http://127.0.0.1:17384/capture.mp4", &policy).is_some());
+        assert!(navigation_allowed("about:blank", Some(&policy)));
+        assert!(!navigation_allowed(
+            "http://127.0.0.1:17384/?tcRenderer=1",
+            Some(&policy)
+        ));
+        assert!(!navigation_allowed("https://example.com/", Some(&policy)));
+        assert!(!navigation_allowed("file:///C:/secret.txt", Some(&policy)));
+    }
+
+    #[test]
+    fn empty_download_allow_list_fails_closed_for_an_allowed_origin() {
+        let policy = SurfacePolicy {
+            navigation_origins: Some(Vec::new()),
+            download_directory: std::env::temp_dir(),
+            allowed_download_extensions: Vec::new(),
+            filename_prefix: "canvas-render".to_owned(),
+            allow_data_downloads: false,
+            allow_blob_downloads: false,
+            download_origins: Some(vec!["http://127.0.0.1:17384".to_owned()]),
+        };
+        validate_surface_policy(&policy).expect("an empty allow-list means deny all downloads");
+
+        let url = "http://127.0.0.1:17384/capture.mp4";
+        assert!(!surface_can_download(url, &policy));
+        assert!(download_blocked_event(url, &policy).is_some());
+        let decision = before_download_decision(url, "capture.mp4", &policy);
+        assert_eq!(
+            decision.return_value, 1,
+            "rejection is consumed instead of using Chrome default handling"
+        );
+        assert!(decision.path.is_none());
+        assert!(surface_download_path("capture.mp4", &policy).is_none());
+    }
+
+    #[test]
+    fn offscreen_renderer_allows_only_its_local_root_route() {
+        assert!(offscreen_render_url_allowed(
+            "about:blank#track-content-offscreen-renderer-v1"
+        ));
+        assert!(offscreen_render_url_allowed(VALID_OFFSCREEN_RENDER_ROUTE));
+        assert!(offscreen_render_url_allowed(VALID_CANVAS_RENDER_ROUTE));
+        assert!(offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=export-frame")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("http://", "https://")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("127.0.0.1", "localhost")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("/?token=", "/composition.js?token=")
+        ));
+        assert!(!offscreen_render_url_allowed(&format!(
+            "{VALID_OFFSCREEN_RENDER_ROUTE}&other=1"
+        )));
+        assert!(!offscreen_render_url_allowed(&format!(
+            "{VALID_OFFSCREEN_RENDER_ROUTE}&tcRenderer=1"
+        )));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("&tcRenderer=1", "")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("renderMode=cef_osr", "renderMode=tools_iframe")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("renderer=canvas-webcodecs", "renderer=other")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=navigate")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("&tcRenderer=1", "&tcRenderer=1&other=1")
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("127.0.0.1:17384", "127.0.0.1")
+        ));
+        assert!(!offscreen_render_url_allowed("http://127.0.0.1:17384/"));
+    }
+
+    #[test]
+    fn offscreen_renderer_blocks_subframe_navigation() {
+        assert!(offscreen_navigation_allowed(
+            true,
+            VALID_OFFSCREEN_RENDER_ROUTE
+        ));
+        assert!(!offscreen_navigation_allowed(
+            false,
+            VALID_OFFSCREEN_RENDER_ROUTE
+        ));
+        assert!(!offscreen_navigation_allowed(
+            false,
+            "https://example.com/frame.html"
+        ));
     }
 
     #[test]

@@ -97,6 +97,9 @@
     const manifest = boot.manifest;
     const width = manifest.output.width;
     const height = manifest.output.height;
+    const outputWidth = boot.renderWidth;
+    const outputHeight = boot.renderHeight;
+    const renderScale = boot.renderScale;
     const fps = manifest.output.fps;
     const totalFrames = Math.round(manifest.output.durationSeconds * fps);
     title.textContent = manifest.name;
@@ -106,11 +109,14 @@
 
     app = new PIXIStudio.Application();
     await app.init({
-      width, height, preference: "webgl", preferWebGLVersion: 2,
+      width: outputWidth, height: outputHeight, preference: "webgl", preferWebGLVersion: 2,
       powerPreference: "high-performance", antialias: true,
       autoStart: false, sharedTicker: false, preserveDrawingBuffer: true,
       backgroundColor: 0x080d0f, resolution: 1,
     });
+    if (app.canvas.width !== outputWidth || app.canvas.height !== outputHeight) {
+      throw new Error("Le canvas PixiJS ne correspond pas aux dimensions réduites préparées avant l’encodage.");
+    }
     const gl = app.canvas.getContext("webgl2");
     if (!gl) throw new Error("PixiJS n’a pas obtenu de contexte WebGL 2 dans ce navigateur.");
     app.ticker.stop();
@@ -129,6 +135,11 @@
     overlay.width = width;
     overlay.height = height;
     const particleLayer = new PIXIStudio.Graphics();
+    stage.scale.set(renderScale);
+    stage.position.set(
+      (outputWidth - width * renderScale) / 2,
+      (outputHeight - height * renderScale) / 2,
+    );
     stage.addChild(background, particleLayer, overlay);
     app.stage.addChild(stage);
 
@@ -153,7 +164,7 @@
     progress.value = 0;
 
     const requestedConfigs = ["avc1.42001E", "avc1.4D401E", "avc1.64001E"].map((codec) => ({
-      codec, width, height, bitrate: 1_500_000, framerate: fps,
+      codec, width: outputWidth, height: outputHeight, bitrate: 1_500_000, framerate: fps,
       hardwareAcceleration: "prefer-hardware", avc: { format: "annexb" },
     }));
     let encoderConfig = null;
@@ -168,7 +179,7 @@
     await api("/preflight", { method: "POST", body: JSON.stringify({
       ok: true, pixiVersion: PIXIStudio.VERSION, webglVersion: 2,
       renderer: gl.getParameter(gl.RENDERER) || "inconnu",
-      encoder: encoderConfig.codec, width, height, fps, totalFrames,
+      encoder: encoderConfig.codec, width: app.canvas.width, height: app.canvas.height, fps, totalFrames,
       hardwareAccelerationRequested: encoderConfig.hardwareAcceleration || "default",
     }) });
 

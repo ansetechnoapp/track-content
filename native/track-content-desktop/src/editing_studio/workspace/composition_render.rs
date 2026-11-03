@@ -15,7 +15,7 @@ use eframe::egui;
 use serde_json::{Value, json};
 
 use super::Workspace;
-use crate::editing_studio::{Composition, Version};
+use crate::editing_studio::{Composition, CompositionRenderEngine, Version};
 
 pub struct CompositionRenderState {
     pub status: Option<CompositionRenderStatus>,
@@ -51,7 +51,10 @@ pub struct CompositionRenderStatus {
 
 enum RenderWorkerEvent {
     ResidualArtifactsChecked(Vec<PathBuf>),
-    Ready,
+    Ready {
+        engine: CompositionRenderEngine,
+        version: String,
+    },
     Progress(String),
     Finished(Result<RenderWorkerResult, String>),
     Finalized {
@@ -155,6 +158,32 @@ impl CompositionRenderState {
             .filter(|_| self.status_project_id.as_deref() == Some(project_id))
     }
 
+    pub fn is_active_preview_for_project(&self, project_id: &str, run_id: &str) -> bool {
+        self.preview_spec.is_some()
+            && self.status_project_id.as_deref() == Some(project_id)
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|status| status.running && status.run_id == run_id)
+            && self
+                .composition
+                .as_ref()
+                .is_some_and(|composition| composition.project_id == project_id)
+    }
+
+    pub fn active_preview_matches(
+        &self,
+        project_id: &str,
+        composition_id: &str,
+        revision: u64,
+        run_id: &str,
+    ) -> bool {
+        self.is_active_preview_for_project(project_id, run_id)
+            && self.composition.as_ref().is_some_and(|composition| {
+                composition.composition_id == composition_id && composition.revision == revision
+            })
+    }
+
     pub fn status_project_id(&self) -> Option<&str> {
         self.status_project_id.as_deref()
     }
@@ -185,10 +214,10 @@ impl CompositionRenderState {
         self.pending_full_render = Some(snapshot);
         self.status_project_id = Some(project_id);
         self.status = Some(CompositionRenderStatus {
-            message: "Ouverture de la surface Outils web pour le rendu…".into(),
+            message: "Démarrage du moteur de rendu natif…".into(),
             ..CompositionRenderStatus::default()
         });
-        self.set_status_message("Ouverture de la surface Outils web pour le rendu…".into());
+        self.set_status_message("Démarrage du moteur de rendu natif…".into());
         Ok(())
     }
 
@@ -275,7 +304,7 @@ impl CompositionRenderState {
             return Err("Attends la fin de l’import du média avant de rendre le montage.".into());
         }
         composition.validate()?;
-        validate_render_limits(&composition)?;
+        validate_render_limits(&composition, preview_spec.is_some())?;
         if let Some(preview) = &preview_spec {
             validate_preview_range(&composition, preview)?;
         }
@@ -304,7 +333,7 @@ impl CompositionRenderState {
         let stem = safe_file_stem(&composition.name);
         let suffix = &run_id[..8];
         let manifest_path = output_dir.join(format!(".{run_id}.manifest.json"));
-        let raw_path = output_dir.join(format!(".{run_id}.ivf"));
+        let raw_path = output_dir.join(format!(".{run_id}.h264"));
         let output_path = if preview_spec.is_some() {
             output_dir.join("preview.mp4")
         } else {
@@ -505,8 +534,8 @@ impl CompositionRenderState {
                     self.refresh_status_message_for_residuals();
                     ctx.request_repaint();
                 }
-                Some(Ok(RenderWorkerEvent::Ready)) => {
-                    self.set_status_message("Rendu PixiJS dans la surface CEF Outils web…".into());
+                Some(Ok(RenderWorkerEvent::Ready { engine, version })) => {
+                    self.set_status_message(format!("Rendu {} {version}…", engine.label()));
                     ctx.request_repaint();
                 }
                 Some(Ok(RenderWorkerEvent::Progress(message))) => {
@@ -1059,10 +1088,13 @@ fn supervise_render(
 
         #[cfg(not(windows))]
         {
-            let _ = &job;
+            let engine = job.composition.render_engine;
             let _ = &commands;
             let _ = &events;
-            Err("Le rendu WebGL 2/WebCodecs dans la surface CEF Outils web est disponible dans l’application Desktop Windows.".into())
+            Err(match engine {
+                CompositionRenderEngine::PixiWebcodecs => "Le rendu PixiJS/WebGL 2/WebCodecs du Studio est disponible dans l’application Desktop Windows.",
+                CompositionRenderEngine::Hyperframes => "Le rendu HyperFrames du Studio est disponible dans l’application Desktop Windows.",
+            }.into())
         }
 
         #[cfg(windows)]
@@ -1071,7 +1103,13 @@ fn supervise_render(
                 format!("Impossible de localiser l’application Desktop : {error}")
             })?;
             let root = crate::script_bridge::distribution_root(&executable)?;
-            let runner = root.join("tools/studio-composition-render.mjs");
+            let runner_name = match job.composition.render_engine {
+                CompositionRenderEngine::PixiWebcodecs => "tools/studio-composition-render.mjs",
+                CompositionRenderEngine::Hyperframes => {
+                    "tools/studio-hyperframes-composition-render.mjs"
+                }
+            };
+            let runner = root.join(runner_name);
             if !runner.is_file() {
                 return Err(format!(
                     "Le moteur de rendu du Studio est absent : {}.",
@@ -1097,6 +1135,7 @@ fn supervise_render(
                 &job.run_id,
                 &job.composition.project_id,
                 &job.composition.name,
+                job.composition.render_engine,
                 job.preview_spec.as_ref(),
                 &job.cancelled,
                 commands,
@@ -1319,6 +1358,7 @@ fn supervise_render_process(
     run_id: &str,
     project_id: &str,
     name: &str,
+    expected_engine: CompositionRenderEngine,
     preview_spec: Option<&PreviewSpec>,
     cancelled: &AtomicBool,
     commands: Receiver<Value>,
@@ -1513,8 +1553,32 @@ fn supervise_render_process(
                     }
                     match kind {
                         "ready" => {
+                            let engine_id = message
+                                .get("engine")
+                                .and_then(|engine| engine.get("id"))
+                                .and_then(Value::as_str);
+                            let engine_version = message
+                                .get("engine")
+                                .and_then(|engine| engine.get("version"))
+                                .and_then(Value::as_str);
+                            let expected_version = match expected_engine {
+                                CompositionRenderEngine::PixiWebcodecs => "8.19.0",
+                                CompositionRenderEngine::Hyperframes => "0.8.41",
+                            };
+                            if engine_id != Some(expected_engine.as_str())
+                                || engine_version != Some(expected_version)
+                            {
+                                runner_error = Some(format!(
+                                    "Le superviseur a annoncé un moteur inattendu : {:?} {:?}.",
+                                    engine_id, engine_version
+                                ));
+                                continue;
+                            }
                             ready_seen = true;
-                            let _ = events.send(RenderWorkerEvent::Ready);
+                            let _ = events.send(RenderWorkerEvent::Ready {
+                                engine: expected_engine,
+                                version: expected_version.to_owned(),
+                            });
                         }
                         "progress" | "resource" | "waiting" => {
                             if let Some(message) = message
@@ -1620,27 +1684,41 @@ fn supervise_render_process(
     if cancelled.load(Ordering::Acquire) {
         return Err("Rendu annulé.".into());
     }
+    let report: Value = serde_json::from_slice(
+        &std::fs::read(&paths.report)
+            .map_err(|error| format!("Reçu du rendu inaccessible : {error}"))?,
+    )
+    .map_err(|error| format!("Reçu du rendu illisible : {error}"))?;
+    let rendered_composition: Composition =
+        serde_json::from_slice(&std::fs::read(&paths.manifest).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
+    let expected_engine_version = match rendered_composition.render_engine {
+        CompositionRenderEngine::PixiWebcodecs => "8.19.0",
+        CompositionRenderEngine::Hyperframes => "0.8.41",
+    };
+    let report_engine_version = report["engine"]["version"].as_str().unwrap_or_default();
+    let report_output = report["renderedVideo"]["path"].as_str().map(PathBuf::from);
+    if report["status"] != "completed"
+        || report["runId"] != run_id
+        || report["projectId"] != project_id
+        || report["compositionId"] != rendered_composition.composition_id
+        || report["compositionRevision"].as_u64() != Some(rendered_composition.revision)
+        || report["engine"]["id"] != rendered_composition.render_engine.as_str()
+        || !report_engine_version.contains(expected_engine_version)
+        || report_output.as_deref() != Some(paths.output.as_path())
+        || !report["renderedVideo"]["sha256"]
+            .as_str()
+            .is_some_and(|hash| {
+                hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    {
+        return Err("Le reçu ne correspond pas au moteur, au projet, à la composition ou à la révision demandée.".into());
+    }
     if let Some(preview) = preview_spec {
-        let report: Value = serde_json::from_slice(
-            &std::fs::read(&paths.report)
-                .map_err(|error| format!("Reçu du preview inaccessible : {error}"))?,
-        )
-        .map_err(|error| format!("Reçu du preview illisible : {error}"))?;
-        let rendered_composition: Composition = serde_json::from_slice(
-            &std::fs::read(&paths.manifest).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
-        if report["status"] != "completed"
-            || report["runId"] != run_id
-            || report["projectId"] != project_id
-            || report["compositionId"] != rendered_composition.composition_id
-            || report["compositionRevision"].as_u64() != Some(rendered_composition.revision)
-            || report["requestedRange"]["startUs"].as_i64() != Some(preview.start_us)
+        if report["requestedRange"]["startUs"].as_i64() != Some(preview.start_us)
             || report["requestedRange"]["endUs"].as_i64() != Some(preview.end_us)
         {
-            return Err(
-                "Le reçu du preview ne correspond pas à la révision ou à la plage demandée.".into(),
-            );
+            return Err("Le reçu du preview ne correspond pas à la plage demandée.".into());
         }
         return Ok(RenderWorkerResult::Preview);
     }
@@ -1668,19 +1746,53 @@ fn safe_component(value: &str) -> Result<String, String> {
     Ok(value.to_owned())
 }
 
-fn validate_render_limits(composition: &Composition) -> Result<(), String> {
-    let width = composition.width;
-    let height = composition.height;
-    if width < 360
-        || height < 360
-        || width > 3840
-        || height > 3840
-        || width % 2 != 0
-        || height % 2 != 0
+fn validate_render_limits(composition: &Composition, is_preview: bool) -> Result<(), String> {
+    if composition.render_engine == CompositionRenderEngine::Hyperframes
+        && composition
+            .video_clips
+            .iter()
+            .any(|clip| (composition.video_playback_rate(&clip.clip_id) - 1.0).abs() > f64::EPSILON)
     {
         return Err(
-            "La résolution du rendu doit être paire et comprise entre 360 et 3840 px.".into(),
+            "HyperFrames ne prend pas encore en charge la vitesse variable des clips vidéo.".into(),
         );
+    }
+    if composition.render_engine == CompositionRenderEngine::Hyperframes
+        && composition.audio_clips.len() > 48
+    {
+        return Err("HyperFrames accepte au plus 48 clips audio sources par rendu.".into());
+    }
+    if !is_preview
+        && composition.render_engine == CompositionRenderEngine::PixiWebcodecs
+        && !composition.text_audio.motion_elements.is_empty()
+    {
+        return Err(
+            "L’export final avec motion design reste bloqué jusqu’à la validation visuelle du parcours PixiJS/WebGL 2/WebCodecs.".into(),
+        );
+    }
+    let width = composition.width;
+    let height = composition.height;
+    let minimum_side = if is_preview { 2 } else { 360 };
+    let maximum_side = if is_preview { 8192 } else { 3840 };
+    if width < minimum_side
+        || height < minimum_side
+        || width > maximum_side
+        || height > maximum_side
+        || (!is_preview && (width % 2 != 0 || height % 2 != 0))
+    {
+        let mode = if is_preview {
+            "La source de l’aperçu"
+        } else {
+            "La résolution du rendu final"
+        };
+        let constraint = if is_preview {
+            "doit avoir des côtés entiers"
+        } else {
+            "doit être paire et avoir des côtés"
+        };
+        return Err(format!(
+            "{mode} {constraint} compris entre {minimum_side} et {maximum_side} px."
+        ));
     }
 
     let fps_num = composition.fps_num;
@@ -1701,10 +1813,24 @@ fn validate_render_limits(composition: &Composition) -> Result<(), String> {
         return Err("La durée du rendu doit être comprise entre une image et 10 minutes.".into());
     }
 
+    let (encoded_width, encoded_height) = if is_preview {
+        preview_encoded_dimensions_with_limit(
+            width,
+            height,
+            composition
+                .text_audio
+                .creative
+                .cost_profile
+                .preview_short_side_px(),
+        )?
+    } else {
+        (width, height)
+    };
     let estimated_video_bytes =
-        f64::from(width) * f64::from(height) * fps * 0.24 * duration_seconds / 8.0 * 1.25;
+        f64::from(encoded_width) * f64::from(encoded_height) * fps * 0.24 * duration_seconds / 8.0
+            * 1.25;
     if !estimated_video_bytes.is_finite() || estimated_video_bytes > 0.8 * 1024_f64.powi(3) {
-        return Err("Le flux VP8 temporaire estimé dépasserait la limite de 1 Gio. Réduis la résolution ou la durée du montage.".into());
+        return Err("Le flux H.264 temporaire estimé dépasserait la limite de 1 Gio. Réduis la résolution ou la durée du montage.".into());
     }
 
     let mut video_clips = composition.video_clips.iter().collect::<Vec<_>>();
@@ -1725,6 +1851,50 @@ fn validate_render_limits(composition: &Composition) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Règle jumelle de `tools/render-dimensions.mjs` : mise à l’échelle uniforme,
+/// sans agrandissement, petit côté plafonné par le profil (360/450/540 px), grand côté à 3840 px,
+/// sortie paire. Refuse les sources extrêmes si l’arrondi demanderait un
+/// agrandissement pour atteindre le minimum encodable de 2 px.
+fn preview_encoded_dimensions(width: u32, height: u32) -> Result<(u32, u32), String> {
+    preview_encoded_dimensions_with_limit(width, height, 360)
+}
+
+fn preview_encoded_dimensions_with_limit(
+    width: u32,
+    height: u32,
+    max_short_side_px: u32,
+) -> Result<(u32, u32), String> {
+    if width < 2 || height < 2 || width > 8192 || height > 8192 {
+        return Err("La source de l’aperçu doit mesurer entre 2 et 8192 px par côté.".into());
+    }
+    let short_side = f64::from(width.min(height));
+    let long_side = f64::from(width.max(height));
+    let scale = (f64::from(max_short_side_px) / short_side)
+        .min(3840.0 / long_side)
+        .min(1.0);
+    let scaled_width = f64::from(width) * scale;
+    let scaled_height = f64::from(height) * scale;
+    if scaled_width < 2.0 || scaled_height < 2.0 {
+        return Err(
+            "L’aperçu ne peut pas respecter le ratio source tout en gardant au moins 2 px par côté.".into(),
+        );
+    }
+    let even_nearest_without_upscale = |scaled: f64, source: u32| {
+        let nearest = (scaled / 2.0).round() * 2.0;
+        (nearest as u32).min((source / 2) * 2)
+    };
+    let encoded = (
+        even_nearest_without_upscale(scaled_width, width),
+        even_nearest_without_upscale(scaled_height, height),
+    );
+    if encoded.0 < 2 || encoded.1 < 2 || encoded.0 > 3840 || encoded.1 > 3840 {
+        return Err(
+            "L’aperçu ne peut pas respecter le ratio source dans les dimensions encodables.".into(),
+        );
+    }
+    Ok(encoded)
 }
 
 fn validate_preview_range(composition: &Composition, preview: &PreviewSpec) -> Result<(), String> {
@@ -1753,7 +1923,11 @@ fn validate_preview_range(composition: &Composition, preview: &PreviewSpec) -> R
 
 #[cfg(test)]
 mod preview_freshness_tests {
-    use super::{Composition, PreviewSpec, add_preview_session_env, preview_snapshot_is_current};
+    use super::{
+        Composition, CompositionRenderEngine, PreviewSpec, add_preview_session_env,
+        preview_encoded_dimensions, preview_encoded_dimensions_with_limit,
+        preview_snapshot_is_current, validate_render_limits,
+    };
     use std::{ffi::OsStr, process::Command};
 
     fn published_render_version() -> super::Version {
@@ -1772,7 +1946,7 @@ mod preview_freshness_tests {
             fps_den: 1,
             time_base_num: 1,
             time_base_den: 30,
-            codec: "vp8".into(),
+            codec: "h264".into(),
             origin: "studio".into(),
             artifact_id: None,
             correction_batch_id: None,
@@ -1793,6 +1967,168 @@ mod preview_freshness_tests {
         assert!(render.status_for_project("project-a").is_some());
         assert!(render.status_for_project("project-b").is_none());
         assert!(!render.running_for_other_project("project-b"));
+    }
+
+    #[test]
+    fn renderer_ownership_requires_exact_active_preview_not_final_render() {
+        let mut render = super::CompositionRenderState::default();
+        let mut composition = Composition::blank("project-a", "Preview");
+        composition.composition_id = "composition-a".into();
+        composition.revision = 7;
+        render.status_project_id = Some("project-a".into());
+        render.status = Some(super::CompositionRenderStatus {
+            run_id: "run-a".into(),
+            running: true,
+            ..super::CompositionRenderStatus::default()
+        });
+        render.composition = Some(composition);
+        render.preview_spec = Some(PreviewSpec {
+            desktop_session_id: "session-a".into(),
+            start_us: 0,
+            end_us: 1_000_000,
+            frame_times_us: Vec::new(),
+        });
+
+        assert!(render.is_active_preview_for_project("project-a", "run-a"));
+        assert!(render.active_preview_matches("project-a", "composition-a", 7, "run-a"));
+        assert!(!render.active_preview_matches("project-b", "composition-a", 7, "run-a"));
+        assert!(!render.active_preview_matches("project-a", "composition-b", 7, "run-a"));
+        assert!(!render.active_preview_matches("project-a", "composition-a", 8, "run-a"));
+        assert!(!render.active_preview_matches("project-a", "composition-a", 7, "run-b"));
+
+        render.preview_spec = None;
+        assert!(!render.is_active_preview_for_project("project-a", "run-a"));
+        assert!(!render.active_preview_matches("project-a", "composition-a", 7, "run-a"));
+    }
+
+    #[test]
+    fn render_limits_allow_hyperframes_and_keep_unqualified_pixi_motion_blocked() {
+        let mut composition = Composition::blank("project", "Moteur créatif");
+        composition
+            .text_clips
+            .push(crate::editing_studio::TextClip {
+                clip_id: "base-title".into(),
+                track_id: crate::editing_studio::composition::DEFAULT_TRACK_ID.into(),
+                start_us: 0,
+                duration_us: 1_000_000,
+                text: "Titre de test".into(),
+                font_size_px: 48.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: crate::editing_studio::TextAlignment::Center,
+                bold: true,
+            });
+        composition.render_engine = CompositionRenderEngine::Hyperframes;
+        assert!(validate_render_limits(&composition, true).is_ok());
+        assert!(validate_render_limits(&composition, false).is_ok());
+
+        composition.render_engine = CompositionRenderEngine::PixiWebcodecs;
+        composition.width = 240;
+        composition.height = 426;
+        composition
+            .text_clips
+            .push(crate::editing_studio::TextClip {
+                clip_id: "preview-title".into(),
+                track_id: crate::editing_studio::composition::DEFAULT_TRACK_ID.into(),
+                start_us: 0,
+                duration_us: 1_000_000,
+                text: "Aperçu court".into(),
+                font_size_px: 48.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: crate::editing_studio::TextAlignment::Center,
+                bold: true,
+            });
+        composition
+            .text_audio
+            .motion_elements
+            .push(crate::editing_studio::MotionElement {
+                element_id: "frame-1".into(),
+                label: "Cadre".into(),
+                anchor: crate::editing_studio::MotionAnchor {
+                    kind: crate::editing_studio::MotionAnchorKind::Time,
+                    clip_id: None,
+                    passage_id: None,
+                    token_id: None,
+                    start_us: Some(0),
+                    end_us: Some(1_000_000),
+                    offset_us: 0,
+                },
+                style: crate::editing_studio::MotionElementStyle::Accent {
+                    shape: crate::editing_studio::AccentShape::Line,
+                    color_hex: "#FFFFFF".into(),
+                    thickness_px: 2.0,
+                    length_percent: 20.0,
+                },
+                x_percent: 50.0,
+                y_percent: 50.0,
+                keys: Vec::new(),
+                note: String::new(),
+            });
+        assert!(validate_render_limits(&composition, true).is_ok());
+        assert!(
+            validate_render_limits(&composition, false)
+                .unwrap_err()
+                .contains("export final avec motion design")
+        );
+        composition.text_audio.motion_elements.clear();
+        assert!(validate_render_limits(&composition, true).is_ok());
+        composition.width = 1081;
+        composition.height = 1921;
+        assert!(validate_render_limits(&composition, true).is_ok());
+        assert_eq!(preview_encoded_dimensions(8192, 8192).unwrap(), (360, 360));
+        assert_eq!(
+            preview_encoded_dimensions_with_limit(1920, 1080, 450).unwrap(),
+            (800, 450)
+        );
+        assert_eq!(
+            preview_encoded_dimensions_with_limit(1920, 1080, 540).unwrap(),
+            (960, 540)
+        );
+        composition.width = 8192;
+        composition.height = 8192;
+        assert!(validate_render_limits(&composition, true).is_ok());
+        composition.width = 1;
+        let preview_error = validate_render_limits(&composition, true).unwrap_err();
+        assert!(preview_error.contains("2 et 8192"));
+        composition.width = 240;
+        composition.height = 426;
+        assert!(
+            validate_render_limits(&composition, false)
+                .unwrap_err()
+                .contains("360")
+        );
+    }
+
+    #[test]
+    fn extreme_portrait_and_landscape_previews_reject_aspect_distortion() {
+        for (width, height) in [(2, 8192), (8192, 2)] {
+            let error = preview_encoded_dimensions(width, height).unwrap_err();
+            assert!(error.contains("ratio source"), "{width}x{height}: {error}");
+
+            let mut composition = Composition::blank("project", "Ratio extrême");
+            composition.width = width;
+            composition.height = height;
+            composition
+                .text_clips
+                .push(crate::editing_studio::TextClip {
+                    clip_id: "one-second".into(),
+                    track_id: crate::editing_studio::composition::DEFAULT_TRACK_ID.into(),
+                    start_us: 0,
+                    duration_us: 1_000_000,
+                    text: "Test dimensions".into(),
+                    font_size_px: 48.0,
+                    color_hex: "#FFFFFF".into(),
+                    x_percent: 50.0,
+                    y_percent: 50.0,
+                    alignment: crate::editing_studio::TextAlignment::Center,
+                    bold: true,
+                });
+            let error = validate_render_limits(&composition, true).unwrap_err();
+            assert!(error.contains("ratio source"), "{width}x{height}: {error}");
+        }
     }
 
     #[test]

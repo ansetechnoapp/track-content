@@ -30,7 +30,7 @@ async function makePackage() {
   const dist = path.join(root, "dist");
   await mkdir(dist, { recursive: true });
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "hyperframes", version: "0.8.41" }));
-  await writeFile(path.join(dist, "cli.js"), `GPU_PROBE_TIMEOUT_MS = 2e3;\nasync function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n}\n${AUTO_CHECKS}\n`);
+  await writeFile(path.join(dist, "cli.js"), `GPU_PROBE_TIMEOUT_MS = 2e3;\nasync function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n}\nfunction spawnDetachedPreview(projectDir, stateHome, dependencies) {\n  const logFd = 1;\n  const spawn17 = dependencies.spawn ?? nodeSpawn;\n  const child = spawn17(dependencies.execPath ?? process.execPath, [], {\n        detached: true,\n        stdio: ["ignore", logFd, logFd],\n        env: process.env\n      });\n}\n${AUTO_CHECKS}\n`);
   return root;
 }
 
@@ -43,11 +43,12 @@ test("patch disables packaged HyperFrames network checks and is idempotent", asy
     assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1/u);
     assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1/u);
     assert.match(patched, /GPU_PROBE_TIMEOUT_MS = 15e3; \/\/ TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1/u);
+    assert.match(patched, /windowsHide: true, \/\/ TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1/u);
     assert.match(patched, /return \[\];/u);
     assert.doesNotMatch(patched, /mod\.checkForUpdate\(\)\.catch\(\(\) => null\)/u);
     assert.doesNotMatch(patched, /mod\.checkSkillsForUpdate\(\)\.catch\(\(\) => null\)/u);
     const previous = patched;
-    assert.match(run(), /OFFLINE_AUTO_CHECKS_PATCH_V1/u);
+    assert.match(run(), /HIDDEN_PREVIEW_PATCH_V1/u);
     assert.equal(await readFile(path.join(root, "dist", "cli.js"), "utf8"), previous);
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -28,6 +28,22 @@ function Assert-ContainedPath([string] $Root, [string] $Candidate) {
     return $fullCandidate
 }
 
+function Set-CefRuntimeSandboxReadAccess([string] $PackageStage) {
+    $cefRuntime = Assert-ContainedPath $PackageStage (Join-Path $PackageStage 'runtime\cef\154.0.34')
+    $helper = Join-Path $cefRuntime 'track-content-browser.exe'
+    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+        throw 'Le composant bootstrap CEF manque avant la préparation de son accès sandbox.'
+    }
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $ace = '*S-1-15-2-2:(OI)(CI)(RX)'
+    & $icacls $cefRuntime /grant $ace /T /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Impossible de préparer les droits de lecture/exécution du runtime CEF pour son sandbox LPAC.' }
+    $helperAcl = & $icacls $helper 2>&1
+    if ($LASTEXITCODE -ne 0 -or ($helperAcl -join "`n") -notmatch '(?:\*?S-1-15-2-2|ALL RESTRICTED APPLICATION PACKAGES).*?(?:\(I\))?\(RX\)') {
+        throw 'Les droits LPAC en lecture/exécution du bootstrap CEF ne sont pas vérifiés.'
+    }
+}
+
 function Get-RunningInstallProcesses([string] $InstallRoot) {
     $fullRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     try {
@@ -116,6 +132,7 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $manifest.launcher) -PathType Leaf)) {
         throw 'Copie du lanceur incomplète.'
     }
+    Set-CefRuntimeSandboxReadAccess $stage
     Assert-NoRunningInstallProcesses $installRoot
     New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
     if (Test-Path -LiteralPath $installRoot) {

@@ -1,15 +1,15 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 7;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 8;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
-const MAX_CLIPS: usize = 10_000;
+pub(super) const MAX_CLIPS: usize = 10_000;
 pub const MAX_COMPOSITION_TRACKS: usize = 32;
 const MAX_COMPOSITION_SEQUENCES: usize = 1_000;
 pub const DEFAULT_TRACK_ID: &str = "track-1";
@@ -49,6 +49,38 @@ pub struct CompositionSequence {
 
 fn track_visible_by_default() -> bool {
     true
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CompositionRenderEngine {
+    #[default]
+    PixiWebcodecs,
+    Hyperframes,
+}
+
+impl CompositionRenderEngine {
+    pub const ALL: [Self; 2] = [Self::PixiWebcodecs, Self::Hyperframes];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PixiWebcodecs => "pixi_webcodecs",
+            Self::Hyperframes => "hyperframes",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PixiWebcodecs => "PixiJS / WebGL 2 / WebCodecs",
+            Self::Hyperframes => "HyperFrames",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|engine| engine.as_str() == value)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -162,6 +194,8 @@ pub struct Composition {
     pub height: u32,
     pub fps_num: u32,
     pub fps_den: u32,
+    #[serde(default)]
+    pub render_engine: CompositionRenderEngine,
     pub assets: Vec<CompositionAsset>,
     #[serde(default)]
     pub tracks: Vec<CompositionTrack>,
@@ -172,6 +206,10 @@ pub struct Composition {
     pub linked_clip_groups: Vec<Vec<String>>,
     #[serde(default)]
     pub video_playback_rates: BTreeMap<String, f64>,
+    /// Video occurrences whose embedded source audio is silenced.
+    /// Missing values preserve the legacy behavior (source audio enabled).
+    #[serde(default)]
+    pub source_audio_muted_clip_ids: BTreeSet<String>,
     pub video_clips: Vec<VideoClip>,
     #[serde(default)]
     pub image_clips: Vec<ImageClip>,
@@ -535,6 +573,7 @@ impl Composition {
             height: 1080,
             fps_num: 30,
             fps_den: 1,
+            render_engine: CompositionRenderEngine::default(),
             assets: Vec::new(),
             tracks: vec![CompositionTrack {
                 track_id: DEFAULT_TRACK_ID.into(),
@@ -546,6 +585,7 @@ impl Composition {
             sequences: Vec::new(),
             linked_clip_groups: Vec::new(),
             video_playback_rates: BTreeMap::new(),
+            source_audio_muted_clip_ids: BTreeSet::new(),
             video_clips: Vec::new(),
             image_clips: Vec::new(),
             text_clips: Vec::new(),
@@ -642,10 +682,11 @@ impl Composition {
                 // No narrative order is inferred from legacy timeline positions.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 | 5 | 6 => {
+            2 | 3 | 4 | 5 | 6 | 7 => {
                 // `sequences` defaults to empty during serde deserialization. Existing
                 // overlaps, linked groups, and passage references are not enough to
-                // infer a safe narrative ordering.
+                // infer a safe narrative ordering. `render_engine` defaults to
+                // PixiWebcodecs so every pre-8 composition keeps its current pipeline.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
             COMPOSITION_SCHEMA_VERSION => {}
@@ -765,6 +806,10 @@ impl Composition {
             .unwrap_or(1.0)
     }
 
+    pub fn source_audio_is_muted(&self, clip_id: &str) -> bool {
+        self.source_audio_muted_clip_ids.contains(clip_id)
+    }
+
     pub fn asset(&self, asset_id: &str) -> Option<&CompositionAsset> {
         self.assets.iter().find(|asset| asset.asset_id == asset_id)
     }
@@ -874,6 +919,11 @@ impl Composition {
                 return Err("Une vitesse de lecture pointe vers un clip vidéo absent.".into());
             }
             validate_video_playback_rate(*rate)?;
+        }
+        if self.source_audio_muted_clip_ids.iter().any(|clip_id| {
+            !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id)
+        }) {
+            return Err("Une sourdine audio pointe vers un clip vidéo absent.".into());
         }
         for clip in &self.video_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
@@ -1632,5 +1682,85 @@ mod tests {
         assert!(restored.tracks[0].visible);
         assert!(!restored.tracks[0].muted);
         assert!(restored.validate().is_ok());
+    }
+
+    #[test]
+    fn schema7_composition_migrates_to_8_with_pixi_default_engine() {
+        let composition = Composition::blank("project", "Migration moteur");
+        let mut value = serde_json::to_value(&composition).unwrap();
+        value["schema_version"] = serde_json::json!(7);
+        value.as_object_mut().unwrap().remove("render_engine");
+        let mut restored: Composition = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            restored.render_engine,
+            super::CompositionRenderEngine::PixiWebcodecs
+        );
+        restored.migrate_legacy_schema().unwrap();
+        assert_eq!(restored.schema_version, super::COMPOSITION_SCHEMA_VERSION);
+        assert!(restored.validate().is_ok());
+    }
+
+    #[test]
+    fn render_engine_round_trips_and_accepts_hyperframes() {
+        let mut composition = Composition::blank("project", "Moteur HyperFrames");
+        composition.render_engine = super::CompositionRenderEngine::Hyperframes;
+        assert!(composition.validate().is_ok());
+        let encoded = serde_json::to_string(&composition).unwrap();
+        let decoded: Composition = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            decoded.render_engine,
+            super::CompositionRenderEngine::Hyperframes
+        );
+        assert_eq!(
+            super::CompositionRenderEngine::parse("hyperframes"),
+            Some(super::CompositionRenderEngine::Hyperframes)
+        );
+        assert_eq!(
+            super::CompositionRenderEngine::parse("pixi_webcodecs"),
+            Some(super::CompositionRenderEngine::PixiWebcodecs)
+        );
+        assert_eq!(super::CompositionRenderEngine::parse("canvas2d"), None);
+    }
+
+    #[test]
+    fn source_audio_mute_ids_default_for_legacy_compositions_and_round_trip() {
+        let mut composition = Composition::blank("project", "Audio source");
+        composition.assets.push(CompositionAsset {
+            asset_id: "video-asset".into(),
+            kind: CompositionAssetKind::Video,
+            name: "source.mp4".into(),
+            path: "C:/fixture/source.mp4".into(),
+            sha256: "0".repeat(64),
+            duration_us: 5_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-1".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 3_000_000,
+        });
+
+        let mut legacy_value = serde_json::to_value(&composition).unwrap();
+        legacy_value
+            .as_object_mut()
+            .unwrap()
+            .remove("source_audio_muted_clip_ids");
+        let mut restored: Composition = serde_json::from_value(legacy_value).unwrap();
+        assert!(!restored.source_audio_is_muted("video-1"));
+
+        restored
+            .source_audio_muted_clip_ids
+            .insert("video-1".into());
+        let encoded = serde_json::to_string(&restored).unwrap();
+        let round_trip: Composition = serde_json::from_str(&encoded).unwrap();
+        assert!(round_trip.source_audio_is_muted("video-1"));
+        assert!(round_trip.validate().is_ok());
     }
 }

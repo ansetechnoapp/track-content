@@ -1,5 +1,5 @@
 // Real Windows GUI + embedded CEF. No external browser, user profile or Google login.
-// Usage: node tests/browser-embedding-smoke.mjs <absolute-exe> <new-absolute-output> [absolute-start-menu-shortcut] [--primary-selector-only|--restored-startup-only|--parent-loss-only]
+// Usage: node tests/browser-embedding-smoke.mjs <absolute-exe> <new-absolute-output> [absolute-start-menu-shortcut] [--media-picker-only|--primary-selector-only|--restored-startup-only|--parent-loss-only]
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { findExecutable, native, selectSession, submit } from '../agent-control/core.mjs';
-import { call, screenshot, targets } from '../agent-control/cdp.mjs';
+import { call, connectPage, screenshot, targets } from '../agent-control/cdp.mjs';
 import { withResourceLease, resourceLeaseEnvironment, registerResourceProcess } from '../../../tools/resource-scheduler.mjs';
 import { prepareMedia, serveMedia, qualifyMedia } from './helpers/browser-media-fixture.mjs';
 
@@ -19,23 +19,25 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const helper = fileURLToPath(new URL('./helpers/browser-window-probe.ps1', import.meta.url));
 const [executableArgument, output, thirdArgument, fourthArgument] = process.argv.slice(2);
 const extraArguments = [thirdArgument, fourthArgument].filter(Boolean);
-const shortcutArgument = extraArguments.find((argument) => !['--primary-selector-only', '--browser-ui-only', '--restored-startup-only', '--parent-loss-only'].includes(argument));
+const shortcutArgument = extraArguments.find((argument) => !['--primary-selector-only', '--browser-ui-only', '--restored-startup-only', '--parent-loss-only', '--media-picker-only'].includes(argument));
 const primarySelectorOnly = extraArguments.includes('--primary-selector-only') || extraArguments.includes('--browser-ui-only');
 const restoredStartupOnly = extraArguments.includes('--restored-startup-only');
 const parentLossOnly = extraArguments.includes('--parent-loss-only');
+const mediaPickerOnly = extraArguments.includes('--media-picker-only');
 if (process.platform !== 'win32') throw new Error('This regression requires Windows and the real embedded CEF runtime.');
 if (!path.isAbsolute(executableArgument || '') || !path.isAbsolute(output || '')) throw new Error('Provide absolute executable and new output directory paths.');
 if (shortcutArgument && !path.isAbsolute(shortcutArgument)) throw new Error('The optional start-menu shortcut path must be absolute.');
 const executable = path.resolve(await findExecutable(executableArgument));
 const shortcut = shortcutArgument ? path.resolve(shortcutArgument) : undefined;
 await mkdir(output); // Never overwrite an earlier run's evidence.
-const mediaSamples = primarySelectorOnly || parentLossOnly ? [] : await prepareMedia(output);
+const mediaSamples = primarySelectorOnly || parentLossOnly || mediaPickerOnly ? [] : await prepareMedia(output);
 const profile = path.join(root, 'work/browser-embedding-fixtures', randomUUID());
 const data = path.join(profile, 'LocalAppData/TrackContent/Desktop');
 const probeDirectory = path.join(output, 'win32');
 await mkdir(path.join(data, 'cef-browser'), { recursive: true });
 await mkdir(probeDirectory);
 const workSession = randomUUID();
+const pickerMediaPayload = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
 // Regression: Chrome remembers a non-default profile after session use. The
 // global RequestContext must still open Personnel, without borrowing its data.
 const cefProfile = path.join(data, 'cef-browser/profile');
@@ -120,6 +122,120 @@ async function evaluate(targetId, expression, userGesture = false) {
   const response = await call(executable, { surface: 'chrome_sites', target_id: targetId,
     method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true, ...(userGesture ? { userGesture: true } : {}) } });
   return response.result.result.value;
+}
+
+async function qualifyMediaPicker(targetId, fixtureOrigin) {
+  const pickerSource = await readFile(path.join(root, 'native/track-content-desktop/src/sites/flow_browser/picker.js'), 'utf8');
+  // The fixture launches without a project, so use the same empty token the
+  // native controller passes while it polls the selected page.
+  const token = '';
+  const page = await connectPage(executable, 'chrome_sites', targetId);
+  const expression = (command, argument) =>
+    `${pickerSource}(${JSON.stringify(command)},${JSON.stringify(token)},${argument === undefined ? 'undefined' : JSON.stringify(argument)})`;
+  const runPicker = async (command, argument) => {
+    const response = await page.send('Runtime.evaluate', {
+      expression: expression(command, argument), returnByValue: true, awaitPromise: true,
+    });
+    if (response.exceptionDetails) throw new Error(`Picker ${command} raised in embedded CEF.`);
+    return response.result.value;
+  };
+  const payload = pickerMediaPayload;
+  let objectId;
+  try {
+    await runPicker('start');
+    const setup = await page.send('Runtime.evaluate', { expression: `(()=>{
+      const host=document.createElement('div');host.id='tc-media-picker-fixture';
+      host.style.cssText='position:fixed;left:20px;top:20px;z-index:2147483000;background:#fff';
+      const blobUrl=URL.createObjectURL(new Blob([new Uint8Array(${JSON.stringify([...payload])})],{type:'image/png'}));
+      window.__tcMediaPickerBlobUrl=blobUrl;
+      const blobImage=document.createElement('img');blobImage.id='tc-picker-blob';blobImage.alt='fixture blob';blobImage.src=blobUrl;
+      const dataImage=document.createElement('img');dataImage.id='tc-picker-data';dataImage.alt='fixture data';dataImage.src='data:image/png;base64,${payload.toString('base64')}';
+      const video=document.createElement('video');video.id='tc-picker-video';video.src=${JSON.stringify(`${fixtureOrigin}/picker-video.mp4`)};
+      for(const media of [blobImage,dataImage,video])media.style.cssText='display:block;width:160px;height:90px';
+      host.append(blobImage,dataImage,video);document.body.append(host);return true;
+    })()`, returnByValue: true, awaitPromise: true });
+    if (setup.exceptionDetails || setup.result.value !== true) throw new Error('Embedded CEF could not prepare picker fixture media.');
+    const clicks = await page.send('Runtime.evaluate', {
+      expression: `document.querySelector('#tc-picker-blob').click();document.querySelector('#tc-picker-data').click();document.querySelector('#tc-picker-video').click();true`,
+      returnByValue: true, awaitPromise: true, userGesture: true,
+    });
+    if (clicks.exceptionDetails || clicks.result.value !== true) throw new Error('Embedded CEF did not deliver the synthetic media clicks.');
+    const status = await runPicker('status');
+    check('embedded CEF selects mixed temporary images and video with bounded status data',
+      status.items.length === 3
+        && status.items.map((item) => item.kind).join(',') === 'image,image,video'
+        && status.items.map((item) => item.source_scheme).join(',') === 'blob,data,http'
+        && status.items[0].url === '' && status.items[1].url === '', status.items);
+
+    const opened = await page.send('Runtime.evaluate', {
+      expression: expression('open-transfer', 1), returnByValue: false, awaitPromise: true, userGesture: true,
+    });
+    if (opened.exceptionDetails) throw new Error('Embedded CEF rejected the selected blob transfer.');
+    objectId = opened.result.objectId;
+    if (!objectId) throw new Error('Embedded CEF returned no remote stream object.');
+    const next = await page.send('Runtime.callFunctionOn', {
+      objectId,
+        functionDeclaration: 'function(maximum){return this.read(maximum)}',
+        arguments: [{ value: 4096 }], awaitPromise: true, returnByValue: true,
+    });
+    if (next.exceptionDetails) throw new Error('Embedded CEF could not read the selected blob stream.');
+    const chunk = next.result.value;
+    check('embedded CEF transfers exact blob bytes and signals EOF',
+      chunk.eof === true && chunk.bytes === payload.length
+        && Buffer.from(chunk.base64, 'base64').equals(payload), chunk);
+
+    const close = await page.send('Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: 'function(){return this.close()}', awaitPromise: true, returnByValue: true,
+    });
+    if (close.exceptionDetails) throw new Error('Embedded CEF could not cancel the selected stream.');
+    await page.send('Runtime.releaseObject', { objectId });
+    objectId = undefined;
+
+    const beforeKeep = await runPicker('status');
+    const retained = await runPicker('keep', [1]);
+    check('embedded CEF retains failed media by selection index after a partial import',
+      retained.active === false && retained.items.length === 1
+        && retained.items[0].selection_index === 1 && retained.items[0].source_scheme === 'blob'
+        && retained.items[0].url === '', { beforeKeep, retained });
+
+    const tree = await page.send('Page.getFrameTree', {});
+    const loaded = await page.send('Network.loadNetworkResource', {
+      frameId: tree.frameTree.frame.id,
+      url: `${fixtureOrigin}/picker-media.png`,
+      options: { disableCache: false, includeCredentials: true },
+    });
+    const resource = loaded.resource;
+    check('embedded CEF opens displayed HTTP media through Network.loadNetworkResource',
+      resource.success === true && resource.httpStatusCode === 200 && typeof resource.stream === 'string', resource);
+    const networkChunks = [];
+    let networkEof = false;
+    try {
+      while (!networkEof) {
+        const part = await page.send('IO.read', { handle: resource.stream, size: 262144 });
+        networkChunks.push(Buffer.from(part.data, part.base64Encoded ? 'base64' : 'utf8'));
+        networkEof = part.eof === true;
+      }
+      check('embedded CEF returns exact HTTP media bytes through IO.read',
+        Buffer.concat(networkChunks).equals(payload), { bytes: Buffer.concat(networkChunks).length });
+    } finally {
+      await page.send('IO.close', { handle: resource.stream }).catch(() => undefined);
+    }
+  } finally {
+    if (objectId) {
+      await page.send('Runtime.callFunctionOn', {
+        objectId, functionDeclaration: 'function(){return this.close()}', awaitPromise: true, returnByValue: true,
+      }).catch(() => undefined);
+      await page.send('Runtime.releaseObject', { objectId }).catch(() => undefined);
+    }
+    await page.send('Runtime.evaluate', { expression: `(()=>{
+      ${pickerSource}('stop',${JSON.stringify(token)});
+      const host=document.querySelector('#tc-media-picker-fixture');if(host)host.remove();
+      if(window.__tcMediaPickerBlobUrl){URL.revokeObjectURL(window.__tcMediaPickerBlobUrl);delete window.__tcMediaPickerBlobUrl}
+      return true;
+    })()`, returnByValue: true, awaitPromise: true }).catch(() => undefined);
+    page.close();
+  }
 }
 
 async function recordPhase(name, capture = false, inspectBrowser = true) {
@@ -300,6 +416,10 @@ try {
       server = createServer((request, response) => {
         const url = new URL(request.url, 'http://127.0.0.1');
         if (serveMedia(mediaSamples, url.pathname, request, response)) return;
+        if (url.pathname === '/picker-media.png') {
+          response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': pickerMediaPayload.length, 'Cache-Control': 'no-store' });
+          response.end(pickerMediaPayload); return;
+        }
         if (url.pathname === '/set') {
           const tag = url.searchParams.get('tag');
           if (!['Personnel', 'Travail'].includes(tag)) { response.writeHead(400).end(); return; }
@@ -416,6 +536,33 @@ try {
         report.retired_ui_check = 'The old primary-selector coordinate (90,59) now belongs to the Studio tab strip. That removed control is not claimed as tested; the current titlebar local-tools menu is exercised below.';
         await exerciseLocalToolsMenu();
         await closeNormally();
+        return;
+      }
+      if (mediaPickerOnly) {
+        const navigateWhenResponsive = () => until('responsive media-picker fixture navigation', async () => {
+          try { await run({ action: 'navigate', destination: 'browser' }); return true; }
+          catch (error) {
+            if (/session expirée|Fenêtre Desktop absente/.test(error.message)) return false;
+            throw error;
+          }
+        }, 90_000);
+        await navigateWhenResponsive();
+        await until('manual browser page ready for the picker fixture', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return !runtime.controlled && runtime.viewport_visible
+            && runtime.presentation_phase === 'visible'
+            && runtime.pages.some((page) => page.title === 'Track Content embedding fixture');
+        }, 90_000);
+        await run({ action: 'browser_mode', controlled: true });
+        await until('controlled CEF page ready for the picker fixture', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return runtime.controlled && runtime.ipc_connected && runtime.page_view_attached
+            && !runtime.restoring && !runtime.tab_actions_locked;
+        }, 45_000);
+        const fixturePage = await pageAt(url);
+        await qualifyMediaPicker(fixturePage.id, origin);
+        report.media_picker_result = { target_id: fixturePage.id, fixture_origin: origin, passed: true };
+        await closeNormally('media picker qualification');
         return;
       }
       const startupCloseState = await until('background CEF enters startup before its view is ready', async () => {

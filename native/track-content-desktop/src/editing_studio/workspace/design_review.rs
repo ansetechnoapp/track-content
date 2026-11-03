@@ -16,6 +16,8 @@ pub struct DesignUiState {
     pub center_mode: bool,
     availability_probe: bool,
     pub board: Option<DesignBoard>,
+    pub stale_cache: bool,
+    pub(super) inactive_project_cache: Option<DesignViewCache>,
     pub comments: Vec<DesignComment>,
     pub selected_revision_id: String,
     pub selected_comment_id: Option<String>,
@@ -56,6 +58,17 @@ pub struct DesignUiState {
     refresh_after_events: bool,
 }
 
+pub(super) struct DesignViewCache {
+    pub(super) project_id: String,
+    board: DesignBoard,
+    comments: Vec<DesignComment>,
+    selected_revision_id: String,
+    selected_comment_id: Option<String>,
+    texture_cache: std::collections::HashMap<(String, u32), egui::TextureHandle>,
+    texture_errors: std::collections::HashMap<(String, u32), String>,
+    event_cursor: i64,
+}
+
 impl Default for DesignUiState {
     fn default() -> Self {
         Self {
@@ -63,6 +76,8 @@ impl Default for DesignUiState {
             center_mode: false,
             availability_probe: false,
             board: None,
+            stale_cache: false,
+            inactive_project_cache: None,
             comments: Vec::new(),
             selected_revision_id: String::new(),
             selected_comment_id: None,
@@ -102,6 +117,71 @@ impl Default for DesignUiState {
             draft_save_rx: None,
             refresh_after_events: false,
         }
+    }
+}
+
+impl DesignUiState {
+    pub(super) fn take_project_cache(&mut self, project_id: &str) -> Option<DesignViewCache> {
+        if project_id.is_empty() {
+            return None;
+        }
+        let board = self.board.take()?;
+        if board.project_id != project_id {
+            self.board = Some(board);
+            return None;
+        }
+
+        let selected_revision_id = std::mem::take(&mut self.selected_revision_id);
+        let mut textures = std::mem::take(&mut self.texture_cache)
+            .into_iter()
+            .collect::<Vec<_>>();
+        textures.sort_by_key(|((revision_id, dimension), _)| {
+            (
+                revision_id != &selected_revision_id,
+                std::cmp::Reverse(*dimension),
+            )
+        });
+        let mut texture_cache = std::collections::HashMap::new();
+        let mut used_bytes = 0usize;
+        const MAX_CACHED_DESIGN_TEXTURE_BYTES: usize = 48 * 1024 * 1024;
+        for (key, texture) in textures {
+            let estimated_bytes = (key.1 as usize)
+                .saturating_mul(key.1 as usize)
+                .saturating_mul(4);
+            if estimated_bytes <= MAX_CACHED_DESIGN_TEXTURE_BYTES.saturating_sub(used_bytes) {
+                used_bytes = used_bytes.saturating_add(estimated_bytes);
+                texture_cache.insert(key, texture);
+            }
+        }
+
+        self.texture_queue.clear();
+        self.texture_pending.clear();
+        self.texture_rx = None;
+        self.load_rx = None;
+        self.event_rx = None;
+
+        Some(DesignViewCache {
+            project_id: project_id.to_owned(),
+            board,
+            comments: std::mem::take(&mut self.comments),
+            selected_revision_id,
+            selected_comment_id: self.selected_comment_id.take(),
+            texture_cache,
+            texture_errors: std::mem::take(&mut self.texture_errors),
+            event_cursor: self.event_cursor,
+        })
+    }
+
+    pub(super) fn restore_project_cache(&mut self, cache: DesignViewCache) {
+        self.board = Some(cache.board);
+        self.comments = cache.comments;
+        self.selected_revision_id = cache.selected_revision_id;
+        self.selected_comment_id = cache.selected_comment_id;
+        self.texture_cache = cache.texture_cache;
+        self.texture_errors = cache.texture_errors;
+        self.event_cursor = cache.event_cursor;
+        self.stale_cache = true;
+        self.refresh_at = Instant::now() - Duration::from_secs(5);
     }
 }
 
@@ -321,6 +401,13 @@ impl Workspace {
         if self.design.selected_revision_id == revision_id {
             return;
         }
+        if self.design.stale_cache {
+            self.design.error = Some(
+                "La planche affichée vient du cache; attends sa vérification avant de changer de frame."
+                    .into(),
+            );
+            return;
+        }
         if self.design.mutation_request.is_some() {
             self.design.error = Some(
                 "Termine ou abandonne l’action de conception en attente avant de changer de frame."
@@ -366,6 +453,9 @@ impl Workspace {
     }
 
     pub fn mark_design_draft_changed(&mut self) {
+        if self.design.stale_cache {
+            return;
+        }
         self.design.draft_revision = self.design.draft_revision.wrapping_add(1);
         self.design.draft_dirty = true;
         if self.design.draft_save_error.take().is_some() {
@@ -375,6 +465,9 @@ impl Workspace {
     }
 
     pub fn mark_design_rework_changed(&mut self) {
+        if self.design.stale_cache {
+            return;
+        }
         self.design.rework_revision = self.design.rework_revision.wrapping_add(1);
     }
 
@@ -555,6 +648,13 @@ impl Workspace {
     }
 
     fn start_design_mutation(&mut self, mutation: DesignMutation) -> bool {
+        if self.design.stale_cache {
+            self.design.error = Some(
+                "La planche affichée vient du cache; attends sa vérification avant de l’annoter."
+                    .into(),
+            );
+            return false;
+        }
         if self.project_id.is_empty() {
             self.design.error = Some("Sélectionne un projet avant cette action.".into());
             return false;
@@ -748,9 +848,28 @@ impl Workspace {
         if self.design.texture_rx.is_some() {
             return;
         }
-        let Some((project_id, revision_id, max_dimension)) = self.design.texture_queue.pop_front()
-        else {
-            return;
+        let (project_id, revision_id, max_dimension) = loop {
+            let Some((project_id, revision_id, max_dimension)) =
+                self.design.texture_queue.pop_front()
+            else {
+                return;
+            };
+            let cached_larger_texture = self
+                .design
+                .texture_cache
+                .iter()
+                .filter(|((cached_revision, dimension), _)| {
+                    cached_revision == &revision_id && *dimension > max_dimension
+                })
+                .min_by_key(|((_, dimension), _)| *dimension)
+                .map(|(_, texture)| (*texture).clone());
+            if let Some(texture) = cached_larger_texture {
+                let key = (revision_id, max_dimension);
+                self.design.texture_pending.remove(&key);
+                self.design.texture_cache.insert(key, texture);
+                continue;
+            }
+            break (project_id, revision_id, max_dimension);
         };
         let worker_project_id = project_id.clone();
         let worker_revision_id = revision_id.clone();
@@ -816,6 +935,7 @@ impl Workspace {
                         match message.result {
                             Ok((board, selected_revision_id, comments, draft, cursor)) => {
                                 self.design.board = Some(board.clone());
+                                self.design.stale_cache = false;
                                 if self.design.mutation_error.is_none()
                                     && !self.design.draft_dirty
                                     && self.design.draft_save_rx.is_none()
@@ -858,6 +978,12 @@ impl Workspace {
                                         Instant::now() - Duration::from_secs(5);
                                 }
                                 if !availability_only {
+                                    if !self.design.selected_revision_id.is_empty() {
+                                        self.queue_design_texture(
+                                            &self.design.selected_revision_id.clone(),
+                                            1800,
+                                        );
+                                    }
                                     for revision in board
                                         .scenes
                                         .iter()
@@ -865,12 +991,6 @@ impl Workspace {
                                         .map(|frame| &frame.current)
                                     {
                                         self.queue_design_texture(&revision.revision_id, 320);
-                                    }
-                                    if !self.design.selected_revision_id.is_empty() {
-                                        self.queue_design_texture(
-                                            &self.design.selected_revision_id.clone(),
-                                            1800,
-                                        );
                                     }
                                     if let Some(previous) = self.design_selected_previous_revision()
                                     {

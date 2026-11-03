@@ -1,16 +1,32 @@
 use std::path::{Path, PathBuf};
+use std::{ffi::OsString, fs::File};
+
+use crate::terminal::ManagedProcessSpec;
 
 #[derive(Debug, Clone)]
 pub(super) struct StartOutcome {
     pub port: u16,
     pub workspace: PathBuf,
-    pub project_name: String,
+    pub project_name: Option<String>,
 }
 
-pub(super) fn start_hyperframes_studio(
+pub(super) struct PreparedStart {
+    pub project_id: String,
+    pub outcome: StartOutcome,
+    pub process: Option<ManagedProcessSpec>,
+    startup_locks: Vec<File>,
+}
+
+impl PreparedStart {
+    pub(super) fn release_startup_locks(&mut self) {
+        self.startup_locks.clear();
+    }
+}
+
+pub(super) fn prepare_hyperframes_studio(
     project_id: &str,
     create: bool,
-) -> Result<StartOutcome, String> {
+) -> Result<PreparedStart, String> {
     let project_root = crate::project_root::discover_canonical_project_root()?;
     let projects = crate::project_registry_sync::read_canonical_projects(&[])?;
     let project = projects
@@ -45,7 +61,7 @@ pub(super) fn start_hyperframes_studio(
         .ok_or("Le dossier canonique ne permet pas d’attribuer un port HyperFrames unique.")?;
     // Serialize creation as well as service startup. A superseded worker may
     // still be finishing when the user returns to this project.
-    let _project_start_lock = lock_workspace_start(&project_dir)?;
+    let project_start_lock = lock_workspace_start(&project_dir)?;
     let workspace = project_dir.join("production").join("hyperframes");
     if let Some(canonical_workspace) = existing_directory_inside(&workspace, &project_dir)? {
         if !canonical_workspace.starts_with(&project_dir) {
@@ -86,15 +102,20 @@ pub(super) fn start_hyperframes_studio(
     let workspace = workspace
         .canonicalize()
         .map_err(|error| format!("Espace HyperFrames inaccessible : {error}"))?;
-    let _startup_lock = lock_workspace_start(&workspace)?;
+    let startup_lock = lock_workspace_start(&workspace)?;
     let mut outcome = StartOutcome {
         port,
         workspace,
-        project_name: String::new(),
+        project_name: None,
     };
     if let Ok(name) = probe_project(&outcome) {
-        outcome.project_name = name;
-        return Ok(outcome);
+        outcome.project_name = Some(name);
+        return Ok(PreparedStart {
+            project_id: project_id.to_owned(),
+            outcome,
+            process: None,
+            startup_locks: Vec::new(),
+        });
     }
     // Never stop or adopt another process just because its port is occupied.
     if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
@@ -105,14 +126,69 @@ pub(super) fn start_hyperframes_studio(
         ));
     }
     let runtime_root = hyperframes_runtime_root()?;
-    let port_arg = port.to_string();
-    run_hyperframes_cli(
-        &runtime_root,
-        &outcome.workspace,
-        &["preview", "--background", "--port", &port_arg, "--no-open"],
-    )?;
-    outcome.project_name = probe_project(&outcome)?;
-    Ok(outcome)
+    let process = hyperframes_preview_process(&runtime_root, &outcome.workspace, project_id, port)?;
+    Ok(PreparedStart {
+        project_id: project_id.to_owned(),
+        outcome,
+        process: Some(process),
+        startup_locks: vec![project_start_lock, startup_lock],
+    })
+}
+
+fn hyperframes_preview_process(
+    runtime_root: &Path,
+    workspace: &Path,
+    project_id: &str,
+    port: u16,
+) -> Result<ManagedProcessSpec, String> {
+    let runtime_root = crate::script_bridge::external_process_path(runtime_root);
+    let node = crate::script_bridge::node_executable(&runtime_root, cfg!(debug_assertions))?;
+    let cli = runtime_root.join("runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs");
+    if !cli.is_file() {
+        return Err(format!(
+            "Le CLI HyperFrames embarqué est introuvable : {}",
+            cli.display()
+        ));
+    }
+
+    let existing_path = std::env::var_os("PATH").unwrap_or_default();
+    let runtime_path =
+        crate::script_bridge::runtime_search_path(&runtime_root, Some(existing_path))?;
+    let browser = runtime_root.join("runtime/hyperframes/chrome/chrome-headless-shell.exe");
+    let mut env = vec![
+        (OsString::from("PATH"), runtime_path),
+        (
+            OsString::from("HYPERFRAMES_NO_TELEMETRY"),
+            OsString::from("1"),
+        ),
+        (
+            OsString::from("HYPERFRAMES_SKIP_SKILLS"),
+            OsString::from("1"),
+        ),
+    ];
+    if browser.is_file() {
+        env.push((
+            OsString::from("HYPERFRAMES_BROWSER_PATH"),
+            crate::script_bridge::external_process_path(&browser).into_os_string(),
+        ));
+    }
+
+    Ok(ManagedProcessSpec {
+        label: format!("HyperFrames Studio · {project_id} · {port}"),
+        executable: crate::script_bridge::external_process_path(&node),
+        args: vec![
+            crate::script_bridge::external_process_path(&cli).into_os_string(),
+            OsString::from("preview"),
+            OsString::from("--foreground"),
+            OsString::from("--json"),
+            OsString::from("--port"),
+            OsString::from(port.to_string()),
+            OsString::from("--no-open"),
+        ],
+        cwd: crate::script_bridge::external_process_path(workspace),
+        env,
+        log_path: None,
+    })
 }
 
 fn lock_workspace_start(workspace: &Path) -> Result<std::fs::File, String> {
@@ -135,14 +211,22 @@ pub(super) fn probe_project(endpoint: &StartOutcome) -> Result<String, String> {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| error.to_string())?;
-    let config: serde_json::Value = client
+    let response = client
         .get(format!(
             "http://localhost:{}/__hyperframes_config",
             endpoint.port
         ))
         .send()
-        .and_then(|response| response.error_for_status())
-        .map_err(|error| format!("Serveur HyperFrames du projet indisponible : {error}"))?
+        .map_err(|error| {
+            if error.is_connect() || error.is_timeout() {
+                format!("Connexion au serveur HyperFrames indisponible : {error}")
+            } else {
+                format!("Requête au serveur HyperFrames échouée : {error}")
+            }
+        })?
+        .error_for_status()
+        .map_err(|error| format!("Réponse du serveur HyperFrames refusée : {error}"))?;
+    let config: serde_json::Value = response
         .json()
         .map_err(|error| format!("Identité du serveur HyperFrames illisible : {error}"))?;
     let served_dir = config
@@ -161,6 +245,11 @@ pub(super) fn probe_project(endpoint: &StartOutcome) -> Result<String, String> {
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| "Le serveur HyperFrames ne déclare pas le nom de son espace.".into())
+}
+
+pub(super) fn probe_error_is_transient(error: &str) -> bool {
+    error.starts_with("Connexion au serveur HyperFrames indisponible :")
+        || error.starts_with("Identité du serveur HyperFrames illisible :")
 }
 
 fn hyperframes_runtime_root() -> Result<PathBuf, String> {

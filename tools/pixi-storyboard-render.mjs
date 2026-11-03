@@ -8,6 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { findExecutable, native } from "../native/track-content-desktop/agent-control/core.mjs";
 import { registerResourceProcess, resourceLeaseEnvironment, verifyResourceLease } from "./resource-scheduler.mjs";
+import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
+import { validateRenderedDuration } from "./render-duration.mjs";
 import { resolveRuntime } from "./hyperframes-native-runner.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -151,8 +153,11 @@ async function prepareManifest(args) {
   const output = manifest.output;
   if (!output || output.audio !== false) fail("Cette sortie doit être muette.");
   const width = Number(output.width), height = Number(output.height), fps = Number(output.fps);
+  try { validateRenderSourceDimensions(width, height); }
+  catch (error) { fail(error instanceof Error ? error.message : "Les dimensions source sont invalides."); }
+  if (width > MAX_SIDE || height > MAX_SIDE) fail("Les dimensions source dépassent 1920 px par côté.");
+  const render = renderOutputDimensions(width, height, true);
   const durationSeconds = Number(output.durationSeconds);
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 360 || height < 202 || width > MAX_SIDE || height > MAX_SIDE) fail("Les dimensions de sortie sont hors limites.");
   if (!Number.isInteger(fps) || fps < 1 || fps > 60) fail("La cadence doit être comprise entre 1 et 60 i/s.");
   if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > MAX_DURATION_SECONDS) fail("La durée doit être comprise entre 1 et 90 secondes.");
   if (!Array.isArray(manifest.scenes) || manifest.scenes.length < 1 || manifest.scenes.length > 60) fail("Le nombre de scènes est invalide.");
@@ -193,7 +198,9 @@ async function prepareManifest(args) {
   if (!sourceRecords.filter((record) => record.kind === "image").length) fail("Aucune image n’est déclarée.");
   return {
     manifest, manifestPath, manifestSha256: sha256(bytes), projectRoot, assets, sourceRecords,
-    width, height, fps, durationSeconds, frameCount: Math.round(durationSeconds * fps),
+    sourceWidth: width, sourceHeight: height,
+    width: render.width, height: render.height, renderScale: render.scale,
+    fps, durationSeconds, frameCount: Math.round(durationSeconds * fps), isPreview: true,
   };
 }
 
@@ -241,11 +248,21 @@ async function muxAndVerify(prepared, runtime, rawPath, outputPath, reportPath, 
   const actualFps = rate.length === 2 && rate[1] ? rate[0] / rate[1] : 0;
   const nominalRate = String(video?.r_frame_rate || "").split("/").map(Number);
   const nominalFps = nominalRate.length === 2 && nominalRate[1] ? nominalRate[0] / nominalRate[1] : 0;
-  if (!video || video.codec_name !== "h264" || Number(video.width) !== prepared.width || Number(video.height) !== prepared.height) fail("Le MP4 ne correspond pas au H.264 et aux dimensions demandées.");
+  if (!video || video.codec_name !== "h264") fail("Le MP4 ne correspond pas au H.264 attendu.");
+  try {
+    validateRenderedDimensions(Number(video.width), Number(video.height), prepared.width, prepared.height, prepared.isPreview);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "Le MP4 ne correspond pas aux dimensions préparées.");
+  }
   if (video.pix_fmt !== "yuv420p") fail(`Le format de pixels H.264 (${video.pix_fmt || "inconnu"}) n’est pas validé.`);
   if (Math.abs(nominalFps - prepared.fps) > 0.0001 || Math.abs(actualFps - prepared.fps) > 0.005) fail("La cadence MP4 ne correspond pas à la cadence du manifeste.");
   if (Number(video.nb_read_frames || video.nb_frames || 0) !== prepared.frameCount) fail("Le MP4 ne contient pas toutes les images attendues.");
-  if (Math.abs(Number(video.duration || probe.format?.duration || 0) - prepared.durationSeconds) > Math.max(0.05, 1 / prepared.fps)) fail("La durée MP4 ne correspond pas au manifeste.");
+  let actualDuration;
+  try {
+    actualDuration = validateRenderedDuration(video.duration, probe.format?.duration, prepared.durationSeconds, prepared.fps);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "La durée MP4 ne correspond pas au manifeste.");
+  }
   if (audio) fail("Une piste audio inattendue est présente dans le rendu muet.");
   if (video.color_primaries !== "bt709" || video.color_transfer !== "bt709" || video.color_space !== "bt709" || video.color_range !== "tv") {
     fail("Le MP4 ne porte pas les tags vidéo BT.709 limités attendus.");
@@ -273,9 +290,11 @@ async function muxAndVerify(prepared, runtime, rawPath, outputPath, reportPath, 
       hardwareAccelerationSelected: "non exposé par ce navigateur; non revendiqué",
     },
     resolution: { width: prepared.width, height: prepared.height },
+    sourceResolution: { width: prepared.sourceWidth, height: prepared.sourceHeight },
+    renderScale: prepared.renderScale,
     fps: prepared.fps,
     frameCount: prepared.frameCount,
-    durationSeconds: Number(video.duration || probe.format?.duration || prepared.durationSeconds),
+    durationSeconds: actualDuration,
     audio: { present: false, tracks: [] },
     video: {
       path: path.relative(ROOT, outputPath).replaceAll("\\", "/"),
@@ -366,7 +385,12 @@ async function main() {
       if (request.method === "GET" && url.pathname === "/pixi.js") return await serveFile(response, pixiBundle);
       if (request.method === "GET" && url.pathname === "/bootstrap") {
         response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-        return response.end(JSON.stringify({ manifest }));
+        return response.end(JSON.stringify({
+          manifest,
+          renderWidth: prepared.width,
+          renderHeight: prepared.height,
+          renderScale: prepared.renderScale,
+        }));
       }
       if (request.method === "GET" && url.pathname.startsWith("/asset/")) {
         const assetName = url.pathname.slice("/asset/".length);
@@ -446,7 +470,7 @@ async function main() {
   };
   try {
     await writeFile(readyPath, JSON.stringify({ url, projectId: args.projectId, boardRevision: boardApproval.boardRevision }, null, 2) + "\n", { flag: "wx" });
-    emit("ready", { readyFile: path.relative(ROOT, readyPath).replaceAll("\\", "/"), projectId: args.projectId, boardRevision: boardApproval.boardRevision, scenes: prepared.manifest.scenes.length, durationSeconds: prepared.durationSeconds, resolution: `${prepared.width}x${prepared.height}`, fps: prepared.fps, audio: false });
+    emit("ready", { readyFile: path.relative(ROOT, readyPath).replaceAll("\\", "/"), projectId: args.projectId, boardRevision: boardApproval.boardRevision, scenes: prepared.manifest.scenes.length, durationSeconds: prepared.durationSeconds, resolution: `${prepared.width}x${prepared.height}`, sourceResolution: `${prepared.sourceWidth}x${prepared.sourceHeight}`, fps: prepared.fps, audio: false });
     const browser = await withTimeout(preflightPromise, 180_000, "Le précontrôle navigateur n’a pas été reçu");
     if (!browser?.ok || Number(browser.webglVersion) !== 2 || !String(browser.encoder || "").startsWith("avc1.")
       || Number(browser.width) !== prepared.width || Number(browser.height) !== prepared.height

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$Directory,
-    [ValidateRange(30, 600)][int]$TimeoutSeconds = 240
+    [ValidateRange(30, 3600)][int]$TimeoutSeconds = 240
 )
 $ErrorActionPreference = 'Stop'
 if (-not [IO.Path]::IsPathRooted($Directory) -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {

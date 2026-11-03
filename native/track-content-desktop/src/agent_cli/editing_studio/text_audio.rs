@@ -1,4 +1,7 @@
-use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, read_json};
+use super::{
+    MAX_REQUEST_BYTES, PreviewStartPollAction, SCHEMA_VERSION, preview_report_matches_request,
+    preview_start_poll_action, read_json,
+};
 use crate::agent_cli::print_json;
 use crate::agent_runtime::{contract, store::Store};
 use crate::editing_studio::{
@@ -68,6 +71,13 @@ pub fn catalogue() -> serde_json::Value {
             {"action":"set_review_state","parameters":{"passage_id":"stable ID","state":["to_prepare","in_progress","needs_review","reviewed"]},"explicit_only":true},
             {"action":"set_treatment","parameters":{"treatment":"TextTreatment"},"fields":["role","font_family","font_weight","line_height","letter_spacing_px","max_width_percent","wrap","outline","shadow","background","frame"]},
             {"action":"remove_treatment","parameters":{"clip_id":"text clip ID"}},
+            {"action":"add_text_clip","parameters":{"clip":"TextClip","treatment":"optional TextTreatment"},"effect":"Refuses an existing clip ID; use update_text_clip for edits."},
+            {"action":"update_text_clip","parameters":{"clip":"existing TextClip"}},
+            {"action":"remove_text_clip","parameters":{"clip_id":"text clip ID"}},
+            {"action":"set_creative_direction","parameters":{"direction":"CreativeDirection"}},
+            {"action":"add_motion_element","parameters":{"element":"MotionElement"},"render_status":"consumed by CEF Studio previews; final video export remains blocked pending full visual qualification"},
+            {"action":"update_motion_element","parameters":{"element":"existing MotionElement"}},
+            {"action":"remove_motion_element","parameters":{"element_id":"stable ID"}},
             {"action":"set_decoration","parameters":{"decoration":"TextDecoration"},"anchors":"token_ids use measured rendered word bounds"},
             {"action":"remove_decoration","parameters":{"decoration_id":"stable ID"}},
             {"action":"set_animation","parameters":{"animation":"TextAnimation"}},
@@ -100,7 +110,7 @@ pub fn catalogue() -> serde_json::Value {
             "anchored_effect": {"action":"set_audio_treatment","treatment":{"clip_id":"sfx-01","envelope":[{"time_us":2100000,"gain":0.7},{"time_us":2500000,"gain":1}],"anchor":{"kind":"token","passage_id":"passage-01","token_id":"word-detail","offset_us":70000},"ducking":null}},
             "preview_request": {"schema_version":TEXT_AUDIO_SCHEMA_VERSION,"project_id":"project-01","composition_id":"composition-01","expected_revision":12,"start_us":1000000,"end_us":5000000,"frame_times_us":[2100000,2400000]}
         },
-        "preview": {"range_max_us":30000000,"frame_targets_max":120,"status":"connected_to_desktop_tools_cef_queue","surface":"tools_cef","render":"PixiJS 8.19.0 / WebGL 2 / WebCodecs VP8 in IVF","final_video":"bundled FFmpeg software H.264 plus AAC audio mix","output":"per-run preview.mp4, report.json, and requested PNG frames; never published to the Renders library"},
+        "preview": {"range_max_us":30000000,"frame_targets_max":120,"status":"connected_to_desktop_studio_preview_queue","surface":"CanvasRenderer CEF","render":"PixiJS 8.19.0 / WebGL 2 / WebCodecs VP8 in IVF; CEF OSR or the legacy Tools iframe according to the selected render mode","unsupported_targets":["HyperFrames engine"],"motion_elements":"preview_supported; final_export_blocked_pending_visual_qualification","final_video":"bundled FFmpeg software H.264 plus AAC audio mix","output":"per-run preview.mp4, report.json, and requested PNG frames; never published to the Renders library"},
         "read_only_checks": ["missing_clip_links", "linked_clip_timing_drift", "timeline_dependency_changed", "invalid_passage_and_token_timing", "estimated_timing", "token_timing_overlaps", "estimated_text_frame_overflow", "estimated_text_area_overlaps", "stale_script_source", "invalid_audio_envelope", "audio_envelope_outside_clip", "audio_anchor_missing", "audio_anchor_out_of_range", "missing_decoration_anchor"],
         "notes": [
             "Les commandes de mutation acceptent uniquement des opérations typées et sauvegardent un lot atomique.",
@@ -123,8 +133,16 @@ pub fn capabilities() -> Result<(), String> {
         "review_states": ["to_prepare", "in_progress", "needs_review", "reviewed"],
         "recipes": ["fade", "slide", "group_reveal", "word_reveal", "word_emphasis", "frame_reveal"],
         "operation_catalogue": catalogue(),
+        "creative_proposals": super::creative_proposals::capabilities()?,
         "operations": [
             {"action":"set_script","fields":["text"]},
+            {"action":"add_text_clip","fields":["clip","treatment"],"duplicate_clip_id":"rejected"},
+            {"action":"update_text_clip","fields":["clip"]},
+            {"action":"remove_text_clip","fields":["clip_id"]},
+            {"action":"set_creative_direction","fields":["direction"]},
+            {"action":"add_motion_element","fields":["element"],"renderer_support":"not_available"},
+            {"action":"update_motion_element","fields":["element"]},
+            {"action":"remove_motion_element","fields":["element_id"]},
             {"action":"upsert_passage","fields":["passage"]},
             {"action":"delete_passage","fields":["passage_id"]},
             {"action":"set_review_state","fields":["passage_id","state"],"explicit_only":true},
@@ -140,7 +158,7 @@ pub fn capabilities() -> Result<(), String> {
             {"action":"add_review","fields":["record"]},
             {"action":"resolve_issue","fields":["review_id","issue_id","resolved"]}
         ],
-        "limits": {"script_characters": 200000, "operations_per_batch": MAX_TEXT_AUDIO_OPERATIONS, "preview_range_us": 30000000},
+        "limits": {"script_characters": 200000, "motion_elements": crate::editing_studio::MAX_MOTION_ELEMENTS, "operations_per_batch": MAX_TEXT_AUDIO_OPERATIONS, "preview_range_us": 30000000},
         "request_example": {
             "schema_version": TEXT_AUDIO_SCHEMA_VERSION,
             "project_id": "...",
@@ -213,6 +231,7 @@ pub fn show_paged(
     let animation_range = page(composition.text_audio.animations.len());
     let audio_range = page(composition.text_audio.audio.len());
     let review_range = page(composition.text_audio.reviews.len());
+    let motion_element_range = page(composition.text_audio.motion_elements.len());
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "text_audio_schema_version": TEXT_AUDIO_SCHEMA_VERSION,
@@ -230,13 +249,15 @@ pub fn show_paged(
             "has_more": script_has_more,
             "offset_unit": "unicode_scalar_values",
         },
+        "creative_direction": &composition.text_audio.creative,
         "counts": {
             "passages": composition.text_audio.passages.len(),
             "treatments": composition.text_audio.treatments.len(),
             "decorations": composition.text_audio.decorations.len(),
             "animations": composition.text_audio.animations.len(),
             "audio": composition.text_audio.audio.len(),
-            "reviews": composition.text_audio.reviews.len()
+            "reviews": composition.text_audio.reviews.len(),
+            "motion_elements": composition.text_audio.motion_elements.len()
         },
         "page": {"offset": offset, "limit": limit},
         "passages": &composition.text_audio.passages[passage_range.0..passage_range.1],
@@ -245,8 +266,10 @@ pub fn show_paged(
         "animations": &composition.text_audio.animations[animation_range.0..animation_range.1],
         "audio": &composition.text_audio.audio[audio_range.0..audio_range.1],
         "reviews": &composition.text_audio.reviews[review_range.0..review_range.1],
+        "motion_elements": &composition.text_audio.motion_elements[motion_element_range.0..motion_element_range.1],
         "effective_timeline": {
             "duration_us": composition.duration_us(),
+            "render_engine": composition.render_engine,
             "playhead_shared_with_studio": true,
             "clip_links": composition.text_audio.passages[passage_range.0..passage_range.1].iter().map(|passage| json!({"passage_id": passage.passage_id, "clip_ids": passage.linked_clip_ids})).collect::<Vec<_>>(),
         }
@@ -466,23 +489,51 @@ pub fn preview(request_path: &str) -> Result<(), String> {
     };
     desktop.enqueue(&desktop_request)?;
     let start_wait = Instant::now();
-    let start_deadline = Duration::from_secs(55);
+    let mut cancel_attempted = false;
     let start_result = loop {
-        let result = desktop.result(&desktop_request.request_id)?;
-        match result["status"].as_str() {
-            Some("completed") => break result,
-            Some("failed" | "cancelled") => {
-                return Err(result["result"]["error"]
-                    .as_str()
-                    .unwrap_or("Le Desktop a refusé la demande de preview.")
-                    .to_owned());
+        let elapsed = start_wait.elapsed();
+        match desktop.result(&desktop_request.request_id) {
+            Ok(result) => match preview_start_poll_action(
+                &result,
+                elapsed,
+                cancel_attempted,
+                Duration::from_millis(desktop_request.timeout_ms.max(0) as u64),
+            ) {
+                PreviewStartPollAction::Completed => break result,
+                PreviewStartPollAction::Rejected => {
+                    return Err(result["result"]["error"]
+                        .as_str()
+                        .unwrap_or("Le Desktop a refusé la demande de preview.")
+                        .to_owned());
+                }
+                PreviewStartPollAction::CancelOnce => {
+                    cancel_attempted = true;
+                    if let Ok(cancelled) = desktop.cancel(&desktop_request.request_id)
+                        && matches!(cancelled["status"].as_str(), Some("cancelled" | "failed"))
+                    {
+                        return Err(cancelled["result"]["error"]
+                            .as_str()
+                            .unwrap_or("La demande de preview a été annulée avant son démarrage.")
+                            .to_owned());
+                    }
+                }
+                PreviewStartPollAction::Wait => {}
+                PreviewStartPollAction::Indeterminate => {
+                    return Err("Le reçu Desktop reste indéterminé; le preview peut encore être en cours et son état reste visible dans le Studio.".into());
+                }
+            },
+            Err(error) => {
+                if elapsed
+                    >= Duration::from_millis(desktop_request.timeout_ms.max(0) as u64)
+                        .saturating_add(Duration::from_secs(10))
+                {
+                    return Err(format!(
+                        "Le reçu Desktop est inaccessible après la demande; l’effet reste indéterminé et le preview peut encore être en cours : {error}"
+                    ));
+                }
             }
-            _ if start_wait.elapsed() >= start_deadline => {
-                let _ = desktop.cancel(&desktop_request.request_id);
-                return Err("Le Desktop n’a pas démarré le preview dans le délai prévu.".into());
-            }
-            _ => std::thread::sleep(Duration::from_millis(150)),
         }
+        std::thread::sleep(Duration::from_millis(150));
     };
     let start_value = start_result["result"]["value"].clone();
     if start_value["disposition"] != "preview_started" {
@@ -525,14 +576,18 @@ pub fn preview(request_path: &str) -> Result<(), String> {
             .unwrap_or("Le rendu du preview a échoué ou a été annulé.")
             .to_owned());
     }
-    if report["projectId"] != request.project_id
-        || report["compositionId"] != request.composition_id
-        || report["compositionRevision"].as_u64() != Some(request.expected_revision)
-        || report["requestedRange"]["startUs"].as_i64() != Some(request.start_us)
-        || report["requestedRange"]["endUs"].as_i64() != Some(request.end_us)
-    {
+    if !preview_report_matches_request(
+        &report,
+        run_id,
+        &request.project_id,
+        &request.composition_id,
+        request.expected_revision,
+        request.start_us,
+        request.end_us,
+    ) {
         return Err(
-            "Le résultat du preview appartient à une autre composition, révision ou plage.".into(),
+            "Le résultat du preview appartient à une autre exécution, composition, révision ou plage."
+                .into(),
         );
     }
     let current_composition =

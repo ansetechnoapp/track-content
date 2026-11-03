@@ -154,6 +154,11 @@ tools/.codex-temp-*
 # Les JSON voisins restent suivis : ils portent les empreintes composition/assets/frame.
 **/production/design-frames/canvas-export/*.png
 
+# Même classe d'artefact : les frames de contrôle réexportées à chaque passe de revue,
+# sous production/<revision>/design-frames/. Elles se régénèrent depuis la composition et
+# le Studio en garde déjà sa propre copie ; seul le manifeste JSON qui les cite est suivi.
+**/production/revision-*/design-frames/*.png
+
 # Chargements de la remise au Studio (plan, scènes, vidéos) regénérés à chaque run et
 # remplis de chemins absolus de cette machine. Le reçu `<manifest>.studio-receipt.json`
 # est conservé, lui : il fixe les révisions exactes et est cité par Info.md, plan.md et
@@ -182,3 +187,20 @@ __pycache__/
 
 # Persistent HyperFrames startup locks coordinate local workers, not project content.
 project/**/.track-content-preview.lock
+
+# Requêtes ponctuelles d'audit du Studio : elles portent un session_id et des coordonnées locales.
+/.audit-*.json
+
+# Captures temporaires de débogage du navigateur.
+/tmp/
+
+# Environnements virtuels Python (locaux et régénérables).
+**/.venv/
+**/venv/
+
+# Caches locaux Python et couverture de tests.
+**/.cache/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/coverage/

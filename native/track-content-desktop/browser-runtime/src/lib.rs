@@ -1,16 +1,17 @@
 //! Dedicated sandboxed Chromium component. Entry points are called by CEF's bootstrap.
 #![cfg(windows)]
-mod host;
 mod creation_guard;
+mod host;
 mod ipc;
 mod native_chrome;
 mod native_commands;
 mod native_metrics;
 mod native_viewport;
 mod native_window_guard;
+mod offscreen_renderer;
 mod orphan_watchdog;
-mod placement;
 mod page_targets;
+mod placement;
 mod protocol;
 mod session_contexts;
 

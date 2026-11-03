@@ -1,0 +1,723 @@
+{
+ "format": "track-content-studio-review-v2",
+ "schemaVersion": 2,
+ "projectId": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+ "agentId": "qoder",
+ "view": "design",
+ "scenes": [
+  {
+   "order": 1,
+   "title": "L'attente",
+   "frames": [
+    {
+     "order": 1,
+     "path": "production/revision-v6/design-frames/frame-000021.png",
+     "sha256": "f14b61014b83097a74593cc6c6bc823118504c24325336862a80ae70c67f3697",
+     "intent": "Frame 21 (0.35 s) — TU seul apparaît sur noir.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. La scène nomme quatre attentes et installe le point comme fil.",
+     "motionPlan": "Chute de 40 px terminée, aucun point à l'écran."
+    },
+    {
+     "order": 2,
+     "path": "production/revision-v6/design-frames/frame-000039.png",
+     "sha256": "ddc1ea2a265990e197693dd10730e1959eecea178b25d25d5cd3ba1c0ea2bb2b",
+     "intent": "Frame 39 (0.65 s) — TU ATTENDS tient plein cadre.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. La scène nomme quatre attentes et installe le point comme fil.",
+     "motionPlan": "Bloc stable, point absent, sortie prévue à 1,25 s."
+    },
+    {
+     "order": 3,
+     "path": "production/revision-v6/design-frames/frame-000078.png",
+     "sha256": "ec3d19bced8876fc24a1d015a350d18de29301c4e037ec4b9bc1c3fbc69f78ee",
+     "intent": "Frame 78 (1.30 s) — Coupe sur clip A, L'ENVIE remplace le bloc.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Coupe franche à 1,25 s, apparition 0,10 s. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 4,
+     "path": "production/revision-v6/design-frames/frame-000096.png",
+     "sha256": "213216a9392d1cf8e8de92f6c8ab906b94fe26c8902bbbf4fe0c9ba9d0f83097",
+     "intent": "Frame 96 (1.60 s) — L'ENVIE sur le visage, point au point final.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Point né au point final à 1,32 s. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 5,
+     "path": "production/revision-v6/design-frames/frame-000144.png",
+     "sha256": "51cb081e549233b5b8c15b701747ed5864706a6c84ada834032544621d196799",
+     "intent": "Frame 144 (2.40 s) — LE BON MOMENT sur clip A.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Remplacement dur à 2,37 s, chute 24 px. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 6,
+     "path": "production/revision-v6/design-frames/frame-000165.png",
+     "sha256": "31189c06cbc164f812e139c97448e001b5266db7e81ab751dff92192c1b56baa",
+     "intent": "Frame 165 (2.75 s) — LE BON / MOMENT deux lignes, point en route.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Voyage du point sur 0,30 s vers le nouveau point final. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 7,
+     "path": "production/revision-v6/design-frames/frame-000189.png",
+     "sha256": "496c3f12eb8ce5347e42a34cd09fc4bbc67a318a8468970e914dd4102fa03736",
+     "intent": "Frame 189 (3.15 s) — L'ÉNERGIE remplace LE BON MOMENT.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Remplacement dur à 3,13 s. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 8,
+     "path": "production/revision-v6/design-frames/frame-000210.png",
+     "sha256": "f0f23ef577e24a6de72806a6a1694f538606e29d4e4ebfef76601ae31e943868",
+     "intent": "Frame 210 (3.50 s) — L'ÉNERGIE tient sur le clip A.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Point posé; seule la poussée du plan continue. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 9,
+     "path": "production/revision-v6/design-frames/frame-000237.png",
+     "sha256": "a28bd2cc26e36cd5f3236ebc14410f010b0067245bc43ef4120cf8b7a092386e",
+     "intent": "Frame 237 (3.95 s) — PARFAITE chute sous L'ÉNERGIE.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Chute 24 px à 3,92 s, point voyage au point final. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 10,
+     "path": "production/revision-v6/design-frames/frame-000261.png",
+     "sha256": "24565a4458ae556d0b56437c926c66ed8da67dec2a53b5cc30e7d10f1e8200e8",
+     "intent": "Frame 261 (4.35 s) — LE DÉCLIC remplace le bloc.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Remplacement dur à 4,34 s. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 11,
+     "path": "production/revision-v6/design-frames/frame-000279.png",
+     "sha256": "5b57c09560016e70e65beed319e681939a41e2b3c66b7b669d94083d6e6d9b17",
+     "intent": "Frame 279 (4.65 s) — LE DÉCLIC tient.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Point posé, tenue du bloc. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 12,
+     "path": "production/revision-v6/design-frames/frame-000300.png",
+     "sha256": "6a32636490bd76c97148e5301fb44a2fb277a996ebc742d2e24a276f5d5e25c4",
+     "intent": "Frame 300 (5.00 s) — MAGIQUE sous LE DÉCLIC, avant la coupe.",
+     "visualRationale": "Mot-image 800 sur noir ou sur clip A, point orange continu, bandeau 24 px à 45 %. De 1,25 à 5,64 s le clip A est en poussée continue 1,00→1,07 et reçoit un bandeau dégradé sous chaque grappe de mots.",
+     "motionPlan": "Apparition 4,88 s, point au point final. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "title": "Le verdict",
+   "frames": [
+    {
+     "order": 1,
+     "path": "production/revision-v6/design-frames/frame-000356.png",
+     "sha256": "04bf4b9fbe4b402f6bd2c87a246238d6827b413b2f996d4babbbace69d7a7322",
+     "intent": "Frame 356 (5.93 s) — MAIS seul après la coupe au noir.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Coupe à 5,64 s, MAIS à 5,91 s."
+    },
+    {
+     "order": 2,
+     "path": "production/revision-v6/design-frames/frame-000366.png",
+     "sha256": "4a1debc6f921e5265ba0666de1cd6451825d43b41e4e7ffa4a354af6a5c2871c",
+     "intent": "Frame 366 (6.10 s) — MAIS / LA VÉRITÉ sur noir.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "LA VÉRITÉ remplace le bloc à 5,98 s, point au point final."
+    },
+    {
+     "order": 3,
+     "path": "production/revision-v6/design-frames/frame-000384.png",
+     "sha256": "12dc708738657aa61922f75437edaac8f21076e240d9c3258c6ebe459330dc87",
+     "intent": "Frame 384 (6.40 s) — LA VÉRITÉ tient.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "BIOLOGIQUE arrive à 6,41 s sous le mot."
+    },
+    {
+     "order": 4,
+     "path": "production/revision-v6/design-frames/frame-000423.png",
+     "sha256": "0420e32ce7fbaeab2df6b6867a440ca2fba20e1ac6d75ee8f7ae7a98ebe8749f",
+     "intent": "Frame 423 (7.05 s) — BIOLOGIQUE sous LA VÉRITÉ, EST à 7,01 s.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "EST apparaît en 56 px, point voyage."
+    },
+    {
+     "order": 5,
+     "path": "production/revision-v6/design-frames/frame-000446.png",
+     "sha256": "b4152f47cb909ef5a1d325c8445c1e54d86827931ef01cb44045a3b44d14b556",
+     "intent": "Frame 446 (7.43 s) — BRUTALE de 300 px à l'impact.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Chute 40 px + secousse 12 px sur 0,12 s."
+    },
+    {
+     "order": 6,
+     "path": "production/design-frames/9d171353-042a-4b0d-9f72-2041a396c599/07b4e779-b10b-4633-ba91-13e4127466d0.png",
+     "sha256": "384b27785fe6f14417807035f7bd2d587af77d6c4f26535bec25aea55497d312",
+     "intent": "Frame 474 (7.90 s) — BRUTALE seul sur noir.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Les lignes précédentes ont disparu, point posé."
+    },
+    {
+     "order": 7,
+     "path": "production/design-frames/088711d9-c3ed-4346-a655-cd357f7841c7/0dac8aa4-c40b-497d-9e7c-32180562a042.png",
+     "sha256": "5404864fdbbd054be8f49a31721d2e2efce529e7619db8c2fc834db5dbd46d9e",
+     "intent": "Frame 498 (8.30 s) — BRUTALE fantôme 16 % en haut, ligne 1 en bas.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Le mot devient fantôme à 8,22 s, ligne 1 révélée."
+    },
+    {
+     "order": 8,
+     "path": "production/revision-v6/design-frames/frame-000540.png",
+     "sha256": "bedb731a26b214b561ebf15da8bf0c1b4624ffa0e5014bc117472a012c8a4eba",
+     "intent": "Frame 540 (9.00 s) — Ligne 1 TON CERVEAU N'EST PAS CONÇU.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Point posé au point final, aucun mouvement."
+    },
+    {
+     "order": 9,
+     "path": "production/revision-v6/design-frames/frame-000576.png",
+     "sha256": "ae11f0baabc57b8b5f881be077d85d50a23660961e56084623eaf480ba3e2f77",
+     "intent": "Frame 576 (9.60 s) — Ligne 2 POUR TE DONNER ENVIE.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Chute 24 px à 9,50 s, point voyage."
+    },
+    {
+     "order": 10,
+     "path": "production/revision-v6/design-frames/frame-000642.png",
+     "sha256": "5a829493d91ba9a3bd3197ebfb486a522fe44f2ccb7d85b59c420e16b2a090ad",
+     "intent": "Frame 642 (10.70 s) — Ligne 3 AVANT D'AVOIR BOUGÉ.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Chute 24 px à 10,62 s, point au point final."
+    },
+    {
+     "order": 11,
+     "path": "production/revision-v6/design-frames/frame-000660.png",
+     "sha256": "c6691669ab738c26d79a192a07b0594dda65c2d6106383c3c472d24b094e10fc",
+     "intent": "Frame 660 (11.00 s) — Les trois lignes, point au point final.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Tenue stable."
+    },
+    {
+     "order": 12,
+     "path": "production/revision-v6/design-frames/frame-000690.png",
+     "sha256": "b5c12163aa92ad8ab313c4cba13ab8f506a0f2ce62037096386cb43c9bd0fd10",
+     "intent": "Frame 690 (11.50 s) — Les trois lignes tiennent jusqu'à la coupe.",
+     "visualRationale": "Noir matière, hiérarchie 800/200, fantôme de BRUTALE à 16 % ; les lignes de 56 px s'accumulent en bas et le point atterrit au point final.",
+     "motionPlan": "Aucun mouvement, coupe à 12,04 s."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "title": "Le moteur",
+   "frames": [
+    {
+     "order": 1,
+     "path": "production/revision-v6/design-frames/frame-000738.png",
+     "sha256": "5e48d6e65a0d7e0f1632a964ec835e6f21b92047b913ebb4e2071641ecf5db95",
+     "intent": "Frame 738 (12.30 s) — Anneau 1 se trace, LA MOTIVATION entre.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Tracé 0,07 tour/s, point suit l'arc."
+    },
+    {
+     "order": 2,
+     "path": "production/revision-v6/design-frames/frame-000756.png",
+     "sha256": "704c6ef05fb3c32c2f5594fdae00075e4a56673d2785ad6cd5075b2e7d40df31",
+     "intent": "Frame 756 (12.60 s) — LA MOTIVATION dans l'anneau.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Point en orbite."
+    },
+    {
+     "order": 3,
+     "path": "production/revision-v6/design-frames/frame-000780.png",
+     "sha256": "74a4cbe2d24dd881725a7d84109eabeec99d2782a5c6b6bf933b828f1051aebe",
+     "intent": "Frame 780 (13.00 s) — N'EST PAS en 200 sous le mot.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Apparition 12,99 s, point en orbite."
+    },
+    {
+     "order": 4,
+     "path": "production/revision-v6/design-frames/frame-000798.png",
+     "sha256": "95e6f16cec2210c583c716e8fe8a8636e16b300102d91774e6eebfd14a90c31a",
+     "intent": "Frame 798 (13.30 s) — N'EST PAS tient.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Point en orbite, anneau presque fermé."
+    },
+    {
+     "order": 5,
+     "path": "production/revision-v6/design-frames/frame-000822.png",
+     "sha256": "4c98cc722b8f57f92c3b8e8abd4715e535760a8a5eea31adcf53cfc89eb7c460",
+     "intent": "Frame 822 (13.70 s) — LE MOTEUR arrive sur l'anneau.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Remplacement dur à 13,90 s, ouverture à 3 h."
+    },
+    {
+     "order": 6,
+     "path": "production/revision-v6/design-frames/frame-000837.png",
+     "sha256": "c5fcdad375b334e62b0666423cdb6e9c022d376a01d0b51e84517031ea8c706e",
+     "intent": "Frame 837 (13.95 s) — LE / MOTEUR croise l'anneau.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Point en orbite, anneau fermé sauf 3 h."
+    },
+    {
+     "order": 7,
+     "path": "production/design-frames/de96cb78-c441-4de2-93a7-0373b23ec5ba/4610ea76-1fdc-4e07-ad10-f7c6415b24dc.png",
+     "sha256": "64520074a3f67e6a17db9065e424ed4f7e1f2c59f25c8a9b46dfd98f08d51ec0",
+     "intent": "Frame 873 (14.55 s) — C'EST puis L'ÉCHAPPEMENT.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "C'EST à 14,53 s, L'ÉCHAPPEMENT à 14,75 s."
+    },
+    {
+     "order": 8,
+     "path": "production/design-frames/91f7a852-fefb-4b76-9c42-d608969deb72/f1ef8447-77c6-48bc-b93c-d2afbdb1c5fe.png",
+     "sha256": "c0f7fba6cbfdb0114e0a4df13ff9d89bed095fdfc602f61f7400561e510ce1b0",
+     "intent": "Frame 885 (14.75 s) — L'ÉCHAPPEMENT en 150.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Point accélère vers l'ouverture."
+    },
+    {
+     "order": 9,
+     "path": "production/design-frames/6489ec30-b522-4a8c-9f36-aa88b95ba5c1/507745ac-a542-4be0-b53c-613b6c335fe9.png",
+     "sha256": "95ef9d8679fc6846bab61b41492663b7801918801b9d1571577e6f94a9a10281",
+     "intent": "Frame 900 (15.00 s) — L'ÉCHAPPEMENT tient.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Point traverse l'ouverture."
+    },
+    {
+     "order": 10,
+     "path": "production/design-frames/f92576aa-7c94-4f14-b049-37b04919f6ab/3367eaa6-d982-4f87-b90a-cb06624e8a21.png",
+     "sha256": "d75e6916ce1b49530e4ccb8853a36cde593d4e0ab33929e37ed831901ad2f224",
+     "intent": "Frame 915 (15.25 s) — Sortie du point à droite.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Accélération 0,6 s sans rebond."
+    },
+    {
+     "order": 11,
+     "path": "production/revision-v6/design-frames/frame-000927.png",
+     "sha256": "4b6b817da111c1f0b369d94f5bced70e5eb58b2f693a8709a488ab76510bfb01",
+     "intent": "Frame 927 (15.45 s) — Le point sort à droite à 15,35 s.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Sortie cadre par le bord droit."
+    },
+    {
+     "order": 12,
+     "path": "production/design-frames/6045b859-21bc-4d9c-bb4b-900719dac42b/093e8a81-57bc-4ae0-a660-26b4e73eacda.png",
+     "sha256": "66ec780099559e8e61c78146380333aa63294573f803ff0a12002e37a5bd73da",
+     "intent": "Frame 933 (15.55 s) — Fin de scène, avant la coupe.",
+     "visualRationale": "Anneau 1 tracé de 6 px en 1,2 s, textes 240/150, point en orbite ; l'anneau se ferme sauf une ouverture à 3 h.",
+     "motionPlan": "Aucun mouvement, coupe à 15,66 s."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "title": "La machine",
+   "frames": [
+    {
+     "order": 1,
+     "path": "production/revision-v6/design-frames/frame-000942.png",
+     "sha256": "6485131a918765cb12996e95b7998242cf2f995f73b59751ff28f4ed4bae1c9b",
+     "intent": "Frame 942 (15.70 s) — LE MOTEUR / C'EST L'ÉCHAPPEMENT à la coupe.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Coupe à 15,66 s, point réentre à gauche."
+    },
+    {
+     "order": 2,
+     "path": "production/revision-v6/design-frames/frame-000960.png",
+     "sha256": "c26fa711170f512c5e10bab4c368f6a9b6b56275bcadbec7c034c2a1d7c1fb18",
+     "intent": "Frame 960 (16.00 s) — ELLE N'APPARAÎT en 120.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Point en orbite, anneau 2 se trace."
+    },
+    {
+     "order": 3,
+     "path": "production/revision-v6/design-frames/frame-000996.png",
+     "sha256": "756800f7408ffd89f9cb93edb8332dea6fbba86909b4bd0b3caec3127d4f669d",
+     "intent": "Frame 996 (16.60 s) — QU'UNE FOIS en 200.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Chute 24 px à 16,50 s, point en orbite."
+    },
+    {
+     "order": 4,
+     "path": "production/revision-v6/design-frames/frame-001032.png",
+     "sha256": "cb4f1e63a729607f8633841f351c7a0fbe93aa97939c63616063135c6c318aab",
+     "intent": "Frame 1032 (17.20 s) — LA MACHINE EST en 150.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Apparition 17,18 s, point orbite autour du hublot."
+    },
+    {
+     "order": 5,
+     "path": "production/revision-v6/design-frames/frame-001056.png",
+     "sha256": "23754bee7f5a8731b11c3d9ca6b71bcc24f5a92b8e943ca313e0f931615a8a25",
+     "intent": "Frame 1056 (17.60 s) — Le hublot s'ouvre sur clip B.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Iris 0,57 s à partir de 17,30 s."
+    },
+    {
+     "order": 6,
+     "path": "production/revision-v6/design-frames/frame-001068.png",
+     "sha256": "6867fbe69b4ceff948be531d49c6060d97159fe15ef3705a829ea3de936a58ef",
+     "intent": "Frame 1068 (17.80 s) — Hublot plein sur la main qui écrit.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "DÉJÀ LANCÉE arrive à 17,88 s."
+    },
+    {
+     "order": 7,
+     "path": "production/revision-v6/design-frames/frame-001098.png",
+     "sha256": "3b21ae5dab74a573e1f634729fa8bc4a1ae55473cacdaadbc472361ca1306760",
+     "intent": "Frame 1098 (18.30 s) — La machine visible dans le hublot.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Point en orbite, hublot immobile."
+    },
+    {
+     "order": 8,
+     "path": "production/revision-v6/design-frames/frame-001140.png",
+     "sha256": "f4e03fbeb42134a74176c57c9f3164a15cce353e5b7730319debc245236f9899",
+     "intent": "Frame 1140 (19.00 s) — SI TU ATTENDS, hublot en fermeture.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Iris se ferme de 18,81 à 19,12 s."
+    },
+    {
+     "order": 9,
+     "path": "production/revision-v6/design-frames/frame-001170.png",
+     "sha256": "51ebc47843a5f9b459bf8be381d3e3f3143c37ddca9f94ab6ba8fbd67e089cb1",
+     "intent": "Frame 1170 (19.50 s) — D'ÊTRE PRÊT sur noir.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris.",
+     "motionPlan": "Chute 24 px à 19,48 s, orbite ralentie."
+    },
+    {
+     "order": 10,
+     "path": "production/revision-v6/design-frames/frame-001224.png",
+     "sha256": "7ba93cb30b8686910ce7f0ef97ed5637c7e46d8fef5d60060607e48c3b306708",
+     "intent": "Frame 1224 (20.40 s) — TU NE COMMENCERAS en 48.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris. TU NE COMMENCERAS est passé de 32 à 48 px.",
+     "motionPlan": "Apparition 20,31 s, orbite finissante."
+    },
+    {
+     "order": 11,
+     "path": "production/revision-v6/design-frames/frame-001269.png",
+     "sha256": "f203e1c2425db1a0b5f1487ff2399f52d2f87983398b9e27e1e82646f64bb28e",
+     "intent": "Frame 1269 (21.15 s) — JAMAIS de 300 px, TU NE COMMENCERAS en 48.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris. TU NE COMMENCERAS est passé de 32 à 48 px.",
+     "motionPlan": "Chute 40 px à 21,10 s, point s'arrête en bas d'anneau."
+    },
+    {
+     "order": 12,
+     "path": "production/revision-v6/design-frames/frame-001290.png",
+     "sha256": "7fd042a9b83dfb067939deec36effcdcc0dd432144a5926db8cad3dc6c9fef54",
+     "intent": "Frame 1290 (21.50 s) — JAMAIS, TU NE COMMENCERAS en 48, point immobile.",
+     "visualRationale": "Hublot circulaire sur clip B, anneau 2, textes 120 px, point en orbite ; le hublot s'ouvre puis se ferme comme un iris. TU NE COMMENCERAS est passé de 32 à 48 px.",
+     "motionPlan": "Point fixe 0,90 s, basse du film."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "title": "La montagne",
+   "frames": [
+    {
+     "order": 1,
+     "path": "production/revision-v6/design-frames/frame-001341.png",
+     "sha256": "859f58950b38a6b948de68045da856dcce42158cd0ac6163b7d9c78834f537e3",
+     "intent": "Frame 1341 (22.35 s) — L'ERREUR en 160, tracé commence.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Tracé 6 px à vitesse constante de 22,31 à 24,60 s."
+    },
+    {
+     "order": 2,
+     "path": "production/revision-v6/design-frames/frame-001368.png",
+     "sha256": "f7e37017d316a179bb6222c973eba3a6a98c5021ac8247bc66582b0781417f21",
+     "intent": "Frame 1368 (22.80 s) — La ligne monte, L'ERREUR tient.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Point suit la pointe du tracé."
+    },
+    {
+     "order": 3,
+     "path": "production/revision-v6/design-frames/frame-001404.png",
+     "sha256": "8dceea382b8f891cb651481e5a39995482ba2357c3cc1166a29b883a91c31e3e",
+     "intent": "Frame 1404 (23.40 s) — Tracé proche du sommet.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Vitesse constante, point en pointe."
+    },
+    {
+     "order": 4,
+     "path": "production/revision-v6/design-frames/frame-001410.png",
+     "sha256": "997305896d1283d8329b3cb5a9abdc30c9ece1ef83dcc50087fa5bf2d92d3e7f",
+     "intent": "Frame 1410 (23.50 s) — Tracé à 52 %, la pointe monte encore.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Aucun freinage: le sommet n'est atteint qu'à 24,60 s."
+    },
+    {
+     "order": 5,
+     "path": "production/revision-v6/design-frames/frame-001434.png",
+     "sha256": "121eb601abc6df4b76a167ac6e5c4abf6c2e71d2600ed5e2c1130670f617c29b",
+     "intent": "Frame 1434 (23.90 s) — Tracé à 69 %, la pointe est encore en route.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Vitesse tenue, plus aucun temps mort sous le sommet."
+    },
+    {
+     "order": 6,
+     "path": "production/revision-v6/design-frames/frame-001476.png",
+     "sha256": "33bb031ef887f6a9a4bb618f3fe96568bca0bb323c37dd88a77003ce2ee626ab",
+     "intent": "Frame 1476 (24.60 s) — Sommet atteint pile au bout du tracé.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Point au sommet à 24,60 s; D'UN COUP en 48 px à y 566, dégagé du point."
+    },
+    {
+     "order": 7,
+     "path": "production/revision-v6/design-frames/frame-001497.png",
+     "sha256": "391e0b149bdc061b737e06f9bbc2f9a1e895340ba19e2e81f31fcac817c99e8e",
+     "intent": "Frame 1497 (24.95 s) — Effondrement du sommet.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Pivot + réduction à 96 px en 0,48 s, point tombe; D'UN COUP en 48 px."
+    },
+    {
+     "order": 8,
+     "path": "production/revision-v6/design-frames/frame-001506.png",
+     "sha256": "f26c26c7c14b9cdb316ee9c549a082ab8842eb8c40fe5a7abbad4542c97ea4d6",
+     "intent": "Frame 1506 (25.10 s) — Chute du sommet vers le segment.",
+     "visualRationale": "Tracé de montagne 6 px, D'UN COUP 48 px, effondrement du sommet en 0,48 s. Le stylet court à vitesse constante de 22,31 à 24,60 s au lieu de freiner puis de figer.",
+     "motionPlan": "Point accompagne la pointe qui descend; D'UN COUP en 48 px."
+    },
+    {
+     "order": 9,
+     "path": "production/revision-v6/design-frames/frame-001542.png",
+     "sha256": "a2755ff2bd1ea2e20769f15f558f99b05779abefb7445b0ea355fbe39a40794a",
+     "intent": "Frame 1542 (25.70 s) — Ligne plate, RÉDUIS LES EFFORTS.",
+     "visualRationale": "Tracé de 6 px sur 1,42 s jusqu'à la pointe, L'ERREUR en 160, D'UN COUP en 32, effondrement à 96 px, point qui tombe avec le sommet.",
+     "motionPlan": "RÉDUIS LES EFFORTS à 24,94 s, point à l'extrémité."
+    },
+    {
+     "order": 10,
+     "path": "production/revision-v6/design-frames/frame-001557.png",
+     "sha256": "d856de9f8b0ebd7b0cd6006c8319da83b5c089b26140d815e56b6dc7037d89d2",
+     "intent": "Frame 1557 (25.95 s) — À L'ABSURDE sous le bloc.",
+     "visualRationale": "Tracé de 6 px sur 1,42 s jusqu'à la pointe, L'ERREUR en 160, D'UN COUP en 32, effondrement à 96 px, point qui tombe avec le sommet.",
+     "motionPlan": "Apparition 25,92 s en 200."
+    },
+    {
+     "order": 11,
+     "path": "production/revision-v6/design-frames/frame-001560.png",
+     "sha256": "07a0fab34e75ef55dfa937ffea52f4b1e2fb77b04679525047ea5f78d8f44427",
+     "intent": "Frame 1560 (26.00 s) — Bloc final de la montagne.",
+     "visualRationale": "Tracé de 6 px sur 1,42 s jusqu'à la pointe, L'ERREUR en 160, D'UN COUP en 32, effondrement à 96 px, point qui tombe avec le sommet.",
+     "motionPlan": "Aucun mouvement."
+    },
+    {
+     "order": 12,
+     "path": "production/revision-v6/design-frames/frame-001596.png",
+     "sha256": "38f1d58d4365703d5d0b462088338667b8351cac021e289154aa9dbf8ce84bd5",
+     "intent": "Frame 1596 (26.60 s) — Tenue avant la coupe.",
+     "visualRationale": "Tracé de 6 px sur 1,42 s jusqu'à la pointe, L'ERREUR en 160, D'UN COUP en 32, effondrement à 96 px, point qui tombe avec le sommet.",
+     "motionPlan": "Coupe à 26,64 s."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "title": "Les gestes",
+   "frames": [
+    {
+     "order": 1,
+     "path": "production/revision-v6/design-frames/frame-001611.png",
+     "sha256": "f044714c0d6ebbe3670d1dc1c815babff53328c4f9d0b195605be080050be5a8",
+     "intent": "Frame 1611 (26.85 s) — Fenêtre B s'ouvre, 01 ÉCRIS.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Carré posé à 26,79 s sans bordure."
+    },
+    {
+     "order": 2,
+     "path": "production/revision-v6/design-frames/frame-001626.png",
+     "sha256": "fef126adf8a6bece9eeb0facc476216c1615984e48e4c4c20b78f00b36a8ef43",
+     "intent": "Frame 1626 (27.10 s) — une seule phrase sous la carte.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Révélation 26,99 s, point voyage."
+    },
+    {
+     "order": 3,
+     "path": "production/revision-v6/design-frames/frame-001644.png",
+     "sha256": "ebc2b575f97076afa8c8fb5c170ec54fb38e488313aa89e178914f3aa0f7344e",
+     "intent": "Frame 1644 (27.40 s) — Carte 01 sur la main qui écrit.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Point au point final, tenue."
+    },
+    {
+     "order": 4,
+     "path": "production/revision-v6/design-frames/frame-001668.png",
+     "sha256": "a6015ccb69eeb0aa51a1c61193e991cce55aa3f1a0182c1218f719de7bad5711",
+     "intent": "Frame 1668 (27.80 s) — Carte 01 tient.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Aucun mouvement."
+    },
+    {
+     "order": 5,
+     "path": "production/revision-v6/design-frames/frame-001698.png",
+     "sha256": "78112b823ba204fb08b883abe86234a305747788edc2398fccfce5c6fa7f28b7",
+     "intent": "Frame 1698 (28.30 s) — 02 OUVRE, fenêtre C sur le mur d'images.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Remplacement dur 28,24 s."
+    },
+    {
+     "order": 6,
+     "path": "production/revision-v6/design-frames/frame-001716.png",
+     "sha256": "a588d4d064282f77abfe85805aaa62a85e43cb4e9a16c960aa3e7e5ce0ed3e01",
+     "intent": "Frame 1716 (28.60 s) — un dossier, point en route.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "UN DOSSIER à 28,50 s, point glisse."
+    },
+    {
+     "order": 7,
+     "path": "production/revision-v6/design-frames/frame-001752.png",
+     "sha256": "31cf39d6a27844a93e37423c63df083e78cc550a3a2c5b5ff245ca53e0dd92cb",
+     "intent": "Frame 1752 (29.20 s) — Carte 02 tient.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Aucun mouvement."
+    },
+    {
+     "order": 8,
+     "path": "production/revision-v6/design-frames/frame-001770.png",
+     "sha256": "0fa59ff93840cd0db68ba24b5aa321c32098e32cfe389bfb46f7310204508f6c",
+     "intent": "Frame 1770 (29.50 s) — Avant la carte 03.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Point posé."
+    },
+    {
+     "order": 9,
+     "path": "production/revision-v6/design-frames/frame-001793.png",
+     "sha256": "f0c68a733d39e0592b8349e8b2cc3bf3565c431a4de835b1a3ad908c8d03e31b",
+     "intent": "Frame 1793 (29.88 s) — 03 CHAUSSE, tes baskets.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "CHAUSSE 29,58 s, TES BASKETS 29,89 s."
+    },
+    {
+     "order": 10,
+     "path": "production/revision-v6/design-frames/frame-001818.png",
+     "sha256": "68a566f6e8601cbb04572315a427aa13009e03e3a8f70e4bc601d73e3c74dc61",
+     "intent": "Frame 1818 (30.30 s) — Carte 03, centre vide.",
+     "visualRationale": "Fenêtres carrées 888 px sans bordure, carte 96 px, complément en 200 ; le point voyage d'une carte à l'autre, puis compteur 60 en 460.",
+     "motionPlan": "Aucun mouvement, absence assumée."
+    },
+    {
+     "order": 11,
+     "path": "production/revision-v6/design-frames/frame-001890.png",
+     "sha256": "abed6b9219204d549b9d1807f3404c258df86fb63e22cc2dd0b27e34b631a6c3",
+     "intent": "Frame 1890 (31.50 s) — Compteur 60, point dans le zéro.",
+     "visualRationale": "Trois cartes 01/02/03 sur fenêtres B et C, compteur 60 à 420 px. SECONDES est passé de 24 à 48 px, plancher de lecture du film.",
+     "motionPlan": "60 à 31,01 s, SECONDES en 48 px à 31,37 s, point entre dans le zéro."
+    },
+    {
+     "order": 12,
+     "path": "production/revision-v6/design-frames/frame-001924.png",
+     "sha256": "e8ef3c69a448922b591f96a35c28060eda256432726ba56c3b822dde8ff11631",
+     "intent": "Frame 1924 (32.07 s) — D'ACTION sous le compteur.",
+     "visualRationale": "Trois cartes 01/02/03 sur fenêtres B et C, compteur 60 à 420 px. SECONDES est passé de 24 à 48 px, plancher de lecture du film.",
+     "motionPlan": "D'ACTION à 32,06 s, SECONDES en 48 px, point au point final."
+    }
+   ]
+  },
+  {
+   "order": 7,
+   "title": "Le geste et le point",
+   "frames": [
+    {
+     "order": 1,
+     "path": "production/revision-v6/design-frames/frame-001980.png",
+     "sha256": "8ad6986667a2ef2eb167b415e5c2b17c1255c526e4c31b1d5c1608f8f13e57a1",
+     "intent": "Frame 1980 (33.00 s) — Clip C plein cadre, FAIS CE GESTE.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Apparition 32,91 s, point au point final. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 2,
+     "path": "production/revision-v6/design-frames/frame-002004.png",
+     "sha256": "df892deb93865b0f2948ccdc29d0357cb70271699be292de335607b6628b2280",
+     "intent": "Frame 2004 (33.40 s) — MINUSCULE en 200.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Apparition 33,41 s, point voyage. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 3,
+     "path": "production/revision-v6/design-frames/frame-002016.png",
+     "sha256": "c1ff5f0473d110f4f655ebb981ab16646decc34d3cb3562cfdc210a1a71d6938",
+     "intent": "Frame 2016 (33.60 s) — Le corps entre par la porte.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Aucun nouveau texte, clip C à ~1,01 × en poussée; bandeau dégradé sous les six lignes. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 4,
+     "path": "production/revision-v6/design-frames/frame-002045.png",
+     "sha256": "77266bf070e1a4da322fcc6b176d780d627ec75685e969765e62d439023b5092",
+     "intent": "Frame 2045 (34.08 s) — MAINTENANT en 200.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Apparition 33,94 s, point au point final. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 5,
+     "path": "production/revision-v6/design-frames/frame-002130.png",
+     "sha256": "3f94382239888aa513d0e59c1f2d1000b7c63644f068e890ba533f654bf526db",
+     "intent": "Frame 2130 (35.50 s) — PAS POUR / RÉUSSIR + trait.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Trait barre RÉUSSIR en 0,18 s dès 35,41 s. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 6,
+     "path": "production/revision-v6/design-frames/frame-002154.png",
+     "sha256": "8f5c0e8bdd5213b78e5833c5d45a0db2d599c2f833e1ae276cfb6fbbda2870ad",
+     "intent": "Frame 2154 (35.90 s) — TOUT DE SUITE en 200.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Apparition 35,92 s, point au point final. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 7,
+     "path": "production/revision-v6/design-frames/frame-002172.png",
+     "sha256": "9b6fb74b4a7eba1a280987ef4e35cf7fb81bdfa5f8b2d70590775afbb6fb2a7a",
+     "intent": "Frame 2172 (36.20 s) — Six lignes accumulées sur le corps.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Ralenti à 0,35× dès 36,86 s, point posé. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 8,
+     "path": "production/revision-v6/design-frames/frame-002208.png",
+     "sha256": "81dcd6b24f82938e2f66c5d1dc6c31c692b7bd5fb2a7b8dc49451d4682647e37",
+     "intent": "Frame 2208 (36.80 s) — Ralenti, accumulation tenue.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Aucun nouveau texte. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 9,
+     "path": "production/revision-v6/design-frames/frame-002244.png",
+     "sha256": "fbe22b02e5d812fd4d42ff4d9a2a58de8fe5b8ee15ecf4d1e3d79af046081cd8",
+     "intent": "Frame 2244 (37.40 s) — Arrêt sur image à 37,31 s.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Image figée sur BRISER. Poussée du plan 1,00→1,07; bandeau dégradé sous le texte et appui sous l'entête."
+    },
+    {
+     "order": 10,
+     "path": "production/revision-v6/design-frames/frame-002274.png",
+     "sha256": "0dffe175113c59f6d5d69c1810c3d7ae03f7918d33fc808d8dbd11afd77e3c06",
+     "intent": "Frame 2274 (37.90 s) — L'INERTIE, impact et fissure.",
+     "visualRationale": "Clip C plein cadre en poussée 1,00→1,07, accumulation typographique jusqu'à six lignes, bandeau dégradé sous chaque grappe, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Frappe 37,73 s : secousse de 12 px sur la poussée continue, rotation −1,2° tenue jusqu'à la coupe ; la fissure s'ouvre dans l'espace naturel R–T du mot, jamais au milieu d'une lettre."
+    },
+    {
+     "order": 11,
+     "path": "production/revision-v6/design-frames/frame-002320.png",
+     "sha256": "60547d0d81c66aca7708979e6518bb1529a600cd5791a02d344b07786c9aa90e",
+     "intent": "Frame 2320 (38.67 s) — LE RESTE après la coupe.",
+     "visualRationale": "Clip C plein cadre, accumulation typographique jusqu'à six lignes, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "Coupe 38,64 s, point glisse vers le mot."
+    },
+    {
+     "order": 12,
+     "path": "production/revision-v6/design-frames/frame-002392.png",
+     "sha256": "2fe8fe4e8f1d5bbb88fd01acf9d55e02c2231a1434dcc4013e085137cc3d4296",
+     "intent": "Frame 2392 (39.87 s) — Point seul sur noir.",
+     "visualRationale": "Clip C plein cadre, accumulation typographique jusqu'à six lignes, trait de 6 px sur RÉUSSIR, arrêt sur image incliné, L'INERTIE fendu.",
+     "motionPlan": "SUIVRA effacé à 39,53 s, point immobile jusqu'à la fin."
+    }
+   ]
+  }
+ ]
+}

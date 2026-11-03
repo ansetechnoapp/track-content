@@ -1,8 +1,11 @@
 use eframe::egui;
 use portable_pty::{Child, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -78,6 +81,7 @@ enum Input {
     Write(Vec<u8>),
     Resize { rows: u16, columns: u16 },
     Stop,
+    Detach,
 }
 
 enum Output {
@@ -86,13 +90,60 @@ enum Output {
     Failure(String),
 }
 
-struct KillOnDrop(Box<dyn Child + Send + Sync>);
+struct KillOnDrop {
+    child: Box<dyn Child + Send + Sync>,
+    disarmed: bool,
+}
+
+impl KillOnDrop {
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            kill_child_tree(self.0.as_mut());
-            let _ = self.0.wait();
+        if !self.disarmed && !matches!(self.child.try_wait(), Ok(Some(_))) {
+            kill_child_tree(self.child.as_mut());
+            let _ = self.child.wait();
+        }
+    }
+}
+
+pub struct ManagedProcessSpec {
+    pub label: String,
+    pub executable: PathBuf,
+    pub args: Vec<OsString>,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,
+    pub log_path: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct ManagedProcessHandle {
+    command_tx: Sender<Input>,
+    exit_code: Arc<AtomicU32>,
+}
+
+impl ManagedProcessHandle {
+    pub fn stop(&self) -> Result<(), String> {
+        self.command_tx
+            .send(Input::Stop)
+            .map_err(|_| "Le canal du processus intégré est fermé.".to_owned())
+    }
+
+    pub fn send_line(&self, line: &str) -> Result<(), String> {
+        let mut bytes = line.as_bytes().to_vec();
+        bytes.push(b'\r');
+        self.command_tx
+            .send(Input::Write(bytes))
+            .map_err(|_| "Le canal du processus intégré est fermé.".to_owned())
+    }
+
+    pub fn exit_code(&self) -> Option<u32> {
+        match self.exit_code.load(Ordering::Acquire) {
+            u32::MAX => None,
+            code => Some(code),
         }
     }
 }
@@ -185,6 +236,11 @@ fn new_terminal(
 }
 
 struct Session {
+    shell: SystemShell,
+    managed: bool,
+    input_enabled: bool,
+    managed_exit_code: Option<Arc<AtomicU32>>,
+    managed_process_id: Option<u32>,
     focused: bool,
     terminal: vt100::Parser<TerminalCallbacks>,
     rows: u16,
@@ -195,9 +251,110 @@ struct Session {
     stopping: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SystemShell {
+    executable: OsString,
+    label: String,
+    kind: SystemShellKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SystemShellKind {
+    #[cfg(windows)]
+    CommandPrompt,
+    #[cfg(windows)]
+    PowerShell,
+    #[cfg(not(windows))]
+    Posix,
+    ManagedProcess,
+}
+
+impl Default for SystemShell {
+    fn default() -> Self {
+        #[cfg(windows)]
+        return Self::command_prompt();
+        #[cfg(not(windows))]
+        {
+            let executable = std::env::var_os("SHELL")
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| OsString::from("/bin/sh"));
+            let label = PathBuf::from(&executable)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("sh")
+                .to_owned();
+            Self {
+                executable,
+                label,
+                kind: SystemShellKind::Posix,
+            }
+        }
+    }
+}
+
+impl SystemShell {
+    #[cfg(windows)]
+    fn command_prompt() -> Self {
+        let executable = std::env::var_os("COMSPEC")
+            .filter(|value| {
+                PathBuf::from(value)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
+            })
+            .unwrap_or_else(|| OsString::from("cmd.exe"));
+        Self {
+            executable,
+            label: "cmd.exe".to_owned(),
+            kind: SystemShellKind::CommandPrompt,
+        }
+    }
+
+    #[cfg(windows)]
+    fn powershell() -> Self {
+        Self {
+            executable: OsString::from("powershell.exe"),
+            label: "PowerShell".to_owned(),
+            kind: SystemShellKind::PowerShell,
+        }
+    }
+}
+
+fn new_session_button(ui: &mut egui::Ui) -> Option<SystemShell> {
+    let mut selected_shell = None;
+    let response = ui.menu_button("+", |ui| {
+        ui.set_min_width(190.0);
+        #[cfg(windows)]
+        {
+            if ui.button("Invite de commandes (cmd.exe)").clicked() {
+                selected_shell = Some(SystemShell::command_prompt());
+                ui.close();
+            }
+            if ui.button("PowerShell").clicked() {
+                selected_shell = Some(SystemShell::powershell());
+                ui.close();
+            }
+        }
+        #[cfg(not(windows))]
+        if ui.button("Shell du système").clicked() {
+            selected_shell = Some(SystemShell::default());
+            ui.close();
+        }
+    });
+    response
+        .response
+        .on_hover_text("Créer une session Terminal avec cmd.exe par défaut");
+    selected_shell
+}
 impl Default for Session {
     fn default() -> Self {
         Self {
+            shell: SystemShell::default(),
+            managed: false,
+            input_enabled: true,
+            managed_exit_code: None,
+            managed_process_id: None,
             focused: false,
             terminal: new_terminal(INITIAL_ROWS, INITIAL_COLUMNS, None),
             rows: INITIAL_ROWS,
@@ -260,7 +417,7 @@ impl Session {
         if self.running || self.stopping {
             return;
         }
-        match start_shell(ctx.clone(), self.rows, self.columns) {
+        match start_shell(ctx.clone(), self.rows, self.columns, &self.shell) {
             Ok((command_tx, output_rx)) => {
                 self.terminal = new_terminal(self.rows, self.columns, Some(command_tx.clone()));
                 self.command_tx = Some(command_tx);
@@ -275,6 +432,13 @@ impl Session {
                 );
             }
         }
+    }
+
+    fn managed_handle(&self) -> Option<ManagedProcessHandle> {
+        Some(ManagedProcessHandle {
+            command_tx: self.command_tx.as_ref()?.clone(),
+            exit_code: self.managed_exit_code.as_ref()?.clone(),
+        })
     }
 
     fn show_contents(
@@ -298,14 +462,25 @@ impl Session {
                 )
             };
             ui.label(egui::RichText::new("TERMINAL").strong().color(title_color));
+            let shell_label = self.shell.label.clone();
             let status = if self.stopping {
-                "PowerShell · arrêt en cours…"
+                format!("{shell_label} · arrêt en cours…")
             } else if self.running {
-                "PowerShell · ConPTY actif"
+                format!("{shell_label} · session active")
             } else {
-                "PowerShell · session arrêtée"
+                format!("{shell_label} · session arrêtée")
             };
-            ui.label(egui::RichText::new(status).small().color(status_color));
+            let status = if self.managed {
+                format!(
+                    "{status} · service géré par l’application{}",
+                    self.managed_process_id
+                        .map(|pid| format!(" · PID {pid}"))
+                        .unwrap_or_default()
+                )
+            } else {
+                status
+            };
+            ui.label(egui::RichText::new(&status).small().color(status_color));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if show_hide_button
                     && toolbar_icon_button(
@@ -320,26 +495,28 @@ impl Session {
                     *hide_panel = true;
                     self.focused = false;
                 }
-                if self.running
+                if !self.managed
+                    && self.running
                     && !self.stopping
                     && toolbar_icon_button(
                         ui,
                         crate::shell_icons::Icon::Stop,
-                        "Arrêter la session PowerShell",
-                        "Arrêter la session PowerShell",
+                        &format!("Arrêter la session {shell_label}"),
+                        &format!("Arrêter la session {shell_label}"),
                         title_color,
                     )
                     .clicked()
                 {
                     self.stop();
                 }
-                if !self.running
+                if !self.managed
+                    && !self.running
                     && !self.stopping
                     && toolbar_icon_button(
                         ui,
                         crate::shell_icons::Icon::Play,
-                        "Démarrer ou redémarrer la session PowerShell",
-                        "Démarrer ou redémarrer la session PowerShell",
+                        &format!("Démarrer ou redémarrer la session {shell_label}"),
+                        &format!("Démarrer ou redémarrer la session {shell_label}"),
                         title_color,
                     )
                     .clicked()
@@ -373,7 +550,13 @@ impl Session {
                 )
                 .clicked()
                 {
-                    self.terminal = new_terminal(self.rows, self.columns, self.command_tx.clone());
+                    self.terminal = new_terminal(
+                        self.rows,
+                        self.columns,
+                        self.input_enabled
+                            .then(|| self.command_tx.clone())
+                            .flatten(),
+                    );
                 }
             });
         });
@@ -438,7 +621,7 @@ impl Session {
             }
         }
 
-        if !self.focused || !self.running || self.stopping {
+        if !self.input_enabled || !self.focused || !self.running || self.stopping {
             return;
         }
         let events = ui.input(|input| input.raw.events.clone());
@@ -596,6 +779,16 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.managed {
+            if let Some(sender) = self.command_tx.as_ref() {
+                let _ = sender.send(Input::Detach);
+            }
+        }
+    }
+}
+
 struct TerminalTab {
     id: u64,
     session: Session,
@@ -603,6 +796,7 @@ struct TerminalTab {
 
 pub struct Workspace {
     open: bool,
+    request_panel_focus: bool,
     tabs: Vec<TerminalTab>,
     active_id: Option<u64>,
     next_id: u64,
@@ -614,6 +808,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             open: false,
+            request_panel_focus: false,
             tabs: vec![TerminalTab {
                 id: 1,
                 session: Session::default(),
@@ -629,6 +824,10 @@ impl Default for Workspace {
 impl Workspace {
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    pub fn take_panel_focus_request(&mut self) -> bool {
+        std::mem::take(&mut self.request_panel_focus)
     }
 
     pub fn has_focus(&self) -> bool {
@@ -655,12 +854,15 @@ impl Workspace {
     }
 
     pub fn create_tab(&mut self, ctx: &egui::Context) -> u64 {
+        self.create_tab_with_shell(ctx, SystemShell::default())
+    }
+
+    fn create_tab_with_shell(&mut self, ctx: &egui::Context, shell: SystemShell) -> u64 {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
-        self.tabs.push(TerminalTab {
-            id,
-            session: Session::default(),
-        });
+        let mut session = Session::default();
+        session.shell = shell;
+        self.tabs.push(TerminalTab { id, session });
         self.active_id = Some(id);
         self.set_visible(true);
         self.select_tab(id);
@@ -669,11 +871,95 @@ impl Workspace {
         }
         id
     }
+    pub fn start_managed_process_tab(
+        &mut self,
+        ctx: &egui::Context,
+        spec: ManagedProcessSpec,
+    ) -> Result<ManagedProcessHandle, String> {
+        let existing = self
+            .tabs
+            .iter()
+            .position(|tab| tab.session.managed && tab.session.shell.label == spec.label);
+        let id = if let Some(index) = existing {
+            let (tab_id, running, existing_handle) = {
+                let tab = &self.tabs[index];
+                (tab.id, tab.session.running, tab.session.managed_handle())
+            };
+            if running && let Some(handle) = existing_handle {
+                self.active_id = Some(tab_id);
+                self.set_visible(true);
+                self.select_tab(tab_id);
+                self.request_panel_focus = true;
+                return Ok(handle);
+            }
+            tab_id
+        } else {
+            let id = self.next_id;
+            self.next_id = self.next_id.saturating_add(1);
+            self.tabs.push(TerminalTab {
+                id,
+                session: Session::default(),
+            });
+            id
+        };
+        self.active_id = Some(id);
+        self.set_visible(true);
+        self.request_panel_focus = true;
+        self.select_tab(id);
+        let session = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .map(|tab| &mut tab.session)
+            .ok_or_else(|| "L’onglet Terminal géré est introuvable.".to_owned())?;
+        session.stop();
+        session.shell = SystemShell {
+            executable: spec.executable.as_os_str().to_owned(),
+            label: spec.label.clone(),
+            kind: SystemShellKind::ManagedProcess,
+        };
+        session.managed = true;
+        session.input_enabled = false;
+        session.focused = false;
+        session.stopping = false;
+        session.managed_exit_code = None;
+        session.managed_process_id = None;
+        session.terminal = new_terminal(session.rows, session.columns, None);
+        match start_managed_process(ctx.clone(), session.rows, session.columns, spec) {
+            Ok((command_tx, output_rx, exit_code, process_id)) => {
+                session.terminal = new_terminal(session.rows, session.columns, None);
+                session.command_tx = Some(command_tx.clone());
+                session.output_rx = Some(output_rx);
+                session.running = true;
+                session.managed_exit_code = Some(exit_code.clone());
+                session.managed_process_id = process_id;
+                Ok(ManagedProcessHandle {
+                    command_tx,
+                    exit_code,
+                })
+            }
+            Err(error) => {
+                session.running = false;
+                session.managed_exit_code = None;
+                session.terminal.process(
+                    format!(
+                        "\r\n[Impossible de démarrer {} : {error}]\r\n",
+                        session.shell.label
+                    )
+                    .as_bytes(),
+                );
+                Err(error)
+            }
+        }
+    }
 
     pub fn close_tab(&mut self, id: u64) {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
+        if self.tabs[index].session.managed {
+            return;
+        }
         self.tabs[index].session.stop();
         self.tabs.remove(index);
         if self.active_id == Some(id) {
@@ -705,9 +991,7 @@ impl Workspace {
             }
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label(
-                        "Aucune session terminal ouverte. Utilise + pour démarrer PowerShell.",
-                    );
+                    ui.label(no_session_hint());
                 });
             }
             return false;
@@ -721,6 +1005,8 @@ impl Workspace {
                     tab.id,
                     tab.session.running,
                     tab.session.stopping,
+                    tab.session.shell.label.clone(),
+                    tab.session.managed,
                     self.active_id == Some(tab.id),
                 )
             })
@@ -728,7 +1014,7 @@ impl Workspace {
         let available = ui.available_size();
         let mut selected = None;
         let mut closed = None;
-        let mut add_tab = false;
+        let mut add_session = None;
         let mut toggle_panel_focus = false;
         if available.x >= WORK_PANEL_TERMINAL_MIN_WIDE_WIDTH {
             let item_spacing = ui.spacing().item_spacing;
@@ -750,9 +1036,9 @@ impl Workspace {
             let mut main_response_size = egui::Vec2::ZERO;
             #[cfg(all(windows, feature = "gui-diagnostics"))]
             let mut main_content_size = egui::Vec2::ZERO;
-            let row = ui.horizontal(|ui| {
+            let _row = ui.horizontal(|ui| {
                 ui.add(egui::Separator::default().spacing(separator_width).vertical());
-                let sidebar = ui.allocate_ui_with_layout(
+                let _sidebar = ui.allocate_ui_with_layout(
                     egui::vec2(sidebar_width, column_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
@@ -764,16 +1050,7 @@ impl Workspace {
                                     .color(ui.visuals().weak_text_color()),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                add_tab = crate::shell_icons::icon_button(
-                                    ui,
-                                    crate::shell_icons::Icon::Plus,
-                                    false,
-                                    true,
-                                    "Créer un terminal PowerShell indépendant",
-                                    egui::vec2(28.0, 26.0),
-                                    None,
-                                )
-                                .clicked();
+                                add_session = new_session_button(ui);
                             });
                         });
                         ui.separator();
@@ -785,7 +1062,7 @@ impl Workspace {
                                     ui.weak("Aucune session");
                                     return;
                                 }
-                                for (id, running, stopping, is_active) in &sessions {
+                                for (id, running, stopping, shell_label, managed, is_active) in &sessions {
                                     ui.horizontal(|ui| {
                                         let close_width = 24.0;
                                         let row_width = (ui.available_width() - close_width - 4.0)
@@ -846,13 +1123,13 @@ impl Workspace {
                                                 response.rect.center().y + 2.0,
                                             ),
                                             egui::Align2::LEFT_TOP,
-                                            state,
+                                            format!("{shell_label} · {state}"),
                                             egui::FontId::proportional(10.0),
                                             state_color,
                                         );
                                         if response
                                             .on_hover_text(format!(
-                                                "Sélectionner Terminal {id} — session PowerShell indépendante"
+                                                "Sélectionner Terminal {id} — session {shell_label} indépendante",
                                             ))
                                             .clicked()
                                         {
@@ -862,8 +1139,12 @@ impl Workspace {
                                             ui,
                                             crate::shell_icons::Icon::Close,
                                             false,
-                                            true,
-                                            &format!("Fermer Terminal {id}"),
+                                            !*managed,
+                                            if *managed {
+                                                "Cette session est gérée par son service propriétaire"
+                                            } else {
+                                                "Fermer cette session Terminal"
+                                            },
                                             egui::vec2(close_width, 26.0),
                                             None,
                                         )
@@ -882,7 +1163,7 @@ impl Workspace {
                 );
                 #[cfg(all(windows, feature = "gui-diagnostics"))]
                 {
-                    sidebar_response_size = sidebar.response.rect.size();
+                    sidebar_response_size = _sidebar.response.rect.size();
                 }
                 if let Some(id) = selected.take() {
                     self.select_tab(id);
@@ -890,10 +1171,10 @@ impl Workspace {
                 if let Some(id) = closed.take() {
                     self.close_tab(id);
                 }
-                if std::mem::take(&mut add_tab) {
-                    self.create_tab(ctx);
+                if let Some(shell) = std::mem::take(&mut add_session) {
+                    self.create_tab_with_shell(ctx, shell);
                 }
-                let main = ui.allocate_ui_with_layout(
+                let _main = ui.allocate_ui_with_layout(
                     egui::vec2(main_width, column_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
@@ -911,7 +1192,7 @@ impl Workspace {
                 );
                 #[cfg(all(windows, feature = "gui-diagnostics"))]
                 {
-                    main_response_size = main.response.rect.size();
+                    main_response_size = _main.response.rect.size();
                 }
             });
             #[cfg(all(windows, feature = "gui-diagnostics"))]
@@ -923,7 +1204,7 @@ impl Workspace {
                     requested_sidebar_size: [sidebar_width, column_height],
                     requested_main_size: [main_width, column_height],
                     requested_separator_width: separator_width,
-                    row_response_size: [row.response.rect.width(), row.response.rect.height()],
+                    row_response_size: [_row.response.rect.width(), _row.response.rect.height()],
                     sidebar_response_size: [sidebar_response_size.x, sidebar_response_size.y],
                     sidebar_content_min_size: [sidebar_content_size.x, sidebar_content_size.y],
                     main_response_size: [main_response_size.x, main_response_size.y],
@@ -933,7 +1214,7 @@ impl Workspace {
             }
         } else {
             ui.horizontal_wrapped(|ui| {
-                for (id, running, stopping, is_active) in &sessions {
+                for (id, running, stopping, shell_label, managed, is_active) in &sessions {
                     let state = if *stopping {
                         " · Arrêt"
                     } else if *running {
@@ -942,23 +1223,27 @@ impl Workspace {
                         " · Arrêté"
                     };
                     if ui
-                        .selectable_label(*is_active, format!("Terminal {id}{state}"))
+                        .selectable_label(
+                            *is_active,
+                            format!("Terminal {id} · {shell_label}{state}"),
+                        )
                         .clicked()
                     {
                         selected = Some(*id);
                     }
                     if ui
-                        .small_button("×")
-                        .on_hover_text(format!("Fermer Terminal {id}"))
+                        .add_enabled(!*managed, egui::Button::new("×"))
+                        .on_hover_text(if *managed {
+                            "Cette session est gérée par son service propriétaire"
+                        } else {
+                            "Fermer cette session Terminal"
+                        })
                         .clicked()
                     {
                         closed = Some(*id);
                     }
                 }
-                add_tab = ui
-                    .button("+ Nouveau terminal")
-                    .on_hover_text("Créer et démarrer une session PowerShell")
-                    .clicked();
+                add_session = new_session_button(ui);
             });
             ui.separator();
             if let Some(id) = selected.take() {
@@ -967,8 +1252,8 @@ impl Workspace {
             if let Some(id) = closed.take() {
                 self.close_tab(id);
             }
-            if std::mem::take(&mut add_tab) {
-                self.create_tab(ctx);
+            if let Some(shell) = std::mem::take(&mut add_session) {
+                self.create_tab_with_shell(ctx, shell);
             }
             toggle_panel_focus = self.show_active_session(
                 ui,
@@ -998,7 +1283,7 @@ impl Workspace {
                 .show_contents(ui, ctx, &mut unused_hide_panel, false, panel_expanded, true)
         } else {
             ui.centered_and_justified(|ui| {
-                ui.label("Aucune session ouverte. Utilise « Nouveau terminal » pour démarrer PowerShell.");
+                ui.label(no_session_hint());
             });
             false
         }
@@ -1034,8 +1319,14 @@ impl Workspace {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::{WorkPanelTerminalLayout, work_panel_terminal_layout};
+    #[cfg(windows)]
+    use super::SystemShellKind;
+    use super::{Session, WorkPanelTerminalLayout, work_panel_terminal_layout};
     use eframe::egui;
+    #[cfg(not(windows))]
+    use std::ffi::OsString;
+    #[cfg(windows)]
+    use std::path::PathBuf;
 
     #[test]
     fn wide_terminal_columns_reserve_row_spacing_and_separator() {
@@ -1066,6 +1357,59 @@ mod layout_tests {
                 available.y
             );
         }
+    }
+
+    #[test]
+    fn new_terminal_sessions_keep_the_default_shell() {
+        let session = Session::default();
+        #[cfg(not(windows))]
+        let expected_executable = std::env::var_os("SHELL")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| OsString::from("/bin/sh"));
+        #[cfg(not(windows))]
+        assert_eq!(session.shell.executable, expected_executable);
+        #[cfg(windows)]
+        {
+            let executable_path = PathBuf::from(&session.shell.executable);
+            let executable_name = executable_path.file_name().and_then(|name| name.to_str());
+            assert!(executable_name.is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe")));
+            assert_eq!(session.shell.label, "cmd.exe");
+            assert_eq!(session.shell.kind, SystemShellKind::CommandPrompt);
+        }
+    }
+}
+
+#[cfg(test)]
+mod managed_process_handle_tests {
+    use super::{Input, ManagedProcessHandle};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicU32;
+    use std::sync::mpsc::{self, Sender};
+
+    fn handle(command_tx: Sender<Input>) -> ManagedProcessHandle {
+        ManagedProcessHandle {
+            command_tx,
+            exit_code: Arc::new(AtomicU32::new(u32::MAX)),
+        }
+    }
+
+    #[test]
+    fn stop_sends_the_stop_message() {
+        let (command_tx, command_rx) = mpsc::channel();
+        handle(command_tx)
+            .stop()
+            .expect("stop message should be sent");
+        assert!(matches!(command_rx.try_recv(), Ok(Input::Stop)));
+    }
+
+    #[test]
+    fn stop_reports_a_closed_channel() {
+        let (command_tx, command_rx) = mpsc::channel();
+        drop(command_rx);
+        let error = handle(command_tx)
+            .stop()
+            .expect_err("closed channel should return an error");
+        assert_eq!(error, "Le canal du processus intégré est fermé.");
     }
 }
 
@@ -1273,7 +1617,59 @@ fn start_shell(
     ctx: egui::Context,
     rows: u16,
     columns: u16,
+    shell: &SystemShell,
 ) -> Result<(Sender<Input>, Receiver<Output>), String> {
+    let mut command = shell_command(shell);
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    if let Some(directory) = default_working_directory() {
+        command.cwd(directory);
+    }
+    let (input_tx, output_rx, _, _) = start_pty_command(ctx, rows, columns, command, None)?;
+    Ok((input_tx, output_rx))
+}
+
+fn start_managed_process(
+    ctx: egui::Context,
+    rows: u16,
+    columns: u16,
+    spec: ManagedProcessSpec,
+) -> Result<(Sender<Input>, Receiver<Output>, Arc<AtomicU32>, Option<u32>), String> {
+    let log_file = spec
+        .log_path
+        .as_deref()
+        .map(|path| {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(path)
+                .map_err(|error| {
+                    format!(
+                        "Impossible d’ouvrir le journal {} : {error}",
+                        path.display()
+                    )
+                })
+        })
+        .transpose()?;
+    let mut command = CommandBuilder::new(spec.executable.as_os_str());
+    command.args(spec.args);
+    command.cwd(spec.cwd);
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    command.env("NO_COLOR", "1");
+    command.env("FORCE_COLOR", "0");
+    for (key, value) in spec.env {
+        command.env(key, value);
+    }
+    start_pty_command(ctx, rows, columns, command, log_file)
+}
+
+fn start_pty_command(
+    ctx: egui::Context,
+    rows: u16,
+    columns: u16,
+    command: CommandBuilder,
+    log_file: Option<std::fs::File>,
+) -> Result<(Sender<Input>, Receiver<Output>, Arc<AtomicU32>, Option<u32>), String> {
     let system = NativePtySystem::default();
     let pair = system
         .openpty(PtySize {
@@ -1283,18 +1679,15 @@ fn start_shell(
             pixel_height: 0,
         })
         .map_err(|error| error.to_string())?;
-
-    let mut command = shell_command();
-    command.env("TERM", "xterm-256color");
-    command.env("COLORTERM", "truecolor");
-    if let Some(directory) = default_working_directory() {
-        command.cwd(directory);
-    }
     let child = pair
         .slave
         .spawn_command(command)
         .map_err(|error| error.to_string())?;
-    let child = KillOnDrop(child);
+    let process_id = child.process_id();
+    let child = KillOnDrop {
+        child,
+        disarmed: false,
+    };
     drop(pair.slave);
 
     let reader = match pair.master.try_clone_reader() {
@@ -1307,15 +1700,27 @@ fn start_shell(
     };
     let (input_tx, input_rx) = mpsc::channel();
     let (output_tx, output_rx) = mpsc::sync_channel(64);
-    let reader_thread = spawn_output_reader(reader, output_tx.clone(), ctx.clone())
+    let reader_thread = spawn_output_reader(reader, output_tx.clone(), ctx.clone(), log_file)
         .map_err(|error| error.to_string())?;
     let master = pair.master;
+    let exit_code = Arc::new(AtomicU32::new(u32::MAX));
+    let thread_exit_code = exit_code.clone();
 
     thread::Builder::new()
         .name("track-content-terminal-session".to_owned())
-        .spawn(move || supervise_shell(child, master, writer, input_rx, output_tx, reader_thread))
+        .spawn(move || {
+            supervise_shell(
+                child,
+                master,
+                writer,
+                input_rx,
+                output_tx,
+                reader_thread,
+                thread_exit_code,
+            )
+        })
         .map_err(|error| error.to_string())?;
-    Ok((input_tx, output_rx))
+    Ok((input_tx, output_rx, exit_code, process_id))
 }
 
 fn default_working_directory() -> Option<PathBuf> {
@@ -1340,6 +1745,7 @@ fn spawn_output_reader<R: Read + Send + 'static>(
     mut reader: R,
     sender: SyncSender<Output>,
     ctx: egui::Context,
+    mut log_file: Option<std::fs::File>,
 ) -> std::io::Result<thread::JoinHandle<()>> {
     thread::Builder::new()
         .name("track-content-terminal-output".to_owned())
@@ -1349,6 +1755,10 @@ fn spawn_output_reader<R: Read + Send + 'static>(
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(count) => {
+                        if let Some(log_file) = log_file.as_mut() {
+                            let _ = log_file.write_all(&buffer[..count]);
+                            let _ = log_file.flush();
+                        }
                         if sender
                             .send(Output::Bytes(buffer[..count].to_vec()))
                             .is_err()
@@ -1376,6 +1786,7 @@ fn supervise_shell(
     input_rx: Receiver<Input>,
     output_tx: SyncSender<Output>,
     reader_thread: thread::JoinHandle<()>,
+    exit_code: Arc<AtomicU32>,
 ) {
     let mut reader_stopped_at = None;
     let exit_status = loop {
@@ -1385,10 +1796,10 @@ fn supervise_shell(
                     let _ = output_tx.send(Output::Failure(format!(
                         "écriture dans le terminal interrompue : {error}"
                     )));
-                    if child.0.try_wait().ok().flatten().is_none() {
-                        kill_child_tree(child.0.as_mut());
+                    if child.child.try_wait().ok().flatten().is_none() {
+                        kill_child_tree(child.child.as_mut());
                     }
-                    break child.0.wait().ok();
+                    break child.child.wait().ok();
                 }
             }
             Ok(Input::Resize { rows, columns }) => {
@@ -1404,28 +1815,34 @@ fn supervise_shell(
                 }
             }
             Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                kill_child_tree(child.0.as_mut());
-                break child.0.wait().ok();
+                kill_child_tree(child.child.as_mut());
+                break child.child.wait().ok();
             }
-            Err(RecvTimeoutError::Timeout) => match child.0.try_wait() {
+            Ok(Input::Detach) => {
+                drop(writer);
+                drop(master);
+                child.disarm();
+                return;
+            }
+            Err(RecvTimeoutError::Timeout) => match child.child.try_wait() {
                 Ok(Some(status)) => break Some(status),
                 Ok(None) => {}
                 Err(error) => {
                     let _ = output_tx.send(Output::Failure(format!(
                         "surveillance du processus interrompue : {error}"
                     )));
-                    kill_child_tree(child.0.as_mut());
-                    break child.0.wait().ok();
+                    kill_child_tree(child.child.as_mut());
+                    break child.child.wait().ok();
                 }
             },
         }
         if reader_thread.is_finished() {
             let stopped_at = reader_stopped_at.get_or_insert_with(Instant::now);
             if stopped_at.elapsed() >= Duration::from_millis(400) {
-                if child.0.try_wait().ok().flatten().is_none() {
-                    kill_child_tree(child.0.as_mut());
+                if child.child.try_wait().ok().flatten().is_none() {
+                    kill_child_tree(child.child.as_mut());
                 }
-                break child.0.wait().ok();
+                break child.child.wait().ok();
             }
         } else {
             reader_stopped_at = None;
@@ -1436,27 +1853,41 @@ fn supervise_shell(
     drop(master);
     let _ = reader_thread.join();
     let code = exit_status.map_or(1, |status| status.exit_code());
+    exit_code.store(code, Ordering::Release);
     let _ = output_tx.send(Output::Exited(code));
 }
 
-fn shell_command() -> CommandBuilder {
-    #[cfg(windows)]
-    {
-        let mut command = CommandBuilder::new("powershell.exe");
-        command.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NoExit",
-            "-Command",
-            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $OutputEncoding = [Console]::OutputEncoding",
-        ]);
-        command
-    }
+fn shell_command(shell: &SystemShell) -> CommandBuilder {
     #[cfg(not(windows))]
     {
-        let shell = std::env::var_os("SHELL").unwrap_or_else(|| "sh".into());
-        let mut command = CommandBuilder::new(shell);
+        debug_assert_eq!(shell.kind, SystemShellKind::Posix);
+        let mut command = CommandBuilder::new(shell.executable.clone());
         command.arg("-i");
         command
     }
+    #[cfg(windows)]
+    {
+        let mut command = CommandBuilder::new(shell.executable.clone());
+        match shell.kind {
+            SystemShellKind::CommandPrompt => {
+                command.args(["/Q", "/K", "chcp 65001>nul"]);
+            }
+            SystemShellKind::PowerShell => {
+                command.args([
+                    "-NoLogo",
+                    "-NoExit",
+                    "-Command",
+                    "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); chcp 65001 > $null",
+                ]);
+            }
+            SystemShellKind::ManagedProcess => {
+                unreachable!("managed processes use their own executable and arguments")
+            }
+        }
+        command
+    }
+}
+
+fn no_session_hint() -> &'static str {
+    "Aucune session ouverte. Utilise + pour démarrer une session du shell système."
 }

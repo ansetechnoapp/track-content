@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { access, appendFile, mkdir, mkdtemp, readFile, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyResourceLease } from "./resource-scheduler.mjs";
 import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
-import { desktopCanvasContext, openDesktopCanvasPage } from "./canvas-desktop-browser.mjs";
+import { CANVAS_RENDER_CONTENT_SECURITY_POLICY, canvasRenderRequestAuthorized, canvasRenderSessionCookie, desktopCanvasContext, openDesktopCanvasPage } from "./canvas-desktop-browser.mjs";
+import { validateRenderedDuration } from "./render-duration.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const TOOL_ID = "video.canvas-webcodecs-manifest-render";
@@ -19,6 +20,19 @@ const MAX_DURATION_SECONDS = 600;
 const MAX_ASSETS = 8;
 const MAX_ASSET_BYTES = 20 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 150 * 1024 * 1024;
+const RENDER_TIMEOUT_SECONDS = 5400;
+const RENDER_PROCESS_STARTED_AT_MS = Date.now();
+// Le lanceur tue l'arbre à 90 min. Le budget commence dès le démarrage du script
+// et conserve une minute de marge après les pires étapes post-encodage.
+const POST_ENCODE_RESERVE_MS = (15 * 60 + 120 + 15 * 60 + 30) * 1_000;
+const ENCODE_STARTUP_CLEANUP_MARGIN_MS = 60 * 1_000;
+const ENCODE_DEADLINE_AT_MS = RENDER_PROCESS_STARTED_AT_MS
+  + RENDER_TIMEOUT_SECONDS * 1_000
+  - POST_ENCODE_RESERVE_MS
+  - ENCODE_STARTUP_CLEANUP_MARGIN_MS;
+const POLL_INTERVAL_MS = 1_000;
+const DESIGN_APPROVAL_POLL_MS = 60_000;
+const RUN_ID_PATTERN = /^agent-run-[0-9a-f-]{36}$/u;
 
 function parseArgs(argv) {
   const allowed = new Set(["action", "project-id", "manifest", "quality", "frame-index"]);
@@ -40,10 +54,94 @@ function parseArgs(argv) {
 }
 
 function sha256(data) { return createHash("sha256").update(data).digest("hex"); }
+function createCanvasRendererIdentity(projectId, runId, action) {
+  return {
+    token: randomBytes(24).toString("hex"),
+    projectId,
+    runId,
+    renderer: "canvas-webcodecs",
+    action,
+  };
+}
 async function hashFile(file) { return sha256(await readFile(file)); }
 function safeJson(value, label) { try { return JSON.parse(value); } catch (error) { throw new Error(`${label} n’est pas un JSON valide : ${error.message}`); } }
 function parseRate(value) { const [numerator, denominator] = String(value || "").split("/").map(Number); return denominator ? numerator / denominator : numerator; }
 function delay(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+export function isSameOriginMutation(request, expectedOrigin) {
+  return typeof request.headers.origin === "string"
+    && request.headers.origin === expectedOrigin
+    && request.headers["sec-fetch-site"] === "same-origin";
+}
+export function validateVideoColorRange(video) {
+  if (video?.color_range !== "tv") {
+    throw new Error(`La vidéo doit déclarer la plage couleur limitée tv; FFprobe a renvoyé ${video?.color_range || "absente"}.`);
+  }
+  return video.color_range;
+}
+export function canvasStyleFrameRenderProof(browser, expectedMode) {
+  if (!["cef_osr", "tools_iframe"].includes(expectedMode) || browser?.renderMode !== expectedMode) {
+    throw new Error("Le mode de rendu de la preuve de frame Canvas ne correspond pas à la surface sélectionnée.");
+  }
+  const { targetId, rendererHostTargetId } = browser;
+  if (typeof targetId !== "string" || !targetId.trim()
+    || typeof rendererHostTargetId !== "string" || !rendererHostTargetId.trim()) {
+    throw new Error("La preuve de frame Canvas exige les identifiants CDP du moteur et de sa surface hôte.");
+  }
+  if (expectedMode === "cef_osr" && (targetId === rendererHostTargetId || browser.visibilityState !== "visible")) {
+    throw new Error("La preuve de frame Canvas exige une cible windowless visible distincte de son hôte.");
+  }
+  if (expectedMode === "tools_iframe" && targetId !== rendererHostTargetId) {
+    throw new Error("La preuve de frame Canvas doit pointer vers la cible CEF Outils web qui héberge son iframe.");
+  }
+  return {
+    renderMode: expectedMode,
+    renderSurface: expectedMode === "cef_osr" ? "CanvasRenderer CEF windowless" : "Outils web CEF iframe",
+    renderTargetId: targetId,
+    rendererHostTargetId,
+    rendererVisibilityState: browser.visibilityState ?? null,
+  };
+}
+function rejectMutation(request, response) {
+  request.resume();
+  response.writeHead(403, { "Cache-Control": "no-store", Connection: "close" });
+  response.end("Mutation locale refusée : origine non vérifiée");
+}
+function assertEncodeDeadline() {
+  if (Date.now() >= ENCODE_DEADLINE_AT_MS) {
+    throw new Error(`Le budget de précontrôle et d’encodage est écoulé; ${Math.round((POST_ENCODE_RESERVE_MS + ENCODE_STARTUP_CLEANUP_MARGIN_MS) / 1_000)} s restent réservées au mux, aux sondes, à la validation finale et au nettoyage avant le plafond de ${RENDER_TIMEOUT_SECONDS} s du lanceur.`);
+  }
+}
+function evenAtMost(value) { return Math.max(2, Math.floor(value / 2) * 2); }
+export function renderDimensions(project, quality) {
+  if (quality === "final") return { width: project.width, height: project.height };
+  const shortSide = Math.min(project.width, project.height);
+  const scale = Math.min(1, 360 / shortSide);
+  return {
+    width: evenAtMost(project.width * scale),
+    height: evenAtMost(project.height * scale),
+  };
+}
+export function validateProjectDimensions(width, height, quality) {
+  const minimum = quality === "preview" ? 2 : 360;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < minimum || height < minimum
+    || width > 3840 || height > 3840 || width % 2 || height % 2) {
+    if (quality === "preview") throw new Error("La résolution source du manifeste doit être paire et comprise entre 2 et 3840 px pour permettre un aperçu sans agrandissement.");
+    throw new Error("La résolution finale du manifeste doit être paire et comprise entre 360 et 3840 px.");
+  }
+  return { width, height };
+}
+export function validateRenderDimensions(project, quality) {
+  const dimensions = renderDimensions(project, quality);
+  const minimum = quality === "preview" ? 2 : 360;
+  const { width, height } = dimensions;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width % 2 || height % 2
+    || width < minimum || height < minimum || width > 3840 || height > 3840) {
+    if (quality === "preview") throw new Error("La résolution d’aperçu doit rester paire, comprise entre 2 et 3840 px et ne pas être agrandie.");
+    throw new Error("La résolution finale doit rester paire et comprise entre 360 et 3840 px.");
+  }
+  if (width > project.width || height > project.height) throw new Error("La résolution de sortie ne doit pas agrandir les dimensions sources.");
+  return dimensions;
+}
 function assertInside(root, candidate, label) {
   const relative = path.relative(root, candidate);
   if (!relative || relative.startsWith(`..${path.sep}`) || relative === ".." || path.isAbsolute(relative)) throw new Error(`${label} doit rester dans le dossier canonique du projet.`);
@@ -82,7 +180,7 @@ function requireCurrentDesignApproval(projectId, executable) {
   }
   return approval;
 }
-async function loadProject({ projectId, manifestArg, requireAudio = true }) {
+async function loadProject({ projectId, manifestArg, requireAudio = true, quality }) {
   if (path.isAbsolute(manifestArg) || /(^|[\\/])\.\.([\\/]|$)|[\0]/u.test(manifestArg)) throw new Error("Le manifeste doit être indiqué par un chemin relatif au dépôt, sans remontée de dossier.");
   const manifestPath = path.resolve(ROOT, manifestArg);
   const relative = path.relative(path.join(ROOT, "project"), manifestPath);
@@ -142,7 +240,7 @@ async function loadProject({ projectId, manifestArg, requireAudio = true }) {
   if (new Set(resolvedAssets.map((asset) => asset.id)).size !== resolvedAssets.length) throw new Error("Les ids d’image doivent être uniques.");
   const output = manifest.output;
   const width = Number(output?.width), height = Number(output?.height), fps = Number(output?.fps), durationSeconds = Number(output?.durationSeconds);
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 360 || height < 360 || width > 3840 || height > 3840 || width % 2 || height % 2) throw new Error("La résolution finale du manifeste doit être paire et comprise entre 360 et 3840 px.");
+  validateProjectDimensions(width, height, quality);
   if (![24, 25, 30, 50, 60].includes(fps)) throw new Error("La cadence doit être 24, 25, 30, 50 ou 60 i/s.");
   if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > MAX_DURATION_SECONDS) throw new Error(`La durée doit être comprise entre 1 et ${MAX_DURATION_SECONDS} secondes.`);
   const frames = Math.round(durationSeconds * fps);
@@ -172,14 +270,41 @@ async function removeTempTree(folder) {
   }
 }
 
-async function encodeInChrome({ desktopContext, project, width, height, bitrate, tempRoot, compositionSource, browserRuntime, approvalRevision }) {
+async function createProgressLog({ desktopRoot, projectId, runId, fps }) {
+  if (!RUN_ID_PATTERN.test(runId)) return { file: "", append: async () => {} };
+  const directory = path.join(desktopRoot, "agent-progress", "canvas-webcodecs");
+  await mkdir(directory, { recursive: true });
+  const resolvedDirectory = await realpath(directory);
+  assertInside(desktopRoot, resolvedDirectory, "Le journal de progression");
+  const file = path.join(resolvedDirectory, `${sha256(projectId).slice(0, 24)}-${runId}.ndjson`);
+  const started = Date.now();
+  let chain = Promise.resolve();
+  return {
+    file,
+    append(frame) {
+      const done = Number(String(frame).split("/")[0]);
+      const entry = { at: new Date().toISOString(), elapsedMs: Date.now() - started, frame, ...(Number.isFinite(done) && done > 0 ? { seconds: Number(((done - 1) / fps).toFixed(3)) } : {}) };
+      chain = chain.then(() => appendFile(file, `${JSON.stringify(entry)}\n`, "utf8")).catch(() => {});
+      return chain;
+    },
+  };
+}
+
+async function encodeInChrome({ desktopContext, project, width, height, bitrate, tempRoot, compositionSource, browserRuntime, approvalRevision, progressLog, renderIdentity }) {
   const rawPath = path.join(tempRoot, "video.h264");
   const page = makePage({ width, height, fps: project.fps, frames: project.frames, bitrate, assets: project.assets });
   let browser = null, failure = "", uploaded = false, progress = "", ticks = 0;
+  let expectedOrigin = "";
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url || "/", "http://127.0.0.1");
-      if (request.method === "GET" && url.pathname === "/") { response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); response.end(page); return; }
+      if (!canvasRenderRequestAuthorized(url, request.headers.cookie, renderIdentity, desktopContext.renderMode)) {
+        request.resume(); response.writeHead(403, { "Cache-Control": "no-store", Connection: "close" }); response.end("Identité du moteur Canvas invalide"); return;
+      }
+      if (request.method === "POST" && !isSameOriginMutation(request, expectedOrigin)) { rejectMutation(request, response); return; }
+      if (request.method === "GET" && url.pathname === "/") {
+        response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": CANVAS_RENDER_CONTENT_SECURITY_POLICY, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Set-Cookie": canvasRenderSessionCookie(renderIdentity) }); response.end(page); return;
+      }
       if (request.method === "GET" && url.pathname === "/composition.js") { response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); response.end(compositionSource); return; }
       if (request.method === "GET" && url.pathname === "/browser-runtime.js") { response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); response.end(browserRuntime); return; }
       const assetMatch = url.pathname.match(/^\/asset\/(\d+)$/u);
@@ -200,7 +325,7 @@ async function encodeInChrome({ desktopContext, project, width, height, bitrate,
         stream.on("error", (error) => { if (!response.headersSent) response.writeHead(500); response.destroy(error); });
         stream.pipe(response); return;
       }
-      if (request.method === "POST" && url.pathname === "/progress") { progress = (await collect(request, 1_000)).toString(); if (ticks++ % 5 === 0) console.log(`Canvas/WebCodecs images ${progress}`); response.writeHead(204); response.end(); return; }
+      if (request.method === "POST" && url.pathname === "/progress") { progress = (await collect(request, 1_000)).toString(); await progressLog.append(progress); if (ticks++ % 5 === 0) console.log(`Canvas/WebCodecs images ${progress}`); response.writeHead(204); response.end(); return; }
       if (request.method === "POST" && url.pathname === "/error") { failure = (await collect(request, 20_000)).toString(); response.writeHead(204); response.end(); return; }
       if (request.method === "POST" && url.pathname === "/upload") { const bytes = await collect(request); await writeFile(rawPath, bytes, { flag: "wx" }); uploaded = true; response.writeHead(200); response.end("ok"); return; }
       response.writeHead(404); response.end("Not found");
@@ -208,29 +333,57 @@ async function encodeInChrome({ desktopContext, project, width, height, bitrate,
   });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const { port } = server.address();
+  expectedOrigin = `http://127.0.0.1:${port}`;
   try {
-    browser = await openDesktopCanvasPage(desktopContext, `http://127.0.0.1:${port}/`);
-    const started = Date.now();
+    assertEncodeDeadline();
+    browser = await openDesktopCanvasPage(desktopContext, `http://127.0.0.1:${port}/`, { offscreenIdentity: renderIdentity });
+    assertEncodeDeadline();
+    let lastApprovalCheckAt = 0;
     while (!uploaded && !failure) {
       browser.assertAlive();
-      if (Date.now() - started > 30 * 60 * 1_000) throw new Error("Le rendu Canvas/WebCodecs a dépassé 30 minutes.");
-      const approval = requireCurrentDesignApproval(project.projectId, desktopContext.executable);
-      if (approval.board_revision !== approvalRevision) throw new Error("La planche a changé pendant le rendu. La tâche est interrompue; valide sa nouvelle révision avant de relancer l’animation.");
-      await delay(1_000);
+      assertEncodeDeadline();
+      if (Date.now() - lastApprovalCheckAt >= DESIGN_APPROVAL_POLL_MS) {
+        lastApprovalCheckAt = Date.now();
+        const approval = requireCurrentDesignApproval(project.projectId, desktopContext.executable);
+        if (approval.board_revision !== approvalRevision) throw new Error("La planche a changé pendant le rendu. La tâche est interrompue; valide sa nouvelle révision avant de relancer l’animation.");
+      }
+      await delay(POLL_INTERVAL_MS);
     }
     if (failure) throw new Error(`Échec dans le Chromium intégré : ${failure}`);
-    return { rawPath, bytes: (await stat(rawPath)).size, encoderConfig: "avc1.640028 / annexb / prefer-hardware requested", progress };
-  } finally { try { await browser?.close(); } finally { await closeServer(server); } }
+    assertEncodeDeadline();
+    return {
+      rawPath,
+      bytes: (await stat(rawPath)).size,
+      encoderConfig: "avc1.640028 / annexb / prefer-hardware requested",
+      progress,
+      progressLog: progressLog.file,
+      renderMode: browser.renderMode,
+      renderTargetId: browser.targetId,
+      rendererHostTargetId: browser.rendererHostTargetId,
+      rendererVisibilityState: browser.visibilityState,
+    };
+  } finally {
+    try { await browser?.close(); } finally {
+      try { await closeServer(server); } finally { await desktopContext.releaseRendererLease(); }
+    }
+  }
 }
 
-async function exportFrameInChrome({ desktopContext, project, frameIndex, tempRoot, compositionSource, browserRuntime }) {
+async function exportFrameInChrome({ desktopContext, project, frameIndex, tempRoot, compositionSource, browserRuntime, renderIdentity }) {
   const pngPath = path.join(tempRoot, "design-frame.png");
   const page = makePage({ ...project, bitrate: 0, styleFrameIndex: frameIndex });
   let browser = null, failure = "", uploaded = false;
+  let expectedOrigin = "";
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url || "/", "http://127.0.0.1");
-      if (request.method === "GET" && url.pathname === "/") { response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); response.end(page); return; }
+      if (!canvasRenderRequestAuthorized(url, request.headers.cookie, renderIdentity, desktopContext.renderMode)) {
+        request.resume(); response.writeHead(403, { "Cache-Control": "no-store", Connection: "close" }); response.end("Identité du moteur Canvas invalide"); return;
+      }
+      if (request.method === "POST" && !isSameOriginMutation(request, expectedOrigin)) { rejectMutation(request, response); return; }
+      if (request.method === "GET" && url.pathname === "/") {
+        response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": CANVAS_RENDER_CONTENT_SECURITY_POLICY, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Set-Cookie": canvasRenderSessionCookie(renderIdentity) }); response.end(page); return;
+      }
       if (request.method === "GET" && url.pathname === "/composition.js") { response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" }); response.end(compositionSource); return; }
       if (request.method === "GET" && url.pathname === "/browser-runtime.js") { response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" }); response.end(browserRuntime); return; }
       const assetMatch = url.pathname.match(/^\/asset\/(\d+)$/u);
@@ -262,8 +415,9 @@ async function exportFrameInChrome({ desktopContext, project, frameIndex, tempRo
   });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const { port } = server.address();
+  expectedOrigin = `http://127.0.0.1:${port}`;
   try {
-    browser = await openDesktopCanvasPage(desktopContext, `http://127.0.0.1:${port}/`);
+    browser = await openDesktopCanvasPage(desktopContext, `http://127.0.0.1:${port}/`, { offscreenIdentity: renderIdentity });
     const started = Date.now();
     while (!uploaded && !failure) {
       browser.assertAlive();
@@ -271,14 +425,24 @@ async function exportFrameInChrome({ desktopContext, project, frameIndex, tempRo
       await delay(200);
     }
     if (failure) throw new Error(`Échec de l’export Canvas : ${failure}`);
-    return { pngPath, bytes: (await stat(pngPath)).size };
-  } finally { try { await browser?.close(); } finally { await closeServer(server); } }
+    return {
+      pngPath,
+      bytes: (await stat(pngPath)).size,
+      renderProof: canvasStyleFrameRenderProof(browser, desktopContext.renderMode),
+    };
+  } finally {
+    try { await browser?.close(); } finally {
+      try { await closeServer(server); } finally { await desktopContext.releaseRendererLease(); }
+    }
+  }
 }
 
 async function main() {
   const { action, projectId, manifestArg, quality, frameIndex } = parseArgs(process.argv.slice(2));
-  const project = await loadProject({ projectId, manifestArg, requireAudio: action === "render" });
-  const desktopContext = await desktopCanvasContext();
+  const project = await loadProject({ projectId, manifestArg, requireAudio: action === "render", quality });
+  const runId = randomUUID();
+  const desktopContext = await desktopCanvasContext(project.projectId, undefined, runId);
+  try {
   if (action === "export-frame") {
     if (!Number.isSafeInteger(frameIndex) || frameIndex < 0 || frameIndex >= project.frames) throw new Error(`frame-index doit être entre 0 et ${project.frames - 1}.`);
     if (process.env.TRACK_AGENT_SCRIPT_ID !== STYLEFRAME_TOOL_ID || !process.env.TRACK_AGENT_SCRIPT_RUN_ID) throw new Error("L’export PNG doit passer par le script Canvas de frame de conception autorisé.");
@@ -295,10 +459,11 @@ async function main() {
     await mkdir(outputDirectory, { recursive: true });
     const resolvedProject = await realpath(project.projectRoot), resolvedOutputDirectory = await realpath(outputDirectory);
     assertInside(resolvedProject, resolvedOutputDirectory, "Les exports de frames");
-    const runId = randomUUID(), stem = `frame-${String(frameIndex).padStart(6, "0")}-${runId}`;
+    const renderIdentity = createCanvasRendererIdentity(project.projectId, runId, "export-frame");
+    const stem = `frame-${String(frameIndex).padStart(6, "0")}-${runId}`;
     const outputPath = path.join(resolvedOutputDirectory, `${stem}.png`), reportPath = path.join(resolvedOutputDirectory, `${stem}.json`);
     try {
-      const rendered = await exportFrameInChrome({ desktopContext, project, frameIndex, tempRoot, compositionSource, browserRuntime });
+      const rendered = await exportFrameInChrome({ desktopContext, project, frameIndex, tempRoot, compositionSource, browserRuntime, renderIdentity });
       const png = await readFile(rendered.pngPath);
       const signature = "89504e470d0a1a0a";
       if (png.length < 24 || png.subarray(0, 8).toString("hex") !== signature || png.subarray(12, 16).toString("ascii") !== "IHDR") throw new Error("L’export de composition n’a pas produit un PNG valide.");
@@ -310,6 +475,7 @@ async function main() {
         projectId: project.projectId, projectFolder: project.projectFolder, projectTitle: project.title,
         manifest: path.relative(ROOT, project.manifestReal).replaceAll(path.sep, "/"), manifestSha256,
         composition: path.relative(ROOT, project.compositionPath).replaceAll(path.sep, "/"), compositionSha256,
+        ...rendered.renderProof, browserRuntimeSha256: sha256(browserRuntime),
         frameIndex, timeSeconds: frameIndex / project.fps, width, height,
         assets: await Promise.all(project.assets.map(async (asset) => ({ id: asset.id, type: asset.type, projectPath: asset.path, sha256: await hashFile(asset.file) }))),
         output: path.relative(ROOT, outputPath).replaceAll(path.sep, "/"), outputSha256: sha256(png),
@@ -343,26 +509,36 @@ async function main() {
   if (!/\bexport\s+(?:async\s+)?function\s+renderFrame\b|\bexport\s+const\s+renderFrame\b|\bexport\s*\{[^}]*renderFrame/u.test(compositionText)) throw new Error("La composition doit exporter renderFrame(ctx, frameIndex, timeSeconds, assets, config).");
   const inputSha = sha256(compositionText), audioSha = await hashFile(project.audioPath);
   const compositionSource = compositionText.replace(/^\s*import\s+.+?;\s*$/gmu, "");
-  const scale = quality === "preview" ? 0.5 : 1;
-  const width = project.width * scale, height = project.height * scale;
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width % 2 || height % 2 || width < 360 || height < 360) throw new Error("La résolution d’aperçu doit rester paire et supérieure ou égale à 360 px.");
+  const { width, height } = validateRenderDimensions(project, quality);
   const bitrate = Math.round(width * height * project.fps * (quality === "final" ? 0.105 : 0.055));
-  const runId = randomUUID(), tempRoot = await mkdtemp(path.join(os.tmpdir(), "track-canvas-manifest-"));
+  const renderIdentity = createCanvasRendererIdentity(project.projectId, runId, "render");
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "track-canvas-manifest-"));
   const desktopArtifactDir = path.join(desktop.path, "artifacts", "canvas-webcodecs", sha256(project.projectId).slice(0, 24));
   const projectRenderDir = path.join(project.projectRoot, "production", "canvas-webcodecs", "renders");
   await Promise.all([mkdir(desktopArtifactDir, { recursive: true }), mkdir(projectRenderDir, { recursive: true })]);
   const desktopRoot = await realpath(desktop.path), artifactRoot = await realpath(desktopArtifactDir), projectRoot = await realpath(project.projectRoot), renderRoot = await realpath(projectRenderDir);
   assertInside(desktopRoot, artifactRoot, "Le dossier d’artefacts"); assertInside(projectRoot, renderRoot, "Le dossier de rendu");
   const stem = `${runId}-${quality}`, outputPath = path.join(artifactRoot, `${stem}.mp4`), projectCopy = path.join(renderRoot, `${stem}.mp4`), reportPath = path.join(artifactRoot, `${stem}.json`);
+  const progressLog = await createProgressLog({ desktopRoot, projectId: project.projectId, runId: process.env.TRACK_AGENT_SCRIPT_RUN_ID || "", fps: project.fps });
+  if (progressLog.file) console.log(`Journal de progression : ${progressLog.file}`);
   const startedAt = new Date().toISOString();
   try {
-    const encoded = await encodeInChrome({ desktopContext, project, width, height, bitrate, tempRoot, compositionSource, browserRuntime, approvalRevision: designApproval.board_revision });
-    run(runtime.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", "-framerate", String(project.fps), "-i", encoded.rawPath, "-i", project.audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", `aresample=48000:async=1:first_pts=0,apad=pad_dur=${project.durationSeconds}`, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-t", String(project.durationSeconds), "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", "-movflags", "+faststart", "-metadata", "encoder=Track Content Canvas WebCodecs", "-metadata", "comment=Canvas 2D sRGB; video tagged BT.709 limited", outputPath], { timeout: 15 * 60 * 1_000 });
+    const encoded = await encodeInChrome({ desktopContext, project, width, height, bitrate, tempRoot, compositionSource, browserRuntime, approvalRevision: designApproval.board_revision, progressLog, renderIdentity });
+    run(runtime.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", "-framerate", String(project.fps), "-i", encoded.rawPath, "-i", project.audioPath, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-video_track_timescale", String(project.fps), "-af", `aresample=48000:async=1:first_pts=0,apad=pad_dur=${project.durationSeconds}`, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-t", String(project.durationSeconds), "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", "-movflags", "+faststart", "-metadata", "encoder=Track Content Canvas WebCodecs", "-metadata", "comment=Canvas 2D sRGB; video tagged BT.709 limited", outputPath], { timeout: 15 * 60 * 1_000 });
     const probe = safeJson(run(runtime.ffprobe, ["-v", "error", "-show_streams", "-show_format", "-count_frames", "-of", "json", outputPath]), "FFprobe sortie");
     const video = probe.streams?.find((stream) => stream.codec_type === "video"), audio = probe.streams?.find((stream) => stream.codec_type === "audio");
     if (!video || video.codec_name !== "h264" || video.width !== width || video.height !== height || parseRate(video.r_frame_rate) !== project.fps || Math.abs(parseRate(video.avg_frame_rate) - project.fps) > 0.001 || Number(video.nb_read_frames || video.nb_frames) !== project.frames) throw new Error("Le MP4 ne correspond pas à la résolution, H.264, cadence ou nombre d’images attendus.");
+    const expectedDurationSeconds = project.frames / project.fps;
+    const durationToleranceSeconds = Math.max(0.5 / project.fps, 1024 / 48_000);
+    const videoDurationSeconds = validateRenderedDuration(
+      video.duration, null, expectedDurationSeconds, project.fps, { toleranceSeconds: durationToleranceSeconds },
+    );
+    const containerDurationSeconds = validateRenderedDuration(
+      null, probe.format?.duration, expectedDurationSeconds, project.fps, { toleranceSeconds: durationToleranceSeconds },
+    );
     if (!audio || audio.codec_name !== "aac" || audio.sample_rate !== "48000" || Number(audio.channels) !== 2) throw new Error("La narration de sortie doit être AAC stéréo 48 kHz.");
     if (video.color_space !== "bt709" || video.color_primaries !== "bt709" || video.color_transfer !== "bt709") throw new Error("Les métadonnées vidéo doivent déclarer BT.709.");
+    validateVideoColorRange(video);
     run(runtime.ffmpeg, ["-hide_banner", "-loglevel", "error", "-xerror", "-i", outputPath, "-f", "null", "-"], { timeout: 15 * 60 * 1_000, maxBuffer: 2 * 1024 * 1024 });
     const finalApproval = requireCurrentDesignApproval(project.projectId, desktopContext.executable);
     if (finalApproval.board_revision !== designApproval.board_revision) throw new Error("La planche a changé avant la publication du rendu; le résultat est périmé et doit être relancé après validation.");
@@ -376,12 +552,19 @@ async function main() {
       composition: path.relative(ROOT, project.compositionPath).replaceAll(path.sep, "/"), compositionSha256: inputSha,
       audio: { source: path.relative(ROOT, project.audioPath).replaceAll(path.sep, "/"), sourceSha256: audioSha, codec: audio.codec_name, sampleRate: Number(audio.sample_rate), channels: Number(audio.channels) },
       assets: project.assets.map(({ file, sizeBytes, ...asset }) => ({ ...asset, path: asset.path, sizeBytes })),
-      renderEngine: "Canvas 2D + WebCodecs H.264", browser: "WebView2 intégrée à Track Content Desktop", browserRuntimeSha256: sha256(browserRuntime), requestedEncoder: encoded.encoderConfig,
+      renderEngine: "Canvas 2D + WebCodecs H.264",
+      browser: "CEF intégré à Track Content Desktop",
+      renderMode: encoded.renderMode,
+      renderSurface: encoded.renderMode === "cef_osr" ? "CanvasRenderer CEF windowless" : "Outils web CEF iframe",
+      renderTargetId: encoded.renderTargetId,
+      rendererHostTargetId: encoded.rendererHostTargetId,
+      rendererVisibilityState: encoded.rendererVisibilityState,
+      browserRuntimeSha256: sha256(browserRuntime), requestedEncoder: encoded.encoderConfig,
       actualHardwareEncoder: "not exposed by this Chrome WebCodecs build; not claimed", resolution: `${width}x${height}`, fps: project.fps,
-      frameCount: project.frames, durationSeconds: Number(probe.format.duration),
+      frameCount: project.frames, durationSeconds: containerDurationSeconds, videoDurationSeconds, expectedDurationSeconds,
       color: { canvas: "sRGB, alpha disabled, device pixel ratio 1", encodedVideo: "BT.709 limited range; tagged in the MP4" },
       renderedVideo: { codec: video.codec_name, profile: video.profile, bitrate: Number(video.bit_rate), colorSpace: video.color_space, colorPrimaries: video.color_primaries, colorTransfer: video.color_transfer, colorRange: video.color_range, sizeBytes: outputBytes, sha256: await hashFile(outputPath) },
-      projectCopy, startedAt, completedAt: new Date().toISOString(), renderDiagnostics: { encodedH264Bytes: encoded.bytes, encoderFrameProgress: encoded.progress }, status: "completed",
+      projectCopy, startedAt, completedAt: new Date().toISOString(), renderDiagnostics: { encodedH264Bytes: encoded.bytes, encoderFrameProgress: encoded.progress, progressLog: encoded.progressLog }, status: "completed",
     };
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
     console.log(JSON.stringify({ status: "completed", output: outputPath, projectCopy, report: reportPath, frames: project.frames, resolution: report.resolution, fps: project.fps, durationSeconds: report.durationSeconds, sha256: report.renderedVideo.sha256 }, null, 2));
@@ -389,6 +572,11 @@ async function main() {
     await Promise.all([outputPath, projectCopy, reportPath].map((file) => rm(file, { force: true }).catch(() => {})));
     throw error;
   } finally { await removeTempTree(tempRoot); }
+  } finally {
+    await desktopContext.releaseRendererLease();
+  }
 }
 
-main().catch((error) => { console.error(error instanceof Error ? error.stack : String(error)); process.exitCode = 1; });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => { console.error(error instanceof Error ? error.stack : String(error)); process.exitCode = 1; });
+}

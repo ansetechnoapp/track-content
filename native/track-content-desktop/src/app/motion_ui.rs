@@ -1308,7 +1308,7 @@ fn load_motion_workspace(
     let mut preflight = None;
     let mut error = None;
     let mut notice = None;
-    let mut database = Database::open()?;
+    let database = Database::open()?;
     let snapshot_key = format!("motion-snapshot:{project_id}");
     match database.setting_text(&snapshot_key) {
         Ok(Some(raw)) => {

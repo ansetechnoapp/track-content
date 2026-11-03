@@ -9,6 +9,7 @@ use crate::editing_studio::Workspace as StudioWorkspace;
 
 const COMPACT_HEADER_WIDTH: f32 = 1000.0;
 const STACKED_HEADER_WIDTH: f32 = 520.0;
+#[cfg(not(windows))]
 const COMPACT_HEADER_SUBTITLE_WIDTH: f32 = 780.0;
 const INLINE_HEADER_MIN_WIDTH: f32 = 1400.0;
 const INLINE_HEADER_HEIGHT: f32 = 30.0;
@@ -164,6 +165,7 @@ impl TrackContentApp {
                 | super::app_state::EditingStudioView::Timeline
                 | super::app_state::EditingStudioView::TextAudioWorkshop
         );
+        #[cfg(not(windows))]
         let subtitle = match editor_ui.view {
             super::app_state::EditingStudioView::MontageVideo => {
                 "Montage vidéo · séquences et raccords"

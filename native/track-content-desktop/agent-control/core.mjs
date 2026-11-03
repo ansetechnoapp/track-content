@@ -12,6 +12,12 @@ const PROJECT_CONTEXT_POLICY = Object.freeze({
   select_project: 'explicit-project',
   studio_reveal: 'explicit-project',
   studio_timeline: 'explicit-project',
+  studio_preview: 'explicit-project',
+  studio_proposal_preview: 'explicit-project',
+  canvas_renderer_acquire: 'explicit-project',
+  canvas_renderer_authorize: 'explicit-project',
+  canvas_renderer_quarantine: 'explicit-project',
+  canvas_renderer_release: 'explicit-project',
   panel: 'global',
   browser_navigate: 'global',
   browser_navigate_in_session: 'explicit-browser-session',
@@ -96,7 +102,7 @@ export async function findExecutable(explicit) {
           || bundle.runtime?.sha256 !== record.runtime_manifest_sha256
           || hash(bundleBytes) !== record.bundle_manifest_sha256
           || hash(runtimeBytes) !== record.runtime_manifest_sha256
-          || runtime.schema_version !== 2 || runtime.protocol_version !== 7
+          || runtime.schema_version !== 2 || runtime.protocol_version !== 8
           || runtime.cef !== '154.0.34' || runtime.chromium !== '154.0.8037.98'
           || runtime.proprietary_codecs !== true || runtime.ffmpeg_branding !== 'Chrome'
           || !String(runtime.cef_distribution || '').startsWith('cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal')
@@ -149,7 +155,7 @@ export async function native(executable, args, { timeoutMs = 40_000, env = proce
 }
 
 export async function selectSession(executable, requested) {
-  const status = await native(executable, ['desktop', 'status']);
+  const status = await retryTransientDatabaseBusy(() => native(executable, ['desktop', 'status']));
   if (status.protocol !== 'track-content-desktop-live' || status.schema_version !== 1) throw new Error('Binaire incompatible avec le canal Desktop live.');
   if (requested) {
     const session = status.sessions.find((value) => value.session_id === requested);
@@ -160,6 +166,19 @@ export async function selectSession(executable, requested) {
   if (status.sessions.length !== 1) throw new Error(status.sessions.length ? 'Plusieurs fenêtres sont ouvertes; fournir --session-id.' : 'Aucune fenêtre Desktop accessible. Ouvrir le binaire courant.');
   if (status.sessions[0].state.live_contract_revision !== 1) throw new Error('Cette fenêtre utilise une version précédente du pont; relancer le binaire courant avant de la piloter.');
   return status.sessions[0];
+}
+
+async function retryTransientDatabaseBusy(operation, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let waitMs = 100;
+  while (true) {
+    try { return await operation(); }
+    catch (error) {
+      if (!/database is (?:locked|busy)/iu.test(error?.message || '') || Date.now() >= deadline) throw error;
+      await delay(waitMs);
+      waitMs = Math.min(waitMs * 2, 1_000);
+    }
+  }
 }
 
 export async function readJson(file) {
@@ -175,8 +194,18 @@ export async function readJson(file) {
   } finally { await handle.close(); }
 }
 
+export function defaultAgentCommandTimeoutMs(input) {
+  const action = input?.command?.action;
+  return ['studio_preview', 'studio_proposal_preview'].includes(action) ? 180_000 : 15_000;
+}
+
 export async function submit(executable, input, options = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Une demande JSON objet est requise.');
+  const timeoutMs = Number(options.timeoutMs ?? defaultAgentCommandTimeoutMs(input));
+  const maxTimeoutMs = ['studio_preview', 'studio_proposal_preview'].includes(input.command?.action) ? 180_000 : 60_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > maxTimeoutMs) {
+    throw new Error(`timeoutMs doit être compris entre 1000 et ${maxTimeoutMs}.`);
+  }
   const session = await selectSession(executable, input.session_id || options.sessionId);
   if (input.command?.action === 'studio_reveal' && !session.state.studio) {
     throw new Error('Cette fenêtre doit charger la mise à jour Studio avant sa révélation pilotée; les dépôts métier restent disponibles.');
@@ -185,7 +214,7 @@ export async function submit(executable, input, options = {}) {
   const request = {
     schema_version: 1,
     request_id: randomUUID(),
-    timeout_ms: 15_000,
+    timeout_ms: timeoutMs,
     agent_id: options.agentId || 'local-agent',
     ...contextualInput,
     session_id: session.session_id,
@@ -200,7 +229,7 @@ export async function submit(executable, input, options = {}) {
     receipt = await native(executable, ['desktop', 'command', temporary]);
   } catch (error) { primaryError = error; throw error; }
   finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw new Error(`${primaryError ? `${primaryError.message}; ` : ''}Nettoyage du fichier de commande ${temporary} : ${error.message}`, { cause: primaryError || error }); }); }
-  const deadline = Date.now() + request.timeout_ms + 2_000;
+  const deadline = Date.now() + timeoutMs + 2_000;
   while (['queued', 'running'].includes(receipt.status)) {
     const sessionError = unconfirmedSessionEffectError(receipt);
     if (sessionError) throw sessionError;

@@ -33,7 +33,12 @@ pub(super) fn text_audio_workbench_ui(
         editor_ui.text_audio_compact_panel = None;
         editor_ui.text_audio_review_note.clear();
     }
-
+    #[cfg(feature = "gui-diagnostics")]
+    if std::env::var("TRACK_GUI_SNAPSHOT_SURFACE").as_deref()
+        == Ok("editing-studio-text-audio-compact")
+    {
+        editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Inspector);
+    }
     let compact = ui.available_width() < 920.0;
     #[cfg(windows)]
     let inline_navigation =
@@ -166,17 +171,21 @@ pub(super) fn text_audio_workbench_ui(
 
     if compact {
         ui.horizontal_wrapped(|ui| {
+            let active_panel = editor_ui
+                .text_audio_compact_panel
+                .unwrap_or(TextAudioCompactPanel::Preview);
             for (panel, label) in [
                 (TextAudioCompactPanel::Script, "Script"),
+                (TextAudioCompactPanel::Preview, "Aperçu"),
                 (TextAudioCompactPanel::Inspector, "Inspecteur"),
             ] {
-                let selected = editor_ui.text_audio_compact_panel == Some(panel);
+                let selected = active_panel == panel;
                 if ui.selectable_label(selected, label).clicked() {
                     editor_ui.text_audio_compact_panel = Some(panel);
                 }
             }
             ui.label(
-                egui::RichText::new("Accéder rapidement à un panneau · tous restent visibles")
+                egui::RichText::new("Choisir un panneau · partition toujours accessible")
                     .small()
                     .color(TEXT_MUTED),
             );
@@ -185,17 +194,31 @@ pub(super) fn text_audio_workbench_ui(
 
     let available_height = ui.available_height().max(0.0);
     let timeline_min_height = if compact {
-        216.0
+        160.0
     } else {
         TEXT_AUDIO_TIMELINE_MIN_HEIGHT
     };
     let body_min_height = if compact { 128.0 } else { 150.0 };
-    let timeline_max_height = (available_height - body_min_height - 14.0).max(timeline_min_height);
+    let proposal_row_visible =
+        super::editing_studio_creative_system_ui::proposal_row_visible(editor_ui);
+    let proposal_row_height = if proposal_row_visible {
+        super::editing_studio_creative_system_ui::proposal_row_height(compact)
+    } else {
+        0.0
+    };
+    let body_timeline_reserve = if proposal_row_visible {
+        22.0 + proposal_row_height
+    } else {
+        16.0
+    };
+    let timeline_max_height =
+        (available_height - body_min_height - body_timeline_reserve).max(timeline_min_height);
     let timeline_height = editor_ui
         .text_audio_timeline_height
         .unwrap_or_else(|| (available_height * 0.42).clamp(timeline_min_height, 340.0))
         .clamp(timeline_min_height, timeline_max_height);
-    let body_height = (available_height - timeline_height - 14.0).max(body_min_height);
+    let body_height =
+        (available_height - timeline_height - body_timeline_reserve).max(body_min_height);
     let body_size = egui::vec2(ui.available_width(), body_height);
     let (body_rect, _) = ui.allocate_exact_size(body_size, egui::Sense::hover());
     let mut body = ui.new_child(
@@ -239,7 +262,34 @@ pub(super) fn text_audio_workbench_ui(
     } else {
         (body_width - side_width_with_gaps).max(center_min_width)
     };
-    let preview_rect = if columns_fit {
+    let preview_rect = if compact {
+        let active_panel = focused_panel.unwrap_or(TextAudioCompactPanel::Preview);
+        let mut selected_panel = body.new_child(
+            egui::UiBuilder::new()
+                .id_salt("text-audio-compact-selected-panel")
+                .max_rect(body_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        match active_panel {
+            TextAudioCompactPanel::Script => {
+                script_panel(&mut selected_panel, ctx, workspace, editor_ui);
+                None
+            }
+            TextAudioCompactPanel::Preview => super::editing_studio_composition_ui::preview_panel(
+                &mut selected_panel,
+                ctx,
+                workspace,
+                editor_ui,
+                project_title,
+                true,
+                body_height,
+            ),
+            TextAudioCompactPanel::Inspector => {
+                inspector_panel(&mut selected_panel, ctx, workspace, editor_ui);
+                None
+            }
+        }
+    } else if columns_fit {
         if script_visible {
             let rect =
                 egui::Rect::from_min_size(body.cursor().min, egui::vec2(side_width, body_height));
@@ -292,51 +342,60 @@ pub(super) fn text_audio_workbench_ui(
         let preview_height = (body_width * 9.0 / 16.0 + 120.0).clamp(320.0, 560.0);
         let inspector_height = (body_height * 1.1).clamp(300.0, 460.0);
         let mut preview_rect = None;
-        let scroll_output = egui::ScrollArea::vertical()
+        let focus_scroll_offset = match focused_panel {
+            Some(TextAudioCompactPanel::Script) => Some(0.0),
+            Some(TextAudioCompactPanel::Preview) => Some(script_height + 8.0),
+            Some(TextAudioCompactPanel::Inspector) => Some(script_height + preview_height + 16.0),
+            None => None,
+        };
+        let scroll_area = egui::ScrollArea::vertical()
             .id_salt("text-audio-stacked-columns")
             .auto_shrink([false, false])
-            .max_height(body_height)
-            .show(&mut body, |ui| {
-                ui.set_width(body_width);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                if script_visible {
-                    let script = ui.allocate_ui_with_layout(
-                        egui::vec2(body_width, script_height),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| script_panel(ui, ctx, workspace, editor_ui),
-                    );
-                    if focused_panel == Some(TextAudioCompactPanel::Script) {
-                        script.response.scroll_to_me(Some(egui::Align::Min));
-                        editor_ui.text_audio_compact_panel = None;
-                    }
-                }
+            .max_height(body_height);
+        let scroll_area = if let Some(offset) = focus_scroll_offset {
+            scroll_area.vertical_scroll_offset(offset)
+        } else {
+            scroll_area
+        };
+        let scroll_output = scroll_area.show(&mut body, |ui| {
+            ui.set_width(body_width);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            if script_visible {
                 ui.allocate_ui_with_layout(
-                    egui::vec2(body_width, preview_height),
+                    egui::vec2(body_width, script_height),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        preview_rect = super::editing_studio_composition_ui::preview_panel(
-                            ui,
-                            ctx,
-                            workspace,
-                            editor_ui,
-                            project_title,
-                            compact,
-                            preview_height,
-                        );
-                    },
+                    |ui| script_panel(ui, ctx, workspace, editor_ui),
                 );
-                if inspector_visible {
-                    let inspector = ui.allocate_ui_with_layout(
-                        egui::vec2(body_width, inspector_height),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| inspector_panel(ui, ctx, workspace, editor_ui),
-                    );
-                    if focused_panel == Some(TextAudioCompactPanel::Inspector) {
-                        inspector.response.scroll_to_me(Some(egui::Align::Min));
-                        editor_ui.text_audio_compact_panel = None;
-                    }
+                if focused_panel == Some(TextAudioCompactPanel::Script) {
+                    editor_ui.text_audio_compact_panel = None;
                 }
-            });
+            }
+            ui.allocate_ui_with_layout(
+                egui::vec2(body_width, preview_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    preview_rect = super::editing_studio_composition_ui::preview_panel(
+                        ui,
+                        ctx,
+                        workspace,
+                        editor_ui,
+                        project_title,
+                        compact,
+                        preview_height,
+                    );
+                },
+            );
+            if inspector_visible {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(body_width, inspector_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| inspector_panel(ui, ctx, workspace, editor_ui),
+                );
+                if focused_panel == Some(TextAudioCompactPanel::Inspector) {
+                    editor_ui.text_audio_compact_panel = None;
+                }
+            }
+        });
         preview_rect = preview_rect
             .map(|rect| rect.intersect(scroll_output.inner_rect))
             .filter(|rect| rect.is_positive());
@@ -363,6 +422,9 @@ pub(super) fn text_audio_workbench_ui(
     splitter
         .on_hover_cursor(egui::CursorIcon::ResizeVertical)
         .on_hover_text("Faire glisser pour redimensionner la partition temporelle");
+    super::editing_studio_creative_system_ui::proposal_timeline_row(
+        ui, ctx, workspace, editor_ui, compact,
+    );
     timeline_panel(ui, ctx, workspace, editor_ui, timeline_height);
     if let Some(error) = &workspace.composition.error {
         ui.colored_label(ERROR, error);
@@ -686,6 +748,13 @@ fn inspector_panel(
     editor_ui: &mut EditingStudioUiState,
 ) {
     panel(ui, "text-audio-inspector-scroll", "INSPECTEUR", |ui| {
+        egui::CollapsingHeader::new("Système créatif")
+            .default_open(true)
+            .show(ui, |ui| {
+                super::editing_studio_creative_system_ui::creative_system_section(
+                    ui, ctx, workspace, editor_ui,
+                )
+            });
         ui.collapsing("Compréhension", |ui| {
             understanding_section(ui, workspace, editor_ui)
         });
@@ -694,7 +763,6 @@ fn inspector_panel(
         });
         ui.collapsing("Son", |ui| sound_section(ui, workspace, editor_ui));
         ui.collapsing("Revue", |ui| review_section(ui, workspace, editor_ui));
-        let _ = ctx;
     });
 }
 
@@ -2269,6 +2337,10 @@ fn apply_edit(workspace: &mut StudioWorkspace, operation: TextAudioEdit) {
 }
 
 fn apply_edits(workspace: &mut StudioWorkspace, operations: Vec<TextAudioEdit>) {
+    if workspace.composition.proposal_preview_read_only {
+        workspace.composition.reject_proposal_preview_edit();
+        return;
+    }
     let Some(mut candidate) = workspace.composition.active.clone() else {
         return;
     };
@@ -2280,6 +2352,7 @@ fn apply_edits(workspace: &mut StudioWorkspace, operations: Vec<TextAudioEdit>) 
                     None => return,
                     Some(operation) => match operation {
                         TextAudioEdit::SetScript { .. } => "text-audio-script",
+                        TextAudioEdit::SetCreativeDirection { .. } => "text-audio-direction",
                         TextAudioEdit::UpsertPassage { .. }
                         | TextAudioEdit::SetReviewState { .. } => "text-audio-passage",
                         TextAudioEdit::SetTreatment { .. }
@@ -2291,6 +2364,12 @@ fn apply_edits(workspace: &mut StudioWorkspace, operations: Vec<TextAudioEdit>) 
                         | TextAudioEdit::RemoveAnimation { .. } => "text-audio-animation",
                         TextAudioEdit::SetAudioTreatment { .. }
                         | TextAudioEdit::RemoveAudioTreatment { .. } => "text-audio-audio",
+                        TextAudioEdit::AddTextClip { .. }
+                        | TextAudioEdit::UpdateTextClip { .. }
+                        | TextAudioEdit::RemoveTextClip { .. } => "text-audio-clip",
+                        TextAudioEdit::AddMotionElement { .. }
+                        | TextAudioEdit::UpdateMotionElement { .. }
+                        | TextAudioEdit::RemoveMotionElement { .. } => "text-audio-motion",
                         TextAudioEdit::AddReview { .. }
                         | TextAudioEdit::ResolveIssue { .. }
                         | TextAudioEdit::DeletePassage { .. } => "text-audio-review",

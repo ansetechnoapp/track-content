@@ -6,6 +6,7 @@ import path from "node:path";
 const FONT_PATCH_MARKER = "TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1";
 const AUTO_CHECK_PATCH_MARKER = "TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1";
 const GPU_PROBE_PATCH_MARKER = "TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1";
+const HIDDEN_PREVIEW_PATCH_MARKER = "TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1";
 const packageRoot = process.argv[2] ? path.resolve(process.argv[2]) : "";
 if (!packageRoot || process.argv.length !== 3) {
   throw new Error("Usage: node patch-offline-fonts.mjs <hyperframes-package-root>");
@@ -73,8 +74,32 @@ if (patched.includes(AUTO_CHECK_PATCH_MARKER)) {
   patched = `${patched.slice(0, autoChecksIndex)}// ${AUTO_CHECK_PATCH_MARKER}\n// The Desktop package owns updates for its pinned HyperFrames runtime.\n${patched.slice(autoChecksEndIndex)}`;
 }
 
-if (!patched.includes(FONT_PATCH_MARKER) || !patched.includes(AUTO_CHECK_PATCH_MARKER) || !patched.includes(GPU_PROBE_PATCH_MARKER)) {
+const previewSpawnOptions = `{
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+        env: process.env
+      }`;
+const previewSpawnOptionsPatched = `{
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+        windowsHide: true, // ${HIDDEN_PREVIEW_PATCH_MARKER}
+        env: process.env
+      }`;
+if (patched.includes(HIDDEN_PREVIEW_PATCH_MARKER)) {
+  if (patched.includes(previewSpawnOptions) || !patched.includes(`windowsHide: true, // ${HIDDEN_PREVIEW_PATCH_MARKER}`)) {
+    throw new Error("Le marqueur de masquage du processus HyperFrames existe à un emplacement inattendu.");
+  }
+} else {
+  const previewSpawnOptionsCount = patched.split(previewSpawnOptions).length - 1;
+  if (previewSpawnOptionsCount !== 1) {
+    throw new Error(`La source HyperFrames a changé (${previewSpawnOptionsCount} options de serveur d’aperçu détaché); aucun fichier modifié.`);
+  }
+  patched = patched.replace(previewSpawnOptions, previewSpawnOptionsPatched);
+}
+
+if (!patched.includes(FONT_PATCH_MARKER) || !patched.includes(AUTO_CHECK_PATCH_MARKER)
+    || !patched.includes(GPU_PROBE_PATCH_MARKER) || !patched.includes(HIDDEN_PREVIEW_PATCH_MARKER)) {
   throw new Error("Les correctifs HyperFrames hors ligne n’ont pas tous été appliqués.");
 }
 await writeFile(cliPath, patched, "utf8");
-process.stdout.write(`HyperFrames 0.8.41 : polices distantes et auto-vérifications réseau désactivées; délai de détection GPU étendu à 15 s (${FONT_PATCH_MARKER}, ${AUTO_CHECK_PATCH_MARKER}, ${GPU_PROBE_PATCH_MARKER}).\n`);
+process.stdout.write(`HyperFrames 0.8.41 : polices distantes et auto-vérifications réseau désactivées; délai GPU étendu à 15 s; serveur d’aperçu sans fenêtre console (${FONT_PATCH_MARKER}, ${AUTO_CHECK_PATCH_MARKER}, ${GPU_PROBE_PATCH_MARKER}, ${HIDDEN_PREVIEW_PATCH_MARKER}).\n`);

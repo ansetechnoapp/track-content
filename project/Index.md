@@ -4,17 +4,18 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-10-26
+## État du registre — 2026-10-31
 
 | Mesure | Résultat observé |
 |---|---:|
-| Dossiers-projets à la racine | 13 |
-| Projets Studio dans la base D1 locale | 13 |
-| Projets CapCut trouvés sur le PC | 32 |
-| Dossiers dont la correspondance Studio est documentée | 13 |
+| Dossiers-projets à la racine | 14 |
+| Projets Studio dans la base D1 locale | 14 |
+| Projets CapCut trouvés sur le PC | 34 |
+| Dossiers dont la correspondance Studio est documentée | 14 |
+| Dossiers avec un brouillon CapCut lié | 13 |
 | Dossiers dont le type de contenu est confirmé | 5 |
 
-La parité consignée est de 6 dossiers pour 6 projets Studio. Les correspondances des deux premiers dossiers ont été attribuées une seule fois par ordre de création Studio, car leurs fichiers étaient vides; cette convention de migration ne prouve pas un ancien lien. Les dossiers `00000003` et `00000004` ont été créés avec leur projet Studio et leur brouillon CapCut sous le même titre exact, puis les identifiants ont été relus dans les services locaux. Le 26 septembre 2026, l’audit a confirmé 5 dossiers ↔ 5 projets Studio sans erreur.
+La note de migration ci-dessous décrit l’état historique des six premiers dossiers; elle ne remplace pas les mesures actuelles du tableau. Les correspondances des deux premiers dossiers avaient été attribuées une seule fois par ordre de création Studio, car leurs fichiers étaient vides; cette convention de migration ne prouve pas un ancien lien. Les dossiers `00000003` et `00000004` ont été créés avec leur projet Studio et leur brouillon CapCut sous le même titre exact, puis les identifiants ont été relus dans les services locaux. Le 26 septembre 2026, l’audit a confirmé 5 dossiers ↔ 5 projets Studio sans erreur.
 
 Le 27 septembre 2026, la relecture en direct des services locaux a confirmé la parité et deux faits supplémentaires : le projet Studio `Formation Codex — prise en main en 1 minute` est **archivé** dans D1 (sa ligne « Projets Studio » le indiquait « Actif » avant correction), et les types de contenu déclarés dans les `Info.md` étaient du texte libre plutôt que les valeurs de la typologie. Les types de `00000003` et `00000004` ont été normalisés par `tools/project-content-type-reconcile.mjs` (écriture Studio via l’API locale, puis relecture), les descriptions libres d’origine étant conservées sur la ligne « Sujet confirmé », sans perte de contenu. `00000005` porte un type personnalisé déjà conforme des deux côtés. `00000002` a été classé « Transformation avant / après » sur preuve lue dans son brouillon CapCut (99,3 s tirées d’une seule vidéo source de chantier, 82 segments, aucune piste de texte ni d’audio), et `00000001` reste volontairement non classé : son honnête étiquette est un type personnalisé que seul le navigateur peut déclarer dans Studio (voir son `Info.md`), comme `00000006` faute d’information. Les projets CapCut non liés ne sont pas des dossiers-projets supplémentaires.
 
@@ -39,6 +40,7 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | [00000011](./00000011/Info.md) | `Une minute pour prendre soin de soi` | Non classé | `projet-06f032ea-6442-4af3-a2f4-1b32d7269746` | `D168F97A-4F41-4FC4-ACD2-04D873B8D806` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000012](./00000012/Info.md) | `Expérience avec une bouteille Mirinda` | Non classé | `projet-777d310e-93ff-4e7c-b546-838c5ce79553` | `4F048783-0AEA-4825-B93A-A474CA3B9D4C` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000013](./00000013/Info.md) | `Pourquoi c’est l’enfer d’être apprentie boulangère à Pompéi` | Non classé | `projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f` | `65883386-9ACC-498E-9364-946278D1B06F` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000014](./00000014/Info.md) | `60 secondes pour commencer` | Non classé | `projet-33d9a771-485a-485a-ad2b-e2cfff921104` | `6B51DAEF-6F73-4014-9145-EA874FA6C492` | Studio ↔ CapCut vérifiée; création locale par script |
 
 ## Répertoire par type
 
@@ -50,7 +52,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | Transformation avant / après |  | [00000002](./00000002/Info.md), [00000003](./00000003/Info.md) |
 | Tutoriel |  | [00000004](./00000004/Info.md) |
 | Vidéo explainer avec illustrations et animations synchronisées au discours |  | [00000005](./00000005/Info.md) |
-| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md), [00000008](./00000008/Info.md), [00000009](./00000009/Info.md), [00000010](./00000010/Info.md), [00000011](./00000011/Info.md), [00000012](./00000012/Info.md), [00000013](./00000013/Info.md) |
+| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md), [00000008](./00000008/Info.md), [00000009](./00000009/Info.md), [00000010](./00000010/Info.md), [00000011](./00000011/Info.md), [00000012](./00000012/Info.md), [00000013](./00000013/Info.md), [00000014](./00000014/Info.md) |
 
 ## Projets Studio et CapCut observés dans la base locale
 
@@ -59,6 +61,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | `0911` | `projet-9c0ae5ab-eac6-471d-81e9-21118276d66e` | `37142454-396E-4d38-960E-1AC0D24A69F8` | Actif |
 | `0925` | `projet-2152ed50-75a9-479e-91f4-1517190770c9` | `AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD` | Actif |
 | `0927` | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Actif |
+| `60 secondes pour commencer` | `projet-33d9a771-485a-485a-ad2b-e2cfff921104` | `6B51DAEF-6F73-4014-9145-EA874FA6C492` | Actif |
 | `A calm product promo animation for Claude- a Fable 5.5 video` | `projet-7364f9b0-7114-43cd-87ce-2e768c5039eb` | `297D66A0-CA21-447D-818A-5EA881DC02EB` | Actif |
 | `Expérience avec une bouteille Mirinda` | `projet-777d310e-93ff-4e7c-b546-838c5ce79553` | `4F048783-0AEA-4825-B93A-A474CA3B9D4C` | Actif |
 | `Formation Codex — prise en main en 1 minute` | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Archivé |
@@ -76,8 +79,8 @@ Après toute modification, vérifier que chaque dossier apparaît une seule fois
 
 ## Compteur de dossiers
 
-- Dernier identifiant attribué : `00000013`
-- Prochain identifiant : `00000014`
+- Dernier identifiant attribué : `00000014`
+- Prochain identifiant : `00000015`
 
 Calcul : `prochain = max(dernier identifiant attribué, plus grand identifiant de dossier existant) + 1`. Le compteur ne baisse jamais, même si un dossier manque; les numéros archivés restent réservés.
 

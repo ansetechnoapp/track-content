@@ -3,7 +3,11 @@ import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/pro
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAgentScriptCommandPlan, getAgentScript, listAgentScripts, resolveAgentCommand, resolveWorkflowStepInputs, validateAgentScriptInputs } from "./agent-script-registry.mjs";
-import { appendAgentRunLog, MAX_AGENT_RUN_LOG_LINES } from "./agent-run-log.mjs";
+import {
+  appendAgentRunLog,
+  MAX_AGENT_RUN_LOG_LINES,
+  MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS,
+} from "./agent-run-log.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
 
@@ -188,7 +192,10 @@ async function persistRun(run, owner) {
 }
 
 function log(run, stream, message) {
-  appendAgentRunLog(run, stream, message);
+  const maxLineCharacters = stream === "stdout" && run.scriptId === "audacity.run-files"
+    ? MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS
+    : undefined;
+  appendAgentRunLog(run, stream, message, { maxLineCharacters });
 }
 
 function allCommandPreviews(script, inputs) {

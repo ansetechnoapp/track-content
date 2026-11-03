@@ -62,6 +62,44 @@ pub enum Command {
         #[serde(default)]
         frame_times_us: Vec<i64>,
     },
+    StudioProposalPreview {
+        project_id: String,
+        composition_id: String,
+        set_id: String,
+        proposal_id: String,
+        expected_revision: u64,
+        start_us: i64,
+        end_us: i64,
+        #[serde(default)]
+        frame_times_us: Vec<i64>,
+    },
+    /// Acquire or renew the native CanvasRenderer surface for a bounded render
+    /// lease. Repeating the same lease id is idempotent.
+    CanvasRendererAcquire {
+        project_id: String,
+        lease_id: String,
+        owner_run_id: String,
+    },
+    /// Release the matching native CanvasRenderer render lease; the hidden CEF
+    /// worker remains warm for the next render.
+    CanvasRendererRelease {
+        project_id: String,
+        lease_id: String,
+        owner_run_id: String,
+    },
+    /// Authorize the single exact loopback page owned by a CanvasRenderer lease.
+    CanvasRendererAuthorize {
+        project_id: String,
+        lease_id: String,
+        owner_run_id: String,
+        url: String,
+    },
+    /// Close and quarantine a renderer whose page could not be reset safely.
+    CanvasRendererQuarantine {
+        project_id: String,
+        lease_id: String,
+        owner_run_id: String,
+    },
     Panel {
         tab: String,
     },
@@ -211,8 +249,16 @@ impl Request {
         validate_id(&self.request_id, "request_id")?;
         validate_id(&self.session_id, "session_id")?;
         validate_id(&self.agent_id, "agent_id")?;
-        if !(1_000..=60_000).contains(&self.timeout_ms) {
-            return Err("timeout_ms doit être compris entre 1000 et 60000.".into());
+        let max_timeout_ms = if matches!(
+            &self.command,
+            Command::StudioPreview { .. } | Command::StudioProposalPreview { .. }
+        ) {
+            180_000
+        } else {
+            60_000
+        };
+        if !(1_000..=max_timeout_ms).contains(&self.timeout_ms) {
+            return Err(format!("timeout_ms doit être compris entre 1000 et {max_timeout_ms}."));
         }
         if let Some(project) = &self.expected_project_id {
             if !project.is_empty() {
@@ -278,6 +324,68 @@ impl Request {
                     return Err("Plage du preview ou images ciblées hors limites.".into());
                 }
             }
+            Command::StudioProposalPreview {
+                project_id,
+                composition_id,
+                set_id,
+                proposal_id,
+                start_us,
+                end_us,
+                frame_times_us,
+                ..
+            } => {
+                validate_id(project_id, "project_id")?;
+                validate_id(composition_id, "composition_id")?;
+                validate_id(set_id, "set_id")?;
+                validate_id(proposal_id, "proposal_id")?;
+                if *start_us < 0
+                    || *end_us <= *start_us
+                    || end_us.saturating_sub(*start_us) > 8_000_000
+                    || frame_times_us.len() > 120
+                    || frame_times_us
+                        .iter()
+                        .any(|time| *time < *start_us || *time >= *end_us)
+                {
+                    return Err(
+                        "Plage du preview de proposition ou images ciblées hors limites (8 secondes maximum)."
+                            .into(),
+                    );
+                }
+            }
+            Command::CanvasRendererAcquire {
+                project_id,
+                lease_id,
+                owner_run_id,
+            }
+            | Command::CanvasRendererRelease {
+                project_id,
+                lease_id,
+                owner_run_id,
+            } => {
+                validate_id(project_id, "project_id")?;
+                validate_id(lease_id, "lease_id")?;
+                validate_id(owner_run_id, "owner_run_id")?;
+            }
+            Command::CanvasRendererAuthorize {
+                project_id,
+                lease_id,
+                owner_run_id,
+                url,
+            } => {
+                validate_id(project_id, "project_id")?;
+                validate_id(lease_id, "lease_id")?;
+                validate_id(owner_run_id, "owner_run_id")?;
+                validate_url(url)?;
+            }
+            Command::CanvasRendererQuarantine {
+                project_id,
+                lease_id,
+                owner_run_id,
+            } => {
+                validate_id(project_id, "project_id")?;
+                validate_id(lease_id, "lease_id")?;
+                validate_id(owner_run_id, "owner_run_id")?;
+            }
             Command::Panel { tab } => validate_id(tab, "tab")?,
             Command::Input {
                 expected_destination,
@@ -338,8 +446,9 @@ pub fn capabilities() -> Value {
     json!({
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
-        "actions":["navigate","select_project","studio_reveal","studio_timeline","studio_preview","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
-        "studio":{"reveal":"project_id canonique; view design|frame|video|timeline|text_audio_workbench","preview":"composition_id, expected_revision, start_us/end_us et jusqu’à 120 frame_times_us via la surface CEF Outils web/WebGL2","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
+        "actions":["navigate","select_project","studio_reveal","studio_timeline","studio_preview","studio_proposal_preview","canvas_renderer_acquire","canvas_renderer_release","canvas_renderer_authorize","canvas_renderer_quarantine","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
+        "studio":{"reveal":"project_id canonique; view design|frame|video|timeline|text_audio_workbench","preview":"composition_id, expected_revision, start_us/end_us et jusqu’à 120 frame_times_us via la cible CEF CanvasRenderer; le preview PixiJS prend en charge motion_elements, l’export final motion reste bloqué","proposal_preview":"set_id/proposal_id du lot actif, fenêtre de 8 s maximum; variante appliquée en mémoire sans enregistrement","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
+        "canvas_renderer":{"acquire":"canvas_renderer_acquire(project_id, lease_id, owner_run_id) démarre/réutilise la surface OSR cachée; le rendu Studio est accepté seulement pour son run_id actif; répéter le même bail et owner_run_id le renouvelle","authorize":"canvas_renderer_authorize(project_id, lease_id, owner_run_id, url) autorise une URL loopback canonique unique pour le projet et le run exacts; Desktop attend l’accusé CEF avant de poursuivre","lease_ttl_ms":120000,"release":"canvas_renderer_release(project_id, lease_id, owner_run_id) efface l’autorisation après le retour au target vide caché; le worker CEF reste chaud","quarantine":"canvas_renderer_quarantine(project_id, lease_id, owner_run_id) ferme CEF si le slot ne peut pas être remis au repos"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],
         "poll_interval_ms":250,"session_ttl_ms":SESSION_TTL_MS,

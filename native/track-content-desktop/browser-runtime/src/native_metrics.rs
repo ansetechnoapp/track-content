@@ -147,10 +147,7 @@ pub fn invalidate(window: windows_sys::Win32::Foundation::HWND) {
 }
 
 pub fn register_popup(window: windows_sys::Win32::Foundation::HWND) {
-    if let Ok(mut popups) = POPUPS
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-    {
+    if let Ok(mut popups) = POPUPS.get_or_init(|| Mutex::new(HashSet::new())).lock() {
         popups.insert(window as usize);
     }
     if let Some(reader) = READER.get()

@@ -1,0 +1,135 @@
+{
+  "format": "track-content-studio-review-v1",
+  "schemaVersion": 1,
+  "projectId": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+  "agentId": "codex",
+  "view": "design",
+  "scenes": [
+    {
+      "order": 1,
+      "title": "L'attente parfaite",
+      "frames": [
+        { "path": "production/revision-v5/design-frames/frame-000014.png", "intent": "Batterie vide apparaît — scène vide qui se construit.", "visualRationale": "V5 · L'attente. B-roll full + overlay batterie vide + horloge vide + bulle de doute. La première icône monte dans le cadre depuis le bas.", "motionPlan": "0.00–0.23 s : fond film + gradient sombre; première icône remonte dans le cadre." },
+        { "path": "production/revision-v5/design-frames/frame-000042.png", "intent": "Titre masque révèle 'L'ATTENTE'.", "visualRationale": "V5 · L'attente. Masque clip sur titre; glissement bas→haut. Batterie visible mais vide.", "motionPlan": "0.47–0.70 s : clip rect revèle le titre en glissement." },
+        { "path": "production/revision-v5/design-frames/frame-000071.png", "intent": "Batterie 12% — presque vide.", "visualRationale": "V5 · L'attente. Batterie orange au minimum, horloge commence à dessiner le cadran.", "motionPlan": "0.93–1.18 s : fill batterie à 12 %; cadran de l'horloge apparaît." },
+        { "path": "production/revision-v5/design-frames/frame-000099.png", "intent": "Horloge tourne dans le vide.", "visualRationale": "V5 · L'attente. Aiguille orange effectue un tour complet; graduations arrivent successivement.", "motionPlan": "1.42–1.65 s : aiguille tourne; 4 graduations visibles." },
+        { "path": "production/revision-v5/design-frames/frame-000127.png", "intent": "Bulle de doute — 3 nuages.", "visualRationale": "V5 · L'attente. Trois bulles de pensée oscillent, centrée sur la case DOUTES.", "motionPlan": "1.87–2.12 s : 3 cercles de bulle montrent et descendent légèrement." },
+        { "path": "production/revision-v5/design-frames/frame-000155.png", "intent": "Trois icônes en place — ÉNERGIE, TEMPS, DOUTES.", "visualRationale": "V5 · L'attente. Composition complète des 3 cards avec labels; batterie+horloge+bulle tous actifs.", "motionPlan": "2.32–2.58 s : les 3 cards en position; labels lisibles." },
+        { "path": "production/revision-v5/design-frames/frame-000183.png", "intent": "Caption commence à apparaître.", "visualRationale": "V5 · L'attente. Caption fade-in ligne 1 sous le titre.", "motionPlan": "2.82–3.05 s : ligne 1 de caption apparaît en fade." },
+        { "path": "production/revision-v5/design-frames/frame-000212.png", "intent": "Caption ligne 2 visible.", "visualRationale": "V5 · L'attente. Deux lignes de caption lues; batterie toujours vide.", "motionPlan": "3.27–3.53 s : ligne 2 du caption fade-in." },
+        { "path": "production/revision-v5/design-frames/frame-000240.png", "intent": "ATTENDRE commence à s'effriter.", "visualRationale": "V5 · L'attente. Texte 'ATTENDRE' orange translucide + léger décalage vertical → crumble.", "motionPlan": "3.77–4.00 s : smooth crumble sur 'ATTENDRE' — alpha 0.85, translateY +6." },
+        { "path": "production/revision-v5/design-frames/frame-000268.png", "intent": "Crochet inférieur se trace.", "visualRationale": "V5 · L'attente. Ligne de bracket trace les 5 segments qui relient les 3 conditions.", "motionPlan": "4.22–4.47 s : line bracket progresse 70%." },
+        { "path": "production/revision-v5/design-frames/frame-000296.png", "intent": "'ATTENDRE' presque effacé, bracket complet.", "visualRationale": "V5 · L'attente. Crumble maximal — alpha 0.3, translateY +27; bracket tracé à 100%.", "motionPlan": "4.68–4.93 s : crumble 90%; bracket terminé." },
+        { "path": "production/revision-v5/design-frames/frame-000324.png", "intent": "Fin de scène — transition imminente.", "visualRationale": "V5 · L'attente. Composition stabilisée avant le wipe diagonal orange.", "motionPlan": "5.13–5.40 s : stabilisation avant le wipe (u=5.13 s)." }
+      ]
+    },
+    {
+      "order": 2,
+      "title": "La vérité brutale",
+      "frames": [
+        { "path": "production/revision-v5/design-frames/frame-000354.png", "intent": "Axone neuronal commence à se tracer.", "visualRationale": "V5 · La vérité. Fond ink sombre + ligne d'axone animée qui part de gauche.", "motionPlan": "0.23–0.40 s local : axone 20% tracé." },
+        { "path": "production/revision-v5/design-frames/frame-000386.png", "intent": "Axone 50% tracé.", "visualRationale": "V5 · La vérité. Ligne sinusoïdale de l'axone à mi-chemin.", "motionPlan": "0.70–0.87 s local : axone 50%." },
+        { "path": "production/revision-v5/design-frames/frame-000418.png", "intent": "Impulsion (dot orange) démarre.", "visualRationale": "V5 · La vérité. Cercle orange démarre à gauche de l'axone et commence son voyage.", "motionPlan": "1.17–1.30 s local : dot orange au départ." },
+        { "path": "production/revision-v5/design-frames/frame-000450.png", "intent": "Impulsion à mi-chemin.", "visualRationale": "V5 · La vérité. Dot orange au centre de l'axone; label CERVEAU visible.", "motionPlan": "1.60–1.77 s local : dot ~50%, label fade-in." },
+        { "path": "production/revision-v5/design-frames/frame-000482.png", "intent": "Impulsion arrive à droite.", "visualRationale": "V5 · La vérité. Dot orange termine son parcours; axone complet + glow.", "motionPlan": "2.03–2.20 s local : dot arrive 90%." },
+        { "path": "production/revision-v5/design-frames/frame-000514.png", "intent": "Label CERVEAU lisible.", "visualRationale": "V5 · La vérité. Label 'CERVEAU — BIOLOGIE' pleinement visible.", "motionPlan": "2.47–2.63 s local : label alpha=1." },
+        { "path": "production/revision-v5/design-frames/frame-000546.png", "intent": "'ATTENTE' barré apparaît.", "visualRationale": "V5 · La vérité. Texte 'ATTENTE' + trait de rature orange.", "motionPlan": "2.93–3.10 s local : 'ATTENTE' visible + strike 60%." },
+        { "path": "production/revision-v5/design-frames/frame-000578.png", "intent": "'BRUTALE' commence à grossir.", "visualRationale": "V5 · La vérité. 'BRUTALE' scale 0.5→1.0, alpha montante.", "motionPlan": "3.40–3.57 s local : scale 0.7, alpha 0.7." },
+        { "path": "production/revision-v5/design-frames/frame-000610.png", "intent": "'BRUTALE' impact complet.", "visualRationale": "V5 · La vérité. 'BRUTALE' orange 148px plein cadre.", "motionPlan": "3.87–4.03 s local : scale=1, alpha=1." },
+        { "path": "production/revision-v5/design-frames/frame-000642.png", "intent": "Subtitle 'LA VÉRITÉ BIOLOGIQUE' fade-in.", "visualRationale": "V5 · La vérité. Sous-titre en blanc sous BRUTALE; rature de 'ATTENTE' complète.", "motionPlan": "4.30–4.47 s local : subtitle alpha 0.6." },
+        { "path": "production/revision-v5/design-frames/frame-000674.png", "intent": "Composition complète.", "visualRationale": "V5 · La vérité. Axone + dot + BRUTALE + sous-titre + ATTENTE barré.", "motionPlan": "4.77–4.93 s local : scène stabilisée." },
+        { "path": "production/revision-v5/design-frames/frame-000706.png", "intent": "Fin de scène — transition imminente.", "visualRationale": "V5 · La vérité. Toute la composition stabilisée avant le wipe.", "motionPlan": "5.17–5.37 s local : stabilisation avant wipe diagonal." }
+      ]
+    },
+    {
+      "order": 3,
+      "title": "Pas le moteur",
+      "frames": [
+        { "path": "production/revision-v5/design-frames/frame-000731.png", "intent": "Boîte ACTION apparaît.", "visualRationale": "V5 · Le moteur. Paper layout + box ACTION fade-in côté gauche.", "motionPlan": "0.22–0.45 s local : paper box ACTION alpha 0.5." },
+        { "path": "production/revision-v5/design-frames/frame-000750.png", "intent": "Box ACTION complète.", "visualRationale": "V5 · Le moteur. Box 'ACTION' pleinement visible sur fond papier.", "motionPlan": "0.55–0.67 s local : box alpha=1." },
+        { "path": "production/revision-v5/design-frames/frame-000768.png", "intent": "Flèche ACTION→MOTIVATION démarre.", "visualRationale": "V5 · Le moteur. Flèche orange trace depuis la droite du box ACTION.", "motionPlan": "0.70–0.80 s local : flèche 30%." },
+        { "path": "production/revision-v5/design-frames/frame-000786.png", "intent": "Flèche 60% tracée.", "visualRationale": "V5 · Le moteur. Flèche orange 60%; head de flèche pas encore visible.", "motionPlan": "0.87–1.00 s local : flèche 60%." },
+        { "path": "production/revision-v5/design-frames/frame-000804.png", "intent": "Flèche 85% + tête apparaît.", "visualRationale": "V5 · Le moteur. Tête de flèche orange commence à apparaître.", "motionPlan": "1.00–1.13 s local : flèche 85%, head visible." },
+        { "path": "production/revision-v5/design-frames/frame-000822.png", "intent": "Box MOTIVATION apparaît.", "visualRationale": "V5 · Le moteur. Box orange 'MOTIVATION' côté droit fade-in.", "motionPlan": "1.17–1.30 s local : box MOTIVATION alpha 0.5." },
+        { "path": "production/revision-v5/design-frames/frame-000840.png", "intent": "Composition ACTION→MOTIVATION complète.", "visualRationale": "V5 · Le moteur. Deux boxes + flèche + label 'PAS L'INVERSE' en cours.", "motionPlan": "1.47–1.60 s local : 'PAS L'INVERSE' fade-in 50%." },
+        { "path": "production/revision-v5/design-frames/frame-000858.png", "intent": "Cercle d'échappement débute.", "visualRationale": "V5 · Le moteur. Cercle orange trace autour du box MOTIVATION.", "motionPlan": "1.63–1.77 s local : circle exhaust 30%." },
+        { "path": "production/revision-v5/design-frames/frame-000876.png", "intent": "Cercle 70% + particules.", "visualRationale": "V5 · Le moteur. Cercle exhaust 70%; 8 particules orange orbitent.", "motionPlan": "1.87–2.00 s local : circle 70%, particles visibles." },
+        { "path": "production/revision-v5/design-frames/frame-000894.png", "intent": "Cercle complet + 'BOUGE D'ABORD' commence.", "visualRationale": "V5 · Le moteur. Exhaust fermé; conclusion fade-in.", "motionPlan": "2.00–2.13 s local : circle 100%; 'BOUGE D'ABORD' alpha 0.3." },
+        { "path": "production/revision-v5/design-frames/frame-000912.png", "intent": "'BOUGE D'ABORD' visible.", "visualRationale": "V5 · Le moteur. Conclusion orange en plein cadre; particules s'estompent.", "motionPlan": "2.13–2.27 s local : 'BOUGE D'ABORD' alpha=1." },
+        { "path": "production/revision-v5/design-frames/frame-000931.png", "intent": "Fin de scène — composition stabilisée.", "visualRationale": "V5 · Le moteur. Tous les éléments stables avant wipe.", "motionPlan": "2.40–3.37 s local : stabilisation avant transition." }
+      ]
+    },
+    {
+      "order": 4,
+      "title": "La machine lancée",
+      "frames": [
+        { "path": "production/revision-v5/design-frames/frame-000955.png", "intent": "Ligne de progression démarre en bas.", "visualRationale": "V5 · La machine. B-roll full + ligne orange montante depuis y=280.", "motionPlan": "0.28–0.48 s local : ligne orange 5%, dot glow en bas." },
+        { "path": "production/revision-v5/design-frames/frame-000987.png", "intent": "Ligne monte 25%.", "visualRationale": "V5 · La machine. Ligne orange 25% avec glow de tête; fond film.", "motionPlan": "0.82–1.02 s local : ligne 25%." },
+        { "path": "production/revision-v5/design-frames/frame-001019.png", "intent": "Ligne à mi-hauteur.", "visualRationale": "V5 · La machine. Ligne orange 50%; 'JAMAIS PRÊT' fade-in.", "motionPlan": "1.37–1.57 s local : ligne 50%, titre visible." },
+        { "path": "production/revision-v5/design-frames/frame-001051.png", "intent": "'JAMAIS PRÊT' lisible.", "visualRationale": "V5 · La machine. Titre 'JAMAIS PRÊT' plein; ligne 65%.", "motionPlan": "1.92–2.12 s local : titre alpha=1, ligne 65%." },
+        { "path": "production/revision-v5/design-frames/frame-001082.png", "intent": "Rature de 'JAMAIS PRÊT' démarre.", "visualRationale": "V5 · La machine. Strike orange 10% sur 'JAMAIS PRÊT'.", "motionPlan": "2.45–2.70 s local : strike 10%." },
+        { "path": "production/revision-v5/design-frames/frame-001114.png", "intent": "Rature 50%.", "visualRationale": "V5 · La machine. Strike 50%, ligne orange 80%.", "motionPlan": "2.95–3.13 s local : strike 50%." },
+        { "path": "production/revision-v5/design-frames/frame-001146.png", "intent": "Rature complète + ligne au sommet.", "visualRationale": "V5 · La machine. 'JAMAIS PRÊT' entièrement barré; ligne orange monte à 100%.", "motionPlan": "3.45–3.63 s local : strike 100%, ligne 100%." },
+        { "path": "production/revision-v5/design-frames/frame-001177.png", "intent": "'COMMENCE' apparaît.", "visualRationale": "V5 · La machine. 'COMMENCE' blanc fade-in.", "motionPlan": "3.93–4.15 s local : 'COMMENCE' alpha 0.6." },
+        { "path": "production/revision-v5/design-frames/frame-001209.png", "intent": "'MAINTENANT' orange apparaît.", "visualRationale": "V5 · La machine. 'MAINTENANT' orange sous 'COMMENCE'.", "motionPlan": "4.45–4.65 s local : 'MAINTENANT' alpha 0.8." },
+        { "path": "production/revision-v5/design-frames/frame-001241.png", "intent": "Cercle pulsant autour de 'MAINTENANT'.", "visualRationale": "V5 · La machine. Cercle orange pulse autour du mot-clé.", "motionPlan": "4.97–5.18 s local : circle pulse r=220+sin." },
+        { "path": "production/revision-v5/design-frames/frame-001272.png", "intent": "Composition complète avec pulsation.", "visualRationale": "V5 · La machine. Ligne + rature + COMMENCE MAINTENANT + cercle pulsant.", "motionPlan": "5.50–5.70 s local : toute la composition visible." },
+        { "path": "production/revision-v5/design-frames/frame-001304.png", "intent": "Fin de scène — transition imminente.", "visualRationale": "V5 · La machine. Scène stabilisée avant wipe diagonal.", "motionPlan": "5.97–6.23 s local : stabilisation." }
+      ]
+    },
+    {
+      "order": 5,
+      "title": "Un geste suffit",
+      "frames": [
+        { "path": "production/revision-v5/design-frames/frame-001332.png", "intent": "Grand cube 3D apparaît.", "visualRationale": "V5 · La montagne. Fond ink + cube 3D pivotant — représente la tâche globale.", "motionPlan": "0.33–0.53 s local : grand cube, split=0." },
+        { "path": "production/revision-v5/design-frames/frame-001355.png", "intent": "Cube pivote — faces visibles.", "visualRationale": "V5 · La montagne. Cube en rotation 45°; plusieurs faces orange et orange-foncé.", "motionPlan": "0.58–0.75 s local : cube angle=0.5 rad." },
+        { "path": "production/revision-v5/design-frames/frame-001378.png", "intent": "Cube commence à se fragmenter.", "visualRationale": "V5 · La montagne. split=0.15 — 6 petits cubes commencent à se séparer.", "motionPlan": "0.97–1.13 s local : split 15%." },
+        { "path": "production/revision-v5/design-frames/frame-001401.png", "intent": "Fragmentation 40%.", "visualRationale": "V5 · La montagne. Cubes volent dans 6 directions; texte 'MONTAGNE' visible.", "motionPlan": "1.35–1.52 s local : split 40%, 'MONTAGNE' alpha=0.8." },
+        { "path": "production/revision-v5/design-frames/frame-001424.png", "intent": "Fragmentation 70% + rature 'MONTAGNE'.", "visualRationale": "V5 · La montagne. Cubes dispersés; ligne orange 60% sur 'MONTAGNE'.", "motionPlan": "1.73–1.90 s local : split 70%, strike 60%." },
+        { "path": "production/revision-v5/design-frames/frame-001448.png", "intent": "Rature complète.", "visualRationale": "V5 · La montagne. 'MONTAGNE' entièrement barré; cubes à 90% dispersés.", "motionPlan": "2.10–2.30 s local : strike 100%, split 90%." },
+        { "path": "production/revision-v5/design-frames/frame-001471.png", "intent": "Un cube reste au centre.", "visualRationale": "V5 · La montagne. Gather=30% — le cube central commence à grossir.", "motionPlan": "2.45–2.62 s local : gather 30%." },
+        { "path": "production/revision-v5/design-frames/frame-001494.png", "intent": "Gather 60% — cube central dominant.", "visualRationale": "V5 · La montagne. Cube central 1.4x; autres 5 cubes rétrécissent.", "motionPlan": "2.80–2.97 s local : gather 60%." },
+        { "path": "production/revision-v5/design-frames/frame-001517.png", "intent": "'RÉDUIS' apparaît.", "visualRationale": "V5 · La montagne. 'RÉDUIS' orange + flèche trace de gauche à droite.", "motionPlan": "3.17–3.33 s local : 'RÉDUIS' alpha 0.5, arrow 30%." },
+        { "path": "production/revision-v5/design-frames/frame-001540.png", "intent": "Flèche réduction complète.", "visualRationale": "V5 · La montagne. Flèche complète + 'RÉDUIS'; cube central stable.", "motionPlan": "3.53–3.70 s local : arrow 100%." },
+        { "path": "production/revision-v5/design-frames/frame-001564.png", "intent": "Composition finale stabilisée.", "visualRationale": "V5 · La montagne. Un geste = le cube central. Réduis visible.", "motionPlan": "3.90–4.07 s local : scène stable." },
+        { "path": "production/revision-v5/design-frames/frame-001587.png", "intent": "Fin de scène.", "visualRationale": "V5 · La montagne. Avant wipe diagonal vers scène 5.", "motionPlan": "4.25–4.40 s local : transition imminente." }
+      ]
+    },
+    {
+      "order": 6,
+      "title": "60 secondes d'action",
+      "frames": [
+        { "path": "production/revision-v5/design-frames/frame-001614.png", "intent": "Panneau PEN arrive en premier.", "visualRationale": "V5 · Les gestes. Fond papier + panel PHRASE monte de bas en haut.", "motionPlan": "0.33–0.53 s local : panel n=0, translateY=(1-p)*120." },
+        { "path": "production/revision-v5/design-frames/frame-001644.png", "intent": "Panel PHRASE visible + crayon dessine.", "visualRationale": "V5 · Les gestes. Panel PHRASE complet + crayon anime la ligne.", "motionPlan": "0.83–1.00 s local : panel alpha=1, pen line 40%." },
+        { "path": "production/revision-v5/design-frames/frame-001674.png", "intent": "Panel DOSSIER arrive.", "visualRationale": "V5 · Les gestes. Panel orange DOSSIER monte; dossier commence à s'ouvrir.", "motionPlan": "1.33–1.50 s local : panel n=1 alpha 0.6." },
+        { "path": "production/revision-v5/design-frames/frame-001704.png", "intent": "Panel DOSSIER complet + dossier ouvert.", "visualRationale": "V5 · Les gestes. Panel orange DOSSIER alpha=1, inner orange visible.", "motionPlan": "1.73–1.90 s local : panel complet, dossier ouvert." },
+        { "path": "production/revision-v5/design-frames/frame-001734.png", "intent": "Panel BASKETS arrive.", "visualRationale": "V5 · Les gestes. Panel 3 monte; chaussure à moitié scale.", "motionPlan": "2.17–2.33 s local : panel n=2 alpha 0.5." },
+        { "path": "production/revision-v5/design-frames/frame-001765.png", "intent": "Trois panels complets.", "visualRationale": "V5 · Les gestes. PHRASE + DOSSIER + BASKETS tous visibles en grille 3.", "motionPlan": "2.57–2.75 s local : 3 panels stables." },
+        { "path": "production/revision-v5/design-frames/frame-001795.png", "intent": "Cercle 60s démarre.", "visualRationale": "V5 · Les gestes. Cercle orange 18px démarre; '60' commence à apparaître.", "motionPlan": "2.92–3.08 s local : circle 15%." },
+        { "path": "production/revision-v5/design-frames/frame-001825.png", "intent": "Cercle 50% + '60' visible.", "visualRationale": "V5 · Les gestes. '60' Impact 230px + cercle 50%.", "motionPlan": "3.30–3.42 s local : circle 50%, '60' alpha=1." },
+        { "path": "production/revision-v5/design-frames/frame-001855.png", "intent": "Cercle 80% + premières graduations.", "visualRationale": "V5 · Les gestes. 6 graduations apparues; cercle 80%.", "motionPlan": "3.67–3.83 s local : circle 80%, 6 ticks." },
+        { "path": "production/revision-v5/design-frames/frame-001885.png", "intent": "Cercle complet + 12 graduations.", "visualRationale": "V5 · Les gestes. Cercle fermé; 12 ticks; '60' centré.", "motionPlan": "3.97–4.13 s local : circle 100%, 12 ticks." },
+        { "path": "production/revision-v5/design-frames/frame-001916.png", "intent": "'D'ACTION' apparaît sous le cercle.", "visualRationale": "V5 · Les gestes. Conclusion 'D'ACTION' fade-in sous le compteur.", "motionPlan": "4.53–4.70 s local : 'D'ACTION' alpha 0.6." },
+        { "path": "production/revision-v5/design-frames/frame-001946.png", "intent": "Composition finale stabilisée.", "visualRationale": "V5 · Les gestes. 3 panels + cercle 60s + D'ACTION.", "motionPlan": "4.97–5.13 s local : scène stable." }
+      ]
+    },
+    {
+      "order": 7,
+      "title": "Briser l'inertie",
+      "frames": [
+        { "path": "production/revision-v5/design-frames/frame-001979.png", "intent": "Premier ring de choc expand.", "visualRationale": "V5 · L'inertie. B-roll full + 1er anneau expansif orange.", "motionPlan": "0.45–0.68 s local : ring 0 r=189, alpha 0.5." },
+        { "path": "production/revision-v5/design-frames/frame-002015.png", "intent": "2 rings + début 'BRISE'.", "visualRationale": "V5 · L'inertie. 2 anneaux expansifs; 'BRISE' commence à se révéler.", "motionPlan": "1.12–1.28 s local : ring 0 r=300, ring 1 départ; 'BRISE' alpha 0.3." },
+        { "path": "production/revision-v5/design-frames/frame-002051.png", "intent": "'BRISE' complète + 3 rings.", "visualRationale": "V5 · L'inertie. 'BRISE' blanc plein; 3 rings à des r différents.", "motionPlan": "1.72–1.88 s local : 'BRISE' alpha=1, 3 rings." },
+        { "path": "production/revision-v5/design-frames/frame-002087.png", "intent": "'L'INERTIE' orange entre.", "visualRationale": "V5 · L'inertie. 'L'INERTIE' orange monte depuis bas.", "motionPlan": "2.32–2.48 s local : 'L'INERTIE' alpha 0.5." },
+        { "path": "production/revision-v5/design-frames/frame-002123.png", "intent": "'L'INERTIE' pleine + soulignement.", "visualRationale": "V5 · L'inertie. 'L'INERTIE' 148px orange + ligne orange trace.", "motionPlan": "2.92–3.08 s local : 'L'INERTIE' alpha=1, line 40%." },
+        { "path": "production/revision-v5/design-frames/frame-002159.png", "intent": "Soulignement complet.", "visualRationale": "V5 · L'inertie. Ligne orange entre BRISE et L'INERTIE tracée.", "motionPlan": "3.52–3.68 s local : line 100%." },
+        { "path": "production/revision-v5/design-frames/frame-002195.png", "intent": "Particules orbitales apparaissent.", "visualRationale": "V5 · L'inertie. 6 particules orange/blanc orbitent lentement autour du centre.", "motionPlan": "3.87–4.07 s local : particles alpha 0.5." },
+        { "path": "production/revision-v5/design-frames/frame-002232.png", "intent": "'LE RESTE SUIVRA' fade-in.", "visualRationale": "V5 · L'inertie. Conclusion 'LE RESTE SUIVRA.' alpha 0.5.", "motionPlan": "4.43–4.63 s local : conclusion alpha 0.5." },
+        { "path": "production/revision-v5/design-frames/frame-002268.png", "intent": "'LE RESTE SUIVRA' pleine.", "visualRationale": "V5 · L'inertie. Conclusion lisible + 4 rings + 6 particules.", "motionPlan": "5.03–5.23 s local : conclusion alpha=1." },
+        { "path": "production/revision-v5/design-frames/frame-002304.png", "intent": "Rings s'estompent — composition finale.", "visualRationale": "V5 · L'inertie. Rings r>400, très transparents; typography stable.", "motionPlan": "5.60–5.80 s local : rings alpha<0.1." },
+        { "path": "production/revision-v5/design-frames/frame-002340.png", "intent": "Fade-out amorçé.", "visualRationale": "V5 · L'inertie. Léger fade ink commence; particules toujours présentes.", "motionPlan": "6.20–6.37 s local : global fade 10%." },
+        { "path": "production/revision-v5/design-frames/frame-002376.png", "intent": "Fade-out avancé — fin vidéo.", "visualRationale": "V5 · L'inertie. Fond ink monte; tout s'efface avant le noir.", "motionPlan": "6.80–6.93 s local : fade ~70%." }
+      ]
+    }
+  ]
+}

@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "project_id": "projet-777d310e-93ff-4e7c-b546-838c5ce79553",
-  "composition_id": "cf1e439b-6c9c-4f64-81d3-66bff70a1419",
-  "expected_revision": 54,
-  "start_us": 0,
-  "end_us": 6000000,
-  "frame_times_us": [2500000, 4200000, 5000000]
-}

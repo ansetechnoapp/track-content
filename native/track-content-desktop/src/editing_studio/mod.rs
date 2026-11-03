@@ -3,6 +3,7 @@
 mod animation;
 mod composition;
 mod composition_store;
+mod creative_system;
 mod design;
 mod media;
 mod media_server;
@@ -10,19 +11,27 @@ mod player;
 mod scene_detection;
 mod store;
 mod text_audio;
+mod text_audio_proposals;
 mod timeline_edit;
 mod workspace;
 
 pub use animation::{
-    AnimationProperty, CompositionKeyframe, KeyframeInterpolation, MAX_COMPOSITION_KEYFRAMES,
-    evaluate_property, frame_to_us, max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
+    AnimationProperty, CompositionKeyframe, KeyframeInterpolation, evaluate_property, frame_to_us,
+    max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
 };
+#[cfg(any(test, feature = "gui-diagnostics"))]
+pub use composition::CompositionSequence;
 pub use composition::{
-    AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
-    CompositionSequence, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
-    MAX_COMPOSITION_TRACKS, TextAlignment, TextClip, VideoClip, composition_canvas_size,
-    composition_frame_rate, import_composition_asset, parse_color, scale_video_time_us,
-    validate_video_playback_rate,
+    AudioClip, AudioClipKind, Composition, CompositionAsset,
+    CompositionAssetKind, CompositionRenderEngine, CompositionTrack,
+    ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, TextAlignment, TextClip,
+    VideoClip, composition_canvas_size, composition_frame_rate, import_composition_asset,
+    parse_color, scale_video_time_us, validate_video_playback_rate,
+};
+pub use creative_system::{
+    AccentShape, BadgeCorner, CreativeCostProfile, MAX_MOTION_ELEMENTS, MotionAnchorKind,
+    MotionElement, MotionElementKind, MotionElementStyle, creative_catalog, creative_pack,
+    engine_capabilities,
 };
 pub use design::{
     DesignAnchor, DesignBoard, DesignComment, DesignCommentDraft, DesignCommentKind,
@@ -44,12 +53,19 @@ pub use text_audio::{
     TextAnimationTarget, TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind,
     TextPassage, TextRecipe, TextRole, TextToken, TextTreatment, TimingSource,
 };
-pub use timeline_edit::TimelineEdit;
+pub use text_audio_proposals::{
+    CreativeProposal, PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION, ProposalOperation,
+    ProposalPreview, ProposalPreviewStatus, ProposalSet, ProposalSetStatus, apply_proposal_to,
+    ensure_revision_current, preview_window_for_passage, validate_proposal_set,
+};
+pub use timeline_edit::{TimelineEdit, VideoAbAssemblyPreview};
+#[cfg(test)]
+pub use creative_system::MotionAnchor;
 pub use workspace::TimelineDragMode;
 pub use workspace::{
-    CompositionEditorState, CorrectionReview, DesignAnchorTool, ReviewFilter, TimelineShareContext,
-    TimelineShareSelection, TimelineShareSnapshot, TimelineShareTarget, Workspace,
-    timeline_share_target_label,
+    AppliedProposal, CompositionEditorState, CorrectionReview, DesignAnchorTool, ReviewFilter,
+    TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget,
+    Workspace, timeline_share_target_label,
 };
 
 pub fn import_request(

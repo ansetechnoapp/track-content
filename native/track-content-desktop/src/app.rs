@@ -26,8 +26,12 @@ mod compilation_ui;
 mod dossier_ui;
 #[path = "app/dynamic_text_ui.rs"]
 mod dynamic_text_ui;
+#[path = "app/editing_studio_ab_ui.rs"]
+mod editing_studio_ab_ui;
 #[path = "app/editing_studio_composition_ui.rs"]
 mod editing_studio_composition_ui;
+#[path = "app/editing_studio_creative_system_ui.rs"]
+mod editing_studio_creative_system_ui;
 #[path = "app/editing_studio_design_ui.rs"]
 mod editing_studio_design_ui;
 #[path = "app/editing_studio_editor_ui.rs"]
@@ -3517,6 +3521,8 @@ fn paint_motion_preview(
 
 impl Drop for TrackContentApp {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        self.workspaces.hyperframes_studio.stop_owned_previews();
         if let Err(error) = self.artifacts.audio_player.close() {
             eprintln!("Échec de fermeture de l’aperçu audio Desktop : {error}");
         }
@@ -3544,6 +3550,13 @@ impl eframe::App for TrackContentApp {
         self.poll_agent_runtime(ctx);
         self.shell.ui_appearance.apply(ctx);
         crate::ui_theme::configure(ctx, self.shell.ui_density);
+        if self.shell.screen == Screen::EditingStudio {
+            editing_studio_creative_system_ui::update_creative_proposal_state(
+                ctx,
+                &mut self.workspaces.editing_studio,
+                &mut self.workspaces.editing_studio_ui,
+            );
+        }
         let screen_at_update_start = self.shell.screen;
         let tools_surface_at_update_start = self.tools_surface_active();
         let mut tools_departure_authorized = false;
@@ -3727,7 +3740,9 @@ impl eframe::App for TrackContentApp {
             .clone();
         let render_active = self.workspaces.editing_studio.composition_render.running();
         let mut cancel_studio_render = false;
-        if self.tools_surface_active() && (render_active || pending_preview) {
+        if (self.shell.screen == Screen::EditingStudio || self.tools_surface_active())
+            && (render_active || pending_preview)
+        {
             egui::TopBottomPanel::top("studio-render-control")
                 .frame(
                     egui::Frame::new()
@@ -4078,17 +4093,38 @@ impl eframe::App for TrackContentApp {
                     | app_state::EditingStudioView::TextAudioWorkshop
             );
         workspace.composition_preview_active = editing_composition;
+        let proposal_preview_composition = self
+            .workspaces
+            .editing_studio_ui
+            .creative_proposal_preview
+            .as_ref()
+            .filter(|preview| {
+                workspace.composition.proposal_preview_read_only
+                    && workspace.project_id == preview.project_id
+                    && workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .is_some_and(|composition| {
+                            composition.project_id == preview.project_id
+                                && composition.composition_id == preview.composition_id
+                                && composition.revision == preview.playback_composition.revision
+                        })
+            })
+            .map(|preview| &preview.playback_composition);
         let media = if diagnostic_skip_composition_player {
             None
         } else if editing_composition {
-            workspace.composition.active.as_ref().map(|composition| {
-                crate::editing_studio::PlayerMedia::Composition {
-                    composition,
-                    edit_revision: workspace.composition.edit_revision(),
-                    playhead_us: workspace.composition.playhead_us,
-                    playing: workspace.is_playing,
-                }
-            })
+            proposal_preview_composition
+                .or(workspace.composition.active.as_ref())
+                .map(
+                    |composition| crate::editing_studio::PlayerMedia::Composition {
+                        composition,
+                        edit_revision: workspace.composition.edit_revision(),
+                        playhead_us: workspace.composition.playhead_us,
+                        playing: workspace.is_playing,
+                    },
+                )
         } else {
             version
                 .as_ref()
@@ -4164,6 +4200,8 @@ impl eframe::App for TrackContentApp {
             .hyperframes_studio
             .set_active_project(&self.shell.project_id, &mut self.workspaces.webview_host);
         self.workspaces.webview_host.poll_all_cef(ctx);
+        #[cfg(windows)]
+        self.poll_canvas_renderer_command(ctx);
         self.workspaces.hyperframes_studio.sync_browser(
             ctx,
             frame,
@@ -4172,6 +4210,7 @@ impl eframe::App for TrackContentApp {
                     && self.shell.browser_surface == BrowserSurface::HyperframesStudio))
                 && !self.workspaces.panel.expanded,
             hyperframes_browser_rect,
+            &mut self.workspaces.panel.terminal,
             &mut self.workspaces.webview_host,
         );
         let browser_in_right_panel = self.shell.layout_preferences.panel_visible
@@ -4187,6 +4226,7 @@ impl eframe::App for TrackContentApp {
                 frame,
                 false,
                 None,
+                &mut self.workspaces.panel.terminal,
                 &mut self.workspaces.webview_host,
             );
             self.workspaces.sites_workspace.sync_browser(
@@ -4220,8 +4260,14 @@ impl eframe::App for TrackContentApp {
                 frame,
                 self.tools_surface_active(),
                 tools_browser_rect,
+                &mut self.workspaces.panel.terminal,
                 &mut self.workspaces.webview_host,
             );
+        }
+        if self.workspaces.panel.terminal.take_panel_focus_request() {
+            self.workspaces
+                .panel
+                .select(crate::work_panel::Tab::Terminal);
         }
         let tools_error_events = self
             .workspaces
@@ -4296,7 +4342,7 @@ impl eframe::App for TrackContentApp {
             self.close_voice_comparison();
         }
         self.flush_layout_preferences(ctx);
-        self.prepare_studio_render_surface(ctx);
+        self.prepare_studio_render_surface(ctx, frame);
         self.sync_active_tab_from_screen();
     }
 }

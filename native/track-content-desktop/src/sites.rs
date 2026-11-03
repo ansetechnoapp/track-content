@@ -897,7 +897,7 @@ pub fn catalog() -> Value {
         }).collect::<Vec<_>>(),
         "commands": ["browser cdp", "sites catalog", "sites runtime", "sites open <provider>", "sites preflight <request.json>", "sites submit <request.json>", "sites task <request_id>", "sites pause <request_id>", "sites resume <request_id>", "sites cancel <request_id>"],
         "request": {"schema_version": 1, "required": ["schema_version", "request_id", "project_id", "provider", "action", "params"]},
-        "constraints": ["Sites JSON requests retain their verified media adapters. Native Sites uses the installed browser; media mode is controlled through CDP without an extension.", "Manual Google sign-in uses the same dedicated profile without CDP. Live sign-in, window placement and imports still require qualification.", "Direct selection imports displayed sources; use the site's own download for originals, blob media or segmented videos.", "Generation adapters remain unavailable until their signed-in workflows are verified.", "No quota purchase or paid tier is initiated."]
+        "constraints": ["Sites JSON requests retain their verified media adapters. Native Sites uses the installed browser; media mode is controlled through CDP without an extension.", "Manual Google sign-in uses the same dedicated profile without CDP. Live sign-in, window placement and imports still require qualification.", "Direct selection imports displayed HTTP(S) sources and readable same-origin blob:/data: streams in bounded chunks; use the site's own download for non-readable temporary sources or segmented videos.", "Generation adapters remain unavailable until their signed-in workflows are verified.", "No quota purchase or paid tier is initiated."]
     })
 }
 
@@ -2492,6 +2492,7 @@ pub fn run_job_under_shared_scheduler(job_id: &str) -> Result<(), String> {
             node.display()
         ));
     };
+    crate::worker::hide_background_console(&mut command);
     let output = command
         .arg(root.join("native/track-content-desktop/sites-resource-supervisor.mjs"))
         .arg("--binary")

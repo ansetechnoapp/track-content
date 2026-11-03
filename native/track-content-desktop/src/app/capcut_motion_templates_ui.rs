@@ -1357,11 +1357,9 @@ impl TrackContentApp {
     }
 
     fn export_motion_template_slot_media(&mut self, slot_index: usize, ctx: egui::Context) {
-        let Some(project_id) =
-            (!self.shell.project_id.is_empty()).then_some(self.shell.project_id.as_str())
-        else {
+        if self.shell.project_id.is_empty() {
             return;
-        };
+        }
         let Some(slot) = self
             .workspaces
             .motion_template_workspace

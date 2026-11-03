@@ -26,4 +26,6 @@ Pour le mouvement des interfaces du logiciel lui-même, suivre plutôt le [skill
 
 Une lecture des instructions ne prouve aucune expertise acquise. La réussite se juge sur les scènes rendues et les observations consignées, selon la finition définie dans le fichier 03. Une grille remplie par l'auteur n'est pas une approbation utilisateur et ne remplace aucune porte de décision existante.
 
+Dans le Studio Texte & audio, les profils **Léger / Équilibré / Cinématique** bornent le coût du rendu — éléments motion, objets, profondeur typographique et côté court de l’aperçu. Ce sont des garde-fous de performance, pas des évaluations de qualité artistique. Garder l’intention, la lisibilité et le rythme au centre de chaque proposition, puis inspecter les frames et le mix réellement rendus.
+
 Si un défaut revient, enrichir le passage pertinent de la bibliothèque par son diagnostic et sa correction réutilisable; conserver le fait et sa preuve dans la mémoire datée selon [Mémoire et notes](./05-memoire-et-notes.md). Éviter d'accumuler des interdictions universelles à partir d'un seul cas.

@@ -10,6 +10,7 @@ use eframe::egui;
 mod comment_composer;
 mod composition_editor;
 mod composition_render;
+mod creative_proposals;
 mod design_review;
 mod playback;
 mod render_review;
@@ -17,9 +18,10 @@ mod timeline_tools;
 mod workers;
 pub use composition_editor::{CompositionEditorState, TimelineDragMode};
 pub use composition_render::CompositionRenderState;
+pub use creative_proposals::AppliedProposal;
 pub use design_review::{DesignAnchorTool, DesignUiState};
 pub use timeline_tools::{
-    TimelineShareContext, TimelineShareSelection, TimelineShareSnapshot, TimelineShareTarget,
+    TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget,
     timeline_share_target_label,
 };
 
@@ -30,6 +32,7 @@ pub struct Workspace {
     pub composition_render: CompositionRenderState,
     pub project_id: String,
     project_generation: u64,
+    inactive_project_cache: Option<ProjectReviewCache>,
     pub render_id: String,
     pub version_id: String,
     pub renders: Vec<Render>,
@@ -193,6 +196,48 @@ struct CommentPreviewResult {
     result: Result<egui::ColorImage, String>,
 }
 
+struct ProjectReviewCache {
+    project_id: String,
+    renders: Vec<Render>,
+    render_id: String,
+    versions: Vec<Version>,
+    version_id: String,
+    comments: Vec<Comment>,
+    frame_index: Option<FrameIndex>,
+    media_info: Option<MediaInfo>,
+    preview_textures: std::collections::HashMap<String, egui::TextureHandle>,
+    preview_errors: std::collections::HashMap<String, String>,
+    thumbnail_paths: std::collections::HashMap<String, String>,
+    thumbnail_attempted: std::collections::HashSet<String>,
+    comment_preview_attempted: std::collections::HashSet<String>,
+}
+
+fn limit_workspace_texture_cache(
+    textures: &mut std::collections::HashMap<String, egui::TextureHandle>,
+    max_bytes: usize,
+    preferred: Option<&str>,
+) {
+    let mut entries = std::mem::take(textures).into_iter().collect::<Vec<_>>();
+    entries.sort_by_key(|(key, texture)| {
+        let [width, height] = texture.size();
+        let estimated_bytes = width.saturating_mul(height).saturating_mul(4);
+        (
+            !preferred.is_some_and(|preferred| preferred == key.as_str()),
+            estimated_bytes,
+        )
+    });
+
+    let mut used_bytes = 0usize;
+    for (key, texture) in entries {
+        let [width, height] = texture.size();
+        let estimated_bytes = width.saturating_mul(height).saturating_mul(4);
+        if estimated_bytes <= max_bytes.saturating_sub(used_bytes) {
+            used_bytes = used_bytes.saturating_add(estimated_bytes);
+            textures.insert(key, texture);
+        }
+    }
+}
+
 struct ProjectReadResult<T> {
     project_id: String,
     generation: u64,
@@ -222,6 +267,7 @@ impl Default for Workspace {
             composition_render: CompositionRenderState::default(),
             project_id: String::new(),
             project_generation: 0,
+            inactive_project_cache: None,
             render_id: String::new(),
             version_id: String::new(),
             renders: Vec::new(),
@@ -427,11 +473,88 @@ impl Workspace {
         }
     }
 
+    fn take_project_review_cache(&mut self) -> Option<ProjectReviewCache> {
+        if self.project_id.is_empty()
+            || (self.renders.is_empty()
+                && self.versions.is_empty()
+                && self.comments.is_empty()
+                && self.preview_textures.is_empty()
+                && self.frame_index.is_none())
+        {
+            return None;
+        }
+
+        let preferred_preview = self.thumbnail_paths.get(&self.version_id).cloned();
+        let mut preview_textures = std::mem::take(&mut self.preview_textures);
+        limit_workspace_texture_cache(
+            &mut preview_textures,
+            48 * 1024 * 1024,
+            preferred_preview.as_deref(),
+        );
+        let preview_errors = std::mem::take(&mut self.preview_errors);
+        let thumbnail_paths = std::mem::take(&mut self.thumbnail_paths);
+        let mut thumbnail_attempted = std::mem::take(&mut self.thumbnail_attempted);
+        thumbnail_attempted.retain(|version_id| thumbnail_paths.contains_key(version_id));
+        let mut comment_preview_attempted = std::mem::take(&mut self.comment_preview_attempted);
+        comment_preview_attempted.retain(|path| {
+            preview_textures.contains_key(path) || preview_errors.contains_key(path)
+        });
+
+        Some(ProjectReviewCache {
+            project_id: self.project_id.clone(),
+            renders: std::mem::take(&mut self.renders),
+            render_id: std::mem::take(&mut self.render_id),
+            versions: std::mem::take(&mut self.versions),
+            version_id: std::mem::take(&mut self.version_id),
+            comments: std::mem::take(&mut self.comments),
+            frame_index: self.frame_index.take(),
+            media_info: self.media_info.take(),
+            preview_textures,
+            preview_errors,
+            thumbnail_paths,
+            thumbnail_attempted,
+            comment_preview_attempted,
+        })
+    }
+
+    fn restore_project_review_cache(&mut self, cache: ProjectReviewCache) {
+        debug_assert_eq!(cache.project_id, self.project_id);
+        self.renders = cache.renders;
+        self.renders_loaded_project_id = cache.project_id;
+        self.render_id = cache.render_id;
+        self.versions = cache.versions;
+        self.version_id = cache.version_id;
+        self.comments = cache.comments;
+        self.frame_index = cache.frame_index;
+        self.media_info = cache.media_info;
+        self.indexed_version_id = None;
+        self.preview_textures = cache.preview_textures;
+        self.preview_errors = cache.preview_errors;
+        self.thumbnail_paths = cache.thumbnail_paths;
+        self.thumbnail_attempted = cache.thumbnail_attempted;
+        self.comment_preview_attempted = cache.comment_preview_attempted;
+    }
+
     pub fn commit_project_change(&mut self, project_id: &str) {
         if self.project_id == project_id {
             return;
         }
         self.invalidate_review_reads();
+        let outgoing_review_cache = self.take_project_review_cache();
+        let previous_review_cache = self.inactive_project_cache.take();
+        let (restored_review_cache, previous_review_cache) = match previous_review_cache {
+            Some(cache) if cache.project_id == project_id => (Some(cache), None),
+            cache => (None, cache),
+        };
+        self.inactive_project_cache = outgoing_review_cache.or(previous_review_cache);
+
+        let outgoing_design_cache = self.design.take_project_cache(&self.project_id);
+        let previous_design_cache = self.design.inactive_project_cache.take();
+        let (restored_design_cache, previous_design_cache) = match previous_design_cache {
+            Some(cache) if cache.project_id == project_id => (Some(cache), None),
+            cache => (None, cache),
+        };
+
         self.cancel_composition_render();
         self.project_generation = self.project_generation.wrapping_add(1);
         self.render_mutation_rx = None;
@@ -439,6 +562,7 @@ impl Workspace {
         self.render_mutation_error = None;
         self.project_id = project_id.to_owned();
         self.design = DesignUiState::default();
+        self.design.inactive_project_cache = outgoing_design_cache.or(previous_design_cache);
         self.composition.switch_project(project_id);
         self.render_id.clear();
         self.version_id.clear();
@@ -466,7 +590,7 @@ impl Workspace {
         self.draft_loaded_key = None;
         self.refresh_error = None;
         self.review_read_errors.clear();
-        self.refresh_at = Instant::now();
+        self.refresh_at = Instant::now() - Duration::from_secs(5);
         self.selected_comment_id = None;
         self.history_comment_id = None;
         self.editing_comment = None;
@@ -481,11 +605,22 @@ impl Workspace {
         self.loading_project_id = None;
         self.loading_version_id = None;
         self.indexed_version_id = None;
+        self.index_rx = None;
         self.frame_index = None;
         self.media_info = None;
         self.pending_proof_frame_index = None;
         self.proof_loading = false;
         self.proof_rx = None;
+        self.thumbnail_rx = None;
+
+        if let Some(cache) = restored_review_cache {
+            self.restore_project_review_cache(cache);
+            self.refresh_selected_render();
+            self.refresh_version();
+        }
+        if let Some(cache) = restored_design_cache {
+            self.design.restore_project_cache(cache);
+        }
     }
 }
 

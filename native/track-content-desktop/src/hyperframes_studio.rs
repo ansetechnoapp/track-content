@@ -4,6 +4,17 @@ use eframe::egui;
 #[cfg(windows)]
 #[path = "hyperframes_studio/startup.rs"]
 mod startup;
+#[cfg(windows)]
+use crate::terminal::{ManagedProcessHandle, Workspace as TerminalWorkspace};
+#[cfg(windows)]
+use std::collections::HashMap;
+
+#[cfg(windows)]
+#[derive(Clone)]
+struct OwnedPreview {
+    handle: ManagedProcessHandle,
+    outcome: startup::StartOutcome,
+}
 
 #[cfg(windows)]
 pub struct Workspace {
@@ -23,7 +34,7 @@ pub struct Workspace {
     refresh_requested: bool,
     start_requested: Option<String>,
     starting: bool,
-    start_receiver: Option<std::sync::mpsc::Receiver<Result<startup::StartOutcome, String>>>,
+    start_receiver: Option<std::sync::mpsc::Receiver<Result<startup::PreparedStart, String>>>,
     back_requested: bool,
     forward_requested: bool,
     can_go_back: bool,
@@ -31,9 +42,13 @@ pub struct Workspace {
     #[cfg(windows)]
     needs_probe: bool,
     #[cfg(windows)]
+    retry_probe_until_ready: bool,
+    #[cfg(windows)]
     refresh_after_probe: bool,
     #[cfg(windows)]
-    probe_receiver: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    probe_receiver: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    #[cfg(windows)]
+    owned_previews: HashMap<(String, u16), OwnedPreview>,
     #[cfg(windows)]
     event_tx: std::sync::mpsc::Sender<BrowserEvent>,
     #[cfg(windows)]
@@ -71,9 +86,13 @@ impl Default for Workspace {
             #[cfg(windows)]
             needs_probe: true,
             #[cfg(windows)]
+            retry_probe_until_ready: false,
+            #[cfg(windows)]
             refresh_after_probe: false,
             #[cfg(windows)]
             probe_receiver: None,
+            #[cfg(windows)]
+            owned_previews: HashMap::new(),
             #[cfg(windows)]
             event_tx,
             #[cfg(windows)]
@@ -123,6 +142,27 @@ impl Workspace {
     pub fn set_overlay_open(&mut self, open: bool) {
         self.overlay_open = open;
     }
+
+    pub fn stop_owned_previews(&mut self) {
+        for preview in self.owned_previews.values() {
+            let _ = preview.handle.stop();
+        }
+        self.owned_previews.clear();
+    }
+
+    fn update_current_url(&mut self) {
+        let Some(endpoint) = self.endpoint.as_ref() else {
+            return;
+        };
+        let Some(project_name) = endpoint.project_name.as_deref() else {
+            return;
+        };
+        let mut url = url::Url::parse(&format!("http://localhost:{}/", endpoint.port))
+            .expect("A local URL with a u16 port is valid");
+        url.set_fragment(Some(&format!("project/{project_name}")));
+        self.current_url = url.to_string();
+    }
+
     pub fn set_active_project(
         &mut self,
         project_id: &str,
@@ -143,6 +183,7 @@ impl Workspace {
         self.start_requested = None;
         self.auto_open_pending = !project_id.is_empty();
         self.needs_probe = false;
+        self.retry_probe_until_ready = false;
         self.error = None;
         if self.notice_is_error {
             self.notice = None;
@@ -374,6 +415,7 @@ impl Workspace {
         frame: &eframe::Frame,
         visible: bool,
         rect: Option<egui::Rect>,
+        terminal: &mut TerminalWorkspace,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
         self.poll_cef_events(host);
@@ -385,11 +427,12 @@ impl Workspace {
                 self.create_requested = true;
             }
         }
-        self.poll_start(ctx);
+        self.poll_start(ctx, terminal);
         self.start_requested_work();
 
         if self.refresh_requested {
             self.refresh_requested = false;
+            self.retry_probe_until_ready = false;
             if host
                 .cef_failure(crate::webview_host::Surface::HyperframesStudio)
                 .is_some()
@@ -493,9 +536,36 @@ impl Workspace {
             return;
         }
 
+        self.owned_previews.retain(|(owner, _), preview| {
+            owner != &project_id || preview.handle.exit_code().is_none()
+        });
+        if let Some(preview) = self
+            .owned_previews
+            .iter()
+            .find(|((owner, _), _)| owner == &project_id)
+            .map(|(_, preview)| preview.clone())
+        {
+            self.starting = false;
+            self.attempted = true;
+            self.connected = false;
+            self.checking = false;
+            self.error = None;
+            self.can_go_back = false;
+            self.can_go_forward = false;
+            self.endpoint = Some(preview.outcome);
+            self.update_current_url();
+            self.retry_probe_until_ready = self
+                .endpoint
+                .as_ref()
+                .is_some_and(|endpoint| endpoint.project_name.is_none());
+            self.needs_probe = true;
+            return;
+        }
+
         self.starting = true;
         let create = self.create_requested;
         self.needs_probe = false;
+        self.retry_probe_until_ready = false;
         self.attempted = true;
         self.connected = false;
         self.error = None;
@@ -507,7 +577,7 @@ impl Workspace {
         if let Err(error) = std::thread::Builder::new()
             .name("hyperframes-studio-start".to_owned())
             .spawn(move || {
-                let _ = sender.send(startup::start_hyperframes_studio(&project_id, create));
+                let _ = sender.send(startup::prepare_hyperframes_studio(&project_id, create));
             })
         {
             self.start_receiver = None;
@@ -517,7 +587,7 @@ impl Workspace {
     }
 
     #[cfg(windows)]
-    fn poll_start(&mut self, ctx: &egui::Context) {
+    fn poll_start(&mut self, ctx: &egui::Context, terminal: &mut TerminalWorkspace) {
         let result = self
             .start_receiver
             .as_ref()
@@ -538,14 +608,44 @@ impl Workspace {
         self.start_receiver = None;
         self.starting = false;
         match result {
-            Ok(endpoint) => {
-                let mut url = url::Url::parse(&format!("http://localhost:{}/", endpoint.port))
-                    .expect("A local URL with a u16 port is valid");
-                url.set_fragment(Some(&format!("project/{}", endpoint.project_name)));
-                self.current_url = url.to_string();
-                self.endpoint = Some(endpoint);
+            Ok(mut prepared) => {
+                if let Some(spec) = prepared.process.take() {
+                    match terminal.start_managed_process_tab(ctx, spec) {
+                        Ok(handle) => {
+                            let key = (prepared.project_id.clone(), prepared.outcome.port);
+                            self.owned_previews.insert(
+                                key,
+                                OwnedPreview {
+                                    handle,
+                                    outcome: prepared.outcome.clone(),
+                                },
+                            );
+                            // start_managed_process_tab returns after the PTY child was spawned.
+                            prepared.release_startup_locks();
+                            self.current_url.clear();
+                            self.endpoint = Some(prepared.outcome);
+                            self.connected = false;
+                            self.retry_probe_until_ready = true;
+                            self.needs_probe = true;
+                        }
+                        Err(error) => {
+                            prepared.release_startup_locks();
+                            self.connected = false;
+                            self.set_error(format!(
+                                "Impossible de démarrer HyperFrames Studio dans le terminal intégré : {error}"
+                            ));
+                            self.can_go_back = false;
+                            self.can_go_forward = false;
+                            return;
+                        }
+                    }
+                } else {
+                    self.endpoint = Some(prepared.outcome);
+                    self.update_current_url();
+                    self.connected = true;
+                    self.needs_probe = false;
+                }
                 self.error = None;
-                self.needs_probe = true;
             }
             Err(error) => {
                 self.connected = false;
@@ -565,10 +665,36 @@ impl Workspace {
         self.attempted = true;
         self.checking = true;
         self.error = None;
+        let retry_until_ready = std::mem::take(&mut self.retry_probe_until_ready);
+        let managed_handle = self
+            .owned_previews
+            .get(&(self.project_id.clone(), endpoint.port))
+            .map(|preview| preview.handle.clone());
         let (sender, receiver) = std::sync::mpsc::channel();
         self.probe_receiver = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send(startup::probe_project(&endpoint).map(|_| ()));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                match startup::probe_project(&endpoint) {
+                    Ok(project_name) => {
+                        let _ = sender.send(Ok(project_name));
+                        return;
+                    }
+                    Err(error) => {
+                        let can_retry = retry_until_ready
+                            && startup::probe_error_is_transient(&error)
+                            && managed_handle
+                                .as_ref()
+                                .is_some_and(|handle| handle.exit_code().is_none())
+                            && std::time::Instant::now() < deadline;
+                        if !can_retry {
+                            let _ = sender.send(Err(error));
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                }
+            }
         });
     }
 
@@ -599,7 +725,17 @@ impl Workspace {
         self.probe_receiver = None;
         self.checking = false;
         match result {
-            Ok(()) => {
+            Ok(project_name) => {
+                if let Some(endpoint) = self.endpoint.as_mut() {
+                    endpoint.project_name = Some(project_name.clone());
+                    if let Some(preview) = self
+                        .owned_previews
+                        .get_mut(&(self.project_id.clone(), endpoint.port))
+                    {
+                        preview.outcome.project_name = Some(project_name);
+                    }
+                }
+                self.update_current_url();
                 self.connected = true;
                 self.error = None;
                 if self.refresh_after_probe && visible {
@@ -886,6 +1022,7 @@ impl Workspace {
         _frame: &eframe::Frame,
         _visible: bool,
         _rect: Option<egui::Rect>,
+        _terminal: &mut crate::terminal::Workspace,
         _host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
     }

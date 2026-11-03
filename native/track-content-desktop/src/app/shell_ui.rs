@@ -1684,7 +1684,13 @@ impl TrackContentApp {
         let browser_screen = self.shell.screen == Screen::Browser;
         if browser_screen {
             let mut primary_open = false;
+            #[cfg(windows)]
+            let project_open = false;
+            #[cfg(not(windows))]
             let mut project_open = false;
+            #[cfg(windows)]
+            let selected: Option<crate::storage::ProjectRegistryProjection> = None;
+            #[cfg(not(windows))]
             let mut selected: Option<crate::storage::ProjectRegistryProjection> = None;
             let mut section = None;
             #[cfg(not(windows))]
@@ -1744,8 +1750,11 @@ impl TrackContentApp {
         #[cfg(not(windows))]
         let mut requested_browser = false;
         let mut inline_tab_departure_authorized = false;
+        #[cfg(windows)]
+        let primary_section_popup_open = false;
+        #[cfg(not(windows))]
         let mut primary_section_popup_open = false;
-        let mut active_project_selector_popup_open = false;
+        let active_project_selector_popup_open = false;
         #[cfg(not(windows))]
         let mut requested_work_panel_dock = None;
         #[cfg(not(windows))]

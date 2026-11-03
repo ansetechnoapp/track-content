@@ -5,10 +5,15 @@ use crate::editing_studio::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
+mod creative_proposals;
 mod text_audio;
 mod timeline;
+pub use creative_proposals::{
+    apply as text_audio_apply_proposal, discard as text_audio_discard_proposal,
+    propose as text_audio_propose, show as text_audio_proposal_show,
+};
 pub use text_audio::{
     capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
     preview as text_audio_preview, review as text_audio_review, show as text_audio_show,
@@ -18,6 +23,57 @@ pub use timeline::{
     create as timeline_create, cut_candidates as timeline_cut_candidates, edit as timeline_edit,
     insert_media as timeline_insert_media, list as timeline_list, show as timeline_show,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviewStartPollAction {
+    Completed,
+    Rejected,
+    CancelOnce,
+    Wait,
+    Indeterminate,
+}
+
+fn preview_start_poll_action(
+    result: &serde_json::Value,
+    elapsed: Duration,
+    cancel_attempted: bool,
+    timeout: Duration,
+) -> PreviewStartPollAction {
+    match result["status"].as_str() {
+        Some("completed") => return PreviewStartPollAction::Completed,
+        Some("failed" | "cancelled") => return PreviewStartPollAction::Rejected,
+        _ => {}
+    }
+
+    if result["effect_verification_required"] == true
+        || result["result_state"] == "effect_indeterminate"
+        || elapsed >= timeout.saturating_add(Duration::from_secs(10))
+    {
+        PreviewStartPollAction::Indeterminate
+    } else if !cancel_attempted && elapsed >= timeout.saturating_sub(Duration::from_secs(5)) {
+        PreviewStartPollAction::CancelOnce
+    } else {
+        PreviewStartPollAction::Wait
+    }
+}
+
+fn preview_report_matches_request(
+    report: &serde_json::Value,
+    run_id: &str,
+    project_id: &str,
+    composition_id: &str,
+    revision: u64,
+    start_us: i64,
+    end_us: i64,
+) -> bool {
+    report["status"] == "completed"
+        && report["runId"].as_str() == Some(run_id)
+        && report["projectId"].as_str() == Some(project_id)
+        && report["compositionId"].as_str() == Some(composition_id)
+        && report["compositionRevision"].as_u64() == Some(revision)
+        && report["requestedRange"]["startUs"].as_i64() == Some(start_us)
+        && report["requestedRange"]["endUs"].as_i64() == Some(end_us)
+}
 
 pub const COMMANDS: &[&str] = &[
     "editing-studio renders <project-id> <offset> <limit>",
@@ -53,10 +109,14 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio check <project-id> <composition-id>",
     "editing-studio text-audio preview <request.json>",
     "editing-studio text-audio review <request.json>",
+    "editing-studio text-audio propose <request.json>",
+    "editing-studio text-audio proposal show <set-id>",
+    "editing-studio text-audio apply-proposal <set-id> <proposal-id>",
+    "editing-studio text-audio discard-proposal <set-id>",
 ];
 
-pub fn catalog() -> serde_json::Value {
-    json!({
+pub fn catalog() -> Result<serde_json::Value, String> {
+    Ok(json!({
         "id": "editing-studio",
         "title": "Studio de montage",
         "status": "available",
@@ -109,6 +169,7 @@ pub fn catalog() -> serde_json::Value {
             "review_states": ["to_prepare", "in_progress", "needs_review", "reviewed"],
             "commands": text_audio::COMMANDS,
             "operation_catalogue": text_audio::catalogue(),
+            "creative_proposals": creative_proposals::capabilities()?,
         },
         "library_routing": [
             {"library":"Catalogue médias du projet","use":"Choisir les vidéos, images et sons à placer dans Timeline.","commands":["media list <project-id>","media search <project-id> <query>","editing-studio timeline insert-media <request.json>"]},
@@ -118,7 +179,7 @@ pub fn catalog() -> serde_json::Value {
         ],
         "commands": COMMANDS,
         "json_schema_version": SCHEMA_VERSION,
-    })
+    }))
 }
 
 pub fn renders(project_id: &str, offset: &str, limit: &str) -> Result<(), String> {

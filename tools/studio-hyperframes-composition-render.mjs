@@ -1,0 +1,1308 @@
+#!/usr/bin/env node
+import { createHash, randomBytes } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
+import { terminateProcessTree } from "./local-process.mjs";
+import { resolveDesktopDataRoot } from "./hyperframes-native-runner.mjs";
+import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
+import { validateRenderedDuration } from "./render-duration.mjs";
+import { makeSceneHtml as makeHyperFramesSceneHtml } from "./studio-hyperframes-scene.mjs";
+import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
+
+const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const EXPECTED_HYPERFRAMES_VERSION = "0.8.41";
+const MiB = 1024 * 1024;
+const MAX_MANIFEST_BYTES = 20 * MiB;
+const MAX_ASSET_BYTES = 8 * 1024 ** 3;
+const MAX_TOTAL_ASSET_BYTES = 32 * 1024 ** 3;
+const MAX_RENDER_FRAMES = 36_000;
+const MAX_RENDER_SECONDS = 600;
+const MAX_COMPOSITION_DURATION_US = 6 * 60 * 60 * 1_000_000;
+const MAX_RENDER_BYTES = 1024 ** 3;
+const MAX_PREVIEW_SECONDS = 30;
+const MAX_PREVIEW_TARGETS = 120;
+const MAX_HYPERFRAMES_AUDIO_OCCURRENCES = 48;
+const MAX_HYPERFRAMES_MOTION_ELEMENTS = 128;
+const MAX_HYPERFRAMES_MOTION_KEYS = 4_000;
+
+function emit(type, fields = {}) {
+  process.stdout.write(JSON.stringify({ type, ...fields }) + "\n");
+}
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function parseArgs(argv) {
+  const allowed = new Set([
+    "--manifest", "--raw", "--output", "--report", "--run-id",
+    "--preview-start-us", "--preview-end-us", "--preview-frame-times-us",
+  ]);
+  const values = new Map();
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (!allowed.has(flag) || values.has(flag)) fail("Option du rendu de composition inconnue ou répétée : " + flag);
+    const value = argv[index + 1];
+    if (!value || value.startsWith("--")) fail("Valeur absente pour " + flag + ".");
+    values.set(flag, value);
+    index += 1;
+  }
+  let frameTimes = null;
+  if (values.has("--preview-frame-times-us")) {
+    try { frameTimes = JSON.parse(values.get("--preview-frame-times-us")); }
+    catch { fail("La liste des images ciblées du preview est illisible."); }
+  }
+  const result = {
+    manifest: values.get("--manifest"),
+    raw: values.get("--raw"),
+    output: values.get("--output"),
+    report: values.get("--report"),
+    runId: values.get("--run-id"),
+    previewStartUs: values.has("--preview-start-us") ? Number(values.get("--preview-start-us")) : null,
+    previewEndUs: values.has("--preview-end-us") ? Number(values.get("--preview-end-us")) : null,
+    previewFrameTimesUs: frameTimes,
+  };
+  if ([result.manifest, result.raw, result.output, result.report, result.runId].some((value) => !value)) {
+    fail("Le manifeste, le flux temporaire, le MP4, le reçu et l’identifiant du rendu sont obligatoires.");
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/iu.test(result.runId)) fail("L’identifiant du rendu est invalide.");
+  const previewValues = [result.previewStartUs, result.previewEndUs, result.previewFrameTimesUs];
+  if (previewValues.some((value) => value !== null) && previewValues.some((value) => value === null)) {
+    fail("Les bornes et les images ciblées du preview doivent être fournies ensemble.");
+  }
+  if (result.previewFrameTimesUs !== null
+    && (!Array.isArray(result.previewFrameTimesUs)
+      || result.previewFrameTimesUs.length > MAX_PREVIEW_TARGETS
+      || result.previewFrameTimesUs.some((time) => !Number.isSafeInteger(time)))) {
+    fail("La liste des images ciblées du preview est invalide ou trop longue.");
+  }
+  return result;
+}
+
+function safeComponent(value, label) {
+  const text = String(value || "");
+  if (!/^[a-zA-Z0-9._-]{1,100}$/u.test(text) || text === "." || text === "..") {
+    fail(label + " ne peut pas désigner un dossier local sûr.");
+  }
+  return text;
+}
+
+function inside(root, candidate, allowEqual = false) {
+  const relative = path.relative(root, candidate);
+  return (allowEqual && relative === "")
+    || (relative !== "" && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+}
+
+function assertInside(root, candidate, label, allowEqual = false) {
+  if (!inside(root, candidate, allowEqual)) fail(label + " doit rester dans le dossier contrôlé du montage.");
+}
+
+function samePath(left, right) {
+  const a = path.resolve(left);
+  const b = path.resolve(right);
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function hashFile(file) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+async function assertAbsent(file, label) {
+  try {
+    await lstat(file);
+    fail(label + " existe déjà à l’emplacement réservé.");
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
+async function resolvePackagedRuntime() {
+  if (process.platform !== "win32") fail("Le rendu HyperFrames Studio exige le runtime Desktop Windows empaqueté.");
+  const configuredRoot = String(process.env.TRACK_CONTENT_DESKTOP_RUNTIME_DIR || "").trim();
+  const expectedRuntimeRoots = [
+    path.join(ROOT, "runtime"),
+    path.join(ROOT, "native", "track-content-desktop", "runtime"),
+  ];
+  const runtimeRoot = path.resolve(configuredRoot || expectedRuntimeRoots[1]);
+  const runtimeRootReal = await realpath(runtimeRoot);
+  const acceptedRuntimeRoots = await Promise.all(expectedRuntimeRoots.map((candidate) => realpath(candidate).catch(() => "")));
+  if (!acceptedRuntimeRoots.some((candidate) => candidate && samePath(candidate, runtimeRootReal))) {
+    fail("Le runtime HyperFrames doit être celui livré avec cette installation Desktop.");
+  }
+  const expected = {
+    node: path.join(runtimeRootReal, "node.exe"),
+    hyperframesRoot: path.join(runtimeRootReal, "hyperframes"),
+    engineRoot: path.join(runtimeRootReal, "hyperframes", "node_modules", "hyperframes"),
+    enginePackage: path.join(runtimeRootReal, "hyperframes", "node_modules", "hyperframes", "package.json"),
+    engineEntry: path.join(runtimeRootReal, "hyperframes", "node_modules", "hyperframes", "bin", "hyperframes.mjs"),
+    engineBundle: path.join(runtimeRootReal, "hyperframes", "node_modules", "hyperframes", "dist", "cli.js"),
+    browser: path.join(runtimeRootReal, "hyperframes", "chrome", "chrome-headless-shell.exe"),
+    ffmpeg: path.join(runtimeRootReal, "ffmpeg.exe"),
+    ffprobe: path.join(runtimeRootReal, "ffprobe.exe"),
+    icuData: path.join(runtimeRootReal, "hyperframes", "chrome", "icudtl.dat"),
+  };
+  const runtimeNode = await realpath(expected.node).catch(() => "");
+  const processNode = await realpath(process.execPath).catch(() => "");
+  if (!runtimeNode || !processNode || !samePath(runtimeNode, processNode)) {
+    fail("Le superviseur doit lui-même utiliser runtime/node.exe livré avec Desktop.");
+  }
+  for (const [label, file] of [
+    ["CLI HyperFrames", expected.engineEntry],
+    ["paquet HyperFrames", expected.enginePackage],
+    ["bundle HyperFrames", expected.engineBundle],
+    ["Chrome Headless Shell", expected.browser],
+    ["FFmpeg", expected.ffmpeg],
+    ["FFprobe", expected.ffprobe],
+    ["Chrome ICU data", expected.icuData],
+  ]) {
+    const resolved = await realpath(file).catch(() => "");
+    if (!resolved || !inside(runtimeRootReal, resolved)) fail(label + " doit provenir exclusivement du runtime Desktop livré.");
+    const info = await lstat(file);
+    if (!info.isFile() || info.isSymbolicLink()) fail(label + " n’est pas un fichier local régulier.");
+  }
+  const packageInfo = JSON.parse(await readFile(expected.enginePackage, "utf8"));
+  if (packageInfo.version !== EXPECTED_HYPERFRAMES_VERSION) {
+    fail("La version livrée de HyperFrames doit être exactement " + EXPECTED_HYPERFRAMES_VERSION + ".");
+  }
+  const cliSource = await readFile(expected.engineBundle, "utf8");
+  if (!cliSource.includes("TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1")) {
+    fail("Le runtime HyperFrames livré n’inclut pas la protection hors ligne des polices.");
+  }
+  return {
+    ...expected,
+    root: runtimeRootReal,
+    version: packageInfo.version,
+  };
+}
+
+function validateUnsupportedFeatures(composition) {
+  if (Number(composition?.schema_version) !== 8) fail("Le runner HyperFrames prend uniquement en charge le schéma de composition 8.");
+  if (composition?.render_engine !== "hyperframes") {
+    fail("Le manifeste ne demande pas le moteur HyperFrames; aucun remplacement de moteur n’est effectué.");
+  }
+  if (!Number.isSafeInteger(Number(composition.revision)) || Number(composition.revision) < 0) {
+    fail("La révision de la composition est invalide.");
+  }
+  for (const key of ["assets", "tracks", "image_clips", "video_clips", "text_clips", "audio_clips", "keyframes"]) {
+    if (!Array.isArray(composition[key])) fail("La liste " + key + " du manifeste est invalide.");
+  }
+  if (composition.image_clips.length + composition.video_clips.length
+    + composition.text_clips.length + composition.audio_clips.length > 10_000) {
+    fail("La composition dépasse la limite de 10 000 clips.");
+  }
+  const textAudio = composition.text_audio ?? {};
+  if (typeof textAudio !== "object" || Array.isArray(textAudio)) fail("Le bloc text_audio du manifeste est invalide.");
+  for (const key of ["passages", "treatments", "decorations", "animations", "audio", "motion_elements"]) {
+    if (!Array.isArray(textAudio[key] ?? [])) fail("La liste text_audio." + key + " du manifeste est invalide.");
+  }
+  if (composition.image_clips.length + composition.video_clips.length
+    + composition.text_clips.length === 0) {
+    fail("La composition ne contient aucun élément visuel à rendre.");
+  }
+  const motionElements = textAudio.motion_elements ?? [];
+  if (motionElements.length > MAX_HYPERFRAMES_MOTION_ELEMENTS) {
+    fail("L’adaptateur HyperFrames accepte au plus 128 éléments créatifs par rendu.");
+  }
+  const motionKeys = motionElements.reduce((total, element) => total + (Array.isArray(element?.keys) ? element.keys.length : 0), 0);
+  const textAnimationKeys = textAudio.animations.reduce((total, animation) => total + (Array.isArray(animation?.keys) ? animation.keys.length : 0), 0);
+  if (composition.keyframes.length + motionKeys + textAnimationKeys > MAX_HYPERFRAMES_MOTION_KEYS) {
+    fail("Le rendu HyperFrames dépasse 4 000 images clés créatives.");
+  }
+  if (composition.audio_clips.length > MAX_HYPERFRAMES_AUDIO_OCCURRENCES) {
+    fail("L’adaptateur HyperFrames accepte au plus 48 clips audio sources par rendu.");
+  }
+}
+
+function calcFrameRange(durationUs, fpsNum, fpsDen, preview) {
+  const duration = Number(durationUs);
+  const fps = fpsNum / fpsDen;
+  if (!Number.isSafeInteger(duration) || duration < 1
+    || !Number.isSafeInteger(fpsNum) || fpsNum < 1
+    || !Number.isSafeInteger(fpsDen) || fpsDen < 1
+    || fpsNum > 120_000 || fpsDen > 10_000 || duration > MAX_COMPOSITION_DURATION_US
+    || !Number.isFinite(fps) || fps > 60) {
+    fail("La durée ou la cadence de la composition est invalide.");
+  }
+  const startUs = preview ? Number(preview.startUs) : 0;
+  const endUs = preview ? Number(preview.endUs) : duration;
+  const frameTimesUs = preview ? preview.frameTimesUs : [];
+  if (preview && (!Number.isSafeInteger(startUs) || !Number.isSafeInteger(endUs)
+    || startUs < 0 || endUs <= startUs
+    || endUs - startUs > MAX_PREVIEW_SECONDS * 1_000_000
+    || endUs > duration
+    || !Array.isArray(frameTimesUs) || frameTimesUs.length > MAX_PREVIEW_TARGETS
+    || frameTimesUs.some((time) => !Number.isSafeInteger(time) || time < startUs || time >= endUs))) {
+    fail("La plage de preview doit durer au plus 30 secondes et rester dans la composition.");
+  }
+  const frameStart = preview ? Math.floor(startUs * fpsNum / (1_000_000 * fpsDen)) : 0;
+  const frameEnd = Math.ceil(endUs * fpsNum / (1_000_000 * fpsDen));
+  return {
+    requestedStartUs: startUs,
+    requestedEndUs: endUs,
+    startUs: Math.round(frameStart * 1_000_000 * fpsDen / fpsNum),
+    endUs: Math.round(frameEnd * 1_000_000 * fpsDen / fpsNum),
+    frameStart,
+    frameEnd,
+    frameCount: frameEnd - frameStart,
+    frameTimesUs: [...frameTimesUs],
+  };
+}
+
+function clipDuration(clip, label) {
+  const startUs = Number(clip?.start_us);
+  const durationUs = Number(clip?.duration_us);
+  if (!Number.isSafeInteger(startUs) || !Number.isSafeInteger(durationUs) || startUs < 0 || durationUs < 1) {
+    fail("Le minutage " + label + " est invalide.");
+  }
+  return { startUs, durationUs, endUs: startUs + durationUs };
+}
+
+function trackVisibility(composition) {
+  const tracks = Array.isArray(composition.tracks) ? composition.tracks : [];
+  if (tracks.length > 32) fail("La composition dépasse la limite de 32 pistes.");
+  const indices = new Map();
+  tracks.forEach((track, index) => {
+    const id = String(track.track_id ?? "");
+    if (!id || indices.has(id)) fail("Les identifiants de piste doivent être présents et uniques.");
+    indices.set(id, { index, visible: track.visible !== false, muted: track.muted === true });
+  });
+  const resolve = (id) => {
+    const key = String(id || (tracks.length ? "" : "track-1"));
+    if (!tracks.length && (!key || key === "track-1")) return { index: 0, visible: true, muted: false };
+    const track = indices.get(key);
+    if (!track) fail("Un clip référence une piste absente de la composition.");
+    return track;
+  };
+  return resolve;
+}
+
+async function validateAsset(asset, compositionRoot, expectedKind) {
+  if (asset?.kind !== expectedKind) fail("Un clip référence un média dont le type ne correspond pas à son élément.");
+  const assetPath = path.resolve(String(asset.path || ""));
+  const resolved = await realpath(assetPath).catch(() => "");
+  assertInside(compositionRoot, resolved, "Le média source");
+  const info = await lstat(assetPath);
+  if (!resolved || !info.isFile() || info.isSymbolicLink()) fail("Le média image doit être un fichier local sans lien symbolique.");
+  const metadata = await stat(resolved);
+  if (!metadata.size || metadata.size > MAX_ASSET_BYTES) fail("La taille d’un média image est invalide ou dépasse 8 Gio.");
+  const supportedExtensions = {
+    image: new Set([".jpg", ".jpeg", ".png", ".webp"]),
+    video: new Set([".mp4", ".mov", ".webm", ".m4v"]),
+    audio: new Set([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"]),
+  };
+  if (!supportedExtensions[expectedKind]?.has(path.extname(resolved).toLowerCase())) {
+    fail("L’extension du média " + expectedKind + " n’est pas prise en charge par HyperFrames.");
+  }
+  const declaredHash = String(asset.sha256 || "").toLowerCase();
+  if (!/^[a-f0-9]{64}$/u.test(declaredHash)) fail("L’empreinte SHA-256 déclarée d’un média image est invalide.");
+  const actualHash = await hashFile(resolved);
+  if (actualHash !== declaredHash) fail("Le média image a changé depuis son import dans la composition.");
+  return { path: resolved, sizeBytes: metadata.size, sha256: actualHash };
+}
+
+function assetForClip(composition, assetId, expectedKind) {
+  const id = String(assetId || "");
+  const matches = composition.assets.filter((asset) => String(asset.asset_id) === id);
+  if (!/^[a-zA-Z0-9._-]{1,100}$/u.test(id) || matches.length !== 1 || matches[0].kind !== expectedKind) {
+    fail("Un clip référence un média absent, dupliqué ou de type incorrect.");
+  }
+  return matches[0];
+}
+
+function motionAnchorRange(composition, anchor) {
+  if (!anchor || typeof anchor !== "object") fail("Un élément créatif ne contient pas d’ancrage valide.");
+  let startUs;
+  let endUs;
+  if (anchor.kind === "clip") {
+    const clipId = String(anchor.clip_id || "");
+    const clip = [...composition.video_clips, ...composition.image_clips, ...composition.text_clips, ...composition.audio_clips]
+      .find((item) => item.clip_id === clipId);
+    if (!clip) fail("Un élément créatif référence un clip absent.");
+    startUs = Number(clip.start_us);
+    endUs = startUs + Number(clip.duration_us);
+  } else if (anchor.kind === "passage") {
+    const passage = (composition.text_audio?.passages || []).find((item) => item.passage_id === anchor.passage_id);
+    if (!passage) fail("Un élément créatif référence un passage absent.");
+    startUs = Number(passage.start_us);
+    endUs = Number(passage.end_us);
+  } else if (anchor.kind === "token") {
+    const token = (composition.text_audio?.passages || []).flatMap((item) => item.tokens || [])
+      .find((item) => item.token_id === anchor.token_id);
+    if (!token) fail("Un élément créatif référence un mot absent.");
+    startUs = Number(token.start_us);
+    endUs = Number(token.end_us);
+  } else if (anchor.kind === "time") {
+    startUs = Number(anchor.start_us);
+    endUs = Number(anchor.end_us);
+  } else {
+    fail("Le type d’ancrage créatif n’est pas pris en charge.");
+  }
+  const offsetUs = Number(anchor.offset_us || 0);
+  startUs += offsetUs;
+  endUs += offsetUs;
+  if (!Number.isSafeInteger(startUs) || !Number.isSafeInteger(endUs) || startUs < 0 || endUs <= startUs) {
+    fail("La plage temporelle d’un élément créatif est invalide.");
+  }
+  return { startUs, endUs };
+}
+
+async function resolveOutputPaths(args, compositionRoot) {
+  const paths = {};
+  for (const key of ["raw", "output", "report"]) {
+    const candidate = path.resolve(args[key]);
+    const parentPath = path.dirname(candidate);
+    const parent = await realpath(parentPath).catch(() => "");
+    if (!parent) fail("Le dossier parent d’une sortie du rendu est absent.");
+    assertInside(compositionRoot, parent, "La sortie du rendu");
+    const file = path.join(parent, path.basename(candidate));
+    assertInside(compositionRoot, file, "La sortie du rendu");
+    await assertAbsent(file, "Une sortie du rendu");
+    paths[key] = file;
+  }
+  if (new Set(Object.values(paths).map((value) => value.toLowerCase())).size !== 3) {
+    fail("Les chemins temporaire, MP4 et reçu doivent être distincts.");
+  }
+  return paths;
+}
+
+async function prepare(args, desktop) {
+  const manifestRequested = path.resolve(args.manifest);
+  const manifestInfo = await lstat(manifestRequested);
+  if (!manifestInfo.isFile() || manifestInfo.isSymbolicLink() || manifestInfo.size < 2 || manifestInfo.size > MAX_MANIFEST_BYTES) {
+    fail("Le manifeste est absent, symbolique, vide ou dépasse 20 Mio.");
+  }
+  const manifestPath = await realpath(manifestRequested);
+  const manifestBytes = await readFile(manifestPath);
+  const manifestSha256 = sha256(manifestBytes);
+  let composition;
+  try { composition = JSON.parse(manifestBytes.toString("utf8")); }
+  catch { fail("Le manifeste de composition n’est pas un JSON valide."); }
+  validateUnsupportedFeatures(composition);
+
+  const projectId = safeComponent(composition.project_id, "L’identifiant du projet");
+  const compositionId = safeComponent(composition.composition_id, "L’identifiant du montage");
+  const renderRoot = await realpath(path.join(desktop.path, "editing-studio"));
+  const compositionRoot = await realpath(path.join(renderRoot, projectId, "compositions", compositionId));
+  assertInside(renderRoot, compositionRoot, "Le dossier du montage");
+  assertInside(compositionRoot, manifestPath, "Le manifeste du montage");
+  const paths = await resolveOutputPaths(args, compositionRoot);
+
+  const width = Number(composition.width);
+  const height = Number(composition.height);
+  const fpsNum = Number(composition.fps_num);
+  const fpsDen = Number(composition.fps_den);
+  const fps = fpsNum / fpsDen;
+  validateRenderSourceDimensions(width, height);
+  if (!Number.isSafeInteger(fpsNum) || !Number.isSafeInteger(fpsDen) || fpsNum < 1 || fpsDen < 1 || fps > 60) {
+    fail("La cadence doit être comprise entre 1 et 60 images par seconde.");
+  }
+  const isPreview = args.previewStartUs !== null;
+  if (!isPreview && (width < 360 || height < 360)) fail("L’export final doit mesurer au moins 360 px de chaque côté.");
+  const costProfile = composition.text_audio?.creative?.cost_profile ?? "balanced";
+  const previewShortSideByProfile = { light: 360, balanced: 450, cinematic: 540 };
+  if (!Object.hasOwn(previewShortSideByProfile, costProfile)) fail("Le profil de qualité du preview est inconnu.");
+  const previewShortSidePx = previewShortSideByProfile[costProfile];
+  const dimensions = renderOutputDimensions(width, height, isPreview, { maxShortSidePx: previewShortSidePx });
+
+  const trackFor = trackVisibility(composition);
+  const assets = new Map();
+  const usedAssetIds = new Set();
+  let totalAssetBytes = 0;
+  const allClipIds = new Set();
+  const layers = [];
+  const audioSources = [];
+  const textAudio = composition.text_audio ?? {};
+  const treatments = new Map((textAudio.treatments || []).map((item) => [item.clip_id, item]));
+  const decorationsByClip = new Map();
+  for (const decoration of textAudio.decorations || []) {
+    const entries = decorationsByClip.get(decoration.clip_id) || [];
+    entries.push(decoration);
+    decorationsByClip.set(decoration.clip_id, entries);
+  }
+  const animationsByClip = new Map();
+  for (const animation of textAudio.animations || []) {
+    if (animation.target !== "block") {
+      fail("HyperFrames prend en charge les animations de bloc; les animations de groupe ou de mot exigent PixiJS.");
+    }
+    const entries = animationsByClip.get(animation.clip_id) || [];
+    entries.push(animation);
+    animationsByClip.set(animation.clip_id, entries);
+  }
+  const keyframesByClip = new Map();
+  for (const keyframe of composition.keyframes) {
+    const entries = keyframesByClip.get(keyframe.clip_id) || [];
+    entries.push(keyframe);
+    keyframesByClip.set(keyframe.clip_id, entries);
+  }
+  const registerAsset = async (assetId, kind) => {
+    const asset = assetForClip(composition, assetId, kind);
+    if (!assets.has(assetId)) {
+      const verified = await validateAsset(asset, compositionRoot, kind);
+      totalAssetBytes += verified.sizeBytes;
+      if (totalAssetBytes > MAX_TOTAL_ASSET_BYTES) fail("Les médias référencés dépassent 32 Gio au total.");
+      assets.set(assetId, { ...asset, ...verified });
+    }
+    usedAssetIds.add(assetId);
+    return assets.get(assetId);
+  };
+  const addAudioSource = async (clip, kind, track, sourceKind) => {
+    if (track.muted) return;
+    const clipId = String(clip.clip_id || "");
+    const assetId = String(clip.asset_id || "");
+    const asset = await registerAsset(assetId, kind);
+    const timing = clipDuration(clip, "d’un clip audio");
+    const sourceInUs = Number(clip.source_in_us);
+    const playbackRate = sourceKind === "video"
+      ? Number(composition.video_playback_rates?.[clipId] ?? 1)
+      : 1;
+    if (!Number.isSafeInteger(sourceInUs) || sourceInUs < 0
+      || !Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 4) {
+      fail("Le point d’entrée ou la vitesse d’un média audio est invalide.");
+    }
+    if (asset.duration_us > 0 && sourceInUs + timing.durationUs * playbackRate > asset.duration_us + 1) {
+      fail("Un clip audio dépasse la durée déclarée de son média source.");
+    }
+    if (sourceKind === "video" && playbackRate !== 1) {
+      fail("HyperFrames Studio ne prend pas encore en charge la vitesse variable des clips vidéo.");
+    }
+    const treatment = treatments.get(clipId) || null;
+    let startUs = timing.startUs;
+    if (sourceKind === "audio" && treatment?.anchor) {
+      const anchor = treatment.anchor;
+      let anchorUs = null;
+      if (anchor.kind === "passage") {
+        anchorUs = (textAudio.passages || []).find((item) => item.passage_id === anchor.passage_id)?.start_us;
+      } else if (anchor.kind === "token") {
+        anchorUs = (textAudio.passages || []).flatMap((item) => item.tokens || [])
+          .find((item) => item.token_id === anchor.token_id)?.start_us;
+      } else if (anchor.kind === "time") {
+        anchorUs = anchor.time_us;
+      }
+      if (anchorUs !== undefined && anchorUs !== null) {
+        startUs = Number(anchorUs) + Number(anchor.offset_us || 0);
+      }
+    }
+    const durationUs = timing.durationUs;
+    const gain = sourceKind === "audio" ? Number(clip.gain) : 1;
+    const fadeInUs = sourceKind === "audio" ? Number(clip.fade_in_us || 0) : 0;
+    const fadeOutUs = sourceKind === "audio" ? Number(clip.fade_out_us || 0) : 0;
+    if (!Number.isFinite(gain) || gain < 0 || gain > 8
+      || !Number.isSafeInteger(fadeInUs) || !Number.isSafeInteger(fadeOutUs)
+      || fadeInUs < 0 || fadeOutUs < 0 || fadeInUs + fadeOutUs > durationUs) {
+      fail("Le gain ou les fondus d’un clip audio sont invalides.");
+    }
+    const envelope = (treatment?.envelope || []).map((point) => ({
+      timeUs: Number(point.time_us),
+      gain: Number(point.gain),
+    }));
+    if (envelope.some((point) => !Number.isSafeInteger(point.timeUs) || point.timeUs < 0
+      || point.timeUs > durationUs || !Number.isFinite(point.gain) || point.gain < 0 || point.gain > 8)) {
+      fail("L’automation de gain audio contient un point invalide.");
+    }
+    if (startUs < 0 || !Number.isSafeInteger(startUs)) fail("Le début d’un clip audio est invalide.");
+    audioSources.push({
+      clipId,
+      assetId,
+      sourceKind,
+      kind: sourceKind === "audio" ? String(clip.kind || "effect") : "source_video",
+      startUs,
+      endUs: startUs + durationUs,
+      sourceInUs,
+      durationUs,
+      playbackRate,
+      gain,
+      fadeInUs,
+      fadeOutUs,
+      envelope,
+      ducking: treatment?.ducking || null,
+      order: audioSources.length,
+    });
+  };
+
+  for (const [index, clip] of composition.image_clips.entries()) {
+    const clipId = String(clip.clip_id || "");
+    if (!clipId || allClipIds.has(clipId)) fail("Les identifiants de clip doivent être uniques.");
+    allClipIds.add(clipId);
+    const timing = clipDuration(clip, "d’un clip image");
+    const track = trackFor(clip.track_id);
+    const assetId = String(clip.asset_id || "");
+    await registerAsset(assetId, "image");
+    layers.push({
+      kind: "image",
+      clipId,
+      assetId,
+      startUs: timing.startUs,
+      endUs: timing.endUs,
+      trackIndex: track.index,
+      visible: track.visible,
+      order: index,
+    });
+  }
+  for (const [index, clip] of composition.video_clips.entries()) {
+    const clipId = String(clip.clip_id || "");
+    if (!clipId || allClipIds.has(clipId)) fail("Les identifiants de clip doivent être uniques.");
+    allClipIds.add(clipId);
+    const timing = clipDuration(clip, "d’un clip vidéo");
+    const track = trackFor(clip.track_id);
+    const assetId = String(clip.asset_id || "");
+    await registerAsset(assetId, "video");
+    const sourceInUs = Number(clip.source_in_us);
+    const playbackRate = Number(composition.video_playback_rates?.[clipId] ?? 1);
+    if (!Number.isSafeInteger(sourceInUs) || sourceInUs < 0
+      || !Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 4) {
+      fail("Le point d’entrée ou la vitesse d’un clip vidéo est invalide.");
+    }
+    if (playbackRate !== 1) fail("HyperFrames ne prend pas encore en charge la vitesse variable des clips vidéo.");
+    layers.push({
+      kind: "video",
+      clipId,
+      assetId,
+      startUs: timing.startUs,
+      endUs: timing.endUs,
+      sourceInUs,
+      trackIndex: track.index,
+      visible: track.visible,
+      muted: true,
+      order: index,
+      playbackRate,
+    });
+    const mutedClipIds = new Set(composition.source_audio_muted_clip_ids || []);
+    if (!mutedClipIds.has(clipId)) await addAudioSource(clip, "video", track, "video");
+  }
+  for (const [index, clip] of composition.text_clips.entries()) {
+    const clipId = String(clip.clip_id || "");
+    if (!clipId || allClipIds.has(clipId)) fail("Les identifiants de clip doivent être uniques.");
+    allClipIds.add(clipId);
+    const timing = clipDuration(clip, "d’un clip texte");
+    const track = trackFor(clip.track_id);
+    const fontSize = Number(clip.font_size_px);
+    const xPercent = Number(clip.x_percent);
+    const yPercent = Number(clip.y_percent);
+    const color = String(clip.color_hex || "");
+    const alignment = String(clip.alignment || "");
+    const clipAnimations = animationsByClip.get(clipId) || [];
+    const clipTokens = (textAudio.passages || []).filter((passage) => (passage.linked_clip_ids || []).includes(clipId))
+      .flatMap((passage) => passage.tokens || []);
+    if (!Number.isFinite(fontSize) || fontSize < 1 || fontSize > 1024
+      || !Number.isFinite(xPercent) || xPercent < 0 || xPercent > 100
+      || !Number.isFinite(yPercent) || yPercent < 0 || yPercent > 100
+      || !/^#[0-9a-f]{6}$/iu.test(color)
+      || !new Set(["left", "center", "right"]).has(alignment)
+      || String(clip.text || "").length > 20_000) {
+      fail("Le style d’un clip texte est invalide ou dépasse les limites HyperFrames.");
+    }
+    if (clipAnimations.some((animation) => ["word_reveal", "word_emphasis", "group_reveal"].includes(animation.recipe))
+      && clipTokens.length === 0) {
+      fail("Les recettes mot/groupe HyperFrames exigent des mots minutés liés au clip texte.");
+    }
+    layers.push({
+      kind: "text",
+      clipId,
+      text: String(clip.text || ""),
+      startUs: timing.startUs,
+      endUs: timing.endUs,
+      trackIndex: track.index,
+      visible: track.visible,
+      order: index,
+      fontSize,
+      xPercent,
+      yPercent,
+      color,
+      alignment,
+      bold: clip.bold === true,
+      treatment: treatments.get(clipId) || null,
+      decorations: decorationsByClip.get(clipId) || [],
+      animations: clipAnimations,
+      keyframes: keyframesByClip.get(clipId) || [],
+      tokens: clipTokens,
+    });
+  }
+
+  for (const [index, clip] of composition.audio_clips.entries()) {
+    const clipId = String(clip.clip_id || "");
+    if (!clipId || allClipIds.has(clipId)) fail("Les identifiants de clip doivent être uniques.");
+    allClipIds.add(clipId);
+    const track = trackFor(clip.track_id);
+    await addAudioSource(clip, "audio", track, "audio");
+  }
+
+  const depthLayersByProfile = { light: 2, balanced: 4, cinematic: 8 };
+  if (!Object.hasOwn(depthLayersByProfile, costProfile)) fail("Le profil de qualité créative est inconnu.");
+  const depthElements = (textAudio.motion_elements || []).filter((element) => element.style?.kind === "depth_text");
+  const requestedDepthLayers = depthElements.reduce((total, element) => total + Math.max(0, Math.ceil(Number(element.style?.depth_px) || 0)), 0);
+  if (requestedDepthLayers > depthLayersByProfile[costProfile]) {
+    fail("Le profil créatif sélectionné autorise au plus " + depthLayersByProfile[costProfile] + " couches typographiques de profondeur.");
+  }
+  for (const [index, element] of (textAudio.motion_elements || []).entries()) {
+    const clipId = String(element.element_id || "");
+    if (!/^[a-zA-Z0-9._-]{1,100}$/u.test(clipId) || allClipIds.has("motion-" + clipId)) {
+      fail("Les identifiants d’élément créatif doivent être sûrs et uniques.");
+    }
+    allClipIds.add("motion-" + clipId);
+    const anchor = motionAnchorRange(composition, element.anchor);
+    const track = { index: composition.tracks.length + 1, visible: true, muted: false };
+    layers.push({
+      kind: "motion",
+      clipId: "motion-" + clipId,
+      motionId: clipId,
+      label: String(element.label || ""),
+      style: element.style,
+      xPercent: Number(element.x_percent),
+      yPercent: Number(element.y_percent),
+      startUs: anchor.startUs,
+      endUs: anchor.endUs,
+      trackIndex: track.index,
+      visible: true,
+      order: index,
+      keyframes: element.keys || [],
+      animations: [],
+      decorations: [],
+      treatment: null,
+    });
+  }
+  if (audioSources.length > MAX_HYPERFRAMES_AUDIO_OCCURRENCES) {
+    fail("Le rendu HyperFrames dépasse la limite de 48 pistes audio sources actives.");
+  }
+  if (!layers.some((layer) => layer.visible)) fail("Aucun élément visuel visible ne peut être rendu dans cette composition.");
+
+  const durationUs = [...layers, ...audioSources].reduce((value, item) => Math.max(value, item.endUs), 0);
+  const range = calcFrameRange(durationUs, fpsNum, fpsDen, isPreview
+    ? { startUs: args.previewStartUs, endUs: args.previewEndUs, frameTimesUs: args.previewFrameTimesUs }
+    : null);
+  const durationSeconds = range.frameCount * fpsDen / fpsNum;
+  if (!Number.isSafeInteger(range.frameCount) || range.frameCount < 1
+    || range.frameCount > MAX_RENDER_FRAMES || durationSeconds > MAX_RENDER_SECONDS) {
+    fail("La durée doit être comprise entre une image et dix minutes.");
+  }
+  const estimatedBytes = Math.ceil(dimensions.width * dimensions.height * fps * 0.24 * durationSeconds / 8 * 1.25);
+  if (!Number.isSafeInteger(estimatedBytes) || estimatedBytes > MAX_RENDER_BYTES * 0.8) {
+    fail("La sortie estimée dépasserait 800 Mio; réduis la résolution ou la durée.");
+  }
+  const disk = await statfs(desktop.path);
+  const availableBytes = Number(disk.bavail) * Number(disk.bsize);
+  const requiredBytes = Math.max(512 * MiB, estimatedBytes * 4 + 256 * MiB);
+  if (!Number.isFinite(availableBytes) || availableBytes < requiredBytes) {
+    fail("L’espace libre Desktop est insuffisant pour la scène temporaire, le H.264 et le MP4.");
+  }
+  for (const file of [paths.raw, paths.output, paths.report]) {
+    const info = await lstat(path.dirname(file));
+    if (!info.isDirectory() || info.isSymbolicLink()) fail("Un dossier de sortie n’est pas un dossier local sûr.");
+  }
+  return {
+    composition,
+    projectId,
+    compositionId,
+    compositionRoot,
+    manifestPath,
+    manifestSha256,
+    paths,
+    assets,
+    usedAssetIds: [...usedAssetIds],
+    layers,
+    audioSources,
+    width: dimensions.width,
+    height: dimensions.height,
+    sourceWidth: width,
+    sourceHeight: height,
+    renderScale: dimensions.scale,
+    fpsNum,
+    fpsDen,
+    fps,
+    durationUs,
+    durationSeconds,
+    frameCount: range.frameCount,
+    range,
+    isPreview,
+    previewShortSidePx,
+    costProfile,
+    estimatedBytes,
+    startedAt: new Date().toISOString(),
+  };
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/gu, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+  })[character]);
+}
+
+function mimeType(file) {
+  const extension = path.extname(file).toLowerCase();
+  return ({
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+    ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".m4v": "video/x-m4v",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac",
+    ".ogg": "audio/ogg", ".flac": "audio/flac",
+  })[extension]
+    || "application/octet-stream";
+}
+
+async function startAssetServer(prepared) {
+  const token = randomBytes(24).toString("hex");
+  const assetServer = createServer(async (request, response) => {
+    try {
+      if (request.method !== "GET") {
+        response.writeHead(405, { "Content-Length": "0", "Cache-Control": "no-store" });
+        return response.end();
+      }
+      const url = new URL(request.url || "/", "http://127.0.0.1");
+      if (url.searchParams.get("token") !== token) {
+        response.writeHead(403, { "Content-Length": "0", "Cache-Control": "no-store" });
+        return response.end();
+      }
+      const match = url.pathname.match(/^\/asset\/([a-zA-Z0-9._-]{1,100})$/u);
+      const asset = match ? prepared.assets.get(match[1]) : null;
+      if (!asset) {
+        response.writeHead(404, { "Content-Length": "0", "Cache-Control": "no-store" });
+        return response.end();
+      }
+      response.writeHead(200, {
+        "Content-Type": mimeType(asset.path),
+        "Content-Length": String(asset.sizeBytes),
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "X-Content-Type-Options": "nosniff",
+      });
+      createReadStream(asset.path).on("error", () => response.destroy()).pipe(response);
+    } catch {
+      if (!response.headersSent) response.writeHead(500, { "Content-Length": "0" });
+      response.end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    assetServer.once("error", reject);
+    assetServer.listen(0, "127.0.0.1", resolve);
+  });
+  const address = assetServer.address();
+  if (!address || typeof address === "string") {
+    assetServer.close();
+    fail("Le serveur local des médias n’a pas obtenu de port valide.");
+  }
+  return {
+    server: assetServer,
+    origin: "http://127.0.0.1:" + address.port,
+    assetUrl: (id) => "http://127.0.0.1:" + address.port + "/asset/" + encodeURIComponent(id) + "?token=" + token,
+  };
+}
+
+async function createTemporaryProject(prepared, server) {
+  const outputDirectory = path.dirname(prepared.paths.output);
+  await mkdir(outputDirectory, { recursive: true });
+  const tempRoot = await mkdtemp(path.join(outputDirectory, ".studio-hyperframes-" + prepared.compositionId + "-"));
+  const project = path.join(tempRoot, "project");
+  await mkdir(project);
+  await mkdir(path.join(project, "assets"));
+  await mkdir(path.join(project, "vendor"));
+  await mkdir(path.join(project, "renders"));
+  const indexHtml = makeHyperFramesSceneHtml(prepared, server.assetUrl);
+  const config = {
+    "paths": { "blocks": "compositions", "components": "compositions/components", "assets": "assets" },
+    "media": { "autoProxy": false },
+  };
+  await writeFile(path.join(project, "index.html"), indexHtml, { flag: "wx" });
+  await writeFile(path.join(project, "hyperframes.json"), JSON.stringify(config, null, 2) + "\n", { flag: "wx" });
+  return { tempRoot, project };
+}
+
+function runtimeEnvironment(runtime) {
+  return {
+    ...process.env,
+    HYPERFRAMES_NO_TELEMETRY: "1",
+    HYPERFRAMES_BROWSER_PATH: runtime.browser,
+    HYPERFRAMES_FFMPEG_PATH: runtime.ffmpeg,
+    HYPERFRAMES_FFPROBE_PATH: runtime.ffprobe,
+    TRACK_CONTENT_DESKTOP_RUNTIME_DIR: runtime.root,
+    PRODUCER_MAX_WORKERS: "1",
+    HF_DE_PARALLEL_ROUTER: "false",
+    OMP_NUM_THREADS: "1",
+    MKL_NUM_THREADS: "1",
+    OPENBLAS_NUM_THREADS: "1",
+    NUMEXPR_NUM_THREADS: "1",
+  };
+}
+
+async function verifyRuntimeCapabilities(runtime, signal) {
+  const env = runtimeEnvironment(runtime);
+  const browserVersion = await runProcess(runtime.browser, ["--version"], runtime.root, env, signal, () => {}, 30_000);
+  const ffmpegVersion = await runProcess(runtime.ffmpeg, ["-version"], runtime.root, env, signal, () => {}, 30_000);
+  const ffprobeVersion = await runProcess(runtime.ffprobe, ["-version"], runtime.root, env, signal, () => {}, 30_000);
+  const encoderOutput = await runProcess(runtime.ffmpeg, ["-hide_banner", "-encoders"], runtime.root, env, signal, () => {}, 30_000);
+  const videoEncoder = /\blibx264\b/iu.test(encoderOutput)
+    ? "libx264"
+    : /\blibopenh264\b/iu.test(encoderOutput) ? "libopenh264" : "";
+  if (!/(?:Chrome|Chromium)/iu.test(browserVersion)) fail("Le navigateur livré n’est pas un Chromium local compatible.");
+  if (!videoEncoder || !/\baac\b/iu.test(encoderOutput)) {
+    fail("Le FFmpeg livré doit fournir un encodeur H.264 logiciel (libx264 ou libopenh264) et AAC.");
+  }
+  return {
+    browser: browserVersion.trim().split(/\r?\n/u)[0],
+    ffmpeg: ffmpegVersion.trim().split(/\r?\n/u)[0],
+    ffprobe: ffprobeVersion.trim().split(/\r?\n/u)[0],
+    videoEncoder,
+    videoProfile: videoEncoder === "libopenh264" ? "constrained_baseline" : "high",
+  };
+}
+
+function runProcess(program, args, cwd, env, signal, onLine = () => {}, timeoutMs = 15 * 60_000) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(program, args, {
+        cwd,
+        env: resourceLeaseEnvironment(env),
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    let output = "";
+    let pending = "";
+    let settled = false;
+    let closed = false;
+    let release = () => {};
+    let terminationError = null;
+    const timeout = setTimeout(() => {
+      terminationError = Object.assign(new Error(path.basename(program) + " a dépassé son délai maximal."), { code: "ETIMEDOUT" });
+      terminateProcessTree(child);
+    }, timeoutMs);
+    timeout.unref?.();
+    const abort = () => {
+      if (terminationError) return;
+      terminationError = Object.assign(new Error("Rendu annulé."), { code: "ABORT_ERR" });
+      terminateProcessTree(child);
+    };
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+    const consume = (chunk) => {
+      output += String(chunk);
+      if (output.length > 100_000) output = output.slice(-100_000);
+      pending += String(chunk);
+      const lines = pending.split(/\r?\n/u);
+      pending = lines.pop() || "";
+      for (const line of lines) if (line.trim()) onLine(line.trim());
+    };
+    child.stdout.on("data", consume);
+    child.stderr.on("data", consume);
+    const done = async (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      await release();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    child.once("error", (error) => { void done(error); });
+    child.once("close", (code, childSignal) => {
+      closed = true;
+      if (pending.trim()) onLine(pending.trim());
+      if (terminationError) return void done(terminationError);
+      if (code !== 0) {
+        return void done(new Error(path.basename(program) + " s’est terminé avec "
+          + (code ?? childSignal ?? "une erreur") + " : " + output.trim().slice(-1800)));
+      }
+      return void done(null, output);
+    });
+    if (child.pid) {
+      void registerResourceProcess(child.pid).then((unregister) => {
+        release = unregister;
+        if (closed) void release();
+      }).catch((error) => {
+        terminationError = error;
+        terminateProcessTree(child);
+      });
+    }
+  });
+}
+
+async function probe(runtime, file, signal) {
+  const stdout = await runProcess(runtime.ffprobe, [
+    "-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", file,
+  ], path.dirname(file), runtimeEnvironment(runtime), signal, () => {}, 30_000);
+  try { return JSON.parse(stdout); }
+  catch { fail("FFprobe a renvoyé des données illisibles."); }
+}
+
+function parseRate(value) {
+  const [numerator, denominator] = String(value || "").split("/");
+  const num = Number(numerator);
+  const den = Number(denominator || 1);
+  return Number.isFinite(num) && Number.isFinite(den) && den > 0 ? num / den : 0;
+}
+
+async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFiles, ownedDirectories, tempRoot, hyperframesProject) {
+  const rawIntermediate = path.join(tempRoot, "hyperframes.webm");
+  const rawTemporary = path.join(tempRoot, "render.h264");
+  const mp4Temporary = path.join(tempRoot, "render.mp4");
+  const env = runtimeEnvironment(runtime);
+  const renderArgs = [
+    runtime.engineEntry,
+    "render",
+    "--quality", prepared.isPreview ? "draft" : "standard",
+    "--workers", "1",
+    "--format", "webm",
+    "--output", rawIntermediate,
+  ];
+  emit("progress", { runId: prepared.runId, progress: "HyperFrames prépare le rendu déterministe…" });
+  await runProcess(runtime.node, renderArgs, hyperframesProject, env, signal, (line) => {
+    if (/frame|render|capture|encode|progress/iu.test(line)) {
+      emit("progress", { runId: prepared.runId, progress: line.slice(0, 240) });
+    }
+  });
+  const intermediateInfo = await stat(rawIntermediate);
+  if (!intermediateInfo.isFile() || !intermediateInfo.size || intermediateInfo.size > MAX_RENDER_BYTES) {
+    fail("HyperFrames n’a pas produit un flux WebM local valide.");
+  }
+  emit("progress", { runId: prepared.runId, progress: "FFmpeg encode le flux H.264 Annex B…" });
+  await runProcess(runtime.ffmpeg, [
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+    "-i", rawIntermediate,
+    "-map", "0:v:0", "-an",
+    "-vf", "fps=" + prepared.fpsNum + "/" + prepared.fpsDen + ",format=yuv420p",
+    "-frames:v", String(prepared.frameCount),
+    "-c:v", runtimeVersions.videoEncoder, "-threads", "1",
+    ...(runtimeVersions.videoEncoder === "libx264" ? ["-preset", "medium"] : []),
+    "-profile:v", runtimeVersions.videoProfile,
+    "-pix_fmt", "yuv420p", "-r", prepared.fpsNum + "/" + prepared.fpsDen,
+    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
+    "-f", "h264", rawTemporary,
+  ], prepared.compositionRoot, env, signal);
+  const rawInfo = await stat(rawTemporary);
+  if (!rawInfo.isFile() || !rawInfo.size || rawInfo.size > MAX_RENDER_BYTES) fail("Le flux H.264 brut est absent ou invalide.");
+  const rawSha256 = await hashFile(rawTemporary);
+  await copyFile(rawTemporary, prepared.paths.raw, fsConstants.COPYFILE_EXCL);
+  ownedFiles.add(prepared.paths.raw);
+
+  const probedAudioAssets = new Map();
+  const availableAudioSources = [];
+  for (const source of prepared.audioSources) {
+    const asset = prepared.assets.get(source.assetId);
+    if (!probedAudioAssets.has(source.assetId)) {
+      probedAudioAssets.set(source.assetId, await probe(runtime, asset.path, signal));
+    }
+    const sourceProbe = probedAudioAssets.get(source.assetId);
+    const hasAudioStream = (sourceProbe.streams || []).some((stream) => stream.codec_type === "audio");
+    if (!hasAudioStream && source.sourceKind === "audio") {
+      fail("Le média audio « " + asset.name + " » ne contient pas de piste audio décodable.");
+    }
+    if (!hasAudioStream) continue;
+    availableAudioSources.push({ ...source, path: asset.path });
+  }
+  const audioPlan = buildAudioMixPlan(prepared, availableAudioSources, 1);
+  emit("progress", { runId: prepared.runId, progress: audioPlan.hasAudio
+    ? "FFmpeg synchronise voix, musique et effets…"
+    : "FFmpeg assemble le MP4 avec une piste AAC silencieuse…" });
+  let muxArgs = [
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+    "-f", "h264", "-framerate", prepared.fpsNum + "/" + prepared.fpsDen, "-i", rawTemporary,
+  ];
+  if (audioPlan.hasAudio) {
+    const filterPath = path.join(tempRoot, "audio-mix.filter");
+    await writeFile(filterPath, audioPlan.filterComplex + "\n", { flag: "wx" });
+    muxArgs.push(...audioPlan.inputArgs, "-filter_complex_script", filterPath,
+      "-map", "0:v:0", "-map", "[aout]");
+  } else {
+    muxArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+      "-map", "0:v:0", "-map", "1:a:0");
+  }
+  muxArgs.push(
+    "-c:v", "copy", "-c:a", "aac", "-threads:a", "1", "-b:a", "128k",
+    "-bsf:v", "setts=pts=N*" + prepared.fpsDen + "/(" + prepared.fpsNum + "*TB):dts=N*"
+      + prepared.fpsDen + "/(" + prepared.fpsNum + "*TB):duration=" + prepared.fpsDen + "/(" + prepared.fpsNum + "*TB)",
+    "-video_track_timescale", String(prepared.fpsNum),
+    "-r", prepared.fpsNum + "/" + prepared.fpsDen, "-fps_mode", "cfr",
+    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
+    "-t", String(prepared.durationSeconds), "-movflags", "+faststart",
+    "-metadata", "comment=Track Content HyperFrames Studio",
+    mp4Temporary,
+  );
+  await runProcess(runtime.ffmpeg, muxArgs, prepared.compositionRoot, env, signal, () => {}, 15 * 60_000);
+  await copyFile(mp4Temporary, prepared.paths.output, fsConstants.COPYFILE_EXCL);
+  ownedFiles.add(prepared.paths.output);
+  const outputInfo = await stat(prepared.paths.output);
+  if (!outputInfo.isFile() || !outputInfo.size || outputInfo.size > MAX_RENDER_BYTES) fail("Le MP4 généré est absent ou dépasse la limite de 1 Gio.");
+
+  emit("progress", { runId: prepared.runId, progress: "Vérification FFprobe du MP4 et des codecs…" });
+  const probeJson = await probe(runtime, prepared.paths.output, signal);
+  const video = (probeJson.streams || []).find((stream) => stream.codec_type === "video");
+  const audio = (probeJson.streams || []).find((stream) => stream.codec_type === "audio");
+  const formatNames = String(probeJson.format?.format_name || "").split(",");
+  if (!formatNames.includes("mp4") || !video || !audio
+    || video.codec_name !== "h264" || video.pix_fmt !== "yuv420p"
+    || video.color_primaries !== "bt709" || video.color_transfer !== "bt709" || video.color_space !== "bt709"
+    || audio.codec_name !== "aac" || Number(audio.sample_rate) !== 48_000 || Number(audio.channels) !== 2) {
+    fail("Le MP4 doit contenir une piste H.264 yuv420p BT.709 et une piste AAC stéréo 48 kHz. Relevé : "
+      + JSON.stringify({ formatNames, video: video && {
+        codec: video.codec_name, pixelFormat: video.pix_fmt, colorPrimaries: video.color_primaries,
+        colorTransfer: video.color_transfer, colorSpace: video.color_space,
+      }, audio: audio && {
+        codec: audio.codec_name, sampleRate: audio.sample_rate, channels: audio.channels,
+      }, audioMixSources: audioPlan.tracks.length, streams: (probeJson.streams || []).map((stream) => ({
+        type: stream.codec_type, codec: stream.codec_name, channels: stream.channels, sampleRate: stream.sample_rate,
+      })) }));
+  }
+  validateRenderedDimensions(Number(video.width), Number(video.height), prepared.width, prepared.height, prepared.isPreview, prepared.previewShortSidePx);
+  const actualFrameRate = parseRate(video.avg_frame_rate) || parseRate(video.r_frame_rate);
+  if (Math.abs(actualFrameRate - prepared.fps) > 0.0001) {
+    fail("La cadence MP4 ne correspond pas à la composition (moyenne " + (video.avg_frame_rate || "inconnue")
+      + ", nominale " + (video.r_frame_rate || "inconnue") + ", attendue " + prepared.fpsNum + "/" + prepared.fpsDen + ").");
+  }
+  const reportedFrames = Number(video.nb_read_frames);
+  if (!Number.isSafeInteger(reportedFrames) || reportedFrames !== prepared.frameCount) {
+    fail("Le nombre d’images H.264 ne correspond pas à la plage demandée.");
+  }
+  const outputDuration = validateRenderedDuration(video.duration, probeJson.format?.duration, prepared.durationSeconds, prepared.fps);
+
+  const targetFrames = [];
+  if (prepared.range.frameTimesUs.length) {
+    const framesDirectory = path.join(path.dirname(prepared.paths.output), "frames");
+    await mkdir(framesDirectory);
+    assertInside(prepared.compositionRoot, framesDirectory, "Le dossier des images ciblées");
+    ownedDirectories.add(framesDirectory);
+    for (let index = 0; index < prepared.range.frameTimesUs.length; index += 1) {
+      const timeUs = prepared.range.frameTimesUs[index];
+      const globalFrame = Math.floor(timeUs * prepared.fpsNum / (1_000_000 * prepared.fpsDen));
+      const relativeFrame = globalFrame - prepared.range.frameStart;
+      if (relativeFrame < 0 || relativeFrame >= prepared.frameCount) fail("Une image ciblée tombe hors de la plage rendue.");
+      const framePath = path.join(framesDirectory, "frame-" + String(index + 1).padStart(3, "0") + ".png");
+      const frameTemporary = path.join(tempRoot, "frame-" + String(index + 1).padStart(3, "0") + ".png");
+      await runProcess(runtime.ffmpeg, [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+        "-i", prepared.paths.output,
+        "-vf", "select=eq(n\\," + relativeFrame + ")",
+        "-vsync", "0", "-frames:v", "1", frameTemporary,
+      ], prepared.compositionRoot, env, signal, () => {}, 30_000);
+      await copyFile(frameTemporary, framePath, fsConstants.COPYFILE_EXCL);
+      ownedFiles.add(framePath);
+      const frameInfo = await stat(framePath);
+      if (!frameInfo.isFile() || !frameInfo.size) fail("Une image ciblée du preview est vide.");
+      targetFrames.push({
+        timeUs,
+        frameIndex: relativeFrame,
+        path: framePath,
+        sizeBytes: frameInfo.size,
+        sha256: await hashFile(framePath),
+      });
+    }
+  }
+
+  const currentManifest = await readFile(prepared.manifestPath);
+  if (sha256(currentManifest) !== prepared.manifestSha256) {
+    fail("Le manifeste a changé pendant le rendu; le reçu de révision est refusé.");
+  }
+  const report = {
+    format: "track-content-studio-hyperframes-render",
+    schemaVersion: 1,
+    runId: prepared.runId,
+    projectId: prepared.projectId,
+    compositionId: prepared.compositionId,
+    compositionRevision: Number(prepared.composition.revision),
+    compositionName: String(prepared.composition.name || ""),
+    manifestSha256: prepared.manifestSha256,
+    sourceAssets: prepared.usedAssetIds.map((assetId) => {
+      const asset = prepared.assets.get(assetId);
+      return { assetId, name: String(asset.name || ""), sha256: asset.sha256, sizeBytes: asset.sizeBytes };
+    }),
+    resolution: {
+      width: prepared.width,
+      height: prepared.height,
+      sourceWidth: prepared.sourceWidth,
+      sourceHeight: prepared.sourceHeight,
+      renderScale: prepared.renderScale,
+    },
+    frameRate: { numerator: prepared.fpsNum, denominator: prepared.fpsDen },
+    color: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "limited" },
+    frameCount: prepared.frameCount,
+    durationSeconds: outputDuration,
+    requestedRange: {
+      startUs: prepared.range.requestedStartUs,
+      endUs: prepared.range.requestedEndUs,
+      renderedStartUs: prepared.range.startUs,
+      renderedEndUs: prepared.range.endUs,
+    },
+    targetFrames,
+    engine: {
+      id: "hyperframes",
+      version: EXPECTED_HYPERFRAMES_VERSION,
+      runtime: "local Desktop package",
+      browser: runtimeVersions.browser,
+      compositionId: prepared.compositionId,
+    },
+    renderEngine: "HyperFrames " + EXPECTED_HYPERFRAMES_VERSION + " / packaged Chromium",
+    encoder: {
+      codec: "h264",
+      backend: "FFmpeg " + runtimeVersions.videoEncoder,
+      pixelFormat: video.pix_fmt,
+      profile: video.profile || "",
+      ffmpegVersion: runtimeVersions.ffmpeg,
+      bitstreamFormat: "annexb",
+      intermediateCodec: "webm",
+      audioCodec: "aac",
+      audioSource: audioPlan.hasAudio ? "native audio clips and source-video audio, mixed locally by FFmpeg" : "generated silence",
+    },
+    audioTracks: audioPlan.tracks.map((track) => {
+      const asset = prepared.assets.get(track.assetId);
+      return { ...track, assetName: String(asset?.name || ""), sha256: asset?.sha256 || "" };
+    }),
+    renderedVideo: {
+      path: prepared.paths.output,
+      sizeBytes: outputInfo.size,
+      sha256: await hashFile(prepared.paths.output),
+      codec: video.codec_name,
+      pixelFormat: video.pix_fmt,
+      frameRate: video.avg_frame_rate || video.r_frame_rate,
+    },
+    rawH264: {
+      sizeBytes: rawInfo.size,
+      sha256: rawSha256,
+      codec: "h264",
+      bitstreamFormat: "annexb",
+      profile: video.profile || "",
+    },
+    intermediateWebm: {
+      sizeBytes: intermediateInfo.size,
+      sha256: await hashFile(rawIntermediate),
+    },
+    ffprobeVersion: runtimeVersions.ffprobe,
+    startedAt: prepared.startedAt,
+    completedAt: new Date().toISOString(),
+    status: "completed",
+    supportedFeatures: [
+      "schema 8", "images", "video clips at native speed", "text", "text treatments", "text decorations",
+      "motion elements", "composition keyframes", "audio clips", "audio gain and fades", "audio envelopes",
+      "audio ducking", "token timing", "visible and muted tracks", "preview frame extraction",
+    ],
+  };
+  await writeFile(prepared.paths.report, JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
+  ownedFiles.add(prepared.paths.report);
+  await rm(prepared.paths.raw, { force: true });
+  ownedFiles.delete(prepared.paths.raw);
+  return report;
+}
+
+function readCommands(controller) {
+  const reader = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  reader.on("line", (line) => {
+    let command;
+    try { command = JSON.parse(line); } catch { command = {}; }
+    if (command.type === "cancel") controller.abort();
+  });
+  reader.on("close", () => controller.abort());
+  controller.signal.addEventListener("abort", () => reader.close(), { once: true });
+  return () => reader.close();
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const controller = new AbortController();
+  const stopReadingCommands = readCommands(controller);
+  let prepared = null;
+  let tempRoot = "";
+  let assetServer = null;
+  let succeeded = false;
+  const ownedFiles = new Set();
+  const ownedDirectories = new Set();
+  try {
+    const desktop = resolveDesktopDataRoot();
+    if (!desktop.ready) fail(desktop.reason || "Le stockage Desktop est indisponible.");
+    const composition = JSON.parse(await readFile(args.manifest, "utf8"));
+    const memoryMiB = Number(composition.width) * Number(composition.height) > 2_073_600 ? 3072 : 2304;
+    const resources = { profile: "render", memoryMiB, cpuThreads: 1, locks: ["heavy-render"] };
+    let report;
+    await withResourceLease(resources, async () => {
+      const runtime = await resolvePackagedRuntime();
+      const runtimeVersions = await verifyRuntimeCapabilities(runtime, controller.signal);
+      prepared = await prepare(args, desktop);
+      prepared.runId = args.runId;
+      for (const file of [prepared.paths.raw, prepared.paths.output, prepared.paths.report]) {
+        await assertAbsent(file, "Une sortie du rendu");
+      }
+      const server = await startAssetServer(prepared);
+      assetServer = server.server;
+      const temporary = await createTemporaryProject(prepared, server);
+      tempRoot = temporary.tempRoot;
+      assertInside(prepared.compositionRoot, tempRoot, "Le dossier temporaire HyperFrames");
+      const indexPath = path.join(temporary.project, "index.html");
+      const projectConfigPath = path.join(temporary.project, "hyperframes.json");
+      for (const file of [indexPath, projectConfigPath]) {
+        const info = await lstat(file);
+        if (!info.isFile() || info.isSymbolicLink()) fail("La scène temporaire HyperFrames est invalide.");
+      }
+      const env = runtimeEnvironment(runtime);
+      emit("ready", {
+        runId: args.runId,
+        engine: { id: "hyperframes", version: runtime.version },
+        resolution: { width: prepared.width, height: prepared.height },
+        frameCount: prepared.frameCount,
+        durationSeconds: prepared.durationSeconds,
+        range: prepared.range,
+      });
+      emit("progress", { runId: args.runId, progress: "Vérification locale de la scène HyperFrames…" });
+      await runProcess(runtime.node, [runtime.engineEntry, "check"], temporary.project, env, controller.signal, (line) => {
+        if (line.trim()) emit("progress", { runId: args.runId, progress: line.trim().slice(0, 240) });
+      }, 5 * 60_000);
+      report = await muxAndVerify(
+        prepared, runtime, runtimeVersions, controller.signal, ownedFiles, ownedDirectories, tempRoot, temporary.project,
+      );
+    }, {
+      signal: controller.signal,
+      waitTimeoutMs: 30 * 60_000,
+      onWaiting: () => emit("waiting", { runId: args.runId, message: "Le scheduler attend le verrou heavy-render et les ressources disponibles…" }),
+      onAcquired: () => emit("resource", { runId: args.runId, message: "Verrou heavy-render réservé; un worker est autorisé." }),
+    });
+    succeeded = true;
+    emit("complete", { runId: args.runId, output: prepared.paths.output, report: prepared.paths.report, sha256: report.renderedVideo.sha256 });
+  } catch (error) {
+    controller.abort();
+    for (const file of ownedFiles) {
+      await rm(file, { force: true }).catch(() => undefined);
+    }
+    for (const directory of ownedDirectories) {
+      if (prepared) assertInside(prepared.compositionRoot, directory, "Le dossier des images ciblées", true);
+      await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    }
+    if (tempRoot) await rm(tempRoot, { recursive: true, force: true }).catch(() => undefined);
+    const message = error instanceof Error ? error.message : String(error);
+    emit("error", { runId: args.runId, message });
+    process.exitCode = error?.code === "ABORT_ERR" || message === "Rendu annulé." ? 2 : 1;
+  } finally {
+    assetServer?.close();
+    if (tempRoot) await rm(tempRoot, { recursive: true, force: true }).catch(() => undefined);
+    stopReadingCommands();
+    if (!succeeded) process.exitCode = process.exitCode || 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    emit("error", { message: error instanceof Error ? error.message : String(error) });
+    process.exitCode = 1;
+  });
+}

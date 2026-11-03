@@ -1097,7 +1097,7 @@ impl TrackContentApp {
                 .and_then(|item| item.get("sizeBytes"))
                 .and_then(Value::as_u64)
                 .unwrap_or(u64::MAX);
-            let verified = (|| -> Result<(PathBuf, Vec<u8>, Value, String), String> {
+            let verified = (|| -> Result<(PathBuf, Value, String), String> {
                 let path = local_desktop_artifact_path(storage_ref)?;
                 let (bytes, actual_hash) = read_capcut_file_bounded(
                     &path,
@@ -1123,10 +1123,10 @@ impl TrackContentApp {
                 {
                     return Err("Le rapport détaillé ne correspond pas à l’action ou à la liaison CapCut active.".to_owned());
                 }
-                Ok((path, bytes, report, actual_hash))
+                Ok((path, report, actual_hash))
             })();
             match verified {
-                Ok((path, bytes, report, sha256)) => {
+                Ok((path, report, sha256)) => {
                     let artifact_id = format!("{operation_id}-report");
                     let backup = envelope.get("backup").cloned().unwrap_or(Value::Null);
                     let summary = envelope.get("after").cloned().unwrap_or(Value::Null);
@@ -1449,7 +1449,7 @@ impl TrackContentApp {
         });
     }
 
-    fn load_capcut_preview_textures(&mut self, ctx: &egui::Context) {
+    fn load_capcut_preview_textures(&mut self, _ctx: &egui::Context) {
         let Some((cut, before_path, after_path)) = self.capcut.preview_paths.clone() else {
             return;
         };

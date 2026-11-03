@@ -1,0 +1,255 @@
+{
+  "format": "track-content-studio-review-receipt-v1",
+  "schemaVersion": 1,
+  "status": "in_review",
+  "projectId": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+  "manifestSha256": "b1200f2063d5b66ff2f6d0942c9b350de98c02ea280c31bccdbb62ed2bc9f51e",
+  "inputFingerprint": "04a65bbd1d6f7e5bc9c68a5f4260cfb2d3065086f9feea955304b76eb5aef117",
+  "sceneCount": 0,
+  "frameCount": 0,
+  "videoCount": 1,
+  "boardRevision": 119,
+  "canApprove": true,
+  "approvalCurrent": true,
+  "receipts": [
+    {
+      "key": "video-1",
+      "request_id": "271a7a6f-d807-43d4-890e-c908bf8e624c",
+      "result": {
+        "presented": true,
+        "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+        "render_id": "9ce2ffb5-f42b-4cd9-a18b-da6bd75f74c2",
+        "schema_version": 1,
+        "version": {
+          "artifact_id": null,
+          "codec": "h264",
+          "correction_batch_id": null,
+          "created_at_ms": 1793551192487,
+          "duration_us": 39900000,
+          "fps_den": 1,
+          "fps_num": 60,
+          "frame_count": 2394,
+          "height": 1920,
+          "origin": "agent",
+          "previous_version_id": null,
+          "render_id": "9ce2ffb5-f42b-4cd9-a18b-da6bd75f74c2",
+          "sha256": "44a8da0c714144c792a67bee97e88d229b7d770fd504202c0d3dd123a515405d",
+          "storage_path": "C:\\Users\\kevin\\.track-content/TrackContent/Desktop\\editing-studio\\00000014\\9ce2ffb5-f42b-4cd9-a18b-da6bd75f74c2\\version-0001.mp4",
+          "time_base_den": 60,
+          "time_base_num": 1,
+          "version_id": "6ce618aa-1037-4514-bb06-14f90c387439",
+          "version_number": 1,
+          "width": 1080
+        }
+      }
+    }
+  ],
+  "reveal": {
+    "completed_at_ms": 1793551193277,
+    "effect_verification_required": false,
+    "expires_at_ms": 1793551208096,
+    "request_id": "bab33f24-a010-4611-b8b7-d4c68997c175",
+    "requested_at_ms": 1793551193096,
+    "result": {
+      "ok": true,
+      "value": {
+        "disposition": "deferred",
+        "state": {
+          "browser_discovery": "browser cdp",
+          "browser_profiles": {
+            "active_session_id": "default",
+            "runtime": {
+              "active_page_id": 2,
+              "active_target_id": null,
+              "attempt_log_directory": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\cef-browser\\profile\\attempt-logs\\1793550504231-c67c1fd8-5c0c-42be-844a-9f3157c6a0f8",
+              "background_ready": true,
+              "background_requested": true,
+              "closing_error": null,
+              "controlled": false,
+              "controller_connected": false,
+              "controller_error": null,
+              "controller_target_id": null,
+              "error": null,
+              "generation": 2,
+              "ipc_connected": true,
+              "local_tools_menu_open": false,
+              "occlusion_rect_dip": null,
+              "page_view_attached": true,
+              "pages": [
+                {
+                  "page_id": 1,
+                  "session_id": "default",
+                  "target_id": null,
+                  "title": "Google"
+                },
+                {
+                  "page_id": 2,
+                  "session_id": "default",
+                  "target_id": null,
+                  "title": "Google"
+                }
+              ],
+              "pending_open": false,
+              "pending_snapshot_load": false,
+              "pending_startup_pages": 0,
+              "presentation_evidence": "native_window_state_only",
+              "presentation_phase": "hidden",
+              "presentation_revision": 8,
+              "process_alive": true,
+              "process_id": 25764,
+              "restore_on_next_open": false,
+              "restore_tabs_enabled": true,
+              "restoring": false,
+              "retry_available": false,
+              "runtime_identity": {
+                "cef": "154.0.34",
+                "chromium": "154.0.8037.98",
+                "files": {
+                  "libcef.dll": "66397adf92e7a9265e50d89e14d16fdf00f34b96bec35aca8099e16658e80534",
+                  "track-content-browser.dll": "4402214c854cdf3ae03f926f0631533653e989aa007b085d040365374b0141d8",
+                  "track-content-browser.exe": "cddab4dccb6c4d0ac01416864a9db5a021341514bb66570fa9716ce0a56a935c"
+                },
+                "protocol_version": 7,
+                "root": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\1a17863bb2c19a591784969a04b7d519828f7dac8cd12cabb52adad01a61f095\\runtime\\cef\\154.0.34"
+              },
+              "runtime_identity_validation": "verified",
+              "snapshot_restore_generation": null,
+              "startup_generation": null,
+              "state": "running",
+              "status": "Navigateur intégré · ouvre Flow, puis clique sur Sélectionner les médias.",
+              "tab_actions_locked": false,
+              "tab_lock_reasons": [],
+              "trigger_rect_dip": null,
+              "view_created": true,
+              "viewport_visible": false,
+              "workspace_active": false
+            },
+            "sessions": [
+              {
+                "id": "default",
+                "name": "Personnel"
+              },
+              {
+                "id": "5414d39d-440f-4b6f-a661-9483465e1ad3",
+                "name": "Recherche B-roll"
+              },
+              {
+                "id": "8039679e-14b2-4fe4-80ce-341fbb6e70af",
+                "name": "test"
+              }
+            ],
+            "startup_request": {
+              "address_edited": false,
+              "flow_mode": true,
+              "open_requested": false,
+              "pending_navigation": false,
+              "restore_snapshot_requested": false,
+              "restore_tabs_enabled": true
+            }
+          },
+          "browser_surface": "tools",
+          "browser_workspaces": {
+            "hyperframes_studio": {
+              "checking": false,
+              "connected": true,
+              "error": null,
+              "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+              "starting": false,
+              "url": "http://localhost:13016/#project/hyperframes?v=1&t=0&tab=design&rc=0"
+            },
+            "hyperframes_target_id": "2D2DDAE863456AEE1301C343D0290D7F",
+            "tools": {
+              "document_loaded": true,
+              "project_context_resolved": true,
+              "session_probe": null,
+              "session_ready": true,
+              "status": "Synchronisation des documents avant surface-change…",
+              "url": "http://127.0.0.1:3100/tools?projectId=projet-33d9a771-485a-485a-ad2b-e2cfff921104&tool=reuse"
+            },
+            "tools_target_id": "F1A018013EBEB69A13240B75695ACCC6"
+          },
+          "business_catalog": "agent capabilities",
+          "destination": "browser",
+          "draft_id": "6B51DAEF-6F73-4014-9145-EA874FA6C492",
+          "error": null,
+          "live_contract_revision": 1,
+          "media_import_busy": false,
+          "module_id": null,
+          "notice": "Projet actif : 60 secondes pour commencer · liaison CapCut vérifiée.",
+          "panel": {
+            "dock": "right",
+            "tab": "browser",
+            "visible": false
+          },
+          "pending_browser_surface": null,
+          "pending_destination": "editing-studio",
+          "primary_section_popup_open": false,
+          "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+          "project_title": "60 secondes pour commencer",
+          "reference_id": null,
+          "screen": "browser",
+          "studio": {
+            "approval_current": true,
+            "board_revision": 119,
+            "design_board_columns": 6,
+            "design_board_open": false,
+            "design_revision_id": "8114e4cd-0c5c-46ac-a60f-b0c97a0f570d",
+            "main_view": "video",
+            "project_id": "projet-33d9a771-485a-485a-ad2b-e2cfff921104",
+            "render_id": "",
+            "version_id": "",
+            "view": "video"
+          },
+          "tabs": [
+            {
+              "browser_surface": null,
+              "module_id": null,
+              "reference_id": null,
+              "screen": "editing-studio"
+            },
+            {
+              "browser_surface": null,
+              "module_id": null,
+              "reference_id": null,
+              "screen": "home"
+            },
+            {
+              "browser_surface": "tools",
+              "module_id": null,
+              "reference_id": null,
+              "screen": "browser"
+            }
+          ],
+          "timeline": {
+            "composition_id": null,
+            "dirty": false,
+            "playhead_us": 0,
+            "revision": null,
+            "saving": false,
+            "selected_clip_id": null,
+            "start_seconds": 0,
+            "zoom": 1
+          },
+          "timeline_share_selection": {
+            "enabled": false,
+            "snapshot": null,
+            "targets": []
+          },
+          "viewport": {
+            "height_points": 1032,
+            "pixels_per_point": 1,
+            "width_points": 1920
+          },
+          "worker_active": false
+        }
+      }
+    },
+    "result_state": "completed",
+    "schema_version": 1,
+    "session_id": "57244c64-fcd1-4824-a44a-2ec5cf919551",
+    "session_live": true,
+    "started_at_ms": 1793551193254,
+    "status": "completed"
+  },
+  "completedAt": "2026-11-01T16:39:53.562Z"
+}

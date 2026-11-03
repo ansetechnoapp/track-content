@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { withExpectedProjectContext } from '../agent-control/core.mjs';
+import { defaultAgentCommandTimeoutMs, submit, withExpectedProjectContext } from '../agent-control/core.mjs';
 
 test('a new or malformed command cannot bypass an undeclared context policy', () => {
   assert.throws(() => withExpectedProjectContext({ command: { action: 'future_write' } }, { project_id: 'a' }), /politique/);
   assert.throws(() => withExpectedProjectContext({ command: { action: 'input' }, expected_project_id: 42 }, { project_id: 'a' }), /chaîne/);
+});
+
+test('native command timeouts stay inside the Desktop contract bounds', async () => {
+  await assert.rejects(submit('unused.exe', {}, { timeoutMs: 999 }), /timeoutMs doit être compris/u);
+  await assert.rejects(submit('unused.exe', {}, { timeoutMs: 60_001 }), /timeoutMs doit être compris/u);
+});
+
+test('cold CEF startup has a bounded 180-second budget for Studio previews only', () => {
+  assert.equal(defaultAgentCommandTimeoutMs({ command: { action: 'studio_preview' } }), 180_000);
+  assert.equal(defaultAgentCommandTimeoutMs({ command: { action: 'studio_proposal_preview' } }), 180_000);
+  assert.equal(defaultAgentCommandTimeoutMs({ command: { action: 'canvas_renderer_acquire' } }), 15_000);
+  assert.equal(defaultAgentCommandTimeoutMs({ command: { action: 'studio_reveal' } }), 15_000);
+  assert.equal(defaultAgentCommandTimeoutMs({}), 15_000);
 });
 
 const inputCommand = (overrides = {}) => ({
@@ -48,6 +61,13 @@ test('explicit project commands keep their own targets instead of inheriting the
   for (const command of [
     { action: 'select_project', project_id: 'project-b' },
     { action: 'studio_reveal', project_id: 'project-b', view: 'design' },
+    { action: 'studio_timeline', project_id: 'project-b', composition_id: 'composition-b' },
+    { action: 'studio_preview', project_id: 'project-b', composition_id: 'composition-b', expected_revision: 1, start_us: 0, end_us: 1_000_000 },
+    { action: 'studio_proposal_preview', project_id: 'project-b', composition_id: 'composition-b', expected_revision: 1, set_id: 'set-b', proposal_id: 'proposal-b', start_us: 0, end_us: 1_000_000 },
+    { action: 'canvas_renderer_acquire', project_id: 'project-b', lease_id: 'lease-b', owner_run_id: 'run-b' },
+    { action: 'canvas_renderer_authorize', project_id: 'project-b', lease_id: 'lease-b', owner_run_id: 'run-b', url: 'http://127.0.0.1:8080/?runId=run-b&token=test' },
+    { action: 'canvas_renderer_quarantine', project_id: 'project-b', lease_id: 'lease-b', owner_run_id: 'run-b' },
+    { action: 'canvas_renderer_release', project_id: 'project-b', lease_id: 'lease-b', owner_run_id: 'run-b' },
   ]) {
     const input = { command };
     const request = withExpectedProjectContext(input, { project_id: 'project-a' });

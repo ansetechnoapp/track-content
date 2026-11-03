@@ -27,6 +27,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
+    thread,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -47,6 +48,18 @@ use windows_sys::Win32::{
 const MAX_QUEUED_EVENTS: usize = 256;
 const STARTUP_IPC_TIMEOUT: Duration = Duration::from_secs(90);
 
+fn authenticated_hello_matches(
+    schema_version: u32,
+    received_token: &str,
+    process_id: u32,
+    expected_token: &str,
+    expected_pid: u32,
+) -> bool {
+    schema_version == PROTOCOL_VERSION
+        && received_token == expected_token
+        && process_id == expected_pid
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RuntimeIdentity {
@@ -54,11 +67,16 @@ pub(super) struct RuntimeIdentity {
     pub cef: String,
     pub chromium: String,
     pub protocol_version: u32,
+    /// Read from the runtime manifest, but kept out of the shared session
+    /// record so older Desktop builds can still deserialize that record.
+    #[serde(default, skip_serializing)]
+    pub offscreen_renderer: bool,
     pub hashes: std::collections::BTreeMap<String, String>,
 }
 
 static RUNTIME_IDENTITY: std::sync::OnceLock<Result<RuntimeIdentity, String>> =
     std::sync::OnceLock::new();
+static RUNTIME_VALIDATION_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn hash_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path)
@@ -92,6 +110,10 @@ fn validate_runtime(root: &Path) -> Result<RuntimeIdentity, String> {
         .and_then(|value| u32::try_from(value).ok());
     let cef = manifest.get("cef").and_then(serde_json::Value::as_str);
     let chromium = manifest.get("chromium").and_then(serde_json::Value::as_str);
+    let offscreen_renderer = manifest
+        .get("offscreen_renderer")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     let codec_distribution = manifest
         .get("cef_distribution")
         .and_then(serde_json::Value::as_str);
@@ -159,6 +181,7 @@ fn validate_runtime(root: &Path) -> Result<RuntimeIdentity, String> {
         cef: cef.unwrap_or_default().to_owned(),
         chromium: chromium.unwrap_or_default().to_owned(),
         protocol_version: protocol_version.unwrap_or_default(),
+        offscreen_renderer,
         hashes,
     })
 }
@@ -205,6 +228,28 @@ pub(super) fn runtime_identity() -> Result<&'static RuntimeIdentity, String> {
         })
         .as_ref()
         .map_err(Clone::clone)
+}
+
+/// Start the first CEF integrity check off the UI thread. `libcef.dll` can be
+/// hundreds of MiB, so synchronously hashing it while opening a surface can
+/// starve egui and its live-agent heartbeat long enough to expire the session.
+pub(super) fn request_runtime_validation() {
+    if RUNTIME_IDENTITY.get().is_some()
+        || RUNTIME_VALIDATION_REQUESTED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return;
+    }
+    if thread::Builder::new()
+        .name("cef-runtime-validation".into())
+        .spawn(|| {
+            let _ = runtime_identity();
+        })
+        .is_err()
+    {
+        RUNTIME_VALIDATION_REQUESTED.store(false, Ordering::Release);
+    }
 }
 
 /// Read the completed verification without starting the potentially expensive
@@ -486,6 +531,7 @@ impl Component {
             restore_plan,
             false,
             None,
+            false,
         )
     }
 
@@ -495,6 +541,7 @@ impl Component {
         profile: PathBuf,
         url: String,
         surface_policy: SurfacePolicy,
+        offscreen_renderer_enabled: bool,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         Self::start_with_options(
             parent_window,
@@ -507,6 +554,7 @@ impl Component {
             None,
             true,
             Some(surface_policy),
+            offscreen_renderer_enabled,
         )
     }
 
@@ -521,6 +569,7 @@ impl Component {
         restore_plan: Option<(Vec<PageState>, usize)>,
         hide_chrome: bool,
         surface_policy: Option<SurfacePolicy>,
+        offscreen_renderer_enabled: bool,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         let executable = executable()?;
         let attempt_log_directory = new_attempt_log_directory(&profile)?;
@@ -554,6 +603,7 @@ impl Component {
                     active_index: *active_index,
                 }),
             hide_chrome,
+            offscreen_renderer_enabled,
             surface_policy,
         };
         let config_path = profile.join(format!("component-{}.json", uuid::Uuid::new_v4()));
@@ -621,6 +671,10 @@ impl Component {
                 &mut child, &alive, error,
             ));
         }
+        // Publish the identity before the helper is resumed. The listener thread
+        // is already accepting connections, so it must never observe a live helper
+        // while the expected PID is still zero.
+        expected_pid.store(pid, Ordering::Release);
         if let Err(error) = job.resume_initial_thread(&child) {
             return Err(browser_job::terminate_spawned_child(
                 &mut child, &alive, error,
@@ -632,7 +686,6 @@ impl Component {
             ));
         }
         config_file._job = Some(job);
-        expected_pid.store(pid, Ordering::Release);
         Ok((
             Self {
                 pid,
@@ -1023,6 +1076,12 @@ impl Component {
                 Event::PresentationChanged { .. } | Event::PresentationError { .. } => {}
                 Event::Closed => self.window = None,
                 Event::Error { message } => return Err(message),
+                event @ Event::OffscreenRendererAuthorizationResult { .. } => {
+                    if self.surface_events.len() >= 64 {
+                        self.surface_events.pop_front();
+                    }
+                    self.surface_events.push_back(event);
+                }
                 Event::Hello { .. } => {}
             }
         }
@@ -1225,14 +1284,31 @@ fn communicate(
                     }
                     hello.push(byte[0]);
                 }
-                if matches!(serde_json::from_slice::<Event>(&hello),Ok(Event::Hello { schema_version:PROTOCOL_VERSION,token:ref proof,process_id }) if proof == &token && process_id == pid)
-                {
-                    ipc_connected.store(true, Ordering::Release);
-                    if close_requested {
-                        pending.clear();
-                        pending.push(Command::Close);
+                let candidate_addr = candidate.peer_addr().ok();
+                match serde_json::from_slice::<Event>(&hello) {
+                    Ok(Event::Hello { schema_version, token: proof, process_id }) => {
+                        let schema_matches = schema_version == PROTOCOL_VERSION;
+                        let token_matches = proof == token;
+                        let pid_matches = process_id == pid;
+                        if authenticated_hello_matches(
+                            schema_version,
+                            &proof,
+                            process_id,
+                            &token,
+                            pid,
+                        ) {
+                            eprintln!("Browser IPC: authenticated Hello accepted from {candidate_addr:?} (pid={process_id}, schema={schema_version}).");
+                            ipc_connected.store(true, Ordering::Release);
+                            if close_requested {
+                                pending.clear();
+                                pending.push(Command::Close);
+                            }
+                            break candidate;
+                        }
+                        eprintln!("Browser IPC: rejected Hello from {candidate_addr:?} (schema={schema_version}, schema_matches={schema_matches}, pid={process_id}, expected_pid={pid}, pid_matches={pid_matches}, token_matches={token_matches}).");
                     }
-                    break candidate;
+                    Ok(_) => eprintln!("Browser IPC: rejected non-Hello message from {candidate_addr:?} during handshake."),
+                    Err(error) => eprintln!("Browser IPC: rejected malformed Hello from {candidate_addr:?}: {error}"),
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -1320,7 +1396,8 @@ fn write_command(socket: &mut TcpStream, command: &Command) -> Result<(), String
 mod tests {
     use super::protocol::PROTOCOL_VERSION;
     use super::{
-        Command, Event, communicate, hash_file, new_attempt_log_directory, validate_runtime,
+        Command, Event, authenticated_hello_matches, communicate, hash_file,
+        new_attempt_log_directory, validate_runtime,
     };
     use std::{
         fs,
@@ -1334,6 +1411,40 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    #[test]
+    fn authenticated_hello_requires_matching_schema_token_and_pid() {
+        let token = "private-test-token";
+        let pid = 42;
+        assert!(authenticated_hello_matches(
+            PROTOCOL_VERSION,
+            token,
+            pid,
+            token,
+            pid
+        ));
+        assert!(!authenticated_hello_matches(
+            PROTOCOL_VERSION + 1,
+            token,
+            pid,
+            token,
+            pid
+        ));
+        assert!(!authenticated_hello_matches(
+            PROTOCOL_VERSION,
+            "wrong-token",
+            pid,
+            token,
+            pid
+        ));
+        assert!(!authenticated_hello_matches(
+            PROTOCOL_VERSION,
+            token,
+            pid + 1,
+            token,
+            pid
+        ));
+    }
 
     #[test]
     fn each_browser_attempt_gets_a_distinct_preserved_log_directory() {
@@ -1374,9 +1485,9 @@ mod tests {
                 serde_json::Value::String(hash_file(&root.join(name)).expect("hash component")),
             );
         }
-        let manifest = serde_json::json!({
+        let mut manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 7,
+            "protocol_version": 8,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",
@@ -1392,7 +1503,24 @@ mod tests {
         )
         .expect("write manifest");
 
-        assert!(validate_runtime(&root).is_ok());
+        let identity = validate_runtime(&root).expect("validate the legacy CEF runtime");
+        assert!(!identity.offscreen_renderer);
+        manifest["offscreen_renderer"] = serde_json::Value::Bool(true);
+        fs::write(
+            root.join("runtime.json"),
+            serde_json::to_vec(&manifest).expect("encode capable runtime manifest"),
+        )
+        .expect("write capable runtime manifest");
+        let capable_identity =
+            validate_runtime(&root).expect("validate explicitly capable runtime");
+        assert!(capable_identity.offscreen_renderer);
+        assert!(
+            serde_json::to_value(capable_identity)
+                .expect("serialize compatible session runtime identity")
+                .get("offscreen_renderer")
+                .is_none(),
+            "a newer Desktop must not add the experimental capability to the shared session record"
+        );
         fs::write(root.join("track-content-browser.dll"), b"mixed component")
             .expect("change synthetic component");
         assert!(

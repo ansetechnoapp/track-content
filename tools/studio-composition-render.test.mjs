@@ -15,16 +15,26 @@ import {
   isSupportedCompositionSchemaVersion,
   parseAudioAnalysis,
   parseStreamFrameRate,
+  renderOutputDimensions,
   resolveTextAudioAnchorTimeUs,
-  selectH264Encoder,
   validateVideoTrackOverlaps,
+  validateCompositionReadiness,
+  validateCompositionExportReadiness,
+  validateCompositionRenderCompatibility,
 } from "./studio-composition-render.mjs";
 import {
-  appendIvfChunk,
+  appendH264Chunk,
   createStateSignal,
+  hasAnnexBStartCode,
+  isBaselineH264Codec,
   rendererManifest,
+  rendererTargetMatchesMode,
   validateRendererReceipt,
 } from "./studio-composition-render-browser.mjs";
+import {
+  validateRenderSourceDimensions,
+  validateRenderedDimensions,
+} from "./render-dimensions.mjs";
 
 test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(4), true);
@@ -33,11 +43,238 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(1), true);
   assert.equal(isSupportedCompositionSchemaVersion(5), true);
   assert.equal(isSupportedCompositionSchemaVersion(6), true);
-  assert.equal(isSupportedCompositionSchemaVersion(7), false);
+  assert.equal(isSupportedCompositionSchemaVersion(7), true);
+  assert.equal(isSupportedCompositionSchemaVersion(8), true);
+  assert.equal(isSupportedCompositionSchemaVersion(9), false);
+});
+
+test("Pixi renderer compatibility accepts supported motion while Studio export stays fail-closed", () => {
+  assert.doesNotThrow(() => validateCompositionRenderCompatibility({
+    schema_version: 7,
+    sequences: [],
+  }));
+  assert.doesNotThrow(() => validateCompositionRenderCompatibility({
+    schema_version: 8,
+    render_engine: "pixi_webcodecs",
+    text_audio: { motion_elements: [] },
+  }));
+  assert.throws(() => validateCompositionRenderCompatibility({
+    schema_version: 8,
+    render_engine: "hyperframes",
+  }), /n’est pas raccordé à PixiJS/u);
+  const accent = {
+    element_id: "accent-1",
+    anchor: { kind: "time", start_us: 0, end_us: 1_000_000 },
+    style: { kind: "accent", shape: "line", color_hex: "#ffffff", thickness_px: 2, length_percent: 20 },
+    keys: [],
+  };
+  const motionComposition = {
+    schema_version: 8,
+    render_engine: "pixi_webcodecs",
+    text_audio: { motion_elements: [accent] },
+  };
+  // This checks only JS renderer compatibility and budget validation. It does
+  // not prove the native Studio export path, which stays blocked until a full
+  // Pixi/WebGL 2/WebCodecs visual render has been captured and verified.
+  assert.doesNotThrow(() => validateCompositionRenderCompatibility(motionComposition));
+  assert.doesNotThrow(() => validateCompositionReadiness(motionComposition, { preview: true }));
+  assert.throws(() => validateCompositionReadiness(motionComposition), /validation visuelle de bout en bout du parcours PixiJS\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateCompositionExportReadiness(motionComposition), /validation visuelle de bout en bout du parcours PixiJS\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateCompositionRenderCompatibility({
+    schema_version: 8,
+    render_engine: "pixi_webcodecs",
+    text_audio: { motion_elements: Array.from({ length: 257 }, (_, index) => ({ ...accent, element_id: "accent-" + index })) },
+  }), /256 éléments/u);
+  assert.throws(() => validateCompositionRenderCompatibility({
+    schema_version: 8,
+    render_engine: "pixi_webcodecs",
+    text_audio: { motion_elements: [{ ...accent, style: { kind: "checklist", items: Array(25).fill({ text: "ligne" }) } }] },
+  }), /24 lignes/u);
+  assert.throws(() => validateCompositionRenderCompatibility({
+    schema_version: 9,
+    render_engine: "pixi_webcodecs",
+  }), /version de composition/u);
+});
+
+test("the Pixi motion node ceiling counts all three base display objects and audio anchors", () => {
+  const context = {};
+  const motionSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/creative-motion-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(motionSource, context);
+  const checklist = {
+    style: { kind: "checklist", items: Array.from({ length: 24 }, () => ({ text: "Étape" })) },
+  };
+  const badge = { style: { kind: "badge" } };
+  const atBoundary = [
+    ...Array.from({ length: 13 }, () => checklist),
+    ...Array.from({ length: 12 }, () => badge),
+  ];
+  assert.equal(context.StudioCreativeMotion.activeMotionRenderNodes(atBoundary), 1023);
+  assert.throws(() => context.StudioCreativeMotion.activeMotionRenderNodes([
+    ...Array.from({ length: 13 }, () => checklist),
+    ...Array.from({ length: 20 }, () => badge),
+  ]), /budget de 1024 objets PixiJS/u);
+
+  const interval = context.StudioCreativeMotion.intervalFor({
+    anchor: { kind: "clip", clip_id: "audio-clip", offset_us: 0 },
+  }, {
+    videoClips: [], imageClips: [], textClips: [],
+    audioClips: [{ id: "audio-clip", startUs: 2_000_000, durationUs: 1_000_000 }],
+    textAudio: { passages: [] },
+  });
+  assert.equal(interval.targetKind, "audio");
+  assert.equal(interval.startUs, 2_000_000);
+  assert.equal(interval.endUs, 3_000_000);
+});
+
+test("creative cost profiles enforce active motion and depth limits", () => {
+  const context = {};
+  const motionSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/creative-motion-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(motionSource, context);
+  const motion = context.StudioCreativeMotion;
+  assert.deepEqual({ ...motion.limitsForProfile("light") }, {
+    profile: "light", maxActiveElements: 24, maxRenderNodes: 192, maxDepthTextLayers: 2,
+  });
+  assert.deepEqual({ ...motion.limitsForProfile("balanced") }, {
+    profile: "balanced", maxActiveElements: 64, maxRenderNodes: 512, maxDepthTextLayers: 4,
+  });
+  assert.equal(motion.activeMotionRenderNodes(Array.from({ length: 64 }, () => ({ style: { kind: "accent" } })), motion.limitsForProfile("balanced")), 192);
+  assert.throws(() => motion.activeMotionRenderNodes(
+    Array.from({ length: 65 }, () => ({ style: { kind: "accent" } })),
+    motion.limitsForProfile("balanced"),
+  ), /64 éléments visibles/u);
+  assert.throws(() => motion.renderNodesForElement(
+    { style: { kind: "depth_text", depth_px: 3 } },
+    motion.limitsForProfile("light"),
+  ), /limite la profondeur typographique à 2 couches/u);
+  assert.throws(() => motion.limitsForProfile("unknown"), /profil de coût.*inconnu/u);
+});
+
+test("the local Pixi composition renderer draws an active motion accent", () => {
+  const context = {};
+  const motionSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/creative-motion-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(motionSource, context);
+  class Container {
+    constructor() {
+      this.children = [];
+      this.position = { set(x, y) { this.x = x; this.y = y; } };
+      this.scale = { set(x, y) { this.x = x; this.y = y; } };
+    }
+    addChild(...children) { this.children.push(...children); }
+    removeChild(child) { this.children = this.children.filter((item) => item !== child); }
+    sortChildren() {}
+  }
+  class Graphics {
+    constructor() { this.strokes = []; }
+    clear() { return this; }
+    moveTo() { return this; }
+    lineTo() { return this; }
+    stroke(style) { this.strokes.push(style); return this; }
+  }
+  const composition = {
+    width: 1080,
+    height: 1920,
+    fpsNum: 30,
+    fpsDen: 1,
+    videoClips: [],
+    imageClips: [],
+    textClips: [],
+    audioClips: [],
+    textAudio: {
+      passages: [],
+      motionElements: [{
+        elementId: "active-accent",
+        anchor: { kind: "time", startUs: 0, endUs: 1_000_000 },
+        style: { kind: "accent", shape: "line", colorHex: "#FFD93D", thicknessPx: 4, lengthPercent: 30 },
+        xPercent: 50,
+        yPercent: 50,
+        keys: [],
+      }],
+    },
+  };
+  const stage = new Container();
+  const renderer = context.StudioCreativeMotion.create(
+    { Container, Graphics },
+    stage,
+    () => composition,
+    () => [],
+    new Map(),
+    new Map(),
+  );
+  renderer.update(500_000);
+  assert.equal(stage.children.length, 1);
+  assert.equal(stage.children[0].children[0].strokes.length, 1);
+});
+
+test("Pixi preview composes frames, badges, checklists, accents and depth text", () => {
+  const context = {};
+  const motionSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/creative-motion-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(motionSource, context);
+  class Container {
+    constructor() {
+      this.children = [];
+      this.position = { set(x, y) { this.x = x; this.y = y; } };
+      this.scale = { set(x, y) { this.x = x; this.y = y; } };
+      this.skew = { set(x, y) { this.x = x; this.y = y; } };
+    }
+    addChild(...children) { this.children.push(...children); }
+    removeChild(child) { this.children = this.children.filter((item) => item !== child); }
+    sortChildren() {}
+  }
+  class Graphics {
+    constructor() { this.operations = []; }
+    clear() { this.operations.push("clear"); return this; }
+    roundRect() { this.operations.push("roundRect"); return this; }
+    circle() { this.operations.push("circle"); return this; }
+    moveTo() { return this; }
+    lineTo() { return this; }
+    fill() { this.operations.push("fill"); return this; }
+    stroke() { this.operations.push("stroke"); return this; }
+  }
+  class TextStyle { constructor(options) { Object.assign(this, options); } }
+  class Text {
+    constructor({ text, style }) {
+      this.text = text;
+      this.style = style;
+      this.width = String(text).length * Number(style.fontSize) * 0.55;
+      this.height = Number(style.fontSize);
+      this.anchor = { set(x, y) { this.x = x; this.y = y; } };
+      this.position = { set(x, y) { this.x = x; this.y = y; } };
+    }
+  }
+  const elements = [
+    { elementId: "frame", anchor: { kind: "time", startUs: 0, endUs: 1_000_000 }, style: { kind: "frame", colorHex: "#FFFFFF", widthPx: 3, paddingPx: 12, radiusPx: 8 } },
+    { elementId: "badge", anchor: { kind: "time", startUs: 0, endUs: 1_000_000 }, style: { kind: "badge", text: "01", colorHex: "#FFD93D", textColorHex: "#101014", fontSizePx: 24, paddingPx: 8, radiusPx: 6, corner: "top_left" } },
+    { elementId: "checklist", anchor: { kind: "time", startUs: 0, endUs: 1_000_000 }, style: { kind: "checklist", items: [{ text: "Préparer" }, { text: "Filmer" }], marker: "number", textColorHex: "#FFFFFF", fontSizePx: 20, rowGapPx: 4 } },
+    { elementId: "accent", anchor: { kind: "time", startUs: 0, endUs: 1_000_000 }, style: { kind: "accent", shape: "bracket", colorHex: "#FF6B6B", thicknessPx: 3, lengthPercent: 25 } },
+    { elementId: "depth", anchor: { kind: "time", startUs: 0, endUs: 1_000_000 }, style: { kind: "depth_text", text: "Résultat", colorHex: "#FFFFFF", extrusionColorHex: "#3D8BFD", fontSizePx: 44, depthPx: 3, rotationXDeg: 5, rotationYDeg: 8 } },
+  ];
+  const composition = {
+    width: 1080, height: 1920, fpsNum: 30, fpsDen: 1,
+    videoClips: [], imageClips: [], textClips: [], audioClips: [],
+    textAudio: { passages: [], motionElements: elements },
+  };
+  const stage = new Container();
+  const renderer = context.StudioCreativeMotion.create(
+    { Container, Graphics, Text, TextStyle },
+    stage,
+    () => composition,
+    () => [],
+    new Map(),
+    new Map(),
+  );
+  renderer.update(500_000);
+  assert.equal(stage.children.length, elements.length);
+  const graphics = stage.children.map((root) => root.children[0]);
+  assert.ok(graphics[0].operations.includes("stroke"));
+  assert.ok(graphics[1].operations.includes("fill"));
+  assert.ok(graphics[3].operations.includes("stroke"));
+  assert.equal(stage.children[2].children[1].children.length, 2);
+  assert.equal(stage.children[4].children[1].children.length, 4);
 });
 
 test("export audio filtering follows track mute state and clip overrides", () => {
   const isMuted = createTrackMutePredicate({
+    source_audio_muted_clip_ids: ["video-ab"],
     tracks: [
       { track_id: "music", muted: true },
       { trackId: "voice", muted: false },
@@ -46,6 +283,9 @@ test("export audio filtering follows track mute state and clip overrides", () =>
   assert.equal(isMuted({ track_id: "music" }), true);
   assert.equal(isMuted({ trackId: "voice" }), false);
   assert.equal(isMuted({ track_id: "voice", muted: true }), true);
+  assert.equal(isMuted({ clip_id: "video-ab", track_id: "footage" }), true);
+  assert.equal(isMuted({ clip_id: "ordinary-video", track_id: "footage" }), false);
+  assert.equal(isMuted({ clip_id: "voice-1", track_id: "voice" }), false);
 });
 
 test("frame-rate verification falls back to the MP4 nominal cadence when average cadence is absent", () => {
@@ -74,8 +314,70 @@ test("preview ranges align to composition frames and keep targeted times in the 
   }), /plage du preview/u);
 });
 
-test("the renderer receipt must come from the verified CEF WebGL2 and WebCodecs surface", () => {
+test("previews preserve aspect ratio within even dimensions and cap their short side at 360 px", () => {
+  assert.deepEqual(renderOutputDimensions(1080, 1920, true), {
+    width: 360,
+    height: 640,
+    scale: 1 / 3,
+  });
+  assert.deepEqual(renderOutputDimensions(1920, 1080, true), {
+    width: 640,
+    height: 360,
+    scale: 1 / 3,
+  });
+  const nearPortrait = renderOutputDimensions(1000, 700, true);
+  assert.deepEqual({ width: nearPortrait.width, height: nearPortrait.height }, { width: 514, height: 360 });
+  assert.ok(nearPortrait.scale <= 1);
+  assert.deepEqual(renderOutputDimensions(1000, 700, false), {
+    width: 1000,
+    height: 700,
+    scale: 1,
+  });
+});
+
+test("small even preview sources stay native-sized and encoded dimensions are verified", () => {
+  for (const dimensions of [{ width: 240, height: 426 }, { width: 256, height: 144 }]) {
+    assert.deepEqual(renderOutputDimensions(dimensions.width, dimensions.height, true), {
+      ...dimensions,
+      scale: 1,
+    });
+    assert.deepEqual(validateRenderSourceDimensions(dimensions.width, dimensions.height), dimensions);
+    assert.equal(validateRenderedDimensions(
+      dimensions.width, dimensions.height, dimensions.width, dimensions.height, true,
+    ), true);
+  }
+
+  assert.deepEqual(validateRenderSourceDimensions(241, 426), { width: 241, height: 426 });
+  assert.deepEqual(renderOutputDimensions(1081, 1921, true), {
+    width: 360,
+    height: 640,
+    scale: 360 / 1081,
+  });
+  assert.throws(() => validateRenderSourceDimensions(0, 426), /entiers/u);
+  assert.throws(() => validateRenderSourceDimensions(8194, 2160), /entiers/u);
+  assert.throws(() => renderOutputDimensions(1081, 1921, false), /paires/u);
+  assert.throws(() => validateRenderedDimensions(361, 640, 360, 640, true), /paires/u);
+  assert.throws(() => validateRenderedDimensions(360, 640, 640, 360, true), /ne correspond pas/u);
+  assert.throws(() => validateRenderedDimensions(640, 640, 640, 640, true), /petit côté/u);
+});
+
+test("extreme portrait previews fail when uniform scaling would put one side below 2 px", () => {
+  assert.throws(
+    () => renderOutputDimensions(2, 8192, true),
+    /ratio source tout en gardant au moins 2 px par côté/u,
+  );
+});
+
+test("extreme landscape previews fail when uniform scaling would put one side below 2 px", () => {
+  assert.throws(
+    () => renderOutputDimensions(8192, 2, true),
+    /ratio source tout en gardant au moins 2 px par côté/u,
+  );
+});
+
+test("the renderer receipt is bound to one verified CEF mode and composition revision", () => {
   const prepared = {
+    composition: { project_id: "project-1", composition_id: "composition-1", revision: 8 },
     frameCount: 12,
     width: 576,
     height: 1024,
@@ -86,6 +388,11 @@ test("the renderer receipt must come from the verified CEF WebGL2 and WebCodecs 
   const receipt = {
     surface: "tools_cef",
     backend: "webgl2",
+    visibilityState: "visible",
+    projectId: "project-1",
+    compositionId: "composition-1",
+    compositionRevision: 8,
+    runId: "run-1",
     pixiVersion: "8.19.0",
     frameCount: 12,
     width: 576,
@@ -94,18 +401,40 @@ test("the renderer receipt must come from the verified CEF WebGL2 and WebCodecs 
     fpsDen: 1,
     startUs: 500_000,
     endUs: 1_000_000,
-    codec: "vp8",
-    encoder: { codec: "vp8" },
+    codec: "h264",
+    bitstreamFormat: "annexb",
+    encoder: { codec: "avc1.42001E", avc: { format: "annexb" } },
   };
-  assert.equal(validateRendererReceipt(receipt, prepared), receipt);
-  assert.throws(() => validateRendererReceipt({ ...receipt, surface: "studio_webview2" }, prepared), /CEF\/WebGL 2\/WebCodecs/u);
-  assert.throws(() => validateRendererReceipt({ ...receipt, endUs: 1_000_001 }, prepared), /CEF\/WebGL 2\/WebCodecs/u);
+  for (const mode of ["tools_iframe", "cef_osr"]) {
+    const surface = mode === "cef_osr" ? "canvas_renderer_cef" : "tools_cef";
+    assert.equal(validateRendererReceipt({ ...receipt, surface, renderMode: mode }, prepared, "run-1", mode).renderMode, mode);
+  }
+  assert.throws(() => validateRendererReceipt({ ...receipt, renderMode: "tools_iframe" }, prepared, "run-1", "cef_osr"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, projectId: "project-2", renderMode: "tools_iframe" }, prepared, "run-1", "tools_iframe"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, runId: "run-2", renderMode: "cef_osr" }, prepared, "run-1", "cef_osr"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, surface: "studio_webview2", renderMode: "tools_iframe" }, prepared, "run-1", "tools_iframe"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, endUs: 1_000_001, renderMode: "tools_iframe" }, prepared, "run-1", "tools_iframe"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.throws(() => validateRendererReceipt({ ...receipt, renderMode: "unexpected" }, prepared, "run-1", "unexpected"), /CEF\/WebGL 2\/WebCodecs/u);
+  assert.equal(rendererTargetMatchesMode("tools_iframe", "tools-target", "tools-target"), true);
+  assert.equal(rendererTargetMatchesMode("cef_osr", "osr-target", "tools-target"), true);
+  assert.equal(rendererTargetMatchesMode("tools_iframe", "osr-target", "tools-target"), false);
+  assert.equal(rendererTargetMatchesMode("cef_osr", "tools-target", "tools-target"), false);
+  assert.equal(rendererTargetMatchesMode("unexpected", "tools-target", "tools-target"), false);
 });
 
 test("renderer manifests preserve text clip track order for overlay rendering", () => {
+  const motionAccent = {
+    element_id: "motion-accent",
+    anchor: { kind: "time", start_us: 1_000_000, end_us: 2_000_000, offset_us: 0 },
+    style: { kind: "accent", shape: "line", color_hex: "#FFD93D", thickness_px: 4, length_percent: 30 },
+    x_percent: 50,
+    y_percent: 50,
+    keys: [{ property: "reveal_progress", frame: 0, value: 0, interpolation: "linear" }],
+  };
   const manifest = rendererManifest({
     tracks: [{ track_id: "video" }, { track_id: "titles" }],
     video_clips: [{ clip_id: "video-clip", asset_id: "video-asset", track_id: "video" }],
+    text_audio: { motion_elements: [motionAccent] },
     text_clips: [{
       clip_id: "title", track_id: "titles", text: "Écoutez…",
       start_us: 1_800_000, duration_us: 3_000_000,
@@ -117,11 +446,15 @@ test("renderer manifests preserve text clip track order for overlay rendering", 
   assert.equal(manifest.video_clips[0].track_index, 0);
   assert.equal(manifest.text_clips[0].track_index, 1);
   assert.equal(manifest.duration_us, 4_800_000);
+  assert.deepEqual(manifest.text_audio.motion_elements, [motionAccent]);
 
   const context = { window: {} };
   const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
   vm.runInNewContext(rendererSource, context);
-  assert.equal(context.window.TCCompositionRenderer.normalizeComposition(manifest).durationUs, 4_800_000);
+  const normalized = context.window.TCCompositionRenderer.normalizeComposition(manifest);
+  assert.equal(normalized.durationUs, 4_800_000);
+  assert.equal(normalized.textAudio.motionElements[0].elementId, "motion-accent");
+  assert.equal(normalized.textAudio.motionElements[0].keys[0].property, "reveal_progress");
 
   const anchoredAudioDuration = rendererManifest({
     tracks: [], video_clips: [], text_clips: [], image_clips: [], audio_clips: [],
@@ -154,40 +487,92 @@ test("renderer normalization applies visibility and mute state from each track",
   assert.equal(normalized.tracks[1].locked, true);
 });
 
-test("the CEF renderer emits a valid IVF header for deterministic VP8 frames", () => {
+test("renderer keeps A/B source-audio mute separate from independent track audio", () => {
   const context = { window: {} };
   const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
   vm.runInNewContext(rendererSource, context);
-  const header = Buffer.from(context.window.TCCompositionRenderer.makeIvfHeader(576, 1024, 24, 1, 144));
-  assert.equal(header.length, 32);
-  assert.equal(header.toString("ascii", 0, 4), "DKIF");
-  assert.equal(header.readUInt16LE(6), 32);
-  assert.equal(header.toString("ascii", 8, 12), "VP80");
-  assert.equal(header.readUInt16LE(12), 576);
-  assert.equal(header.readUInt16LE(14), 1024);
-  assert.equal(header.readUInt32LE(16), 24);
-  assert.equal(header.readUInt32LE(20), 1);
-  assert.equal(header.readUInt32LE(24), 144);
+  const normalized = context.window.TCCompositionRenderer.normalizeComposition({
+    width: 1280,
+    height: 720,
+    duration_us: 3_000_000,
+    source_audio_muted_clip_ids: ["video-ab"],
+    tracks: [{ locked: false, visible: true, muted: false }],
+    video_clips: [{ clip_id: "video-ab", track_index: 0, start_us: 0, duration_us: 3_000_000 }],
+    audio_clips: [{ clip_id: "voice", track_index: 0, start_us: 0, duration_us: 3_000_000 }],
+  });
+
+  assert.equal(normalized.videoClips[0].sourceAudioMuted, true);
+  assert.equal(normalized.videoClips[0].muted, false);
+  assert.equal(normalized.audioClips[0].muted, false);
+  assert.equal(
+    context.window.TCCompositionRenderer.videoSourceAudioMuted(normalized.videoClips[0]),
+    true,
+  );
+  assert.equal(
+    context.window.TCCompositionRenderer.videoSourceAudioMuted({ muted: true, sourceAudioMuted: false }),
+    true,
+  );
+  assert.equal(
+    context.window.TCCompositionRenderer.videoSourceAudioMuted({ muted: false, sourceAudioMuted: false }),
+    false,
+  );
 });
 
-test("the first uploaded VP8 chunk appends after the reserved IVF header", async () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "studio-ivf-upload-"));
-  const rawPath = path.join(directory, "render.ivf");
-  const header = Buffer.from("DKIF-header");
-  const firstChunk = Buffer.from([0x11, 0x22, 0x33]);
+test("the CEF H.264 upload accepts Annex B start codes and rejects length-prefixed data", () => {
+  assert.equal(hasAnnexBStartCode(Buffer.from([0, 0, 0, 1, 0x67])), true);
+  assert.equal(hasAnnexBStartCode(Buffer.from([0, 0, 1, 0x67])), true);
+  assert.equal(hasAnnexBStartCode(Buffer.from([0, 0, 0, 5, 0x67])), false);
+  assert.equal(hasAnnexBStartCode(Buffer.from([0, 0, 1])), false);
+  assert.equal(isBaselineH264Codec("avc1.42001E"), true);
+  assert.equal(isBaselineH264Codec("avc1.420034"), true);
+  assert.equal(isBaselineH264Codec("avc1.640034"), false);
+  assert.equal(isBaselineH264Codec("avc1.4200FF"), false);
+});
+
+test("the CEF renderer probes only the declared H.264 Baseline Annex B configuration", async () => {
+  const context = {
+    window: {},
+    VideoEncoder: { isConfigSupported: async (config) => ({ supported: true, config }) },
+  };
+  const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(rendererSource, context);
+  const config = await context.window.TCCompositionRenderer.probeH264Encoder(640, 360, 30);
+  assert.equal(config.codec, "avc1.42001e");
+  assert.equal(config.avc.format, "annexb");
+  assert.equal(config.width, 640);
+  assert.equal(config.height, 360);
+  assert.equal(context.window.TCCompositionRenderer.baselineH264Codec(1920, 1080, 30), "avc1.420028");
+  assert.equal(context.window.TCCompositionRenderer.baselineH264Codec(3840, 2160, 60), "avc1.420034");
+  assert.throws(
+    () => context.window.TCCompositionRenderer.baselineH264Codec(641, 360, 30),
+    /dimensions ou la cadence/u,
+  );
+  context.VideoEncoder.isConfigSupported = async (candidate) => ({ supported: false, config: candidate });
+  await assert.rejects(
+    context.window.TCCompositionRenderer.probeH264Encoder(640, 360, 30),
+    /ne peut pas encoder .* en H\.264 Baseline Annex B/u,
+  );
+});
+
+test("the first uploaded H.264 chunk appends to an empty Annex B stream", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "studio-h264-upload-"));
+  const rawPath = path.join(directory, "render.h264");
+  const firstChunk = Buffer.from([0, 0, 0, 1, 0x67, 0x64, 0, 0, 0, 1, 0x65]);
+  const nextChunk = Buffer.from([0, 0, 0, 1, 0x41]);
   try {
-    writeFileSync(rawPath, header, { flag: "wx" });
-    await appendIvfChunk(rawPath, firstChunk);
-    assert.deepEqual(readFileSync(rawPath), Buffer.concat([header, firstChunk]));
+    writeFileSync(rawPath, Buffer.alloc(0), { flag: "wx" });
+    await appendH264Chunk(rawPath, firstChunk);
+    await appendH264Chunk(rawPath, nextChunk);
+    assert.deepEqual(readFileSync(rawPath), Buffer.concat([firstChunk, nextChunk]));
   } finally {
     const tempRoot = `${path.resolve(tmpdir())}${path.sep}`;
     const resolvedDirectory = path.resolve(directory);
-    assert.ok(resolvedDirectory.startsWith(tempRoot), "temporary IVF fixture stays under os.tmpdir()");
+    assert.ok(resolvedDirectory.startsWith(tempRoot), "temporary H.264 fixture stays under os.tmpdir()");
     rmSync(resolvedDirectory, { recursive: true, force: true });
   }
 });
 
-test("render state notifications can be re-armed after the IVF upload completes", async () => {
+test("render state notifications can be re-armed after the H.264 upload completes", async () => {
   let state = createStateSignal();
   const uploadSignal = state;
   uploadSignal.resolve();
@@ -205,34 +590,19 @@ test("render state notifications can be re-armed after the IVF upload completes"
   assert.notEqual(uploadSignal.promise, state.promise);
 });
 
-test("the local H.264 conversion selects a bundled software encoder", () => {
-  assert.deepEqual(selectH264Encoder(" V....D libopenh264 OpenH264\n"), { name: "libopenh264", mode: "bitrate" });
-  assert.deepEqual(selectH264Encoder(" V....D libopenh264 OpenH264\n V....D libx264 H.264\n"), {
-    name: "libx264", mode: "crf", quality: 16, preset: "veryfast",
-  });
-  assert.throws(() => selectH264Encoder(" V....D h264_mf Media Foundation\n"), /ni libx264 ni libopenh264/u);
-});
-
-test("the packaged FFmpeg converts a VP8 IVF stream into a complete H.264 stream", {
+test("the packaged FFmpeg can probe and fully decode an Annex B H.264 stream", {
   skip: !existsSync(new URL("../native/track-content-desktop/runtime/ffmpeg.exe", import.meta.url)),
 }, () => {
   const ffmpeg = fileURLToPath(new URL("../native/track-content-desktop/runtime/ffmpeg.exe", import.meta.url));
   const ffprobe = fileURLToPath(new URL("../native/track-content-desktop/runtime/ffprobe.exe", import.meta.url));
   const temp = mkdtempSync(path.join(tmpdir(), "tc-text-audio-codec-"));
-  const ivf = path.join(temp, "sample.ivf");
   const h264 = path.join(temp, "sample.h264");
   try {
-    const input = spawnSync(ffmpeg, [
+    const encoded = spawnSync(ffmpeg, [
       "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x0f4a42:s=360x360:r=12:d=1",
-      "-frames:v", "12", "-c:v", "libvpx", "-deadline", "realtime", "-b:v", "1000000", "-an", "-f", "ivf", ivf,
+      "-frames:v", "12", "-c:v", "libopenh264", "-b:v", "1000000", "-pix_fmt", "yuv420p", "-an", "-f", "h264", h264,
     ], { encoding: "utf8", timeout: 30_000 });
-    assert.equal(input.status, 0, input.stderr || input.error?.message || "VP8 fixture generation failed");
-    const converted = spawnSync(ffmpeg, [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", ivf,
-      "-map", "0:v:0", "-an", "-frames:v", "12", "-c:v", "libopenh264",
-      "-rc_mode", "bitrate", "-b:v", "1000000", "-pix_fmt", "yuv420p", "-f", "h264", h264,
-    ], { encoding: "utf8", timeout: 30_000 });
-    assert.equal(converted.status, 0, converted.stderr || converted.error?.message || "VP8-to-H.264 conversion failed");
+    assert.equal(encoded.status, 0, encoded.stderr || encoded.error?.message || "H.264 fixture generation failed");
     const probe = spawnSync(ffprobe, [
       "-v", "error", "-f", "h264", "-framerate", "12", "-count_frames",
       "-show_entries", "stream=codec_name,width,height,nb_read_frames", "-of", "json", h264,
@@ -252,30 +622,24 @@ test("the packaged FFmpeg converts a VP8 IVF stream into a complete H.264 stream
   }
 });
 
-test("the packaged FFmpeg mux preserves a 30 fps composition cadence", {
+test("the packaged FFmpeg stream-copies Annex B H.264 with explicit 30 fps timestamps into MP4", {
   skip: !existsSync(new URL("../native/track-content-desktop/runtime/ffmpeg.exe", import.meta.url)),
 }, () => {
   const ffmpeg = fileURLToPath(new URL("../native/track-content-desktop/runtime/ffmpeg.exe", import.meta.url));
   const ffprobe = fileURLToPath(new URL("../native/track-content-desktop/runtime/ffprobe.exe", import.meta.url));
   const temp = mkdtempSync(path.join(tmpdir(), "tc-text-audio-mux-"));
-  const ivf = path.join(temp, "sample.ivf");
-  const intermediate = path.join(temp, "sample.mkv");
+  const h264 = path.join(temp, "sample.h264");
   const mp4 = path.join(temp, "sample.mp4");
   try {
-    const input = spawnSync(ffmpeg, [
+    const encoded = spawnSync(ffmpeg, [
       "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x0f4a42:s=360x360:r=30:d=6",
-      "-frames:v", "180", "-c:v", "libvpx", "-deadline", "realtime", "-b:v", "4000000", "-an", "-f", "ivf", ivf,
+      "-frames:v", "180", "-c:v", "libopenh264", "-b:v", "4000000", "-pix_fmt", "yuv420p", "-an", "-f", "h264", h264,
     ], { encoding: "utf8", timeout: 30_000 });
-    assert.equal(input.status, 0, input.stderr || input.error?.message || "VP8/IVF cadence fixture generation failed");
-    const converted = spawnSync(ffmpeg, [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", ivf,
-      "-map", "0:v:0", "-an", "-frames:v", "180", "-c:v", "libopenh264", "-rc_mode", "bitrate",
-      "-b:v", "4000000", "-pix_fmt", "yuv420p", "-f", "matroska", intermediate,
-    ], { encoding: "utf8", timeout: 30_000 });
-    assert.equal(converted.status, 0, converted.stderr || converted.error?.message || "30 fps H.264 conversion failed");
+    assert.equal(encoded.status, 0, encoded.stderr || encoded.error?.message || "30 fps H.264 fixture generation failed");
     const muxed = spawnSync(ffmpeg, [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", intermediate,
-      "-map", "0:v:0", "-an", "-c:v", "copy", "-r", "30/1", "-fps_mode", "cfr", "-t", "6", mp4,
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "h264", "-framerate", "30/1", "-i", h264,
+      "-map", "0:v:0", "-an", "-c:v", "copy", "-bsf:v", "setts=pts=N/(30*TB):dts=N/(30*TB):duration=1/(30*TB)",
+      "-video_track_timescale", "30", "-r", "30/1", "-fps_mode", "cfr", "-t", "6", mp4,
     ], { encoding: "utf8", timeout: 30_000 });
     assert.equal(muxed.status, 0, muxed.stderr || muxed.error?.message || "30 fps MP4 mux failed");
     const probe = spawnSync(ffprobe, [
@@ -484,7 +848,11 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   let renderCalls = 0;
 
   class Container {
-    constructor() { this.children = []; }
+    constructor() {
+      this.children = [];
+      this.scale = { x: 1, y: 1, set(x, y = x) { this.x = x; this.y = y; } };
+      this.position = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } };
+    }
     addChild(child) { this.children.push(child); return child; }
     addChildAt(child, index) { this.children.splice(index, 0, child); return child; }
     removeChild(child) { this.children = this.children.filter((item) => item !== child); }
@@ -604,10 +972,13 @@ test("a seek renders simultaneous videos as separate layers", async () => {
     textClips: [],
     audioClips: [],
     keyframes: [],
-  });
+  }, 0, { width: 320, height: 180, scale: 0.5 });
 
   const result = await renderer.seekAndRender(2_000_000);
 
+  assert.equal(result.width, 320);
+  assert.equal(result.height, 180);
+  assert.equal(renderer.app.stage.children[0].scale.x, 0.5);
   assert.equal(videos.length, 2);
   assert.equal(sprites.length, 3);
   assert.deepEqual(sprites.map((sprite) => sprite.visible), [true, true, true]);

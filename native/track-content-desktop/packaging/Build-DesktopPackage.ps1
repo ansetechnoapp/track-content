@@ -90,12 +90,12 @@ foreach ($cefFile in $cefFiles) {
 }
 $cefManifestPath = Join-Path $cefRuntimeRoot 'runtime.json'
 $cefManifest = Get-Content -LiteralPath $cefManifestPath -Raw | ConvertFrom-Json
-if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 7 -or
+if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 8 -or
     $cefManifest.cef -ne $cefVersion -or $cefManifest.chromium -ne '154.0.8037.98' -or
     $cefManifest.architecture -ne 'x64' -or $cefManifest.sandbox -ne 'cef_bootstrap' -or
     $cefManifest.proprietary_codecs -ne $true -or $cefManifest.ffmpeg_branding -ne 'Chrome' -or
     ([string]$cefManifest.cef_distribution) -notlike 'cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal*') {
-    throw "Manifeste CEF incompatible : protocole 6, runtime schema 2 et codecs H.264/AAC requis dans $cefManifestPath."
+    throw "Manifeste CEF incompatible : protocole 8, runtime schema 2 et codecs H.264/AAC requis dans $cefManifestPath."
 }
 foreach ($cefName in @('track-content-browser.exe', 'track-content-browser.dll', 'libcef.dll')) {
     $expectedHash = [string]$cefManifest.files.$cefName
@@ -292,8 +292,9 @@ try {
     if ($hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1' -or
         $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1' -or
         $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1' -or
+        $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1' -or
         $hyperframesCli -match 'mod\.checkForUpdate\(\)\.catch\(\(\) => null\)') {
-        throw 'HyperFrames doit embarquer ses polices, son moteur hors ligne et le délai de détection GPU adapté à Windows.'
+        throw 'HyperFrames doit embarquer ses correctifs hors ligne, le délai GPU adapté à Windows et le masquage de la console de prévisualisation.'
     }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repoRoot 'pnpm-lock.yaml') -Destination $stage
@@ -404,12 +405,17 @@ try {
         'native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json',
         'tools/agent-script-registry.mjs',
         'tools/studio-composition-render.mjs',
+        'tools/studio-hyperframes-composition-render.mjs',
+        'tools/studio-hyperframes-scene.mjs',
+        'tools/studio-hyperframes-audio.mjs',
         'tools/studio-composition-render-browser.mjs',
         'tools/studio-composition-render-client.js',
         'tools/studio-composition-render-page.html',
         'tools/canvas-desktop-browser.mjs',
         'tools/hyperframes-native-runner.mjs',
         'tools/hyperframes-project.mjs',
+        'tools/render-dimensions.mjs',
+        'tools/render-duration.mjs',
         'tools/desktop-data-root.mjs',
         'tools/hyperframes-render-resources.mjs',
         'tools/resource-scheduler.mjs',
@@ -420,7 +426,9 @@ try {
         'native/track-content-desktop/renderer-runtime/build.mjs',
         'native/track-content-desktop/src/editing_studio/pixi-studio.bundle.js',
         'native/track-content-desktop/src/editing_studio/composition-renderer.js',
+        'native/track-content-desktop/src/editing_studio/creative-motion-renderer.js',
         'native/track-content-desktop/src/editing_studio/player.html',
+        'native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json',
         'tools/project-dossier-manager.mjs',
         'tools/project-dossier-desktop-runner.mjs',
         'tools/motion-template-desktop-runner.mjs',

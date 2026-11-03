@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1032" viewBox="0 0 1920 1032">
+  <!-- Deterministic proposal overlay over baseline-live.png. -->
+  <!-- Replace A/B badges and their letters with the existing clip-label background. -->
+  <g>
+    <rect x="807" y="913" width="25" height="23" fill="#071012"/>
+    <rect x="1246" y="913" width="25" height="23" fill="#071012"/>
+  </g>
+  <!-- Preserve the existing share action and expose the retained target count outside the tracks. -->
+  <g>
+    <rect x="1702" y="131" width="195" height="29" rx="6" fill="#24242b" stroke="#3b3b44"/>
+    <text x="1714" y="150" fill="#dddddf" font-family="Segoe UI, Arial, sans-serif" font-size="12">Partager cette sélection · 2</text>
+  </g>
+</svg>

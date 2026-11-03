@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use crate::terminal::{ManagedProcessHandle, ManagedProcessSpec};
 use eframe::egui;
 #[cfg(windows)]
 mod project_context;
@@ -7,7 +9,7 @@ use serde::Deserialize;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::Command;
 #[cfg(windows)]
 use std::sync::Arc;
 #[cfg(windows)]
@@ -571,8 +573,7 @@ pub struct Workspace {
     session_ready: bool,
     session_instance_id: Option<String>,
     owner_key: Option<String>,
-    manager: Option<Child>,
-    manager_control: Option<ChildStdin>,
+    manager: Option<ManagedProcessHandle>,
     session_probe_cancel: Option<Arc<AtomicBool>>,
     session_probe_generation: u64,
     document_load_finished: bool,
@@ -655,7 +656,6 @@ impl Default for Workspace {
             session_instance_id: None,
             owner_key: None,
             manager: None,
-            manager_control: None,
             session_probe_cancel: None,
             session_probe_generation: 0,
             document_load_finished: false,
@@ -870,14 +870,13 @@ impl Workspace {
         if self.session_auto_restart_count >= MAX_SESSION_AUTO_RESTARTS {
             return Err("Le nombre maximal de relances automatiques est atteint.".to_owned());
         }
-        let Some(control) = self.manager_control.as_mut() else {
+        let Some(control) = self.manager.as_ref() else {
             return Err(
                 "Le canal de contrôle du superviseur local n’est plus disponible.".to_owned(),
             );
         };
         control
-            .write_all(b"{\"schema_version\":1,\"command\":\"restart-app\"}\n")
-            .and_then(|()| control.flush())
+            .send_line("{\"schema_version\":1,\"command\":\"restart-app\"}")
             .map_err(|error| {
                 format!("Impossible de demander une relance au superviseur : {error}")
             })?;
@@ -1136,6 +1135,7 @@ impl Workspace {
         frame: &eframe::Frame,
         visible: bool,
         rect: Option<egui::Rect>,
+        terminal: &mut crate::terminal::Workspace,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
         self.poll_cef_events(host);
@@ -1163,7 +1163,7 @@ impl Workspace {
                 self.document_load_finished = false;
                 self.view_suspended = true;
             }
-            if let Err(error) = self.start_session() {
+            if let Err(error) = self.start_session(ctx, terminal) {
                 self.set_status(StatusSeverity::Error, error);
             }
         }
@@ -1340,7 +1340,11 @@ impl Workspace {
             });
     }
 
-    fn start_session(&mut self) -> Result<(), String> {
+    fn start_session(
+        &mut self,
+        ctx: &egui::Context,
+        terminal: &mut crate::terminal::Workspace,
+    ) -> Result<(), String> {
         if self.manager.is_some() {
             if self.session_probe_cancel.is_some() {
                 self.set_status(
@@ -1404,23 +1408,16 @@ impl Workspace {
             "[desktop] démarrage d’une nouvelle tâche Tools (session {session_id})"
         )
         .map_err(|error| format!("Impossible d’initialiser le journal de session : {error}"))?;
+        drop(log_file);
         self.session_log_path = Some(log_path.clone());
         self.session_log_tail.clear();
         self.session_log_error = None;
         self.session_log_refreshed_at = None;
         self.session_probe_status = Some("Attente de la réponse /api/desktop/session…".to_owned());
-        let mut command = Command::new(&node);
-        command
-            .arg(root.join("tools/dev-local.mjs"))
-            .arg("--desktop-managed")
-            .current_dir(&root)
-            .env("TRACK_APP_PORT", "3100")
-            .env("TRACK_DESKTOP_SESSION_ID", &session_id)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(
-                log_file.try_clone().map_err(|error| error.to_string())?,
-            ))
-            .stderr(Stdio::from(log_file));
+        let mut env = vec![
+            ("TRACK_APP_PORT".into(), "3100".into()),
+            ("TRACK_DESKTOP_SESSION_ID".into(), session_id.clone().into()),
+        ];
         if node.is_file() {
             let mut paths = vec![node.parent().unwrap_or(&root).to_path_buf()];
             paths.extend(std::env::split_paths(
@@ -1429,20 +1426,29 @@ impl Workspace {
             let path = std::env::join_paths(paths).map_err(|error| {
                 format!("Impossible de préparer PATH pour les outils locaux : {error}")
             })?;
-            command.env("PATH", path);
+            env.push(("PATH".into(), path));
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        let mut manager = command.spawn().map_err(|error| {
-            format!(
-                "Impossible de lancer la session locale avec {} : {error}",
-                node.display()
+        let manager = terminal
+            .start_managed_process_tab(
+                ctx,
+                ManagedProcessSpec {
+                    label: "Outils web · superviseur Node".to_owned(),
+                    executable: node.clone(),
+                    args: vec![
+                        root.join("tools/dev-local.mjs").into_os_string(),
+                        "--desktop-managed".into(),
+                    ],
+                    cwd: root,
+                    env,
+                    log_path: Some(log_path.clone()),
+                },
             )
-        })?;
-        self.manager_control = manager.stdin.take();
+            .map_err(|error| {
+                format!(
+                    "Impossible de lancer la session locale avec {} dans le Terminal intégré : {error}",
+                    node.display()
+                )
+            })?;
         self.manager = Some(manager);
         self.session_ready = false;
         self.session_started_at = Some(Instant::now());
@@ -1639,19 +1645,13 @@ impl Workspace {
     }
 
     fn poll_manager(&mut self) {
-        let result = match self.manager.as_mut().map(Child::try_wait) {
-            Some(Ok(Some(status))) => Some(status.to_string()),
-            Some(Ok(None)) | None => None,
-            Some(Err(error)) => {
-                self.set_status(StatusSeverity::Error, format!(
-                    "Impossible de vérifier le superviseur local; son handle reste conservé et sera contrôlé à nouveau : {error}"
-                ));
-                return;
-            }
-        };
+        let result = self
+            .manager
+            .as_ref()
+            .and_then(ManagedProcessHandle::exit_code)
+            .map(|code| format!("code {code}"));
         if let Some(result) = result {
             self.manager.take();
-            self.manager_control.take();
             self.invalidate_session_probe();
             self.session_ready = false;
             self.session_started_at = None;
@@ -2349,9 +2349,8 @@ mod lifecycle_ack_tests {
 impl Drop for Workspace {
     fn drop(&mut self) {
         self.invalidate_session_probe();
-        if let Some(mut control) = self.manager_control.take() {
-            let _ = control.write_all(b"{\"schema_version\":1,\"command\":\"shutdown\"}\n");
-            let _ = control.flush();
+        if let Some(control) = self.manager.as_ref() {
+            let _ = control.send_line("{\"schema_version\":1,\"command\":\"shutdown\"}");
         }
     }
 }
@@ -2456,6 +2455,7 @@ impl Workspace {
         _frame: &eframe::Frame,
         _visible: bool,
         _rect: Option<egui::Rect>,
+        _terminal: &mut crate::terminal::Workspace,
         _host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) {
     }

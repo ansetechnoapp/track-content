@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "source": "editing-studio/text-audio-creative-catalog",
+  "directions": [
+    {
+      "direction_id": "dynamique",
+      "title": "Dynamique",
+      "summary": "Rythme rapide, entrées franches, accents saturés : pour les accroches, les listes percutantes et les transitions énergiques.",
+      "default_engine": "pixi_webcodecs",
+      "palette": ["#6C5CE7", "#FF6B6B", "#FFD93D", "#101014"],
+      "typography": {
+        "font_weight": 800,
+        "line_height": 1.05,
+        "letter_spacing_px": -0.5,
+        "title_size_px": 120,
+        "subtitle_size_px": 54
+      },
+      "motion": {
+        "entry_recipe": "slide",
+        "exit_recipe": "fade",
+        "tempo": "quick"
+      }
+    },
+    {
+      "direction_id": "epuree",
+      "title": "Épurée",
+      "summary": "Fond calme, typographie généreuse, révélations lentes : pour la lisibilité des sous-titres et la confiance pédagogique.",
+      "default_engine": "pixi_webcodecs",
+      "palette": ["#1B1B22", "#F5F5F7", "#7A7A8C", "#3D8BFD"],
+      "typography": {
+        "font_weight": 600,
+        "line_height": 1.25,
+        "letter_spacing_px": 0,
+        "title_size_px": 96,
+        "subtitle_size_px": 44
+      },
+      "motion": {
+        "entry_recipe": "fade",
+        "exit_recipe": "fade",
+        "tempo": "measured"
+      }
+    },
+    {
+      "direction_id": "cinematique",
+      "title": "Cinématique",
+      "summary": "Profondeur typographique, mouvements amples, ombres portées : pour les cartons de chapitre et les révélations de titre.",
+      "default_engine": "hyperframes",
+      "palette": ["#0B0B10", "#E8E4D8", "#C9A227", "#511E1E"],
+      "typography": {
+        "font_weight": 700,
+        "line_height": 1.1,
+        "letter_spacing_px": 1.5,
+        "title_size_px": 128,
+        "subtitle_size_px": 48
+      },
+      "motion": {
+        "entry_recipe": "word_reveal",
+        "exit_recipe": "fade",
+        "tempo": "slow"
+      }
+    }
+  ],
+  "packs": [
+    {
+      "pack_id": "dynamique-titres-listes",
+      "direction_id": "dynamique",
+      "title": "Titres et listes percutants",
+      "summary": "Titre plein cadre, sous-titre bref, checklist d'entrée séquencée et badge d'accent.",
+      "elements": [
+        {
+          "kind": "depth_text",
+          "label": "Titre en profondeur",
+          "note": "Entrée glissée avec légère extrusion, sortie rapide vers la gauche."
+        },
+        {
+          "kind": "badge",
+          "label": "Badge d'accent",
+          "note": "Apparaît sur le mot accentué du passage, couleur de la palette secondaire."
+        },
+        {
+          "kind": "checklist",
+          "label": "Checklist séquencée",
+          "note": "Trois à cinq lignes révélées l'une après l'autre, marqueur visible."
+        },
+        {
+          "kind": "accent",
+          "label": "Soulignement vif",
+          "note": "Trait épais sous le mot clé, tracé progressif sur deux à quatre frames."
+        }
+      ]
+    },
+    {
+      "pack_id": "epuree-lecture",
+      "direction_id": "epuree",
+      "title": "Lecture épurée",
+      "summary": "Sous-titres sobres, cadre discret, badge d'étape : le texte porte le message, la décoration suit.",
+      "elements": [
+        {
+          "kind": "frame",
+          "label": "Cadre discret",
+          "note": "Encadre la zone de texte avec un fond semi-opaque et des coins doux."
+        },
+        {
+          "kind": "badge",
+          "label": "Badge d'étape",
+          "note": "Numéro d'étape en coin supérieur gauche, sortie avec le passage."
+        },
+        {
+          "kind": "accent",
+          "label": "Trait de ponctuation",
+          "note": "Courte barre sous les mots forts, disparition avec le passage."
+        }
+      ]
+    },
+    {
+      "pack_id": "cinematique-chapitre",
+      "direction_id": "cinematique",
+      "title": "Chapitre cinématique",
+      "summary": "Titre profond avec extrusion, sortie par fondu long, filet doré et cadre noir.",
+      "elements": [
+        {
+          "kind": "depth_text",
+          "label": "Carton de chapitre",
+          "note": "Perspective marquée, extrusion sombre, entrée par rotation lente et sortie fondue."
+        },
+        {
+          "kind": "frame",
+          "label": "Cadre noir",
+          "note": "Liseré épais autour du carton, remplissage sombre semi-opaque."
+        },
+        {
+          "kind": "accent",
+          "label": "Filet doré",
+          "note": "Ligne horizontale sous le titre, extensible de gauche à droite."
+        }
+      ]
+    }
+  ],
+  "demos": [
+    {
+      "demo_id": "demo-dynamique-hook",
+      "pack_id": "dynamique-titres-listes",
+      "title": "Accroche puis liste",
+      "summary": "Titre plein cadre, puis checklist de trois lignes et badge final. Scène synthétique rendue à la demande.",
+      "duration_us": 6000000,
+      "synthetic": true
+    },
+    {
+      "demo_id": "demo-epuree-explication",
+      "pack_id": "epuree-lecture",
+      "title": "Explication pas à pas",
+      "summary": "Sous-titre permanent, badge d'étape et trait de ponctuation sur trois mots forts. Scène synthétique rendue à la demande.",
+      "duration_us": 8000000,
+      "synthetic": true
+    },
+    {
+      "demo_id": "demo-cinematique-revelation",
+      "pack_id": "cinematique-chapitre",
+      "title": "Révélation de chapitre",
+      "summary": "Carton de titre en profondeur, filet doré, sortie fondue vers la suite. Scène synthétique rendue à la demande.",
+      "duration_us": 7000000,
+      "synthetic": true
+    }
+  ]
+}

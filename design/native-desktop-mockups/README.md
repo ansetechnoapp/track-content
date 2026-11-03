@@ -1,5 +1,31 @@
 # Maquettes de Track Content Desktop
 
+## Système créatif Texte & audio — 2 novembre 2026
+
+[Capture utilisateur, maquettes, intégration et preuves post-build](studio-text-audio-creative-system-2026-11-01/README.md) : la structure garde script / aperçu partagé / inspecteur / propositions au-dessus de la partition. Les profils et sept groupes créatifs sont intégrés; les captures post-build montrent les états synthétiques A/B/C en large et compact, avec leurs limites de validation.
+
+## Sélecteur de composition à une seule option — 2 novembre 2026
+
+[Maquettes du bandeau et contrat fonctionnel](studio-composition-selector-single-option-2026-11-02/README.md) : le nom reste visible sans flèche quand le projet contient au plus un montage; le ComboBox reste disponible à partir de deux compositions.
+
+## Désactivation de la sélection de passages — 2 novembre 2026
+
+[Capture live, maquette pré-code et contrat d’implémentation](timeline-share-selection-deactivation-2026-11-02/README.md) : le mode inactif retire les repères de partage posés sur les clips, conserve la composition et rend les gestes usuels; le nombre de cibles gardées apparaît sur **Partager cette sélection**.
+
+## Assembler A/B dans Montage vidéo — 2 novembre 2026
+
+[Proposition corrigée, capture native actuelle et deux états](studio-ab-montage-video-replacement-2026-11-02/README.md) : les occurrences A et B remplacent leur paire adjacente dans la séquence active, en blocs fixes de trois secondes, avec restauration en un seul **Annuler**. L'ancienne idée d'une nouvelle séquence reste archivée dans [l'exploration précédente](studio-ab-montage-video-concept-2026-11-02/README.md).
+
+**Suivi — accès dans la barre de timeline :** [maquettes avant/après et contrat](studio-ab-toolbar-access-2026-11-02/README.md). Le bouton reste à côté de **Sélection de passages**; le panneau A/B est absent au repos et apparaît pendant l'opération.
+
+## Exploration A/B dans Timeline — remplacée le 2 novembre 2026
+
+[Ancienne proposition conservée pour l'historique](studio-ab-timeline-concept-2026-11-02/README.md) : cette destination a été remplacée par **Montage vidéo** après la précision de l'utilisateur.
+
+## Bibliothèque à 50 % de la largeur du Studio — 1er novembre 2026
+
+[Capture de référence, maquette déterministe et vérification post-build](library-half-width-2026-11-01/README.md) : le tiroir **Bibliothèque** prend la moitié de la largeur du Studio et suit les redimensionnements de la fenêtre.
+
 ## Navigation par onglets compacte — 31 octobre 2026
 
 [Capture de départ, maquette de l’Option 1 et état de validation](workspace-tab-option1-compact-2026-10-31/README.md) : capsule active légère, onglets inactifs avec retour de survol, libellés sur une ligne et fermeture compacte.
@@ -63,6 +89,8 @@ La [V2 corrigée, ses trois états, les comparaisons côte à côte, la relectur
 ## Studio de montage — séparateur de timeline pleine largeur — 29 octobre 2026
 
 La [maquette et la spécification](studio-timeline-full-width-2026-10-29/README.md) intègrent le séparateur pleine largeur à la bordure de la timeline avec une poignée plus discrète; le dock droit reste inchangé.
+
+Le [suivi du 2 novembre](studio-timeline-full-width-divider-2026-10-29/gap-followup-2026-11-02/README.md) réduit l'espace vertical au-dessus de la timeline à l'espacement normal du layout; les captures large et compacte confirment l'absence de chevauchement.
 
 ## Sélection de passages à partager — 28 octobre 2026
 
@@ -715,3 +743,7 @@ La [fiche fonctionnelle, la proposition pré-code et le suivi des vérifications
 ## Deux éditeurs synchronisés — 30 octobre 2026
 
 [Contrat, maquettes et première implémentation](studio-dual-editors-2026-10-30/README.md) : Montage vidéo possède un ordre narratif explicite qui reflow les débuts des clips, tandis que Timeline conserve les calques et le placement libre; les overlays liés suivent leur plan. Les deux vues partagent la composition canonique. Les captures post-build 1920 × 1028 du bundle `5bcfb5ce` sont dans `studio-dual-editors-2026-10-30/implementation-5bcfb5ce/`. Les limites restantes — règles d’ancrage plus riches, états indépendants des éditeurs, journal d’opérations et qualification interactive — sont consignées dans la fiche.
+
+## Terminal système par défaut — 3 novembre 2026
+
+La [baseline, la proposition, la capture finale et la spécification](terminal-default-shell-2026-11-03/README.md) retirent le choix PowerShell/cmd.exe du Terminal intégré. Le bouton **+** crée directement une session avec `COMSPEC` sous Windows ou `$SHELL` sous Linux; le build diagnostique final affiche `cmd.exe` et conserve le cadre du bouton.

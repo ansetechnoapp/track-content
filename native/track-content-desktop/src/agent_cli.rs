@@ -162,6 +162,31 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::text_audio_review(request_path)
         }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "text-audio" && action == "propose" =>
+        {
+            editing_studio::text_audio_propose(request_path)
+        }
+        [command, group, action, sub, set_id]
+            if command == "editing-studio"
+                && group == "text-audio"
+                && action == "proposal"
+                && sub == "show" =>
+        {
+            editing_studio::text_audio_proposal_show(set_id)
+        }
+        [command, group, action, set_id, proposal_id]
+            if command == "editing-studio" && group == "text-audio" && action == "apply-proposal" =>
+        {
+            editing_studio::text_audio_apply_proposal(set_id, proposal_id)
+        }
+        [command, group, action, set_id]
+            if command == "editing-studio"
+                && group == "text-audio"
+                && action == "discard-proposal" =>
+        {
+            editing_studio::text_audio_discard_proposal(set_id)
+        }
         [command, action, project_id, version_id, offset, limit]
             if command == "editing-studio" && action == "comments" =>
         {
@@ -598,7 +623,7 @@ fn agent_script_bridge() -> Result<crate::script_bridge::ScriptBridge, String> {
 
 fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
     let capabilities = match module_id {
-        Some("editing-studio") => editing_studio::catalog(),
+        Some("editing-studio") => editing_studio::catalog()?,
         Some(module_id) => {
             let module = crate::tool_catalog::find_module(module_id)
                 .ok_or_else(|| format!("Module inconnu dans le catalogue natif : {module_id}."))?;
@@ -659,7 +684,7 @@ fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
             "script_plan_command": "scripts plan <request.json>",
             "script_commands": crate::tool_catalog::SCRIPT_COMMANDS,
             "modules": capabilities,
-            "native_features": {"editing_studio": editing_studio::catalog(), "desktop_live": crate::agent_runtime::contract::capabilities()},
+            "native_features": {"editing_studio": editing_studio::catalog()?, "desktop_live": crate::agent_runtime::contract::capabilities()},
         })
     };
     print_json(&response)
@@ -694,7 +719,7 @@ fn print_tool_catalog() -> Result<(), String> {
         "schema_version": 1,
         "native_features": {
             "sites": crate::sites::catalog(),
-            "editing_studio": editing_studio::catalog(),
+            "editing_studio": editing_studio::catalog()?,
         },
         "agent_commands": crate::tool_catalog::AGENT_COMMANDS,
         "artifact_commands": crate::tool_catalog::ARTIFACT_COMMANDS,
@@ -741,7 +766,7 @@ fn print_tool(tool_id: &str) -> Result<(), String> {
     if tool_id == "editing-studio" {
         return print_json(&serde_json::json!({
             "schema_version": 1,
-            "native_feature": editing_studio::catalog(),
+            "native_feature": editing_studio::catalog()?,
         }));
     }
     let module = crate::tool_catalog::find_module(tool_id)

@@ -1,13 +1,19 @@
 //! Running-window state and command dispatch, separate from presentation.
-use super::app_state::EditingStudioView;
+use super::app_state::{
+    CanvasRendererLease, EditingStudioView, PendingCanvasRendererCommand,
+    PendingCanvasRendererCommandKind, PendingStudioPreview, ProposalPreviewRestore,
+};
 use super::{BrowserSurface, RightPanelTab, Screen, TrackContentApp, WorkspaceTab, egui};
 use crate::agent_runtime::{
     Session,
     contract::{Command, Request},
     store::now_ms,
 };
+use crate::editing_studio::{StudioStore, apply_proposal_to, ensure_revision_current};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+
+const CANVAS_RENDERER_LEASE_TTL: Duration = Duration::from_secs(120);
 
 pub(super) fn screen_key(screen: Screen) -> &'static str {
     match screen {
@@ -25,6 +31,205 @@ pub(super) fn screen_key(screen: Screen) -> &'static str {
         Screen::Reference => "reference",
         Screen::Import => "import",
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StudioRenderMode {
+    ToolsIframe,
+    CefOsr,
+}
+
+fn studio_render_mode(value: Option<&str>) -> StudioRenderMode {
+    match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("tools_iframe" | "legacy") => StudioRenderMode::ToolsIframe,
+        _ => StudioRenderMode::CefOsr,
+    }
+}
+
+fn studio_render_mode_from_environment() -> StudioRenderMode {
+    studio_render_mode(
+        std::env::var("TRACK_CONTENT_CEF_RENDER_MODE")
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn canvas_renderer_needed(
+    cef_osr_mode: bool,
+    pending_preview: bool,
+    pending_full_render: bool,
+    render_running: bool,
+) -> bool {
+    cef_osr_mode && (pending_preview || pending_full_render || render_running)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LegacyRenderGate {
+    NotNeeded,
+    Ready,
+    WaitForTransition,
+    WaitForFrame,
+    Abort,
+}
+
+fn legacy_render_gate(
+    cef_osr_mode: bool,
+    render_requested: bool,
+    wait_for_tools_frame: bool,
+    tools_active: bool,
+    tools_transition_pending: bool,
+) -> LegacyRenderGate {
+    if cef_osr_mode || !render_requested {
+        return LegacyRenderGate::NotNeeded;
+    }
+    if wait_for_tools_frame {
+        return if tools_active {
+            LegacyRenderGate::WaitForFrame
+        } else if tools_transition_pending {
+            LegacyRenderGate::WaitForTransition
+        } else {
+            LegacyRenderGate::Abort
+        };
+    }
+    if tools_active {
+        LegacyRenderGate::Ready
+    } else if tools_transition_pending {
+        LegacyRenderGate::WaitForTransition
+    } else {
+        LegacyRenderGate::Abort
+    }
+}
+
+fn take_expired_pending_studio_preview(
+    pending: &mut Option<PendingStudioPreview>,
+    now: Instant,
+) -> Option<Request> {
+    if pending
+        .as_ref()
+        .is_some_and(|preview| now >= preview.deadline)
+    {
+        pending.take().map(|preview| preview.request)
+    } else {
+        None
+    }
+}
+
+fn take_expired_canvas_renderer_lease(
+    lease: &mut Option<CanvasRendererLease>,
+    now: Instant,
+) -> bool {
+    if lease.as_ref().is_some_and(|active| now >= active.deadline) {
+        lease.take();
+        true
+    } else {
+        false
+    }
+}
+
+fn acquire_canvas_renderer_lease(
+    lease: &mut Option<CanvasRendererLease>,
+    project_id: &str,
+    lease_id: &str,
+    owner_run_id: Option<&str>,
+    now: Instant,
+) -> Result<bool, String> {
+    match lease.as_mut() {
+        Some(active)
+            if active.project_id == project_id
+                && active.lease_id == lease_id
+                && active.owner_run_id.as_deref() == owner_run_id =>
+        {
+            active.deadline = now + CANVAS_RENDERER_LEASE_TTL;
+            Ok(false)
+        }
+        Some(_) => Err("CanvasRenderer est déjà réservé par un autre rendu.".into()),
+        None => {
+            *lease = Some(CanvasRendererLease {
+                project_id: project_id.to_owned(),
+                lease_id: lease_id.to_owned(),
+                owner_run_id: owner_run_id.map(str::to_owned),
+                authorized_url: None,
+                deadline: now + CANVAS_RENDERER_LEASE_TTL,
+            });
+            Ok(true)
+        }
+    }
+}
+
+fn release_canvas_renderer_lease(
+    lease: &mut Option<CanvasRendererLease>,
+    project_id: &str,
+    lease_id: &str,
+    owner_run_id: Option<&str>,
+) -> Result<bool, String> {
+    match lease.as_ref() {
+        Some(active)
+            if active.project_id == project_id
+                && active.lease_id == lease_id
+                && active.owner_run_id.as_deref() == owner_run_id =>
+        {
+            lease.take();
+            Ok(true)
+        }
+        Some(_) => Err("Le bail CanvasRenderer ne correspond pas à cette demande.".into()),
+        None => Ok(false),
+    }
+}
+
+fn authorize_canvas_renderer_lease(
+    lease: &mut Option<CanvasRendererLease>,
+    project_id: &str,
+    lease_id: &str,
+    owner_run_id: &str,
+    url: &str,
+) -> Result<bool, String> {
+    let Some(active) = lease.as_mut().filter(|active| {
+        active.project_id == project_id
+            && active.lease_id == lease_id
+            && active.owner_run_id.as_deref() == Some(owner_run_id)
+    }) else {
+        return Err("Le bail CanvasRenderer ne correspond pas à cette autorisation.".into());
+    };
+    match active.authorized_url.as_deref() {
+        Some(authorized) if authorized == url => Ok(false),
+        Some(_) => Err("Une autre URL est déjà autorisée pour ce bail CanvasRenderer.".into()),
+        None => {
+            active.authorized_url = Some(url.to_owned());
+            Ok(true)
+        }
+    }
+}
+
+fn should_prepare_legacy_tools(
+    cef_osr_mode: bool,
+    pending_full_render: bool,
+    editing_studio_active: bool,
+    tools_transition_pending: bool,
+    tools_active: bool,
+) -> bool {
+    !cef_osr_mode
+        && pending_full_render
+        && editing_studio_active
+        && !tools_transition_pending
+        && !tools_active
+}
+
+fn legacy_render_should_return_to_studio(
+    cef_osr_mode: bool,
+    return_pending: bool,
+    project_matches: bool,
+    composition_matches: bool,
+    tools_active: bool,
+    render_running: bool,
+    run_matches: bool,
+) -> bool {
+    !cef_osr_mode
+        && return_pending
+        && project_matches
+        && composition_matches
+        && tools_active
+        && !render_running
+        && run_matches
 }
 
 fn browser_surface_key(surface: BrowserSurface) -> &'static str {
@@ -107,9 +312,28 @@ impl TrackContentApp {
         }
     }
     pub(super) fn agent_window_state(&self) -> Value {
+        let render_status = self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .status
+            .as_ref()
+            .map(|render| {
+                json!({
+                    "run_id": render.run_id.as_str(),
+                    "running": render.running,
+                    "progress": render.progress,
+                    "message": render.message.as_str(),
+                    "error": render.error.as_deref(),
+                })
+            });
         #[cfg(windows)]
         let browser_workspaces = json!({
             "tools_target_id": self.workspaces.webview_host.cdp_target_id(crate::webview_host::Surface::Tools),
+            "canvas_renderer_target_id": self.workspaces.webview_host.cdp_target_id(crate::webview_host::Surface::CanvasRenderer),
+            "canvas_renderer_error": self.workspaces.canvas_renderer_prepare_error.as_deref().or_else(|| self.workspaces.webview_host.cef_failure(crate::webview_host::Surface::CanvasRenderer)),
+            "canvas_renderer_prepared": self.workspaces.canvas_renderer_prepared,
+            "canvas_renderer_busy": self.workspaces.canvas_renderer_lease.is_some(),
             "hyperframes_target_id": self.workspaces.webview_host.cdp_target_id(crate::webview_host::Surface::HyperframesStudio),
             "tools": self.workspaces.tools_web_workspace.readiness(),
             "hyperframes_studio": self.workspaces.hyperframes_studio.readiness()
@@ -136,7 +360,7 @@ impl TrackContentApp {
             "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp",
             "browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog(),
             "viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
-            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)},
+            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"render_status":render_status},
             "timeline_share_selection":timeline_share_selection_state(self)
         })
     }
@@ -369,6 +593,292 @@ impl TrackContentApp {
                     "applied"
                 }
             }
+            Command::CanvasRendererAcquire {
+                project_id,
+                lease_id,
+                owner_run_id,
+            } => {
+                #[cfg(not(windows))]
+                return Err(
+                    "CanvasRenderer natif est actuellement disponible uniquement sous Windows."
+                        .into(),
+                );
+                #[cfg(windows)]
+                {
+                    if self.workspaces.pending_canvas_renderer_command.is_some() {
+                        return Err(
+                            "Une commande CanvasRenderer attend l’accusé du moteur CEF.".into()
+                        );
+                    }
+                    if self.shell.project_id != *project_id {
+                        return Err("La fenêtre Desktop n’affiche pas le projet demandé pour CanvasRenderer.".into());
+                    }
+                    let now = Instant::now();
+                    if take_expired_canvas_renderer_lease(
+                        &mut self.workspaces.canvas_renderer_lease,
+                        now,
+                    ) {
+                        self.workspaces.canvas_renderer_prepared = false;
+                        self.workspaces
+                            .webview_host
+                            .close_cef(crate::webview_host::Surface::CanvasRenderer);
+                    }
+                    let pending_studio_work = self.workspaces.pending_studio_preview.is_some()
+                        || self
+                            .workspaces
+                            .editing_studio
+                            .composition_render
+                            .has_pending_full_render();
+                    let active_studio_run_id = self
+                        .workspaces
+                        .editing_studio
+                        .composition_render
+                        .status_for_project(project_id)
+                        .filter(|status| status.running)
+                        .map(|status| status.run_id.as_str());
+                    let studio_work_running =
+                        self.workspaces.editing_studio.composition_render.running();
+                    let owns_active_studio_run =
+                        active_studio_run_id == Some(owner_run_id.as_str());
+                    if (pending_studio_work || studio_work_running) && !owns_active_studio_run {
+                        return Err(
+                            "CanvasRenderer est occupé par un rendu Studio en attente ou en cours."
+                                .into(),
+                        );
+                    }
+                    if self
+                        .workspaces
+                        .canvas_renderer_quarantined_run_id
+                        .as_deref()
+                        == Some(owner_run_id.as_str())
+                    {
+                        return Err("Cette exécution Studio a mis CanvasRenderer en quarantaine; relance un nouveau rendu.".into());
+                    }
+                    acquire_canvas_renderer_lease(
+                        &mut self.workspaces.canvas_renderer_lease,
+                        project_id,
+                        lease_id,
+                        Some(owner_run_id.as_str()),
+                        now,
+                    )?;
+                    self.workspaces.canvas_renderer_prepare_error = None;
+                    "acquired"
+                }
+            }
+            Command::CanvasRendererRelease {
+                project_id,
+                lease_id,
+                owner_run_id,
+            } => {
+                if self.workspaces.pending_canvas_renderer_command.is_some() {
+                    return Err("Une commande CanvasRenderer attend l’accusé du moteur CEF.".into());
+                }
+                let lease_authorization = self
+                    .workspaces
+                    .canvas_renderer_lease
+                    .as_ref()
+                    .filter(|active| {
+                        active.project_id == *project_id
+                            && active.lease_id == *lease_id
+                            && active.owner_run_id.as_deref() == Some(owner_run_id.as_str())
+                    })
+                    .and_then(|active| active.authorized_url.clone());
+                if lease_authorization.is_some() {
+                    #[cfg(not(windows))]
+                    return Err(
+                        "CanvasRenderer natif est actuellement disponible uniquement sous Windows."
+                            .into(),
+                    );
+                    #[cfg(windows)]
+                    {
+                        self.workspaces
+                            .webview_host
+                            .set_offscreen_renderer_authorization(
+                                crate::webview_host::Surface::CanvasRenderer,
+                                &request.request_id,
+                                lease_id,
+                                owner_run_id,
+                                None,
+                            )?;
+                        self.workspaces.pending_canvas_renderer_command =
+                            Some(PendingCanvasRendererCommand {
+                                request: request.clone(),
+                                deadline: Instant::now()
+                                    + Duration::from_millis(remaining_timeout_ms.max(1) as u64),
+                                project_id: project_id.clone(),
+                                lease_id: lease_id.clone(),
+                                owner_run_id: owner_run_id.clone(),
+                                kind: PendingCanvasRendererCommandKind::Release,
+                            });
+                        ctx.request_repaint_after(Duration::from_millis(50));
+                        return Ok(None);
+                    }
+                }
+                if release_canvas_renderer_lease(
+                    &mut self.workspaces.canvas_renderer_lease,
+                    project_id,
+                    lease_id,
+                    Some(owner_run_id.as_str()),
+                )? {
+                    "released"
+                } else {
+                    "already_released"
+                }
+            }
+            Command::CanvasRendererAuthorize {
+                project_id,
+                lease_id,
+                owner_run_id,
+                url,
+            } => {
+                if self.shell.project_id != *project_id {
+                    return Err(
+                        "La fenêtre Desktop n’affiche pas le projet demandé pour CanvasRenderer."
+                            .into(),
+                    );
+                }
+                let claims = crate::offscreen_renderer_contract::
+                    validate_offscreen_renderer_url_for_project(url, project_id)?;
+                if claims.run_id != *owner_run_id {
+                    return Err(
+                        "L’URL CanvasRenderer ne correspond pas au run propriétaire du bail."
+                            .into(),
+                    );
+                }
+                let lease_matches =
+                    self.workspaces
+                        .canvas_renderer_lease
+                        .as_ref()
+                        .is_some_and(|active| {
+                            active.project_id == *project_id
+                                && active.lease_id == *lease_id
+                                && active.owner_run_id.as_deref() == Some(owner_run_id.as_str())
+                        });
+                if !lease_matches {
+                    return Err(
+                        "Le bail CanvasRenderer ne correspond pas à cette autorisation.".into(),
+                    );
+                }
+                if self.workspaces.pending_canvas_renderer_command.is_some() {
+                    return Err("Une commande CanvasRenderer attend l’accusé du moteur CEF.".into());
+                }
+                match &claims.route {
+                    crate::offscreen_renderer_contract::OffscreenRendererRoute::StudioPreview {
+                        composition_id,
+                        revision,
+                    } => {
+                        let active_studio_run = self
+                            .workspaces
+                            .editing_studio
+                            .composition_render
+                            .status_for_project(project_id)
+                            .is_some_and(|status| status.running && status.run_id == *owner_run_id);
+                        let active_composition = self
+                            .workspaces
+                            .editing_studio
+                            .composition
+                            .active
+                            .as_ref()
+                            .is_some_and(|composition| {
+                                composition.project_id == *project_id
+                                    && composition.composition_id == *composition_id
+                                    && composition.revision == *revision
+                            });
+                        if !active_studio_run || !active_composition {
+                            return Err("La route Studio de CanvasRenderer ne correspond pas au rendu actif.".into());
+                        }
+                    }
+                    crate::offscreen_renderer_contract::OffscreenRendererRoute::CanvasRender {
+                        ..
+                    } => {
+                        if self.workspaces.pending_studio_preview.is_some()
+                            || self.workspaces.editing_studio.composition_render.running()
+                        {
+                            return Err(
+                                "Le rendu Canvas externe est interdit pendant un rendu Studio."
+                                    .into(),
+                            );
+                        }
+                    }
+                }
+                #[cfg(not(windows))]
+                return Err(
+                    "CanvasRenderer natif est actuellement disponible uniquement sous Windows."
+                        .into(),
+                );
+                #[cfg(windows)]
+                {
+                    self.workspaces
+                        .webview_host
+                        .set_offscreen_renderer_authorization(
+                            crate::webview_host::Surface::CanvasRenderer,
+                            &request.request_id,
+                            lease_id,
+                            owner_run_id,
+                            Some(url.clone()),
+                        )?;
+                    self.workspaces.pending_canvas_renderer_command =
+                        Some(PendingCanvasRendererCommand {
+                            request: request.clone(),
+                            deadline: Instant::now()
+                                + Duration::from_millis(remaining_timeout_ms.max(1) as u64),
+                            project_id: project_id.clone(),
+                            lease_id: lease_id.clone(),
+                            owner_run_id: owner_run_id.clone(),
+                            kind: PendingCanvasRendererCommandKind::Authorize { url: url.clone() },
+                        });
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    return Ok(None);
+                }
+            }
+            Command::CanvasRendererQuarantine {
+                project_id,
+                lease_id,
+                owner_run_id,
+            } => {
+                #[cfg(not(windows))]
+                return Err(
+                    "CanvasRenderer natif est actuellement disponible uniquement sous Windows."
+                        .into(),
+                );
+                #[cfg(windows)]
+                {
+                    if self.workspaces.pending_canvas_renderer_command.is_some() {
+                        return Err(
+                            "Une commande CanvasRenderer attend l’accusé du moteur CEF.".into()
+                        );
+                    }
+                    let active_studio_run = self
+                        .workspaces
+                        .editing_studio
+                        .composition_render
+                        .status_for_project(project_id)
+                        .filter(|status| status.running && status.run_id == *owner_run_id)
+                        .map(|status| status.run_id.clone());
+                    if !release_canvas_renderer_lease(
+                        &mut self.workspaces.canvas_renderer_lease,
+                        project_id,
+                        lease_id,
+                        Some(owner_run_id.as_str()),
+                    )? {
+                        return Err(
+                            "Le bail CanvasRenderer a expiré avant la mise en quarantaine.".into(),
+                        );
+                    }
+                    self.workspaces.canvas_renderer_prepared = false;
+                    self.workspaces.canvas_renderer_prepare_error = Some(
+                    "CanvasRenderer a été mis en quarantaine après un échec de remise au repos.".into(),
+                );
+                    self.workspaces
+                        .webview_host
+                        .close_cef(crate::webview_host::Surface::CanvasRenderer);
+                    if let Some(run_id) = active_studio_run {
+                        self.workspaces.canvas_renderer_quarantined_run_id = Some(run_id);
+                        self.workspaces.editing_studio.cancel_composition_render();
+                    }
+                    "quarantined"
+                }
+            }
             Command::StudioPreview {
                 project_id,
                 composition_id,
@@ -377,6 +887,12 @@ impl TrackContentApp {
                 end_us: _,
                 frame_times_us: _,
             } => {
+                if self.workspaces.canvas_renderer_lease.is_some() {
+                    return Err(
+                        "CanvasRenderer est réservé à un autre rendu; réessaie après sa fin."
+                            .into(),
+                    );
+                }
                 if self.shell.project_id != *project_id
                     || self.workspaces.editing_studio.project_id != *project_id
                 {
@@ -422,9 +938,100 @@ impl TrackContentApp {
                 self.workspaces.editing_studio_ui.design_board_open = false;
                 self.workspaces.editing_studio.set_design_board_mode(false);
                 self.workspaces.editing_studio.set_design_center_mode(false);
-                self.workspaces.pending_studio_preview = Some(request.clone());
-                self.workspaces.wait_for_tools_render_frame = true;
-                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
+                self.workspaces.pending_studio_preview = Some(PendingStudioPreview {
+                    request: request.clone(),
+                    deadline: Instant::now()
+                        + Duration::from_millis(remaining_timeout_ms.max(0) as u64),
+                });
+                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
+                    self.workspaces.wait_for_tools_render_frame = true;
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
+                }
+                ctx.request_repaint();
+                return Ok(None);
+            }
+            Command::StudioProposalPreview {
+                project_id,
+                composition_id,
+                set_id,
+                proposal_id,
+                expected_revision,
+                start_us,
+                end_us: _,
+                frame_times_us: _,
+            } => {
+                if self.workspaces.canvas_renderer_lease.is_some() {
+                    return Err(
+                        "CanvasRenderer est réservé à un autre rendu; réessaie après sa fin."
+                            .into(),
+                    );
+                }
+                if self.shell.project_id != *project_id
+                    || self.workspaces.editing_studio.project_id != *project_id
+                {
+                    return Err(
+                        "Ouvre d’abord le projet exact dans le Studio avant de lancer son preview."
+                            .into(),
+                    );
+                }
+                let workspace = &mut self.workspaces.editing_studio;
+                if workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .is_none_or(|composition| composition.composition_id != *composition_id)
+                    && !workspace.composition.select_composition(composition_id)
+                {
+                    return Err("Montage indisponible ou modifications locales en cours; attends son chargement puis réessaie le preview.".into());
+                }
+                let composition = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .ok_or("Montage absent après sélection.")?;
+                if composition.composition_id != *composition_id {
+                    return Err("Le montage exact est en cours de chargement; réessaie le preview après son ouverture.".into());
+                }
+                if composition.revision != *expected_revision {
+                    return Err(format!(
+                        "Révision périmée : attendue {expected_revision}, actuelle {}.",
+                        composition.revision
+                    ));
+                }
+                if workspace.composition.dirty || workspace.composition.saving {
+                    return Err("Enregistre le montage et attends sa confirmation avant de lancer le preview.".into());
+                }
+                if self.workspaces.pending_studio_preview.is_some()
+                    || workspace.composition_render.running()
+                {
+                    return Err("Un rendu du Studio est déjà en attente ou en cours.".into());
+                }
+                let store = StudioStore::open()?;
+                let Some(set) = store.active_proposal_set(project_id, composition_id)? else {
+                    return Err("Aucun lot de propositions actif pour cette composition.".into());
+                };
+                if set.set_id != *set_id {
+                    return Err("Ce lot n’est plus le lot actif de la composition.".into());
+                }
+                if set.proposal(proposal_id).is_none() {
+                    return Err(format!(
+                        "La proposition « {proposal_id} » n’existe pas dans ce lot."
+                    ));
+                }
+                super::editing_studio_rush_ui::seek(workspace, *start_us as f64 / 1_000_000.0);
+                self.workspaces.editing_studio_ui.view = EditingStudioView::TextAudioWorkshop;
+                self.workspaces.editing_studio_ui.design_board_open = false;
+                self.workspaces.editing_studio.set_design_board_mode(false);
+                self.workspaces.editing_studio.set_design_center_mode(false);
+                self.workspaces.pending_studio_preview = Some(PendingStudioPreview {
+                    request: request.clone(),
+                    deadline: Instant::now()
+                        + Duration::from_millis(remaining_timeout_ms.max(0) as u64),
+                });
+                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
+                    self.workspaces.wait_for_tools_render_frame = true;
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
+                }
                 ctx.request_repaint();
                 return Ok(None);
             }
@@ -548,7 +1155,169 @@ impl TrackContentApp {
         ))
     }
 
+    #[cfg(windows)]
+    pub(super) fn poll_canvas_renderer_command(&mut self, ctx: &egui::Context) {
+        let events = self
+            .workspaces
+            .webview_host
+            .take_cef_events(crate::webview_host::Surface::CanvasRenderer);
+        for event in events {
+            let crate::sites::CefSurfaceEvent::OffscreenRendererAuthorizationResult {
+                request_id,
+                lease_id,
+                owner_run_id,
+                accepted,
+                error,
+            } = event
+            else {
+                continue;
+            };
+            let matches_pending = self
+                .workspaces
+                .pending_canvas_renderer_command
+                .as_ref()
+                .is_some_and(|pending| {
+                    pending.request.request_id == request_id
+                        && pending.lease_id == lease_id
+                        && pending.owner_run_id == owner_run_id
+                });
+            if !matches_pending {
+                continue;
+            }
+            let pending = self
+                .workspaces
+                .pending_canvas_renderer_command
+                .take()
+                .expect("pending command matched above");
+            let outcome = if !accepted {
+                Err(error.unwrap_or_else(|| {
+                    "Le moteur CEF a refusé l’autorisation CanvasRenderer.".into()
+                }))
+            } else {
+                match pending.kind {
+                    PendingCanvasRendererCommandKind::Authorize { url } => {
+                        authorize_canvas_renderer_lease(
+                            &mut self.workspaces.canvas_renderer_lease,
+                            &pending.project_id,
+                            &pending.lease_id,
+                            &pending.owner_run_id,
+                            &url,
+                        )
+                        .map(|_| json!({"disposition":"authorized"}))
+                    }
+                    PendingCanvasRendererCommandKind::Release => {
+                        release_canvas_renderer_lease(
+                            &mut self.workspaces.canvas_renderer_lease,
+                            &pending.project_id,
+                            &pending.lease_id,
+                            Some(&pending.owner_run_id),
+                        )
+                        .map(|released| {
+                            json!({"disposition":if released {"released"} else {"already_released"}})
+                        })
+                    }
+                }
+            };
+            let failed = outcome.is_err();
+            if failed {
+                self.quarantine_canvas_renderer_owner(
+                    &pending.project_id,
+                    &pending.owner_run_id,
+                    "L’autorisation CEF CanvasRenderer a échoué; le moteur est fermé.",
+                );
+            }
+            self.complete_canvas_renderer_command(pending.request, outcome);
+        }
+
+        let expired = self
+            .workspaces
+            .pending_canvas_renderer_command
+            .as_ref()
+            .is_some_and(|pending| Instant::now() >= pending.deadline);
+        if expired {
+            if let Some(pending) = self.workspaces.pending_canvas_renderer_command.take() {
+                self.quarantine_canvas_renderer_owner(
+                    &pending.project_id,
+                    &pending.owner_run_id,
+                    "Aucun accusé CEF reçu; CanvasRenderer a été fermé par sécurité.",
+                );
+                self.complete_canvas_renderer_command(
+                    pending.request,
+                    Err(
+                        "Le moteur CEF n’a pas confirmé la commande CanvasRenderer à temps.".into(),
+                    ),
+                );
+            }
+        }
+        if self.workspaces.pending_canvas_renderer_command.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+    }
+
+    #[cfg(windows)]
+    fn complete_canvas_renderer_command(
+        &mut self,
+        request: Request,
+        outcome: Result<Value, String>,
+    ) {
+        let Some(session) = self.workspaces.panel.agents.session.as_mut() else {
+            self.workspaces.panel.agents.pending_completion = Some((request, outcome));
+            return;
+        };
+        if let Err(error) = session.store.complete(&request, outcome.clone()) {
+            if self.workspaces.panel.agents.pending_completion.is_none() {
+                self.workspaces.panel.agents.pending_completion = Some((request, outcome));
+            }
+            self.workspaces.panel.agents.error = Some(error);
+        }
+    }
+
+    #[cfg(windows)]
+    fn quarantine_canvas_renderer_owner(
+        &mut self,
+        project_id: &str,
+        owner_run_id: &str,
+        message: &str,
+    ) {
+        self.workspaces.canvas_renderer_lease = None;
+        self.workspaces.canvas_renderer_prepared = false;
+        self.workspaces.canvas_renderer_prepare_error = Some(message.to_owned());
+        self.workspaces
+            .webview_host
+            .close_cef(crate::webview_host::Surface::CanvasRenderer);
+        let active_studio_run = self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .status_for_project(project_id)
+            .is_some_and(|status| status.running && status.run_id == owner_run_id);
+        if active_studio_run {
+            self.workspaces.canvas_renderer_quarantined_run_id = Some(owner_run_id.to_owned());
+            self.workspaces.editing_studio.cancel_composition_render();
+        }
+    }
+
     pub(super) fn advance_studio_render(&mut self, ctx: &egui::Context) {
+        let mode = studio_render_mode_from_environment();
+        let cef_osr_mode = mode == StudioRenderMode::CefOsr;
+        if take_expired_canvas_renderer_lease(
+            &mut self.workspaces.canvas_renderer_lease,
+            Instant::now(),
+        ) {
+            self.workspaces.canvas_renderer_prepared = false;
+            self.workspaces.canvas_renderer_prepare_error = None;
+            #[cfg(windows)]
+            self.workspaces
+                .webview_host
+                .close_cef(crate::webview_host::Surface::CanvasRenderer);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if let Some(request) = take_expired_pending_studio_preview(
+            &mut self.workspaces.pending_studio_preview,
+            Instant::now(),
+        ) {
+            self.fail_expired_deferred_studio_preview(request, ctx);
+        }
         let active_composition_id = self
             .workspaces
             .editing_studio
@@ -570,14 +1339,32 @@ impl TrackContentApp {
             self.workspaces.pending_studio_return_after_render = None;
         }
 
-        if self.workspaces.wait_for_tools_render_frame {
-            if self.tools_surface_active() {
-                self.workspaces.wait_for_tools_render_frame = false;
-                ctx.request_repaint_after(Duration::from_millis(50));
-            } else if self.workspaces.pending_screen_after_tools.is_some() {
+        let queued_full_render = self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .has_pending_full_render();
+        let has_pending_preview = self.workspaces.pending_studio_preview.is_some();
+        let render_requested = queued_full_render || has_pending_preview;
+
+        match legacy_render_gate(
+            cef_osr_mode,
+            render_requested,
+            self.workspaces.wait_for_tools_render_frame,
+            self.tools_surface_active(),
+            self.workspaces.pending_screen_after_tools.is_some(),
+        ) {
+            LegacyRenderGate::NotNeeded | LegacyRenderGate::Ready => {}
+            LegacyRenderGate::WaitForTransition => {
                 ctx.request_repaint_after(Duration::from_millis(100));
                 return;
-            } else {
+            }
+            LegacyRenderGate::WaitForFrame => {
+                self.workspaces.wait_for_tools_render_frame = false;
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+            LegacyRenderGate::Abort => {
                 self.workspaces.wait_for_tools_render_frame = false;
                 self.cancel_deferred_studio_render(
                     "La surface Outils web n’a pas pu être activée; le rendu est annulé.".into(),
@@ -585,39 +1372,65 @@ impl TrackContentApp {
                 );
                 return;
             }
-            return;
         }
 
-        let queued_full_render = self
-            .workspaces
-            .editing_studio
-            .composition_render
-            .has_pending_full_render();
-        let has_pending_preview = self.workspaces.pending_studio_preview.is_some();
-        if queued_full_render || has_pending_preview {
-            if !self.tools_surface_active() {
-                if self.workspaces.pending_screen_after_tools.is_some() {
-                    ctx.request_repaint_after(Duration::from_millis(100));
-                    return;
-                }
+        let renderer_surface = crate::webview_host::Surface::CanvasRenderer;
+        if self.workspaces.canvas_renderer_lease.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+        #[cfg(windows)]
+        if canvas_renderer_needed(cef_osr_mode, has_pending_preview, queued_full_render, false) {
+            if let Some(error) = self
+                .workspaces
+                .webview_host
+                .cef_failure(renderer_surface)
+                .map(str::to_owned)
+            {
                 self.cancel_deferred_studio_render(
-                    "Le rendu a été annulé avant l’activation de la surface Outils web.".into(),
+                    format!("Le moteur de rendu natif CEF a échoué : {error}"),
                     ctx,
                 );
                 return;
             }
+            let renderer_ready = self.workspaces.webview_host.has_view(renderer_surface)
+                && self
+                    .workspaces
+                    .webview_host
+                    .cdp_target_id(renderer_surface)
+                    .is_some();
+            if !renderer_ready {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+        }
+        #[cfg(not(windows))]
+        if cef_osr_mode && render_requested {
+            self.cancel_deferred_studio_render(
+                "Le rendu PixiJS natif nécessite actuellement le runtime CEF de Windows.".into(),
+                ctx,
+            );
+            return;
         }
 
         if has_pending_preview {
-            self.start_deferred_studio_preview(ctx);
+            if let Some(preview) = self.workspaces.pending_studio_preview.as_ref()
+                && matches!(
+                    preview.request.command,
+                    Command::StudioProposalPreview { .. }
+                )
+            {
+                self.start_deferred_studio_proposal_preview(ctx);
+            } else {
+                self.start_deferred_studio_preview(ctx);
+            }
         } else if queued_full_render {
-            let project_id = self.shell.project_id.clone();
             match self
                 .workspaces
                 .editing_studio
                 .start_queued_composition_render()
             {
-                Ok(true) => {
+                Ok(true) if mode == StudioRenderMode::ToolsIframe => {
                     let run_id = self
                         .workspaces
                         .editing_studio
@@ -635,9 +1448,10 @@ impl TrackContentApp {
                         .map(|composition| composition.composition_id.clone())
                     {
                         self.workspaces.pending_studio_return_after_render =
-                            Some((project_id, composition_id, run_id));
+                            Some((self.shell.project_id.clone(), composition_id, run_id));
                     }
                 }
+                Ok(true) => {}
                 Ok(false) => {}
                 Err(_) => {
                     self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
@@ -647,49 +1461,215 @@ impl TrackContentApp {
 
         self.workspaces.editing_studio.poll_composition_render(ctx);
 
-        let completed_return = self
-            .workspaces
-            .pending_studio_return_after_render
-            .clone()
-            .filter(|(project_id, composition_id, run_id)| {
-                self.shell.project_id == *project_id
-                    && active_composition_id.as_deref() == Some(composition_id.as_str())
-                    && self.tools_surface_active()
-                    && !self.workspaces.editing_studio.composition_render.running()
-                    && self
-                        .workspaces
-                        .editing_studio
-                        .composition_render
-                        .status
-                        .as_ref()
-                        .is_some_and(|status| status.run_id == *run_id)
-            });
-        if completed_return.is_some() {
+        let pending_return = self.workspaces.pending_studio_return_after_render.clone();
+        let completed_return =
+            pending_return
+                .as_ref()
+                .is_some_and(|(project_id, composition_id, run_id)| {
+                    legacy_render_should_return_to_studio(
+                        cef_osr_mode,
+                        true,
+                        self.shell.project_id == *project_id,
+                        active_composition_id.as_deref() == Some(composition_id.as_str()),
+                        self.tools_surface_active(),
+                        self.workspaces.editing_studio.composition_render.running(),
+                        self.workspaces
+                            .editing_studio
+                            .composition_render
+                            .status
+                            .as_ref()
+                            .is_some_and(|status| status.run_id == *run_id),
+                    )
+                });
+        if completed_return {
             self.workspaces.pending_studio_return_after_render = None;
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
         }
+
+        // Restaure la composition d'origine quand la prévisualisation d'une
+        // variante se termine, échoue ou est annulée.
+        if let Some(record) = self.workspaces.proposal_preview_restore.as_ref() {
+            let render_running = self.workspaces.editing_studio.composition_render.running();
+            let finished_run = self
+                .workspaces
+                .editing_studio
+                .composition_render
+                .status
+                .as_ref()
+                .is_none_or(|status| status.run_id == record.run_id);
+            if !render_running && finished_run {
+                let record = self.workspaces.proposal_preview_restore.take().unwrap();
+                self.restore_proposal_preview(record);
+            }
+        }
     }
 
-    pub(super) fn prepare_studio_render_surface(&mut self, ctx: &egui::Context) {
-        if self
+    pub(super) fn prepare_studio_render_surface(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+    ) {
+        let mode = studio_render_mode_from_environment();
+        let pending_preview = self.workspaces.pending_studio_preview.is_some();
+        let pending_full_render = self
             .workspaces
             .editing_studio
             .composition_render
-            .has_pending_full_render()
-            && self.shell.screen == Screen::EditingStudio
-            && self.workspaces.pending_screen_after_tools.is_none()
-            && !self.tools_surface_active()
+            .has_pending_full_render();
+        let render_running = self.workspaces.editing_studio.composition_render.running();
+        let active_studio_run_id = self
+            .workspaces
+            .editing_studio
+            .composition_render
+            .status_for_project(&self.shell.project_id)
+            .filter(|status| status.running)
+            .map(|status| status.run_id.clone());
+        if self
+            .workspaces
+            .canvas_renderer_quarantined_run_id
+            .as_deref()
+            .is_some_and(|run_id| active_studio_run_id.as_deref() != Some(run_id))
         {
+            self.workspaces.canvas_renderer_quarantined_run_id = None;
+        }
+        let studio_renderer_needed = mode == StudioRenderMode::CefOsr
+            && (pending_preview || pending_full_render || render_running);
+        let active_run_is_quarantined = active_studio_run_id.as_deref().is_some_and(|run_id| {
+            self.workspaces
+                .canvas_renderer_quarantined_run_id
+                .as_deref()
+                == Some(run_id)
+        });
+        if studio_renderer_needed && active_run_is_quarantined {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+        let renderer_needed =
+            studio_renderer_needed || self.workspaces.canvas_renderer_lease.is_some();
+        #[cfg(windows)]
+        {
+            let surface = crate::webview_host::Surface::CanvasRenderer;
+            if renderer_needed {
+                if let Some(error) = self
+                    .workspaces
+                    .webview_host
+                    .cef_failure(surface)
+                    .map(str::to_owned)
+                {
+                    self.workspaces.canvas_renderer_prepare_error = Some(error.clone());
+                    self.workspaces.canvas_renderer_prepared = false;
+                    self.workspaces.canvas_renderer_lease = None;
+                    if studio_renderer_needed {
+                        self.cancel_deferred_studio_render(
+                            format!("Le moteur de rendu natif CEF a échoué : {error}"),
+                            ctx,
+                        );
+                    }
+                    return;
+                }
+
+                let renderer_ready = self.workspaces.webview_host.has_view(surface)
+                    && self
+                        .workspaces
+                        .webview_host
+                        .cdp_target_id(surface)
+                        .is_some();
+                if renderer_ready {
+                    self.workspaces.canvas_renderer_prepared = true;
+                    self.workspaces.canvas_renderer_prepare_error = None;
+                } else {
+                    let data_root = match crate::desktop_data::root() {
+                        Ok(root) => root,
+                        Err(error) => {
+                            let error =
+                                format!("Dossier du moteur de rendu natif indisponible : {error}");
+                            self.workspaces.canvas_renderer_prepare_error = Some(error.clone());
+                            self.workspaces.canvas_renderer_lease = None;
+                            if studio_renderer_needed {
+                                self.cancel_deferred_studio_render(error, ctx);
+                            }
+                            return;
+                        }
+                    };
+                    if let Err(error) = self
+                        .workspaces
+                        .webview_host
+                        .prepare_canvas_renderer(ctx, frame, &data_root)
+                    {
+                        let error = format!(
+                            "Impossible de démarrer le moteur de rendu natif CEF : {error}"
+                        );
+                        self.workspaces.canvas_renderer_prepare_error = Some(error.clone());
+                        self.workspaces.canvas_renderer_prepared = false;
+                        self.workspaces.canvas_renderer_lease = None;
+                        if studio_renderer_needed {
+                            self.cancel_deferred_studio_render(error, ctx);
+                        }
+                        return;
+                    }
+                    if self.workspaces.webview_host.has_view(surface)
+                        && self
+                            .workspaces
+                            .webview_host
+                            .cdp_target_id(surface)
+                            .is_some()
+                    {
+                        self.workspaces.canvas_renderer_prepared = true;
+                        self.workspaces.canvas_renderer_prepare_error = None;
+                    } else {
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                }
+                let _ = frame;
+                return;
+            }
+
+            if !self.workspaces.canvas_renderer_prepared
+                && (self.workspaces.webview_host.has_view(surface)
+                    || self.workspaces.webview_host.cef_failure(surface).is_some())
+            {
+                self.workspaces.webview_host.close_cef(surface);
+                self.workspaces.canvas_renderer_prepared = false;
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+
+        #[cfg(not(windows))]
+        if renderer_needed {
+            let error =
+                "CanvasRenderer CEF/OSR est actuellement disponible uniquement sous Windows.";
+            self.workspaces.canvas_renderer_prepare_error = Some(error.to_owned());
+            self.workspaces.canvas_renderer_lease = None;
+            self.workspaces.canvas_renderer_prepared = false;
+            if studio_renderer_needed {
+                self.cancel_deferred_studio_render(error.into(), ctx);
+            }
+            return;
+        }
+
+        if should_prepare_legacy_tools(
+            mode == StudioRenderMode::CefOsr,
+            pending_full_render,
+            self.shell.screen == Screen::EditingStudio,
+            self.workspaces.pending_screen_after_tools.is_some(),
+            self.tools_surface_active(),
+        ) {
             self.workspaces.wait_for_tools_render_frame = true;
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
             ctx.request_repaint();
         }
+        let _ = frame;
     }
 
     fn start_deferred_studio_preview(&mut self, ctx: &egui::Context) {
-        let Some(request) = self.workspaces.pending_studio_preview.take() else {
+        let Some(pending) = self.workspaces.pending_studio_preview.take() else {
             return;
         };
+        let PendingStudioPreview { request, deadline } = pending;
+        if Instant::now() >= deadline {
+            self.fail_expired_deferred_studio_preview(request, ctx);
+            return;
+        }
         let Command::StudioPreview {
             project_id,
             composition_id,
@@ -725,6 +1705,10 @@ impl TrackContentApp {
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
             return;
         }
+        if Instant::now() >= deadline {
+            self.fail_expired_deferred_studio_preview(request, ctx);
+            return;
+        }
         let result = workspace.start_composition_preview(
             &request.session_id,
             start_us,
@@ -733,8 +1717,10 @@ impl TrackContentApp {
         );
         match result {
             Ok((run_id, report_path)) => {
-                self.workspaces.pending_studio_return_after_render =
-                    Some((project_id.clone(), composition_id.clone(), run_id.clone()));
+                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
+                    self.workspaces.pending_studio_return_after_render =
+                        Some((project_id.clone(), composition_id.clone(), run_id.clone()));
+                }
                 self.workspaces.panel.agents.pending_completion = Some((
                     request,
                     Ok(json!({
@@ -756,9 +1742,207 @@ impl TrackContentApp {
         ctx.request_repaint();
     }
 
+    /// Lance la prévisualisation d'une variante de proposition : la
+    /// variante est appliquée sur un clone en mémoire, rendue à la place
+    /// du montage actif, puis la composition d'origine est restaurée.
+    fn start_deferred_studio_proposal_preview(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.workspaces.pending_studio_preview.take() else {
+            return;
+        };
+        let PendingStudioPreview { request, deadline } = pending;
+        if Instant::now() >= deadline {
+            self.fail_expired_deferred_studio_preview(request, ctx);
+            return;
+        }
+        let Command::StudioProposalPreview {
+            project_id,
+            composition_id,
+            set_id,
+            proposal_id,
+            expected_revision,
+            start_us,
+            end_us,
+            frame_times_us,
+        } = request.command.clone()
+        else {
+            self.workspaces.panel.agents.pending_completion = Some((
+                request,
+                Err("La demande différée n’est pas un preview de proposition.".into()),
+            ));
+            return;
+        };
+        let workspace = &mut self.workspaces.editing_studio;
+        let current = workspace.composition.active.as_ref();
+        if self.shell.project_id != project_id
+            || workspace.project_id != project_id
+            || current.is_none_or(|composition| {
+                composition.composition_id != composition_id
+                    || composition.project_id != project_id
+                    || composition.revision != expected_revision
+            })
+            || workspace.composition.dirty
+            || workspace.composition.saving
+            || workspace.composition.loading
+            || workspace.composition.media_import_pending()
+        {
+            self.workspaces.panel.agents.pending_completion = Some((
+                request,
+                Err("Le projet ou la révision a changé avant le preview; relis la composition puis réessaie.".into()),
+            ));
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+            ctx.request_repaint();
+            return;
+        }
+        let prepared = (|| -> Result<crate::editing_studio::Composition, String> {
+            let store = StudioStore::open()?;
+            let Some(set) = store.active_proposal_set(&project_id, &composition_id)? else {
+                return Err("Aucun lot de propositions actif pour cette composition.".into());
+            };
+            if set.set_id != set_id {
+                return Err("Ce lot n’est plus le lot actif de la composition.".into());
+            }
+            let proposal = set
+                .proposal(&proposal_id)
+                .ok_or_else(|| {
+                    format!("La proposition « {proposal_id} » n’existe pas dans ce lot.")
+                })?
+                .clone();
+            let composition = workspace
+                .composition
+                .active
+                .as_ref()
+                .ok_or("Montage absent.")?;
+            ensure_revision_current(composition, &proposal)?;
+            let mut variant = composition.clone();
+            apply_proposal_to(&mut variant, &proposal)?;
+            Ok(variant)
+        })();
+        let variant = match prepared {
+            Ok(variant) => variant,
+            Err(error) => {
+                self.workspaces.panel.agents.pending_completion = Some((request, Err(error)));
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+                ctx.request_repaint();
+                return;
+            }
+        };
+        let engine_label = variant.render_engine.label().to_owned();
+        if Instant::now() >= deadline {
+            self.fail_expired_deferred_studio_preview(request, ctx);
+            return;
+        }
+        workspace.composition.proposal_preview_read_only = true;
+        let Some(original) = workspace.composition.active.replace(variant) else {
+            workspace.composition.proposal_preview_read_only = false;
+            self.workspaces.panel.agents.pending_completion = Some((
+                request,
+                Err("Montage absent avant le preview de la variante.".into()),
+            ));
+            ctx.request_repaint();
+            return;
+        };
+        if Instant::now() >= deadline {
+            workspace.composition.active = Some(original);
+            workspace.composition.proposal_preview_read_only = false;
+            self.workspaces.panel.agents.pending_completion = Some((
+                request,
+                Err(
+                    "La demande de preview a expiré avant le démarrage; aucun rendu n’a été lancé."
+                        .into(),
+                ),
+            ));
+            ctx.request_repaint();
+            return;
+        }
+        let result = workspace.start_composition_preview(
+            &request.session_id,
+            start_us,
+            end_us,
+            frame_times_us,
+        );
+        match result {
+            Ok((run_id, report_path)) => {
+                if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe {
+                    self.workspaces.pending_studio_return_after_render =
+                        Some((project_id.clone(), composition_id.clone(), run_id.clone()));
+                }
+                self.workspaces.proposal_preview_restore = Some(ProposalPreviewRestore {
+                    run_id: run_id.clone(),
+                    original,
+                });
+                self.workspaces.panel.agents.pending_completion = Some((
+                    request,
+                    Ok(json!({
+                        "disposition": "preview_started",
+                        "run_id": run_id,
+                        "project_id": project_id,
+                        "composition_id": composition_id,
+                        "revision": expected_revision,
+                        "set_id": set_id,
+                        "proposal_id": proposal_id,
+                        "engine": engine_label,
+                        "report_path": report_path,
+                        "state": self.agent_window_state()
+                    })),
+                ));
+            }
+            Err(error) => {
+                workspace.composition.active = Some(original);
+                workspace.composition.proposal_preview_read_only = false;
+                self.workspaces.panel.agents.pending_completion = Some((request, Err(error)));
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn restore_proposal_preview(&mut self, record: ProposalPreviewRestore) {
+        let project_id = record.original.project_id.clone();
+        let composition_id = record.original.composition_id.clone();
+        let editor = &mut self.workspaces.editing_studio.composition;
+        let still_previewing_same_composition = editor.proposal_preview_read_only
+            && self.shell.project_id == project_id
+            && self.workspaces.editing_studio.project_id == project_id
+            && editor.active.as_ref().is_some_and(|composition| {
+                composition.project_id == project_id && composition.composition_id == composition_id
+            });
+        if still_previewing_same_composition {
+            let latest_saved = StudioStore::open()
+                .and_then(|store| store.list_compositions(&project_id))
+                .ok()
+                .and_then(|compositions| {
+                    compositions
+                        .into_iter()
+                        .find(|composition| composition.composition_id == composition_id)
+                })
+                .filter(|composition| composition.revision > record.original.revision);
+            let restored = latest_saved.unwrap_or(record.original);
+            editor.active = Some(restored.clone());
+            if let Some(stored) = editor
+                .compositions
+                .iter_mut()
+                .find(|composition| composition.composition_id == composition_id)
+            {
+                *stored = restored;
+            }
+        }
+        editor.proposal_preview_read_only = false;
+        if editor
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("Le preview d’une variante est en cours"))
+        {
+            editor.error = None;
+        }
+    }
+
     pub(super) fn cancel_deferred_studio_render(&mut self, error: String, ctx: &egui::Context) {
-        if let Some(request) = self.workspaces.pending_studio_preview.take() {
-            self.workspaces.panel.agents.pending_completion = Some((request, Err(error.clone())));
+        if let Some(pending) = self.workspaces.pending_studio_preview.take() {
+            self.workspaces.panel.agents.pending_completion =
+                Some((pending.request, Err(error.clone())));
+        }
+        if let Some(record) = self.workspaces.proposal_preview_restore.take() {
+            self.restore_proposal_preview(record);
         }
         if self
             .workspaces
@@ -782,8 +1966,35 @@ impl TrackContentApp {
         }
         self.workspaces.wait_for_tools_render_frame = false;
         self.workspaces.pending_studio_return_after_render = None;
-        if self.tools_surface_active() {
+        if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe
+            && self.tools_surface_active()
+        {
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+        }
+        ctx.request_repaint();
+    }
+
+    fn fail_expired_deferred_studio_preview(&mut self, request: Request, ctx: &egui::Context) {
+        self.workspaces.panel.agents.pending_completion = Some((
+            request,
+            Err(
+                "La demande de preview a expiré avant le démarrage; aucun rendu n’a été lancé."
+                    .into(),
+            ),
+        ));
+        let another_render_pending = self.workspaces.editing_studio.composition_render.running()
+            || self
+                .workspaces
+                .editing_studio
+                .composition_render
+                .has_pending_full_render();
+        if !another_render_pending {
+            self.workspaces.wait_for_tools_render_frame = false;
+            if studio_render_mode_from_environment() == StudioRenderMode::ToolsIframe
+                && self.tools_surface_active()
+            {
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+            }
         }
         ctx.request_repaint();
     }
@@ -840,7 +2051,16 @@ impl TrackContentApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{Screen, panel_is_visible};
+    use super::PendingStudioPreview;
+    use super::{
+        LegacyRenderGate, Screen, StudioRenderMode, acquire_canvas_renderer_lease,
+        authorize_canvas_renderer_lease, canvas_renderer_needed, legacy_render_gate,
+        legacy_render_should_return_to_studio, panel_is_visible, release_canvas_renderer_lease,
+        should_prepare_legacy_tools, studio_render_mode, take_expired_canvas_renderer_lease,
+        take_expired_pending_studio_preview,
+    };
+    use crate::agent_runtime::contract::{Command, Request};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn panel_visibility_matches_screens_that_render_the_shared_panel() {
@@ -848,5 +2068,209 @@ mod tests {
         assert!(!panel_is_visible(Screen::Browser, true));
         assert!(panel_is_visible(Screen::Home, true));
         assert!(!panel_is_visible(Screen::Home, false));
+    }
+
+    #[test]
+    fn canvas_renderer_is_required_only_while_studio_render_is_pending() {
+        assert!(!canvas_renderer_needed(false, true, false, false));
+        assert!(!canvas_renderer_needed(false, false, true, false));
+        assert!(canvas_renderer_needed(true, false, true, false));
+        assert!(canvas_renderer_needed(true, true, false, false));
+        assert!(canvas_renderer_needed(true, false, false, true));
+        assert!(!canvas_renderer_needed(true, false, false, false));
+    }
+
+    #[test]
+    fn canvas_renderer_lease_is_exclusive_idempotent_renewable_and_releasable() {
+        let now = Instant::now();
+        let mut lease = None;
+
+        assert!(
+            acquire_canvas_renderer_lease(&mut lease, "project-a", "lease-a", None, now).unwrap()
+        );
+        assert!(
+            !acquire_canvas_renderer_lease(
+                &mut lease,
+                "project-a",
+                "lease-a",
+                None,
+                now + Duration::from_secs(10),
+            )
+            .unwrap()
+        );
+        assert!(
+            acquire_canvas_renderer_lease(
+                &mut lease,
+                "project-b",
+                "lease-b",
+                None,
+                now + Duration::from_secs(20),
+            )
+            .is_err()
+        );
+
+        assert!(!take_expired_canvas_renderer_lease(
+            &mut lease,
+            now + Duration::from_secs(129),
+        ));
+        assert!(take_expired_canvas_renderer_lease(
+            &mut lease,
+            now + Duration::from_secs(130),
+        ));
+        assert!(!release_canvas_renderer_lease(&mut lease, "project-a", "lease-a", None).unwrap());
+
+        acquire_canvas_renderer_lease(
+            &mut lease,
+            "project-a",
+            "lease-a",
+            None,
+            now + Duration::from_secs(131),
+        )
+        .unwrap();
+        assert!(release_canvas_renderer_lease(&mut lease, "project-a", "lease-a", None).unwrap());
+        assert!(!release_canvas_renderer_lease(&mut lease, "project-a", "lease-a", None).unwrap());
+    }
+
+    #[test]
+    fn canvas_renderer_lease_is_bound_to_its_owner_and_one_authorized_url() {
+        let now = Instant::now();
+        let mut lease = None;
+        let url = "http://127.0.0.1:3000/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=project-a&runId=run-a&compositionId=composition-a&revision=1&renderMode=cef_osr&tcRenderer=1";
+
+        acquire_canvas_renderer_lease(&mut lease, "project-a", "lease-a", Some("run-a"), now)
+            .unwrap();
+        assert!(
+            acquire_canvas_renderer_lease(&mut lease, "project-a", "lease-a", Some("run-b"), now,)
+                .is_err()
+        );
+        assert!(
+            release_canvas_renderer_lease(&mut lease, "project-a", "lease-a", Some("run-b"),)
+                .is_err()
+        );
+        assert!(
+            authorize_canvas_renderer_lease(&mut lease, "project-a", "lease-a", "run-a", url,)
+                .unwrap()
+        );
+        assert!(
+            !authorize_canvas_renderer_lease(&mut lease, "project-a", "lease-a", "run-a", url,)
+                .unwrap()
+        );
+        assert!(
+            authorize_canvas_renderer_lease(
+                &mut lease,
+                "project-a",
+                "lease-a",
+                "run-a",
+                "http://127.0.0.1:3001/?different",
+            )
+            .is_err()
+        );
+        assert!(
+            release_canvas_renderer_lease(&mut lease, "project-a", "lease-a", Some("run-a"),)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn native_osr_is_default_and_tools_iframe_is_an_explicit_compatibility_override() {
+        assert_eq!(studio_render_mode(None), StudioRenderMode::CefOsr);
+        assert_eq!(
+            studio_render_mode(Some("tools_iframe")),
+            StudioRenderMode::ToolsIframe
+        );
+        assert_eq!(
+            studio_render_mode(Some("legacy")),
+            StudioRenderMode::ToolsIframe
+        );
+        assert_eq!(
+            studio_render_mode(Some("CEF_OSR")),
+            StudioRenderMode::CefOsr
+        );
+        assert_eq!(
+            studio_render_mode(Some("unknown")),
+            StudioRenderMode::CefOsr
+        );
+
+        assert!(should_prepare_legacy_tools(false, true, true, false, false));
+        assert!(!should_prepare_legacy_tools(false, true, true, false, true));
+        assert!(!should_prepare_legacy_tools(true, true, true, false, false));
+
+        assert_eq!(
+            legacy_render_gate(false, true, true, false, true),
+            LegacyRenderGate::WaitForTransition,
+        );
+        assert_eq!(
+            legacy_render_gate(false, true, true, true, false),
+            LegacyRenderGate::WaitForFrame,
+        );
+        assert_eq!(
+            legacy_render_gate(false, true, false, true, false),
+            LegacyRenderGate::Ready,
+        );
+        assert_eq!(
+            legacy_render_gate(false, true, false, false, false),
+            LegacyRenderGate::Abort,
+        );
+        assert_eq!(
+            legacy_render_gate(true, true, true, false, true),
+            LegacyRenderGate::NotNeeded,
+        );
+
+        assert!(legacy_render_should_return_to_studio(
+            false, true, true, true, true, false, true,
+        ));
+        assert!(!legacy_render_should_return_to_studio(
+            true, true, true, true, true, false, true,
+        ));
+        assert!(!legacy_render_should_return_to_studio(
+            false, true, true, true, true, true, true,
+        ));
+    }
+
+    #[test]
+    fn expired_pending_preview_is_removed_before_a_delayed_renderer_wake() {
+        let now = Instant::now();
+        let request = Request {
+            schema_version: 1,
+            request_id: "expired-preview".into(),
+            session_id: "session".into(),
+            agent_id: "test".into(),
+            expected_project_id: None,
+            timeout_ms: 1,
+            command: Command::Refresh,
+        };
+        let mut pending = Some(PendingStudioPreview {
+            request,
+            deadline: now,
+        });
+
+        let expired = take_expired_pending_studio_preview(&mut pending, now);
+
+        assert_eq!(
+            expired.map(|request| request.request_id),
+            Some("expired-preview".into())
+        );
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    fn pending_preview_remains_available_before_its_deadline() {
+        let now = Instant::now();
+        let request = Request {
+            schema_version: 1,
+            request_id: "live-preview".into(),
+            session_id: "session".into(),
+            agent_id: "test".into(),
+            expected_project_id: None,
+            timeout_ms: 1,
+            command: Command::Refresh,
+        };
+        let mut pending = Some(PendingStudioPreview {
+            request,
+            deadline: now + Duration::from_secs(1),
+        });
+
+        assert!(take_expired_pending_studio_preview(&mut pending, now).is_none());
+        assert!(pending.is_some());
     }
 }

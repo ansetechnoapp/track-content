@@ -131,6 +131,12 @@ impl MediaServer {
         }
     }
 
+    pub fn retain_media_tokens(&self, retained: &std::collections::HashSet<String>) {
+        if let Ok(mut entries) = self.media.lock() {
+            entries.retain(|token, _| retained.contains(token));
+        }
+    }
+
     pub fn request_frame_capture(
         &self,
     ) -> Result<(String, Receiver<Result<Vec<u8>, String>>), String> {
@@ -294,6 +300,10 @@ fn serve_request(
         "/pixi.js" => Some((
             "text/javascript; charset=utf-8",
             include_str!("pixi-studio.bundle.js"),
+        )),
+        "/creative-motion-renderer.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("creative-motion-renderer.js"),
         )),
         "/composition-renderer.js" => Some((
             "text/javascript; charset=utf-8",
@@ -520,7 +530,7 @@ fn player_document() -> &'static str {
 }
 #[cfg(test)]
 mod tests {
-    use super::{MediaServer, parse_range};
+    use super::{MediaServer, parse_range, player_document};
     use std::{
         fs,
         io::{Read, Write},
@@ -535,6 +545,47 @@ mod tests {
         assert_eq!(parse_range("bytes=-3", 10), Ok(Some((7, 9))));
         assert!(parse_range("bytes=10-", 10).is_err());
         assert!(parse_range("bytes=1-2,4-5", 10).is_err());
+    }
+
+    #[test]
+    fn player_serves_the_motion_renderer_before_the_composition_renderer() {
+        let document = player_document();
+        let pixi_index = document
+            .find("src=\"/pixi.js\"")
+            .expect("Pixi bundle is loaded");
+        let motion_index = document
+            .find("src=\"/creative-motion-renderer.js\"")
+            .expect("motion renderer is loaded");
+        let composition_index = document
+            .find("src=\"/composition-renderer.js\"")
+            .expect("composition renderer is loaded");
+        assert!(pixi_index < motion_index && motion_index < composition_index);
+        assert!(include_str!("creative-motion-renderer.js").contains("StudioCreativeMotion"));
+    }
+
+    #[test]
+    fn loopback_media_server_serves_the_motion_renderer_route() {
+        let root = std::env::temp_dir().join(format!(
+            "studio-motion-script-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).expect("create temporary media root");
+        let server = MediaServer::start(&root).expect("start local media server");
+        let mut stream = TcpStream::connect_timeout(&server.address, Duration::from_secs(2))
+            .expect("connect to loopback server");
+        write!(
+            stream,
+            "GET /creative-motion-renderer.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .expect("write motion bundle request");
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .expect("read motion bundle response");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("global.StudioCreativeMotion"));
+        drop(server);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

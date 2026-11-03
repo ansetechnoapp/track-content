@@ -8,7 +8,7 @@ import { desktopDataRoot, desktopNodeExecutable } from "./desktop-data-root.mjs"
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const LOCK = path.join(ROOT, "work", "project-services-start.lock");
 
-async function ready() {
+export async function projectServicesReady() {
   try {
     const [session, capcutApi, dossiers] = await Promise.all([
       fetch(`http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`, { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
@@ -23,9 +23,16 @@ async function ready() {
   } catch { return false; }
 }
 
+export function projectServicesAutoStartAllowed(env = process.env) {
+  return env.TRACK_CONTENT_PROJECT_SERVICES_NO_START !== "1";
+}
+
 /** Attach or start the existing supervised local stack. Never stop a foreign listener. */
 export async function ensureProjectServices() {
-  if (await ready()) return;
+  if (await projectServicesReady()) return;
+  if (!projectServicesAutoStartAllowed()) {
+    throw new Error("Les services projet requis ne sont pas déjà prêts; leur démarrage automatique est interdit dans ce contexte.");
+  }
   await mkdir(path.dirname(LOCK), { recursive: true });
   let owner = false;
   try {
@@ -64,7 +71,7 @@ export async function ensureProjectServices() {
     }
     const deadline = Date.now() + 300_000;
     while (Date.now() < deadline) {
-      if (await ready()) return;
+      if (await projectServicesReady()) return;
       if (child && child.exitCode !== null) break;
       await new Promise(resolve => setTimeout(resolve, 1000));
     }

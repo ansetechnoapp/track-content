@@ -18,9 +18,17 @@ use super::store::Version;
 
 #[cfg(windows)]
 struct CompositionRegistrationMessage {
+    project_id: String,
     composition_id: String,
     stamp: (String, u64, i64),
     result: Result<Vec<(String, String, String)>, String>,
+}
+
+#[cfg(windows)]
+struct CachedCompositionMedia {
+    project_id: String,
+    composition_id: String,
+    asset_urls: HashMap<String, (String, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -99,8 +107,10 @@ pub struct Player {
     event_tx: std::sync::mpsc::Sender<PlayerEvent>,
     event_rx: std::sync::mpsc::Receiver<PlayerEvent>,
     media_version_id: Option<String>,
+    media_composition_project_id: Option<String>,
     media_composition_id: Option<String>,
     composition_asset_urls: HashMap<String, (String, String)>,
+    inactive_composition_media: Option<CachedCompositionMedia>,
     composition_stamp: Option<(String, u64, i64)>,
     composition_edit_revision: Option<u64>,
     composition_playback_state: Option<bool>,
@@ -130,8 +140,10 @@ impl Default for Player {
             event_tx,
             event_rx,
             media_version_id: None,
+            media_composition_project_id: None,
             media_composition_id: None,
             composition_asset_urls: HashMap::new(),
+            inactive_composition_media: None,
             composition_stamp: None,
             composition_edit_revision: None,
             composition_playback_state: None,
@@ -172,6 +184,17 @@ impl Player {
             .as_ref()
             .ok_or("Le lecteur du Studio n’est pas démarré.")?;
         server.clear_media();
+        self.media_version_id = None;
+        self.media_composition_project_id = None;
+        self.media_composition_id = None;
+        self.composition_asset_urls.clear();
+        self.inactive_composition_media = None;
+        self.composition_stamp = None;
+        self.composition_edit_revision = None;
+        self.composition_playback_state = None;
+        self.composition_registration_rx = None;
+        self.composition_registration_stamp = None;
+        self.composition_failed_stamp = None;
         let token = server.register(Path::new(&version.storage_path), &version.sha256)?;
         let url = server.media_url(&token);
         let source = serde_json::to_string(&url).map_err(|e| e.to_string())?;
@@ -187,12 +210,6 @@ impl Player {
                 .map_err(|e| format!("Impossible de charger le rendu dans le lecteur : {e}"))?;
         }
         self.media_version_id = Some(version.version_id.clone());
-        self.media_composition_id = None;
-        self.composition_asset_urls.clear();
-        self.composition_stamp = None;
-        self.composition_edit_revision = None;
-        self.composition_playback_state = None;
-        self.composition_failed_stamp = None;
         self.error = None;
         Ok(())
     }
@@ -204,19 +221,48 @@ impl Player {
         playhead_us: i64,
         playing: bool,
     ) -> Result<(), String> {
-        let server = self
+        let _server = self
             .server
             .as_ref()
             .ok_or("Le lecteur du Studio n’est pas démarré.")?;
-        if self.media_composition_id.as_deref() != Some(&composition.composition_id) {
-            server.clear_media();
-            self.composition_asset_urls.clear();
+        if self.media_composition_project_id.as_deref() != Some(&composition.project_id)
+            || self.media_composition_id.as_deref() != Some(&composition.composition_id)
+        {
+            let outgoing_media = match (
+                self.media_composition_project_id.take(),
+                self.media_composition_id.take(),
+            ) {
+                (Some(project_id), Some(composition_id)) => Some(CachedCompositionMedia {
+                    project_id,
+                    composition_id,
+                    asset_urls: std::mem::take(&mut self.composition_asset_urls),
+                }),
+                _ => None,
+            };
+            let previous_media = self.inactive_composition_media.take();
+            let (restored_media, previous_media) = match previous_media {
+                Some(cached)
+                    if cached.project_id == composition.project_id
+                        && cached.composition_id == composition.composition_id =>
+                {
+                    (Some(cached), None)
+                }
+                cached => (None, cached),
+            };
+            self.inactive_composition_media = outgoing_media.or(previous_media);
+            self.composition_asset_urls = restored_media
+                .map(|cached| cached.asset_urls)
+                .unwrap_or_default();
+            self.media_composition_project_id = Some(composition.project_id.clone());
+            self.media_composition_id = Some(composition.composition_id.clone());
+            self.prune_cached_composition_media();
             self.media_version_id = None;
             self.composition_stamp = None;
             self.composition_edit_revision = None;
             self.composition_playback_state = None;
             self.composition_failed_stamp = None;
-            self.media_composition_id = Some(composition.composition_id.clone());
+            self.composition_registration_rx = None;
+            self.composition_registration_stamp = None;
             let generation = self
                 .generation
                 .fetch_add(1, Ordering::SeqCst)
@@ -271,6 +317,7 @@ impl Player {
         if !missing_assets.is_empty() {
             if self.composition_registration_rx.is_none() {
                 self.start_composition_registration(
+                    composition.project_id.clone(),
                     composition.composition_id.clone(),
                     stamp,
                     missing_assets,
@@ -304,6 +351,7 @@ impl Player {
             "fpsNum": composition.fps_num,
             "fpsDen": composition.fps_den,
             "durationUs": composition.duration_us(),
+            "sourceAudioMutedClipIds": &composition.source_audio_muted_clip_ids,
             "tracks": composition.tracks.iter().map(|track| serde_json::json!({
                 "id": track.track_id,
                 "locked": track.locked,
@@ -321,6 +369,7 @@ impl Player {
                     "sourceInUs": clip.source_in_us,
                     "durationUs": clip.duration_us,
                     "playbackRate": composition.video_playback_rate(&clip.clip_id),
+                    "sourceAudioMuted": composition.source_audio_is_muted(&clip.clip_id),
                     "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default(),
                     "sourceFpsNum": asset.fps_num,
                     "sourceFpsDen": asset.fps_den
@@ -445,6 +494,7 @@ impl Player {
 
     fn start_composition_registration(
         &mut self,
+        project_id: String,
         composition_id: String,
         stamp: (String, u64, i64),
         assets: Vec<CompositionAsset>,
@@ -454,6 +504,7 @@ impl Player {
             .as_ref()
             .ok_or("Le lecteur du Studio n’est pas démarré.")?;
         let registration = server.registration_handle();
+        let worker_project_id = project_id.clone();
         let worker_composition_id = composition_id;
         let worker_stamp = stamp.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -464,6 +515,7 @@ impl Player {
             .spawn(move || {
                 let result = register_composition_assets(registration, assets);
                 let _ = tx.send(CompositionRegistrationMessage {
+                    project_id: worker_project_id,
                     composition_id: worker_composition_id,
                     stamp: worker_stamp,
                     result,
@@ -480,6 +532,24 @@ impl Player {
         Ok(())
     }
 
+    fn prune_cached_composition_media(&self) {
+        let mut retained_tokens = std::collections::HashSet::new();
+        for (_, url) in self.composition_asset_urls.values().chain(
+            self.inactive_composition_media
+                .iter()
+                .flat_map(|cached| cached.asset_urls.values()),
+        ) {
+            if let Some((_, token)) = url.rsplit_once("/media/")
+                && !token.is_empty()
+            {
+                retained_tokens.insert(token.to_owned());
+            }
+        }
+        if let Some(server) = &self.server {
+            server.retain_media_tokens(&retained_tokens);
+        }
+    }
+
     fn poll_composition_registration(&mut self) {
         let Some(rx) = &self.composition_registration_rx else {
             return;
@@ -488,12 +558,15 @@ impl Player {
             Ok(message) => {
                 self.composition_registration_rx = None;
                 self.composition_registration_stamp = None;
-                if self.media_composition_id.as_deref() == Some(&message.composition_id) {
+                if self.media_composition_project_id.as_deref() == Some(&message.project_id)
+                    && self.media_composition_id.as_deref() == Some(&message.composition_id)
+                {
                     match message.result {
                         Ok(assets) => {
                             for (asset_id, sha, url) in assets {
                                 self.composition_asset_urls.insert(asset_id, (sha, url));
                             }
+                            self.prune_cached_composition_media();
                             self.error = None;
                         }
                         Err(error) => {
@@ -528,8 +601,19 @@ impl Player {
         Ok(())
     }
 
-    fn clear_media_source(&mut self) {
-        if self.media_version_id.take().is_some() || self.media_composition_id.take().is_some() {
+    fn clear_media_source(&mut self, preserve_inactive_cache: bool) {
+        let had_version_source = self.media_version_id.take().is_some();
+        let active_project_id = self.media_composition_project_id.take();
+        let active_composition_id = self.media_composition_id.take();
+        let outgoing_media = match (active_project_id, active_composition_id) {
+            (Some(project_id), Some(composition_id)) => Some(CachedCompositionMedia {
+                project_id,
+                composition_id,
+                asset_urls: std::mem::take(&mut self.composition_asset_urls),
+            }),
+            _ => None,
+        };
+        if had_version_source || outgoing_media.is_some() {
             let generation = self
                 .generation
                 .fetch_add(1, Ordering::SeqCst)
@@ -543,14 +627,24 @@ impl Player {
                 }
             }
         }
-        if let Some(server) = &self.server {
-            server.clear_media();
-        }
         self.composition_asset_urls.clear();
         self.composition_stamp = None;
         self.composition_edit_revision = None;
         self.composition_playback_state = None;
         self.composition_failed_stamp = None;
+        self.composition_registration_rx = None;
+        self.composition_registration_stamp = None;
+
+        if preserve_inactive_cache {
+            self.inactive_composition_media =
+                outgoing_media.or_else(|| self.inactive_composition_media.take());
+            self.prune_cached_composition_media();
+        } else {
+            self.inactive_composition_media = None;
+            if let Some(server) = &self.server {
+                server.clear_media();
+            }
+        }
     }
 
     fn hide_native_view(&mut self) {
@@ -564,13 +658,20 @@ impl Player {
             self.view = None;
             self.page_ready = Arc::new(AtomicBool::new(false));
             self.context = None;
+            if let Some(server) = &self.server {
+                server.clear_media();
+            }
             self.media_version_id = None;
+            self.media_composition_project_id = None;
             self.media_composition_id = None;
             self.composition_asset_urls.clear();
+            self.inactive_composition_media = None;
             self.composition_stamp = None;
             self.composition_edit_revision = None;
             self.composition_playback_state = None;
             self.composition_failed_stamp = None;
+            self.composition_registration_rx = None;
+            self.composition_registration_stamp = None;
             self.reader_was_active = false;
             self.generation.fetch_add(1, Ordering::SeqCst);
         }
@@ -600,7 +701,7 @@ impl Player {
                 self.reader_was_active = false;
             }
             if !studio_active || media.is_none() {
-                self.clear_media_source();
+                self.clear_media_source(studio_active && media.is_none());
             }
             return;
         }

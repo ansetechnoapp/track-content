@@ -600,7 +600,14 @@ pub(super) enum EditingStudioView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TextAudioCompactPanel {
     Script,
+    Preview,
     Inspector,
+}
+
+pub(super) struct CreativeProposalLoadMessage {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) result: Result<Option<crate::editing_studio::ProposalSet>, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -647,6 +654,70 @@ pub(super) struct EditingStudioUiState {
     pub(super) text_audio_recipe: Option<crate::editing_studio::TextRecipe>,
     pub(super) text_audio_recipe_duration_frames: Option<u32>,
     pub(super) text_audio_review_note: String,
+    pub(super) video_ab_assembly: VideoAbAssemblyUiState,
+    pub(super) creative_proposal_context: Option<(String, String)>,
+    pub(super) creative_proposal_set: Option<crate::editing_studio::ProposalSet>,
+    pub(super) creative_proposal_loaded: bool,
+    pub(super) creative_proposal_load_attempted: bool,
+    pub(super) creative_proposal_loading: bool,
+    pub(super) creative_proposal_error: Option<String>,
+    pub(super) creative_proposal_notice: Option<String>,
+    pub(super) creative_proposal_preview: Option<CreativeProposalPreviewSession>,
+    pub(super) creative_proposal_selected: usize,
+    pub(super) creative_proposal_discard_confirmation: Option<String>,
+    pub(super) creative_proposal_load_rx: Option<Receiver<CreativeProposalLoadMessage>>,
+}
+
+#[derive(Default)]
+pub(super) struct VideoAbAssemblyUiState {
+    pub(super) active: bool,
+    pub(super) project_id: Option<String>,
+    pub(super) composition_id: Option<String>,
+    pub(super) clip_a_id: Option<String>,
+    pub(super) clip_b_id: Option<String>,
+    pub(super) message: Option<String>,
+}
+
+impl VideoAbAssemblyUiState {
+    pub(super) fn begin(&mut self, project_id: &str, composition_id: &str) {
+        *self = Self {
+            active: true,
+            project_id: Some(project_id.to_owned()),
+            composition_id: Some(composition_id.to_owned()),
+            ..Self::default()
+        };
+    }
+
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn reset_if_context_changed(
+        &mut self,
+        project_id: &str,
+        composition_id: &str,
+    ) -> bool {
+        if self.active
+            && (self.project_id.as_deref() != Some(project_id)
+                || self.composition_id.as_deref() != Some(composition_id))
+        {
+            self.reset();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub(super) struct CreativeProposalPreviewSession {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) set_id: String,
+    pub(super) proposal_id: String,
+    pub(super) run_id: String,
+    pub(super) start_us: i64,
+    pub(super) end_us: i64,
+    pub(super) playback_composition: crate::editing_studio::Composition,
 }
 
 impl EditingStudioUiState {
@@ -697,10 +768,51 @@ pub(super) struct WorkspaceUiState {
     pub(super) pending_tab_after_tools: Option<usize>,
     pub(super) pending_close_tab_after_tools: Option<usize>,
     pub(super) pending_browser_surface_after_tools: Option<BrowserSurface>,
-    pub(super) pending_studio_preview: Option<crate::agent_runtime::contract::Request>,
+    pub(super) pending_studio_preview: Option<PendingStudioPreview>,
+    pub(super) pending_canvas_renderer_command: Option<PendingCanvasRendererCommand>,
+    pub(super) canvas_renderer_lease: Option<CanvasRendererLease>,
+    pub(super) canvas_renderer_prepared: bool,
+    pub(super) canvas_renderer_quarantined_run_id: Option<String>,
+    pub(super) canvas_renderer_prepare_error: Option<String>,
     pub(super) pending_studio_return_after_render: Option<(String, String, String)>,
     pub(super) wait_for_tools_render_frame: bool,
+    pub(super) proposal_preview_restore: Option<ProposalPreviewRestore>,
     pub(super) panel: crate::work_panel::Workspace,
+}
+
+pub(super) struct PendingStudioPreview {
+    pub(super) request: crate::agent_runtime::contract::Request,
+    pub(super) deadline: Instant,
+}
+
+pub(super) struct PendingCanvasRendererCommand {
+    pub(super) request: crate::agent_runtime::contract::Request,
+    pub(super) deadline: Instant,
+    pub(super) project_id: String,
+    pub(super) lease_id: String,
+    pub(super) owner_run_id: String,
+    pub(super) kind: PendingCanvasRendererCommandKind,
+}
+
+pub(super) enum PendingCanvasRendererCommandKind {
+    Authorize { url: String },
+    Release,
+}
+
+pub(super) struct CanvasRendererLease {
+    pub(super) project_id: String,
+    pub(super) lease_id: String,
+    pub(super) owner_run_id: Option<String>,
+    pub(super) authorized_url: Option<String>,
+    pub(super) deadline: Instant,
+}
+
+/// Composition d'origine à restaurer quand le rendu d'une variante de
+/// proposition se termine, échoue ou est annulé.
+#[derive(Clone)]
+pub(super) struct ProposalPreviewRestore {
+    pub(super) run_id: String,
+    pub(super) original: crate::editing_studio::Composition,
 }
 
 impl TrackContentApp {
@@ -1217,8 +1329,14 @@ impl TrackContentApp {
                     pending_close_tab_after_tools: None,
                     pending_browser_surface_after_tools: None,
                     pending_studio_preview: None,
+                    pending_canvas_renderer_command: None,
+                    canvas_renderer_lease: None,
+                    canvas_renderer_prepared: false,
+                    canvas_renderer_quarantined_run_id: None,
+                    canvas_renderer_prepare_error: None,
                     pending_studio_return_after_render: None,
                     wait_for_tools_render_frame: false,
+                    proposal_preview_restore: None,
                     panel: crate::work_panel::Workspace::default(),
                 },
                 operations_refresh: super::run_state::OperationsRefreshState::default(),
@@ -1738,8 +1856,14 @@ impl TrackContentApp {
                     pending_close_tab_after_tools: None,
                     pending_browser_surface_after_tools: None,
                     pending_studio_preview: None,
+                    pending_canvas_renderer_command: None,
+                    canvas_renderer_lease: None,
+                    canvas_renderer_prepared: false,
+                    canvas_renderer_quarantined_run_id: None,
+                    canvas_renderer_prepare_error: None,
                     pending_studio_return_after_render: None,
                     wait_for_tools_render_frame: false,
+                    proposal_preview_restore: None,
                     panel: crate::work_panel::Workspace::default(),
                 },
                 operations_refresh: super::run_state::OperationsRefreshState::default(),
@@ -2083,8 +2207,6 @@ impl TrackContentApp {
                 "editing-studio-text-audio-compact" => {
                     editor_ui.view = EditingStudioView::TextAudioWorkshop;
                     editor_ui.design_board_open = false;
-                    editor_ui.text_audio_ui_project_id = "gui-fixture".to_owned();
-                    editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Inspector);
                 }
                 _ => {
                     editor_ui.view = EditingStudioView::FrameReview;
@@ -2096,8 +2218,11 @@ impl TrackContentApp {
                 surface,
                 "editing-studio-timeline" | "editing-studio-montage-video"
             ) {
-                let share_selection_fixture = std::env::var("TRACK_GUI_SHARE_SELECTION_FIXTURE")
-                    .is_ok_and(|value| value == "1");
+                let share_selection_fixture_state =
+                    std::env::var("TRACK_GUI_SHARE_SELECTION_FIXTURE").unwrap_or_default();
+                let share_selection_fixture =
+                    matches!(share_selection_fixture_state.as_str(), "1" | "inactive");
+                let share_selection_fixture_inactive = share_selection_fixture_state == "inactive";
                 let mut composition = crate::editing_studio::Composition::blank(
                     "gui-fixture",
                     "Montage multi-assets",
@@ -2309,6 +2434,9 @@ impl TrackContentApp {
                         return Err("Le filtre de piste de la fixture est invalide.".into());
                     }
                     selection.toggle_clip("mixed-text");
+                    if share_selection_fixture_inactive {
+                        selection.set_enabled(false);
+                    }
                 }
             }
             if matches!(
@@ -2319,6 +2447,8 @@ impl TrackContentApp {
                     "gui-fixture",
                     "Texte et audio — fixture",
                 );
+                composition.composition_id = "c0000000-0000-4000-8000-000000000001".to_owned();
+                composition.revision = 1;
                 composition.text_clips = vec![
                     crate::editing_studio::TextClip {
                         clip_id: "fixture-narration".into(),
@@ -2415,6 +2545,10 @@ impl TrackContentApp {
                 workspace.composition.set_playhead_us(3_000_000);
                 editor_ui.text_audio_selected_passage = Some("fixture-passage".into());
                 editor_ui.text_audio_selected_token = Some("fixture-token-detail".into());
+                if surface == "editing-studio-text-audio-compact" {
+                    editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
+                    editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Inspector);
+                }
             }
         }
         app.shell.screen = match surface {

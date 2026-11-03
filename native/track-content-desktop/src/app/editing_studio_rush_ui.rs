@@ -1,6 +1,7 @@
 //! Precise source bounds and navigation for the native rush editor.
 use std::path::PathBuf;
 
+use super::app_state::EditingStudioUiState;
 use super::editing_studio_theme::*;
 use super::egui;
 use crate::editing_studio::{AnimationProperty, TimelineEdit, Workspace, evaluate_property};
@@ -635,7 +636,9 @@ pub(super) fn add_clip_menu(ui: &mut egui::Ui, workspace: &mut Workspace, text_e
 
 pub(super) fn toolbar(
     ui: &mut egui::Ui,
+    ctx: &egui::Context,
     workspace: &mut Workspace,
+    editor_ui: &mut EditingStudioUiState,
     duration: f64,
     show_add_menu: bool,
     ffmpeg_executable: Result<PathBuf, String>,
@@ -662,7 +665,14 @@ pub(super) fn toolbar(
         });
 
     const RIGHT_GROUP_WIDTH: f32 = 418.0;
+    const AB_ASSEMBLY_GROUP_WIDTH: f32 = 102.0;
     const LEFT_RIGHT_GROUP_GAP: f32 = 24.0;
+    let right_group_width = RIGHT_GROUP_WIDTH
+        + if composition_layers {
+            0.0
+        } else {
+            AB_ASSEMBLY_GROUP_WIDTH
+        };
 
     ui.spacing_mut().item_spacing.x = 3.0;
     ui.horizontal_wrapped(|ui| {
@@ -779,11 +789,11 @@ pub(super) fn toolbar(
             seek(workspace, seconds + frame_seconds);
         }
 
-        if ui.available_rect_before_wrap().width() < RIGHT_GROUP_WIDTH + LEFT_RIGHT_GROUP_GAP {
+        if ui.available_rect_before_wrap().width() < right_group_width + LEFT_RIGHT_GROUP_GAP {
             ui.end_row();
         }
         let right_group_spacer =
-            (ui.available_rect_before_wrap().width() - RIGHT_GROUP_WIDTH).max(0.0);
+            (ui.available_rect_before_wrap().width() - right_group_width).max(0.0);
         if right_group_spacer > 0.0 {
             ui.add_space(right_group_spacer);
         }
@@ -896,6 +906,9 @@ pub(super) fn toolbar(
             workspace.timeline_zoom > 1.0 || workspace.timeline_start_seconds > 0.0,
         ) {
             fit_timeline(workspace);
+        }
+        if !composition_layers {
+            super::editing_studio_ab_ui::draw_toolbar_button(ui, ctx, workspace, editor_ui);
         }
         ui.separator();
         super::editing_studio_composition_ui::timeline_share_selection_button(

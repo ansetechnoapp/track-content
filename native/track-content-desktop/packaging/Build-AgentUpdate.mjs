@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runLocalCommand } from '../../../tools/local-process.mjs';
 import { withResourceLease } from '../../../tools/resource-scheduler.mjs';
+import { grantCefRuntimeSandboxReadAccess } from './cef-runtime-sandbox-acl.mjs';
 
 const execFile = promisify(execFileCallback);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -30,8 +31,8 @@ if (runtimeDirectory && !runtimeDirectory.toLowerCase().startsWith(`${updatesRoo
   throw new Error('--runtime-dir doit rester sous native/track-content-desktop/target/agent-updates/.');
 }
 const protocolVersion = 5;
-const cefRuntimeProtocolVersion = 7;
-const runtimeStorageFormat = 'copy-isolated-v1';
+const cefRuntimeProtocolVersion = 8;
+const runtimeStorageFormat = 'copy-isolated-lpac-read-v1';
 
 async function sha256(file) {
   const hash = createHash('sha256');
@@ -148,6 +149,7 @@ await withResourceLease(resources, async () => {
   }
   if (await sha256(executable) !== executableHash) throw new Error('Le binaire publié ne correspond pas au binaire compilé.');
   await publishTree(runtime.directory, runtimeDestination);
+  const sandboxAcl = await grantCefRuntimeSandboxReadAccess(runtimeDestination);
   const bundledRuntime = await validateRuntime(runtimeDestination);
   if (bundledRuntime.manifestSha256 !== runtime.manifestSha256) throw new Error('Le runtime copié ne correspond plus au runtime validé.');
 
@@ -155,6 +157,7 @@ await withResourceLease(resources, async () => {
     schema_version: 1,
     protocol_version: protocolVersion,
     runtime_storage: runtimeStorageFormat,
+    runtime_sandbox_acl: { sid: sandboxAcl.sid, access: sandboxAcl.access },
     bundle_id: bundleId,
     executable: { name: path.basename(executable), sha256: executableHash, bytes: (await stat(executable)).size },
     runtime: { path: 'runtime/cef/154.0.34/runtime.json', sha256: bundledRuntime.manifestSha256 },

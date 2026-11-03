@@ -259,6 +259,7 @@ pub(super) struct Batch {
     retrying: bool,
     artifacts: Vec<ArtifactRecord>,
     failures: Vec<ImportFailure>,
+    cleanup_warnings: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -267,6 +268,8 @@ struct Receipt {
     operation: OperationRecord,
     artifacts: Vec<ArtifactRecord>,
     expected_revision: i64,
+    #[serde(default)]
+    transferred_bytes: u64,
     #[serde(default)]
     report: Option<ImportReport>,
 }
@@ -318,6 +321,7 @@ impl Batch {
             retrying: false,
             artifacts: Vec::new(),
             failures: Vec::new(),
+            cleanup_warnings: Vec::new(),
         })
     }
 
@@ -392,6 +396,38 @@ impl Batch {
                     .to_owned(),
             );
         }
+        let (stored_artifact_bytes, largest_artifact_bytes) = Self::receipt_artifact_byte_totals(
+            &receipt.artifacts,
+            &batch.directory,
+            &batch.project.project_id,
+        )?;
+        if previous.deduplicated_count > 0
+            && (receipt.artifacts.is_empty() || largest_artifact_bytes == 0)
+        {
+            return Err(
+                "Le reçu de reprise ne permet pas de vérifier les médias dédupliqués.".to_owned(),
+            );
+        }
+        let transferred_bytes = if receipt.transferred_bytes > 0 {
+            receipt.transferred_bytes
+        } else {
+            let legacy_duplicate_bytes = u64::try_from(previous.deduplicated_count)
+                .ok()
+                .and_then(|count| count.checked_mul(largest_artifact_bytes))
+                .ok_or("Le total d’octets du reçu de reprise est illisible.")?;
+            stored_artifact_bytes
+                .checked_add(legacy_duplicate_bytes)
+                .ok_or("Le total d’octets du reçu de reprise est illisible.")?
+        };
+        if transferred_bytes < stored_artifact_bytes
+            || transferred_bytes > MAX_BATCH_BYTES
+            || (transferred_bytes > 0 && receipt.artifacts.is_empty())
+        {
+            return Err(
+                "Le total d’octets du lot dépasse sa limite ou diffère de ses fichiers; reprise refusée."
+                    .to_owned(),
+            );
+        }
         batch.started_at = receipt
             .operation
             .started_at_ms
@@ -399,13 +435,62 @@ impl Batch {
         batch.retrying = true;
         batch.requested_count = previous.requested_count;
         batch.deduplicated_count = previous.deduplicated_count;
+        batch.bytes = transferred_bytes;
         batch.artifacts = receipt.artifacts;
+        batch.cleanup_warnings = previous.cleanup_warnings.clone();
         batch.failures = previous
             .failures
             .into_iter()
             .filter(|failure| !retry_indexes.contains(&failure.selection_index))
             .collect();
         Ok(batch)
+    }
+
+    fn receipt_artifact_byte_totals(
+        artifacts: &[ArtifactRecord],
+        directory: &Path,
+        project_id: &str,
+    ) -> Result<(u64, u64), String> {
+        let canonical_directory = directory
+            .canonicalize()
+            .map_err(|error| format!("Dossier du reçu de reprise illisible : {error}"))?;
+        let mut total = 0_u64;
+        let mut largest = 0_u64;
+        for artifact in artifacts {
+            if artifact.project_id != project_id || artifact.tool_id != TOOL_ID {
+                return Err("Le reçu de reprise contient un média d’un autre projet.".to_owned());
+            }
+            let path = Path::new(&artifact.storage_ref);
+            let metadata = fs::symlink_metadata(path)
+                .map_err(|error| format!("Fichier conservé du reçu illisible : {error}"))?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err("Le reçu de reprise ne référence pas un fichier ordinaire.".to_owned());
+            }
+            let canonical_path = path
+                .canonicalize()
+                .map_err(|error| format!("Fichier conservé du reçu illisible : {error}"))?;
+            if canonical_path.parent() != Some(canonical_directory.as_path()) {
+                return Err("Le reçu de reprise référence un fichier hors de son lot.".to_owned());
+            }
+            let bytes = metadata.len();
+            if bytes > MAX_FILE_BYTES
+                || artifact
+                    .metadata
+                    .get("bytes")
+                    .and_then(serde_json::Value::as_u64)
+                    .is_some_and(|expected| expected != bytes)
+            {
+                return Err(
+                    "La taille d’un fichier conservé diffère du reçu de reprise.".to_owned(),
+                );
+            }
+            total = total
+                .checked_add(bytes)
+                .filter(|total| *total <= MAX_BATCH_BYTES)
+                .ok_or("Les fichiers conservés dépassent la limite totale du lot.")?;
+            largest = largest.max(bytes);
+        }
+        Ok((total, largest))
     }
 
     pub fn has_receipt(&self) -> bool {
@@ -418,6 +503,42 @@ impl Batch {
             name: name.to_owned(),
             reason: reason.to_owned(),
         });
+    }
+
+    pub fn note_cleanup_warning(&mut self, warning: impl Into<String>) {
+        self.cleanup_warnings.push(warning.into());
+    }
+
+    pub fn finish_page_stream_stage(
+        &mut self,
+        staged: Result<Option<ArtifactRecord>, String>,
+        close_result: Result<(), String>,
+    ) -> Result<(), String> {
+        const NOT_MEDIA: &str = "La source temporaire ne contient pas un fichier média reconnu.";
+
+        match (staged, close_result) {
+            (Ok(Some(_)), Ok(())) => Ok(()),
+            (Ok(Some(_)), Err(error)) => {
+                self.note_cleanup_warning(format!(
+                    "Le média a été importé, mais la fermeture du flux média temporaire a échoué : {error}"
+                ));
+                Ok(())
+            }
+            (Ok(None), Ok(())) => Err(NOT_MEDIA.to_owned()),
+            (Ok(None), Err(error)) => {
+                self.note_cleanup_warning(format!(
+                    "Fermeture du flux média temporaire impossible après rejet de la source : {error}"
+                ));
+                Err(NOT_MEDIA.to_owned())
+            }
+            (Err(primary), Ok(())) => Err(primary),
+            (Err(primary), Err(close)) => {
+                self.note_cleanup_warning(format!(
+                    "Fermeture du flux média temporaire impossible après l’échec du staging : {close}"
+                ));
+                Err(primary)
+            }
+        }
     }
 
     pub fn stage<R: Read>(
@@ -513,7 +634,6 @@ impl Batch {
                 expected_bytes.unwrap_or_default()
             ));
         }
-        self.bytes += length;
         let Some((kind, mime, extension)) = media_format(&header) else {
             return Ok(None);
         };
@@ -530,6 +650,7 @@ impl Batch {
             fs::rename(temporary, &final_path)
                 .map_err(|error| format!("Finalisation du média échouée : {error}"))?;
         }
+        self.bytes += length;
         let name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
         let name = if name.trim().is_empty() {
             format!("Média Web.{extension}")
@@ -650,7 +771,7 @@ impl Batch {
             directory: self.directory.to_string_lossy().into_owned(),
             artifacts: Vec::new(),
             failures: self.failures.clone(),
-            cleanup_warnings: Vec::new(),
+            cleanup_warnings: self.cleanup_warnings.clone(),
             completed_at_ms: completed,
         };
         let receipt_path = self.directory.join("import-receipt.json");
@@ -659,6 +780,7 @@ impl Batch {
             &operation,
             &self.artifacts,
             self.project.revision,
+            self.bytes,
             &report,
         )
         .map_err(|error| {
@@ -700,6 +822,7 @@ impl Batch {
                 &operation,
                 &self.artifacts,
                 self.project.revision,
+                self.bytes,
                 &report,
             )
             .map_err(|receipt_error| {
@@ -790,6 +913,7 @@ impl Batch {
             &operation,
             &self.artifacts,
             self.project.revision,
+            self.bytes,
             &report,
         ) {
             let warning = format!("La mise à jour finale du reçu a échoué : {error}");
@@ -961,6 +1085,7 @@ impl Batch {
             &operation,
             &receipt.artifacts,
             receipt.expected_revision,
+            receipt.transferred_bytes,
             &report,
         )?;
         Ok(report)
@@ -999,6 +1124,7 @@ pub fn persist_report(report: &ImportReport) -> Result<(), String> {
             &operation,
             &receipt.artifacts,
             receipt.expected_revision,
+            receipt.transferred_bytes,
             report,
         )?;
     }
@@ -1019,6 +1145,7 @@ fn write_receipt(
     operation: &OperationRecord,
     artifacts: &[ArtifactRecord],
     expected_revision: i64,
+    transferred_bytes: u64,
     report: &ImportReport,
 ) -> Result<(), String> {
     let parent = path.parent().ok_or("Dossier du reçu manquant.")?;
@@ -1034,6 +1161,7 @@ fn write_receipt(
             operation: operation.clone(),
             artifacts: artifacts.to_vec(),
             expected_revision,
+            transferred_bytes,
             report: Some(report.clone()),
         },
     )
@@ -1295,6 +1423,29 @@ mod tests {
         }
     }
 
+    fn page_stream_finalization_batch(directory: PathBuf) -> Batch {
+        Batch {
+            project: Project {
+                project_id: "project-test".to_owned(),
+                title: "Projet test".to_owned(),
+                revision: 1,
+                draft_id: None,
+            },
+            directory,
+            operation_id: "browser-test-page-stream-finalization".to_owned(),
+            page: "https://example.test/".to_owned(),
+            quality: "displayed_source",
+            started_at: 1,
+            bytes: 0,
+            requested_count: 1,
+            deduplicated_count: 0,
+            retrying: false,
+            artifacts: Vec::new(),
+            failures: Vec::new(),
+            cleanup_warnings: Vec::new(),
+        }
+    }
+
     #[test]
     fn durable_receipt_is_atomically_replaced_when_an_operation_is_reverified() {
         let directory = std::env::temp_dir().join(format!(
@@ -1306,12 +1457,13 @@ mod tests {
         let operation = operation();
         let artifacts = Vec::new();
 
-        write_receipt(&path, &operation, &artifacts, 4, &report("Projet avant")).unwrap();
+        write_receipt(&path, &operation, &artifacts, 4, 0, &report("Projet avant")).unwrap();
         write_receipt(
             &path,
             &operation,
             &artifacts,
             4,
+            0,
             &report("Projet revérifié"),
         )
         .unwrap();
@@ -1444,6 +1596,7 @@ mod tests {
             retrying: false,
             artifacts: Vec::new(),
             failures: Vec::new(),
+            cleanup_warnings: Vec::new(),
         };
         let error = batch
             .stage_with_expected_bytes(
@@ -1456,6 +1609,150 @@ mod tests {
         assert!(error.contains("Téléchargement incomplet"));
         assert_eq!(batch.bytes, 0);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn page_stream_close_failure_after_staging_keeps_the_imported_artifact_successful() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-page-stream-close-warning-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut batch = page_stream_finalization_batch(directory.clone());
+        let staged = batch.stage(
+            std::io::Cursor::new(&png),
+            "fixture.png",
+            &AtomicBool::new(false),
+        );
+        let artifact_id = staged
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .artifact_id
+            .clone();
+
+        assert_eq!(batch.bytes, png.len() as u64);
+        assert_eq!(batch.artifacts.len(), 1);
+        assert_eq!(
+            batch.finish_page_stream_stage(staged, Err("close failed".to_owned())),
+            Ok(())
+        );
+
+        assert_eq!(batch.bytes, png.len() as u64);
+        assert_eq!(batch.artifacts.len(), 1);
+        assert_eq!(batch.artifacts[0].artifact_id, artifact_id);
+        assert_eq!(batch.deduplicated_count, 0);
+        assert!(batch.failures.is_empty());
+        assert_eq!(
+            batch.cleanup_warnings,
+            vec![
+                "Le média a été importé, mais la fermeture du flux média temporaire a échoué : close failed"
+            ]
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn page_stream_close_failures_keep_stage_errors_and_record_cleanup_warnings() {
+        let mut failed_stage = page_stream_finalization_batch(PathBuf::new());
+        let primary = "staging failed first".to_owned();
+        let error = failed_stage
+            .finish_page_stream_stage(Err(primary.clone()), Err("close failed".to_owned()))
+            .unwrap_err();
+        assert_eq!(error, primary);
+        failed_stage.note_failure(1, "fixture.png", &error);
+        assert_eq!(failed_stage.bytes, 0);
+        assert!(failed_stage.artifacts.is_empty());
+        assert_eq!(failed_stage.failures.len(), 1);
+        assert_eq!(failed_stage.failures[0].reason, "staging failed first");
+        assert_eq!(
+            failed_stage.cleanup_warnings,
+            vec![
+                "Fermeture du flux média temporaire impossible après l’échec du staging : close failed"
+            ]
+        );
+
+        let mut unsupported = page_stream_finalization_batch(PathBuf::new());
+        let error = unsupported
+            .finish_page_stream_stage(Ok(None), Err("close failed".to_owned()))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "La source temporaire ne contient pas un fichier média reconnu."
+        );
+        unsupported.note_failure(2, "fixture.bin", &error);
+        assert_eq!(unsupported.bytes, 0);
+        assert!(unsupported.artifacts.is_empty());
+        assert_eq!(unsupported.failures.len(), 1);
+        assert_eq!(
+            unsupported.failures[0].reason,
+            "La source temporaire ne contient pas un fichier média reconnu."
+        );
+        assert_eq!(
+            unsupported.cleanup_warnings,
+            vec![
+                "Fermeture du flux média temporaire impossible après rejet de la source : close failed"
+            ]
+        );
+    }
+
+    #[test]
+    fn rejected_non_media_does_not_consume_batch_bytes_before_the_next_valid_media() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-invalid-media-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let mut batch = Batch {
+            project: Project {
+                project_id: "project-test".to_owned(),
+                title: "Projet test".to_owned(),
+                revision: 1,
+                draft_id: None,
+            },
+            directory: directory.clone(),
+            operation_id: "browser-test-invalid-media".to_owned(),
+            page: "https://example.test/".to_owned(),
+            quality: "displayed_source",
+            started_at: 1,
+            bytes: 0,
+            requested_count: 2,
+            deduplicated_count: 0,
+            retrying: false,
+            artifacts: Vec::new(),
+            failures: Vec::new(),
+            cleanup_warnings: Vec::new(),
+        };
+        let stop = AtomicBool::new(false);
+        assert!(
+            batch
+                .stage(
+                    std::io::Cursor::new(b"<html>not an image</html>"),
+                    "bad",
+                    &stop
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(batch.bytes, 0);
+
+        let png_signature = b"\x89PNG\r\n\x1a\n";
+        assert!(
+            batch
+                .stage(std::io::Cursor::new(png_signature), "good.png", &stop)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(batch.bytes, png_signature.len() as u64);
+        assert_eq!(batch.artifacts.len(), 1);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
 
         fs::remove_dir_all(directory).unwrap();
     }

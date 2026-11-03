@@ -14,10 +14,11 @@ use std::time::Duration;
 pub(crate) struct CefLocalSurface {
     profile: Option<PathBuf>,
     policy: Option<embed::protocol::SurfacePolicy>,
+    offscreen_renderer_enabled: bool,
     component: Option<Component>,
     start_receiver: Option<Receiver<Result<Component, String>>>,
     start_cancel: Option<Arc<AtomicBool>>,
-    exit_receiver: Option<Receiver<()>>,
+    exit_receiver: Option<Receiver<String>>,
     events: Vec<embed::protocol::Event>,
     bridge: Option<CdpBridge>,
     error: Option<String>,
@@ -32,6 +33,7 @@ struct PendingOpen {
     profile: PathBuf,
     url: String,
     policy: embed::protocol::SurfacePolicy,
+    offscreen_renderer_enabled: bool,
 }
 
 impl Default for CefLocalSurface {
@@ -39,6 +41,7 @@ impl Default for CefLocalSurface {
         Self {
             profile: None,
             policy: None,
+            offscreen_renderer_enabled: false,
             component: None,
             start_receiver: None,
             start_cancel: None,
@@ -61,9 +64,31 @@ impl CefLocalSurface {
         rect: egui::Rect,
         pixels_per_point: f32,
         profile_name: &'static str,
+        offscreen_renderer_enabled: bool,
         url: String,
         policy: embed::protocol::SurfacePolicy,
     ) -> Result<(), String> {
+        // Never send the optional field to an older helper that rejects unknown config keys.
+        // Verifying libcef.dll can take tens of seconds on slower disks; keep
+        // that first SHA-256 pass off the UI thread so egui and agent heartbeats
+        // remain responsive while the renderer waits for a verified runtime.
+        if offscreen_renderer_enabled {
+            let Some(runtime) = embed::verified_runtime_identity() else {
+                if embed::runtime_identity_validation() == "failed" {
+                    return Err(embed::runtime_identity().err().unwrap_or_else(|| {
+                        "Le runtime CEF installé ne fournit pas la surface windowless requise par le rendu natif.".into()
+                    }));
+                }
+                embed::request_runtime_validation();
+                ctx.request_repaint_after(Duration::from_millis(200));
+                return Ok(());
+            };
+            if !runtime.offscreen_renderer {
+                return Err(
+                    "Le runtime CEF installé ne fournit pas la surface windowless requise par le rendu natif.".into(),
+                );
+            }
+        }
         let profile = crate::desktop_data::root()?.join(profile_name);
         let parent = super::windows::owner_window(frame)?;
         let bounds = embed::initial_bounds(parent, rect, pixels_per_point)?;
@@ -76,6 +101,8 @@ impl CefLocalSurface {
                 .policy
                 .as_ref()
                 .is_some_and(|current| current != &policy)
+            || (self.profile.is_some()
+                && self.offscreen_renderer_enabled != offscreen_renderer_enabled)
         {
             self.pending_open = Some(PendingOpen {
                 parent: parent as u64,
@@ -83,6 +110,7 @@ impl CefLocalSurface {
                 profile,
                 url,
                 policy,
+                offscreen_renderer_enabled,
             });
             self.close();
             return Ok(());
@@ -94,6 +122,7 @@ impl CefLocalSurface {
                 profile,
                 url,
                 policy,
+                offscreen_renderer_enabled,
             });
             ctx.request_repaint_after(Duration::from_millis(100));
             return Ok(());
@@ -108,7 +137,15 @@ impl CefLocalSurface {
                 "Le navigateur CEF local est arrêté après un échec.".to_owned()
             }));
         }
-        self.launch(ctx, parent as u64, bounds, profile, url, policy)
+        self.launch(
+            ctx,
+            parent as u64,
+            bounds,
+            profile,
+            url,
+            policy,
+            offscreen_renderer_enabled,
+        )
     }
 
     fn launch(
@@ -119,6 +156,7 @@ impl CefLocalSurface {
         profile: PathBuf,
         url: String,
         policy: embed::protocol::SurfacePolicy,
+        offscreen_renderer_enabled: bool,
     ) -> Result<(), String> {
         let (started, receiver) = mpsc::sync_channel(1);
         let (exited, exit_receiver) = mpsc::sync_channel(1);
@@ -126,6 +164,7 @@ impl CefLocalSurface {
         let worker_cancel = Arc::clone(&cancel);
         let worker_profile = profile.clone();
         let worker_policy = policy.clone();
+        let worker_offscreen_renderer_enabled = offscreen_renderer_enabled;
         let worker_name = profile
             .file_name()
             .and_then(|name| name.to_str())
@@ -174,27 +213,44 @@ impl CefLocalSurface {
                             worker_profile.clone(),
                             url,
                             worker_policy,
+                            worker_offscreen_renderer_enabled,
                         )?;
                     let alive = Arc::clone(&component.alive);
                     let sent = started.send(Ok(component)).is_ok();
                     if !sent {
                         // Dropping the receiver also drops the component and queues Close.
                     }
-                    loop {
+                    let mut wait_error = None;
+                    let exit_detail = loop {
                         match child.try_wait() {
-                            Ok(Some(_)) => break,
-                            Ok(None) | Err(_) => thread::sleep(Duration::from_millis(120)),
+                            Ok(Some(status)) => {
+                                let code = status
+                                    .code()
+                                    .map(|code| code.to_string())
+                                    .unwrap_or_else(|| "aucun (arrêt par signal)".to_owned());
+                                break match wait_error {
+                                    Some(error) => format!(
+                                        "code de sortie {code}; erreur d’attente précédente: {error}"
+                                    ),
+                                    None => format!("code de sortie {code}"),
+                                };
+                            }
+                            Ok(None) => thread::sleep(Duration::from_millis(120)),
+                            Err(error) => {
+                                wait_error.get_or_insert_with(|| error.to_string());
+                                thread::sleep(Duration::from_millis(120));
+                            }
                         }
-                    }
+                    };
                     drop(lock);
                     drop(config_file);
                     alive.store(false, Ordering::Release);
-                    let _ = exited.send(());
+                    let _ = exited.send(exit_detail);
                     return Ok(());
                 })();
                 if let Err(error) = result {
                     let _ = started.send(Err(error));
-                    let _ = exited.send(());
+                    let _ = exited.send("échec pendant le démarrage CEF".into());
                 }
             });
         if let Err(error) = spawn {
@@ -204,6 +260,7 @@ impl CefLocalSurface {
         }
         self.profile = Some(profile);
         self.policy = Some(policy);
+        self.offscreen_renderer_enabled = offscreen_renderer_enabled;
         self.start_receiver = Some(receiver);
         self.start_cancel = Some(cancel);
         self.exit_receiver = Some(exit_receiver);
@@ -266,14 +323,14 @@ impl CefLocalSurface {
             }
         }
 
-        if self.poll_exit() {
+        if let Some(exit_detail) = self.poll_exit() {
             let unexpected_exit = !self.closing;
             self.finish_close();
             if unexpected_exit {
                 self.restart_blocked = true;
                 self.pending_open = None;
                 let error = self.error.get_or_insert_with(|| {
-                    "Le processus CEF local s’est arrêté de façon inattendue. La relance automatique est suspendue.".to_owned()
+                    format!("Le processus CEF local s’est arrêté de façon inattendue ({exit_detail}). La relance automatique est suspendue.")
                 }).clone();
                 return Err(error);
             }
@@ -285,6 +342,7 @@ impl CefLocalSurface {
                     pending.profile,
                     pending.url,
                     pending.policy,
+                    pending.offscreen_renderer_enabled,
                 )?;
             }
         } else if self.component.is_some() || self.exit_receiver.is_some() {
@@ -463,6 +521,28 @@ impl CefLocalSurface {
         })
     }
 
+    pub fn set_offscreen_renderer_authorization(
+        &self,
+        request_id: &str,
+        lease_id: &str,
+        owner_run_id: &str,
+        url: Option<String>,
+    ) -> Result<(), String> {
+        if !self.offscreen_renderer_enabled {
+            return Err("Cette surface CEF n’est pas le moteur windowless CanvasRenderer.".into());
+        }
+        let component = self
+            .component
+            .as_ref()
+            .ok_or("La surface CEF CanvasRenderer n’est pas encore prête.")?;
+        component.send(embed::protocol::Command::SetOffscreenRendererAuthorization {
+            request_id: request_id.to_owned(),
+            lease_id: lease_id.to_owned(),
+            owner_run_id: owner_run_id.to_owned(),
+            url,
+        })
+    }
+
     pub fn close(&mut self) {
         // Explicit teardown (project change or retry) releases the failure latch.
         self.restart_blocked = false;
@@ -484,13 +564,13 @@ impl CefLocalSurface {
         }
     }
 
-    fn poll_exit(&mut self) -> bool {
-        self.exit_receiver.as_ref().is_some_and(|receiver| {
-            matches!(
-                receiver.try_recv(),
-                Ok(()) | Err(TryRecvError::Disconnected)
-            )
-        })
+    fn poll_exit(&mut self) -> Option<String> {
+        let receiver = self.exit_receiver.as_ref()?;
+        match receiver.try_recv() {
+            Ok(detail) => Some(detail),
+            Err(TryRecvError::Disconnected) => Some("statut de sortie indisponible".to_owned()),
+            Err(TryRecvError::Empty) => None,
+        }
     }
 
     pub fn hide(&mut self) {
@@ -509,6 +589,7 @@ impl CefLocalSurface {
         self.exit_receiver = None;
         self.profile = None;
         self.policy = None;
+        self.offscreen_renderer_enabled = false;
         self.closing = false;
     }
 }
@@ -793,7 +874,7 @@ mod lifecycle_tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut surface = CefLocalSurface::default();
         surface.exit_receiver = Some(receiver);
-        sender.send(()).unwrap();
+        sender.send("code de test".into()).unwrap();
         let ctx = eframe::egui::Context::default();
         assert!(surface.poll(&ctx).is_err());
         for _ in 0..100 {
@@ -813,7 +894,7 @@ mod lifecycle_tests {
         let mut surface = CefLocalSurface::default();
         surface.exit_receiver = Some(receiver);
         surface.close();
-        sender.send(()).unwrap();
+        sender.send("code de test".into()).unwrap();
         surface.poll(&eframe::egui::Context::default()).unwrap();
         assert!(!surface.closing);
         assert!(!surface.restart_blocked);
@@ -829,7 +910,7 @@ mod lifecycle_tests {
         surface.exit_receiver = Some(exit_receiver);
         surface.close();
         started.send(Err("Démarrage annulé".to_owned())).unwrap();
-        exited.send(()).unwrap();
+        exited.send("démarrage annulé".into()).unwrap();
         surface.poll(&eframe::egui::Context::default()).unwrap();
         assert!(!surface.closing);
         assert!(surface.exit_receiver.is_none());
