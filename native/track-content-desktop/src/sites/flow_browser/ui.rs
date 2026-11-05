@@ -9,13 +9,12 @@ use eframe::egui;
 fn select_media_button(
     ui: &mut egui::Ui,
     ready: bool,
-    has_project: bool,
     picking: bool,
     selected: usize,
     recovery_pending: bool,
     browser_screen_toolbar: bool,
 ) -> bool {
-    let enabled = ready && has_project && !recovery_pending;
+    let enabled = ready && !recovery_pending;
     if browser_screen_toolbar {
         let tooltip = if recovery_pending {
             "La sélection est suspendue pendant la vérification de l’import.".to_owned()
@@ -24,7 +23,7 @@ fn select_media_button(
                 "Mettre en pause la sélection; les {selected} média(s) retenu(s) seront conservés."
             )
         } else {
-            "Sélectionner les médias dans Flow pour les importer dans le projet cible.".to_owned()
+            "Sélectionner les images et vidéos de la page. Le projet sera choisi au téléchargement si nécessaire.".to_owned()
         };
         let fill = if picking {
             egui::Color32::from_rgb(77, 60, 84)
@@ -77,11 +76,10 @@ fn import_media_button(
     ui: &mut egui::Ui,
     ready: bool,
     selected: usize,
-    has_project: bool,
     recovery_pending: bool,
     browser_screen_toolbar: bool,
 ) -> bool {
-    let enabled = ready && (selected > 0 || recovery_pending) && has_project;
+    let enabled = ready && (selected > 0 || recovery_pending);
     if browser_screen_toolbar {
         let (icon, accessibility_label, tooltip) = if recovery_pending {
             (
@@ -135,6 +133,28 @@ fn import_media_button(
         .clicked()
 }
 
+fn retry_downloads_button(ui: &mut egui::Ui, browser_screen_toolbar: bool) -> bool {
+    let tooltip = "Reprendre les téléchargements et imports conservés après une erreur.";
+    if browser_screen_toolbar {
+        return crate::shell_icons::toolbar_icon_button(
+            ui,
+            crate::shell_icons::Icon::Refresh,
+            true,
+            "Reprendre les téléchargements",
+            tooltip,
+            egui::vec2(32.0, 32.0),
+            super::super::NAVIGATOR_PLUM_PILL,
+            egui::Stroke::new(1.0, super::super::NAVIGATOR_PLUM_EDGE),
+            egui::Color32::from_rgb(237, 230, 240),
+        )
+        .clicked();
+    }
+
+    ui.small_button("Reprendre")
+        .on_hover_text(tooltip)
+        .clicked()
+}
+
 impl FlowBrowser {
     #[cfg(feature = "gui-diagnostics")]
     pub fn prepare_diagnostic_flow_toolbar(&mut self) {
@@ -149,7 +169,7 @@ impl FlowBrowser {
         self.project = Some(media_import::Project {
             project_id: project_id.clone(),
             title: title.clone(),
-            revision: 1,
+            revision: Some(1),
             draft_id: None,
         });
         self.target_project = Some(media_import::ProjectTarget {
@@ -197,21 +217,9 @@ impl FlowBrowser {
     }
 
     /// Use the caller's wrapped layout so each command can fit a compact dock.
+    #[cfg(test)]
     pub fn media_toolbar_buttons_inline_ui(&mut self, ui: &mut egui::Ui) {
         self.media_buttons_ui(ui, false, false);
-    }
-
-    pub fn controls_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| self.media_toolbar_buttons_ui(ui));
-        self.controls_status_ui(ui);
-    }
-
-    pub fn controls_status_ui(&mut self, ui: &mut egui::Ui) {
-        self.status_ui(ui, true);
-    }
-
-    pub fn compact_controls_status_ui(&mut self, ui: &mut egui::Ui) {
-        self.status_ui(ui, false);
     }
 
     /// Draw the Flow project context independently so the wide browser header
@@ -944,45 +952,40 @@ impl FlowBrowser {
                     .as_ref()
                     .is_some_and(|project| project.project_id == pending.project_id)
             });
-        let has_project = self.has_current_project_context();
-        let (selection_clicked, import_clicked) = if right_to_left {
-            let import_clicked = import_media_button(
-                ui,
-                ready,
-                selected,
-                has_project,
-                pending_import,
-                browser_screen_toolbar,
-            );
+        let retry_controlled_downloads = self
+            .controller
+            .as_ref()
+            .is_some_and(|controller| controller.state.download_retry_available);
+        let download_retry_available =
+            self.native_downloads.retry_available() || retry_controlled_downloads;
+        let (selection_clicked, import_clicked, retry_clicked) = if right_to_left {
+            let import_clicked =
+                import_media_button(ui, ready, selected, pending_import, browser_screen_toolbar);
             let selection_clicked = select_media_button(
                 ui,
                 ready,
-                has_project,
                 picking,
                 selected,
                 pending_import,
                 browser_screen_toolbar,
             );
-            (selection_clicked, import_clicked)
+            let retry_clicked =
+                download_retry_available && retry_downloads_button(ui, browser_screen_toolbar);
+            (selection_clicked, import_clicked, retry_clicked)
         } else {
             let selection_clicked = select_media_button(
                 ui,
                 ready,
-                has_project,
                 picking,
                 selected,
                 pending_import,
                 browser_screen_toolbar,
             );
-            let import_clicked = import_media_button(
-                ui,
-                ready,
-                selected,
-                has_project,
-                pending_import,
-                browser_screen_toolbar,
-            );
-            (selection_clicked, import_clicked)
+            let import_clicked =
+                import_media_button(ui, ready, selected, pending_import, browser_screen_toolbar);
+            let retry_clicked =
+                download_retry_available && retry_downloads_button(ui, browser_screen_toolbar);
+            (selection_clicked, import_clicked, retry_clicked)
         };
 
         let result = if selection_clicked && !self.controlled {
@@ -999,6 +1002,24 @@ impl FlowBrowser {
                 .as_mut()
                 .map(|controller| controller.send(controller::Command::Picker(!picking)))
                 .unwrap_or(Ok(()))
+        } else if import_clicked && !pending_import && !self.has_current_project_context() {
+            self.import_after_project_choice = self.controller.as_ref().and_then(|controller| {
+                let selection_ids = controller.state.selection_ids.as_ref()?;
+                (!selection_ids.is_empty()).then(|| {
+                    (
+                        controller.target_id().to_owned(),
+                        controller.state.page.clone(),
+                        selection_ids.clone(),
+                    )
+                })
+            });
+            self.project_selection_request = true;
+            self.status = if self.import_after_project_choice.is_some() {
+                "Choisir un projet pour enregistrer les médias sélectionnés.".to_owned()
+            } else {
+                "La sélection se synchronise. Choisir un projet, puis relancer l’import.".to_owned()
+            };
+            Ok(())
         } else if import_clicked {
             match (self.controller.as_mut(), self.project.as_ref()) {
                 (Some(controller), Some(project)) => {
@@ -1050,6 +1071,21 @@ impl FlowBrowser {
                 }
                 _ => Ok(()),
             }
+        } else if retry_clicked {
+            if self.native_downloads.retry_available() {
+                self.native_downloads.retry_pending();
+            }
+            let retry_result = if retry_controlled_downloads {
+                self.controller
+                    .as_mut()
+                    .map(|controller| controller.send(controller::Command::RetryDownloads))
+                    .unwrap_or(Ok(()))
+            } else {
+                Ok(())
+            };
+            self.error_feedback = None;
+            self.status = "Reprise des téléchargements conservés…".to_owned();
+            retry_result
         } else {
             Ok(())
         };

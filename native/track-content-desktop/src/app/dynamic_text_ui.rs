@@ -76,9 +76,7 @@ enum DynamicTextIoOutput {
         failure_record_error: Option<String>,
         operations: Option<Result<Vec<OperationRecord>, String>>,
     },
-    RequestRemoved {
-        path: PathBuf,
-    },
+    RequestRemoved,
 }
 
 struct DynamicTextIoRequest {
@@ -320,7 +318,7 @@ fn execute_dynamic_text_io(
                     ));
                 }
             }
-            Ok(DynamicTextIoOutput::RequestRemoved { path })
+            Ok(DynamicTextIoOutput::RequestRemoved)
         }
     }
 }
@@ -1302,7 +1300,7 @@ impl TrackContentApp {
                         }
                     }
                 }
-                DynamicTextIoOutput::RequestRemoved { path: _ } => {}
+                DynamicTextIoOutput::RequestRemoved => {}
             },
         }
     }

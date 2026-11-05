@@ -1888,6 +1888,7 @@ fn execute_artifact_io(request: &ArtifactIoRequest) -> Result<ArtifactIoOutput, 
                         "track-content-stickman-preview-{}.mp4",
                         uuid::Uuid::new_v4()
                     ));
+                    let demo_bytes = crate::stickman::demo_video()?;
                     let mut file = OpenOptions::new()
                         .write(true)
                         .create_new(true)
@@ -1895,10 +1896,7 @@ fn execute_artifact_io(request: &ArtifactIoRequest) -> Result<ArtifactIoOutput, 
                         .map_err(|error| {
                             format!("Impossible de créer le cache vidéo temporaire : {error}")
                         })?;
-                    if let Err(error) = file
-                        .write_all(crate::stickman::DEMO_MP4)
-                        .and_then(|()| file.sync_all())
-                    {
+                    if let Err(error) = file.write_all(&demo_bytes).and_then(|()| file.sync_all()) {
                         let cleanup = std::fs::remove_file(&path).err();
                         return Err(match cleanup {
                             Some(cleanup) => format!(

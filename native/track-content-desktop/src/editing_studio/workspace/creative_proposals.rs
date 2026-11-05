@@ -324,12 +324,6 @@ impl StudioStore {
         Ok(Some(set))
     }
 
-    pub fn save_proposal_set(&mut self, set: &ProposalSet) -> Result<(), String> {
-        let raw = serde_json::to_string(set)
-            .map_err(|error| format!("Manifeste du lot illisible : {error}"))?;
-        self.database.set_setting_text(&set_key(&set.set_id), &raw)
-    }
-
     pub fn active_proposal_set_id(
         &self,
         project_id: &str,
@@ -453,6 +447,7 @@ impl StudioStore {
     }
 
     /// Enregistre le résultat d'une prévisualisation dans le manifeste.
+    #[cfg(test)]
     pub fn record_proposal_preview(
         &mut self,
         set_id: &str,

@@ -827,10 +827,6 @@ impl Workspace {
                     "Export refusé : source ou format de fichier non pris en charge.".into(),
                     true,
                 ),
-                BrowserEvent::DownloadDirectoryUnavailable(error) => (
-                    format!("Dossier d’exports HyperFrames Studio indisponible : {error}"),
-                    true,
-                ),
                 BrowserEvent::DownloadCompleted(filename, success) => (
                     format!(
                         "Export HyperFrames Studio {} : {}.",
@@ -858,7 +854,7 @@ impl Workspace {
                 crate::sites::CefSurfaceEvent::PopupBlocked { .. } => {
                     Some(BrowserEvent::PopupBlocked)
                 }
-                crate::sites::CefSurfaceEvent::DownloadStarted { filename } => {
+                crate::sites::CefSurfaceEvent::DownloadStarted { filename, .. } => {
                     Some(BrowserEvent::DownloadStarted(filename))
                 }
                 crate::sites::CefSurfaceEvent::DownloadRejected { .. } => {
@@ -967,7 +963,6 @@ enum BrowserEvent {
     PopupBlocked,
     DownloadStarted(String),
     DownloadBlocked,
-    DownloadDirectoryUnavailable(String),
     DownloadCompleted(String, bool),
 }
 

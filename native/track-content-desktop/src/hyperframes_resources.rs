@@ -7,7 +7,13 @@ struct Resource {
     id: &'static str,
     name: &'static str,
     mime: &'static str,
-    bytes: &'static [u8],
+    source: ResourceSource,
+}
+
+#[derive(Clone, Copy)]
+enum ResourceSource {
+    Video(&'static str),
+    Embedded(&'static [u8]),
 }
 
 const RESOURCES: &[Resource] = &[
@@ -15,21 +21,30 @@ const RESOURCES: &[Resource] = &[
         id: "mp4",
         name: "hyperframes-lab.mp4",
         mime: "video/mp4",
-        bytes: include_bytes!("../../../public/demos/hyperframes-lab.mp4"),
+        source: ResourceSource::Video("hyperframes-lab.mp4"),
     },
     Resource {
         id: "webm",
         name: "hyperframes-lab.webm",
         mime: "video/webm",
-        bytes: include_bytes!("../../../public/demos/hyperframes-lab.webm"),
+        source: ResourceSource::Video("hyperframes-lab.webm"),
     },
     Resource {
         id: "captions",
         name: "hyperframes-lab.vtt",
         mime: "text/vtt",
-        bytes: include_bytes!("../../../public/demos/hyperframes-lab.vtt"),
+        source: ResourceSource::Embedded(include_bytes!(
+            "../../../public/demos/hyperframes-lab.vtt"
+        )),
     },
 ];
+
+fn resource_bytes(resource: &Resource) -> Result<Vec<u8>, String> {
+    match resource.source {
+        ResourceSource::Video(name) => crate::demo_media::read_video(name),
+        ResourceSource::Embedded(bytes) => Ok(bytes.to_vec()),
+    }
+}
 
 fn resource(id: &str) -> Result<&'static Resource, String> {
     RESOURCES
@@ -40,8 +55,14 @@ fn resource(id: &str) -> Result<&'static Resource, String> {
 
 pub fn catalog() -> Value {
     json!({"schema_version":1,"format":"track-content-hyperframes-reference-resources-v1",
-        "resources":RESOURCES.iter().map(|resource| json!({"id":resource.id,"name":resource.name,"mime_type":resource.mime,
-            "size_bytes":resource.bytes.len(),"sha256":format!("{:x}",Sha256::digest(resource.bytes))})).collect::<Vec<_>>()})
+        "resources":RESOURCES.iter().map(|resource| {
+            match resource_bytes(resource) {
+                Ok(bytes) => json!({"id":resource.id,"name":resource.name,"mime_type":resource.mime,
+                    "available":true,"size_bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(&bytes)),"error":null}),
+                Err(error) => json!({"id":resource.id,"name":resource.name,"mime_type":resource.mime,
+                    "available":false,"size_bytes":null,"sha256":null,"error":error}),
+            }
+        }).collect::<Vec<_>>()})
 }
 
 pub fn export(id: &str, root: &Path) -> Result<Value, String> {
@@ -49,10 +70,11 @@ pub fn export(id: &str, root: &Path) -> Result<Value, String> {
         return Err("Le dossier de destination doit être absolu.".into());
     }
     let resource = resource(id)?;
-    let output = crate::stickman::write_immutable(root, resource.name, resource.bytes)?;
+    let bytes = resource_bytes(resource)?;
+    let output = crate::stickman::write_immutable(root, resource.name, &bytes)?;
     Ok(
         json!({"schema_version":1,"format":"track-content-hyperframes-reference-export-v1","resource_id":resource.id,
-        "path":output,"mime_type":resource.mime,"size_bytes":resource.bytes.len(),"sha256":format!("{:x}",Sha256::digest(resource.bytes))}),
+        "path":output,"mime_type":resource.mime,"size_bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(&bytes))}),
     )
 }
 
@@ -93,6 +115,30 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let preferred = root.join("hyperframes-lab.mp4");
         std::fs::write(&preferred, b"existing user file").unwrap();
+        let expected_bytes = match resource_bytes(&RESOURCES[0]) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                let entry = catalog()["resources"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| entry["id"] == "mp4")
+                    .cloned()
+                    .unwrap();
+                assert_eq!(entry["available"], false);
+                assert!(entry["error"].as_str().is_some());
+                assert!(export("mp4", &root).is_err());
+                assert!(preview("fixture-project", &root).is_err());
+                assert_eq!(std::fs::read(&preferred).unwrap(), b"existing user file");
+                assert!(
+                    resource_bytes(resource("captions").unwrap())
+                        .unwrap()
+                        .starts_with(b"WEBVTT")
+                );
+                std::fs::remove_dir_all(root).unwrap();
+                return;
+            }
+        };
         let first = export("mp4", &root).unwrap();
         let second = export("mp4", &root).unwrap();
         assert_eq!(first, second);
@@ -100,20 +146,21 @@ mod tests {
         assert_eq!(std::fs::read(&preferred).unwrap(), b"existing user file");
         assert_eq!(
             std::fs::read(first["path"].as_str().unwrap()).unwrap(),
-            RESOURCES[0].bytes
+            expected_bytes
         );
         assert_eq!(catalog()["resources"].as_array().unwrap().len(), 3);
         assert!(export("shell", &root).is_err());
         assert!(export("mp4", Path::new("relative")).is_err());
-        assert!(resource("captions").unwrap().bytes.starts_with(b"WEBVTT"));
+        assert!(
+            resource_bytes(resource("captions").unwrap())
+                .unwrap()
+                .starts_with(b"WEBVTT")
+        );
         let preview = preview("fixture-project", &root).unwrap();
         assert_eq!(preview.project_id, "fixture-project");
         assert_eq!(preview.tool_id, "hyperframes-reference");
         assert_eq!(preview.mime_type, "video/mp4");
-        assert_eq!(
-            std::fs::read(&preview.storage_ref).unwrap(),
-            RESOURCES[0].bytes
-        );
+        assert_eq!(std::fs::read(&preview.storage_ref).unwrap(), expected_bytes);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

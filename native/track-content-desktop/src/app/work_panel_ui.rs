@@ -206,6 +206,9 @@ impl TrackContentApp {
                         self.shell.screen,
                         super::Screen::Tools | super::Screen::Browser
                     );
+                    if self.shell.screen == super::Screen::EditingStudio {
+                        super::editing_studio_editor_ui::apply_studio_theme(ui);
+                    }
                     toggle_expanded = self.workspaces.panel.terminal.show_in_work_panel(
                         ui,
                         ctx,

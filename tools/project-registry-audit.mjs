@@ -7,6 +7,11 @@ import { DatabaseSync } from "node:sqlite";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
 import { defaultCapcutRoots, normalizePath } from "./capcut-project-service.mjs";
 import { resolveProjectRegistryAuditStatus } from "./project-registry-contract.mjs";
+import {
+  capcutInventoryUnavailableNotice,
+  readProjectRegistryApi,
+  validateCapcutInventoryResponse,
+} from "./project-registry-audit-api.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE_PROJECTS = path.join(ROOT, "project");
@@ -177,18 +182,12 @@ function compareArchiveStates(studioProjects, nativeProjects) {
 }
 
 async function readApi(url, label, validate) {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(8_000), cache: "no-store" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.json();
-    const value = validate(body);
-    if (!value) throw new Error("réponse incompatible avec le contrat attendu");
-    return { status: "available", value };
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    unavailable.push(`${label}: ${reason}.`);
-    return { status: "unavailable", value: null };
+  const result = await readProjectRegistryApi({ url, validate });
+  if (result.status === "unavailable") {
+    const retryNote = result.attempts > 1 ? ` après ${result.attempts} tentatives` : "";
+    unavailable.push(`${label}: ${result.reason}${retryNote}.`);
   }
+  return result;
 }
 
 function readNativeProjects() {
@@ -302,19 +301,17 @@ const [studioResult, capcutResult] = await Promise.all([
     ? readApi(STUDIO_URL, "Studio/D1", (body) => Array.isArray(body.projects) ? body.projects.map(studioIdentity) : null)
     : Promise.resolve({ status: "unavailable", value: null }),
   capcutHealthResult.value
-    ? readApi(CAPCUT_URL, "Inventaire CapCut", (body) => {
-    if (body.inventoryReady !== true || !Array.isArray(body.projects)) return null;
-    const outsideRoot = body.projects.find((project) => {
-      const projectPath = normalizePath(project.projectPath);
-      return !capcutRoots.some((root) => projectPath === root || projectPath.startsWith(`${root}\\`));
-    });
-    return outsideRoot ? null : body.projects;
-  })
+    ? readApi(CAPCUT_URL, "Inventaire CapCut", (body) => (
+      validateCapcutInventoryResponse(body, capcutRoots, normalizePath)
+    ))
     : Promise.resolve({ status: "unavailable", value: null }),
 ]);
 if (!sessionResult.value) unavailable.push("Studio/D1 non interrogé: la session Tools n’a pas confirmé le protocole local attendu.");
-if (!capcutHealthResult.value) unavailable.push("Inventaire CapCut non interrogé: son service n’a pas confirmé son identité et ses capacités.");
-if (capcutHealthResult.value && capcutResult.status === "unavailable") unavailable.push("Inventaire CapCut non vérifié: sa réponse ne correspond pas aux racines de brouillons gérées.");
+const capcutInventoryNotice = capcutInventoryUnavailableNotice({
+  healthAvailable: Boolean(capcutHealthResult.value),
+  failureKind: capcutResult.failureKind,
+});
+if (capcutInventoryNotice) unavailable.push(capcutInventoryNotice);
 const studioProjects = studioResult.value;
 const capcutProjects = capcutResult.value;
 const studioHasDuplicateIds = reportDuplicateKeys("Studio/D1", studioProjects, ["projectId", "draftId"]);

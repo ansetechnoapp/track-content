@@ -199,8 +199,25 @@ async function resolvePackagedRuntime() {
   };
 }
 
+export function validateVideoFitModes(videoFitModes, videoClips) {
+  const modes = videoFitModes === undefined ? {} : videoFitModes;
+  if (modes === null || typeof modes !== "object" || Array.isArray(modes)) {
+    fail("Les modes d’adaptation vidéo du manifeste sont invalides.");
+  }
+  const videoClipIds = new Set(videoClips.map((clip) => String(clip?.clip_id || "")));
+  for (const [clipId, mode] of Object.entries(modes)) {
+    if (!videoClipIds.has(clipId)) {
+      fail("Un mode d’adaptation pointe vers un clip vidéo absent.");
+    }
+    if (!["contain", "cover"].includes(mode)) {
+      fail("Un mode d’adaptation vidéo utilise une option inconnue.");
+    }
+  }
+  return modes;
+}
+
 function validateUnsupportedFeatures(composition) {
-  if (Number(composition?.schema_version) !== 8) fail("Le runner HyperFrames prend uniquement en charge le schéma de composition 8.");
+  if (![8, 9].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 et 9.");
   if (composition?.render_engine !== "hyperframes") {
     fail("Le manifeste ne demande pas le moteur HyperFrames; aucun remplacement de moteur n’est effectué.");
   }
@@ -210,6 +227,7 @@ function validateUnsupportedFeatures(composition) {
   for (const key of ["assets", "tracks", "image_clips", "video_clips", "text_clips", "audio_clips", "keyframes"]) {
     if (!Array.isArray(composition[key])) fail("La liste " + key + " du manifeste est invalide.");
   }
+  validateVideoFitModes(composition.video_fit_modes, composition.video_clips);
   if (composition.image_clips.length + composition.video_clips.length
     + composition.text_clips.length + composition.audio_clips.length > 10_000) {
     fail("La composition dépasse la limite de 10 000 clips.");
@@ -589,6 +607,7 @@ async function prepare(args, desktop) {
       muted: true,
       order: index,
       playbackRate,
+      fitMode: composition.video_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
     });
     const mutedClipIds = new Set(composition.source_audio_muted_clip_ids || []);
     if (!mutedClipIds.has(clipId)) await addAudioSource(clip, "video", track, "video");
@@ -1195,7 +1214,7 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
     completedAt: new Date().toISOString(),
     status: "completed",
     supportedFeatures: [
-      "schema 8", "images", "video clips at native speed", "text", "text treatments", "text decorations",
+      "schema 8 and 9", "images", "video clips at native speed", "text", "text treatments", "text decorations",
       "motion elements", "composition keyframes", "audio clips", "audio gain and fades", "audio envelopes",
       "audio ducking", "token timing", "visible and muted tracks", "preview frame extraction",
     ],

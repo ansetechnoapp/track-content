@@ -360,39 +360,6 @@ pub(super) fn share_button(
     }
 }
 
-pub(super) fn share_icon_button(
-    ui: &mut egui::Ui,
-    state: &mut ContextShareUiState,
-    surface: ShareSurface,
-    icon: crate::shell_icons::Icon,
-    enabled: bool,
-    label: &str,
-    payload: impl FnOnce() -> Result<ContextSharePayload, String>,
-) {
-    let button_label = if state.is_busy() {
-        "Préparation du partage…"
-    } else {
-        label
-    };
-    let response = crate::shell_icons::action_icon_button(
-        ui,
-        icon,
-        enabled && !state.is_busy(),
-        button_label,
-        button_label,
-        egui::vec2(32.0, 28.0),
-    );
-    if response.clicked() {
-        match payload().and_then(|payload| state.start(surface.clone(), payload)) {
-            Ok(()) => {}
-            Err(error) => {
-                state.feedback_surface = Some(surface);
-                state.feedback = Some(ShareFeedback::Error(error));
-            }
-        }
-    }
-}
-
 pub(super) fn selection_payload(
     project_title: &str,
     snapshot: Option<&TimelineShareSnapshot>,

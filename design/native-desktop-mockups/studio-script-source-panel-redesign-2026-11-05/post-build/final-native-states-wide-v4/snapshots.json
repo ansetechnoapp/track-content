@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\d93b5a53907c66e791fe7d513af65608cc665a9ec1425606f6d8c8281b0f212d\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "selectedClipKind": null,
+  "executableSha256": "dd932f0c98ec6bf9e141750d0b922ee31fbedfc17d9cde22aeff706f75f02b06",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-byNUCH",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-script-source-panel-scenario-states; no saved user project data",
+  "studioFixture": "script-source",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-text-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-script-source-panel-redesign-2026-11-05\\post-build\\final-native-states-wide-v4\\editing-studio-text-audio.png",
+      "sha256": "19a71ae81a020c00eccfe8f093a50dac1d2c51e07bec1524fe33f04f94ec6c4d",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "scriptSourceScenario": "states",
+  "scriptSourceWidthOverridePoints": null
+}

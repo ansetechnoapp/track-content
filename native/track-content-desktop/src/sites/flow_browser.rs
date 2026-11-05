@@ -13,6 +13,8 @@ mod lifecycle;
 mod local_surface;
 #[path = "flow_browser/media_import.rs"]
 mod media_import;
+#[path = "flow_browser/native_downloads.rs"]
+mod native_downloads;
 #[path = "flow_browser/page_recovery.rs"]
 mod page_recovery;
 #[path = "flow_browser/presentation.rs"]
@@ -371,6 +373,13 @@ fn project_poll_matches_request(
     result.project_id == project_id && result.generation == generation
 }
 
+fn project_context_now_us() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_micros().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
 fn session_start_is_current(
     result_generation: u64,
     task_generation: u64,
@@ -427,6 +436,7 @@ pub(super) struct FlowBrowser {
     target_project: Option<media_import::ProjectTarget>,
     active_project_id: String,
     project_generation: u64,
+    project_id_observed: bool,
     project_poll_error: Option<String>,
     recovered_project_poll_error: Option<String>,
     project_poll_worker: Option<super::jobs_poll::Task<ProjectPollResult>>,
@@ -436,6 +446,10 @@ pub(super) struct FlowBrowser {
     last_report_operation_id: String,
     project_media_request: Option<(String, Option<String>)>,
     project_selection_request: bool,
+    import_after_project_choice: Option<(String, String, Vec<String>)>,
+    pending_download_destination: Option<String>,
+    project_context_history: std::collections::VecDeque<native_downloads::ProjectContextAtDownload>,
+    native_downloads: native_downloads::NativeDownloads,
     show_report_details: bool,
     resume_picker_after_mode_switch: bool,
 }
@@ -485,6 +499,7 @@ impl Default for FlowBrowser {
             target_project: None,
             active_project_id: String::new(),
             project_generation: 0,
+            project_id_observed: false,
             project_poll_error: None,
             recovered_project_poll_error: None,
             project_poll_worker: None,
@@ -494,6 +509,10 @@ impl Default for FlowBrowser {
             last_report_operation_id: String::new(),
             project_media_request: None,
             project_selection_request: false,
+            import_after_project_choice: None,
+            pending_download_destination: None,
+            project_context_history: std::collections::VecDeque::new(),
+            native_downloads: native_downloads::NativeDownloads::new(),
             show_report_details: false,
             resume_picker_after_mode_switch: false,
         }
@@ -831,10 +850,6 @@ impl FlowBrowser {
         })))
     }
 
-    pub fn status(&self) -> &str {
-        &self.status
-    }
-
     pub fn error_feedback_messages(&self) -> Vec<String> {
         let mut messages = Vec::new();
         if let Some(error) = self.error_feedback.as_deref() {
@@ -1014,6 +1029,7 @@ impl FlowBrowser {
                 Err(clear_error) => self.set_error_feedback(clear_error),
             }
         }
+        self.refresh_download_project_context(&self.active_project_id.clone());
     }
 
     #[cfg(feature = "gui-diagnostics")]
@@ -1031,8 +1047,20 @@ impl FlowBrowser {
 
     pub fn poll(&mut self, ctx: &egui::Context, project_id: &str) -> Result<(), String> {
         if self.active_project_id != project_id {
+            if let Some(controller) = self.controller.as_ref() {
+                // Do not let a download started while the new project is still
+                // resolving inherit the previous project's destination.
+                controller.set_download_project(None)?;
+            }
             self.active_project_id = project_id.to_owned();
             self.project_generation = self.project_generation.wrapping_add(1);
+            self.record_download_project_context(project_id, self.project_generation, false);
+            if self.project_id_observed && !project_id.trim().is_empty() {
+                self.native_downloads
+                    .project_selection_started(project_id, self.project_generation);
+                self.apply_native_download_effects();
+            }
+            self.project_id_observed = true;
             let binding_frozen = self.controller.as_ref().is_some_and(|controller| {
                 controller.state.phase.busy() || controller.state.pending_import.is_some()
             });
@@ -1045,9 +1073,17 @@ impl FlowBrowser {
             if let Some(error) = self.project_poll_error.take() {
                 self.recovered_project_poll_error = Some(error);
             }
+        } else if !self.project_id_observed {
+            self.project_id_observed = true;
+            self.record_download_project_context(project_id, self.project_generation, false);
         }
+        self.native_downloads.poll(ctx);
+        self.apply_native_download_effects();
         if let Some(controller) = self.controller.as_mut() {
             controller.poll();
+            if std::mem::take(&mut controller.state.destination_needed) {
+                self.project_selection_request = true;
+            }
             if let Some(report) = controller.state.import_report.as_ref()
                 && report.operation_id != self.last_report_operation_id
             {
@@ -1055,11 +1091,9 @@ impl FlowBrowser {
                 self.imported_project = Some(report.project_id.clone());
             }
         }
-        if self
-            .controller
-            .as_ref()
-            .is_some_and(|controller| controller.state.phase.busy())
-        {
+        if self.controller.as_ref().is_some_and(|controller| {
+            controller.state.phase.busy() || controller.state.pending_import.is_some()
+        }) {
             return Ok(());
         }
         if self.project_change_pending {
@@ -1112,14 +1146,41 @@ impl FlowBrowser {
                                 &project.draft_id,
                             )
                         });
+                        let explicit_destination = self.pending_download_destination.as_deref()
+                            == Some(self.active_project_id.as_str());
                         if changed {
                             if let Some(controller) = &mut self.controller {
-                                controller
-                                    .send(controller::Command::Project(next_project.clone()))?;
+                                let command = if explicit_destination {
+                                    match next_project.clone() {
+                                        Some(project) => {
+                                            controller::Command::ProjectDestination(project)
+                                        }
+                                        None => controller::Command::Project(None),
+                                    }
+                                } else {
+                                    controller::Command::Project(next_project.clone())
+                                };
+                                controller.send(command)?;
                             }
                             self.project = next_project;
+                            if explicit_destination {
+                                self.pending_download_destination = None;
+                            }
+                        } else if explicit_destination
+                            && let (Some(controller), Some(project)) =
+                                (&mut self.controller, self.project.clone())
+                        {
+                            controller.send(controller::Command::ProjectDestination(project))?;
+                            self.pending_download_destination = None;
                         }
+                        self.native_downloads.project_context_available(
+                            self.project.clone(),
+                            &self.active_project_id,
+                            self.project_generation,
+                        );
+                        self.apply_native_download_effects();
                         self.target_project = Some(context.target);
+                        self.refresh_download_project_context(&project_id);
                     }
                 }
                 Ok(Some(Err(error))) | Err(error) => {
@@ -1128,6 +1189,26 @@ impl FlowBrowser {
                     return Err(error);
                 }
                 Ok(None) => {}
+            }
+        }
+
+        if let Some((target_id, page, selection_ids)) = self.import_after_project_choice.as_ref() {
+            let same_selection = self.controller.as_ref().is_some_and(|controller| {
+                controller.selection_destination_is_current(target_id, page, selection_ids)
+            });
+            if !same_selection {
+                self.import_after_project_choice = None;
+                self.status = "La sélection a changé ou a été réinitialisée. Vérifie les médias, puis relance l’import.".to_owned();
+            } else if self.has_current_project_context() {
+                if let (Some(controller), Some(project)) =
+                    (self.controller.as_mut(), self.project.as_ref())
+                {
+                    controller.send(controller::Command::ImportDeferred {
+                        project: project.clone(),
+                        expected_selection_ids: selection_ids.clone(),
+                    })?;
+                    self.import_after_project_choice = None;
+                }
             }
         }
 
@@ -1170,6 +1251,22 @@ impl FlowBrowser {
         self.recovered_project_poll_error.take()
     }
 
+    fn apply_native_download_effects(&mut self) {
+        let effects = self.native_downloads.take_effects();
+        if effects.destination_needed {
+            self.project_selection_request = true;
+        }
+        if let Some(project_id) = effects.imported_project {
+            self.imported_project = Some(project_id);
+        }
+        if let Some(status) = effects.status {
+            self.set_status(status);
+        }
+        if let Some(error) = effects.error {
+            self.set_error_feedback(error);
+        }
+    }
+
     pub fn take_imported_project(&mut self) -> Option<String> {
         self.imported_project.take()
     }
@@ -1177,9 +1274,88 @@ impl FlowBrowser {
         self.project_media_request.take()
     }
 
+    pub fn project_destination_selected(&mut self, project_id: &str) {
+        // Explicit GUI/agent selection also matters when it reselects the same
+        // project; restoring a window alone never chooses an unbound download.
+        if self.active_project_id != project_id
+            && let Some(controller) = self.controller.as_ref()
+            && let Err(error) = controller.set_download_project(None)
+        {
+            self.set_error_feedback(error);
+        }
+        let generation = self.project_generation.wrapping_add(1);
+        self.pending_download_destination = Some(project_id.to_owned());
+        self.record_download_project_context(project_id, generation, true);
+        self.native_downloads
+            .project_selection_started(project_id, generation);
+        if self.active_project_id == project_id && self.has_current_project_context() {
+            self.native_downloads.project_context_available(
+                self.project.clone(),
+                project_id,
+                generation,
+            );
+            if let (Some(controller), Some(project)) = (&mut self.controller, self.project.clone())
+            {
+                match controller.send(controller::Command::ProjectDestination(project)) {
+                    Ok(()) => self.pending_download_destination = None,
+                    Err(error) => self.set_error_feedback(error),
+                }
+            }
+        }
+    }
+
     pub fn take_project_selection_request(&mut self) -> bool {
         std::mem::take(&mut self.project_selection_request)
     }
+
+    fn record_download_project_context(
+        &mut self,
+        project_id: &str,
+        generation: u64,
+        explicit_selection: bool,
+    ) {
+        let project = self
+            .project
+            .as_ref()
+            .filter(|project| project.project_id == project_id)
+            .cloned();
+        if !explicit_selection
+            && let Some(last) = self.project_context_history.back_mut()
+            && last.project_id == project_id
+        {
+            last.project = project;
+            last.generation = last.generation.max(generation);
+            return;
+        }
+        self.project_context_history
+            .push_back(native_downloads::ProjectContextAtDownload {
+                selected_at_us: project_context_now_us(),
+                project_id: project_id.to_owned(),
+                project,
+                generation,
+            });
+        while self.project_context_history.len() > 128 {
+            self.project_context_history.pop_front();
+        }
+    }
+
+    fn refresh_download_project_context(&mut self, project_id: &str) {
+        let project = self
+            .project
+            .as_ref()
+            .filter(|project| project.project_id == project_id)
+            .cloned();
+        if let Some(context) = self
+            .project_context_history
+            .iter_mut()
+            .rev()
+            .find(|context| context.project_id == project_id)
+        {
+            context.project = project;
+            context.generation = context.generation.max(self.project_generation);
+        }
+    }
+
     pub fn current_page(&self) -> Option<&str> {
         let active_id = self.active_page_id?;
         self.pages
@@ -1634,9 +1810,10 @@ impl FlowBrowser {
                 .is_some_and(|c| c.state.connected && !c.state.phase.busy())
     }
     pub fn import_busy(&self) -> bool {
-        self.controller.as_ref().is_some_and(|controller| {
-            controller.state.phase.busy() || controller.state.pending_import.is_some()
-        })
+        self.native_downloads.busy()
+            || self.controller.as_ref().is_some_and(|controller| {
+                controller.state.phase.busy() || controller.state.pending_import.is_some()
+            })
     }
     pub fn navigation_locked(&self) -> bool {
         self.closing_started.is_some() || self.resume_picker_after_mode_switch || self.import_busy()
@@ -2515,6 +2692,7 @@ impl FlowBrowser {
             }
         }
         self.persist_pages(false)?;
+        let current_project_context = self.has_current_project_context();
         let Some(session) = self.session.as_mut() else {
             return Ok(());
         };
@@ -2555,7 +2733,20 @@ impl FlowBrowser {
             && let Some((_, target_id)) = active_binding.as_ref()
         {
             let mut controller = controller::Controller::start(profile()?, target_id.clone());
-            controller.send(controller::Command::Project(self.project.clone()))?;
+            let explicit_destination = current_project_context
+                && self.pending_download_destination.as_deref()
+                    == self
+                        .project
+                        .as_ref()
+                        .map(|project| project.project_id.as_str());
+            if explicit_destination {
+                controller.send(controller::Command::ProjectDestination(
+                    self.project.clone().ok_or("Projet actif indisponible.")?,
+                ))?;
+                self.pending_download_destination = None;
+            } else {
+                controller.send(controller::Command::Project(self.project.clone()))?;
+            }
             self.controller = Some(controller);
         }
         if !session.view_created
@@ -2608,6 +2799,23 @@ impl FlowBrowser {
                 }
                 None => {}
             }
+        }
+        let download_events = self
+            .session
+            .as_mut()
+            .map(|session| session.component.take_surface_events())
+            .unwrap_or_default();
+        if !download_events.is_empty() {
+            let history = self
+                .project_context_history
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            self.native_downloads
+                .handle_events(download_events, &history);
+            self.apply_native_download_effects();
+            self.native_downloads.poll(ctx);
+            self.apply_native_download_effects();
         }
         ctx.request_repaint_after(Duration::from_millis(150));
         Ok(())
@@ -2744,7 +2952,7 @@ mod tests {
         browser.project = Some(media_import::Project {
             project_id: "project-a".to_owned(),
             title: "Project A".to_owned(),
-            revision: 4,
+            revision: Some(4),
             draft_id: Some("draft-a".to_owned()),
         });
         browser.target_project = Some(media_import::ProjectTarget {

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\f6add76b92b8660df8e9ad93218674f9a68f86478bf6932b6adddaafff48082f\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 780
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic Visuels du script — synthétique",
+  "executableSha256": "fd75be622a7a8b62c0a662e90a2b1f62abe96cefc7fee35b442a2078bf8fa5a5",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-CMtKuz",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-in-memory-script-visuals-document-and-independent-timeline; no user script, media, or composition data",
+  "studioFixture": "script-visuals",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-script-visuals-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-illustration-script-2026-11-03\\postbuild-final2-2026-11-04-timeline-compact\\editing-studio-script-visuals-compact.png",
+      "sha256": "d291fbb6401fbc4bdc19dbb319bcb31169bda4da771d750ab30edc97f4b1a96b",
+      "width": 980,
+      "height": 780
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

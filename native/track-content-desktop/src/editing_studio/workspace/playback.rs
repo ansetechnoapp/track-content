@@ -26,6 +26,7 @@ impl Workspace {
         };
         self.seek_frame(point.frame_index);
     }
+    #[cfg(test)]
     pub fn zoom_timeline(&mut self, factor: f32) {
         let duration = self
             .composition
@@ -34,9 +35,9 @@ impl Workspace {
             .map(|composition| (composition.duration_us() as f64 / 1_000_000.0).max(10.0))
             .or_else(|| self.current_version().map(Version::duration_seconds))
             .unwrap_or(0.0);
-        let previous_span = duration / self.timeline_zoom.max(1.0) as f64;
+        let previous_span = duration / self.timeline_zoom.max(0.1) as f64;
         let center = self.timeline_start_seconds + previous_span * 0.5;
-        self.timeline_zoom = (self.timeline_zoom * factor).clamp(1.0, 64.0);
+        self.timeline_zoom = (self.timeline_zoom * factor).clamp(0.1, 64.0);
         let new_span = duration / self.timeline_zoom as f64;
         self.timeline_start_seconds =
             (center - new_span * 0.5).clamp(0.0, (duration - new_span).max(0.0));

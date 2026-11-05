@@ -20,9 +20,14 @@ Le périmètre et les autorités du dépôt sont dans [11-motion-design](../../.
 |---|---|
 | Toute conception nouvelle ou refonte visuelle | [Direction artistique](references/direction-artistique.md), puis [Chorégraphie](references/choregraphie.md) |
 | Refonte ou nouvelle direction | Comparer plusieurs références observées; inscrire liens, timecodes, observations et choix dans les documents de préproduction existants selon la règle de recherche du fichier 03 |
+| Agent travaillant dans le Studio **Texte & audio** | Appliquer dans [11 — Motion design](../../../memory/agents/11-motion-design.md) la mission de l’atelier, son ordre de travail et son contrat de passage de relais; cette étape prépare des éléments typographiques animés et éditables, sans devenir une galerie de presets ni un parcours de sous-titrage |
 | Titre, donnée, interface, explication ou transformation d'objet | La recette correspondante dans [Recettes de scènes](references/recettes-scenes.md); adapter, ne pas recopier le même film |
 | Dessin ou animation codée Canvas | [Patterns Canvas](references/canvas-patterns.md) et le guide d'exécution du dépôt |
 | Toute correction ou revue | [Critique visuelle](references/critique-visuelle.md), puis uniquement la référence liée au défaut |
+
+## Utiliser l'atelier natif « Texte & audio »
+
+Cette section sert à mettre en scène les textes graphiques de la vidéo. Pour travailler dans son catalogue, commencer par les capacités de la CLI `editing-studio text-audio capabilities`, puis lire le `motion_template_catalog` et le `motion_template_guide_markdown` renvoyés par la commande. Choisir un modèle à partir du message et du plan, fournir le passage ou le texte et son minutage, prévisualiser dans le lecteur partagé, puis appliquer l'opération `apply_motion_template` seulement après la revue créative. Le catalogue publie explicitement ses sorties et sa qualification; ne pas annoncer une capacité d'annotation, de 3D ou d'export qu'il ne déclare pas.
 
 ## Transformer la demande en décisions
 

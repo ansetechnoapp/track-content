@@ -1119,9 +1119,6 @@ impl Workspace {
             .iter()
             .find(|render| render.render_id == self.render_id)
     }
-    pub fn refresh_correction_review(&mut self) {
-        self.request_correction_review(false);
-    }
     pub fn select_render(&mut self, render_id: &str) -> bool {
         if self.render_id == render_id {
             return true;
@@ -1203,7 +1200,6 @@ impl Workspace {
         self.pending_proof_frame_index = None;
         self.proof_loading = false;
         self.proof_rx = None;
-        self.timeline_group = None;
         self.time_entry = "00:00.000".into();
         self.editing_time_entry = false;
         self.refresh_version();
@@ -1241,13 +1237,6 @@ impl Workspace {
 
     pub fn reopen_comment_async(&mut self, comment_id: &str, revision: u64) -> bool {
         self.start_render_mutation(RenderMutation::ReopenComment {
-            comment_id: comment_id.to_owned(),
-            revision,
-        })
-    }
-
-    pub fn reopen_and_select_comment_async(&mut self, comment_id: &str, revision: u64) -> bool {
-        self.start_render_mutation(RenderMutation::ReopenAndSelectComment {
             comment_id: comment_id.to_owned(),
             revision,
         })

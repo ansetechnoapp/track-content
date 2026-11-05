@@ -145,6 +145,8 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 {"action":"delete","fields":["clip_id","ripple"],"ripple_default":false},
                 {"action":"keep_range","fields":["clip_id","source_in_us","duration_us"],"applies_to":["video","audio"]},
                 {"action":"set_playback_rate","fields":["clip_id","playback_rate"],"applies_to":["video"],"range":[0.25,4.0],"preserves_source_in_and_out":true},
+                {"action":"set_aspect_ratio","fields":["aspect_ratio"],"values":["16:9","9:16"],"changes":["composition_canvas","preview","final_render"],"preserves_timeline_and_clip_keyframes":true},
+                {"action":"set_fit_mode","fields":["clip_id","fit_mode"],"values":["contain","cover"],"applies_to":["video"],"preserves_source_aspect_ratio":true},
                 {"action":"add_track","fields":["track_id","name"]},
                 {"action":"rename_track","fields":["track_id","name"]},
                 {"action":"move_track","fields":["track_id","index"],"index_base":0},
@@ -157,8 +159,8 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 "visual": ["position_x","position_y","scale_x","scale_y","rotation_degrees","opacity"],
                 "interpolation": ["hold","linear","cubic_bezier"]
             },
-            "insert_media_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_media_revision":1,"media_id":"desktop-asset:...","track_id":"track-1","start_us":0,"source_in_us":0,"duration_us":3000000,"playback_rate":1.0,"audio_kind":"effect","gain":0.8},
-            "create_request": {"project_id":"...","name":"Montage principal","source_path":"C:/media/source.mp4"},
+            "insert_media_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_media_revision":1,"media_id":"desktop-asset:...","track_id":"track-1","start_us":0,"source_in_us":0,"duration_us":3000000,"playback_rate":1.0,"fit_mode":"cover","audio_kind":"effect","gain":0.8},
+            "create_request": {"project_id":"...","name":"Montage principal","source_path":"C:/media/source.mp4","aspect_ratio":"9:16","fit_mode":"cover"},
             "video_split_edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"expected_asset_hashes":{"video-asset-id":"sha256-from-timeline-show"},"operations":[{"action":"split","clip_id":"remaining-video-clip-id","at_us":5000000}]},
             "edit_request": {"project_id":"...","composition_id":"...","expected_revision":1,"operations":[{"action":"set_keyframe","clip_id":"...","property":"opacity","frame":0,"value":0,"interpolation":{"kind":"cubic_bezier","x1":0.25,"y1":0.1,"x2":0.25,"y2":1}}]}
         },

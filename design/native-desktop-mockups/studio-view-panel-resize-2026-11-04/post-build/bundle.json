@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "protocol_version": 5,
+  "runtime_storage": "copy-isolated-lpac-read-v1",
+  "runtime_sandbox_acl": {
+    "sid": "S-1-15-2-2",
+    "access": "read-execute"
+  },
+  "bundle_id": "d2223b5f8e35236d65ac8a5b535bfee1648a4b41d449b19ccedc5a1cb2eb60fb",
+  "executable": {
+    "name": "track-content-desktop.exe",
+    "sha256": "cb1eda7ccf7efc8a014c72e052e3c911bae8c86fc2f8ec85a32950cf217a054c",
+    "bytes": 85243904
+  },
+  "runtime": {
+    "path": "runtime/cef/154.0.34/runtime.json",
+    "sha256": "d6ee894abd024ae2b9e1613cbba6cb0a8401e90faa977c2967bbd6119cee770a"
+  },
+  "development_distribution_root": "C:\\Users\\kevin\\Allproject\\track_content\\"
+}

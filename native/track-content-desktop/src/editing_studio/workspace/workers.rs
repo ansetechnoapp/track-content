@@ -13,6 +13,8 @@ impl Workspace {
         self.poll_render_mutation(ctx);
         self.poll_design_workers(ctx);
         self.composition.poll_workers(ctx);
+        self.poll_composition_speech(ctx);
+        self.poll_composition_silence(ctx);
         if let Some(rx) = &self.index_rx {
             match rx.try_recv() {
                 Ok(message) => {
@@ -298,6 +300,7 @@ impl Workspace {
                     if !media_time.is_finite() {
                         continue;
                     }
+                    self.player_error = None;
                     self.current_time_seconds = media_time.max(0.0);
                     if self.composition_preview_active {
                         self.composition
@@ -320,6 +323,9 @@ impl Workspace {
                     video_height,
                     ..
                 } => {
+                    // A timed-out request can finish later. The current
+                    // generation's metadata event confirms the source recovered.
+                    self.player_error = None;
                     self.player_dimensions = Some((video_width, video_height));
                     if let Some((version_id, seconds)) = self.pending_seek_after_load.take() {
                         if version_id == self.version_id {

@@ -439,7 +439,6 @@ pub(super) struct VoiceUiState {
     pub(super) tts_audition_history: Vec<Value>,
     pub(super) tts_audition_opened_request_id: Option<String>,
     pub(super) tts_approved_signature: Option<String>,
-    pub(super) tts_registered_runs: BTreeSet<String>,
     pub(super) tts_artifacts: Vec<ArtifactRecord>,
     pub(super) tts_error: Option<String>,
     pub(super) tts_notice: Option<String>,
@@ -562,7 +561,6 @@ pub(super) struct VectorizeUiState {
 pub(super) enum EditingStudioLibraryTab {
     #[default]
     Compositions,
-    Assets,
     Renders,
 }
 
@@ -595,6 +593,7 @@ pub(super) enum EditingStudioView {
     VideoReview,
     Timeline,
     TextAudioWorkshop,
+    ScriptVisuals,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -602,6 +601,211 @@ pub(super) enum TextAudioCompactPanel {
     Script,
     Preview,
     Inspector,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScriptVisualsPanel {
+    Script,
+    Research,
+    Timeline,
+}
+
+pub(super) struct ScriptVisualsLoadMessage {
+    pub(super) project_id: String,
+    pub(super) result: Result<
+        (
+            Option<crate::editing_studio::ScriptVisualDocument>,
+            Vec<crate::editing_studio::Composition>,
+            Vec<crate::editing_studio::ScriptVisualTransferReceipt>,
+            Vec<crate::editing_studio::ScriptVisualTransferOperation>,
+        ),
+        String,
+    >,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ScriptVisualTransferTargetKey {
+    pub(super) placement_id: String,
+    pub(super) composition_id: String,
+    pub(super) placement_start_us: i64,
+    pub(super) placement_end_us: i64,
+    pub(super) source_in_us: i64,
+    pub(super) candidate_id: String,
+    pub(super) candidate_kind: crate::editing_studio::VisualCandidateKind,
+    pub(super) candidate_sha256: String,
+    pub(super) candidate_fps_num: u32,
+    pub(super) candidate_fps_den: u32,
+    pub(super) candidate_duration_us: i64,
+    pub(super) composition_fps_num: u32,
+    pub(super) composition_fps_den: u32,
+}
+
+pub(super) struct ScriptVisualCandidateImportMessage {
+    pub(super) project_id: String,
+    pub(super) replace_candidate_id: Option<String>,
+    pub(super) result: Result<crate::editing_studio::ScriptVisualCandidate, String>,
+}
+
+pub(super) struct ScriptVisualTransferMessage {
+    pub(super) project_id: String,
+    pub(super) result: Result<crate::editing_studio::ScriptVisualTransferReceipt, String>,
+}
+
+pub(super) struct ScriptVisualTransferActionMessage {
+    pub(super) project_id: String,
+    pub(super) result: Result<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ScriptVisualPreviewKey {
+    pub(super) candidate_id: String,
+    pub(super) media_path: String,
+    pub(super) media_sha256: String,
+}
+
+pub(super) struct ScriptVisualPreviewPixels {
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) rgba: Vec<u8>,
+}
+
+pub(super) struct ScriptVisualPreviewMessage {
+    pub(super) key: ScriptVisualPreviewKey,
+    pub(super) result: Result<ScriptVisualPreviewPixels, String>,
+}
+
+pub(super) struct ScriptVisualFileStatusMessage {
+    pub(super) key: ScriptVisualPreviewKey,
+    pub(super) result: Result<(), String>,
+}
+
+pub(super) struct ScriptVisualsUiState {
+    pub(super) project_id: String,
+    pub(super) loaded: bool,
+    pub(super) loading: bool,
+    pub(super) load_rx: Option<Receiver<ScriptVisualsLoadMessage>>,
+    pub(super) save_rx:
+        Option<Receiver<Result<crate::editing_studio::ScriptVisualDocument, String>>>,
+    pub(super) candidate_import_rx: Option<Receiver<ScriptVisualCandidateImportMessage>>,
+    pub(super) transfer_rx: Option<Receiver<ScriptVisualTransferMessage>>,
+    pub(super) transfer_action_rx: Option<Receiver<ScriptVisualTransferActionMessage>>,
+    pub(super) transfer_journal_refresh_required: bool,
+    pub(super) file_picker_rx: Option<Receiver<Option<std::path::PathBuf>>>,
+    pub(super) file_picker_relink_candidate_id: Option<String>,
+    pub(super) file_status_rx: Option<Receiver<ScriptVisualFileStatusMessage>>,
+    pub(super) file_status_key: Option<ScriptVisualPreviewKey>,
+    pub(super) file_status: Option<(ScriptVisualPreviewKey, Result<(), String>)>,
+    pub(super) preview_rx: Option<Receiver<ScriptVisualPreviewMessage>>,
+    pub(super) preview_key: Option<ScriptVisualPreviewKey>,
+    pub(super) preview_texture: Option<(ScriptVisualPreviewKey, egui::TextureHandle)>,
+    pub(super) preview_error: Option<(ScriptVisualPreviewKey, String)>,
+    pub(super) document: Option<crate::editing_studio::ScriptVisualDocument>,
+    pub(super) compositions: Vec<crate::editing_studio::Composition>,
+    pub(super) transfer_receipts:
+        std::collections::HashMap<String, crate::editing_studio::ScriptVisualTransferReceipt>,
+    pub(super) transfer_operations:
+        std::collections::HashMap<String, crate::editing_studio::ScriptVisualTransferOperation>,
+    pub(super) immediate_undo_available: std::collections::HashSet<String>,
+    pub(super) dirty: bool,
+    pub(super) save_due: Option<Instant>,
+    pub(super) reload_confirmation: bool,
+    pub(super) error: Option<String>,
+    pub(super) notice: Option<String>,
+    pub(super) cached_script_sha256: String,
+    pub(super) script_tokens: Vec<crate::editing_studio::ScriptVisualToken>,
+    pub(super) selected_source_composition_id: String,
+    pub(super) selected_voice_clip_id: String,
+    pub(super) selected_passage_id: Option<String>,
+    pub(super) selected_candidate_id: Option<String>,
+    pub(super) selected_placement_id: Option<String>,
+    pub(super) word_range_start: u32,
+    pub(super) word_range_end: u32,
+    pub(super) passage_start_seconds: f64,
+    pub(super) passage_end_seconds: f64,
+    pub(super) passage_timing_basis: crate::editing_studio::VisualTimingBasis,
+    pub(super) candidate_kind: crate::editing_studio::VisualCandidateKind,
+    pub(super) candidate_title: String,
+    pub(super) candidate_description: String,
+    pub(super) candidate_query: String,
+    pub(super) candidate_source_url: String,
+    pub(super) candidate_provider: String,
+    pub(super) placement_start_seconds: f64,
+    pub(super) placement_end_seconds: f64,
+    pub(super) placement_source_in_seconds: f64,
+    pub(super) transfer_target_key: Option<ScriptVisualTransferTargetKey>,
+    pub(super) transfer_target_start_seconds: f64,
+    pub(super) transfer_target_end_seconds: f64,
+    pub(super) transfer_target_source_in_seconds: f64,
+    pub(super) transfer_target_mapping_confirmed: bool,
+    pub(super) destination_composition_id: String,
+    pub(super) destination_track_id: String,
+    pub(super) timeline_pixels_per_second: f32,
+    pub(super) panel: Option<ScriptVisualsPanel>,
+}
+
+impl Default for ScriptVisualsUiState {
+    fn default() -> Self {
+        Self {
+            project_id: String::new(),
+            loaded: false,
+            loading: false,
+            load_rx: None,
+            save_rx: None,
+            candidate_import_rx: None,
+            transfer_rx: None,
+            transfer_action_rx: None,
+            transfer_journal_refresh_required: false,
+            file_picker_rx: None,
+            file_picker_relink_candidate_id: None,
+            file_status_rx: None,
+            file_status_key: None,
+            file_status: None,
+            preview_rx: None,
+            preview_key: None,
+            preview_texture: None,
+            preview_error: None,
+            document: None,
+            compositions: Vec::new(),
+            transfer_receipts: std::collections::HashMap::new(),
+            transfer_operations: std::collections::HashMap::new(),
+            immediate_undo_available: std::collections::HashSet::new(),
+            dirty: false,
+            save_due: None,
+            reload_confirmation: false,
+            error: None,
+            notice: None,
+            cached_script_sha256: String::new(),
+            script_tokens: Vec::new(),
+            selected_source_composition_id: String::new(),
+            selected_voice_clip_id: String::new(),
+            selected_passage_id: None,
+            selected_candidate_id: None,
+            selected_placement_id: None,
+            word_range_start: 1,
+            word_range_end: 3,
+            passage_start_seconds: 0.0,
+            passage_end_seconds: 3.0,
+            passage_timing_basis: crate::editing_studio::VisualTimingBasis::Manual,
+            candidate_kind: crate::editing_studio::VisualCandidateKind::Idea,
+            candidate_title: String::new(),
+            candidate_description: String::new(),
+            candidate_query: String::new(),
+            candidate_source_url: String::new(),
+            candidate_provider: String::new(),
+            placement_start_seconds: 0.0,
+            placement_end_seconds: 3.0,
+            placement_source_in_seconds: 0.0,
+            transfer_target_key: None,
+            transfer_target_start_seconds: 0.0,
+            transfer_target_end_seconds: 3.0,
+            transfer_target_source_in_seconds: 0.0,
+            transfer_target_mapping_confirmed: false,
+            destination_composition_id: String::new(),
+            destination_track_id: String::new(),
+            timeline_pixels_per_second: 72.0,
+            panel: None,
+        }
+    }
 }
 
 pub(super) struct CreativeProposalLoadMessage {
@@ -638,6 +842,11 @@ pub(super) struct EditingStudioUiState {
     pub(super) timeline_workspace_panel_open: bool,
     pub(super) timeline_inspector_panel_open: bool,
     pub(super) timeline_last_open_sidebar: Option<EditingStudioTimelineSidebar>,
+    pub(super) timeline_workspace_width_override: Option<f32>,
+    pub(super) timeline_inspector_width_override: Option<f32>,
+    pub(super) frame_review_board_width_override: Option<f32>,
+    pub(super) frame_review_comments_width_override: Option<f32>,
+    pub(super) video_review_list_width_override: Option<f32>,
     pub(super) view: EditingStudioView,
     pub(super) studio_view_visibility_overrides:
         BTreeMap<String, BTreeMap<EditingStudioView, bool>>,
@@ -646,14 +855,31 @@ pub(super) struct EditingStudioUiState {
     pub(super) library_search: String,
     pub(super) library_drawer_open: bool,
     pub(super) text_audio_compact_panel: Option<TextAudioCompactPanel>,
+    pub(super) text_motion_templates_open: bool,
+    pub(super) text_motion_template_target_touched: bool,
+    pub(super) text_motion_template_id: String,
+    pub(super) text_motion_template_passage_id: Option<String>,
+    pub(super) text_motion_template_token_id: Option<String>,
+    pub(super) text_motion_template_text: String,
+    pub(super) text_motion_template_items: String,
+    pub(super) text_motion_template_start_seconds: f64,
+    pub(super) text_motion_template_duration_seconds: f64,
+    pub(super) text_motion_template_message: Option<String>,
+    pub(super) text_motion_template_preview: Option<TextMotionTemplatePreviewSession>,
     pub(super) text_audio_selected_passage: Option<String>,
     pub(super) text_audio_selected_token: Option<String>,
     pub(super) text_audio_selected_group: Option<String>,
     pub(super) text_audio_ui_project_id: String,
+    pub(super) text_audio_timeline_zoom: Option<f32>,
     pub(super) text_audio_timeline_height: Option<f32>,
+    pub(super) text_audio_script_width_override: Option<f32>,
+    pub(super) text_audio_inspector_width_override: Option<f32>,
     pub(super) text_audio_recipe: Option<crate::editing_studio::TextRecipe>,
     pub(super) text_audio_recipe_duration_frames: Option<u32>,
     pub(super) text_audio_review_note: String,
+    pub(super) script_visuals: ScriptVisualsUiState,
+    pub(super) script_visuals_pending_open_composition_id: Option<String>,
+    pub(super) opentoonz_action_requested: Option<String>,
     pub(super) video_ab_assembly: VideoAbAssemblyUiState,
     pub(super) creative_proposal_context: Option<(String, String)>,
     pub(super) creative_proposal_set: Option<crate::editing_studio::ProposalSet>,
@@ -717,6 +943,17 @@ pub(super) struct CreativeProposalPreviewSession {
     pub(super) run_id: String,
     pub(super) start_us: i64,
     pub(super) end_us: i64,
+    pub(super) playback_composition: crate::editing_studio::Composition,
+}
+
+pub(super) struct TextMotionTemplatePreviewSession {
+    pub(super) project_id: String,
+    pub(super) composition_id: String,
+    pub(super) source_revision: u64,
+    pub(super) source_edit_revision: u64,
+    pub(super) start_us: i64,
+    pub(super) end_us: i64,
+    pub(super) operation: crate::editing_studio::TextAudioEdit,
     pub(super) playback_composition: crate::editing_studio::Composition,
 }
 
@@ -1201,7 +1438,6 @@ impl TrackContentApp {
                     tts_audition_history: Vec::new(),
                     tts_audition_opened_request_id: None,
                     tts_approved_signature: None,
-                    tts_registered_runs: BTreeSet::new(),
                     tts_artifacts: Vec::new(),
                     tts_error: None,
                     tts_notice: None,
@@ -1728,7 +1964,6 @@ impl TrackContentApp {
                     tts_audition_history: Vec::new(),
                     tts_audition_opened_request_id: None,
                     tts_approved_signature: None,
-                    tts_registered_runs: BTreeSet::new(),
                     tts_artifacts: Vec::new(),
                     tts_error: None,
                     tts_notice: None,
@@ -2064,6 +2299,9 @@ impl TrackContentApp {
             surface,
             "editing-studio-timeline"
                 | "editing-studio-montage-video"
+                | "editing-studio-script-visuals"
+                | "editing-studio-script-visuals-compact"
+                | "editing-studio-script-visuals-research"
                 | "editing-studio-text-audio"
                 | "editing-studio-text-audio-compact"
                 | "editing-studio-frame"
@@ -2076,6 +2314,9 @@ impl TrackContentApp {
                 | "editing-studio-home-panel"
                 | "editing-studio-project-picker"
                 | "editing-studio-design"
+                | "editing-studio-script-visuals"
+                | "editing-studio-script-visuals-compact"
+                | "editing-studio-script-visuals-research"
                 | "editing-studio-text-audio"
                 | "editing-studio-text-audio-compact"
                 | "editing-studio-frame"
@@ -2111,6 +2352,9 @@ impl TrackContentApp {
                 surface,
                 "editing-studio-timeline"
                     | "editing-studio-montage-video"
+                    | "editing-studio-script-visuals"
+                    | "editing-studio-script-visuals-compact"
+                    | "editing-studio-script-visuals-research"
                     | "editing-studio-text-audio"
                     | "editing-studio-text-audio-compact"
             ) {
@@ -2160,6 +2404,9 @@ impl TrackContentApp {
         if matches!(
             surface,
             "editing-studio-design"
+                | "editing-studio-script-visuals"
+                | "editing-studio-script-visuals-compact"
+                | "editing-studio-script-visuals-research"
                 | "editing-studio-text-audio"
                 | "editing-studio-text-audio-compact"
                 | "editing-studio-frame"
@@ -2175,6 +2422,11 @@ impl TrackContentApp {
                 "editing-studio-frame" => {
                     editor_ui.view = EditingStudioView::FrameReview;
                     editor_ui.design_board_open = false;
+                    editor_ui.set_studio_view_visibility_override(
+                        "gui-fixture",
+                        EditingStudioView::FrameReview,
+                        true,
+                    );
                     workspace.design.center_mode = true;
                 }
                 "editing-studio-video" => {
@@ -2184,6 +2436,9 @@ impl TrackContentApp {
                 "editing-studio-timeline" => {
                     editor_ui.view = EditingStudioView::Timeline;
                     editor_ui.design_board_open = false;
+                    editor_ui.timeline_composition_panel = EditingStudioCompositionPanel::Media;
+                    editor_ui.timeline_workspace_panel_open = true;
+                    editor_ui.timeline_inspector_panel_open = true;
                 }
                 "editing-studio-montage-video" => {
                     editor_ui.view = EditingStudioView::MontageVideo;
@@ -2206,6 +2461,18 @@ impl TrackContentApp {
                 }
                 "editing-studio-text-audio-compact" => {
                     editor_ui.view = EditingStudioView::TextAudioWorkshop;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-script-visuals" => {
+                    editor_ui.view = EditingStudioView::ScriptVisuals;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-script-visuals-compact" => {
+                    editor_ui.view = EditingStudioView::ScriptVisuals;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-script-visuals-research" => {
+                    editor_ui.view = EditingStudioView::ScriptVisuals;
                     editor_ui.design_board_open = false;
                 }
                 _ => {
@@ -2310,6 +2577,18 @@ impl TrackContentApp {
                         waveform_path: None,
                     },
                 ];
+                if surface == "editing-studio-montage-video"
+                    && std::env::var("TRACK_GUI_MISSING_MEDIA_FIXTURE").as_deref() == Ok("1")
+                {
+                    editor_ui.composition_panel = EditingStudioCompositionPanel::Media;
+                    let fixture_root = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR")
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(std::env::temp_dir)
+                        .join("missing-gui-fixture");
+                    for asset in &mut composition.assets {
+                        asset.path = fixture_root.join(&asset.name).display().to_string();
+                    }
+                }
                 composition
                     .video_clips
                     .push(crate::editing_studio::VideoClip {
@@ -2438,6 +2717,19 @@ impl TrackContentApp {
                         selection.set_enabled(false);
                     }
                 }
+                #[cfg(feature = "gui-diagnostics")]
+                if let Ok(kind) = std::env::var("TRACK_GUI_STUDIO_SELECTED_KIND") {
+                    let clip_id = match kind.as_str() {
+                        "video" => Some("mixed-video-clip"),
+                        "audio" => Some("mixed-audio-clip"),
+                        "image" => Some("mixed-image-clip"),
+                        "text" => Some("mixed-text"),
+                        _ => None,
+                    };
+                    if let Some(clip_id) = clip_id {
+                        workspace.composition.select_clip(Some(clip_id.to_owned()));
+                    }
+                }
             }
             if matches!(
                 surface,
@@ -2536,18 +2828,435 @@ impl TrackContentApp {
                         timeline_outdated: false,
                         timeline_changed_clip_ids: Vec::new(),
                     });
+                if std::env::var_os("TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT").is_some() {
+                    let script = "La sphère rouge est posée sur le bouchon. Le panache blanc s’épaissit autour du goulot. La mousse orange déborde sur la bouteille.";
+                    if let Some(narration) = composition
+                        .text_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == "fixture-narration")
+                    {
+                        narration.text = script.to_owned();
+                        narration.duration_us = 30_000_000;
+                    }
+                    let make_tokens = |prefix: &str, words: &[(&str, i64, i64)], grouped: bool| {
+                        words
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (text, start_us, end_us))| {
+                                crate::editing_studio::TextToken {
+                                    token_id: format!("{prefix}-{}", index + 1),
+                                    text: (*text).to_owned(),
+                                    start_us: *start_us,
+                                    end_us: *end_us,
+                                    timing_source: crate::editing_studio::TimingSource::Estimated,
+                                    group_id: (grouped && matches!(index, 1 | 2))
+                                        .then(|| "groupe-panache".to_owned()),
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let make_passage =
+                        |id: &str,
+                         text: &str,
+                         start_us: i64,
+                         end_us: i64,
+                         review_state: crate::editing_studio::PassageReviewState,
+                         tokens: Vec<crate::editing_studio::TextToken>| {
+                            crate::editing_studio::TextPassage {
+                                passage_id: id.to_owned(),
+                                text: text.to_owned(),
+                                script_start_char: None,
+                                script_end_char: None,
+                                start_us,
+                                end_us,
+                                timing_source: crate::editing_studio::TimingSource::Estimated,
+                                intent: String::new(),
+                                accents: Vec::new(),
+                                placement_notes: String::new(),
+                                review_state,
+                                linked_clip_ids: vec!["fixture-graphic".to_owned()],
+                                tokens,
+                                source_outdated: false,
+                                timeline_outdated: false,
+                                timeline_changed_clip_ids: Vec::new(),
+                            }
+                        };
+                    composition.text_audio.script = script.to_owned();
+                    composition.text_audio.passages = vec![
+                        make_passage(
+                            "fixture-passage-1",
+                            "La sphère rouge est posée sur le bouchon.",
+                            0,
+                            10_000_000,
+                            crate::editing_studio::PassageReviewState::NeedsReview,
+                            make_tokens(
+                                "fixture-1",
+                                &[
+                                    ("La", 0, 1_250_000),
+                                    ("sphère", 1_250_000, 2_500_000),
+                                    ("rouge", 2_500_000, 3_750_000),
+                                    ("est", 3_750_000, 5_000_000),
+                                    ("posée", 5_000_000, 6_250_000),
+                                    ("sur", 6_250_000, 7_500_000),
+                                    ("le", 7_500_000, 8_750_000),
+                                    ("bouchon.", 8_750_000, 10_000_000),
+                                ],
+                                false,
+                            ),
+                        ),
+                        make_passage(
+                            "fixture-passage-2",
+                            "Le panache blanc s’épaissit autour du goulot.",
+                            10_000_000,
+                            20_000_000,
+                            crate::editing_studio::PassageReviewState::NeedsReview,
+                            make_tokens(
+                                "fixture-2",
+                                &[
+                                    ("Le", 10_000_000, 11_428_571),
+                                    ("panache", 11_428_571, 12_857_142),
+                                    ("blanc", 12_857_142, 14_285_714),
+                                    ("s’épaissit", 14_285_714, 15_714_285),
+                                    ("autour", 15_714_285, 17_142_857),
+                                    ("du", 17_142_857, 18_571_428),
+                                    ("goulot.", 18_571_428, 20_000_000),
+                                ],
+                                true,
+                            ),
+                        ),
+                        make_passage(
+                            "fixture-passage-3",
+                            "La mousse orange déborde sur la bouteille.",
+                            20_000_000,
+                            30_000_000,
+                            crate::editing_studio::PassageReviewState::NeedsReview,
+                            make_tokens(
+                                "fixture-3",
+                                &[
+                                    ("La", 20_000_000, 21_428_571),
+                                    ("mousse", 21_428_571, 22_857_142),
+                                    ("orange", 22_857_142, 24_285_714),
+                                    ("déborde", 24_285_714, 25_714_285),
+                                    ("sur", 25_714_285, 27_142_857),
+                                    ("la", 27_142_857, 28_571_428),
+                                    ("bouteille.", 28_571_428, 30_000_000),
+                                ],
+                                false,
+                            ),
+                        ),
+                    ];
+                    match std::env::var("TRACK_GUI_SCRIPT_SOURCE_SCENARIO").as_deref() {
+                        Ok("empty") => {
+                            composition.text_audio.script.clear();
+                            composition.text_audio.passages.clear();
+                            if let Some(narration) = composition
+                                .text_clips
+                                .iter_mut()
+                                .find(|clip| clip.clip_id == "fixture-narration")
+                            {
+                                narration.text.clear();
+                            }
+                        }
+                        Ok("states") => {
+                            let script = "Passage sans mot minuté. Un passage estimé. Une source modifiée. Une timeline modifiée. Un passage revu.";
+                            composition.text_audio.script = script.to_owned();
+                            if let Some(narration) = composition
+                                .text_clips
+                                .iter_mut()
+                                .find(|clip| clip.clip_id == "fixture-narration")
+                            {
+                                narration.text = script.to_owned();
+                            }
+                            let mut preparing = make_passage(
+                                "state-prepare",
+                                "Passage sans mot minuté.",
+                                0,
+                                5_000_000,
+                                crate::editing_studio::PassageReviewState::ToPrepare,
+                                Vec::new(),
+                            );
+                            preparing.timing_source = crate::editing_studio::TimingSource::Imported;
+                            preparing.linked_clip_ids.clear();
+                            let mut in_progress = make_passage(
+                                "state-in-progress",
+                                "Un passage estimé.",
+                                5_000_000,
+                                10_000_000,
+                                crate::editing_studio::PassageReviewState::InProgress,
+                                make_tokens(
+                                    "state-token",
+                                    &[("Un", 5_000_000, 7_000_000), ("passage", 7_000_000, 10_000_000)],
+                                    false,
+                                ),
+                            );
+                            in_progress.timing_source = crate::editing_studio::TimingSource::Estimated;
+                            let mut source_changed = make_passage(
+                                "state-source-changed",
+                                "Une source modifiée.",
+                                10_000_000,
+                                15_000_000,
+                                crate::editing_studio::PassageReviewState::NeedsReview,
+                                make_tokens("source-token", &[("source", 10_000_000, 12_500_000)], false),
+                            );
+                            source_changed.source_outdated = true;
+                            source_changed.linked_clip_ids = vec!["missing-clip".to_owned()];
+                            let mut timeline_changed = make_passage(
+                                "state-timeline-changed",
+                                "Une timeline modifiée.",
+                                15_000_000,
+                                20_000_000,
+                                crate::editing_studio::PassageReviewState::NeedsReview,
+                                make_tokens("timeline-token", &[("timeline", 15_000_000, 18_000_000)], false),
+                            );
+                            timeline_changed.timeline_outdated = true;
+                            timeline_changed.timeline_changed_clip_ids = vec!["fixture-graphic".to_owned()];
+                            let mut reviewed = make_passage(
+                                "state-reviewed",
+                                "Un passage revu.",
+                                20_000_000,
+                                25_000_000,
+                                crate::editing_studio::PassageReviewState::Reviewed,
+                                make_tokens("reviewed-token", &[("revu", 20_000_000, 23_000_000)], false),
+                            );
+                            reviewed.timing_source = crate::editing_studio::TimingSource::Imported;
+                            composition.text_audio.passages = vec![
+                                preparing,
+                                in_progress,
+                                source_changed,
+                                timeline_changed,
+                                reviewed,
+                            ];
+                        }
+                        Ok("tiny") => {
+                            let script = "Mot bref.";
+                            composition.text_audio.script = script.to_owned();
+                            if let Some(narration) = composition
+                                .text_clips
+                                .iter_mut()
+                                .find(|clip| clip.clip_id == "fixture-narration")
+                            {
+                                narration.text = script.to_owned();
+                            }
+                            composition.text_audio.passages = vec![make_passage(
+                                "tiny-range",
+                                script,
+                                1_000,
+                                2_000,
+                                crate::editing_studio::PassageReviewState::InProgress,
+                                vec![crate::editing_studio::TextToken {
+                                    token_id: "tiny-token".to_owned(),
+                                    text: "bref".to_owned(),
+                                    start_us: 1_000,
+                                    end_us: 2_000,
+                                    timing_source: crate::editing_studio::TimingSource::Estimated,
+                                    group_id: None,
+                                }],
+                            )];
+                        }
+                        Ok("stress") => {
+                            let long_word = "anticonstitutionnellementextraordinairementproportionnellement";
+                            let repeated = "Une phrase française suffisamment longue pour vérifier le retour à la ligne et la hauteur des passages. ";
+                            let script = repeated.repeat(8);
+                            composition.text_audio.script = script.clone();
+                            if let Some(narration) = composition
+                                .text_clips
+                                .iter_mut()
+                                .find(|clip| clip.clip_id == "fixture-narration")
+                            {
+                                narration.text = script.clone();
+                            }
+                            let tokens = (0..24)
+                                .map(|index| crate::editing_studio::TextToken {
+                                    token_id: format!("stress-token-{index}"),
+                                    text: if index == 0 {
+                                        long_word.to_owned()
+                                    } else {
+                                        format!("mot-{index}")
+                                    },
+                                    start_us: index * 1_200_000,
+                                    end_us: (index + 1) * 1_200_000,
+                                    timing_source: crate::editing_studio::TimingSource::Estimated,
+                                    group_id: Some(
+                                        "groupe-long-identifiant-de-diagnostic".to_owned(),
+                                    ),
+                                })
+                                .collect();
+                            let mut passage = make_passage(
+                                "stress-passage",
+                                &script,
+                                0,
+                                30_000_000,
+                                crate::editing_studio::PassageReviewState::NeedsReview,
+                                tokens,
+                            );
+                            passage.linked_clip_ids.clear();
+                            composition.text_audio.passages = vec![passage];
+                        }
+                        _ => {}
+                    }
+                }
                 workspace
                     .composition
                     .set_diagnostic_composition(composition)?;
-                workspace
-                    .composition
-                    .select_clip(Some("fixture-graphic".into()));
-                workspace.composition.set_playhead_us(3_000_000);
-                editor_ui.text_audio_selected_passage = Some("fixture-passage".into());
-                editor_ui.text_audio_selected_token = Some("fixture-token-detail".into());
+                let script_source_snapshot =
+                    std::env::var_os("TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT").is_some();
+                let script_source_scenario = if script_source_snapshot {
+                    std::env::var("TRACK_GUI_SCRIPT_SOURCE_SCENARIO").unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let fixture_clip_id = if matches!(
+                    script_source_scenario.as_str(),
+                    "empty" | "states" | "stress"
+                ) {
+                    None
+                } else {
+                    Some("fixture-graphic".into())
+                };
+                workspace.composition.select_clip(fixture_clip_id);
+                workspace.composition.set_playhead_us(match script_source_scenario.as_str() {
+                    "tiny" => 1_000,
+                    "endpoint" => 30_000_000,
+                    _ => 3_000_000,
+                });
+                editor_ui.text_audio_selected_passage = match script_source_scenario.as_str() {
+                    "empty" => None,
+                    "states" => Some("state-prepare".to_owned()),
+                    "tiny" => Some("tiny-range".to_owned()),
+                    "stress" => Some("stress-passage".to_owned()),
+                    _ => Some(
+                        if script_source_snapshot {
+                            "fixture-passage-1"
+                        } else {
+                            "fixture-passage"
+                        }
+                        .to_owned(),
+                    ),
+                };
+                editor_ui.text_audio_selected_token = if script_source_snapshot {
+                    None
+                } else {
+                    Some("fixture-token-detail".into())
+                };
                 if surface == "editing-studio-text-audio-compact" {
                     editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
-                    editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Inspector);
+                    editor_ui.text_audio_compact_panel = Some(if script_source_snapshot {
+                        TextAudioCompactPanel::Script
+                    } else {
+                        TextAudioCompactPanel::Inspector
+                    });
+                }
+            }
+            if matches!(
+                surface,
+                "editing-studio-script-visuals"
+                    | "editing-studio-script-visuals-compact"
+                    | "editing-studio-script-visuals-research"
+            ) {
+                let script = "Au lever du jour, la lumière traverse la vieille ville.";
+                let passage_text = "la lumière traverse la vieille ville";
+                let passage_start = script
+                    .find(passage_text)
+                    .map(|byte| script[..byte].chars().count())
+                    .ok_or("Le passage de la fixture Visuels du script est invalide.")?;
+                let passage_end = passage_start + passage_text.chars().count();
+                let tokens = crate::editing_studio::tokenize_script(script);
+                let passage_id = "c0000000-0000-4000-8000-000000000003";
+                let candidate_id = "c0000000-0000-4000-8000-000000000002";
+                let placement_id = "c0000000-0000-4000-8000-000000000004";
+                let word_cues = tokens
+                    .iter()
+                    .filter(|token| {
+                        token.start_char < passage_end && token.end_char > passage_start
+                    })
+                    .map(|token| crate::editing_studio::ScriptVisualWordCue {
+                        start_char: token.start_char,
+                        end_char: token.end_char,
+                        text: token.text.clone(),
+                        key: matches!(token.text.as_str(), "lumière" | "ville"),
+                    })
+                    .collect();
+                let mut document = crate::editing_studio::ScriptVisualDocument::new("gui-fixture");
+                document.draft_text = Some(script.to_owned());
+                document
+                    .passages
+                    .push(crate::editing_studio::ScriptVisualPassage {
+                        passage_id: passage_id.into(),
+                        start_char: passage_start,
+                        end_char: passage_end,
+                        text: passage_text.into(),
+                        meaning: "Une ville familière révélée par la lumière du matin.".into(),
+                        intent: "Plan d’ensemble calme; donner un repère de lieu.".into(),
+                        script_sha256: crate::editing_studio::script_sha256(script),
+                        word_cues,
+                        start_us: Some(1_000_000),
+                        end_us: Some(4_200_000),
+                        timing_basis: Some(crate::editing_studio::VisualTimingBasis::Manual),
+                        decision: crate::editing_studio::VisualDecision::Unresolved,
+                        needs_review: false,
+                        timing_needs_review: false,
+                    });
+                document
+                    .candidates
+                    .push(crate::editing_studio::ScriptVisualCandidate {
+                        candidate_id: candidate_id.into(),
+                        kind: crate::editing_studio::VisualCandidateKind::Reference,
+                        title: "Rue ancienne au lever du jour".into(),
+                        description: "Référence à comparer avant de choisir un média local.".into(),
+                        query: "rue ancienne ville lumière aube".into(),
+                        source_url: String::new(),
+                        provider: "Sites · requête à préparer".into(),
+                        creator: String::new(),
+                        license: String::new(),
+                        credit: String::new(),
+                        declared_use: String::new(),
+                        media_path: String::new(),
+                        media_sha256: String::new(),
+                        media_duration_us: 0,
+                        media_width: 0,
+                        media_height: 0,
+                        media_fps_num: 0,
+                        media_fps_den: 1,
+                        passage_ids: vec![passage_id.into()],
+                    });
+                document
+                    .placements
+                    .push(crate::editing_studio::ScriptVisualPlacement {
+                        placement_id: placement_id.into(),
+                        candidate_id: candidate_id.into(),
+                        passage_ids: vec![passage_id.into()],
+                        start_us: 1_000_000,
+                        end_us: 4_200_000,
+                        timing_basis: crate::editing_studio::VisualTimingBasis::Manual,
+                        source_in_us: 0,
+                        timing_needs_review: false,
+                    });
+                let composition = crate::editing_studio::Composition::blank(
+                    "gui-fixture",
+                    "Montage de démonstration",
+                );
+                let visuals = &mut editor_ui.script_visuals;
+                visuals.project_id = "gui-fixture".into();
+                visuals.loaded = true;
+                visuals.document = Some(document);
+                visuals.compositions = vec![composition.clone()];
+                visuals.destination_composition_id = composition.composition_id.clone();
+                visuals.destination_track_id = composition.tracks[0].track_id.clone();
+                visuals.selected_passage_id = Some(passage_id.into());
+                visuals.selected_candidate_id = Some(candidate_id.into());
+                visuals.selected_placement_id = Some(placement_id.into());
+                visuals.script_tokens = tokens;
+                visuals.cached_script_sha256 = crate::editing_studio::script_sha256(script);
+                visuals.word_range_start = 1;
+                visuals.word_range_end = visuals.script_tokens.len().min(7) as u32;
+                match surface {
+                    "editing-studio-script-visuals-compact" => {
+                        visuals.panel = Some(ScriptVisualsPanel::Timeline);
+                    }
+                    "editing-studio-script-visuals-research" => {
+                        visuals.panel = Some(ScriptVisualsPanel::Research);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -2593,6 +3302,9 @@ impl TrackContentApp {
             | "editing-studio-design"
             | "editing-studio-text-audio"
             | "editing-studio-text-audio-compact"
+            | "editing-studio-script-visuals"
+            | "editing-studio-script-visuals-compact"
+            | "editing-studio-script-visuals-research"
             | "editing-studio-frame"
             | "editing-studio-video"
             | "editing-studio-timeline"

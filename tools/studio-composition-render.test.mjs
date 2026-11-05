@@ -45,7 +45,7 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(6), true);
   assert.equal(isSupportedCompositionSchemaVersion(7), true);
   assert.equal(isSupportedCompositionSchemaVersion(8), true);
-  assert.equal(isSupportedCompositionSchemaVersion(9), false);
+  assert.equal(isSupportedCompositionSchemaVersion(9), true);
 });
 
 test("Pixi renderer compatibility accepts supported motion while Studio export stays fail-closed", () => {
@@ -91,7 +91,7 @@ test("Pixi renderer compatibility accepts supported motion while Studio export s
     text_audio: { motion_elements: [{ ...accent, style: { kind: "checklist", items: Array(25).fill({ text: "ligne" }) } }] },
   }), /24 lignes/u);
   assert.throws(() => validateCompositionRenderCompatibility({
-    schema_version: 9,
+    schema_version: 10,
     render_engine: "pixi_webcodecs",
   }), /version de composition/u);
 });

@@ -211,6 +211,7 @@ mod tests {
         assert_eq!(panel.active_tab, Tab::Browser);
         assert_eq!(panel.open_tabs(), &[Tab::Browser]);
         assert!(!panel.browser_open);
+        assert!(panel.terminal.session_ids().is_empty());
         panel.set_visible(true);
         assert!(panel.browser_open);
         assert!(!panel.terminal.is_open());
@@ -309,7 +310,7 @@ mod tests {
         let mut panel = Workspace::default();
         panel.set_visible(true);
         panel.select(Tab::Terminal);
-        let session_id = panel.terminal.session_ids()[0];
+        let session_id = panel.terminal.insert_stopped_session_for_test();
 
         panel.terminal.close_tab(session_id);
 

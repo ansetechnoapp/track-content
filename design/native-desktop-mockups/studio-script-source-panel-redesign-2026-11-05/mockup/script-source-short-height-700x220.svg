@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="220" viewBox="0 0 700 220">
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #e4e8e8; }
+      .muted { fill: #96969e; }
+      .accent { fill: #00c1cd; }
+      .warning { fill: #d0a964; }
+      .tiny { font-size: 10px; }
+      .small { font-size: 11px; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="699" height="219" rx="8" fill="#1e1e22" stroke="#34343b"/>
+  <text class="accent tiny" x="14" y="24" font-weight="700">SCRIPT SOURCE</text>
+  <text class="small" x="119" y="24">Mises en scène</text>
+  <text class="small" x="232" y="24">Bibliothèque</text>
+  <path d="M12 32 H105" stroke="#00c1cd" stroke-width="2"/>
+  <path d="M12 38 H688" stroke="#34343b"/>
+  <rect x="12" y="46" width="676" height="40" rx="6" fill="#151519" stroke="#34343b"/>
+  <text class="small" x="21" y="64">La sphère rouge est posée sur le bouchon.</text>
+  <text class="small" x="21" y="80">Le panache blanc s’épaissit autour du goulot.</text>
+  <text x="13" y="108" font-size="12" font-weight="700">Passages</text>
+  <rect x="577" y="90" width="111" height="27" rx="6" fill="#26262b" stroke="#44444b"/>
+  <text class="small" x="597" y="108">+ Passage</text>
+  <rect x="12" y="123" width="676" height="85" rx="7" fill="#26262b" stroke="#3d3d44"/>
+  <text class="warning tiny" x="22" y="140" font-weight="700">À revoir</text>
+  <text class="small" x="79" y="140">0–10 s</text>
+  <text class="muted tiny" x="127" y="140">timing estimé</text>
+  <text class="small" x="22" y="165">La sphère rouge est posée sur le bouchon.</text>
+  <text class="muted tiny" x="22" y="190">Aucun mot minuté</text>
+</svg>

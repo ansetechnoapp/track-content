@@ -20,6 +20,13 @@ pub(super) const TEXT: egui::Color32 = egui::Color32::from_rgb(228, 232, 232);
 pub(super) const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(150, 150, 158);
 pub(super) const TEXT_DISABLED: egui::Color32 = egui::Color32::from_rgb(100, 100, 108);
 pub(super) const TEXT_ICON: egui::Color32 = egui::Color32::from_rgb(196, 200, 200);
+pub(super) fn track_hidden_row_tint() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(98, 105, 112, 38)
+}
+pub(super) fn track_hidden_clip_tint() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(87, 94, 101, 138)
+}
+pub(super) const TRACK_HIDDEN_CLIP_BORDER: egui::Color32 = egui::Color32::from_rgb(105, 110, 118);
 pub(super) const ON_ACCENT: egui::Color32 = egui::Color32::from_rgb(6, 40, 43);
 pub(super) const ERROR: egui::Color32 = egui::Color32::from_rgb(237, 145, 122);
 pub(super) const WARNING: egui::Color32 = egui::Color32::from_rgb(208, 169, 100);

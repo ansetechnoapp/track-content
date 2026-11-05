@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:/Users/kevin/Allproject/track_content/native/track-content-desktop/target/agent-updates/d2223b5f8e35236d65ac8a5b535bfee1648a4b41d449b19ccedc5a1cb2eb60fb/track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "executableSha256": "cb1eda7ccf7efc8a014c72e052e3c911bae8c86fc2f8ec85a32950cf217a054c",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-BkBWE6",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-generated-h264-aac-video-and-frame-review",
+  "studioFixture": "review",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\work\\studio-view-panel-resize-2026-11-04-final2\\video-wide\\editing-studio-video.png",
+      "sha256": "e45a7012808afd0470a995f85b6b8f785c521ca36c128a7ea7301f0126d8f69c",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

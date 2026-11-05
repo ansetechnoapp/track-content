@@ -4,7 +4,7 @@ use super::editing_studio_render_ui::{StudioAction, apply_studio_action};
 use super::editing_studio_theme::{
     ACCENT, APP_BG, ERROR, ON_ACCENT, PANEL, SEPARATOR, TEXT, install_fonts,
 };
-use super::{Screen, TrackContentApp, egui};
+use super::{Screen, TrackContentApp, WorkspaceTab, egui};
 use crate::editing_studio::Workspace as StudioWorkspace;
 
 const COMPACT_HEADER_WIDTH: f32 = 1000.0;
@@ -95,6 +95,36 @@ impl TrackContentApp {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
     ) -> (Option<egui::Rect>, bool) {
+        if let Some(requested_script_id) =
+            std::mem::take(&mut self.workspaces.editing_studio_ui.opentoonz_action_requested)
+        {
+            if self.opentoonz_script_action_busy() {
+                self.workspaces.editing_studio.notice = Some(
+                    "Une action Scripts agents est en attente ou en cours; termine-la avant d’ouvrir OpenToonz."
+                        .to_owned(),
+                );
+            } else {
+                let mut prepared =
+                    self.prepare_opentoonz_script_action_from_studio(&requested_script_id);
+                if !prepared && requested_script_id == "opentoonz.render" {
+                    self.workspaces.editing_studio.notice = Some(
+                        "Exécute d’abord le précontrôle OpenToonz du même manifeste; son empreinte autorise ensuite le rendu."
+                            .to_owned(),
+                    );
+                    prepared =
+                        self.prepare_opentoonz_script_action_from_studio("opentoonz.preflight");
+                }
+                if !prepared {
+                    self.workspaces.editing_studio.notice = Some(
+                        "L’action OpenToonz demandée n’est pas disponible dans ce Studio."
+                            .to_owned(),
+                    );
+                    return (None, false);
+                }
+                self.open_or_focus_tab(WorkspaceTab::module("scripts"));
+                return (None, false);
+            }
+        }
         let studio_content_rect = ui.max_rect();
         install_fonts(ctx);
         let central_panel_rect =
@@ -126,9 +156,11 @@ impl TrackContentApp {
             workspace.player_error = None;
         }
         workspace.composition_preview_active = composition_preview_active;
-        workspace
-            .composition
-            .ensure_loaded(&workspace.project_id, ctx);
+        if composition_preview_active {
+            workspace
+                .composition
+                .ensure_loaded(&workspace.project_id, ctx);
+        }
         workspace.poll_workers(ctx);
         workspace.poll_review_reads(ctx);
         workspace.refresh(false);
@@ -318,9 +350,12 @@ impl TrackContentApp {
         }
         ui.spacing_mut().item_spacing.y = header_item_spacing_y;
 
-        if !super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(workspace, editor_ui) {
+        if !super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(workspace, editor_ui)
+            && editor_ui.view != super::app_state::EditingStudioView::ScriptVisuals
+        {
             composition_render_status_ui(ui, workspace);
         }
+        super::editing_studio_speech_ui::running_status_ui(ui, workspace);
 
         #[cfg(not(windows))]
         if selected_project != workspace.project_id {
@@ -375,6 +410,7 @@ impl TrackContentApp {
             ctx,
             workspace,
             editor_ui,
+            &mut workspaces.sites_workspace,
             studio_content_rect,
             &active_project_title,
         );

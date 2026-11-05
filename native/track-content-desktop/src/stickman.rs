@@ -121,12 +121,16 @@ pub const POSES: &[Pose] = &[
 ];
 
 pub const MANIFEST_JSON: &[u8] = include_bytes!("../../../public/demos/stickman-mocap-5s.json");
-pub const DEMO_MP4: &[u8] = include_bytes!("../../../public/demos/stickman-mocap-5s.mp4");
+
+pub fn demo_video() -> Result<Vec<u8>, String> {
+    crate::demo_media::read_video("stickman-mocap-5s.mp4")
+}
 
 pub fn export_bundle(root: &Path) -> Result<Vec<String>, String> {
+    let demo_mp4 = demo_video()?;
     let mut bundle_hasher = Sha256::new();
     bundle_hasher.update(MANIFEST_JSON);
-    bundle_hasher.update(DEMO_MP4);
+    bundle_hasher.update(&demo_mp4);
     for pose in POSES {
         bundle_hasher.update(pose.png);
     }
@@ -144,7 +148,7 @@ pub fn export_bundle(root: &Path) -> Result<Vec<String>, String> {
     paths.push(write_immutable(
         &bundle_root,
         "stickman-mocap-5s.mp4",
-        DEMO_MP4,
+        &demo_mp4,
     )?);
     for pose in POSES {
         paths.push(write_immutable(
@@ -161,7 +165,8 @@ pub fn export_manifest(root: &Path) -> Result<String, String> {
 }
 
 pub fn export_video(root: &Path) -> Result<String, String> {
-    write_immutable(root, "stickman-mocap-5s.mp4", DEMO_MP4)
+    let demo_mp4 = demo_video()?;
+    write_immutable(root, "stickman-mocap-5s.mp4", &demo_mp4)
 }
 
 pub fn export_pose(root: &Path, pose_index: u8) -> Result<String, String> {
@@ -255,7 +260,9 @@ mod tests {
         assert!(reuse_prompt(0).contains("foulard jaune signature"));
         assert!(reuse_prompt(1).contains("aucun accessoire encre pure"));
         assert!(reuse_prompt(2).contains("cravate rouge mini-business"));
-        assert!(DEMO_MP4.starts_with(b"\x00\x00\x00"));
+        if let Ok(video) = demo_video() {
+            assert!(video.starts_with(b"\x00\x00\x00"));
+        }
         assert!(MANIFEST_JSON.starts_with(b"{"));
         assert!(POSES.iter().all(|pose| pose.png.starts_with(b"\x89PNG")));
         assert!(
@@ -269,11 +276,15 @@ mod tests {
     fn exports_all_embedded_stickman_files() {
         let root =
             std::env::temp_dir().join(format!("track-content-stickman-{}", uuid::Uuid::new_v4()));
+        let Ok(expected_video) = demo_video() else {
+            assert!(export_bundle(&root).is_err());
+            return;
+        };
         let paths = export_bundle(&root).unwrap();
         assert_eq!(paths.len(), 11);
         assert!(paths[0].contains("stickman-mocap-5s-"));
         assert_eq!(fs::read(&paths[0]).unwrap(), MANIFEST_JSON);
-        assert_eq!(fs::read(&paths[1]).unwrap(), DEMO_MP4);
+        assert_eq!(fs::read(&paths[1]).unwrap(), expected_video);
         for pose in POSES {
             assert_eq!(
                 fs::read(&paths[usize::from(pose.index) + 1]).unwrap(),
@@ -298,11 +309,18 @@ mod tests {
         let original = root.join("stickman-mocap-5s.mp4");
         fs::write(&original, b"existing user file").unwrap();
 
+        let Ok(expected_video) = demo_video() else {
+            assert!(export_video(&root).is_err());
+            assert_eq!(fs::read(&original).unwrap(), b"existing user file");
+            fs::remove_dir_all(root).unwrap();
+            return;
+        };
+
         let exported = export_video(&root).unwrap();
         assert_ne!(Path::new(&exported), original);
         assert!(exported.contains("stickman-mocap-5s-"));
         assert_eq!(fs::read(&original).unwrap(), b"existing user file");
-        assert_eq!(fs::read(&exported).unwrap(), DEMO_MP4);
+        assert_eq!(fs::read(&exported).unwrap(), expected_video);
         assert_eq!(export_video(&root).unwrap(), exported);
 
         fs::remove_dir_all(root).unwrap();

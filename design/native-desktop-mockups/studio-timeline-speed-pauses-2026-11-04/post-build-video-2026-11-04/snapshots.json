@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\studio-timeline-speed-pauses-implementation-2026-11-04\\gui-diagnostic-run\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1080
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — revue vitesse vidéo",
+  "selectedClipKind": "video",
+  "executableSha256": "9f209c4a683f362870106909576e2b29cd29d8234937de8d6354663e267aa042",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-l9roIY",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-timeline",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-timeline-speed-pauses-2026-11-04\\post-build-video-2026-11-04\\editing-studio-timeline.png",
+      "sha256": "3de3f48893b1e67a3df8bd287effdbd1e41eea40a9113f87b872f0864a16d982",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

@@ -108,6 +108,85 @@ struct AudacityFileValidationReply {
 }
 
 impl TrackContentApp {
+    pub(super) fn opentoonz_script_action_busy(&self) -> bool {
+        self.scripts.pending_approval.is_some()
+            || self.scripts.plan_pending
+            || self.scripts.run.as_ref().is_some_and(|run| {
+                run.get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|status| matches!(status, "queued" | "running"))
+            })
+    }
+
+    pub(super) fn prepare_opentoonz_script_action_from_studio(
+        &mut self,
+        requested_script_id: &str,
+    ) -> bool {
+        if !matches!(
+            requested_script_id,
+            "opentoonz.preflight" | "opentoonz.render"
+        ) {
+            return false;
+        }
+        let previous_script_id = self.scripts.selected_id.clone();
+        let previous_inputs = self.scripts.inputs.clone();
+        let mut preserved_inputs = std::collections::BTreeMap::new();
+        if previous_script_id.starts_with("opentoonz.") {
+            for key in ["localProjectId", "manifestPath"] {
+                if let Some(value) = previous_inputs.get(key) {
+                    preserved_inputs.insert(key.to_owned(), value.clone());
+                }
+            }
+        }
+        let preflight_digest = self.scripts.run.as_ref().and_then(|run| {
+            let project_matches = run.get("projectId").and_then(Value::as_str)
+                == Some(self.shell.project_id.as_str());
+            let completed_preflight = run.get("scriptId").and_then(Value::as_str)
+                == Some("opentoonz.preflight")
+                && run.get("status").and_then(Value::as_str) == Some("completed");
+            if !project_matches || !completed_preflight {
+                return None;
+            }
+            let output = script_stdout_json(run)?;
+            let local_project_id = previous_inputs.get("localProjectId").map(String::as_str)?;
+            let input_manifest = previous_inputs
+                .get("manifestPath")
+                .map(String::as_str)?
+                .replace('\\', "/");
+            let manifest_prefix = format!("{local_project_id}/");
+            let input_manifest = input_manifest.strip_prefix(&manifest_prefix)?;
+            let output_local_project_id = output
+                .pointer("/project/localProjectId")
+                .and_then(Value::as_str)?;
+            let output_manifest = output.pointer("/manifest/path").and_then(Value::as_str)?;
+            if output_local_project_id != local_project_id
+                || !output_manifest.eq_ignore_ascii_case(input_manifest)
+            {
+                return None;
+            }
+            output
+                .get("preflightDigest")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        if requested_script_id == "opentoonz.render" {
+            let Some(preflight_digest) = preflight_digest else {
+                return false;
+            };
+            preserved_inputs.insert("preflightDigest".to_owned(), preflight_digest);
+        }
+        self.scripts.selected_id = requested_script_id.to_owned();
+        self.scripts.inputs = preserved_inputs;
+        self.scripts.search.clear();
+        self.scripts.family_filter = "Tout".to_owned();
+        self.scripts.plan = None;
+        self.scripts.plan_pending = false;
+        self.scripts.plan_project_id.clear();
+        self.scripts.stage = 0;
+        self.clear_pending_script_approval();
+        true
+    }
+
     pub(super) fn send_script_request(&mut self, id: &str, command: &str, payload: Value) {
         if matches!(command, "plan" | "approve" | "run")
             && matches!(

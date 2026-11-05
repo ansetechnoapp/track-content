@@ -268,9 +268,8 @@ mod tests {
                 thread::sleep(Duration::from_secs(1));
             },
             Ok("root") => {
-                let marker = std::path::PathBuf::from(
-                    std::env::var_os(TEST_MARKER).expect("marker path"),
-                );
+                let marker =
+                    std::path::PathBuf::from(std::env::var_os(TEST_MARKER).expect("marker path"));
                 let temporary_marker = marker.with_extension("pid.tmp");
                 let executable = std::env::current_exe().expect("test executable");
                 let child = Command::new(executable)
@@ -283,8 +282,7 @@ mod tests {
                     .stderr(Stdio::null())
                     .spawn()
                     .expect("spawn descendant probe");
-                fs::write(&temporary_marker, child.id().to_string())
-                    .expect("write descendant pid");
+                fs::write(&temporary_marker, child.id().to_string()).expect("write descendant pid");
                 fs::rename(&temporary_marker, marker).expect("publish descendant pid");
                 loop {
                     thread::sleep(Duration::from_secs(1));

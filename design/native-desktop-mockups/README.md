@@ -1,5 +1,61 @@
 # Maquettes de Track Content Desktop
 
+## Option OpenToonz dans Montage vidéo — 5 novembre 2026
+
+[Capture live, comparaison code/capture, maquette et contrat de navigation](studio-opentoonz-option-2026-11-05/README.md) : **OpenToonz…** dans **+ Importer** ouvre le précontrôle enregistré dans **Scripts agents**; le Studio reste ouvert. Le rendu PNG n’est pas converti ni ajouté automatiquement à la timeline.
+
+## Format de sortie 16:9/9:16 et adaptation vidéo — 5 novembre 2026
+
+[Capture live, comparaison code/capture, maquettes et audit d’implémentation](studio-video-format-toggle-2026-11-05/README.md) : choix **16:9 / 9:16** à la création et dans l’aperçu; cadrage **Ajuster / Remplir** par clip ou pour toutes les vidéos. Compilation et syntaxe vérifiées; fenêtre live et export final non relancés.
+
+## Refonte du panneau Séquences — 5 novembre 2026
+
+[Baseline live, captures utilisateur, proposition large/compacte, implémentation et captures post-build](studio-sequences-panel-redesign-2026-11-05/README.md) : la liste ordonnée gagne une hiérarchie pour les rangs, les sources, les horaires et les commandes de déplacement. Les gestes et règles existants sont conservés; les audits de code et de rendu large sont terminés. Le shell compact existant n’expose pas la liste Séquences.
+
+## Audit du dézoom des timelines — 5 novembre 2026
+
+[Capture live, comparaison du code Texte & audio, correction de la timeline Visuels du script et limites de validation](studio-timeline-zoom-out-2026-11-05/README.md).
+
+## Refonte du panneau Script source — 5 novembre 2026
+
+[Captures de référence, proposition large et compacte, contrat de comportement](studio-script-source-panel-redesign-2026-11-05/README.md) : l’éditeur laisse plus de place aux passages, affichés en cartes; les mots passent en grille avec horaires lisibles. Les actions de sélection, création et groupes sont conservées, les clips liés sont sélectionnés de façon cohérente et la précision interne reste intacte.
+
+## Texte & audio — bibliothèque de mises en scène — 5 novembre 2026
+
+[Maquette large, catalogue et contrat agent/UI](studio-text-audio-motion-library-2026-11-04/README.md) : premier catalogue exécutable de trois modèles typographiques, partagé par le Desktop et les agents via JSON + guide Markdown. L’aperçu temporaire se fait dans le lecteur partagé; l’application ajoute des clips texte et animations éditables. L’export HyperFrames et l’état compact restent à qualifier.
+
+## Redimensionnement des panneaux de Montage vidéo — 4 novembre 2026
+
+[Capture de référence et proposition des deux poignées](studio-vertical-panel-resize-2026-11-04/README.md) : les séparateurs entre Médias/Aperçu et Aperçu/Inspecteur deviennent glissables horizontalement en vue large. Les limites et l’état de validation figurent dans la fiche.
+
+## Redimensionnement des panneaux des autres vues du Studio — 4 novembre 2026
+
+[Inventaire, comportement, maquettes et captures post-build](studio-view-panel-resize-2026-11-04/README.md) : les séparateurs sont harmonisés dans Frame sélectionnée, Lecteur vidéo, Timeline et Texte & audio. Visuels du script conserve ses onglets exclusifs, sans séparateur de colonnes à déplacer.
+
+## Glisser un plan depuis Séquences vers les pistes — 4 novembre 2026
+
+[Capture utilisateur, proposition et capture diagnostique post-build](studio-sequence-clip-drag-2026-11-04/README.md) : le code déplace les plans narratifs vers une autre piste, les réordonne et translate tout le bloc au temps choisi, avec validation des verrous, collisions, groupes liés, clips libres, lecture seule et dépôts invalides. La build diagnostique est inspectée; le geste réel et le paquet release restent à qualifier.
+
+## Bibliothèque — retrait de l’onglet Assets — 4 novembre 2026
+
+[Comparaison de la capture et du code, puis maquette de la rangée](studio-library-assets-tab-removal-2026-11-04/README.md) : **Assets** répétait les médias et les actions déjà présents dans **Montage vidéo → Médias**. Le retrait ne touche ni les sources ni leur gestion; **Compositions** et **Rendus** restent accessibles. Le changement source n’a pas été compilé ni capturé après code.
+
+## Lisibilité du Terminal intégré — 3 novembre 2026
+
+[Référence live, variantes compacte et large, spécification](terminal-panel-clarity-2026-11-03/README.md) : les sessions restent sélectionnables en liste sous 560 points, avec leurs états et commandes lisibles; la console conserve son comportement et son espace.
+
+## Visuels du script — V1 et suivi de recherche — 3–4 novembre 2026
+
+[Historique de conception, V1 intégrée et suivi de recherche](studio-illustration-script-2026-11-03/README.md) : vue et timeline indépendantes, transfert explicite vers le montage, puis actions distinctes de recherche d’images et de vidéos dans Sites. Les captures post-build large/compacte et les limites sont dans le [compte rendu du 4 novembre](studio-illustration-script-2026-11-03/postbuild-research-2026-11-04.md); les propositions pré-code 23/24 restent identifiées comme références historiques.
+
+## Médias manquants et récupération des sources — 3 novembre 2026
+
+[Capture utilisateur, maquette déterministe et contrat de remplacement/retrait](missing-media-recovery-2026-11-03/README.md) : une carte identifie une source indisponible, propose de la remplacer depuis son fichier, ou de la retirer avec ses clips de façon annulable. Les vidéos de démonstration deviennent facultatives à la compilation et dans le paquet.
+
+## Indication visuelle des pistes masquées — 3 novembre 2026
+
+[Capture live, maquette, spécification et preuve post-build](studio-muted-track-indication-2026-11-03/README.md) : la capture logicielle confirme les clips gris sur une piste masquée et les couleurs conservées sur une piste visible; les clips restent sélectionnables et éditables.
+
 ## Système créatif Texte & audio — 2 novembre 2026
 
 [Capture utilisateur, maquettes, intégration et preuves post-build](studio-text-audio-creative-system-2026-11-01/README.md) : la structure garde script / aperçu partagé / inspecteur / propositions au-dessus de la partition. Les profils et sept groupes créatifs sont intégrés; les captures post-build montrent les états synthétiques A/B/C en large et compact, avec leurs limites de validation.
@@ -747,3 +803,29 @@ La [fiche fonctionnelle, la proposition pré-code et le suivi des vérifications
 ## Terminal système par défaut — 3 novembre 2026
 
 La [baseline, la proposition, la capture finale et la spécification](terminal-default-shell-2026-11-03/README.md) retirent le choix PowerShell/cmd.exe du Terminal intégré. Le bouton **+** crée directement une session avec `COMSPEC` sous Windows ou `$SHELL` sous Linux; le build diagnostique final affiche `cmd.exe` et conserve le cadre du bouton.
+
+## Studio de montage — Visuels du script — V1 intégrée — 3–4 novembre 2026
+
+La [fiche et le contrat](studio-illustration-script-2026-11-03/README.md) documentent la V1 intégrée : préparation manuelle, timeline autonome, recherche contrôlée et transfert unitaire vers une composition choisie du même projet. Les pistes restent temporelles; reçus, recherches et statuts restent dans les inspecteurs/historiques. Montage vidéo, Timeline et Frames gardent leurs propres frontières. Les captures du bundle diagnostique courant sont conservées à [1280 × 820 — Script](studio-illustration-script-2026-11-03/postbuild-final3-2026-11-04-script-wide/editing-studio-script-visuals.png), [980 × 780 — Timeline dédiée](studio-illustration-script-2026-11-03/postbuild-final3-2026-11-04-timeline-compact/editing-studio-script-visuals-compact.png) et [1600 × 1000 — Transfert](studio-illustration-script-2026-11-03/postbuild-final3-2026-11-04-transfer-tall/editing-studio-script-visuals-compact.png), avec leurs [manifestes, revue et limites](studio-illustration-script-2026-11-03/postbuild-final3-2026-11-04.md). Elles proviennent d’une fixture synthétique et ne valident pas les interactions réelles. Frames reste exclue du transfert V1.
+
+## Paroles et transcription — classement natif dans Montage vidéo — 4 novembre 2026
+
+L’option est accessible depuis l’Inspecteur de Montage vidéo après sélection d’un clip. Elle analyse la source et la portion du clip, puis classe la parole en trois catégories : **Parole · personne visible**, **Parole · aucune personne détectée** et **Reste**. Les segments restent révisables; les pistes sont créées cachées et le clip original reste intact. Le parcours est local et n’utilise pas CapCut.
+
+La [fiche comparative, l’audit et la capture live du bouton](speech-classification-2026-11-04/README.md) documentent les cas limites, les corrections, les vérifications et les limites de la preuve.
+
+## Timeline — vitesse vidéo et coupe des pauses — implémentation du 4 novembre 2026
+
+La [fiche, les maquettes et les états de revue](studio-timeline-speed-pauses-2026-11-04/README.md) distinguent les silences des hésitations parlées. L’Inspecteur vidéo expose la vitesse 0,25×–4× et sa durée recalculée; les captures finales montrent valeur et préréglages sans défilement. Dans Timeline et Montage vidéo, l’analyse locale propose des plages à revoir, des sélections en masse et un accès au début de chaque plage. L’analyse peut être annulée; une suppression complète du clip exige une confirmation. Les coupes appliquées restent une seule opération annulable avec ripple. Les séquences, pistes verrouillées et traitements audio dont le minutage serait affecté sont bloqués. Quatre captures diagnostiques finales couvrent les clips audio et vidéo dans les deux vues.
+
+## Studio de montage — remplissage vertical des rangées de timeline — 4 novembre 2026
+
+La [fiche, les captures utilisateur, les maquettes et les preuves post-build](studio-timeline-height-fill-2026-11-04/README.md) documentent le vide sous les pistes de **Montage vidéo**. Le [suivi complémentaire](studio-timeline-height-fill-2026-11-04/followup-views.md) étend la même adaptation à **Timeline** et **Texte & audio**. Les rangées existantes occupent la hauteur utile, avec défilement si nécessaire; aucune piste n’est ajoutée. Le build diagnostique consolidé montre les trois vues en large et en compact.
+
+## Montage vidéo — Formats 16:9 / 9:16 et adaptation vidéo — 5 novembre 2026
+
+La [fiche du format de sortie](studio-aspect-ratio-2026-11-05/README.md) regroupe les maquettes déterministes du choix à la création et des menus d’aperçu. La [capture live et la comparaison d’interface](studio-video-format-toggle-2026-11-05/README.md) conservent le contexte de la demande. Le format règle le canevas et la sortie finale; **Ajuster** conserve l’image entière et **Remplir** recadre sans l’étirer. L’Inspecteur garde les réglages de position et d’échelle par clip.
+
+## Montage vidéo — intégration d’OpenToonz — 5 novembre 2026
+
+La [maquette, le parcours implémenté et les limites de validation](opentoonz-studio-integration-2026-11-05/README.md) ajoutent une carte OpenToonz dans **Montage vidéo → Médias**. Le rendu conserve la séquence PNG et assemble un WebM VP9 avec canal alpha décodable; l’import le place comme clip unique sur une piste **Personnage** au-dessus du décor. La capture post-build de Médias est diagnostique et synthétique; le fond transparent n’a pas été testé visuellement.

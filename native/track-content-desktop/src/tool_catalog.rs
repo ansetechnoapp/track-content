@@ -1050,6 +1050,8 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "capcut.caption-conversion-apply",
         ],
         "motion" => &[
+            "opentoonz.preflight",
+            "opentoonz.render",
             "video.motion-template-preflight",
             "video.motion-template-render",
             "video.overlay-render",
@@ -1463,6 +1465,8 @@ mod tests {
             "vectorize.preflight",
             "vectorize.run",
             "vectorize.export",
+            "opentoonz.preflight",
+            "opentoonz.render",
         ]
         .into_iter()
         .collect();
@@ -1568,6 +1572,8 @@ mod tests {
         assert_eq!(
             available_script_ids("motion"),
             &[
+                "opentoonz.preflight",
+                "opentoonz.render",
                 "video.motion-template-preflight",
                 "video.motion-template-render",
                 "video.overlay-render",

@@ -3,14 +3,18 @@ use crate::{
     ipc,
     protocol::{
         Bounds, Command, Config, DEFAULT_HOME_URL, Event, MAX_MESSAGE, MAX_PAGES,
-        PresentationPhase, SurfacePolicy,
-        parse_offscreen_renderer_url, valid_session_id,
+        PresentationPhase, SurfacePolicy, parse_offscreen_renderer_url, valid_session_id,
     },
 };
 use cef::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{cell::RefCell, fs::File, io::Read, sync::{RwLock, mpsc}};
+use std::{
+    cell::RefCell,
+    fs::File,
+    io::Read,
+    sync::{RwLock, mpsc},
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
 static PEER_CLOSED: AtomicBool = AtomicBool::new(false);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
@@ -339,6 +343,21 @@ fn navigation_allowed(url: &str, policy: Option<&SurfacePolicy>) -> bool {
     // prepared. It has no network origin and must remain available even when
     // the surface policy intentionally allows no navigation origins.
     if url == "about:blank" {
+        return true;
+    }
+    // Flow's manual browser uses an unrestricted HTTP(S) policy so the CEF
+    // download handler can be installed. Preserve the safe browser pages that
+    // were available before a policy was present; origin-scoped surfaces keep
+    // their stricter HTTP(S)-only behavior.
+    if policy.navigation_origins.is_none()
+        && matches!(
+            url,
+            "chrome://extensions/"
+                | "chrome://extensions"
+                | "chrome://bookmarks/"
+                | "chrome://bookmarks"
+        )
+    {
         return true;
     }
     let Ok(parsed) = url::Url::parse(url) else {
@@ -1758,7 +1777,9 @@ fn update_offscreen_renderer_authorization(
             Ok(())
         }
         (None, None) => Ok(()),
-        (Some(_), None) => Err("Le bail et le run ne correspondent pas à l’autorisation OSR.".into()),
+        (Some(_), None) => {
+            Err("Le bail et le run ne correspondent pas à l’autorisation OSR.".into())
+        }
     }
 }
 
@@ -1817,11 +1838,14 @@ fn begin_offscreen_renderer_reset(
     let browser = STATE.with(|state| {
         let state = state.borrow();
         let state = state.as_ref()?;
-        state.offscreen_browser_id
+        state
+            .offscreen_browser_id
             .and_then(|identifier| state.live_browsers.get(&identifier).cloned())
     });
     let Some(browser) = browser else {
-        return Some(Err("Cible windowless non prête pour sa remise au repos.".into()));
+        return Some(Err(
+            "Cible windowless non prête pour sa remise au repos.".into()
+        ));
     };
     let Some(frame) = browser.main_frame() else {
         return Some(Err("Frame principale windowless indisponible.".into()));
@@ -1833,17 +1857,25 @@ fn begin_offscreen_renderer_reset(
     }
     let accepted = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let Some(state) = state.as_mut() else { return false; };
-        if state.pending_offscreen_renderer_reset.is_some() { return false; }
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
+        if state.pending_offscreen_renderer_reset.is_some() {
+            return false;
+        }
         state.pending_offscreen_renderer_reset = Some(PendingOffscreenRendererReset {
-            request_id, lease_id, owner_run_id,
+            request_id,
+            lease_id,
+            owner_run_id,
         });
         true
     });
     if !accepted {
         return Some(Err("Une remise au repos OSR est déjà en cours.".into()));
     }
-    frame.load_url(Some(&CefString::from(crate::offscreen_renderer::TARGET_URL)));
+    frame.load_url(Some(&CefString::from(
+        crate::offscreen_renderer::TARGET_URL,
+    )));
     None
 }
 
@@ -2005,7 +2037,7 @@ wrap_download_handler! {
 
         fn on_before_download(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
@@ -2033,8 +2065,25 @@ wrap_download_handler! {
             let filename = path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let (page_id, page_url) = browser
+                .and_then(|browser| {
+                    let page_id = browser.identifier();
+                    browser.main_frame().map(|frame| {
+                        (page_id, CefString::from(&frame.url()).to_string())
+                    })
+                })
+                .unwrap_or_default();
+            let started_at_us = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_micros().min(i64::MAX as u128) as i64)
+                .unwrap_or(0);
             callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
-            emit(Event::DownloadStarted { filename });
+            emit(Event::DownloadStarted {
+                filename,
+                page_id,
+                page_url,
+                started_at_us,
+            });
             decision.return_value
         }
 
@@ -2465,15 +2514,25 @@ wrap_life_span_handler! {
 #[cfg(test)]
 mod tests {
     use super::{
-        BeginRestoreOutcome, BrowserAdmission, Event, RestoreProgress, SurfacePolicy,
-        assign_restore_slot, before_download_decision, begin_restore, classify_browser_creation,
-        download_blocked_event, navigation_allowed, offscreen_navigation_allowed,
-        offscreen_render_url_allowed, surface_can_download, surface_download_path,
-        validate_surface_policy,
+        ActiveOffscreenRendererAuthorization, BeginRestoreOutcome, BrowserAdmission, Event,
+        RestoreProgress, SurfacePolicy, assign_restore_slot, before_download_decision,
+        begin_restore, classify_browser_creation, download_blocked_event, navigation_allowed,
+        offscreen_navigation_allowed, offscreen_render_url_active, offscreen_render_url_allowed,
+        surface_can_download, surface_download_path, validate_surface_policy,
     };
 
     const VALID_OFFSCREEN_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&compositionId=123e4567-e89b-12d3-a456-426614174000&revision=1&runId=123e4567-e89b-12d3-a456-426614174001&renderMode=cef_osr&tcRenderer=1";
     const VALID_CANVAS_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&runId=agent-run-123e4567-e89b-12d3-a456-426614174000&renderer=canvas-webcodecs&action=render&renderMode=cef_osr&tcRenderer=1";
+
+    fn authorization_for(url: &str, lease_id: &str) -> ActiveOffscreenRendererAuthorization {
+        let claims = super::parse_offscreen_renderer_url(url)
+            .expect("the test route must satisfy the shared OSR URL contract");
+        ActiveOffscreenRendererAuthorization {
+            lease_id: lease_id.to_owned(),
+            owner_run_id: claims.run_id,
+            url: claims.canonical_url,
+        }
+    }
 
     fn hyperframes_download_policy() -> SurfacePolicy {
         SurfacePolicy {
@@ -2563,64 +2622,146 @@ mod tests {
     }
 
     #[test]
+    fn unrestricted_manual_browser_policy_keeps_safe_chrome_pages_and_http_navigation() {
+        let policy = SurfacePolicy {
+            navigation_origins: None,
+            download_directory: std::env::temp_dir(),
+            allowed_download_extensions: vec!["png".to_owned()],
+            filename_prefix: "flow".to_owned(),
+            allow_data_downloads: true,
+            allow_blob_downloads: true,
+            download_origins: None,
+        };
+        assert!(navigation_allowed(
+            "https://flow.google.com/",
+            Some(&policy)
+        ));
+        assert!(navigation_allowed(
+            "http://example.test/path",
+            Some(&policy)
+        ));
+        assert!(navigation_allowed("chrome://bookmarks/", Some(&policy)));
+        assert!(navigation_allowed("chrome://extensions/", Some(&policy)));
+        assert!(!navigation_allowed("file:///C:/secret.txt", Some(&policy)));
+        assert!(!navigation_allowed(
+            "https://user:pass@example.test/",
+            Some(&policy)
+        ));
+    }
+
+    #[test]
     fn offscreen_renderer_allows_only_its_local_root_route() {
+        let studio_authorization = authorization_for(VALID_OFFSCREEN_RENDER_ROUTE, "lease-studio");
+        let canvas_authorization = authorization_for(VALID_CANVAS_RENDER_ROUTE, "lease-canvas");
+        let export_frame_route =
+            VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=export-frame");
+        let export_frame_authorization =
+            authorization_for(&export_frame_route, "lease-export-frame");
+
         assert!(offscreen_render_url_allowed(
-            "about:blank#track-content-offscreen-renderer-v1"
+            "about:blank#track-content-offscreen-renderer-v1",
+            None
         ));
-        assert!(offscreen_render_url_allowed(VALID_OFFSCREEN_RENDER_ROUTE));
-        assert!(offscreen_render_url_allowed(VALID_CANVAS_RENDER_ROUTE));
+        assert!(!offscreen_render_url_allowed(
+            VALID_OFFSCREEN_RENDER_ROUTE,
+            None
+        ));
         assert!(offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=export-frame")
+            VALID_OFFSCREEN_RENDER_ROUTE,
+            Some(&studio_authorization)
+        ));
+        assert!(offscreen_render_url_allowed(
+            VALID_CANVAS_RENDER_ROUTE,
+            Some(&canvas_authorization)
+        ));
+        assert!(offscreen_render_url_allowed(
+            &export_frame_route,
+            Some(&export_frame_authorization)
+        ));
+        assert!(offscreen_render_url_active(
+            VALID_OFFSCREEN_RENDER_ROUTE,
+            Some(&studio_authorization)
+        ));
+        assert!(!offscreen_render_url_active(
+            "about:blank#track-content-offscreen-renderer-v1",
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("http://", "https://")
+            VALID_CANVAS_RENDER_ROUTE,
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("127.0.0.1", "localhost")
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("http://", "https://"),
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("/?token=", "/composition.js?token=")
-        ));
-        assert!(!offscreen_render_url_allowed(&format!(
-            "{VALID_OFFSCREEN_RENDER_ROUTE}&other=1"
-        )));
-        assert!(!offscreen_render_url_allowed(&format!(
-            "{VALID_OFFSCREEN_RENDER_ROUTE}&tcRenderer=1"
-        )));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("&tcRenderer=1", "")
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("127.0.0.1", "localhost"),
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("renderMode=cef_osr", "renderMode=tools_iframe")
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("/?token=", "/composition.js?token="),
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("renderer=canvas-webcodecs", "renderer=other")
+            &format!("{VALID_OFFSCREEN_RENDER_ROUTE}&other=1"),
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=navigate")
+            &format!("{VALID_OFFSCREEN_RENDER_ROUTE}&tcRenderer=1"),
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("&tcRenderer=1", "&tcRenderer=1&other=1")
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("&tcRenderer=1", ""),
+            Some(&studio_authorization)
         ));
         assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("127.0.0.1:17384", "127.0.0.1")
+            &VALID_OFFSCREEN_RENDER_ROUTE.replace("renderMode=cef_osr", "renderMode=tools_iframe"),
+            Some(&studio_authorization)
         ));
-        assert!(!offscreen_render_url_allowed("http://127.0.0.1:17384/"));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("renderer=canvas-webcodecs", "renderer=other"),
+            Some(&canvas_authorization)
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=navigate"),
+            Some(&canvas_authorization)
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("&tcRenderer=1", "&tcRenderer=1&other=1"),
+            Some(&canvas_authorization)
+        ));
+        assert!(!offscreen_render_url_allowed(
+            &VALID_CANVAS_RENDER_ROUTE.replace("127.0.0.1:17384", "127.0.0.1"),
+            Some(&canvas_authorization)
+        ));
+        assert!(!offscreen_render_url_allowed(
+            "http://127.0.0.1:17384/",
+            Some(&canvas_authorization)
+        ));
     }
 
     #[test]
     fn offscreen_renderer_blocks_subframe_navigation() {
+        let authorization = authorization_for(VALID_OFFSCREEN_RENDER_ROUTE, "lease-navigation");
         assert!(offscreen_navigation_allowed(
             true,
-            VALID_OFFSCREEN_RENDER_ROUTE
+            VALID_OFFSCREEN_RENDER_ROUTE,
+            Some(&authorization)
         ));
         assert!(!offscreen_navigation_allowed(
             false,
-            VALID_OFFSCREEN_RENDER_ROUTE
+            VALID_OFFSCREEN_RENDER_ROUTE,
+            Some(&authorization)
+        ));
+        assert!(!offscreen_navigation_allowed(
+            true,
+            VALID_OFFSCREEN_RENDER_ROUTE,
+            None
         ));
         assert!(!offscreen_navigation_allowed(
             false,
-            "https://example.com/frame.html"
+            "https://example.com/frame.html",
+            Some(&authorization)
         ));
     }
 

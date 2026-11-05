@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 8;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 9;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
@@ -59,6 +59,86 @@ pub enum CompositionRenderEngine {
     Hyperframes,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum CompositionAspectRatio {
+    #[default]
+    #[serde(rename = "16:9", alias = "landscape")]
+    Landscape16x9,
+    #[serde(rename = "9:16", alias = "portrait")]
+    Portrait9x16,
+}
+
+impl CompositionAspectRatio {
+    pub const ALL: [Self; 2] = [Self::Landscape16x9, Self::Portrait9x16];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Landscape16x9 => "16:9 · Paysage",
+            Self::Portrait9x16 => "9:16 · Vertical",
+        }
+    }
+
+    pub fn matches_dimensions(self, width: u32, height: u32) -> bool {
+        if width == 0 || height == 0 {
+            return false;
+        }
+        match self {
+            Self::Landscape16x9 => u64::from(width) * 9 == u64::from(height) * 16,
+            Self::Portrait9x16 => u64::from(width) * 16 == u64::from(height) * 9,
+        }
+    }
+
+    pub fn from_dimensions(width: u32, height: u32) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|aspect_ratio| aspect_ratio.matches_dimensions(width, height))
+    }
+
+    /// Keeps a matching even resolution. Otherwise, derive exact even dimensions
+    /// at the nearest supported long edge and target ratio.
+    pub fn dimensions_for(self, width: u32, height: u32) -> (u32, u32) {
+        const MIN_LONG_EDGE: u32 = 640;
+        const MAX_LONG_EDGE: u32 = 3840;
+        if width >= 360
+            && height >= 360
+            && width <= MAX_LONG_EDGE
+            && height <= MAX_LONG_EDGE
+            && width % 2 == 0
+            && height % 2 == 0
+            && self.matches_dimensions(width, height)
+        {
+            return (width, height);
+        }
+        let requested_long_edge = width.max(height).clamp(MIN_LONG_EDGE, MAX_LONG_EDGE);
+        let ratio_units = ((requested_long_edge + 16) / 32).clamp(20, 120);
+        let long_edge = ratio_units * 32;
+        let short_edge = ratio_units * 18;
+        match self {
+            Self::Landscape16x9 => (long_edge, short_edge),
+            Self::Portrait9x16 => (short_edge, long_edge),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaFitMode {
+    #[default]
+    Contain,
+    Cover,
+}
+
+impl MediaFitMode {
+    pub const ALL: [Self; 2] = [Self::Contain, Self::Cover];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Contain => "Ajuster",
+            Self::Cover => "Remplir",
+        }
+    }
+}
+
 impl CompositionRenderEngine {
     pub const ALL: [Self; 2] = [Self::PixiWebcodecs, Self::Hyperframes];
 
@@ -76,6 +156,7 @@ impl CompositionRenderEngine {
         }
     }
 
+    #[cfg(test)]
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -192,6 +273,8 @@ pub struct Composition {
     pub name: String,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub aspect_ratio: Option<CompositionAspectRatio>,
     pub fps_num: u32,
     pub fps_den: u32,
     #[serde(default)]
@@ -206,6 +289,9 @@ pub struct Composition {
     pub linked_clip_groups: Vec<Vec<String>>,
     #[serde(default)]
     pub video_playback_rates: BTreeMap<String, f64>,
+    /// Per-clip framing overrides; a missing entry keeps the legacy `contain` behavior.
+    #[serde(default)]
+    pub video_fit_modes: BTreeMap<String, MediaFitMode>,
     /// Video occurrences whose embedded source audio is silenced.
     /// Missing values preserve the legacy behavior (source audio enabled).
     #[serde(default)]
@@ -571,6 +657,7 @@ impl Composition {
             name: name.to_owned(),
             width: 1920,
             height: 1080,
+            aspect_ratio: None,
             fps_num: 30,
             fps_den: 1,
             render_engine: CompositionRenderEngine::default(),
@@ -585,6 +672,7 @@ impl Composition {
             sequences: Vec::new(),
             linked_clip_groups: Vec::new(),
             video_playback_rates: BTreeMap::new(),
+            video_fit_modes: BTreeMap::new(),
             source_audio_muted_clip_ids: BTreeSet::new(),
             video_clips: Vec::new(),
             image_clips: Vec::new(),
@@ -630,7 +718,73 @@ impl Composition {
         composition
     }
 
+    pub fn blank_with_aspect_ratio(
+        project_id: &str,
+        name: &str,
+        aspect_ratio: CompositionAspectRatio,
+    ) -> Self {
+        let mut composition = Self::blank(project_id, name);
+        composition.set_aspect_ratio(aspect_ratio);
+        composition
+    }
+
+    pub fn from_version_with_aspect_ratio(
+        project_id: &str,
+        version: &Version,
+        aspect_ratio: CompositionAspectRatio,
+        fit_mode: MediaFitMode,
+    ) -> Self {
+        let mut composition = Self::from_version(project_id, version);
+        composition.set_aspect_ratio(aspect_ratio);
+        if fit_mode != MediaFitMode::Contain
+            && let Some(clip_id) = composition
+                .video_clips
+                .first()
+                .map(|clip| clip.clip_id.clone())
+        {
+            composition.video_fit_modes.insert(clip_id, fit_mode);
+        }
+        composition
+    }
+
+    pub fn set_aspect_ratio(&mut self, aspect_ratio: CompositionAspectRatio) {
+        (self.width, self.height) = aspect_ratio.dimensions_for(self.width, self.height);
+        self.aspect_ratio = Some(aspect_ratio);
+    }
+
+    pub fn should_adopt_first_visual_media_canvas(&self) -> bool {
+        self.aspect_ratio.is_none()
+            && self.width == 1920
+            && self.height == 1080
+            && self.video_clips.is_empty()
+            && self.image_clips.is_empty()
+    }
+
+    pub fn video_fit_mode(&self, clip_id: &str) -> MediaFitMode {
+        self.video_fit_modes
+            .get(clip_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn set_video_fit_mode(
+        &mut self,
+        clip_id: &str,
+        fit_mode: MediaFitMode,
+    ) -> Result<(), String> {
+        if !self.video_clips.iter().any(|clip| clip.clip_id == clip_id) {
+            return Err("Le mode d’adaptation doit cibler un clip vidéo du montage.".into());
+        }
+        if fit_mode == MediaFitMode::Contain {
+            self.video_fit_modes.remove(clip_id);
+        } else {
+            self.video_fit_modes.insert(clip_id.to_owned(), fit_mode);
+        }
+        Ok(())
+    }
+
     pub fn migrate_legacy_schema(&mut self) -> Result<(), String> {
+        let source_schema_version = self.schema_version;
         match self.schema_version {
             1 => {
                 let mut tracks = Vec::new();
@@ -682,15 +836,18 @@ impl Composition {
                 // No narrative order is inferred from legacy timeline positions.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 | 5 | 6 | 7 => {
+            2 | 3 | 4 | 5 | 6 | 7 | 8 => {
                 // `sequences` defaults to empty during serde deserialization. Existing
                 // overlaps, linked groups, and passage references are not enough to
-                // infer a safe narrative ordering. `render_engine` defaults to
-                // PixiWebcodecs so every pre-8 composition keeps its current pipeline.
+                // infer a safe narrative ordering. Newer composition fields default
+                // without changing existing dimensions or clip framing.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
             COMPOSITION_SCHEMA_VERSION => {}
             _ => return Err("La version de cette composition n’est pas prise en charge.".into()),
+        }
+        if source_schema_version < COMPOSITION_SCHEMA_VERSION && self.aspect_ratio.is_none() {
+            self.aspect_ratio = CompositionAspectRatio::from_dimensions(self.width, self.height);
         }
         Ok(())
     }
@@ -723,6 +880,7 @@ impl Composition {
             .is_some_and(|track| track.locked)
     }
 
+    #[cfg(test)]
     pub fn track_is_visible(&self, track_id: &str) -> bool {
         self.tracks
             .iter()
@@ -730,6 +888,7 @@ impl Composition {
             .is_none_or(|track| track.visible)
     }
 
+    #[cfg(test)]
     pub fn track_is_muted(&self, track_id: &str) -> bool {
         self.tracks
             .iter()
@@ -814,16 +973,6 @@ impl Composition {
         self.assets.iter().find(|asset| asset.asset_id == asset_id)
     }
 
-    pub fn video_clip_at(&self, time_us: i64) -> Option<(&VideoClip, &CompositionAsset)> {
-        self.video_clips
-            .iter()
-            .filter(|clip| {
-                time_us >= clip.start_us && time_us < clip.start_us.saturating_add(clip.duration_us)
-            })
-            .max_by_key(|clip| self.track_index(&clip.track_id).unwrap_or_default())
-            .and_then(|clip| self.asset(&clip.asset_id).map(|asset| (clip, asset)))
-    }
-
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != COMPOSITION_SCHEMA_VERSION {
             return Err("La version de cette composition n’est pas prise en charge.".into());
@@ -839,6 +988,14 @@ impl Composition {
         if self.width == 0 || self.height == 0 || self.width > 8192 || self.height > 8192 {
             return Err(
                 "La composition doit utiliser une résolution comprise entre 1 et 8192 px.".into(),
+            );
+        }
+        if self
+            .aspect_ratio
+            .is_some_and(|aspect_ratio| !aspect_ratio.matches_dimensions(self.width, self.height))
+        {
+            return Err(
+                "Les dimensions ne correspondent pas au format de sortie sélectionné.".into(),
             );
         }
         if self.fps_num == 0 || self.fps_den == 0 || self.fps_num > self.fps_den.saturating_mul(120)
@@ -920,9 +1077,18 @@ impl Composition {
             }
             validate_video_playback_rate(*rate)?;
         }
-        if self.source_audio_muted_clip_ids.iter().any(|clip_id| {
-            !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id)
-        }) {
+        if self
+            .video_fit_modes
+            .keys()
+            .any(|clip_id| !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id))
+        {
+            return Err("Un mode d’adaptation pointe vers un clip vidéo absent.".into());
+        }
+        if self
+            .source_audio_muted_clip_ids
+            .iter()
+            .any(|clip_id| !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id))
+        {
             return Err("Une sourdine audio pointe vers un clip vidéo absent.".into());
         }
         for clip in &self.video_clips {
@@ -1077,6 +1243,7 @@ struct AssetProbe {
 struct AssetProbeStream {
     codec_type: String,
     codec_name: Option<String>,
+    tags: Option<BTreeMap<String, String>>,
     width: Option<u32>,
     height: Option<u32>,
     avg_frame_rate: Option<String>,
@@ -1095,8 +1262,27 @@ pub fn import_composition_asset(
     source_path: &Path,
     kind: CompositionAssetKind,
 ) -> Result<CompositionAsset, String> {
+    import_composition_asset_with_id(
+        project_id,
+        composition_id,
+        source_path,
+        kind,
+        &uuid::Uuid::new_v4().to_string(),
+    )
+}
+
+pub(crate) fn import_composition_asset_with_id(
+    project_id: &str,
+    composition_id: &str,
+    source_path: &Path,
+    kind: CompositionAssetKind,
+    requested_asset_id: &str,
+) -> Result<CompositionAsset, String> {
     if uuid::Uuid::parse_str(composition_id).is_err() {
         return Err("L’identifiant du montage est invalide.".into());
+    }
+    if uuid::Uuid::parse_str(requested_asset_id).is_err() {
+        return Err("L’identifiant du média importé est invalide.".into());
     }
     let store = super::StudioStore::open()?;
     let project = store.active_project(project_id)?;
@@ -1126,8 +1312,8 @@ pub fn import_composition_asset(
         {
             return Err("Formats d’image pris en charge : JPG, PNG et WEBP.".into());
         }
-        CompositionAssetKind::Video if extension != "mp4" => {
-            return Err("Le montage accepte actuellement les sources vidéo MP4 H.264.".into());
+        CompositionAssetKind::Video if !matches!(extension.as_str(), "mp4" | "webm") => {
+            return Err("Formats vidéo pris en charge : MP4 H.264 et WebM VP9 avec alpha.".into());
         }
         CompositionAssetKind::Audio
             if !matches!(
@@ -1189,24 +1375,48 @@ pub fn import_composition_asset(
                 .streams
                 .iter()
                 .find(|stream| stream.codec_type == "video")
-                .ok_or("Le MP4 sélectionné ne contient pas de piste vidéo.")?;
-            if video.codec_name.as_deref() != Some("h264") {
-                return Err(
-                    "La source vidéo doit utiliser H.264 pour la prévisualisation du Studio."
-                        .into(),
-                );
-            }
-            if probe
+                .ok_or("Le média sélectionné ne contient pas de piste vidéo.")?;
+            let format_names = probe.format.format_name.as_deref().unwrap_or_default();
+            let audio_streams = probe
                 .streams
                 .iter()
                 .filter(|stream| stream.codec_type == "audio")
-                .any(|stream| stream.codec_name.as_deref() != Some("aac"))
-            {
-                return Err("La piste son intégrée à la vidéo doit utiliser AAC.".into());
-            }
-            let format_names = probe.format.format_name.as_deref().unwrap_or_default();
-            if !format_names.split(',').any(|name| name == "mp4") {
-                return Err("La source vidéo doit utiliser le conteneur MP4.".into());
+                .collect::<Vec<_>>();
+            if extension == "webm" {
+                if video.codec_name.as_deref() != Some("vp9") {
+                    return Err("Une animation WebM doit utiliser VP9.".into());
+                }
+                if !format_names.split(',').any(|name| name == "webm") {
+                    return Err("La source d’animation doit utiliser le conteneur WebM.".into());
+                }
+                let has_alpha = video.tags.as_ref().is_some_and(|tags| {
+                    tags.iter()
+                        .any(|(key, value)| key.eq_ignore_ascii_case("alpha_mode") && value == "1")
+                });
+                if !has_alpha {
+                    return Err("Le WebM VP9 ne déclare pas de canal alpha.".into());
+                }
+                if !audio_streams.is_empty() {
+                    return Err(
+                        "Le rendu OpenToonz WebM ne doit pas contenir de piste audio.".into(),
+                    );
+                }
+            } else {
+                if video.codec_name.as_deref() != Some("h264") {
+                    return Err(
+                        "La source MP4 doit utiliser H.264 pour la prévisualisation du Studio."
+                            .into(),
+                    );
+                }
+                if audio_streams
+                    .iter()
+                    .any(|stream| stream.codec_name.as_deref() != Some("aac"))
+                {
+                    return Err("La piste son intégrée à la vidéo MP4 doit utiliser AAC.".into());
+                }
+                if !format_names.split(',').any(|name| name == "mp4") {
+                    return Err("La source vidéo doit utiliser le conteneur MP4.".into());
+                }
             }
             let width = video
                 .width
@@ -1219,6 +1429,9 @@ pub fn import_composition_asset(
             let (fps_num, fps_den) = parse_ratio(video.avg_frame_rate.as_deref())
                 .filter(|(num, den)| *num > 0 && *den > 0)
                 .ok_or("La cadence de la source vidéo est absente.")?;
+            if extension == "webm" && f64::from(fps_num) / f64::from(fps_den) > 60.0 {
+                return Err("Le WebM du Studio ne peut pas dépasser 60 images par seconde.".into());
+            }
             (width, height, fps_num, fps_den)
         }
         CompositionAssetKind::Audio => {
@@ -1270,26 +1483,56 @@ pub fn import_composition_asset(
     std::fs::create_dir_all(&assets_dir)
         .map_err(|error| format!("Impossible de préparer la bibliothèque du montage : {error}"))?;
 
-    let asset_id = uuid::Uuid::new_v4().to_string();
+    let asset_id = requested_asset_id.to_owned();
     let file_name = source_path
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("media")
         .to_owned();
     let destination = assets_dir.join(format!("{asset_id}.{extension}"));
-    let staging = assets_dir.join(format!(".{asset_id}.staging"));
+    let staging = assets_dir.join(format!(".{asset_id}.{}.staging", uuid::Uuid::new_v4()));
     let source_hash = super::media::hash_file(&source_path)?;
-    std::fs::copy(&source_path, &staging)
-        .map_err(|error| format!("Impossible de copier le média dans le montage : {error}"))?;
-    let copy_hash = super::media::hash_file(&staging)?;
-    if !copy_hash.eq_ignore_ascii_case(&source_hash)
-        || !super::media::hash_file(&source_path)?.eq_ignore_ascii_case(&source_hash)
-    {
-        let _ = std::fs::remove_file(&staging);
-        return Err("Le média source a changé pendant son import; la copie a été annulée.".into());
-    }
-    std::fs::rename(&staging, &destination)
-        .map_err(|error| format!("Impossible de finaliser la copie du média : {error}"))?;
+    let copy_hash = if destination.is_file() {
+        let existing_hash = super::media::hash_file(&destination)?;
+        if !existing_hash.eq_ignore_ascii_case(&source_hash) {
+            return Err(
+                "Un média portant cet identifiant existe déjà avec une autre empreinte.".into(),
+            );
+        }
+        existing_hash
+    } else {
+        std::fs::copy(&source_path, &staging)
+            .map_err(|error| format!("Impossible de copier le média dans le montage : {error}"))?;
+        let staged_hash = super::media::hash_file(&staging)?;
+        if !staged_hash.eq_ignore_ascii_case(&source_hash)
+            || !super::media::hash_file(&source_path)?.eq_ignore_ascii_case(&source_hash)
+        {
+            let _ = std::fs::remove_file(&staging);
+            return Err(
+                "Le média source a changé pendant son import; la copie a été annulée.".into(),
+            );
+        }
+        match std::fs::rename(&staging, &destination) {
+            Ok(()) => staged_hash,
+            Err(_error) if destination.is_file() => {
+                let existing_hash = super::media::hash_file(&destination)?;
+                let _ = std::fs::remove_file(&staging);
+                if !existing_hash.eq_ignore_ascii_case(&source_hash) {
+                    return Err(
+                        "Un média portant cet identifiant existe déjà avec une autre empreinte."
+                            .into(),
+                    );
+                }
+                existing_hash
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&staging);
+                return Err(format!(
+                    "Impossible de finaliser la copie du média : {error}"
+                ));
+            }
+        }
+    };
 
     let waveform_path = if kind == CompositionAssetKind::Audio {
         generate_waveform(&destination, &assets_dir, &asset_id).ok()
@@ -1360,7 +1603,7 @@ fn generate_waveform(path: &Path, directory: &Path, asset_id: &str) -> Result<St
     Ok(output_path.to_string_lossy().into_owned())
 }
 
-fn safe_path_component(value: &str) -> Result<String, String> {
+pub(super) fn safe_path_component(value: &str) -> Result<String, String> {
     if value.is_empty()
         || value.len() > 120
         || !value
@@ -1456,10 +1699,44 @@ pub fn parse_color(hex: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
+        AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
+        CompositionAssetKind,
         CompositionSequence, ImageClip, TextAlignment, TextClip, VideoClip,
         composition_canvas_size, composition_frame_rate,
     };
+
+    #[test]
+    fn aspect_ratio_rejects_empty_dimensions_and_produces_even_exact_canvases() {
+        assert!(!CompositionAspectRatio::Landscape16x9.matches_dimensions(0, 0));
+        assert!(!CompositionAspectRatio::Portrait9x16.matches_dimensions(0, 0));
+        assert_eq!(CompositionAspectRatio::from_dimensions(0, 0), None);
+
+        let landscape = CompositionAspectRatio::Landscape16x9.dimensions_for(2160, 1215);
+        assert_eq!(landscape, (2176, 1224));
+        assert!(CompositionAspectRatio::Landscape16x9.matches_dimensions(landscape.0, landscape.1));
+        assert_eq!(landscape.0 % 2, 0);
+        assert_eq!(landscape.1 % 2, 0);
+
+        let portrait = CompositionAspectRatio::Portrait9x16.dimensions_for(1215, 2160);
+        assert_eq!(portrait, (1224, 2176));
+        assert!(CompositionAspectRatio::Portrait9x16.matches_dimensions(portrait.0, portrait.1));
+        assert_eq!(portrait.0 % 2, 0);
+        assert_eq!(portrait.1 % 2, 0);
+    }
+
+    #[test]
+    fn first_visual_media_only_adopts_the_default_unconfigured_canvas() {
+        assert!(Composition::blank("project", "Nouveau").should_adopt_first_visual_media_canvas());
+
+        let mut fixed_format = Composition::blank("project", "Format choisi");
+        fixed_format.set_aspect_ratio(CompositionAspectRatio::Portrait9x16);
+        assert!(!fixed_format.should_adopt_first_visual_media_canvas());
+
+        let mut custom = Composition::blank("project", "Format personnalisé");
+        custom.width = 1400;
+        custom.height = 1000;
+        assert!(!custom.should_adopt_first_visual_media_canvas());
+    }
 
     #[test]
     fn canvas_size_downscales_dci_4k_with_even_dimensions() {
@@ -1678,6 +1955,10 @@ mod tests {
         restored.schema_version = 6;
         restored.migrate_legacy_schema().unwrap();
         assert_eq!(restored.schema_version, super::COMPOSITION_SCHEMA_VERSION);
+        assert_eq!(
+            restored.aspect_ratio,
+            Some(CompositionAspectRatio::Landscape16x9)
+        );
         assert!(!restored.tracks[0].locked);
         assert!(restored.tracks[0].visible);
         assert!(!restored.tracks[0].muted);
@@ -1685,7 +1966,7 @@ mod tests {
     }
 
     #[test]
-    fn schema7_composition_migrates_to_8_with_pixi_default_engine() {
+    fn schema7_composition_migrates_to_current_with_pixi_default_engine() {
         let composition = Composition::blank("project", "Migration moteur");
         let mut value = serde_json::to_value(&composition).unwrap();
         value["schema_version"] = serde_json::json!(7);
@@ -1697,6 +1978,45 @@ mod tests {
         );
         restored.migrate_legacy_schema().unwrap();
         assert_eq!(restored.schema_version, super::COMPOSITION_SCHEMA_VERSION);
+        assert!(restored.validate().is_ok());
+    }
+
+    #[test]
+    fn schema8_composition_migration_persists_an_existing_standard_ratio() {
+        let mut composition = Composition::blank("project", "Ancien format vertical");
+        composition.width = 1080;
+        composition.height = 1920;
+        let mut value = serde_json::to_value(composition).unwrap();
+        value["schema_version"] = serde_json::json!(8);
+        value.as_object_mut().unwrap().remove("aspect_ratio");
+        value.as_object_mut().unwrap().remove("video_fit_modes");
+
+        let mut restored: Composition = serde_json::from_value(value).unwrap();
+        restored.migrate_legacy_schema().unwrap();
+
+        assert_eq!(restored.width, 1080);
+        assert_eq!(restored.height, 1920);
+        assert_eq!(restored.aspect_ratio, Some(CompositionAspectRatio::Portrait9x16));
+        assert!(restored.video_fit_modes.is_empty());
+        assert!(restored.validate().is_ok());
+    }
+
+    #[test]
+    fn schema8_custom_canvas_remains_custom_and_is_not_replaced_by_first_media() {
+        let mut composition = Composition::blank("project", "Ancien format personnalisé");
+        composition.width = 1400;
+        composition.height = 1000;
+        let mut value = serde_json::to_value(composition).unwrap();
+        value["schema_version"] = serde_json::json!(8);
+        value.as_object_mut().unwrap().remove("aspect_ratio");
+
+        let mut restored: Composition = serde_json::from_value(value).unwrap();
+        restored.migrate_legacy_schema().unwrap();
+
+        assert_eq!(restored.width, 1400);
+        assert_eq!(restored.height, 1000);
+        assert_eq!(restored.aspect_ratio, None);
+        assert!(!restored.should_adopt_first_visual_media_canvas());
         assert!(restored.validate().is_ok());
     }
 

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\2f4457aec4f24f85eb58ea9d566a4f461ce984b7f8d441ec79704c945d1bc0e6\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic Visuels du script — synthétique",
+  "executableSha256": "9930df8f773e7d0ffa5875855d6dc1f3671e02fa8ef933e1a95916f806282a19",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-HQLxS1",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-in-memory-script-visuals-document-and-independent-timeline; no user script, media, or composition data",
+  "studioFixture": "script-visuals",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-script-visuals-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-illustration-script-2026-11-03\\postbuild-final4-2026-11-04-transfer-tall\\editing-studio-script-visuals-compact.png",
+      "sha256": "b1a62ef74733bd604708357d0c80e4acfde18b5668044bbeec50063b0b59705f",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

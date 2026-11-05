@@ -26,6 +26,11 @@ $pythonSha256 = 'a93abe456ab01bd96d7a085b3cdb6566b3063f4241360d114142fbdb07f0a31
 $pythonExpectedBytes = 12601679
 $vtracerVersion = '0.6.12'
 $pillowVersion = '12.3.0'
+$numpyVersion = '2.5.4'
+$onnxRuntimeVersion = '1.31.1'
+$flatbuffersVersion = '25.12.19'
+$packagingVersion = '26.3'
+$protobufVersion = '7.36.2'
 $hyperframesVersion = '0.8.41'
 $chromeVersion = '154.0.8037.92'
 $chromeUrl = "https://storage.googleapis.com/chrome-for-testing-public/$chromeVersion/win64/chrome-headless-shell-win64.zip"
@@ -122,6 +127,16 @@ if ($pythonActualHash -ne $pythonSha256) { throw "Empreinte SHA-256 Python offic
 Get-Download $chromeUrl $chromeArchive $chromeExpectedBytes
 $wheelVtracer = Get-PyPiWheel 'vtracer' $vtracerVersion "vtracer-$vtracerVersion-cp314-cp314-win_amd64.whl"
 $wheelPillow = Get-PyPiWheel 'pillow' $pillowVersion "pillow-$pillowVersion-cp314-cp314-win_amd64.whl"
+$visualRuntimeWheelSpecs = @(
+    [ordered]@{ name = 'numpy'; package = 'numpy'; version = $numpyVersion; filename = "numpy-$numpyVersion-cp314-cp314-win_amd64.whl" },
+    [ordered]@{ name = 'onnxruntime'; package = 'onnxruntime'; version = $onnxRuntimeVersion; filename = "onnxruntime-$onnxRuntimeVersion-cp314-cp314-win_amd64.whl" },
+    [ordered]@{ name = 'flatbuffers'; package = 'flatbuffers'; version = $flatbuffersVersion; filename = "flatbuffers-$flatbuffersVersion-py2.py3-none-any.whl" },
+    [ordered]@{ name = 'packaging'; package = 'packaging'; version = $packagingVersion; filename = "packaging-$packagingVersion-py3-none-any.whl" },
+    [ordered]@{ name = 'protobuf'; package = 'protobuf'; version = $protobufVersion; filename = "protobuf-$protobufVersion-cp310-abi3-win_amd64.whl" }
+)
+$visualRuntimeWheels = foreach ($spec in $visualRuntimeWheelSpecs) {
+    [ordered]@{ name = $spec.name; wheel = (Get-PyPiWheel $spec.package $spec.version $spec.filename) }
+}
 
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $staging 'python/Lib/site-packages') -Force | Out-Null
@@ -135,6 +150,11 @@ Expand-Wheel $wheelVtracer.path (Join-Path $buildCache 'wheel-vtracer')
 Expand-Wheel $wheelPillow.path (Join-Path $buildCache 'wheel-pillow')
 Copy-Item -Path (Join-Path $buildCache 'wheel-vtracer\*') -Destination (Join-Path $staging 'python/Lib/site-packages') -Recurse -Force
 Copy-Item -Path (Join-Path $buildCache 'wheel-pillow\*') -Destination (Join-Path $staging 'python/Lib/site-packages') -Recurse -Force
+foreach ($entry in $visualRuntimeWheels) {
+    $wheelDirectory = Join-Path $buildCache "wheel-$($entry.name)"
+    Expand-Wheel $entry.wheel.path $wheelDirectory
+    Copy-Item -Path (Join-Path $wheelDirectory '*') -Destination (Join-Path $staging 'python/Lib/site-packages') -Recurse -Force
+}
 $pythonPth = Join-Path $staging 'python/python314._pth'
 if (-not (Test-Path -LiteralPath $pythonPth -PathType Leaf)) { throw 'Archive Python embeddable inattendue : python314._pth absent.' }
 @('python314.zip', '.', 'Lib\site-packages', 'import site') | Set-Content -LiteralPath $pythonPth -Encoding ascii
@@ -169,10 +189,12 @@ $python = Join-Path $staging 'python/python.exe'
 $priorErrorActionPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
-    $pythonOutput = & $python -c 'import PIL, vtracer; print(314)' 2>&1
+    $visualModel = Join-Path $repoRoot 'tools/models/yolov8n.onnx'
+    if (-not (Test-Path -LiteralPath $visualModel -PathType Leaf)) { throw 'Modèle YOLO local absent : tools/models/yolov8n.onnx' }
+    $pythonOutput = & $python -c 'import sys, PIL, vtracer, numpy, onnxruntime, flatbuffers, packaging, google.protobuf; options = onnxruntime.SessionOptions(); options.intra_op_num_threads = 2; options.inter_op_num_threads = 1; session = onnxruntime.InferenceSession(sys.argv[1], sess_options=options, providers=["CPUExecutionProvider"]); tensor = numpy.zeros((1, 3, 640, 640), dtype=numpy.float32); result = session.run(None, {session.get_inputs()[0].name: tensor}); assert result and result[0].shape[0] == 1; print(314, numpy.__version__, onnxruntime.__version__, session.get_providers())' $visualModel 2>&1
     $pythonExitCode = $LASTEXITCODE
 } finally { $ErrorActionPreference = $priorErrorActionPreference }
-if ($pythonExitCode -ne 0 -or ($pythonOutput -join "`n") -notmatch '314') { throw "Python embarque invalide : $($pythonOutput -join ' ')" }
+if ($pythonExitCode -ne 0 -or ($pythonOutput -join "`n") -notmatch '\b314\b') { throw "Python embarque ou moteur ONNX local invalide : $($pythonOutput -join ' ')" }
 $chrome = Join-Path $staging 'hyperframes/chrome/chrome-headless-shell.exe'
 $chromeReportedVersion = (& $chrome --version 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $chromeReportedVersion -notmatch [regex]::Escape($chromeVersion)) { throw "Version Chrome Headless Shell inattendue : $chromeReportedVersion" }
@@ -190,7 +212,7 @@ $provenance = [ordered]@{
     bun = [ordered]@{ version = $bunVersion; sha256 = (Get-FileHash -LiteralPath (Join-Path $staging 'bun.exe') -Algorithm SHA256).Hash.ToLowerInvariant(); source = 'local Bun preparation runtime' }
     ffmpeg = [ordered]@{ version = [string]$ffmpegVersionLine; sha256 = (Get-FileHash -LiteralPath $ffmpeg -Algorithm SHA256).Hash.ToLowerInvariant(); source = 'local WinGet FFmpeg package'; encoders = @('libopenh264', 'h264_mf', 'h264_qsv', 'mpeg4') }
     ffprobe = [ordered]@{ sha256 = (Get-FileHash -LiteralPath $ffprobe -Algorithm SHA256).Hash.ToLowerInvariant(); source = 'local WinGet FFmpeg package' }
-    python = [ordered]@{ version = $pythonVersion; archive = $pythonUrl; sha256 = $pythonActualHash; wheels = @($wheelVtracer, $wheelPillow) }
+    python = [ordered]@{ version = $pythonVersion; archive = $pythonUrl; sha256 = $pythonActualHash; wheels = @($wheelVtracer, $wheelPillow) + @($visualRuntimeWheels | ForEach-Object { $_.wheel }) }
     hyperframes = [ordered]@{ version = $hyperframesVersion; resolvedBy = "pnpm $pnpmVersion"; nodeLinker = 'hoisted'; installScripts = 'disabled'; offlineFontPatch = 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1'; gpuEncoderProbePatch = 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1'; hiddenPreviewPatch = 'TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1' }
     chromium = [ordered]@{ version = $chromeVersion; archive = $chromeUrl; sha256 = (Get-FileHash -LiteralPath $chromeArchive -Algorithm SHA256).Hash.ToLowerInvariant(); executable = 'hyperframes/chrome/chrome-headless-shell.exe' }
 }

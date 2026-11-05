@@ -488,49 +488,6 @@ pub(super) fn reader_ui(
     selected.map(|_| video_rect)
 }
 
-pub(super) fn timeline_group_window(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
-    let Some(ids) = workspace.timeline_group.clone() else {
-        return;
-    };
-    let comments = workspace
-        .comments
-        .iter()
-        .filter(|comment| ids.contains(&comment.comment_id))
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut open = true;
-    let mut selected = None;
-    egui::Window::new(format!("Commentaires proches · {}", comments.len()))
-        .id(egui::Id::new("studio-timeline-comment-group"))
-        .open(&mut open)
-        .resizable(false)
-        .show(ctx, |ui| {
-            ui.label("Choisissez la remarque à consulter à cet instant.");
-            for comment in &comments {
-                if ui
-                    .selectable_label(
-                        false,
-                        format!(
-                            "{} · image {} · {}",
-                            format_timestamp(comment.timestamp_us as f64 / 1_000_000.0),
-                            comment.frame_index + 1,
-                            comment.body.chars().take(64).collect::<String>()
-                        ),
-                    )
-                    .clicked()
-                {
-                    selected = Some(comment.comment_id.clone());
-                }
-            }
-        });
-    if let Some(id) = selected {
-        workspace.timeline_group = None;
-        open_comment_at_playhead(workspace, &id);
-    } else if !open {
-        workspace.timeline_group = None;
-    }
-}
-
 pub(super) fn review_panel_ui(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,

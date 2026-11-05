@@ -6,7 +6,6 @@ use eframe::egui;
 use super::app_state::{EditingStudioUiState, VideoAbAssemblyUiState};
 
 const PANEL: egui::Color32 = egui::Color32::from_rgb(28, 28, 33);
-const PANEL_RAISED: egui::Color32 = egui::Color32::from_rgb(35, 35, 42);
 const LINE: egui::Color32 = egui::Color32::from_rgb(58, 58, 67);
 const TEXT: egui::Color32 = egui::Color32::from_rgb(226, 231, 232);
 const MUTED: egui::Color32 = egui::Color32::from_rgb(158, 160, 169);
@@ -110,10 +109,6 @@ fn synchronize_assembly_context(
     }
 
     Some(share_mode)
-}
-
-pub(super) fn is_active(editor_ui: &EditingStudioUiState) -> bool {
-    editor_ui.video_ab_assembly.active
 }
 
 pub(super) fn select_timeline_clip(

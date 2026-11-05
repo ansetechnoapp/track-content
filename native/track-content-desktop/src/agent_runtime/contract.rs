@@ -258,7 +258,9 @@ impl Request {
             60_000
         };
         if !(1_000..=max_timeout_ms).contains(&self.timeout_ms) {
-            return Err(format!("timeout_ms doit être compris entre 1000 et {max_timeout_ms}."));
+            return Err(format!(
+                "timeout_ms doit être compris entre 1000 et {max_timeout_ms}."
+            ));
         }
         if let Some(project) = &self.expected_project_id {
             if !project.is_empty() {
@@ -275,11 +277,13 @@ impl Request {
                     "design"
                         | "frame"
                         | "video"
+                        | "montage_video"
                         | "timeline"
                         | "text_audio"
                         | "text_audio_workbench"
+                        | "script_visuals"
                 ) {
-                    return Err("Vue Studio inconnue : design, frame, video, timeline, text_audio ou text_audio_workbench.".into());
+                    return Err("Vue Studio inconnue : design, frame, video, montage_video, timeline, text_audio, text_audio_workbench ou script_visuals.".into());
                 }
             }
             Command::StudioTimeline {
@@ -296,7 +300,7 @@ impl Request {
                     validate_id(id, "clip_id")?;
                 }
                 if playhead_us.is_some_and(|v| !(0..=21_600_000_000).contains(&v))
-                    || zoom.is_some_and(|v| !v.is_finite() || !(1.0..=1_000_000.0).contains(&v))
+                    || zoom.is_some_and(|v| !v.is_finite() || !(0.1..=1_000_000.0).contains(&v))
                     || start_seconds
                         .is_some_and(|v| !v.is_finite() || !(0.0..=21_600.0).contains(&v))
                 {
@@ -447,7 +451,7 @@ pub fn capabilities() -> Value {
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
         "actions":["navigate","select_project","studio_reveal","studio_timeline","studio_preview","studio_proposal_preview","canvas_renderer_acquire","canvas_renderer_release","canvas_renderer_authorize","canvas_renderer_quarantine","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
-        "studio":{"reveal":"project_id canonique; view design|frame|video|timeline|text_audio_workbench","preview":"composition_id, expected_revision, start_us/end_us et jusqu’à 120 frame_times_us via la cible CEF CanvasRenderer; le preview PixiJS prend en charge motion_elements, l’export final motion reste bloqué","proposal_preview":"set_id/proposal_id du lot actif, fenêtre de 8 s maximum; variante appliquée en mémoire sans enregistrement","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
+        "studio":{"reveal":"project_id canonique; view design|frame|video|montage_video|timeline|text_audio_workbench|script_visuals","preview":"composition_id, expected_revision, start_us/end_us et jusqu’à 120 frame_times_us via la cible CEF CanvasRenderer; le preview PixiJS prend en charge motion_elements, l’export final motion reste bloqué","proposal_preview":"set_id/proposal_id du lot actif, fenêtre de 8 s maximum; variante appliquée en mémoire sans enregistrement","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
         "canvas_renderer":{"acquire":"canvas_renderer_acquire(project_id, lease_id, owner_run_id) démarre/réutilise la surface OSR cachée; le rendu Studio est accepté seulement pour son run_id actif; répéter le même bail et owner_run_id le renouvelle","authorize":"canvas_renderer_authorize(project_id, lease_id, owner_run_id, url) autorise une URL loopback canonique unique pour le projet et le run exacts; Desktop attend l’accusé CEF avant de poursuivre","lease_ttl_ms":120000,"release":"canvas_renderer_release(project_id, lease_id, owner_run_id) efface l’autorisation après le retour au target vide caché; le worker CEF reste chaud","quarantine":"canvas_renderer_quarantine(project_id, lease_id, owner_run_id) ferme CEF si le slot ne peut pas être remis au repos"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],

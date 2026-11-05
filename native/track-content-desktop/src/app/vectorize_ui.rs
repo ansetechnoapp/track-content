@@ -191,7 +191,6 @@ enum VectorizeUiIoResult {
         receipt: Option<Value>,
         operations: Vec<OperationRecord>,
         artifacts: Vec<ArtifactRecord>,
-        artifact_count: usize,
     },
     SourcesRegistered {
         project_id: String,
@@ -464,7 +463,6 @@ impl TrackContentApp {
                     receipt,
                     operations,
                     artifacts,
-                    artifact_count: _,
                 }) => {
                     if project_id != task.key.project_id
                         || run_id.as_deref() != task.key.item_id.as_deref()
@@ -1306,7 +1304,6 @@ impl TrackContentApp {
                 .zip(completed_at_ms)
                 .map(|(start, end)| (end - start).max(0)),
         };
-        let artifact_count = artifacts.len();
         let (operations, registered_artifacts) = Database::open()
             .and_then(|mut database| {
                 if artifacts.is_empty() {
@@ -1329,7 +1326,6 @@ impl TrackContentApp {
             receipt,
             operations,
             artifacts: registered_artifacts,
-            artifact_count,
         })
     }
     fn load_vectorize_preview(&mut self, ctx: &egui::Context) {

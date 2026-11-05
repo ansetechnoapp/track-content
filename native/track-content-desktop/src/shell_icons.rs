@@ -27,12 +27,10 @@ pub enum Icon {
     CollapseSidebar,
     ExpandSidebar,
     Bookmark,
-    ChevronUp,
     ChevronDown,
     Back,
     Forward,
     Refresh,
-    Warning,
     Close,
     Clear,
     Hide,
@@ -40,7 +38,6 @@ pub enum Icon {
     Stop,
     NewTab,
     Download,
-    Plus,
 }
 
 fn point(rect: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
@@ -450,12 +447,6 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             };
             line(painter, rect, points, stroke);
         }
-        Icon::ChevronUp => line(
-            painter,
-            rect,
-            &[(0.20, 0.65), (0.50, 0.35), (0.80, 0.65)],
-            stroke,
-        ),
         Icon::ChevronDown => line(
             painter,
             rect,
@@ -518,16 +509,6 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 ],
                 stroke,
             );
-        }
-        Icon::Warning => {
-            line(
-                painter,
-                rect,
-                &[(0.50, 0.12), (0.90, 0.83), (0.10, 0.83), (0.50, 0.12)],
-                stroke,
-            );
-            line(painter, rect, &[(0.50, 0.36), (0.50, 0.59)], stroke);
-            painter.circle_filled(point(rect, 0.50, 0.71), rect.width() * 0.035, color);
         }
         Icon::Close => {
             line(painter, rect, &[(0.25, 0.25), (0.75, 0.75)], stroke);
@@ -611,10 +592,6 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 &[(0.18, 0.65), (0.18, 0.84), (0.82, 0.84), (0.82, 0.65)],
                 stroke,
             );
-        }
-        Icon::Plus => {
-            line(painter, rect, &[(0.50, 0.18), (0.50, 0.82)], stroke);
-            line(painter, rect, &[(0.18, 0.50), (0.82, 0.50)], stroke);
         }
     }
 }
@@ -856,10 +833,4 @@ pub fn rail_button(
     paint(ui.painter(), icon_rect, icon, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tooltip));
     response.on_hover_text(tooltip)
-}
-
-pub fn inline(ui: &mut egui::Ui, icon: Icon, color: egui::Color32, tooltip: &str) {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(19.0, 19.0), egui::Sense::hover());
-    paint(ui.painter(), rect, icon, color);
-    response.on_hover_text(tooltip);
 }

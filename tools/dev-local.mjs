@@ -8,6 +8,7 @@ import path from "node:path";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { startDevelopmentRuntime } from "./dev-local-startup.mjs";
+import { DESKTOP_SESSION_PROBE_TIMEOUT_MS, desktopSessionProbeTimeoutMs } from "./desktop-session-probe-policy.mjs";
 
 const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
@@ -150,13 +151,14 @@ async function existingAppServerIsCompatible() {
   return true;
 }
 
-async function inspectDesktopSession(port, timeoutMs = 2500) {
+async function inspectDesktopSession(port, timeoutMs = DESKTOP_SESSION_PROBE_TIMEOUT_MS) {
   const controller = new AbortController();
   let timedOut = false;
+  const probeTimeoutMs = desktopSessionProbeTimeoutMs(timeoutMs);
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, Math.max(1, Math.min(2500, timeoutMs)));
+  }, probeTimeoutMs);
   try {
     const response = await fetch(`http://127.0.0.1:${port}/api/desktop/session`, {
       signal: controller.signal,
@@ -170,7 +172,7 @@ async function inspectDesktopSession(port, timeoutMs = 2500) {
     if (isCompatibleDesktopSession(payload)) return { compatible: true, diagnostic: null };
     return { compatible: false, diagnostic: desktopSessionPayloadFailure(payload) };
   } catch (error) {
-    if (timedOut) return { compatible: false, diagnostic: diagnostic("SESSION_PROBE_TIMEOUT", "session-probe", true, "Délai de la sonde locale dépassé (2,5 s).") };
+    if (timedOut) return { compatible: false, diagnostic: diagnostic("SESSION_PROBE_TIMEOUT", "session-probe", true, `Délai de la sonde locale dépassé (${probeTimeoutMs} ms).`) };
     const code = error?.cause?.code;
     if (code === "ECONNREFUSED") return { compatible: false, diagnostic: diagnostic("LOOPBACK_CONNECTION_REFUSED", "session-probe", true, "Connexion loopback refusée; le serveur n’écoute pas encore.") };
     if (code === "ECONNRESET") return { compatible: false, diagnostic: diagnostic("LOOPBACK_CONNECTION_RESET", "session-probe", true, "Connexion loopback interrompue pendant le démarrage.") };

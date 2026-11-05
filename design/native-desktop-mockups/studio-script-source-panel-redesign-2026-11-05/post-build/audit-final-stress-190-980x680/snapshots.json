@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\2e02dec0856c8fefa4f41dff217c6ee69de6744f892e397b9b36981817b4bafc\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": "stress",
+  "scriptSourceWidthOverridePoints": 190,
+  "selectedClipKind": null,
+  "executableSha256": "a39c0526ed8f385a5fb9478631e9fc04e06bb7a310e6d28a550e51dae7d3434c",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-Y0aEKv",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-script-source-panel-scenario-stress; no saved user project data",
+  "studioFixture": "script-source",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-text-audio-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-script-source-panel-redesign-2026-11-05\\post-build\\audit-final-stress-190-980x680\\editing-studio-text-audio-compact.png",
+      "sha256": "62ba964765de8af1084b1ff769315515d5505b96a992798a1d8897715f091d6a",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

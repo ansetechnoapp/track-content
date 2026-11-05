@@ -40,8 +40,7 @@ pub fn parse_offscreen_renderer_url(value: &str) -> Result<OffscreenRendererUrlC
     if value.len() > 2048 {
         return Err("URL CanvasRenderer trop longue.".into());
     }
-    let parsed = url::Url::parse(value)
-        .map_err(|_| "URL CanvasRenderer invalide.".to_owned())?;
+    let parsed = url::Url::parse(value).map_err(|_| "URL CanvasRenderer invalide.".to_owned())?;
     if parsed.scheme() != "http"
         || parsed.host_str() != Some("127.0.0.1")
         || parsed.port().is_none_or(|port| port == 0)
@@ -52,7 +51,10 @@ pub fn parse_offscreen_renderer_url(value: &str) -> Result<OffscreenRendererUrlC
         || parsed.password().is_some()
         || parsed.as_str() != value
     {
-        return Err("URL CanvasRenderer doit être une origine loopback canonique avec port explicite.".into());
+        return Err(
+            "URL CanvasRenderer doit être une origine loopback canonique avec port explicite."
+                .into(),
+        );
     }
 
     const QUERY_KEYS: [&str; 9] = [
@@ -86,7 +88,10 @@ pub fn parse_offscreen_renderer_url(value: &str) -> Result<OffscreenRendererUrlC
         && query.contains_key("renderer")
         && query.contains_key("action");
     let token = query.get("token").map(String::as_str).unwrap_or_default();
-    let project_id = query.get("projectId").map(String::as_str).unwrap_or_default();
+    let project_id = query
+        .get("projectId")
+        .map(String::as_str)
+        .unwrap_or_default();
     let run_id = query.get("runId").map(String::as_str).unwrap_or_default();
     if !studio_route && !canvas_route
         || token.len() != 48
@@ -200,6 +205,9 @@ mod tests {
         assert!(parse_offscreen_renderer_url(&valid.replace("127.0.0.1", "localhost")).is_err());
         assert!(parse_offscreen_renderer_url(&valid.replace(":17384", "")).is_err());
         assert!(parse_offscreen_renderer_url(&format!("{valid}&runId=run-2")).is_err());
-        assert!(parse_offscreen_renderer_url(&valid.replace("action=render", "action=render#fragment")).is_err());
+        assert!(
+            parse_offscreen_renderer_url(&valid.replace("action=render", "action=render#fragment"))
+                .is_err()
+        );
     }
 }

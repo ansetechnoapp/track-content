@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -38,8 +39,32 @@ pub fn run_scheduled_media_command(
     args: &[String],
     max_output_bytes: usize,
 ) -> Result<ScheduledMediaOutput, String> {
+    run_scheduled_media_command_inner(program, args, max_output_bytes, None)
+}
+
+/// Run a scheduled FFmpeg/FFprobe command that can be stopped by its caller.
+/// The cancellation flag is checked while waiting for the shared resource
+/// lease and while the supervised process is running.
+pub fn run_scheduled_media_command_cancellable(
+    program: &str,
+    args: &[String],
+    max_output_bytes: usize,
+    cancelled: &AtomicBool,
+) -> Result<ScheduledMediaOutput, String> {
+    run_scheduled_media_command_inner(program, args, max_output_bytes, Some(cancelled))
+}
+
+fn run_scheduled_media_command_inner(
+    program: &str,
+    args: &[String],
+    max_output_bytes: usize,
+    cancelled: Option<&AtomicBool>,
+) -> Result<ScheduledMediaOutput, String> {
     if !matches!(program, "ffmpeg" | "ffprobe") {
         return Err("Le scheduler du Studio n’accepte que FFmpeg et FFprobe.".into());
+    }
+    if cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Acquire)) {
+        return Err("La commande média a été annulée.".into());
     }
     let executable = std::env::current_exe()
         .map_err(|error| format!("Impossible de localiser le worker natif : {error}"))?;
@@ -90,14 +115,7 @@ pub fn run_scheduled_media_command(
             command.env("PATH", path);
         }
     }
-    let output = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|error| {
-            format!("Impossible de demander un bail média au scheduler partagé : {error}")
-        })?;
+    let output = run_scheduled_command(&mut command, max_output_bytes, cancelled)?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr)
             .trim()
@@ -145,6 +163,120 @@ pub fn run_scheduled_media_command(
         stdout: decode("stdout")?,
         stderr: decode("stderr")?,
     })
+}
+
+fn run_scheduled_command(
+    command: &mut Command,
+    max_output_bytes: usize,
+    cancelled: Option<&AtomicBool>,
+) -> Result<std::process::Output, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            format!("Impossible de demander un bail média au scheduler partagé : {error}")
+        })?;
+    let Some(stdout) = child.stdout.take() else {
+        terminate_scheduled_process(&mut child, None, None);
+        return Err("La sortie du scheduler média n’a pas pu être capturée.".into());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        terminate_scheduled_process(&mut child, None, None);
+        return Err("Le journal du scheduler média n’a pas pu être capturé.".into());
+    };
+    let response_limit = max_output_bytes.saturating_mul(2).saturating_add(64 * 1024);
+    let stdout_reader = thread::spawn(move || read_bounded(stdout, response_limit));
+    let stderr_reader = thread::spawn(move || read_bounded(stderr, 64 * 1024));
+
+    let status = loop {
+        if cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Acquire)) {
+            terminate_scheduled_process(&mut child, Some(stdout_reader), Some(stderr_reader));
+            return Err("La commande média a été annulée.".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                terminate_scheduled_process(&mut child, Some(stdout_reader), Some(stderr_reader));
+                return Err(format!("Impossible de suivre le scheduler média : {error}"));
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+
+    let stdout = stdout_reader
+        .join()
+        .map_err(|_| "La lecture du scheduler média a été interrompue.".to_owned())?
+        .map_err(|error| format!("Impossible de lire la réponse du scheduler média : {error}"))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| "La lecture du journal média a été interrompue.".to_owned())?
+        .map_err(|error| format!("Impossible de lire le journal du scheduler média : {error}"))?;
+    if stdout.1 {
+        return Err("La réponse JSON du scheduler média dépasse sa limite de sécurité.".into());
+    }
+    let mut stderr_bytes = stderr.0;
+    if stderr.1 {
+        stderr_bytes.extend_from_slice(b"\n[Journal du scheduler tronque]");
+    }
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.0,
+        stderr: stderr_bytes,
+    })
+}
+
+fn terminate_scheduled_process(
+    child: &mut std::process::Child,
+    stdout_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
+    stderr_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
+) {
+    if child.try_wait().ok().flatten().is_none() {
+        #[cfg(windows)]
+        {
+            let mut command = Command::new("taskkill.exe");
+            hide_background_console(&mut command);
+            let process_id = child.id().to_string();
+            let stopped_tree = command
+                .args(["/PID"])
+                .arg(process_id)
+                .args(["/T", "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            if !stopped_tree {
+                let _ = child.kill();
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            #[cfg(unix)]
+            {
+                let stopped_tree = i32::try_from(child.id()).is_ok_and(|process_id| {
+                    // The child was started in its own process group; a negative
+                    // PID sends SIGKILL to that group and every inherited child.
+                    unsafe { libc::kill(-process_id, libc::SIGKILL) == 0 }
+                });
+                if !stopped_tree {
+                    let _ = child.kill();
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+    }
+    for reader in [stdout_reader, stderr_reader].into_iter().flatten() {
+        let _ = reader.join();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

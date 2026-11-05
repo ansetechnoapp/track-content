@@ -81,14 +81,6 @@ impl CreativeCostProfile {
         }
     }
 
-    pub fn max_active_motion_render_nodes(self) -> usize {
-        match self {
-            Self::Light => 192,
-            Self::Balanced => 512,
-            Self::Cinematic => 1_024,
-        }
-    }
-
     pub fn max_depth_text_layers(self) -> usize {
         match self {
             Self::Light => 2,
@@ -117,16 +109,6 @@ impl MotionElementKind {
         Self::Accent,
         Self::DepthText,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Frame => "Cadre",
-            Self::Badge => "Badge",
-            Self::Checklist => "Liste",
-            Self::Accent => "Accent graphique",
-            Self::DepthText => "Texte en profondeur",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -679,6 +661,7 @@ pub fn engine_supports_element(engine: CompositionRenderEngine, kind: MotionElem
         .contains(&kind)
 }
 
+#[cfg(test)]
 pub fn engine_supports_feature(engine: CompositionRenderEngine, feature: &str) -> bool {
     engine_capabilities(engine)
         .features

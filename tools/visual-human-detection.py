@@ -13,9 +13,11 @@ import argparse
 import json
 import math
 import os
+import queue
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 from typing import Iterable
 
@@ -32,6 +34,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--confidence", type=float, default=0.42)
     parser.add_argument("--padding", type=float, default=0.75)
     parser.add_argument("--merge-gap", type=float, default=1.25)
+    parser.add_argument("--start-time", type=float, default=0.0)
+    parser.add_argument("--duration", type=float, default=None)
     parser.add_argument("--json", type=Path, required=True)
     return parser.parse_args()
 
@@ -71,7 +75,7 @@ def run_probe(ffmpeg: str, video: Path) -> tuple[float, int, int, float]:
     return duration, width, height, source_fps
 
 
-def frame_reader(ffmpeg: str, video: Path, sample_fps: float, size: int) -> tuple[subprocess.Popen[bytes], int]:
+def frame_reader(ffmpeg: str, video: Path, sample_fps: float, size: int, start_time: float, duration: float) -> tuple[subprocess.Popen[bytes], int]:
     # The model is exported with a fixed 640x640 input. Padding is done by
     # FFmpeg, which is faster and avoids a full-resolution frame in Python.
     filter_graph = f"fps={sample_fps:g},scale={size}:{size}:force_original_aspect_ratio=decrease,pad={size}:{size}:(ow-iw)/2:(oh-ih)/2:color=gray"
@@ -81,8 +85,12 @@ def frame_reader(ffmpeg: str, video: Path, sample_fps: float, size: int) -> tupl
             "-hide_banner",
             "-loglevel",
             "error",
+            "-ss",
+            f"{start_time:.6f}",
             "-i",
             str(video),
+            "-t",
+            f"{duration:.6f}",
             "-an",
             "-sn",
             "-dn",
@@ -118,6 +126,59 @@ def read_frames(process: subprocess.Popen[bytes], frame_bytes: int) -> Iterable[
         if remaining:
             raise RuntimeError("FFmpeg a produit une image vidéo incomplète.")
         yield b"".join(chunks)
+
+
+def read_frames_with_timeout(
+    process: subprocess.Popen[bytes], frame_bytes: int, timeout_seconds: float = 120.0
+) -> Iterable[bytes]:
+    """Read frames without letting a stalled FFmpeg pipe block the UI forever."""
+    events: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=1)
+    stopped = threading.Event()
+
+    def publish(event: tuple[str, object]) -> bool:
+        while not stopped.is_set():
+            try:
+                events.put(event, timeout=0.25)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def produce() -> None:
+        try:
+            for frame in read_frames(process, frame_bytes):
+                if not publish(("frame", frame)):
+                    return
+        except Exception as error:
+            publish(("error", error))
+        finally:
+            publish(("end", None))
+
+    reader = threading.Thread(target=produce, name="visual-frame-reader", daemon=True)
+    reader.start()
+    try:
+        while True:
+            try:
+                kind, value = events.get(timeout=timeout_seconds)
+            except queue.Empty as error:
+                process.kill()
+                raise TimeoutError(
+                    f"FFmpeg n’a produit aucune image depuis {timeout_seconds:.0f} secondes."
+                ) from error
+            if kind == "frame":
+                if not isinstance(value, bytes):
+                    raise RuntimeError("Le lecteur FFmpeg a transmis une image invalide.")
+                yield value
+            elif kind == "error":
+                process.kill()
+                if isinstance(value, BaseException):
+                    raise value
+                raise RuntimeError("Le lecteur FFmpeg s’est arrêté avec une erreur inconnue.")
+            else:
+                return
+    finally:
+        stopped.set()
+        reader.join(timeout=5)
 
 
 def create_session(model: Path) -> tuple[ort.InferenceSession, int]:
@@ -177,13 +238,28 @@ def main() -> int:
 
     started = time.perf_counter()
     duration, width, height, source_fps = run_probe(args.ffmpeg, args.video)
+    if not math.isfinite(args.start_time) or args.start_time < 0 or args.start_time >= duration:
+        raise ValueError("--start-time doit se trouver dans la durée de la vidéo.")
+    requested_duration = args.duration if args.duration is not None else duration - args.start_time
+    if not math.isfinite(requested_duration) or requested_duration <= 0:
+        raise ValueError("--duration doit être supérieur à zéro.")
+    if args.start_time + requested_duration > duration + 0.5:
+        raise ValueError("La plage demandée dépasse la durée de la vidéo.")
+    analysis_duration = min(requested_duration, duration - args.start_time)
     session, size = create_session(args.model)
-    process, frame_bytes = frame_reader(args.ffmpeg, args.video, args.sample_fps, size)
-    expected = max(1, math.ceil(duration * args.sample_fps))
+    process, frame_bytes = frame_reader(
+        args.ffmpeg,
+        args.video,
+        args.sample_fps,
+        size,
+        args.start_time,
+        analysis_duration,
+    )
+    expected = max(1, math.ceil(analysis_duration * args.sample_fps - 1e-9))
     detections: list[dict[str, float]] = []
     processed = 0
     try:
-        for index, frame in enumerate(read_frames(process, frame_bytes)):
+        for index, frame in enumerate(read_frames_with_timeout(process, frame_bytes)):
             processed = index + 1
             score = person_score(session, frame, size)
             if score >= args.confidence:
@@ -193,16 +269,26 @@ def main() -> int:
     finally:
         if process.stdout is not None:
             process.stdout.close()
-        process.wait(timeout=30)
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
     if process.returncode != 0:
         details = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
         raise RuntimeError(f"FFmpeg a échoué pendant l'analyse visuelle : {details[-500:]}")
+    if processed == 0:
+        raise RuntimeError("FFmpeg n'a décodé aucune image exploitable pour la détection visuelle.")
+    if processed < expected:
+        raise RuntimeError(
+            f"FFmpeg n'a couvert qu'une partie du clip pour la détection visuelle ({processed}/{expected} images)."
+        )
 
     result = {
         "schema": "visual-human-v1",
         "video": str(args.video),
         "model": str(args.model),
-        "duration": round(duration, 3),
+        "duration": round(analysis_duration, 3),
         "width": width,
         "height": height,
         "sourceFps": source_fps,
@@ -211,7 +297,7 @@ def main() -> int:
         "positiveCount": len(detections),
         "confidenceThreshold": args.confidence,
         "detections": detections,
-        "ranges": merge_ranges(detections, duration, args.sample_fps, args.padding, args.merge_gap),
+        "ranges": merge_ranges(detections, analysis_duration, args.sample_fps, args.padding, args.merge_gap),
         "elapsedSeconds": round(time.perf_counter() - started, 3),
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)

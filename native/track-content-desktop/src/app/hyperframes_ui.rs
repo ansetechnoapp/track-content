@@ -1110,7 +1110,7 @@ impl TrackContentApp {
         ui.label("Rend la composition du dossier canonique du projet actif · piste audio conservée quand elle existe · aucun téléchargement au lancement.");
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Démo de référence").strong());
-            ui.small("Ressource fournie avec le module · 10 s · 1080 × 1920 · 30 fps");
+            ui.small("Vidéo de référence facultative · 10 s · 1080 × 1920 · 30 fps");
             ui.label(
                     "La démo est indépendante du projet actif. Tu peux la lire ou exporter ses fichiers d’origine.",
                 );

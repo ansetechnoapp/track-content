@@ -136,7 +136,6 @@ enum MotionIoOutput {
         request_sha256: String,
     },
     MediaImported {
-        kind: String,
         asset: crate::motion::MotionAssetRef,
         snapshot: crate::motion::MotionSnapshot,
     },
@@ -1019,11 +1018,7 @@ impl TrackContentApp {
                     }),
                 );
             }
-            MotionIoOutput::MediaImported {
-                kind: _,
-                asset,
-                snapshot,
-            } => {
+            MotionIoOutput::MediaImported { asset, snapshot } => {
                 if context.snapshot_generation != self.workspaces.motion_io.snapshot_generation {
                     self.workspaces.motion_workspace.notice = Some(
                         "Le média a été importé, mais le brouillon a changé pendant la copie; le résultat courant a été conservé.".to_owned(),
@@ -1263,11 +1258,7 @@ fn execute_motion_io_job(
                 &format!("motion-snapshot:{}", context.project_id),
                 &serialized,
             )?;
-            Ok(MotionIoOutput::MediaImported {
-                kind,
-                asset,
-                snapshot,
-            })
+            Ok(MotionIoOutput::MediaImported { asset, snapshot })
         }
         MotionIoJob::ProcessPreflightRun { run } => process_motion_preflight_run(&run),
         MotionIoJob::ProcessRenderRun { run, draft_id } => {

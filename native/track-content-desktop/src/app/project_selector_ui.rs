@@ -431,6 +431,7 @@ pub(super) fn active_project_sidebar(
     }
 }
 
+#[cfg(not(windows))]
 pub(super) fn active_project_selector(
     ui: &mut egui::Ui,
     projects: &[crate::storage::ProjectRegistryProjection],

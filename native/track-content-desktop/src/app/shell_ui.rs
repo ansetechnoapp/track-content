@@ -793,6 +793,7 @@ impl TrackContentApp {
         self.mark_layout_preferences_dirty();
     }
 
+    #[cfg(test)]
     pub(super) fn toggle_tools_status_panel(&mut self) {
         let show_status = !self.workspaces.tools_web_workspace.header_visible();
         self.workspaces.tools_web_workspace.toggle_header();

@@ -5,7 +5,8 @@ use std::path::PathBuf;
 #[path = "../../src/offscreen_renderer_contract.rs"]
 #[allow(dead_code)] // The CEF runtime consumes this shared contract; Desktop compiles it here too.
 mod offscreen_renderer_contract;
-#[allow(unused_imports)] // These exports are consumed by the CEF runtime build of this shared file.
+#[allow(unused_imports)]
+// These exports are consumed by the CEF runtime build of this shared file.
 pub use offscreen_renderer_contract::{
     OffscreenRendererRoute, OffscreenRendererUrlClaims, parse_offscreen_renderer_url,
 };
@@ -13,7 +14,7 @@ pub use offscreen_renderer_contract::{
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 pub type PageId = i32;
 
 fn is_false(value: &bool) -> bool {
@@ -268,7 +269,7 @@ mod tests {
         assert_eq!(value["bounds"]["occlusion"]["x"], 900);
         assert_eq!(value["bounds"]["local_tools_menu_open"], true);
         assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
-        assert_eq!(PROTOCOL_VERSION, 8);
+        assert_eq!(PROTOCOL_VERSION, 9);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -281,6 +282,21 @@ mod tests {
     }
 
     #[test]
+    fn download_start_carries_its_page_and_start_time() {
+        let event = Event::DownloadStarted {
+            filename: "flow-fixture.png".to_owned(),
+            page_id: 12,
+            page_url: "https://flow.google/project/current".to_owned(),
+            started_at_us: 123_456,
+        };
+        let value = serde_json::to_value(event).expect("encode download start");
+        assert_eq!(value["event"], "download_started");
+        assert_eq!(value["page_id"], 12);
+        assert_eq!(value["page_url"], "https://flow.google/project/current");
+        assert_eq!(value["started_at_us"], 123_456);
+    }
+
+    #[test]
     fn renderer_authorization_command_and_ack_keep_all_correlation_ids() {
         let command = Command::SetOffscreenRendererAuthorization {
             request_id: "123e4567-e89b-12d3-a456-426614174000".into(),
@@ -290,9 +306,15 @@ mod tests {
         };
         let command = serde_json::to_value(command).expect("encode authorization command");
         assert_eq!(command["command"], "set_offscreen_renderer_authorization");
-        assert_eq!(command["request_id"], "123e4567-e89b-12d3-a456-426614174000");
+        assert_eq!(
+            command["request_id"],
+            "123e4567-e89b-12d3-a456-426614174000"
+        );
         assert_eq!(command["lease_id"], "123e4567-e89b-12d3-a456-426614174001");
-        assert_eq!(command["owner_run_id"], "agent_run.123e4567-e89b-12d3-a456-426614174000");
+        assert_eq!(
+            command["owner_run_id"],
+            "agent_run.123e4567-e89b-12d3-a456-426614174000"
+        );
         assert!(command["url"].as_str().is_some());
 
         let event = Event::OffscreenRendererAuthorizationResult {
@@ -502,6 +524,12 @@ pub enum Event {
     },
     DownloadStarted {
         filename: String,
+        #[serde(default)]
+        page_id: PageId,
+        #[serde(default)]
+        page_url: String,
+        #[serde(default)]
+        started_at_us: i64,
     },
     DownloadRejected {
         filename: String,

@@ -210,7 +210,6 @@ pub struct Workspace {
     pub session: Option<Session>,
     pub last_poll: Option<Instant>,
     pub last_state: Value,
-    pub draft: String,
     pub messages: Vec<Value>,
     pub cursor: i64,
     pub error: Option<String>,
@@ -227,8 +226,6 @@ pub struct Workspace {
     pub injected_this_frame: bool,
     pub input_started: bool,
     pub viewport: [f32; 3],
-    pub request_rect: Option<[f32; 4]>,
-    pub send_rect: Option<[f32; 4]>,
 }
 
 impl Workspace {

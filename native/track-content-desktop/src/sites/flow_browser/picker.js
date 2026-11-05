@@ -1,9 +1,9 @@
 // Executed only after the user activates media controls, outside Google sign-in.
-(function (command, projectToken, retainedSelectionIndexes) {
+(function (command, pageToken, retainedSelectionIndexes) {
   "use strict";
   const key = "__trackContentMediaPickerV1";
   const old = globalThis[key];
-  if (command === "stop" || (old && old.projectToken !== projectToken)) {
+  if (command === "stop" || (old && old.pageToken !== pageToken)) {
     if (old) old.stop();
     delete globalThis[key];
     if (command === "stop") return { active: false, items: [], page: location.href };
@@ -17,7 +17,13 @@
     if (!/^https?:$/.test(location.protocol) || location.hostname === "accounts.google.com") {
       throw new Error("Media selection is unavailable on sign-in pages.");
     }
-    const state = { projectToken, page: location.href, active: false,
+    const selectionEpoch = (() => {
+      try {
+        if (typeof crypto?.randomUUID === "function") return crypto.randomUUID();
+      } catch {}
+      return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    })();
+    const state = { pageToken, page: location.href, selectionEpoch, active: false,
       items: new Map(), marks: new Map(), nextSelectionIndex: 1 };
     const badge = document.createElement("div");
     badge.textContent = "Track Content · clique sur les médias à importer · 0 sélection";
@@ -90,8 +96,10 @@
           offset: item.node.style.outlineOffset });
         item.node.style.outline = "4px solid #d8f97d";
         item.node.style.outlineOffset = "-4px";
+        const selectionIndex = state.nextSelectionIndex++;
         state.items.set(item.url, { url: item.url, scheme: item.scheme,
-          selection_index: state.nextSelectionIndex++, kind: item.kind,
+          selection_index: selectionIndex,
+          selection_id: `${state.selectionEpoch}:${selectionIndex}`, kind: item.kind,
           width: item.width, height: item.height, name: item.name.slice(0, 160) });
       }
       badge.textContent = "Track Content · " + state.items.size + " média(s) sélectionné(s)";
@@ -217,6 +225,7 @@
       url: item.scheme === "http" || item.scheme === "https" ? item.url : "",
       source_scheme: item.scheme,
       selection_index: item.selection_index,
+      selection_id: item.selection_id,
       kind: item.kind,
       width: item.width,
       height: item.height,

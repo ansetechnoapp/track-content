@@ -30,10 +30,14 @@ if (-not [string]::IsNullOrWhiteSpace($SourceRoot)) {
         if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $sourceFile) -PathType Leaf)) { throw "Snapshot source incomplet : $sourceFile" }
     }
 }
-$embeddedBuildAssets = @('public/demos/hyperframes-lab.mp4', 'public/demos/hyperframes-lab.webm', 'public/demos/hyperframes-lab.vtt',
-    'public/demos/stickman-mocap-5s.mp4', 'public/demos/stickman-mocap-5s.json') +
+$requiredBuildAssets = @('public/demos/hyperframes-lab.vtt', 'public/demos/stickman-mocap-5s.json') +
     @(1..9 | ForEach-Object { 'public/demos/stickman-mocap-5s-poses/pose-{0:d2}.png' -f $_ })
-foreach ($asset in $embeddedBuildAssets) {
+# Only explicitly declared demo resources belong in the distribution. Other
+# files in public/demos can be user previews or project outputs.
+$optionalVideoAssets = @('public/demos/hyperframes-lab.mp4', 'public/demos/hyperframes-lab.webm',
+    'public/demos/stickman-mocap-5s.mp4')
+$embeddedBuildAssets = @($requiredBuildAssets)
+foreach ($asset in $requiredBuildAssets) {
     if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $asset) -PathType Leaf)) { throw "Ressource intégrée Rust absente du snapshot source : $asset" }
 }
 if ([string]::IsNullOrWhiteSpace($ModelRoot)) { $ModelRoot = Join-Path $repoRoot 'models' }
@@ -90,12 +94,12 @@ foreach ($cefFile in $cefFiles) {
 }
 $cefManifestPath = Join-Path $cefRuntimeRoot 'runtime.json'
 $cefManifest = Get-Content -LiteralPath $cefManifestPath -Raw | ConvertFrom-Json
-if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 8 -or
+if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 9 -or
     $cefManifest.cef -ne $cefVersion -or $cefManifest.chromium -ne '154.0.8037.98' -or
     $cefManifest.architecture -ne 'x64' -or $cefManifest.sandbox -ne 'cef_bootstrap' -or
     $cefManifest.proprietary_codecs -ne $true -or $cefManifest.ffmpeg_branding -ne 'Chrome' -or
     ([string]$cefManifest.cef_distribution) -notlike 'cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal*') {
-    throw "Manifeste CEF incompatible : protocole 8, runtime schema 2 et codecs H.264/AAC requis dans $cefManifestPath."
+    throw "Manifeste CEF incompatible : protocole 9, runtime schema 2 et codecs H.264/AAC requis dans $cefManifestPath."
 }
 foreach ($cefName in @('track-content-browser.exe', 'track-content-browser.dll', 'libcef.dll')) {
     $expectedHash = [string]$cefManifest.files.$cefName
@@ -125,8 +129,8 @@ $nodeVersion = (& $node --version | Out-String).Trim().TrimStart('v')
 if ($LASTEXITCODE -ne 0 -or [version]$nodeVersion -lt [version]'22.13') { throw "Node 22.13 ou plus récent est requis; version runtime : $nodeVersion" }
 $bunVersion = (& $bun --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($bunVersion)) { throw 'Bun doit pouvoir exécuter les scripts qui le déclarent dans le registre.' }
-$pythonCheck = & $python -c 'import vtracer, PIL; print(PIL.__version__)' 2>&1
-if ($LASTEXITCODE -ne 0 -or ($pythonCheck -join "`n") -notmatch '\b\d+\.\d+\.\d+\b') { throw "Le runtime Python doit importer vtracer et Pillow : $($pythonCheck -join ' ')" }
+$pythonCheck = & $python -c 'import vtracer, PIL, numpy, onnxruntime, flatbuffers, packaging, google.protobuf; print(PIL.__version__, numpy.__version__, onnxruntime.__version__)' 2>&1
+if ($LASTEXITCODE -ne 0 -or ($pythonCheck -join "`n") -notmatch '\b\d+\.\d+\.\d+\b') { throw "Le runtime Python doit importer VTracer, Pillow, NumPy et ONNX Runtime : $($pythonCheck -join ' ')" }
 $ffmpegEncoders = & $ffmpeg -hide_banner -encoders 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0 -or $ffmpegEncoders -notmatch 'libopenh264|libx264') { throw 'FFmpeg doit exposer au moins un encodeur H.264 pris en charge (libopenh264 ou libx264).' }
 $hyperframes = Get-Content -LiteralPath $hyperframesPackage -Raw | ConvertFrom-Json
@@ -228,11 +232,37 @@ try {
         Write-Output "Archive précédente conservée comme fichier partiel : $preservedArchive"
     }
     if ([string]::IsNullOrWhiteSpace($ResumeStagingRoot)) { New-Item -ItemType Directory -Path $stage | Out-Null }
-    foreach ($asset in $embeddedBuildAssets) {
+    $embeddedBuildAssets = @($requiredBuildAssets)
+    foreach ($asset in $requiredBuildAssets) {
         $assetDestination = Join-Path $stage $asset
         New-Item -ItemType Directory -Path (Split-Path -Parent $assetDestination) -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $repoRoot $asset) -Destination $assetDestination
     }
+    foreach ($asset in $optionalVideoAssets) {
+        $assetSource = Join-Path $repoRoot $asset
+        $assetDestination = Join-Path $stage $asset
+        if (Test-Path -LiteralPath $assetSource -PathType Leaf) {
+            $assetInfo = Get-Item -LiteralPath $assetSource -Force
+            if ($assetInfo.LinkType -or ($assetInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Write-Warning "Vidéo facultative ignorée car elle est un lien : $asset"
+            } else {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $assetDestination) -Force | Out-Null
+                Copy-Item -LiteralPath $assetSource -Destination $assetDestination
+            }
+        }
+        if (Test-Path -LiteralPath $assetDestination -PathType Leaf) { $embeddedBuildAssets += $asset }
+    }
+    $stagedDemoRoot = Join-Path $stage 'public/demos'
+    if (Test-Path -LiteralPath $stagedDemoRoot -PathType Container) {
+        $stagedDemoRootFull = [IO.Path]::GetFullPath($stagedDemoRoot).TrimEnd('\') + '\'
+        foreach ($video in @(Get-ChildItem -LiteralPath $stagedDemoRoot -Recurse -File | Where-Object { $_.Extension.ToLowerInvariant() -in @('.mp4', '.webm') })) {
+            $relativeVideo = 'public/demos/' + $video.FullName.Substring($stagedDemoRootFull.Length).Replace('\', '/')
+            if ($optionalVideoAssets -notcontains $relativeVideo) {
+                throw "Vidéo non déclarée dans le staging repris : $relativeVideo. Choisir un staging vérifié sans sortie de projet."
+            }
+        }
+    }
+    $embeddedBuildAssets = @($embeddedBuildAssets | Select-Object -Unique)
     Copy-Tree (Join-Path $repoRoot 'tools') (Join-Path $stage 'tools')
     Copy-Tree (Join-Path $repoRoot 'app/domain') (Join-Path $stage 'app/domain')
     New-Item -ItemType Directory -Path (Join-Path $stage 'models') -Force | Out-Null
@@ -449,7 +479,9 @@ try {
         'tools/capcut-append-transaction-service.mjs',
         'tools/capcut-control-service.mjs',
         'tools/capcut-project-service.mjs',
-        'tools/speech-removal-server.mjs', 'tools/capcut_split.py', 'tools/capcut_adapters.py', 'tools/tts-voice-catalog.mjs',
+        'tools/speech-removal-server.mjs', 'tools/speech-composition-runner.mjs', 'tools/speech-composition-analysis.mjs',
+        'tools/speech-detection.mjs', 'tools/visual-human-detection.mjs', 'tools/visual-human-detection.py', 'tools/models/yolov8n.onnx',
+        'tools/capcut_split.py', 'tools/capcut_adapters.py', 'tools/tts-voice-catalog.mjs',
         'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs',
         'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs',
         'native/track-content-desktop/packaging/test-hyperframes-render.test.mjs',

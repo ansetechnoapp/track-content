@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+  <svg xmlns="http://www.w3.org/2000/svg" width="384" height="504" viewBox="0 0 384 504" font-family="Arial, sans-serif">
+    <defs>
+      <clipPath id="list-clip"><rect x="4" y="102" width="373" height="394" /></clipPath>
+    </defs>
+    <rect width="384" height="504" fill="#1B1B1F" />
+    <rect x="0.5" y="0.5" width="383" height="503" fill="none" stroke="#2C2C34" />
+
+    <rect x="6" y="6" width="302" height="40" fill="#222228" />
+    <text x="50.5" y="31" fill="#40CCD2" font-size="11" text-anchor="middle">Séquences</text>
+    <text x="142.5" y="31" fill="#D8DADB" font-size="11" text-anchor="middle">Médias</text>
+    <text x="249" y="31" fill="#D8DADB" font-size="11" text-anchor="middle">Bibliothèque</text>
+    <rect x="6" y="43" width="89" height="2" fill="#00C1CD" />
+
+    <text x="8" y="68" fill="#00C1CD" font-size="12" font-weight="700" letter-spacing="0.35">ORDRE NARRATIF</text>
+    <text x="8" y="88" fill="#C0C2C4" font-size="10.5">Glisse vers la timeline ou réordonne ici; les liens suivent leur plan.</text>
+
+    
+
+    <g clip-path="url(#list-clip)">
+    <g>
+      <rect x="8" y="108" width="366" height="44" rx="6" fill="#24242A" stroke="#2C2C34" stroke-width="0.8" />
+      <text x="20" y="125" fill="#00C1CD" font-size="12" font-weight="700">04</text>
+      <text x="47" y="125" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="125" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="125" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="142" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="142" fill="#E4E8E8" font-size="10.5">45.73 s</text>
+      <text x="108" y="142" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="142" fill="#E4E8E8" font-size="10.5">3.00 s</text>
+      <rect x="320" y="116" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="116" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <text x="333" y="134" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="134" fill="#C4C7C8" font-size="13" text-anchor="middle">↓</text>
+    </g>
+
+    <g>
+      <rect x="8" y="156" width="366" height="44" rx="6" fill="#24242A" stroke="#2C2C34" stroke-width="0.8" />
+      <text x="20" y="173" fill="#00C1CD" font-size="12" font-weight="700">05</text>
+      <text x="47" y="173" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="173" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="173" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="190" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="190" fill="#E4E8E8" font-size="10.5">48.73 s</text>
+      <text x="108" y="190" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="190" fill="#E4E8E8" font-size="10.5">3.00 s</text>
+      <rect x="320" y="164" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="164" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <text x="333" y="182" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="182" fill="#C4C7C8" font-size="13" text-anchor="middle">↓</text>
+    </g>
+
+    <g>
+      <rect x="8" y="204" width="366" height="44" rx="6" fill="#24242A" stroke="#2C2C34" stroke-width="0.8" />
+      <text x="20" y="221" fill="#00C1CD" font-size="12" font-weight="700">06</text>
+      <text x="47" y="221" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="221" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="221" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="238" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="238" fill="#E4E8E8" font-size="10.5">51.73 s</text>
+      <text x="108" y="238" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="238" fill="#E4E8E8" font-size="10.5">3.00 s</text>
+      <rect x="320" y="212" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="212" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <text x="333" y="230" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="230" fill="#C4C7C8" font-size="13" text-anchor="middle">↓</text>
+    </g>
+
+    <g>
+      <rect x="8" y="252" width="366" height="44" rx="6" fill="#24242A" stroke="#2C2C34" stroke-width="0.8" />
+      <text x="20" y="269" fill="#00C1CD" font-size="12" font-weight="700">07</text>
+      <text x="47" y="269" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="269" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="269" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="286" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="286" fill="#E4E8E8" font-size="10.5">54.73 s</text>
+      <text x="108" y="286" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="286" fill="#E4E8E8" font-size="10.5">3.00 s</text>
+      <rect x="320" y="260" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="260" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <text x="333" y="278" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="278" fill="#C4C7C8" font-size="13" text-anchor="middle">↓</text>
+    </g>
+
+    <g>
+      <rect x="8" y="300" width="366" height="44" rx="6" fill="#24242A" stroke="#2C2C34" stroke-width="0.8" />
+      <text x="20" y="317" fill="#00C1CD" font-size="12" font-weight="700">08</text>
+      <text x="47" y="317" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="317" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="317" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="334" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="334" fill="#E4E8E8" font-size="10.5">57.73 s</text>
+      <text x="108" y="334" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="334" fill="#E4E8E8" font-size="10.5">3.00 s</text>
+      <rect x="320" y="308" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="308" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <text x="333" y="326" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="326" fill="#C4C7C8" font-size="13" text-anchor="middle">↓</text>
+    </g>
+
+    <g>
+      <rect x="8" y="348" width="366" height="44" rx="6" fill="#25252C" stroke="#00C1CD" stroke-width="1.2" />
+      <text x="20" y="365" fill="#00C1CD" font-size="12" font-weight="700">09</text>
+      <text x="47" y="365" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="365" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="365" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="382" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="382" fill="#E4E8E8" font-size="10.5">60.73 s</text>
+      <text x="108" y="382" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="382" fill="#E4E8E8" font-size="10.5">3.00 s</text>
+      <rect x="320" y="356" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="356" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <text x="333" y="374" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="374" fill="#C4C7C8" font-size="13" text-anchor="middle">↓</text>
+    </g>
+
+    <g>
+      <rect x="8" y="396" width="366" height="44" rx="6" fill="#24242A" stroke="#2C2C34" stroke-width="0.8" />
+      <text x="20" y="413" fill="#00C1CD" font-size="12" font-weight="700">10</text>
+      <text x="47" y="413" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="413" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="413" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="430" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="430" fill="#E4E8E8" font-size="10.5">63.73 s</text>
+      <text x="108" y="430" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="430" fill="#E4E8E8" font-size="10.5">1.77 s</text>
+      <rect x="320" y="404" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="404" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <text x="333" y="422" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="422" fill="#C4C7C8" font-size="13" text-anchor="middle">↓</text>
+    </g>
+
+    <g>
+      <rect x="8" y="444" width="366" height="44" rx="6" fill="#24242A" stroke="#2C2C34" stroke-width="0.8" />
+      <text x="20" y="461" fill="#00C1CD" font-size="12" font-weight="700">11</text>
+      <text x="47" y="461" fill="#00C1CD" font-size="10.5" font-weight="700">VIDÉO</text>
+      <text x="82" y="461" fill="#96969E" font-size="10">·</text>
+      <text x="94" y="461" fill="#E4E8E8" font-size="12" font-weight="600">eca316e-c900-4836-b8de-cc84470428…</text>
+      <text x="20" y="478" fill="#96969E" font-size="9.5" font-weight="600">DÉBUT</text>
+      <text x="57" y="478" fill="#E4E8E8" font-size="10.5">65.49 s</text>
+      <text x="108" y="478" fill="#96969E" font-size="9.5" font-weight="600">DURÉE</text>
+      <text x="152" y="478" fill="#E4E8E8" font-size="10.5">0.52 s</text>
+      <rect x="320" y="452" width="26" height="28" rx="5" fill="#2B2C33" stroke="#41424B" />
+      <rect x="350" y="452" width="26" height="28" rx="5" fill="#25262B" stroke="#303139" />
+      <text x="333" y="470" fill="#C4C7C8" font-size="13" text-anchor="middle">↑</text>
+      <text x="363" y="470" fill="#6C6F76" font-size="13" text-anchor="middle">↓</text>
+    </g></g>
+    <rect x="379" y="102" width="2" height="394" rx="1" fill="#282930" />
+    <rect x="379" y="209.5" width="2" height="286.5" rx="1" fill="#74777E" />
+  </svg>

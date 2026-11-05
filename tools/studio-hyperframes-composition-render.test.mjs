@@ -2,8 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
 import { makeSceneHtml } from "./studio-hyperframes-scene.mjs";
+import { validateVideoFitModes } from "./studio-hyperframes-composition-render.mjs";
 
 const urlFor = (assetId) => "http://127.0.0.1:45231/asset/" + encodeURIComponent(assetId) + "?token=local-test";
+
+test("HyperFrames fit-mode maps reject null, unknown, and orphan clip entries", () => {
+  assert.deepEqual(validateVideoFitModes(undefined, [{ clip_id: "video-1" }]), {});
+  assert.deepEqual(
+    validateVideoFitModes({ "video-1": "cover" }, [{ clip_id: "video-1" }]),
+    { "video-1": "cover" },
+  );
+  assert.throws(() => validateVideoFitModes(null, [{ clip_id: "video-1" }]), /invalides/u);
+  assert.throws(
+    () => validateVideoFitModes({ "video-1": "stretch" }, [{ clip_id: "video-1" }]),
+    /option inconnue/u,
+  );
+  assert.throws(
+    () => validateVideoFitModes({ "deleted-video": "cover" }, [{ clip_id: "video-1" }]),
+    /clip vidéo absent/u,
+  );
+});
 
 test("HyperFrames HTML follows the clip timing contract and keeps timed visibility engine-owned", () => {
   const prepared = {
@@ -49,6 +67,34 @@ test("HyperFrames HTML follows the clip timing contract and keeps timed visibili
   assert.doesNotMatch(html, /visibility\s*:\s*hidden|style\.visibility|https:\/\/cdn\./iu);
   assert.match(html, /img-src 'self' data: http:\/\/127\.0\.0\.1:45231/u);
   assert.match(html, /media-src 'self' http:\/\/127\.0\.0\.1:45231/u);
+  assert.match(html, /object-fit:contain/u);
+  assert.match(html, /background:#080d0f/u);
+});
+
+test("HyperFrames previews scale the whole source canvas to match Pixi proportions", () => {
+  const prepared = {
+    compositionId: "scaled-preview",
+    width: 800,
+    height: 450,
+    sourceWidth: 1920,
+    sourceHeight: 1080,
+    renderScale: 800 / 1920,
+    fps: 30,
+    durationSeconds: 1,
+    costProfile: "balanced",
+    range: { startUs: 0, endUs: 1_000_000 },
+    assets: new Map([["video", { path: "video.mp4" }]]),
+    layers: [{
+      kind: "video", clipId: "cover-shot", assetId: "video", startUs: 0, endUs: 1_000_000,
+      sourceInUs: 0, trackIndex: 0, visible: true, order: 0, fitMode: "cover", keyframes: [],
+    }],
+  };
+
+  const html = makeSceneHtml(prepared, urlFor);
+  assert.match(html, /html,body\{margin:0;width:800px;height:450px;overflow:hidden\}/u);
+  assert.ok(html.includes("#root{position:absolute;left:0px;top:0px;width:1920px;height:1080px;overflow:hidden;transform:scale(" + prepared.renderScale + ");transform-origin:0 0"));
+  assert.match(html, /data-width="800" data-height="450"/u);
+  assert.match(html, /object-fit:cover/u);
 });
 
 test("HyperFrames audio plan trims previews and mixes voice, music, effects, envelopes and ducking", () => {

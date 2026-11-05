@@ -147,7 +147,7 @@ async function readAuditSnapshot() {
   }
   if (report.canonicalRegistry?.status !== "available" || !report.canonicalRegistry.identitiesReady
     || report.studioD1?.status !== "available" || report.capcut?.status !== "available") {
-    throw new Error(`Synchronisation suspendue : une source requise est indisponible ou incomplète. ${(report.unavailable || []).join(" ")}`);
+    throw new Error(`une source requise est indisponible ou incomplète. ${(report.unavailable || []).join(" ")}`);
   }
   const snapshot = requireArrays(report.syncSnapshot);
   const sourceByFolder = new Map(snapshot.canonicalProjects.map((project) => [project.folderId, project]));

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="548" viewBox="0 0 240 548">
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #e4e8e8; }
+      .muted { fill: #96969e; }
+      .accent { fill: #00c1cd; }
+      .warning { fill: #d0a964; }
+      .tiny { font-size: 10px; }
+      .time { font-size: 11px; fill: #b3b3bb; }
+      .small { font-size: 11px; }
+      .body { font-size: 13px; }
+      .caps { font-size: 10px; font-weight: 600; letter-spacing: .35px; }
+    </style>
+    <clipPath id="compactClip"><rect x="0" y="0" width="240" height="548" rx="8"/></clipPath>
+  </defs>
+  <rect x="0" y="0" width="240" height="548" rx="8" fill="#1b1b1f" stroke="#35353d"/>
+  <g clip-path="url(#compactClip)">
+    <rect x="1" y="1" width="238" height="57" fill="#202025"/>
+    <text x="12" y="20" class="caps accent">SCRIPT SOURCE</text>
+    <text x="117" y="20" class="tiny muted">Mises en scène</text>
+    <line x1="12" y1="31" x2="104" y2="31" stroke="#00c1cd" stroke-width="2"/>
+    <text x="12" y="48" class="tiny muted">Bibliothèque</text>
+    <line x1="1" y1="57" x2="239" y2="57" stroke="#35353d"/>
+
+    <rect x="12" y="68" width="216" height="112" rx="6" fill="#16161a" stroke="#00c1cd"/>
+    <text x="21" y="87" class="small">La sphère rouge est posée</text>
+    <text x="21" y="103" class="small">sur le bouchon.</text>
+    <text x="21" y="119" class="small">Le panache blanc s’épaissit</text>
+    <text x="21" y="135" class="small">autour du goulot.</text>
+    <text x="21" y="151" class="small">La mousse orange déborde</text>
+    <text x="21" y="167" class="small">sur la bouteille.</text>
+    <rect x="224" y="76" width="2" height="96" rx="1" fill="#303038"/>
+    <rect x="224" y="78" width="2" height="50" rx="1" fill="#686871"/>
+
+    <text x="12" y="205" class="body" font-weight="600">Passages</text>
+    <rect x="143" y="187" width="85" height="26" rx="6" fill="#24242a" stroke="#414149"/>
+    <text x="153" y="204" class="tiny">+ Passage</text>
+    <line x1="12" y1="216" x2="228" y2="216" stroke="#34343b"/>
+
+    <rect x="12" y="224" width="216" height="207" rx="7" fill="#202025"/>
+    <rect x="12" y="224" width="3" height="207" rx="1.5" fill="#d0a964"/>
+    <rect x="21" y="232" width="62" height="19" rx="5" fill="#3b3020"/>
+    <circle cx="31" cy="241.5" r="3" fill="#d0a964"/>
+    <text x="39" y="245" class="tiny warning" font-weight="600">À revoir</text>
+    <text x="92" y="245" class="tiny">0–10 s</text>
+    <text x="21" y="268" class="tiny muted">timing estimé</text>
+    <text x="21" y="288" class="body" font-weight="600">La sphère rouge est posée</text>
+    <text x="21" y="304" class="body" font-weight="600">sur le bouchon.</text>
+
+    <rect x="21" y="315" width="100" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="28" y="327" class="small">La</text><text x="28" y="338" class="time">0.00–1.25 s</text>
+    <rect x="129" y="315" width="90" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="136" y="327" class="small">sphère</text><text x="136" y="338" class="time">1.25–2.50 s</text>
+
+    <rect x="21" y="348" width="100" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="28" y="360" class="small">rouge</text><text x="28" y="371" class="time">2.50–3.75 s</text>
+    <rect x="129" y="348" width="90" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="136" y="360" class="small">est</text><text x="136" y="371" class="time">3.75–5.00 s</text>
+
+    <rect x="21" y="381" width="100" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="28" y="393" class="small">posée</text><text x="28" y="404" class="time">5.00–6.25 s</text>
+    <rect x="129" y="381" width="90" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="136" y="393" class="small">sur</text><text x="136" y="404" class="time">6.25–7.50 s</text>
+
+    <rect x="21" y="414" width="100" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="28" y="426" class="small">le</text><text x="28" y="437" class="time">7.50–8.75 s</text>
+    <rect x="129" y="414" width="90" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="136" y="426" class="small">bouchon</text><text x="136" y="437" class="time">8.75–10.00 s</text>
+
+    <rect x="12" y="440" width="216" height="146" rx="7" fill="#202025"/>
+    <rect x="12" y="440" width="3" height="146" rx="1.5" fill="#d0a964"/>
+    <rect x="21" y="448" width="62" height="19" rx="5" fill="#3b3020"/>
+    <circle cx="31" cy="457.5" r="3" fill="#d0a964"/>
+    <text x="39" y="461" class="tiny warning" font-weight="600">À revoir</text>
+    <text x="92" y="461" class="tiny">10–20 s</text>
+    <text x="21" y="484" class="tiny muted">timing estimé</text>
+    <text x="21" y="504" class="body" font-weight="600">Le panache blanc</text>
+    <text x="21" y="520" class="body" font-weight="600">s’épaissit autour du goulot.</text>
+    <rect x="21" y="532" width="100" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="28" y="544" class="small">Le</text><text x="28" y="555" class="time">10.00–11.43 s</text>
+    <rect x="129" y="532" width="90" height="27" rx="5" fill="#29292f" stroke="#3a3a42"/>
+    <text x="136" y="544" class="small">panache</text><text x="136" y="555" class="time">11.43–12.86 s</text>
+    <rect x="236" y="236" width="3" height="300" rx="1.5" fill="#323239"/>
+    <rect x="236" y="254" width="3" height="128" rx="1.5" fill="#686871"/>
+  </g>
+</svg>

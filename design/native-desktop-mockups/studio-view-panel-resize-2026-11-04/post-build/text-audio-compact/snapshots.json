@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:/Users/kevin/Allproject/track_content/native/track-content-desktop/target/agent-updates/d2223b5f8e35236d65ac8a5b535bfee1648a4b41d449b19ccedc5a1cb2eb60fb/track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 780
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "executableSha256": "cb1eda7ccf7efc8a014c72e052e3c911bae8c86fc2f8ec85a32950cf217a054c",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-ihdSae",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-text-audio-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\work\\studio-view-panel-resize-2026-11-04-final2\\text-audio-compact\\editing-studio-text-audio-compact.png",
+      "sha256": "cedbb11297388e6bcd90d813c7effaaf855c215d689265906b34765a00f57aae",
+      "width": 980,
+      "height": 780
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

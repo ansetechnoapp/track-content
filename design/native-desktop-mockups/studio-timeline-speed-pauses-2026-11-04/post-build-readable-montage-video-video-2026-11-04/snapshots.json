@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\studio-timeline-speed-pauses-implementation-2026-11-04\\gui-diagnostic-run\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1080
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — montage-video-video lisible",
+  "selectedClipKind": "video",
+  "executableSha256": "6075668022f0ac7dccfa24a9de26950a30a025634efdd48fca88c5c402f8d163",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-AUwX42",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-montage-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-timeline-speed-pauses-2026-11-04\\post-build-readable-montage-video-video-2026-11-04\\editing-studio-montage-video.png",
+      "sha256": "4ec49a36755192ef8c9b217e125a073a180dbc90846aaa7430bc81c3b43d6b56",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

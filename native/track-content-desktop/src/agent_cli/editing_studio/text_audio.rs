@@ -74,8 +74,9 @@ pub fn catalogue() -> serde_json::Value {
             {"action":"add_text_clip","parameters":{"clip":"TextClip","treatment":"optional TextTreatment"},"effect":"Refuses an existing clip ID; use update_text_clip for edits."},
             {"action":"update_text_clip","parameters":{"clip":"existing TextClip"}},
             {"action":"remove_text_clip","parameters":{"clip_id":"text clip ID"}},
+            {"action":"apply_motion_template","fields":{"template_id":"catalogue ID","instance_id":"optional unique application ID","parameters":"model-specific typed inputs"},"effect":"Expands the shared text-motion catalogue into typed clips, treatments and animations in one atomic edit."},
             {"action":"set_creative_direction","parameters":{"direction":"CreativeDirection"}},
-            {"action":"add_motion_element","parameters":{"element":"MotionElement"},"render_status":"consumed by CEF Studio previews; final video export remains blocked pending full visual qualification"},
+            {"action":"add_motion_element","parameters":{"element":"MotionElement"},"rendering_contract_ref":"motion_rendering"},
             {"action":"update_motion_element","parameters":{"element":"existing MotionElement"}},
             {"action":"remove_motion_element","parameters":{"element_id":"stable ID"}},
             {"action":"set_decoration","parameters":{"decoration":"TextDecoration"},"anchors":"token_ids use measured rendered word bounds"},
@@ -122,6 +123,8 @@ pub fn catalogue() -> serde_json::Value {
 }
 
 pub fn capabilities() -> Result<(), String> {
+    let motion_template_catalog = crate::editing_studio::text_motion_template_catalog_json()?;
+    let motion_template_guide = crate::editing_studio::text_motion_template_guide_markdown();
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "text_audio_schema_version": TEXT_AUDIO_SCHEMA_VERSION,
@@ -132,6 +135,19 @@ pub fn capabilities() -> Result<(), String> {
         "timing_sources": ["imported", "estimated"],
         "review_states": ["to_prepare", "in_progress", "needs_review", "reviewed"],
         "recipes": ["fade", "slide", "group_reveal", "word_reveal", "word_emphasis", "frame_reveal"],
+        "motion_template_catalog": motion_template_catalog,
+        "motion_template_guide_markdown": motion_template_guide,
+        "motion_rendering": {
+            "text_clips": "Use the selected composition renderer; styled text clips and their keyframe animations are distinct from generic motion elements.",
+            "engines": crate::editing_studio::CompositionRenderEngine::ALL
+                .iter()
+                .map(|engine| crate::editing_studio::engine_capabilities(*engine))
+                .collect::<Vec<_>>(),
+            "qualification": {
+                "pixi_webcodecs": "Studio preview draws the five defined motion-element kinds; final video export rejects compositions containing generic motion elements.",
+                "hyperframes": "Preview and final-render runner paths are wired; full visual qualification of representative compositions remains pending."
+            }
+        },
         "operation_catalogue": catalogue(),
         "creative_proposals": super::creative_proposals::capabilities()?,
         "operations": [
@@ -139,8 +155,9 @@ pub fn capabilities() -> Result<(), String> {
             {"action":"add_text_clip","fields":["clip","treatment"],"duplicate_clip_id":"rejected"},
             {"action":"update_text_clip","fields":["clip"]},
             {"action":"remove_text_clip","fields":["clip_id"]},
+            {"action":"apply_motion_template","fields":["template_id","instance_id","parameters"],"catalogue_ref":"motion_template_catalog","batch_atomic":true},
             {"action":"set_creative_direction","fields":["direction"]},
-            {"action":"add_motion_element","fields":["element"],"renderer_support":"not_available"},
+            {"action":"add_motion_element","fields":["element"],"rendering_contract_ref":"motion_rendering"},
             {"action":"update_motion_element","fields":["element"]},
             {"action":"remove_motion_element","fields":["element_id"]},
             {"action":"upsert_passage","fields":["passage"]},
@@ -164,7 +181,7 @@ pub fn capabilities() -> Result<(), String> {
             "project_id": "...",
             "composition_id": "...",
             "expected_revision": 3,
-            "operations": [{"action":"set_script","text":"Écoutez… le détail change tout."}]
+            "operations": [{"action":"apply_motion_template","template_id":"framed_card","instance_id":"mc-01","parameters":{"text":"Un détail change tout.","start_us":1200000,"duration_us":2800000}}]
         }
     }))
 }

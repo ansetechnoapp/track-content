@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\157883c5f0b5e23f6ff612c9b07686fb1084da758a184cc5f8229b1773f7f04b\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "selectedClipKind": null,
+  "executableSha256": "a4fea538cbc9f716717e628d35b34eb7dae041c65940d8b623af850c58013ce7",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-e52GBi",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-script-source-panel-with-three-passages-and-token-timings; no saved user project data",
+  "studioFixture": "script-source",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "visualInspectionNotes": "Inspection visuelle du panneau Script source: cartes de passage pleines, horaires lisibles et boutons de mots sur trois colonnes dans la vue large.",
+  "snapshots": [
+    {
+      "surface": "editing-studio-text-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-script-source-panel-redesign-2026-11-05\\post-build\\final-v3-wide-1920x1028\\editing-studio-text-audio.png",
+      "sha256": "e4403488b19ca869f7308b094dc4a5f86489a9b1a397b1dfea5f477af14919ae",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

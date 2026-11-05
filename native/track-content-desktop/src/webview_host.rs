@@ -59,36 +59,6 @@ impl EmbeddedWebViewHost {
         replaced
     }
 
-    pub fn install_cef(
-        &mut self,
-        ctx: &eframe::egui::Context,
-        frame: &eframe::Frame,
-        surface: Surface,
-        rect: eframe::egui::Rect,
-        pixels_per_point: f32,
-        profile_name: &'static str,
-        url: String,
-        policy: crate::sites::CefSurfacePolicy,
-    ) -> Result<Option<Surface>, String> {
-        let replaced = self.active.filter(|active| *active != surface);
-        self.hide_active();
-        self.view.take();
-        self.active = Some(surface);
-        let local = self.cef_views.entry(surface).or_default();
-        local.open(
-            ctx,
-            frame,
-            rect,
-            pixels_per_point,
-            profile_name,
-            offscreen_renderer_preview_enabled(surface),
-            url,
-            policy,
-        )?;
-        self.sync_cef(surface, ctx, true, Some(rect), pixels_per_point)?;
-        Ok(replaced)
-    }
-
     pub fn prepare_cef(
         &mut self,
         ctx: &eframe::egui::Context,
@@ -228,13 +198,6 @@ impl EmbeddedWebViewHost {
 
     pub fn cdp_target_id(&self, surface: Surface) -> Option<String> {
         self.cef_views.get(&surface)?.target_id().map(str::to_owned)
-    }
-
-    pub fn cdp_profile(&self, surface: Surface) -> Option<std::path::PathBuf> {
-        self.cef_views
-            .get(&surface)?
-            .profile()
-            .map(std::path::Path::to_path_buf)
     }
 
     pub fn ensure_ipc_bridge(

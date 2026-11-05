@@ -56,3 +56,13 @@ La capture de la nouvelle demande montre la rangée A/B permanente sous la barre
 La proposition initiale d’un bouton sous la barre est donc remplacée : **Assembler A/B** reste dans la barre de timeline, juste avant **Sélection de passages**; la rangée sous la barre reste cachée au repos et ne contient les choix et actions A/B que pendant le mode actif. La vue **Timeline** séparée ne reçoit pas cette commande. Maquettes et spécification : [accès A/B dans la barre](../studio-ab-toolbar-access-2026-11-02/README.md).
 
 La maquette du mode actif reste une composition sur capture synthétique. Les captures post-build confirment l’état de repos à **1920 × 1080** et **980 × 780 px**; elles ne documentent pas le clic, le focus clavier ni le panneau actif.
+
+## Suivi — espace libre sur une piste après A/B
+
+Les clips produits par **Assembler A/B** restent dans leur séquence narrative. Cette appartenance fixe leur ordre et empêche les clips libres de les chevaucher sur la même piste; elle ne réserve pas les autres intervalles. Le texte, les médias déposés depuis la bibliothèque, les imports et la voix off peuvent donc remplir les espaces libres de cette piste. Leur placement tient compte des clips vidéo de la piste cible seulement; les clips des autres pistes ne le bloquent pas. Le verrou manuel d’une piste reste actif jusqu’à ce que l’utilisateur le retire.
+
+Le correctif couvre aussi la fin d’un import asynchrone : le Studio vérifie à nouveau la piste, choisit un intervalle libre avec la durée réelle du média et valide le changement avant de l’appliquer. Le suivi de code et ses tests ciblés sont consignés dans [la note de diagnostic Studio](../../../memory/2026-11-03/studio-media-ab-diagnostic.md).
+
+## Audit et correction — 3 novembre 2026
+
+La suite complète a révélé un défaut distinct dans `split_keyframes` : le suffixe Bézier était calculé après la mutation de l’interpolation du préfixe. Les données de la coupure (valeur et interpolation du suffixe) sont maintenant capturées avant toute mutation; les deux côtés gardent ainsi leur courbe à cadence fractionnaire. Le test A/B compare plusieurs images des deux côtés et la clé terminale à 23,5 images/s. Résultat Rust : **760 réussis, 0 échec, 4 ignorés sur 764**; `rustfmt --check` et `git diff --check` passent. Le comportement doit encore être constaté dans la fenêtre après son prochain redémarrage.

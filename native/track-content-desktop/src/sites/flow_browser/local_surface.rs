@@ -1,6 +1,7 @@
 //! Isolated CEF child for local application pages; never borrows a user browser session.
 use super::embed::{self, Component};
 use eframe::egui;
+use std::collections::VecDeque;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::path::PathBuf;
 use std::sync::{
@@ -19,7 +20,7 @@ pub(crate) struct CefLocalSurface {
     start_receiver: Option<Receiver<Result<Component, String>>>,
     start_cancel: Option<Arc<AtomicBool>>,
     exit_receiver: Option<Receiver<String>>,
-    events: Vec<embed::protocol::Event>,
+    events: VecDeque<embed::protocol::Event>,
     bridge: Option<CdpBridge>,
     error: Option<String>,
     restart_blocked: bool,
@@ -46,7 +47,7 @@ impl Default for CefLocalSurface {
             start_receiver: None,
             start_cancel: None,
             exit_receiver: None,
-            events: Vec::new(),
+            events: VecDeque::new(),
             bridge: None,
             error: None,
             restart_blocked: false,
@@ -315,10 +316,8 @@ impl CefLocalSurface {
                     self.error = Some(error.clone());
                     return Err(error);
                 }
-                self.events.extend(component.take_surface_events());
-                if self.events.len() > 64 {
-                    let excess = self.events.len() - 64;
-                    self.events.drain(..excess);
+                for event in component.take_surface_events() {
+                    embed::queue_surface_event(&mut self.events, event);
                 }
             }
         }
@@ -390,10 +389,6 @@ impl CefLocalSurface {
         self.component.as_ref()?.active_target_id()
     }
 
-    pub fn profile(&self) -> Option<&std::path::Path> {
-        self.profile.as_deref()
-    }
-
     pub fn failure(&self) -> Option<&str> {
         self.restart_blocked
             .then(|| self.error.as_deref())
@@ -443,10 +438,6 @@ impl CefLocalSurface {
         events
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
     pub fn can_go_back(&self) -> bool {
         self.component
             .as_ref()
@@ -470,7 +461,7 @@ impl CefLocalSurface {
     }
 
     pub fn take_events(&mut self) -> Vec<embed::protocol::Event> {
-        std::mem::take(&mut self.events)
+        std::mem::take(&mut self.events).into_iter().collect()
     }
 
     pub fn reload(&mut self) -> Result<(), String> {
@@ -535,12 +526,14 @@ impl CefLocalSurface {
             .component
             .as_ref()
             .ok_or("La surface CEF CanvasRenderer n’est pas encore prête.")?;
-        component.send(embed::protocol::Command::SetOffscreenRendererAuthorization {
-            request_id: request_id.to_owned(),
-            lease_id: lease_id.to_owned(),
-            owner_run_id: owner_run_id.to_owned(),
-            url,
-        })
+        component.send(
+            embed::protocol::Command::SetOffscreenRendererAuthorization {
+                request_id: request_id.to_owned(),
+                lease_id: lease_id.to_owned(),
+                owner_run_id: owner_run_id.to_owned(),
+                url,
+            },
+        )
     }
 
     pub fn close(&mut self) {

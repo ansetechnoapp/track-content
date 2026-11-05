@@ -5,8 +5,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +31,7 @@ if (shortcutArgument && !path.isAbsolute(shortcutArgument)) throw new Error('The
 const executable = path.resolve(await findExecutable(executableArgument));
 const shortcut = shortcutArgument ? path.resolve(shortcutArgument) : undefined;
 await mkdir(output); // Never overwrite an earlier run's evidence.
-const mediaSamples = primarySelectorOnly || parentLossOnly || mediaPickerOnly ? [] : await prepareMedia(output);
+const mediaSamples = primarySelectorOnly || parentLossOnly ? [] : await prepareMedia(output);
 const profile = path.join(root, 'work/browser-embedding-fixtures', randomUUID());
 const data = path.join(profile, 'LocalAppData/TrackContent/Desktop');
 const probeDirectory = path.join(output, 'win32');
@@ -38,6 +39,9 @@ await mkdir(path.join(data, 'cef-browser'), { recursive: true });
 await mkdir(probeDirectory);
 const workSession = randomUUID();
 const pickerMediaPayload = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+const downloadMediaPayload = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGMU2ZLyn4GBgYEJRIAwACCYAi8MUqkVAAAAAElFTkSuQmCC', 'base64');
+let downloadProjectId;
+let manualDownloadPageServed = false;
 // Regression: Chrome remembers a non-default profile after session use. The
 // global RequestContext must still open Personnel, without borrowing its data.
 const cefProfile = path.join(data, 'cef-browser/profile');
@@ -126,9 +130,8 @@ async function evaluate(targetId, expression, userGesture = false) {
 
 async function qualifyMediaPicker(targetId, fixtureOrigin) {
   const pickerSource = await readFile(path.join(root, 'native/track-content-desktop/src/sites/flow_browser/picker.js'), 'utf8');
-  // The fixture launches without a project, so use the same empty token the
-  // native controller passes while it polls the selected page.
-  const token = '';
+  // Selection is bound to the exact page target and survives destination changes.
+  const token = targetId;
   const page = await connectPage(executable, 'chrome_sites', targetId);
   const expression = (command, argument) =>
     `${pickerSource}(${JSON.stringify(command)},${JSON.stringify(token)},${argument === undefined ? 'undefined' : JSON.stringify(argument)})`;
@@ -411,11 +414,52 @@ try {
       TRACK_GUI_INITIAL_SCREEN: 'home', TRACK_GUI_INITIAL_PANEL: 'agents',
       TRACK_GUI_BROWSER_ONLY: '1',
     });
+    if (mediaPickerOnly) {
+      const fixtureRoot = path.join(profile, 'project');
+      await mkdir(path.join(fixtureRoot, '00000999'), { recursive: true });
+      await writeFile(path.join(fixtureRoot, 'AGENTS.md'), '# Synthetic browser download fixture\n');
+      await writeFile(path.join(fixtureRoot, 'Index.md'), '# Synthetic project registry\n');
+      await writeFile(path.join(fixtureRoot, '00000999/Info.md'), '- Identifiant Studio (`projectId`) : fixture-browser-media-destination\n- Titre exact du projet : Fixture navigateur sans médias\n- Identifiant CapCut (`draftId`) : \n- Statut du projet : actif\n');
+      process.env.TRACK_CONTENT_PROJECT_ROOT = fixtureRoot;
+    }
     try {
       await hashBuild(executable);
+      if (mediaPickerOnly) {
+        // Only identity metadata are projected into this isolated profile.
+        // Downloaded synthetic media never enter the user's Desktop database.
+        const listing = await native(executable, ['projects', 'list']);
+        const identity = listing.projects.find((project) => !project.archived);
+        downloadProjectId = identity?.project_id;
+        assert.ok(downloadProjectId, 'one canonical identity is required for the isolated destination test');
+        assert.ok(path.resolve(data).startsWith(path.resolve(root, 'work') + path.sep));
+        const database = new DatabaseSync(path.join(data, 'track-content.db'));
+        try {
+          database.prepare(`INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,source_fingerprint,updated_at_ms)
+            VALUES(?,?,?,?,0,'missing',?,?) ON CONFLICT(project_id) DO NOTHING`)
+            .run(identity.folder_id, identity.project_id, identity.title, identity.draft_id ?? null, 'a'.repeat(64), Date.now());
+          assert.equal(database.prepare('SELECT COUNT(*) AS count FROM projects').get().count, 0);
+        } finally { database.close(); }
+        report.scope = report.scope.replace('or qualify media downloads.', 'or qualify real-site media downloads.');
+        report.scope += ' This run also qualifies a synthetic manual PNG and controlled MP4 download, destination choice, and verified registry-only persistence in the isolated profile; a minimal synthetic identity root and isolated database are used, with no production media written.';
+
+      }
       server = createServer((request, response) => {
         const url = new URL(request.url, 'http://127.0.0.1');
         if (serveMedia(mediaSamples, url.pathname, request, response)) return;
+        if (url.pathname === '/picker-video.mp4') {
+          if (serveMedia(mediaSamples, '/media/h264-aac.mp4', request, response)) return;
+        }
+        if (url.pathname === '/controlled-download.mp4') {
+          const sample = mediaSamples.find((entry) => entry.name === 'h264-aac.mp4');
+          response.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="fixture.mp4"', 'Content-Length': sample.bytes.length, 'Cache-Control': 'no-store' });
+          response.end(sample.bytes); return;
+        }
+        if (url.pathname === '/manual-download.png') {
+          manualDownloadPageServed = true;
+          report.manual_download_requests = (report.manual_download_requests || 0) + 1;
+          response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="fixture.png"', 'Content-Length': downloadMediaPayload.length, 'Cache-Control': 'no-store' });
+          response.end(downloadMediaPayload); return;
+        }
         if (url.pathname === '/picker-media.png') {
           response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': pickerMediaPayload.length, 'Cache-Control': 'no-store' });
           response.end(pickerMediaPayload); return;
@@ -433,7 +477,10 @@ try {
         const interactionProof = primarySelectorOnly
           ? '<div style="position:fixed;left:24px;bottom:24px;width:240px;height:180px;background:rgb(41,147,93);pointer-events:none"></div><script>document.addEventListener("click",()=>fetch("/fixture-click",{method:"POST"}));fetch("/fixture-ready")</script>'
           : '';
-        response.end('<!doctype html><meta charset="utf-8"><title>Track Content embedding fixture</title><style>html,body{margin:0;background:#f4f6fa;color:#182435;font:18px sans-serif}main{padding:24px}#fixture-green{width:240px;height:180px;background:rgb(41,147,93)}input,button{font:inherit;padding:8px}</style><main><h1>Navigateur réellement intégré</h1><div id="fixture-green"></div><p>Fixture locale synthétique · aucun compte réel</p><input id="query"><button id="popup" onclick="window.open(\'/popup\',\'embedding-popup\',\'width=540,height=360\')">Ouvrir une page</button></main>' + interactionProof);
+        const downloadScript = mediaPickerOnly && !manualDownloadPageServed
+          ? '<script>setTimeout(()=>{location.href="/manual-download.png"},3000)</script>' : '';
+        if (downloadScript) report.manual_download_script_responses = (report.manual_download_script_responses || 0) + 1;
+        response.end('<!doctype html><meta charset="utf-8"><title>Track Content embedding fixture</title><style>html,body{margin:0;background:#f4f6fa;color:#182435;font:18px sans-serif}main{padding:24px}#fixture-green{width:240px;height:180px;background:rgb(41,147,93)}input,button{font:inherit;padding:8px}</style><main><h1>Navigateur réellement intégré</h1><div id="fixture-green"></div><p>Fixture locale synthétique · aucun compte réel</p><input id="query"><button id="popup" onclick="window.open(\'/popup\',\'embedding-popup\',\'width=540,height=360\')">Ouvrir une page</button></main>' + interactionProof + downloadScript);
       });
       server.listen(0, '127.0.0.1'); await once(server, 'listening');
       const origin = `http://127.0.0.1:${server.address().port}`;
@@ -553,6 +600,40 @@ try {
             && runtime.presentation_phase === 'visible'
             && runtime.pages.some((page) => page.title === 'Track Content embedding fixture');
         }, 90_000);
+        const manualReceipts = path.join(data, 'cef-browser/manual-downloads/receipts');
+        const waitingDownload = await until('manual download durably waits for a project', async () => {
+          const names = await readdir(manualReceipts).catch(() => []);
+          for (const name of names.filter((value) => value.endsWith('.json')).reverse()) {
+            const receipt = JSON.parse(await readFile(path.join(manualReceipts, name), 'utf8'));
+            if (receipt.completed && receipt.project === null) return receipt;
+          }
+        }, 45_000);
+        check('manual projectless download is retained with no fabricated project', waitingDownload.project === null, { id: waitingDownload.id });
+        const manualCapture = await probeCommand('capture-screen', { path: path.join(output, 'manual-download-waiting-project.png') });
+        report.screenshots.push({ phase: 'manual download awaits project', kind: 'direct native screen', ...manualCapture.capture });
+        await until('canonical destination can be selected without business data', async () => {
+          try { await run({ action: 'select_project', project_id: downloadProjectId }); return true; }
+          catch (error) { if (/dernier registre chargé|relecture asynchrone/.test(error.message)) return false; throw error; }
+        }, 30_000);
+        const importedDownload = await until('manual download is attached and verified after choosing a project', async () => {
+          const database = new DatabaseSync(path.join(data, 'track-content.db'), { readOnly: true });
+          try {
+            const row = database.prepare('SELECT artifact_json FROM browser_media_artifacts WHERE project_id=?').get(downloadProjectId);
+            if (!row) return undefined;
+            const artifact = JSON.parse(row.artifact_json);
+            const operation = database.prepare('SELECT operation_json FROM browser_media_operations WHERE project_id=?').get(downloadProjectId);
+            const report = operation && JSON.parse(operation.operation_json).outputs;
+            const nativeRows = database.prepare('SELECT COUNT(*) AS count FROM projects WHERE project_id=?').get(downloadProjectId).count;
+            return report?.verified && artifact ? { artifact, report, nativeRows } : undefined;
+          } finally { database.close(); }
+        }, 45_000);
+        const downloadedBytes = await readFile(importedDownload.artifact.storage_ref);
+        check('manual download chooses a registry-only destination and persists exact media bytes',
+          downloadedBytes.equals(downloadMediaPayload) && importedDownload.nativeRows === 0
+            && importedDownload.report.project_id === downloadProjectId,
+          { project_id: downloadProjectId, bytes: downloadedBytes.length, native_business_rows: importedDownload.nativeRows });
+        await until('manual download releases navigation after verification', async () =>
+          !(await state()).browser_profiles.runtime.tab_actions_locked, 15_000);
         await run({ action: 'browser_mode', controlled: true });
         await until('controlled CEF page ready for the picker fixture', async () => {
           const runtime = (await state()).browser_profiles.runtime;
@@ -562,6 +643,27 @@ try {
         const fixturePage = await pageAt(url);
         await qualifyMediaPicker(fixturePage.id, origin);
         report.media_picker_result = { target_id: fixturePage.id, fixture_origin: origin, passed: true };
+        await evaluate(fixturePage.id, `(()=>{const a=document.createElement('a');a.href=${JSON.stringify(`${origin}/controlled-download.mp4`)};a.download='fixture.mp4';document.body.append(a);a.click();a.remove();return true})()`, true);
+        const importedVideo = await until('controlled download is registered as a verified video', async () => {
+          const database = new DatabaseSync(path.join(data, 'track-content.db'), { readOnly: true });
+          try {
+            const rows = database.prepare('SELECT artifact_json FROM browser_media_artifacts WHERE project_id=?').all(downloadProjectId);
+            const artifact = rows.map((row) => JSON.parse(row.artifact_json)).find((entry) => entry.kind === 'video');
+            if (!artifact) return undefined;
+            const operations = database.prepare('SELECT operation_json FROM browser_media_operations WHERE project_id=?').all(downloadProjectId).map((row) => JSON.parse(row.operation_json));
+            const report = operations.map((operation) => operation.outputs).find((item) => item.verified && item.artifacts?.some((entry) => entry.artifact?.artifact_id === artifact.artifact_id));
+            return report ? { artifact, report } : undefined;
+          } finally { database.close(); }
+        }, 45_000);
+        const videoBytes = await readFile(importedVideo.artifact.storage_ref);
+        check('controlled download persists exact MP4 bytes in the chosen project',
+          videoBytes.equals(mediaSamples.find((entry) => entry.name === 'h264-aac.mp4').bytes)
+            && importedVideo.report.project_id === downloadProjectId,
+          { bytes: videoBytes.length, project_id: downloadProjectId, mime: importedVideo.artifact.mime_type });
+        report.video_download_result = { passed: true, bytes: videoBytes.length };
+        await until('controlled video download releases navigation', async () =>
+          !(await state()).browser_profiles.runtime.tab_actions_locked, 15_000);
+
         await closeNormally('media picker qualification');
         return;
       }
@@ -870,10 +972,19 @@ try {
   const fixturePids = new Set(owned.map((entry) => entry.pid));
   const observations = (await readFile(path.join(probeDirectory, 'window-events.ndjson'), 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
     .filter((entry) => fixturePids.has(entry.pid) || entry.ancestry.some((pid) => report.processes.some((process) => process.pid === pid)));
-  const violations = observations.filter((entry) => entry.autonomous || entry.taskbar_eligible);
+  // Chrome download notifications are small, captionless WS_POPUP tool windows
+  // owned by its embedded browser. They have no taskbar entry and are distinct
+  // from the autonomous application frames this lifecycle probe guards against.
+  const ownedToolPopup = (entry) => mediaPickerOnly && entry.class_name === 'Chrome_WidgetWin_1'
+    && !entry.taskbar_eligible && entry.owner > 0 && entry.parent === entry.owner
+    && (entry.ex_style & 0x80) !== 0 && (entry.style & 0x80000000) !== 0
+    && (entry.style & 0x00c00000) === 0 && entry.width > 0 && entry.width <= 500
+    && entry.height > 0 && entry.height <= 240;
+  const toolPopups = observations.filter(ownedToolPopup);
+  const violations = observations.filter((entry) => (entry.autonomous || entry.taskbar_eligible) && !ownedToolPopup(entry));
   report.window_monitor = { hooks_installed_before_launch: true, observation_count: observations.length,
     event_observation_count: observations.filter((entry) => entry.source.startsWith('WinEvent:')).length,
-    violations, owned_processes: owned, retained_events: path.join(probeDirectory, 'window-events.ndjson') };
+    violations, owned_tool_popups: toolPopups, owned_processes: owned, retained_events: path.join(probeDirectory, 'window-events.ndjson') };
   report.window_monitor.callback_errors = (await readFile(path.join(probeDirectory, 'callback-errors.ndjson'), 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const runtime = owned.find((entry) => path.basename(entry.executable).toLowerCase() === 'track-content-browser.exe');
   if (runtime) {
@@ -883,7 +994,7 @@ try {
   check('WinEvent and polling monitor observed the fixture Chromium', observations.length > 0 && report.window_monitor.event_observation_count > 0);
   check('Win32 callbacks and deferred inspections completed without exceptions', report.window_monitor.callback_errors.length === 0, report.window_monitor.callback_errors);
   check('no visible autonomous/taskbar-eligible Chromium frame observed across the entire run', violations.length === 0, violations);
-  check('normal shutdown leaves no fixture descendant to forcibly terminate', (report.cleanup?.killed_pids || []).length === 0, report.cleanup);
+  check('normal shutdown leaves no fixture descendant to forcibly terminate', !report.cleanup?.error && (report.cleanup?.killed_pids || []).length === 0, report.cleanup);
 } catch (error) { failure ||= error; report.monitor_error = error.stack; }
 report.completed_at = new Date().toISOString();
 report.passed = !failure;

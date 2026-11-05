@@ -4,7 +4,12 @@ use std::path::PathBuf;
 use super::app_state::EditingStudioUiState;
 use super::editing_studio_theme::*;
 use super::egui;
-use crate::editing_studio::{AnimationProperty, TimelineEdit, Workspace, evaluate_property};
+use crate::editing_studio::{
+    AnimationProperty, CompositionRenderEngine, TimelineEdit, Workspace, evaluate_property,
+    scale_video_time_us,
+};
+
+pub(super) const MIN_TIMELINE_ZOOM: f32 = 0.1;
 
 #[derive(Clone)]
 struct VideoBoundsDraft {
@@ -12,10 +17,18 @@ struct VideoBoundsDraft {
     values: (i64, i64, i64),
 }
 
+#[derive(Clone)]
+struct VideoPlaybackRateDraft {
+    original: f64,
+    value: f64,
+}
+
 struct VideoInspectorSnapshot {
     composition_id: String,
     clip_id: String,
     bounds: (i64, i64, i64),
+    playback_rate: f64,
+    render_engine: CompositionRenderEngine,
     track_locked: bool,
     asset_name: String,
     asset_tooltip: String,
@@ -51,6 +64,8 @@ fn video_inspector_snapshot(workspace: &Workspace) -> Option<VideoInspectorSnaps
         composition_id: composition.composition_id.clone(),
         clip_id: clip.clip_id.clone(),
         bounds: (clip.start_us, clip.source_in_us, clip.duration_us),
+        playback_rate: composition.video_playback_rate(&clip.clip_id),
+        render_engine: composition.render_engine,
         track_locked: composition.track_is_locked(&clip.track_id),
         asset_name: asset.name.clone(),
         asset_tooltip: format!(
@@ -179,7 +194,12 @@ pub(super) fn expanded_preview_controls(
     });
 }
 
-pub(super) fn video_inspector(ui: &mut egui::Ui, workspace: &mut Workspace) {
+pub(super) fn video_inspector(
+    ui: &mut egui::Ui,
+    workspace: &mut Workspace,
+    in_montage_video: bool,
+    show_pause_panel: bool,
+) {
     let Some(snapshot) = video_inspector_snapshot(workspace) else {
         return;
     };
@@ -187,6 +207,8 @@ pub(super) fn video_inspector(ui: &mut egui::Ui, workspace: &mut Workspace) {
         composition_id,
         clip_id,
         bounds: original,
+        playback_rate,
+        render_engine,
         track_locked,
         asset_name,
         asset_tooltip,
@@ -282,7 +304,6 @@ pub(super) fn video_inspector(ui: &mut egui::Ui, workspace: &mut Workspace) {
                 apply = true;
             }
         });
-    ui.data_mut(|data| data.insert_temp(id, draft.clone()));
     if apply {
         workspace.composition.apply_edit(TimelineEdit::SetBounds {
             clip_id: clip_id.clone(),
@@ -291,6 +312,46 @@ pub(super) fn video_inspector(ui: &mut egui::Ui, workspace: &mut Workspace) {
             duration_us: draft.values.2,
         });
     }
+    let read_only = workspace.composition.read_only();
+    let playback_rate_applied = video_playback_rate_panel(
+        ui,
+        workspace,
+        &composition_id,
+        &clip_id,
+        original.2,
+        playback_rate,
+        render_engine,
+        track_locked,
+        read_only,
+    );
+    if playback_rate_applied
+        && let Some(bounds) = workspace
+            .composition
+            .active
+            .as_ref()
+            .and_then(|composition| {
+                composition
+                    .video_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+            })
+            .map(|clip| (clip.start_us, clip.source_in_us, clip.duration_us))
+    {
+        if draft.values.0 == original.0 {
+            draft.values.0 = bounds.0;
+        }
+        if draft.values.1 == original.1 {
+            draft.values.1 = bounds.1;
+        }
+        if draft.values.2 == original.2 {
+            draft.values.2 = bounds.2;
+        }
+        draft.original = bounds;
+    }
+    if show_pause_panel {
+        super::editing_studio_pause_ui::pause_review_panel(ui, workspace);
+    }
+    ui.data_mut(|data| data.insert_temp(id, draft.clone()));
     ui.add_space(10.0);
     egui::Frame::new()
         .fill(PANEL_RAISED)
@@ -442,6 +503,165 @@ pub(super) fn video_inspector(ui: &mut egui::Ui, workspace: &mut Workspace) {
                 ui.small("Place le curseur dans le clip sélectionné pour modifier son cadrage.");
             }
         });
+    super::editing_studio_speech_ui::classification_panel(ui, workspace, in_montage_video);
+}
+
+fn video_playback_rate_panel(
+    ui: &mut egui::Ui,
+    workspace: &mut Workspace,
+    composition_id: &str,
+    clip_id: &str,
+    clip_duration_us: i64,
+    playback_rate: f64,
+    render_engine: CompositionRenderEngine,
+    track_locked: bool,
+    read_only: bool,
+) -> bool {
+    let id = egui::Id::new(("studio-video-playback-rate", composition_id, clip_id));
+    let mut draft = ui
+        .data_mut(|data| data.get_temp::<VideoPlaybackRateDraft>(id))
+        .filter(|draft| draft.original.to_bits() == playback_rate.to_bits())
+        .unwrap_or(VideoPlaybackRateDraft {
+            original: playback_rate,
+            value: playback_rate,
+        });
+    let source_duration_us = scale_video_time_us(clip_duration_us, playback_rate);
+    let controls_enabled = !track_locked && !read_only;
+    let numeric_rate_enabled =
+        controls_enabled && render_engine != CompositionRenderEngine::Hyperframes;
+    let mut preset_rate = None;
+    let mut commit_numeric_rate = false;
+    let mut rate_applied = false;
+
+    egui::Frame::new()
+        .fill(PANEL_RAISED)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("LECTURE VIDÉO")
+                    .small()
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Vitesse")
+                        .color(TEXT_MUTED)
+                        .size(TEXT_BODY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let response = ui.add_enabled(
+                        numeric_rate_enabled,
+                        egui::DragValue::new(&mut draft.value)
+                            .range(0.25..=4.0)
+                            .speed(0.01)
+                            .min_decimals(2)
+                            .max_decimals(2)
+                            .custom_formatter(|value, _| format!("{value:.2}").replace('.', ","))
+                            .custom_parser(|text| text.replace(',', ".").parse::<f64>().ok())
+                            .suffix("×"),
+                    );
+                    commit_numeric_rate = numeric_rate_enabled
+                        && (response.drag_stopped() || response.lost_focus());
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (label, rate) in [
+                    ("0,5×", 0.5_f64),
+                    ("1×", 1.0),
+                    ("1,5×", 1.5),
+                    ("2×", 2.0),
+                ] {
+                    let selected = draft.value.to_bits() == rate.to_bits();
+                    let preset_enabled = controls_enabled
+                        && (render_engine != CompositionRenderEngine::Hyperframes || rate == 1.0);
+                    let button = ui.add_enabled(
+                        preset_enabled,
+                        egui::Button::new(
+                            egui::RichText::new(label)
+                                .size(TEXT_SMALL)
+                                .color(if selected { ACCENT } else { TEXT_MUTED }),
+                        )
+                        .small()
+                        .min_size(egui::vec2(48.0, 24.0))
+                        .fill(if selected { PANEL_HEADER } else { PANEL_RAISED })
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            if selected { ACCENT } else { SEPARATOR },
+                        )),
+                    );
+                    if button.clicked() {
+                        preset_rate = Some(rate);
+                    }
+                }
+            });
+
+            if let Some(rate) = preset_rate {
+                draft.value = rate;
+            }
+            if !draft.value.is_finite() {
+                draft.value = playback_rate;
+            } else {
+                draft.value = draft.value.clamp(0.25, 4.0);
+            }
+            let requested_rate = preset_rate.or_else(|| {
+                (commit_numeric_rate && draft.value.to_bits() != playback_rate.to_bits())
+                    .then_some(draft.value)
+            });
+            if let Some(rate) = requested_rate.filter(|rate| rate.to_bits() != playback_rate.to_bits())
+                && workspace.composition.apply_edit(TimelineEdit::SetPlaybackRate {
+                    clip_id: clip_id.to_owned(),
+                    playback_rate: rate,
+                })
+            {
+                draft.original = rate;
+                draft.value = rate;
+                rate_applied = true;
+            }
+
+            let preview_duration_us = (source_duration_us as f64 / draft.value).round() as i64;
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Durée sur la timeline")
+                        .size(TEXT_SMALL)
+                        .color(TEXT_MUTED),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let seconds = preview_duration_us as f64 / 1_000_000.0;
+                    ui.label(
+                        egui::RichText::new(format!("{seconds:.1} s").replace('.', ","))
+                            .size(TEXT_SMALL)
+                            .color(TEXT),
+                    );
+                });
+            });
+            ui.add_space(4.0);
+            ui.small("Le son intégré suit la vitesse; la piste voix reste indépendante.");
+            ui.small("Les préréglages s’appliquent tout de suite; la valeur saisie se valide en quittant le champ. Annuler restaure le changement.");
+            if track_locked {
+                ui.small("Piste verrouillée : déverrouille-la pour modifier la vitesse.");
+            } else if read_only {
+                ui.small("Montage en lecture seule : la vitesse ne peut pas être modifiée.");
+            }
+            if render_engine == CompositionRenderEngine::Hyperframes
+                && (draft.value - 1.0).abs() > f64::EPSILON
+            {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "HyperFrames ne prend pas encore en charge cette vitesse. Rétablis 1× ou choisis le moteur PixiJS avant l’export.",
+                    )
+                    .small()
+                    .color(WARNING),
+                );
+            }
+        });
+    ui.data_mut(|data| data.insert_temp(id, draft));
+    rate_applied
 }
 
 fn seconds_field(ui: &mut egui::Ui, label: &str, time_us: &mut i64, positive: bool) {
@@ -494,14 +714,14 @@ pub(super) fn zoom(workspace: &mut Workspace, factor: f32, duration: f64, anchor
         .map_or(30.0, |c| c.fps_num as f64 / c.fps_den.max(1) as f64);
     let min_span = (8.0 / fps).max(0.1).min(duration);
     let max_zoom = (duration / min_span).max(1.0) as f32;
-    workspace.timeline_zoom = (workspace.timeline_zoom * factor).clamp(1.0, max_zoom);
+    workspace.timeline_zoom = (workspace.timeline_zoom * factor).clamp(MIN_TIMELINE_ZOOM, max_zoom);
     let span = duration / workspace.timeline_zoom as f64;
     workspace.timeline_start_seconds =
         (anchor - ratio.clamp(0.0, 1.0) * span).clamp(0.0, (duration - span).max(0.0));
 }
 
 pub(super) fn zoom_at_playhead(workspace: &mut Workspace, factor: f32, duration: f64) {
-    let old_span = duration / workspace.timeline_zoom.max(1.0) as f64;
+    let old_span = duration / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM) as f64;
     let anchor = workspace.composition.playhead_us as f64 / 1_000_000.0;
     let ratio = ((anchor - workspace.timeline_start_seconds) / old_span).clamp(0.0, 1.0);
     zoom(workspace, factor, duration, anchor, ratio);
@@ -513,8 +733,8 @@ pub(super) fn fit_timeline(workspace: &mut Workspace) {
 }
 
 pub(super) fn normalize_view(workspace: &mut Workspace, duration: f64) {
-    if !workspace.timeline_zoom.is_finite() || workspace.timeline_zoom < 1.0 {
-        workspace.timeline_zoom = 1.0;
+    if !workspace.timeline_zoom.is_finite() || workspace.timeline_zoom < MIN_TIMELINE_ZOOM {
+        workspace.timeline_zoom = MIN_TIMELINE_ZOOM;
     }
     let start = workspace.timeline_start_seconds;
     zoom(workspace, 1.0, duration, start, 0.0);
@@ -524,7 +744,7 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
     if duration <= 0.0 {
         return;
     }
-    let span = duration / workspace.timeline_zoom.max(1.0) as f64;
+    let span = duration / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM) as f64;
     let max_start = (duration - span).max(0.0);
     workspace.timeline_start_seconds = workspace.timeline_start_seconds.clamp(0.0, max_start);
     let (rect, response) = ui.allocate_exact_size(
@@ -652,6 +872,7 @@ pub(super) fn toolbar(
             composition.fps_den.max(1) as f64 / composition.fps_num.max(1) as f64
         });
     let seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
+    let can_zoom = workspace.composition.active.is_some();
     let can_delete = workspace.composition.selected_clip_id.is_some()
         && !workspace.composition.selected_clip_track_is_locked();
     let max_zoom = workspace
@@ -867,7 +1088,7 @@ pub(super) fn toolbar(
             "timeline-zoom-out",
             "Réduire le zoom",
             TimelineIcon::ZoomOut,
-            workspace.timeline_zoom > 1.0,
+            can_zoom && workspace.timeline_zoom > MIN_TIMELINE_ZOOM,
         ) {
             zoom_at_playhead(workspace, 1.0 / 1.4, duration);
         }
@@ -875,8 +1096,8 @@ pub(super) fn toolbar(
         ui.spacing_mut().slider_width = 86.0;
         if ui
             .add_enabled(
-                max_zoom > 1.0,
-                egui::Slider::new(&mut zoom_value, 1.0..=max_zoom)
+                can_zoom && max_zoom > MIN_TIMELINE_ZOOM,
+                egui::Slider::new(&mut zoom_value, MIN_TIMELINE_ZOOM..=max_zoom)
                     .logarithmic(true)
                     .show_value(false),
             )
@@ -885,7 +1106,7 @@ pub(super) fn toolbar(
         {
             zoom_at_playhead(
                 workspace,
-                zoom_value / workspace.timeline_zoom.max(1.0),
+                zoom_value / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM),
                 duration,
             );
         }
@@ -894,7 +1115,7 @@ pub(super) fn toolbar(
             "timeline-zoom-in",
             "Augmenter le zoom",
             TimelineIcon::ZoomIn,
-            workspace.timeline_zoom < max_zoom,
+            can_zoom && workspace.timeline_zoom < max_zoom,
         ) {
             zoom_at_playhead(workspace, 1.4, duration);
         }
@@ -903,7 +1124,7 @@ pub(super) fn toolbar(
             "timeline-fit",
             "Ajuster toute la durée à l’écran",
             TimelineIcon::Fit,
-            workspace.timeline_zoom > 1.0 || workspace.timeline_start_seconds > 0.0,
+            can_zoom && (workspace.timeline_zoom != 1.0 || workspace.timeline_start_seconds > 0.0),
         ) {
             fit_timeline(workspace);
         }
@@ -1363,10 +1584,24 @@ mod tests {
         assert!((workspace.timeline_zoom - 1.0).abs() < 0.001);
 
         let slider_zoom = 2.0;
-        let slider_factor = slider_zoom / workspace.timeline_zoom.max(1.0);
+        let slider_factor = slider_zoom / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM);
         zoom_at_playhead(&mut workspace, slider_factor, duration);
         assert!((workspace.timeline_zoom - slider_zoom).abs() < 0.001);
         workspace.timeline_start_seconds = 5.0;
+        fit_timeline(&mut workspace);
+        assert_eq!(workspace.timeline_zoom, 1.0);
+        assert_eq!(workspace.timeline_start_seconds, 0.0);
+    }
+
+    #[test]
+    fn zoom_out_reaches_minimum_and_fit_returns_to_full_duration() {
+        let mut workspace = Workspace::default();
+        let duration = 60.0;
+
+        zoom_at_playhead(&mut workspace, 0.01, duration);
+
+        assert_eq!(workspace.timeline_zoom, MIN_TIMELINE_ZOOM);
+        assert!((duration / workspace.timeline_zoom as f64 - 600.0).abs() < 0.001);
         fit_timeline(&mut workspace);
         assert_eq!(workspace.timeline_zoom, 1.0);
         assert_eq!(workspace.timeline_start_seconds, 0.0);

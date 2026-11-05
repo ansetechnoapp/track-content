@@ -10,6 +10,7 @@ mod browser_cdp;
 mod capcut_workspace;
 mod catalog;
 mod comparison;
+mod demo_media;
 mod desktop_data;
 mod domain;
 mod dossiers;

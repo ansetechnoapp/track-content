@@ -26,6 +26,7 @@ gui-diagnostics = []
 [dependencies]
 eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow"] }
 egui_extras = { version = "=0.33.3", default-features = false, features = ["svg"] }
+unicode-segmentation = "=1.13.3"
 resvg = { version = "=0.45.1", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
 rfd = { version = "=0.17.2", default-features = false }
@@ -47,6 +48,9 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Grap
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 base64 = "=0.22.1"
 zip = { version = "=9.0.0", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.189"
 
 [dev-dependencies]
 jsonschema = { version = "=0.58.6", default-features = false }

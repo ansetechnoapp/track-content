@@ -171,6 +171,11 @@ function motionMarkup(layer, timing, trackIndex, zIndex, maxDepthLayers) {
 
 export function makeSceneHtml(prepared, assetUrl) {
   const duration = prepared.durationSeconds;
+  const sourceWidth = prepared.sourceWidth ?? prepared.width;
+  const sourceHeight = prepared.sourceHeight ?? prepared.height;
+  const renderScale = prepared.renderScale ?? 1;
+  const offsetX = (prepared.width - sourceWidth * renderScale) / 2;
+  const offsetY = (prepared.height - sourceHeight * renderScale) / 2;
   const maxDepthLayers = { light: 2, balanced: 4, cinematic: 8 }[prepared.costProfile];
   if (!maxDepthLayers) throw new Error("Le profil créatif du rendu est invalide.");
   const kindOrder = { video: 0, image: 1, text: 2, motion: 3 };
@@ -196,11 +201,12 @@ export function makeSceneHtml(prepared, assetUrl) {
         + "width:100%;height:100%;object-fit:contain;z-index:" + zIndex + "\">";
     } else if (layer.kind === "video") {
       const mediaStart = seconds(layer.sourceInUs + renderStartUs - layer.startUs);
+      const fitMode = layer.fitMode === "cover" ? "cover" : "contain";
       html = "<div id=\"" + escapeHtml(timelineId) + "\" style=\"position:absolute;inset:0;z-index:" + zIndex + "\">"
         + "<video id=\"" + escapeHtml(layer.clipId) + "\" data-start=\"" + timing.start + "\" data-duration=\""
         + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-media-start=\"" + mediaStart
         + "\" data-volume=\"0\" src=\"" + escapeHtml(assetUrl(layer.assetId))
-        + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:contain\"></video></div>";
+        + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:" + fitMode + "\"></video></div>";
     } else if (layer.kind === "text") {
       const tokenCount = String(layer.text).match(/\S+/gu)?.length || 0;
       const tokens = (layer.tokens || []).slice(0, tokenCount);
@@ -276,8 +282,10 @@ export function makeSceneHtml(prepared, assetUrl) {
     + prepared.width + ",height=" + prepared.height + ",initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';"
     + "script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';img-src 'self' data: " + escapeHtml(origin) + ";media-src 'self' "
     + escapeHtml(origin) + ";font-src 'self' data:;connect-src 'self' " + escapeHtml(origin) + ";object-src 'none';base-uri 'none'\">"
-    + "<style>*{box-sizing:border-box}html,body,#root{margin:0;width:" + prepared.width + "px;height:" + prepared.height
-    + "px;overflow:hidden}body{background:#000}#root{position:relative;contain:layout paint size}img,video{display:block}</style></head><body>"
+    + "<style>*{box-sizing:border-box}html,body{margin:0;width:" + prepared.width + "px;height:" + prepared.height
+    + "px;overflow:hidden}body{position:relative;background:#080d0f}#root{position:absolute;left:" + offsetX + "px;top:"
+    + offsetY + "px;width:" + sourceWidth + "px;height:" + sourceHeight + "px;overflow:hidden;transform:scale(" + renderScale
+    + ");transform-origin:0 0;contain:layout paint size}img,video{display:block}</style></head><body>"
     + "<div id=\"root\" data-composition-id=\"" + escapeHtml(prepared.compositionId) + "\" data-start=\"0\" data-width=\""
     + prepared.width + "\" data-height=\"" + prepared.height + "\" data-duration=\"" + duration + "\">" + markup
     + "</div><script>" + script + "</script></body></html>";

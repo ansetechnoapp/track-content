@@ -54,6 +54,7 @@
 
   function normalizeComposition(source) {
     const videoPlaybackRates = first(source, "videoPlaybackRates", "video_playback_rates", {}) || {};
+    const videoFitModes = first(source, "videoFitModes", "video_fit_modes", {}) || {};
     const sourceAudioMutedClipIds = new Set(
       first(source, "sourceAudioMutedClipIds", "source_audio_muted_clip_ids", []) || [],
     );
@@ -83,6 +84,7 @@
       durationUs: Number(first(source, "durationUs", "duration_us", 0)),
       fpsNum: Number(first(source, "fpsNum", "fps_num", 30)),
       fpsDen: Number(first(source, "fpsDen", "fps_den", 1)),
+      videoFitModes,
       tracks,
       textAudio: normalizeTextAudio(first(source, "textAudio", "text_audio", {})),
       keyframes: (source.keyframes || []).map((key) => ({
@@ -267,18 +269,39 @@
     } catch { return "source inconnue"; }
   }
 
+  const MEDIA_EVENT_IDLE_TIMEOUT_MS = 45_000;
+
   function waitFor(target, eventName, timeoutMs, failure) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      let timer = null;
+      function isSatisfied() {
+        if (eventName === "loadedmetadata") {
+          return target.readyState >= HTMLMediaElement.HAVE_METADATA;
+        }
+        if (eventName === "loadeddata") {
+          return target.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+        }
+        return false;
+      }
+      function onTimeout() {
+        if (isSatisfied()) {
+          finish(null);
+          return;
+        }
         const mediaState = typeof target.networkState === "number"
           ? ` (networkState=${target.networkState}, readyState=${target.readyState}, mediaError=${target.error?.code || 0}, source=${mediaSourceDescription(target)})`
           : "";
-        finish(new Error(failure + mediaState));
-      }, timeoutMs);
+        finish(new Error(`${failure} (aucune progression depuis ${Math.round(timeoutMs / 1000)} s)${mediaState}`));
+      }
+      function armTimeout() {
+        clearTimeout(timer);
+        timer = setTimeout(onTimeout, timeoutMs);
+      }
       function cleanup() {
         clearTimeout(timer);
         target.removeEventListener(eventName, onEvent);
         target.removeEventListener("error", onError);
+        target.removeEventListener("progress", onProgress);
       }
       function finish(error) {
         cleanup();
@@ -286,11 +309,18 @@
         else resolve();
       }
       function onEvent() { finish(null); }
+      function onProgress() {
+        if (isSatisfied()) finish(null);
+        else armTimeout();
+      }
       function onError() {
-        finish(new Error(`La vidéo source n’a pas pu être décodée par la surface de rendu intégrée (networkState=${target.networkState}, readyState=${target.readyState}, mediaError=${target.error?.code || 0}, source=${mediaSourceDescription(target)}).`));
+        finish(new Error(`La vidéo source n’a pas pu être chargée ou décodée par la surface de rendu intégrée (networkState=${target.networkState}, readyState=${target.readyState}, mediaError=${target.error?.code || 0}, source=${mediaSourceDescription(target)}).`));
       }
       target.addEventListener(eventName, onEvent, { once: true });
       target.addEventListener("error", onError, { once: true });
+      target.addEventListener("progress", onProgress);
+      if (isSatisfied()) finish(null);
+      else armTimeout();
     });
   }
 
@@ -352,10 +382,11 @@
     let previewDrainActive = false;
     let previewDrainPromise = Promise.resolve();
 
-    function containVideo(runtime) {
+    function fitVideo(runtime) {
       if (!composition || !runtime.sprite
         || runtime.video.videoWidth < 1 || runtime.video.videoHeight < 1) return;
-      const scale = Math.min(
+      const scaleMethod = composition.videoFitModes[runtime.id] === "cover" ? Math.max : Math.min;
+      const scale = scaleMethod(
         composition.width / runtime.video.videoWidth,
         composition.height / runtime.video.videoHeight,
       );
@@ -458,7 +489,7 @@
         runtime.sprite.zIndex = -100;
         stage.addChildAt(runtime.sprite, 0);
       }
-      containVideo(runtime);
+      fitVideo(runtime);
     }
 
     function clearText() {
@@ -871,15 +902,15 @@
           ? Promise.resolve()
           : runtime.video.error
             ? Promise.reject(new Error(`La vidéo source a échoué avant la fin du chargement (networkState=${runtime.video.networkState}, readyState=${runtime.video.readyState}, mediaError=${runtime.video.error.code || 0}, source=${mediaSourceDescription(runtime.video)}).`))
-            : waitFor(runtime.video, "loadedmetadata", 15000, "Le chargement de la vidéo source a dépassé 15 secondes.");
+            : waitFor(runtime.video, "loadedmetadata", MEDIA_EVENT_IDLE_TIMEOUT_MS, "Le chargement de la vidéo source a échoué.");
         runtime.loadPromise = ready.then(async () => {
           if (disposed || videoRuntimes.get(clip.id) !== runtime) return;
           if (runtime.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-            await waitFor(runtime.video, "loadeddata", 15000, "La première image de la vidéo source n’a pas été décodée.");
+            await waitFor(runtime.video, "loadeddata", MEDIA_EVENT_IDLE_TIMEOUT_MS, "La première image de la vidéo source n’a pas été décodée.");
           }
           if (disposed || videoRuntimes.get(clip.id) !== runtime) return;
           addVideoTexture(runtime);
-          containVideo(runtime);
+          fitVideo(runtime);
           if (runtime.texture) runtime.texture.source.update();
         }).finally(() => {
           runtime.loadPromise = null;
@@ -905,10 +936,10 @@
     async function seekVideo(runtime, targetSeconds, beforeSeek) {
       const video = runtime.video;
       if (video.seeking) {
-        await waitFor(video, "seeked", 15000, "La recherche d’image vidéo a dépassé 15 secondes.");
+        await waitFor(video, "seeked", MEDIA_EVENT_IDLE_TIMEOUT_MS, "La recherche d’image vidéo n’a pas abouti.");
       }
       if (Math.abs(video.currentTime - targetSeconds) > 0.0005) {
-        const sought = waitFor(video, "seeked", 15000, "La recherche d’image vidéo a dépassé 15 secondes.");
+        const sought = waitFor(video, "seeked", MEDIA_EVENT_IDLE_TIMEOUT_MS, "La recherche d’image vidéo n’a pas abouti.");
         beforeSeek?.(video);
         video.currentTime = targetSeconds;
         await sought;
@@ -1020,7 +1051,7 @@
         }
         if (!isCurrentPreview(request)) return;
         if (runtime.texture) runtime.texture.source.update();
-        containVideo(runtime);
+        fitVideo(runtime);
         if (runtime.sprite) runtime.sprite.visible = clip.visible !== false;
       }));
       if (!isCurrentPreview(request)) return;
@@ -1081,7 +1112,7 @@
         const target = previewTargetSeconds(clip, lastTimeUs);
         await seekVideo(runtime, target);
         if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-          await waitFor(video, "loadeddata", 15000, "La vidéo source n’a pas décodé l’image recherchée.");
+          await waitFor(video, "loadeddata", MEDIA_EVENT_IDLE_TIMEOUT_MS, "La vidéo source n’a pas décodé l’image recherchée.");
         }
         if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
           throw new Error("La vidéo source ne contient pas d’image décodée après la recherche.");
@@ -1094,7 +1125,7 @@
           throw new Error("La vidéo source n’a pas décodé l’image demandée à la précision de la composition.");
         }
         if (runtime.texture) runtime.texture.source.update();
-        containVideo(runtime);
+        fitVideo(runtime);
         if (runtime.sprite) {
           runtime.sprite.visible = clip.visible !== false;
           runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 0);

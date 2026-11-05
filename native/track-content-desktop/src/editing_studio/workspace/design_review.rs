@@ -471,12 +471,6 @@ impl Workspace {
         self.design.rework_revision = self.design.rework_revision.wrapping_add(1);
     }
 
-    pub fn persist_design_draft_now(&mut self) {
-        if let Err(error) = self.persist_design_draft_now_checked() {
-            self.design.error = Some(error);
-        }
-    }
-
     pub(super) fn persist_design_draft_now_checked(&mut self) -> Result<(), String> {
         if !self.design.draft_dirty && self.design.draft_save_rx.is_none() {
             return Ok(());

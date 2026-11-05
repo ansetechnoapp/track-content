@@ -258,6 +258,7 @@ impl AudioPlayer {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn open(&mut self, path: &Path) -> Result<u64, String> {
         self.close()?;
         let wave = prepare_audio_preview_wave(path)?.0;

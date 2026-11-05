@@ -302,7 +302,7 @@ mod tests {
         let project = Project {
             project_id: project_id.clone(),
             title: project_title.to_owned(),
-            revision: 1,
+            revision: Some(1),
             draft_id: Some(draft_id.to_owned()),
         };
         let page = "http://127.0.0.1:43123/fixture";
@@ -326,6 +326,7 @@ mod tests {
         let first_media = super::super::Media {
             url: String::new(),
             name: "Flow blob.png".to_owned(),
+            selection_id: "fixture:first".to_owned(),
             source_scheme: "blob".to_owned(),
             selection_index: 1,
         };
@@ -403,6 +404,7 @@ mod tests {
         let retry_media = super::super::Media {
             url: String::new(),
             name: "Flow data.png".to_owned(),
+            selection_id: "fixture:retry".to_owned(),
             source_scheme: "data".to_owned(),
             selection_index: 3,
         };
@@ -419,6 +421,7 @@ mod tests {
         let video_media = super::super::Media {
             url: String::new(),
             name: "Flow clip.mp4".to_owned(),
+            selection_id: "fixture:video".to_owned(),
             source_scheme: "blob".to_owned(),
             selection_index: 4,
         };
@@ -501,6 +504,9 @@ mod tests {
             downloads_dir: PathBuf::new(),
             downloads: HashMap::new(),
             project: Some(project.clone()),
+            download_origin: std::sync::Arc::new(std::sync::RwLock::new(
+                super::super::DownloadOrigin::default(),
+            )),
             session: Some("session-test".to_owned()),
             page: "http://127.0.0.1:43123/fixture".to_owned(),
             selection: Vec::new(),

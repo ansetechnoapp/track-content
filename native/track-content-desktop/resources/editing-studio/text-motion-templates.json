@@ -1,0 +1,136 @@
+{
+  "schema_version": 2,
+  "catalogue_id": "text-motion-templates",
+  "title_fr": "Modèles de texte animé",
+  "render_contract": "composition_text_clips",
+  "templates": [
+    {
+      "id": "kinetic_word_2d",
+      "version": 1,
+      "name_fr": "Mot cinétique 2D",
+      "summary_fr": "Révèle une phrase et accentue un mot clé.",
+      "intent_fr": "Faire sentir une idée ou un mot clé sans couvrir l’image.",
+      "use_when_fr": "Accroche, révélation ou phrase courte dont le rythme sert le récit.",
+      "choreography_fr": ["glissement et fondu d’entrée", "accent par pulsation si un mot est ciblé", "maintien lisible", "sortie douce"],
+      "resolver": "kinetic_word_2d",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "passage_id": {"type": "string", "minLength": 1, "description_fr": "Passage existant qui fournit le texte et le minutage par défaut."},
+          "text": {"type": "string", "minLength": 1, "maxLength": 20000, "description_fr": "Texte graphique; facultatif avec un passage, requis sans passage."},
+          "token_id": {"type": "string", "minLength": 1, "description_fr": "Token réel du passage; le texte du clip doit rester identique au texte source."},
+          "start_us": {"type": "integer", "minimum": 0, "maximum": 21600000000, "description_fr": "Départ en microsecondes; requis avec duration_us pour un texte indépendant."},
+          "duration_us": {"type": "integer", "exclusiveMinimum": 0, "maximum": 21600000000, "description_fr": "Durée en microsecondes; avec un passage, elle doit rester dans ses bornes."},
+          "track_id": {"type": "string", "minLength": 1, "description_fr": "Piste visible et déverrouillée; sinon la première piste admissible est choisie."}
+        },
+        "allOf": [
+          {"if": {"not": {"required": ["passage_id"]}}, "then": {"required": ["text", "start_us", "duration_us"]}},
+          {"if": {"required": ["start_us"]}, "then": {"required": ["duration_us"]}},
+          {"if": {"required": ["duration_us"]}, "then": {"required": ["start_us"]}},
+          {"if": {"required": ["token_id"]}, "then": {"required": ["passage_id"]}}
+        ]
+      },
+      "outputs": ["text_clip", "text_treatment", "text_animations"],
+      "qualification": "Aperçu Pixi disponible; accent par token à vérifier avant export HyperFrames.",
+      "defaults": {
+        "font_size_px": 78,
+        "text_color_hex": "#F5F1E8",
+        "accent_color_hex": "#00C8D2",
+        "x_percent": 50,
+        "y_percent": 50,
+        "entry_duration_frames": 12,
+        "exit_duration_frames": 10
+      }
+    },
+    {
+      "id": "framed_card",
+      "version": 1,
+      "name_fr": "Carte encadrée",
+      "summary_fr": "Isole une phrase dans un cadre animé.",
+      "intent_fr": "Isoler une information importante tout en laissant le plan visible.",
+      "use_when_fr": "Révélation, chiffre clé, définition ou courte conclusion.",
+      "choreography_fr": ["fondu et glissement du bloc", "cadre et fond attachés au texte", "maintien lisible", "fondu de sortie"],
+      "resolver": "framed_card",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "passage_id": {"type": "string", "minLength": 1, "description_fr": "Passage existant qui fournit le texte et le minutage par défaut."},
+          "text": {"type": "string", "minLength": 1, "maxLength": 20000, "description_fr": "Texte graphique; facultatif avec un passage, requis sans passage."},
+          "start_us": {"type": "integer", "minimum": 0, "maximum": 21600000000, "description_fr": "Départ en microsecondes; requis avec duration_us pour un texte indépendant."},
+          "duration_us": {"type": "integer", "exclusiveMinimum": 0, "maximum": 21600000000, "description_fr": "Durée en microsecondes; avec un passage, elle doit rester dans ses bornes."},
+          "track_id": {"type": "string", "minLength": 1, "description_fr": "Piste visible et déverrouillée; sinon la première piste admissible est choisie."}
+        },
+        "allOf": [
+          {"if": {"not": {"required": ["passage_id"]}}, "then": {"required": ["text", "start_us", "duration_us"]}},
+          {"if": {"required": ["start_us"]}, "then": {"required": ["duration_us"]}},
+          {"if": {"required": ["duration_us"]}, "then": {"required": ["start_us"]}}
+        ]
+      },
+      "outputs": ["text_clip", "text_treatment", "text_animations"],
+      "qualification": "Aperçu Pixi disponible; export HyperFrames à qualifier visuellement.",
+      "defaults": {
+        "font_size_px": 66,
+        "text_color_hex": "#F5F1E8",
+        "accent_color_hex": "#00C8D2",
+        "panel_color_hex": "#111820E8",
+        "x_percent": 50,
+        "y_percent": 50,
+        "entry_duration_frames": 14,
+        "exit_duration_frames": 12,
+        "frame_width_px": 2,
+        "frame_padding_px": 28,
+        "frame_radius_px": 12
+      }
+    },
+    {
+      "id": "sequenced_list",
+      "version": 1,
+      "name_fr": "Liste séquencée",
+      "summary_fr": "Révèle une liste, ligne après ligne.",
+      "intent_fr": "Rendre une série d’idées facile à suivre et à mémoriser.",
+      "use_when_fr": "Le contenu contient déjà plusieurs éléments distincts à comparer ou retenir.",
+      "choreography_fr": ["chaque ligne entre en fondu et en glissement", "décalage régulier entre les lignes", "chaque ligne reste visible jusqu’à la fin du passage", "sorties groupées"],
+      "resolver": "sequenced_list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "passage_id": {"type": "string", "minLength": 1, "description_fr": "Passage facultatif auquel les lignes seront reliées."},
+          "items": {"type": "array", "minItems": 2, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 20000}, "description_fr": "Lignes explicites dans l’ordre; les phrases ne sont pas découpées automatiquement."},
+          "start_us": {"type": "integer", "minimum": 0, "maximum": 21600000000, "description_fr": "Départ en microsecondes; requis avec duration_us sans passage."},
+          "duration_us": {"type": "integer", "exclusiveMinimum": 0, "maximum": 21600000000, "description_fr": "Durée en microsecondes; doit laisser chaque ligne lisible."},
+          "track_id": {"type": "string", "minLength": 1, "description_fr": "Piste visible et déverrouillée; sinon la première piste admissible est choisie."}
+        },
+        "required": ["items"],
+        "allOf": [
+          {"if": {"not": {"required": ["passage_id"]}}, "then": {"required": ["start_us", "duration_us"]}},
+          {"if": {"required": ["start_us"]}, "then": {"required": ["duration_us"]}},
+          {"if": {"required": ["duration_us"]}, "then": {"required": ["start_us"]}}
+        ]
+      },
+      "outputs": ["text_clips", "text_treatments", "text_animations"],
+      "qualification": "Aperçu Pixi disponible; export HyperFrames à qualifier visuellement.",
+      "defaults": {
+        "font_size_px": 48,
+        "accent_colors_hex": ["#00C8D2", "#F5F1E8", "#F0A832", "#F5F1E8"],
+        "panel_color_hex": "#111820E8",
+        "x_percent": 50,
+        "center_y_percent": 50,
+        "row_step_percent": 10,
+        "stagger_us": 260000,
+        "minimum_row_duration_us": 500000,
+        "entry_duration_frames": 10,
+        "exit_duration_frames": 10,
+        "frame_width_px": 1,
+        "frame_padding_px": 14,
+        "frame_radius_px": 9,
+        "maximum_items": 8
+      }
+    }
+  ]
+}

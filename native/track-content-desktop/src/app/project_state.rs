@@ -676,6 +676,9 @@ impl TrackContentApp {
                 .editing_studio
                 .commit_project_change(&project_id);
         }
+        self.workspaces
+            .sites_workspace
+            .project_destination_selected(&project_id);
         self.start_active_project_setting_save(project_id);
         Ok(())
     }

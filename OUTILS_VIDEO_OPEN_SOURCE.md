@@ -4,6 +4,8 @@ Ce fichier rassemble l’analyse de la machine et les outils gratuits/open sourc
 
 > **Priorité actuelle du projet :** ce document conserve des recommandations historiques d’outils. Pour une production Track Content, utiliser exclusivement CapCut comme éditeur de montage; FFmpeg sert aux conversions et contrôles techniques. Les anciennes propositions d’éditeurs et d’installations ci-dessous ne sont pas des choix actifs. Suivre d’abord [`AGENTS.md`](./AGENTS.md) et [`docs/INDEX.md`](./docs/INDEX.md).
 
+> **État ciblé du 5 novembre 2026 :** OpenToonz 1.8.0 est installé depuis le manifeste Winget `DWANGO.OpenToonz`, qui pointe vers la release officielle OpenToonz sur GitHub. Son rôle actif est limité à l’animation 2D de personnages découpés depuis des illustrations; le parcours propriétaire est dans [memory 03](memory/agents/03-video-capcut-medias.md) et [le guide vidéo](tools/video-production/README.md#animation-2d-de-personnages-découpés-avec-opentoonz). Ce n’est pas un éditeur de montage et aucune action OpenToonz n’est encore enregistrée pour Desktop.
+
 ## 1. Capacité de la machine
 
 - Ordinateur : HP ProBook 640 G5

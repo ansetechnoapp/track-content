@@ -360,7 +360,8 @@ impl TrackContentApp {
             "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp",
             "browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog(),
             "viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
-            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"render_status":render_status},
+            "script_visuals":{"document_id":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| &document.document_id),"revision":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| document.revision),"dirty":self.workspaces.editing_studio_ui.script_visuals.dirty,"loading":self.workspaces.editing_studio_ui.script_visuals.loading,"placement_count":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map_or(0,|document|document.placements.len()),"transfer_receipt_count":self.workspaces.editing_studio_ui.script_visuals.transfer_receipts.len()},
+            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"render_status":render_status},
             "timeline_share_selection":timeline_share_selection_state(self)
         })
     }
@@ -558,6 +559,7 @@ impl TrackContentApp {
                     "timeline" => EditingStudioView::Timeline,
                     "montage_video" => EditingStudioView::MontageVideo,
                     "text_audio" | "text_audio_workbench" => EditingStudioView::TextAudioWorkshop,
+                    "script_visuals" => EditingStudioView::ScriptVisuals,
                     _ => return Err("Vue Studio inconnue.".into()),
                 };
                 if self.workspaces.sites_workspace.media_import_busy() {
@@ -1083,12 +1085,19 @@ impl TrackContentApp {
                 if let Some(value) = zoom {
                     super::editing_studio_rush_ui::zoom_at_playhead(
                         workspace,
-                        *value / workspace.timeline_zoom.max(1.0),
+                        *value
+                            / workspace
+                                .timeline_zoom
+                                .max(super::editing_studio_rush_ui::MIN_TIMELINE_ZOOM),
                         duration,
                     );
                 }
                 if let Some(start) = start_seconds {
-                    let span = duration / workspace.timeline_zoom.max(1.0) as f64;
+                    let span = duration
+                        / workspace
+                            .timeline_zoom
+                            .max(super::editing_studio_rush_ui::MIN_TIMELINE_ZOOM)
+                            as f64;
                     workspace.timeline_start_seconds = start.clamp(0.0, (duration - span).max(0.0));
                 }
                 self.workspaces.editing_studio_ui.view = EditingStudioView::Timeline;
@@ -2012,27 +2021,6 @@ impl TrackContentApp {
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Home));
         }
         self.choose_right_panel_tab(RightPanelTab::Browser, ctx);
-        Ok(())
-    }
-
-    pub(super) fn send_agent_user_message(&mut self) -> Result<(), String> {
-        let agents = &self.workspaces.panel.agents;
-        crate::agent_runtime::contract::validate_text(&agents.draft)?;
-        let session = agents
-            .session
-            .as_ref()
-            .ok_or("Le canal agents n’est pas prêt.")?;
-        let input_agent = if agents.injected_this_frame {
-            agents
-                .pending_input
-                .as_ref()
-                .map(|(request, _)| request.agent_id.as_str())
-        } else {
-            None
-        };
-        session.store.event(&session.id,"user.message",&json!({"message_id":uuid::Uuid::new_v4().to_string(),"agent_id":input_agent.unwrap_or("user"),"origin":if input_agent.is_some(){"agent_input"}else{"human"},"text":agents.draft,"project_id":if self.shell.project_id.is_empty(){None}else{Some(&self.shell.project_id)},"state":self.agent_window_state()}))?;
-        self.workspaces.panel.agents.messages = session.store.recent_messages()?;
-        self.workspaces.panel.agents.draft.clear();
         Ok(())
     }
 

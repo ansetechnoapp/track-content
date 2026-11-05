@@ -814,7 +814,12 @@ fn print_stickman_catalog() -> Result<(), String> {
             "prompt": pose.prompt,
             "asset": format!("stickman-mocap-5s-poses/pose-{:02}.png", pose.index)
         })).collect::<Vec<_>>(),
-        "assets": ["stickman-mocap-5s.json", "stickman-mocap-5s.mp4", "stickman-mocap-5s-poses/pose-01.png", "… pose-09.png"]
+        "assets": ["stickman-mocap-5s.json", "stickman-mocap-5s.mp4", "stickman-mocap-5s-poses/pose-01.png", "… pose-09.png"],
+        "asset_status": {
+            "manifest": "available",
+            "video": if crate::demo_media::video_exists("stickman-mocap-5s.mp4") { "available" } else { "missing_optional" },
+            "poses": "available"
+        }
     }))
 }
 

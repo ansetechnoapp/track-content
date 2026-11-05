@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
-import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
+import { spawnSync } from "node:child_process";
+import { runLocalCommand } from "./local-process.mjs";
+import { withResourceLease } from "./resource-scheduler.mjs";
 
 function canRun(command, args = ["--version"]) {
   const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true, timeout: 5000 });
@@ -39,33 +40,41 @@ export function visualHumanStatus() {
   return { ready: Boolean(python && model), python: python?.command || null, model };
 }
 
+export function visualSampleCoverageIsComplete(payload) {
+  const duration = Number(payload?.duration);
+  const sampleFps = Number(payload?.sampleFps);
+  const sampleCount = payload?.sampleCount;
+  if (!Number.isFinite(duration) || duration <= 0
+      || !Number.isFinite(sampleFps) || sampleFps <= 0
+      || !Number.isSafeInteger(sampleCount) || sampleCount < 1) {
+    return false;
+  }
+  const expected = Math.max(1, Math.ceil(duration * sampleFps - 1e-9));
+  return sampleCount >= expected;
+}
+
 function runVisualCommand(command, args, cwd) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: resourceLeaseEnvironment() });
-    let stdout = "";
-    let stderr = "";
-    let unregister = () => undefined;
-    child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
-    child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
-    child.on("error", (error) => { void unregister(); reject(error); });
-    child.on("exit", (code) => {
-      void unregister();
-      if (code === 0) resolve({ stdout, stderr });
-      else {
-        const error = new Error(`Détection visuelle échouée (${code ?? "code inconnu"}). ${stderr.trim().slice(-1000)}`);
-        error.stdout = stdout;
-        error.stderr = stderr;
-        reject(error);
-      }
-    });
-    if (child.pid) void registerResourceProcess(child.pid).then((release) => { unregister = release; }).catch((error) => {
-      child.kill();
-      reject(error);
-    });
+  return runLocalCommand(command, args, {
+    cwd,
+    timeoutMs: 30 * 60 * 1000,
+    maxStdoutBytes: 4_000,
+    maxStderrBytes: 20_000,
+    resources: { profile: "inference", memoryMiB: 2048, cpuThreads: 2, locks: ["heavy-render"] },
+  }).then((result) => {
+    if (result.code !== 0) {
+      const error = new Error(`Détection visuelle échouée (${result.code}). ${result.stderr.trim().slice(-1000)}`);
+      error.stdout = result.stdout;
+      error.stderr = result.stderr;
+      error.code = result.code;
+      throw error;
+    }
+    return result;
   });
 }
 
-export async function detectVisibleHumanSegments({ inputPath, tempDir, ffmpeg, sampleFps = 1, confidence = 0.42 } = {}) {
+export async function detectVisibleHumanSegments({ inputPath, tempDir, ffmpeg, sampleFps = 1, confidence = 0.42, startTime = 0, duration = null, onResourceWaiting, onResourceAcquired } = {}) {
+  if (!Number.isFinite(startTime) || startTime < 0) throw new Error("La borne de départ de la détection visuelle est invalide.");
+  if (duration !== null && (!Number.isFinite(duration) || duration <= 0)) throw new Error("La durée de la détection visuelle doit être positive.");
   const python = resolveVisualHumanPython();
   const model = resolveVisualHumanModel();
   if (!python || !model) return { status: "unavailable", ranges: [], model, python: python?.command || null };
@@ -87,10 +96,22 @@ export async function detectVisibleHumanSegments({ inputPath, tempDir, ffmpeg, s
         String(sampleFps),
         "--confidence",
         String(confidence),
+        "--start-time",
+        String(startTime),
+        ...(duration === null ? [] : ["--duration", String(duration)]),
         "--json",
         reportPath,
       ], tempDir);
       const payload = JSON.parse(await readFile(reportPath, "utf8"));
+      if (payload?.schema !== "visual-human-v1"
+          || !Number.isSafeInteger(payload.sampleCount)
+          || payload.sampleCount < 1
+          || !Array.isArray(payload.ranges)) {
+        throw new Error("Le détecteur visuel n’a pas fourni d’images analysables.");
+      }
+      if (!visualSampleCoverageIsComplete(payload)) {
+        throw new Error("Le détecteur visuel n’a pas couvert toute la portion du clip; classe manuellement les passages parlés.");
+      }
       const ranges = (Array.isArray(payload?.ranges) ? payload.ranges : [])
         .map((range) => ({ start: Number(range?.start), end: Number(range?.end) }))
         .filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start);
@@ -106,5 +127,6 @@ export async function detectVisibleHumanSegments({ inputPath, tempDir, ffmpeg, s
         elapsedSeconds: Number(payload?.elapsedSeconds) || 0,
       };
     },
+    { onWaiting: onResourceWaiting, onAcquired: onResourceAcquired },
   );
 }

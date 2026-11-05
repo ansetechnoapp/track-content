@@ -112,6 +112,23 @@ test('selects HTTP, same-origin blob and data sources while hiding temporary URL
   assert.equal(status.items[2].url, '');
   assert.equal(status.items[3].kind, 'video');
   assert.deepEqual(Array.from(status.items, (item) => item.selection_index), [1, 2, 3, 4]);
+  assert.ok(status.items.every((item) => typeof item.selection_id === 'string' && item.selection_id.length > 4));
+  assert.equal(new Set(Array.from(status.items, (item) => item.selection_id)).size, 4);
+});
+
+test('same-page picker restart creates a new selection identity even when the index resets', async () => {
+  const picker = makePicker();
+  await picker.command('start');
+  picker.click(image('https://cdn.example.test/same.png'));
+  const first = (await picker.command('status')).items[0];
+  await picker.command('stop');
+  await picker.command('start');
+  picker.click(image('https://cdn.example.test/same.png'));
+  const second = (await picker.command('status')).items[0];
+
+  assert.equal(first.selection_index, 1);
+  assert.equal(second.selection_index, 1);
+  assert.notEqual(first.selection_id, second.selection_id);
 });
 
 test('unsupported schemes and cross-origin blob URLs are not intercepted as media', async () => {
@@ -208,7 +225,7 @@ test('expired source and page navigation fail closed without changing project st
   assert.equal(picker.listeners.has('click'), false);
 });
 
-test('the 100-media batch limit and project switch prevent selection leakage', async () => {
+test('the 100-media batch limit and page target switch prevent selection leakage', async () => {
   const picker = makePicker();
   await picker.command('start', 'project-one');
   for (let index = 0; index < 100; index++) {

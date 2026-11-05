@@ -102,7 +102,7 @@ export async function findExecutable(explicit) {
           || bundle.runtime?.sha256 !== record.runtime_manifest_sha256
           || hash(bundleBytes) !== record.bundle_manifest_sha256
           || hash(runtimeBytes) !== record.runtime_manifest_sha256
-          || runtime.schema_version !== 2 || runtime.protocol_version !== 8
+          || runtime.schema_version !== 2 || runtime.protocol_version !== 9
           || runtime.cef !== '154.0.34' || runtime.chromium !== '154.0.8037.98'
           || runtime.proprietary_codecs !== true || runtime.ffmpeg_branding !== 'Chrome'
           || !String(runtime.cef_distribution || '').startsWith('cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal')

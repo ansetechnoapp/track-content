@@ -10,6 +10,8 @@ use eframe::egui;
 mod comment_composer;
 mod composition_editor;
 mod composition_render;
+mod composition_speech;
+mod composition_silence;
 mod creative_proposals;
 mod design_review;
 mod playback;
@@ -18,11 +20,14 @@ mod timeline_tools;
 mod workers;
 pub use composition_editor::{CompositionEditorState, TimelineDragMode};
 pub use composition_render::CompositionRenderState;
+pub use composition_speech::{
+    CompositionSpeechJobState, CompositionSpeechState,
+};
+pub use composition_silence::CompositionSilenceState;
 pub use creative_proposals::AppliedProposal;
 pub use design_review::{DesignAnchorTool, DesignUiState};
 pub use timeline_tools::{
-    TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget,
-    timeline_share_target_label,
+    TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, timeline_share_target_label,
 };
 
 pub struct Workspace {
@@ -30,6 +35,8 @@ pub struct Workspace {
     pub design: DesignUiState,
     pub composition: CompositionEditorState,
     pub composition_render: CompositionRenderState,
+    pub composition_speech: CompositionSpeechState,
+    pub composition_silence: CompositionSilenceState,
     pub project_id: String,
     project_generation: u64,
     inactive_project_cache: Option<ProjectReviewCache>,
@@ -45,7 +52,6 @@ pub struct Workspace {
     pub current_frame_index: u64,
     pub time_entry: String,
     pub editing_time_entry: bool,
-    pub timeline_group: Option<Vec<String>>,
     pub is_playing: bool,
     pub composition_preview_active: bool,
     pub volume: f32,
@@ -53,8 +59,8 @@ pub struct Workspace {
     pub timeline_zoom: f32,
     pub timeline_start_seconds: f64,
     pub timeline_height_override: Option<f32>,
-    pub left_width: f32,
-    pub right_width: f32,
+    pub composition_media_width_override: Option<f32>,
+    pub composition_inspector_width_override: Option<f32>,
     pub refresh_at: Instant,
     pub refresh_error: Option<String>,
     review_read_errors: std::collections::BTreeMap<ReviewReadKind, String>,
@@ -265,6 +271,8 @@ impl Default for Workspace {
             design: DesignUiState::default(),
             composition: CompositionEditorState::default(),
             composition_render: CompositionRenderState::default(),
+            composition_speech: CompositionSpeechState::default(),
+            composition_silence: CompositionSilenceState::default(),
             project_id: String::new(),
             project_generation: 0,
             inactive_project_cache: None,
@@ -280,7 +288,6 @@ impl Default for Workspace {
             current_frame_index: 0,
             time_entry: "00:00.000".into(),
             editing_time_entry: false,
-            timeline_group: None,
             is_playing: false,
             composition_preview_active: false,
             volume: 0.8,
@@ -288,8 +295,8 @@ impl Default for Workspace {
             timeline_zoom: 1.0,
             timeline_start_seconds: 0.0,
             timeline_height_override: None,
-            left_width: 274.0,
-            right_width: 508.0,
+            composition_media_width_override: None,
+            composition_inspector_width_override: None,
             refresh_at: Instant::now(),
             refresh_error: None,
             review_read_errors: std::collections::BTreeMap::new(),
@@ -556,6 +563,8 @@ impl Workspace {
         };
 
         self.cancel_composition_render();
+        self.composition_speech.reset();
+        self.composition_silence.reset();
         self.project_generation = self.project_generation.wrapping_add(1);
         self.render_mutation_rx = None;
         self.render_mutation_request = None;
@@ -813,6 +822,8 @@ mod draft_save_tests {
 impl Drop for Workspace {
     fn drop(&mut self) {
         self.cancel_composition_render();
+        self.composition_speech.reset();
+        self.composition_silence.reset();
         self.flush_design_draft_on_shutdown();
         self.flush_composer_draft_on_shutdown();
     }

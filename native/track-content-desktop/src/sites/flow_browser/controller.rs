@@ -23,15 +23,69 @@ struct Media {
     url: String,
     name: String,
     #[serde(default)]
+    selection_id: String,
+    #[serde(default)]
     source_scheme: String,
     #[serde(default)]
     selection_index: usize,
 }
 
+fn normalize_selection_ids(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort_unstable();
+    ids
+}
+
+fn normalize_selection_indexes(mut indexes: Vec<usize>) -> Vec<usize> {
+    indexes.retain(|index| *index > 0);
+    indexes.sort_unstable();
+    indexes.dedup();
+    indexes
+}
+
+fn selection_indexes(items: &[Media]) -> Vec<usize> {
+    normalize_selection_indexes(items.iter().map(|item| item.selection_index).collect())
+}
+
+fn selection_ids(items: &[Media]) -> Vec<String> {
+    normalize_selection_ids(
+        items
+            .iter()
+            .map(|item| {
+                if item.selection_id.is_empty() {
+                    // Compatibility for an already-open page created by an
+                    // older picker script. New selections always carry an
+                    // epoch-qualified ID that survives same-URL page resets.
+                    format!(
+                        "legacy:{}:{}:{}:{}",
+                        item.selection_index, item.source_scheme, item.url, item.name
+                    )
+                } else {
+                    format!("id:{}", item.selection_id)
+                }
+            })
+            .collect(),
+    )
+}
+
+fn selection_identity_matches(expected: &[String], current: &[Media]) -> bool {
+    !expected.is_empty()
+        && expected.iter().all(|id| !id.starts_with("legacy:"))
+        && selection_ids(current)
+            .iter()
+            .all(|id| !id.starts_with("legacy:"))
+        && normalize_selection_ids(expected.to_vec()) == selection_ids(current)
+}
+
 pub(super) enum Command {
     Project(Option<media_import::Project>),
+    ProjectDestination(media_import::Project),
     Picker(bool),
     Import(media_import::Project),
+    ImportDeferred {
+        project: media_import::Project,
+        expected_selection_ids: Vec<String>,
+    },
+    RetryDownloads,
     RetryImport {
         project: media_import::Project,
         operation_id: String,
@@ -45,6 +99,9 @@ pub(super) enum Command {
 
 enum Event {
     Ready,
+    DestinationNeeded,
+    DownloadRetryAvailable,
+    DownloadRetryCleared,
     Page {
         project_id: String,
         page: String,
@@ -53,7 +110,8 @@ enum Event {
         project_id: String,
         page: String,
         picking: bool,
-        selected: usize,
+        selection_ids: Vec<String>,
+        selection_indexes: Vec<usize>,
     },
     Busy {
         context: EventContext,
@@ -148,9 +206,13 @@ impl Phase {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub destination_needed: bool,
+    pub download_retry_available: bool,
     pub connected: bool,
     pub phase: Phase,
     pub page: String,
+    pub selection_ids: Option<Vec<String>>,
+    pub selection_indexes: Option<Vec<usize>>,
     pub notice: String,
     pub error: Option<String>,
     pub import_report: Option<media_import::ImportReport>,
@@ -168,7 +230,7 @@ pub(super) struct Controller {
     sender: mpsc::SyncSender<Command>,
     receiver: mpsc::Receiver<Event>,
     stop: Arc<AtomicBool>,
-    project: Arc<RwLock<Option<media_import::Project>>>,
+    download_origin: Arc<RwLock<DownloadOrigin>>,
     expected_project_id: String,
     target_id: String,
     pub state: State,
@@ -181,8 +243,8 @@ impl Controller {
         let (events, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
-        let project = Arc::new(RwLock::new(None));
-        let worker_project = project.clone();
+        let download_origin = Arc::new(RwLock::new(DownloadOrigin::default()));
+        let worker_download_origin = download_origin.clone();
         std::thread::spawn(move || {
             if let Err(error) = run(
                 profile,
@@ -190,7 +252,7 @@ impl Controller {
                 commands,
                 &events,
                 &worker_stop,
-                worker_project,
+                worker_download_origin,
             ) {
                 let _ = events.send(Event::Error {
                     context: None,
@@ -202,7 +264,7 @@ impl Controller {
             sender,
             receiver,
             stop,
-            project,
+            download_origin,
             expected_project_id: String::new(),
             target_id: expected_target_id,
             state: State::default(),
@@ -213,20 +275,60 @@ impl Controller {
         &self.target_id
     }
 
+    /// Update download attribution immediately, even if the browser worker is
+    /// still busy finishing an import or processing an earlier project command.
+    pub fn set_download_project(
+        &self,
+        project: Option<media_import::Project>,
+    ) -> Result<(), String> {
+        set_download_origin_project(&self.download_origin, project)
+    }
+
+    pub fn selection_destination_is_current(
+        &self,
+        target_id: &str,
+        page: &str,
+        expected_selection_ids: &[String],
+    ) -> bool {
+        self.target_id == target_id
+            && self.state.page == page
+            && self.state.phase.selected() > 0
+            && !expected_selection_ids.is_empty()
+            && expected_selection_ids
+                .iter()
+                .all(|id| !id.starts_with("legacy:"))
+            && self.state.selection_ids.as_deref()
+                == Some(normalize_selection_ids(expected_selection_ids.to_vec()).as_slice())
+    }
+
     pub fn send(&mut self, command: Command) -> Result<(), String> {
         let mut next_phase = None;
-        let starts_new_import =
-            matches!(&command, Command::Import(_) | Command::RetryImport { .. });
-        let project_update = if let Command::Project(project) = &command {
-            if self.state.phase.busy() || self.state.pending_import.is_some() {
-                return Err(
-                    "Le projet cible reste figé tant que l’import ou sa reprise n’est pas confirmé."
-                        .to_owned(),
-                );
+        let starts_new_import = matches!(
+            &command,
+            Command::Import(_) | Command::ImportDeferred { .. } | Command::RetryImport { .. }
+        );
+        let project_update = match &command {
+            Command::Project(project) => {
+                if self.state.phase.busy() || self.state.pending_import.is_some() {
+                    return Err(
+                        "Le projet cible reste figé tant que l’import ou sa reprise n’est pas confirmé."
+                            .to_owned(),
+                    );
+                }
+                Some(project.clone())
             }
-            next_phase = Some(Phase::Ready);
-            Some(project.clone())
-        } else if let Command::Picker(enabled) = &command {
+            Command::ProjectDestination(project) => {
+                if self.state.phase.busy() || self.state.pending_import.is_some() {
+                    return Err(
+                        "Le projet cible reste figé tant que l’import ou sa reprise n’est pas confirmé."
+                            .to_owned(),
+                    );
+                }
+                Some(Some(project.clone()))
+            }
+            _ => None,
+        };
+        if let Command::Picker(enabled) = &command {
             if *enabled && self.state.pending_import.is_some() {
                 return Err("Reprends d’abord la vérification de l’import en attente.".to_owned());
             }
@@ -237,8 +339,12 @@ impl Controller {
                     selected: self.state.phase.selected(),
                 }
             });
-            None
-        } else if let Command::Import(_) | Command::RetryImport { .. } = &command {
+        }
+        let command_is_import = matches!(
+            &command,
+            Command::Import(_) | Command::ImportDeferred { .. } | Command::RetryImport { .. }
+        );
+        if command_is_import {
             if self.state.pending_import.is_some() {
                 return Err("Reprends d’abord l’opération d’import en attente.".to_owned());
             }
@@ -246,10 +352,15 @@ impl Controller {
                 current: 0,
                 total: self.state.phase.selected(),
             });
-            None
         } else if matches!(&command, Command::Reverify { .. }) {
             next_phase = Some(Phase::Verifying);
-            None
+        }
+        let mut download_origin_update = if project_update.is_some() {
+            Some(
+                self.download_origin
+                    .write()
+                    .map_err(|_| "Cible projet du téléchargement indisponible.")?,
+            )
         } else {
             None
         };
@@ -257,16 +368,16 @@ impl Controller {
             "Le navigateur traite déjà une commande; réessaie dans un instant.".to_owned()
         })?;
         if let Some(project) = project_update {
-            // Keep browser-download event attribution aligned with the command
-            // only after the worker accepted the project change.
+            // Change event attribution synchronously only after the worker has
+            // accepted the project command. This prevents a download event
+            // racing the worker's later snapshot from using the old project.
             self.expected_project_id = project
                 .as_ref()
                 .map(|project| project.project_id.clone())
                 .unwrap_or_default();
-            *self
-                .project
-                .write()
-                .map_err(|_| "Contexte projet du navigateur indisponible.")? = project;
+            if let Some(origin) = download_origin_update.as_mut() {
+                origin.project = project.clone();
+            }
             self.state.import_report = None;
             self.state.pending_import = None;
             self.state.error = None;
@@ -291,16 +402,31 @@ impl Controller {
     pub fn poll(&mut self) {
         loop {
             match self.receiver.try_recv() {
+                Ok(Event::DestinationNeeded) => {
+                    self.state.destination_needed = true;
+                    self.state.notice =
+                        "Choisir un projet pour enregistrer le téléchargement.".to_owned();
+                }
+                Ok(Event::DownloadRetryAvailable) => {
+                    self.state.download_retry_available = true;
+                }
+                Ok(Event::DownloadRetryCleared) => {
+                    self.state.download_retry_available = false;
+                }
                 Ok(Event::Ready) => {
                     self.state.connected = true;
                     self.state.error = None;
                     self.state.phase = Phase::Ready;
+                    self.state.selection_ids = None;
+                    self.state.selection_indexes = None;
                 }
                 Ok(Event::Page { project_id, page }) => {
                     if project_id == self.expected_project_id {
                         if !self.state.phase.import_in_progress() {
                             if self.state.page != page {
                                 self.state.phase = Phase::Ready;
+                                self.state.selection_ids = None;
+                                self.state.selection_indexes = None;
                             }
                             self.state.page = page;
                         }
@@ -310,20 +436,25 @@ impl Controller {
                     project_id,
                     page,
                     picking,
-                    selected,
+                    selection_ids,
+                    selection_indexes,
                 }) => {
-                    if project_id == self.expected_project_id
-                        && page == self.state.page
-                        && !matches!(self.state.phase, Phase::Importing { .. } | Phase::Verifying)
-                    {
-                        self.state.connected = true;
-                        self.state.phase = if picking {
-                            Phase::Selecting { selected }
-                        } else if selected > 0 {
-                            Phase::Paused { selected }
-                        } else {
-                            Phase::Ready
-                        };
+                    if project_id == self.expected_project_id && page == self.state.page {
+                        self.state.selection_ids = Some(normalize_selection_ids(selection_ids));
+                        self.state.selection_indexes =
+                            Some(normalize_selection_indexes(selection_indexes));
+                        if !matches!(self.state.phase, Phase::Importing { .. } | Phase::Verifying) {
+                            self.state.connected = true;
+                            let selected =
+                                self.state.selection_indexes.as_ref().map_or(0, Vec::len);
+                            self.state.phase = if picking {
+                                Phase::Selecting { selected }
+                            } else if selected > 0 {
+                                Phase::Paused { selected }
+                            } else {
+                                Phase::Ready
+                            };
+                        }
                     }
                 }
                 Ok(Event::Busy { context, busy }) if self.context_is_current(&context) => {
@@ -424,10 +555,13 @@ impl Controller {
                     {
                         continue;
                     }
-                    let selected = match self.state.phase {
-                        Phase::Importing { total, .. } => total,
-                        _ => self.state.phase.selected(),
-                    };
+                    let selected = self.state.selection_ids.as_ref().map_or_else(
+                        || match self.state.phase {
+                            Phase::Importing { total, .. } => total,
+                            _ => self.state.phase.selected(),
+                        },
+                        Vec::len,
+                    );
                     if self
                         .state
                         .pending_import
@@ -460,9 +594,11 @@ impl Drop for Controller {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Download {
-    project: media_import::Project,
+    #[serde(default)]
+    canceled: bool,
+    project: Option<media_import::Project>,
     name: String,
     page: String,
 }
@@ -474,10 +610,74 @@ struct Worker {
     downloads_dir: PathBuf,
     downloads: HashMap<String, Download>,
     project: Option<media_import::Project>,
+    download_origin: Arc<RwLock<DownloadOrigin>>,
     session: Option<String>,
     page: String,
     selection: Vec<Media>,
     picking: bool,
+}
+
+#[derive(Clone, Default)]
+struct DownloadOrigin {
+    project: Option<media_import::Project>,
+    page: String,
+    session_id: Option<String>,
+}
+
+fn set_download_origin_project(
+    download_origin: &RwLock<DownloadOrigin>,
+    project: Option<media_import::Project>,
+) -> Result<(), String> {
+    let mut origin = download_origin
+        .write()
+        .map_err(|_| "Cible projet du téléchargement indisponible.")?;
+    origin.project = project;
+    Ok(())
+}
+
+fn set_download_origin_session(
+    download_origin: &RwLock<DownloadOrigin>,
+    session_id: &str,
+    page: &str,
+) -> Result<(), String> {
+    let mut origin = download_origin
+        .write()
+        .map_err(|_| "Contexte du téléchargement indisponible.")?;
+    origin.session_id = Some(session_id.to_owned());
+    origin.page = page.to_owned();
+    Ok(())
+}
+
+fn observe_download_origin_event(
+    event: &mut Value,
+    download_origin: &RwLock<DownloadOrigin>,
+) -> Result<(), String> {
+    match event["method"].as_str() {
+        Some("Page.frameNavigated") => {
+            let frame = &event["params"]["frame"];
+            if let Some(session_id) = event["sessionId"].as_str()
+                && frame.get("parentId").is_none_or(Value::is_null)
+                && let Some(page) = frame["url"].as_str()
+            {
+                let mut origin = download_origin
+                    .write()
+                    .map_err(|_| "Contexte du téléchargement indisponible.")?;
+                if origin.session_id.as_deref() == Some(session_id) {
+                    origin.page = media_import::clean_url(page);
+                }
+            }
+        }
+        Some("Browser.downloadWillBegin") => {
+            let origin = download_origin
+                .read()
+                .map_err(|_| "Cible projet du téléchargement indisponible.")?;
+            event["_trackContentProject"] = serde_json::to_value(&origin.project)
+                .map_err(|_| "Cible projet du téléchargement illisible.")?;
+            event["_trackContentPage"] = serde_json::Value::String(origin.page.clone());
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn run(
@@ -486,7 +686,7 @@ fn run(
     commands: mpsc::Receiver<Command>,
     events: &mpsc::Sender<Event>,
     stop: &AtomicBool,
-    project: Arc<RwLock<Option<media_import::Project>>>,
+    download_origin: Arc<RwLock<DownloadOrigin>>,
 ) -> Result<(), String> {
     let deadline = Instant::now();
     let mut client = loop {
@@ -499,16 +699,8 @@ fn run(
             Err(_) => std::thread::sleep(Duration::from_millis(150)),
         }
     };
-    client.observe_events(move |event| {
-        if event["method"] == "Browser.downloadWillBegin" {
-            let context = project
-                .read()
-                .map_err(|_| "Cible projet du téléchargement indisponible.")?;
-            event["_trackContentProject"] = serde_json::to_value(&*context)
-                .map_err(|_| "Cible projet du téléchargement illisible.")?;
-        }
-        Ok(())
-    });
+    let observed_origin = download_origin.clone();
+    client.observe_events(move |event| observe_download_origin_event(event, &observed_origin));
     let downloads_dir = profile
         .parent()
         .ok_or("Profil navigateur invalide.")?
@@ -521,6 +713,7 @@ fn run(
         downloads_dir,
         downloads: HashMap::new(),
         project: None,
+        download_origin,
         session: None,
         page: String::new(),
         selection: Vec::new(),
@@ -529,7 +722,7 @@ fn run(
     // Keep ordinary download behavior until a project is explicitly bound by the GUI.
     worker.client.call(
         "Browser.setDownloadBehavior",
-        json!({"behavior":"default","eventsEnabled":true}),
+        json!({"behavior":"allowAndName","downloadPath":worker.downloads_dir,"eventsEnabled":true}),
     )?;
     let _ = events.send(Event::Ready);
     let mut last_snapshot = Instant::now() - Duration::from_secs(1);
@@ -675,13 +868,14 @@ impl Worker {
             "Target.attachToTarget",
             json!({"targetId":self.target_id,"flatten":true}),
         )?;
-        self.session = Some(
-            attached["sessionId"]
-                .as_str()
-                .ok_or("Contrôle de l’onglet sélectionné indisponible.")?
-                .to_owned(),
-        );
+        let session_id = attached["sessionId"]
+            .as_str()
+            .ok_or("Contrôle de l’onglet sélectionné indisponible.")?
+            .to_owned();
+        self.session = Some(session_id.clone());
         self.page = page;
+        set_download_origin_session(&self.download_origin, &session_id, &self.page)?;
+        self.call_page("Page.enable", json!({}))?;
         Ok(())
     }
 
@@ -709,17 +903,14 @@ impl Worker {
             project_id: context.project_id,
             page: self.page.clone(),
             picking: self.picking,
-            selected: self.selection.len(),
+            selection_ids: selection_ids(&self.selection),
+            selection_indexes: selection_indexes(&self.selection),
         });
         Ok(())
     }
 
     fn picker(&mut self, command: &str) -> Result<Value, String> {
-        let token = self
-            .project
-            .as_ref()
-            .map(|project| project.project_id.as_str())
-            .unwrap_or("");
+        let token = &self.target_id;
         let expression = format!(
             "{}({}, {})",
             include_str!("picker.js"),
@@ -737,11 +928,7 @@ impl Worker {
     }
 
     fn picker_keep(&mut self, retained_selection_indexes: &[usize]) -> Result<(), String> {
-        let token = self
-            .project
-            .as_ref()
-            .map(|project| project.project_id.as_str())
-            .unwrap_or("");
+        let token = &self.target_id;
         let expression = format!(
             "{}({}, {}, {})",
             include_str!("picker.js"),
@@ -762,37 +949,44 @@ impl Worker {
     fn command(&mut self, command: Command, stop: &AtomicBool) -> Result<(), String> {
         match command {
             Command::Project(project) => {
-                if self.session.is_some() {
-                    let _ = self.picker("stop");
-                }
-                self.project = project;
-                let params = if self.project.is_some() {
-                    json!({"behavior":"allowAndName","downloadPath":self.downloads_dir,"eventsEnabled":true})
-                } else {
-                    json!({"behavior":"default","eventsEnabled":true})
-                };
-                self.client.call("Browser.setDownloadBehavior", params)?;
-                self.recover_downloads(stop)?;
-                self.picking = false;
-                self.selection.clear();
+                // Selection is page-owned: choosing a destination must preserve it.
+                self.update_project(project, false, stop)?;
+            }
+            Command::ProjectDestination(project) => {
+                // Only the explicit project picker may bind an older unbound
+                // download receipt to the newly selected destination.
+                self.update_project(Some(project), true, stop)?;
             }
             Command::Picker(enabled) => {
-                if enabled && self.project.is_none() {
-                    return Err("Sélectionne un projet actif avant les médias.".to_owned());
-                }
                 self.snapshot()?;
                 self.picker(if enabled { "start" } else { "pause" })?;
                 self.snapshot()?;
             }
             Command::Import(project) => {
-                self.start_import(project, None, None, stop)?;
+                self.start_import(project, None, None, None, stop)?;
+            }
+            Command::ImportDeferred {
+                project,
+                expected_selection_ids,
+            } => {
+                self.start_import(project, None, None, Some(expected_selection_ids), stop)?;
             }
             Command::RetryImport {
                 project,
                 operation_id,
                 selection_indexes,
             } => {
-                self.start_import(project, Some(operation_id), Some(selection_indexes), stop)?;
+                self.start_import(
+                    project,
+                    Some(operation_id),
+                    Some(selection_indexes),
+                    None,
+                    stop,
+                )?;
+            }
+            Command::RetryDownloads => {
+                self.recover_downloads(stop, false)?;
+                let _ = self.events.send(Event::DownloadRetryCleared);
             }
             Command::Reverify {
                 project,
@@ -829,16 +1023,41 @@ impl Worker {
         Ok(())
     }
 
+    fn update_project(
+        &mut self,
+        project: Option<media_import::Project>,
+        explicit_destination: bool,
+        stop: &AtomicBool,
+    ) -> Result<(), String> {
+        self.project = project;
+        self.client.call(
+            "Browser.setDownloadBehavior",
+            json!({"behavior":"allowAndName","downloadPath":self.downloads_dir,"eventsEnabled":true}),
+        )?;
+        self.recover_downloads(stop, explicit_destination)?;
+        self.snapshot()
+    }
+
     fn start_import(
         &mut self,
         project: media_import::Project,
         operation_id: Option<String>,
         selection_indexes: Option<Vec<usize>>,
+        expected_selection_ids: Option<Vec<String>>,
         stop: &AtomicBool,
     ) -> Result<(), String> {
         self.snapshot()?;
         if self.project.as_ref().map(|bound| &bound.project_id) != Some(&project.project_id) {
             return Err("Le projet a changé; sélectionne à nouveau les médias.".to_owned());
+        }
+        if expected_selection_ids
+            .as_ref()
+            .is_some_and(|expected| !selection_identity_matches(expected, &self.selection))
+        {
+            return Err(
+                "La sélection a changé pendant le choix du projet. Vérifie les médias, puis relance l’import."
+                    .to_owned(),
+            );
         }
         // Snapshot first, then pause the picker while preserving its set. This
         // makes Importer usable directly from the active selection.
@@ -956,7 +1175,8 @@ impl Worker {
                 project_id: report.project_id.clone(),
                 page: self.page.clone(),
                 picking: false,
-                selected: self.selection.len(),
+                selection_ids: selection_ids(&self.selection),
+                selection_indexes: selection_indexes(&self.selection),
             });
         }
         let _ = self.events.send(Event::Imported { context, report });
@@ -1046,11 +1266,7 @@ impl Worker {
         if !matches!(scheme, "blob" | "data") || item.selection_index == 0 {
             return Err("La source temporaire du média n’est plus disponible.".to_owned());
         }
-        let token = self
-            .project
-            .as_ref()
-            .map(|project| project.project_id.as_str())
-            .unwrap_or("");
+        let token = &self.target_id;
         let expression = format!(
             "{}({}, {}, {})",
             include_str!("picker.js"),
@@ -1087,23 +1303,229 @@ mod tests {
     fn controller_with_phase(phase: Phase) -> (Controller, mpsc::Sender<Event>) {
         let (sender, _commands) = mpsc::sync_channel(4);
         let (events, receiver) = mpsc::channel();
+        let selected = phase.selected();
         (
             Controller {
                 target_id: "test-target".to_owned(),
                 sender,
                 receiver,
                 stop: Arc::new(AtomicBool::new(false)),
-                project: Arc::new(RwLock::new(None)),
+                download_origin: Arc::new(RwLock::new(DownloadOrigin::default())),
                 expected_project_id: "project-current".to_owned(),
                 state: State {
                     connected: true,
                     phase,
                     page: "https://flow.google.com/project/current".to_owned(),
+                    selection_ids: (selected > 0).then(|| {
+                        (1..=selected)
+                            .map(|index| format!("test:{index}"))
+                            .collect()
+                    }),
+                    selection_indexes: (selected > 0).then(|| (1..=selected).collect()),
                     ..State::default()
                 },
             },
             events,
         )
+    }
+
+    #[test]
+    fn project_switch_clears_download_destination_before_worker_snapshot() {
+        let (sender, commands) = mpsc::sync_channel(4);
+        let (_events, receiver) = mpsc::channel();
+        let previous = media_import::Project {
+            project_id: "project-a".into(),
+            title: "Projet A".into(),
+            revision: None,
+            draft_id: None,
+        };
+        let download_origin = Arc::new(RwLock::new(DownloadOrigin {
+            project: Some(previous),
+            page: "https://flow.google.com/project/old".to_owned(),
+            session_id: Some("active-session".to_owned()),
+        }));
+        let mut controller = Controller {
+            sender,
+            receiver,
+            stop: Arc::new(AtomicBool::new(false)),
+            download_origin: Arc::clone(&download_origin),
+            expected_project_id: "project-a".to_owned(),
+            target_id: "test-target".to_owned(),
+            state: State {
+                connected: true,
+                phase: Phase::Importing {
+                    current: 0,
+                    total: 1,
+                },
+                ..State::default()
+            },
+        };
+
+        // A project switch can happen while an earlier import freezes the
+        // worker's project. Invalidation must remain available independently.
+        controller.set_download_project(None).unwrap();
+        let mut navigation = json!({
+            "method":"Page.frameNavigated",
+            "sessionId":"active-session",
+            "params":{"frame":{"id":"main","url":"https://flow.google.com/project/new"}}
+        });
+        observe_download_origin_event(&mut navigation, &download_origin).unwrap();
+        assert!(download_origin.read().unwrap().project.is_none());
+
+        controller.state.phase = Phase::Ready;
+        controller.send(Command::Project(None)).unwrap();
+        let queued = commands.try_recv().unwrap();
+        assert!(matches!(queued, Command::Project(None)));
+
+        // A later page event updates only its URL, never the frozen old project.
+        let mut another_navigation = json!({
+            "method":"Page.frameNavigated",
+            "sessionId":"active-session",
+            "params":{"frame":{"id":"main","url":"https://flow.google.com/project/new"}}
+        });
+        observe_download_origin_event(&mut another_navigation, &download_origin).unwrap();
+
+        let origin = download_origin.read().unwrap();
+        assert!(origin.project.is_none());
+        assert_eq!(origin.page, "https://flow.google.com/project/new");
+    }
+
+    #[test]
+    fn manual_download_origin_tracks_only_the_active_main_frame_navigation() {
+        let project = media_import::Project {
+            project_id: "project-a".into(),
+            title: "Projet A".into(),
+            revision: None,
+            draft_id: None,
+        };
+        let origin = RwLock::new(DownloadOrigin {
+            project: Some(project.clone()),
+            page: "https://flow.google.com/old".into(),
+            session_id: Some("active-session".into()),
+        });
+
+        let mut other_session = json!({
+            "method":"Page.frameNavigated",
+            "sessionId":"other-session",
+            "params":{"frame":{"id":"other-main","url":"https://example.test/other"}}
+        });
+        observe_download_origin_event(&mut other_session, &origin).unwrap();
+        assert_eq!(origin.read().unwrap().page, "https://flow.google.com/old");
+
+        let mut child_frame = json!({
+            "method":"Page.frameNavigated",
+            "sessionId":"active-session",
+            "params":{"frame":{"id":"child","parentId":"main","url":"https://example.test/child"}}
+        });
+        observe_download_origin_event(&mut child_frame, &origin).unwrap();
+        assert_eq!(origin.read().unwrap().page, "https://flow.google.com/old");
+
+        let mut main_frame = json!({
+            "method":"Page.frameNavigated",
+            "sessionId":"active-session",
+            "params":{"frame":{"id":"main","url":"https://flow.google.com/new"}}
+        });
+        observe_download_origin_event(&mut main_frame, &origin).unwrap();
+        assert_eq!(origin.read().unwrap().page, "https://flow.google.com/new");
+
+        let mut download = json!({"method":"Browser.downloadWillBegin"});
+        observe_download_origin_event(&mut download, &origin).unwrap();
+        assert_eq!(download["_trackContentPage"], "https://flow.google.com/new");
+        assert_eq!(download["_trackContentProject"]["project_id"], "project-a");
+    }
+
+    #[test]
+    fn deferred_import_never_moves_to_another_page_or_a_new_selection() {
+        let (mut controller, _) = controller_with_phase(Phase::Paused { selected: 2 });
+        let page = controller.state.page.clone();
+        let expected = vec!["test:1".to_owned(), "test:2".to_owned()];
+        assert!(controller.selection_destination_is_current("test-target", &page, &expected));
+        assert!(!controller.selection_destination_is_current("new-target", &page, &expected));
+        assert!(!controller.selection_destination_is_current(
+            "test-target",
+            "https://example.test/other",
+            &expected
+        ));
+        assert!(!controller.selection_destination_is_current(
+            "test-target",
+            &page,
+            &["new-page-epoch:1".to_owned(), "new-page-epoch:2".to_owned()]
+        ));
+        assert!(!controller.selection_destination_is_current(
+            "test-target",
+            &page,
+            &[
+                "test:1".to_owned(),
+                "test:2".to_owned(),
+                "test:3".to_owned()
+            ]
+        ));
+        controller.state.phase = Phase::Ready;
+        assert!(!controller.selection_destination_is_current("test-target", &page, &expected));
+    }
+
+    #[test]
+    fn deferred_import_snapshot_rejects_replaced_media_even_when_count_is_unchanged() {
+        let expected = vec!["old-epoch:1".to_owned(), "old-epoch:2".to_owned()];
+        let current = vec![
+            Media {
+                url: "https://cdn.example.test/a.png".to_owned(),
+                name: "A".to_owned(),
+                selection_id: "new-epoch:1".to_owned(),
+                source_scheme: "https".to_owned(),
+                selection_index: 1,
+            },
+            Media {
+                url: "https://cdn.example.test/b.png".to_owned(),
+                name: "B".to_owned(),
+                selection_id: "new-epoch:2".to_owned(),
+                source_scheme: "https".to_owned(),
+                selection_index: 2,
+            },
+        ];
+
+        assert!(!selection_identity_matches(&expected, &current));
+        assert!(!selection_identity_matches(&expected, &current[..1]));
+        assert!(selection_identity_matches(
+            &current
+                .iter()
+                .map(|item| format!("id:{}", item.selection_id))
+                .collect::<Vec<_>>(),
+            &current
+        ));
+    }
+
+    #[test]
+    fn choosing_a_destination_preserves_a_projectless_selection() {
+        let (mut controller, _) = controller_with_phase(Phase::Selecting { selected: 3 });
+        let (sender, commands) = mpsc::sync_channel(4);
+        controller.sender = sender;
+        controller.expected_project_id.clear();
+        controller
+            .send(Command::Project(Some(media_import::Project {
+                project_id: "canonical-empty-project".into(),
+                title: "Projet vide".into(),
+                revision: None,
+                draft_id: None,
+            })))
+            .unwrap();
+        assert_eq!(controller.state.phase, Phase::Selecting { selected: 3 });
+        assert_eq!(controller.expected_project_id, "canonical-empty-project");
+        assert!(matches!(commands.try_recv(), Ok(Command::Project(Some(_)))));
+    }
+
+    #[test]
+    fn projectless_download_requests_a_destination_and_keeps_selection() {
+        let (mut controller, events) = controller_with_phase(Phase::Paused { selected: 2 });
+        events.send(Event::DestinationNeeded).unwrap();
+        controller.poll();
+        assert!(controller.state.destination_needed);
+        assert_eq!(controller.state.phase, Phase::Paused { selected: 2 });
+        let download: Download = serde_json::from_value(json!({
+            "project": null, "name": "image.png", "page": "https://example.test/"
+        }))
+        .unwrap();
+        assert!(download.project.is_none());
     }
 
     #[test]
@@ -1220,7 +1642,8 @@ mod tests {
                 project_id: "project-old".to_owned(),
                 page: controller.state.page.clone(),
                 picking: true,
-                selected: 8,
+                selection_ids: vec!["stale:1".to_owned()],
+                selection_indexes: vec![8],
             })
             .unwrap();
         events
@@ -1228,7 +1651,8 @@ mod tests {
                 project_id: "project-current".to_owned(),
                 page: "https://flow.google.com/project/previous".to_owned(),
                 picking: false,
-                selected: 1,
+                selection_ids: vec!["stale:1".to_owned()],
+                selection_indexes: vec![1],
             })
             .unwrap();
 

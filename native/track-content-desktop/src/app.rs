@@ -38,12 +38,20 @@ mod editing_studio_design_ui;
 mod editing_studio_editor_ui;
 #[path = "app/editing_studio_render_ui.rs"]
 mod editing_studio_render_ui;
+#[path = "app/editing_studio_speech_ui.rs"]
+mod editing_studio_speech_ui;
+#[path = "app/editing_studio_pause_ui.rs"]
+mod editing_studio_pause_ui;
 #[path = "app/editing_studio_rush_ui.rs"]
 mod editing_studio_rush_ui;
+#[path = "app/editing_studio_script_visuals_ui.rs"]
+mod editing_studio_script_visuals_ui;
 #[path = "app/editing_studio_text_audio_ui.rs"]
 mod editing_studio_text_audio_ui;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
+#[path = "app/panel_resize.rs"]
+mod panel_resize;
 #[path = "app/editing_studio_ui.rs"]
 mod editing_studio_ui;
 #[path = "app/frame_animation_ui.rs"]
@@ -3669,7 +3677,15 @@ impl eframe::App for TrackContentApp {
             .sites_workspace
             .take_project_selection_request()
         {
-            self.shell.screen = Screen::Projects;
+            #[cfg(windows)]
+            {
+                self.shell.project_panel_open = true;
+                self.shell.project_panel_interaction = Default::default();
+            }
+            #[cfg(not(windows))]
+            {
+                self.shell.screen = Screen::Projects;
+            }
         }
         self.tick_motion_preview(ctx);
         if let Some(project_id) = self.workspaces.sites_workspace.take_imported_project()
@@ -3981,6 +3997,7 @@ impl eframe::App for TrackContentApp {
                 }
             }
         }
+        let workspace_screen_before_render = self.shell.screen;
         if self.shell.screen == Screen::Browser || !self.workspaces.panel.expanded {
             let workspace_frame = match self.shell.screen {
                 Screen::Browser => egui::Frame::new()
@@ -4015,9 +4032,6 @@ impl eframe::App for TrackContentApp {
                             tools_browser_rect,
                             hyperframes_browser_rect,
                         ) = self.browser_workspace_screen(ui, ctx);
-                        if self.workspaces.sites_workspace.take_sites_screen_request() {
-                            self.navigate_to_primary(Screen::Sites);
-                        }
                     }
                     Screen::EditingStudio => {
                         (studio_player_rect, studio_project_picker_open) =
@@ -4039,6 +4053,8 @@ impl eframe::App for TrackContentApp {
                             .sites_workspace
                             .take_browser_screen_request()
                         {
+                            // An explicit return to Browser wins over a stale Sites reroute.
+                            let _ = self.workspaces.sites_workspace.take_sites_screen_request();
                             self.navigate_to_primary(Screen::Browser);
                         }
                     }
@@ -4075,10 +4091,48 @@ impl eframe::App for TrackContentApp {
                     }
                 });
         }
+        if self.workspaces.pending_screen_after_tools.is_none()
+            && self.workspaces.sites_workspace.take_sites_screen_request()
+            && self.shell.screen == workspace_screen_before_render
+            && self.shell.screen != Screen::Sites
+        {
+            self.navigate_to_primary(Screen::Sites);
+        }
         let desktop_root = crate::desktop_data::root().ok();
         let studio_active = self.shell.screen == Screen::EditingStudio;
         let workspace = &mut self.workspaces.editing_studio;
         let version = workspace.current_version().cloned();
+        let template_preview_is_stale = self
+            .workspaces
+            .editing_studio_ui
+            .text_motion_template_preview
+            .as_ref()
+            .is_some_and(|preview| {
+                !studio_active
+                    || self.workspaces.editing_studio_ui.view
+                        != app_state::EditingStudioView::TextAudioWorkshop
+                    || workspace.project_id != preview.project_id
+                    || workspace.composition.edit_revision() != preview.source_edit_revision
+                    || !workspace.composition.active.as_ref().is_some_and(|composition| {
+                        composition.project_id == preview.project_id
+                            && composition.composition_id == preview.composition_id
+                            && composition.revision == preview.source_revision
+                    })
+            });
+        if template_preview_is_stale {
+            self.workspaces
+                .editing_studio_ui
+                .text_motion_template_preview = None;
+            if self
+                .workspaces
+                .editing_studio_ui
+                .creative_proposal_preview
+                .is_none()
+            {
+                workspace.composition.proposal_preview_read_only = false;
+                workspace.is_playing = false;
+            }
+        }
         #[cfg(feature = "gui-diagnostics")]
         let diagnostic_skip_composition_player = self.diagnostic_skip_composition_player;
         #[cfg(not(feature = "gui-diagnostics"))]
@@ -4112,10 +4166,33 @@ impl eframe::App for TrackContentApp {
                         })
             })
             .map(|preview| &preview.playback_composition);
-        let media = if diagnostic_skip_composition_player {
+        let text_motion_template_preview_composition = self
+            .workspaces
+            .editing_studio_ui
+            .text_motion_template_preview
+            .as_ref()
+            .filter(|preview| {
+                workspace.composition.proposal_preview_read_only
+                    && self.workspaces.editing_studio_ui.view
+                        == app_state::EditingStudioView::TextAudioWorkshop
+                    && workspace.project_id == preview.project_id
+                    && workspace.composition.edit_revision() == preview.source_edit_revision
+                    && workspace.composition.active.as_ref().is_some_and(|composition| {
+                        composition.project_id == preview.project_id
+                            && composition.composition_id == preview.composition_id
+                            && composition.revision == preview.source_revision
+                    })
+            })
+            .map(|preview| &preview.playback_composition);
+        let media = if diagnostic_skip_composition_player
+            || (studio_active
+                && self.workspaces.editing_studio_ui.view
+                    == app_state::EditingStudioView::ScriptVisuals)
+        {
             None
         } else if editing_composition {
-            proposal_preview_composition
+            text_motion_template_preview_composition
+                .or(proposal_preview_composition)
                 .or(workspace.composition.active.as_ref())
                 .map(
                     |composition| crate::editing_studio::PlayerMedia::Composition {
@@ -4263,11 +4340,6 @@ impl eframe::App for TrackContentApp {
                 &mut self.workspaces.panel.terminal,
                 &mut self.workspaces.webview_host,
             );
-        }
-        if self.workspaces.panel.terminal.take_panel_focus_request() {
-            self.workspaces
-                .panel
-                .select(crate::work_panel::Tab::Terminal);
         }
         let tools_error_events = self
             .workspaces

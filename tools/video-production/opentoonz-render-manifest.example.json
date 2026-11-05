@@ -1,0 +1,29 @@
+{
+  "format": "track-content-opentoonz-render-manifest",
+  "schemaVersion": 1,
+  "projectId": "projet-a-remplacer",
+  "localProjectId": "00000000",
+  "context": {
+    "summary": "À remplacer après lecture du projet par une synthèse réelle du personnage, de la scène et du livrable visé.",
+    "animationIntent": "À remplacer par le geste, les poses, l’expression et le début et la fin du plan à rendre.",
+    "visualDirection": "À remplacer par la direction visuelle confirmée dans le plan du projet.",
+    "documentsRead": [
+      "Info.md",
+      "plan.md",
+      "users.md"
+    ]
+  },
+  "scenePath": "production/opentoonz/scenes/scene.tnz",
+  "frameRange": {
+    "start": 1,
+    "end": 72,
+    "step": 1
+  },
+  "frameRateForAssembly": 24,
+  "outputName": "personnage-plan-01",
+  "expectedOutputDimensions": {
+    "width": 1920,
+    "height": 1080
+  },
+  "requireAlphaChannel": true
+}

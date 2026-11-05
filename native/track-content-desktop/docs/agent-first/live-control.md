@@ -26,7 +26,7 @@ Mise à jour du 1er novembre 2026 : le contrat CEF reste au protocole **7**. `of
 
 ### Qualification CanvasRenderer OSR — 2 novembre 2026
 
-Le protocole CEF courant est **8**. À la libération du bail, le helper enlève l’autorisation OSR, navigue la cible native windowless vers `about:blank#track-content-offscreen-renderer-v1`, puis accuse réception après le chargement du slot. Le runner ne réinitialise plus cette page lui-même; l’hôte CEF est responsable de la remise au repos. Les previews Studio peuvent attendre jusqu’à trois minutes le démarrage CEF à froid. L’initialisation OSR utilise le CDP nécessaire à la navigation et à `Runtime.evaluate`, sans `Page.enable` ni `Log.enable` optionnels.
+Le protocole CEF courant est **9**. `DownloadStarted` transporte maintenant la page CEF et l’horodatage du démarrage afin de garder le projet de destination cohérent lorsqu’un événement est traité après un changement d’onglet ou de projet. À la libération du bail, le helper enlève l’autorisation OSR, navigue la cible native windowless vers `about:blank#track-content-offscreen-renderer-v1`, puis accuse réception après le chargement du slot. Le runner ne réinitialise plus cette page lui-même; l’hôte CEF est responsable de la remise au repos. Les previews Studio peuvent attendre jusqu’à trois minutes le démarrage CEF à froid. L’initialisation OSR utilise le CDP nécessaire à la navigation et à `Runtime.evaluate`, sans `Page.enable` ni `Log.enable` optionnels.
 
 Le bundle Desktop staging `1aba85c63cb9651d9882dee4b96e99c4dd3344720c82a82d0ff5c115c26d9481` intègre le runtime CEF au protocole 8 et utilise OSR par défaut. L’hôte réveille la cible windowless au début du bail, avant les commandes DevTools; le contrôleur autorise le run exact avant la navigation, puis attend le retour au slot vide à la libération. Les smokes utilisent chacun un profil et un projet isolés, réduisent Desktop pendant l’encodage, contrôlent le reçu, la sortie MP4, les 240 images, la piste AAC stéréo, le décodage intégral et l’absence de navigation Outils. `work/o22/report.json` et `work/o23/report.json` passent chacun les 24 contrôles et confirment le nettoyage. Les 54 tests JavaScript ciblés et les 745 tests Rust Desktop (4 ignorés) passent. Le test CEF autonome demande CMake, absent de cet environnement.
 
@@ -58,6 +58,21 @@ node $Control snapshot
 
 Le helper trouve le binaire debug ou celui du paquet. `--executable <chemin absolu>` choisit une autre build; Node 22 ou le runtime Node embarqué est requis. Le binaire expose aussi `desktop capabilities/status/command/result/events`, en JSON v1. Commencer par `status` pour lire la fenêtre réelle, puis [le bootstrap métier](../agent-first-cli.md) : `agent context`, projet explicite, `tool <module-id>` et précontrôles. La présence d’un module au catalogue ne prouve pas que son moteur est prêt.
 
+Pour observer sans modifier la fenêtre, lire `status`, relever le `session_id` exact, puis exécuter `node $Control snapshot --session-id <session_id>` et ouvrir le PNG du reçu. Le snapshot écrit un fichier et un reçu locaux; il ne clique pas et ne change pas de vue. Si plusieurs fenêtres existent, choisir leur session explicitement. Les pixels des vues CEF et WebView2 demandent une capture CDP distincte; celle-ci ne démontre pas leur composition dans la fenêtre native.
+
+### Repli automatique lorsqu’aucune fenêtre n’est ouverte
+
+Ne demande pas immédiatement à l’utilisateur une capture. Le harnais peut dessiner l’écran natif depuis une fixture isolée, sans ouvrir ni modifier son projet :
+
+```powershell
+cargo build --locked --features gui-diagnostics --manifest-path native/track-content-desktop/Cargo.toml
+$Exe = (Resolve-Path 'native/track-content-desktop/target/debug/track-content-desktop.exe').Path
+$Run = Join-Path (Resolve-Path 'work').Path ('agent-capture-' + [guid]::NewGuid().ToString('N'))
+node native/track-content-desktop/packaging/test-gui-snapshots.mjs --executable $Exe --output-dir $Run --working-dir (Get-Location).Path --surface editing-studio-montage-video --studio-fixture missing-media
+```
+
+Utiliser le bail du scheduler partagé pour la compilation. Ouvrir ensuite `editing-studio-montage-video.png` dans `$Run` avec l’outil d’image disponible et lire `snapshots.json`. Étiqueter ce résultat **capture diagnostique synthétique** : il vérifie le build et l’état dessiné, pas le projet ou la fenêtre de l’utilisateur. Réutiliser un bundle de diagnostic compatible s’il existe déjà. Le binaire `target/debug` ordinaire peut être compilé sans `gui-diagnostics`; dans ce cas, le smoke signale clairement qu’il faut reconstruire cette fonctionnalité au lieu d’attribuer l’échec au pont live. Solliciter une capture utilisateur uniquement si l’état réel lui-même est indispensable et reste inaccessible après ces deux voies.
+
 Pour ajouter une fonction alors que Windows garde le binaire ouvert :
 
 ```powershell
@@ -68,7 +83,7 @@ node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --diagnostics
 node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --diagnostics --activate
 ```
 
-La commande valide d’abord `runtime.json` (schéma 2, protocole CEF attendu par les sources — **7** —, codecs H.264/AAC et empreintes SHA-256 du helper, de la DLL cliente et de `libcef.dll`), puis prend le bail Cargo partagé et construit la cible `track-content-desktop-agent-update` depuis le même `src/main.rs`. Elle publie un bundle immuable sous `target/agent-updates/<bundle-id>/` avec l’exécutable et tout le runtime CEF correspondant; les fichiers CEF sont copiés, jamais hard-linkés à l’arbre de développement. `bundle.json` et `latest.json` relient et vérifient ces deux parties. Le helper lit `latest.json` et refuse un bundle dont les manifestes ou empreintes ne concordent pas. Aucun second arbre source, arrêt de fenêtre ou remplacement d’un binaire ouvert. Fermer normalement l’ancienne version puis lancer le bundle publié pour charger le code.
+La commande valide d’abord `runtime.json` (schéma 2, protocole CEF attendu par les sources — **9** —, codecs H.264/AAC et empreintes SHA-256 du helper, de la DLL cliente et de `libcef.dll`), puis prend le bail Cargo partagé et construit la cible `track-content-desktop-agent-update` depuis le même `src/main.rs`. Elle publie un bundle immuable sous `target/agent-updates/<bundle-id>/` avec l’exécutable et tout le runtime CEF correspondant; les fichiers CEF sont copiés, jamais hard-linkés à l’arbre de développement. `bundle.json` et `latest.json` relient et vérifient ces deux parties. Le helper lit `latest.json` et refuse un bundle dont les manifestes ou empreintes ne concordent pas. Aucun second arbre source, arrêt de fenêtre ou remplacement d’un binaire ouvert. Fermer normalement l’ancienne version puis lancer le bundle publié pour charger le code.
 
 Après tout changement de `PROTOCOL_VERSION`, reconstruire le runtime CEF et vérifier que le runtime copié dans le bundle porte le même protocole et les empreintes attendues. Si Windows refuse de remplacer une DLL chargée, fermer normalement les sessions CEF puis relancer le constructeur. Le contrôle du 20 octobre 2026 a trouvé le runtime source au protocole 5 et `latest.json` encore au protocole 4; la publication du nouveau bundle attendait la réparation des erreurs de compilation Desktop consignées dans [l’audit Sites](../sites-integration.md). Le runtime reconstruit le 28 octobre est documenté plus haut.
 
@@ -151,7 +166,7 @@ Le helper prépare version, identifiant de demande et session, puis attend le re
 | `navigate` | `destination`: écran, `module:<id>` ou `reference:<id>` du catalogue |
 | `select_project` | `project_id` exact actif dans le registre canonique `project/` |
 | `studio_reveal` | `project_id` exact du registre canonique, `view`: `design`, `frame`, `video`, `montage_video`, `timeline`, `text_audio` ou `text_audio_workbench`; `montage_video` ouvre l’éditeur narratif, `timeline` l’éditeur multipiste, les deux derniers alias ouvrent l’atelier **Texte & audio**; `design` ouvre la planche en modal à gauche sur `Frame sélectionnée`, `frame` ferme le modal; conserve les commentaires avant navigation et recharge le Studio |
-| `studio_timeline` | `project_id`, `composition_id` exacts; `clip_id`, `playhead_us`, `zoom` et `start_seconds` facultatifs. Pilote la sélection et la fenêtre temporelle du montage déjà chargé du projet actif; ne modifie pas le contenu. Le curseur est aligné à l’image et le zoom borné selon la cadence. |
+| `studio_timeline` | `project_id`, `composition_id` exacts; `clip_id`, `playhead_us`, `zoom` et `start_seconds` facultatifs. `zoom` est un multiplicateur de vue compris entre `0.1×` et `1 000 000×`, puis borné selon la cadence de la composition. `1×` ajuste toute la durée; les valeurs inférieures affichent aussi la règle après la fin. La commande pilote la sélection et la fenêtre temporelle du montage déjà chargé du projet actif; elle ne modifie pas le contenu. Le curseur est aligné à l’image. |
 | `panel` | `tab`: `browser`, `terminal`, `journal`, `ports`, `output`, `home`, `artifact-preview`, `media-viewer`; l’ancien alias `agents` ouvre `home` |
 | `browser_navigate` | `url` HTTP/HTTPS; ouvre le navigateur en mode CDP |
 | `browser_navigate_in_session` | `url` HTTP/HTTPS et `browser_session_id` exact; ouvre la page dans le profil CEF choisi |

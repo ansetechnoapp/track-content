@@ -2,6 +2,8 @@
 
 **Statut : implémentée, auditée, corrigée et compilée; captures large et compacte relues.** Cette fiche traite uniquement le déplacement de la commande Bibliothèque visible sur la capture du Studio de montage.
 
+**Mise à jour du 4 novembre 2026 :** la catégorie **Assets** décrite plus bas a depuis été retirée de la Bibliothèque, car elle répétait le panneau **Médias**. Cette fiche conserve l’historique du déplacement initial; voir la [décision et l’état source actuels](../studio-library-assets-tab-removal-2026-11-04/README.md).
+
 ## Demande et résultat visuel
 
 La capture utilisateur encadre en rouge le bouton **Bibliothèque** de la barre supérieure et en jaune l’espace après **Médias** dans le panneau gauche. Le résultat demandé place **Bibliothèque** dans cette rangée, immédiatement après **Médias**, et retire l’ancien bouton de la barre supérieure dans la vue Montage vidéo.

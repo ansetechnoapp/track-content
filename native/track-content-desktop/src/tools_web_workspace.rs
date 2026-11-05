@@ -515,6 +515,7 @@ fn tools_session_http_body_read_diagnostic(status: u16, cause: &str) -> SessionD
     }
 }
 
+#[cfg(test)]
 fn tools_download_name(suggested: &Path, downloads: &Path) -> Option<PathBuf> {
     let extension = suggested
         .extension()
@@ -695,6 +696,7 @@ impl Workspace {
         self.header_visible
     }
 
+    #[cfg(test)]
     pub fn toggle_header(&mut self) {
         self.header_visible = !self.header_visible;
     }
@@ -762,18 +764,6 @@ impl Workspace {
 
     pub fn reload(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
         self.request_lifecycle("reload", host);
-    }
-
-    pub fn collapsed_header_alert(&self) -> Option<(egui::Color32, String)> {
-        if self.header_visible || self.status.is_empty() {
-            return None;
-        }
-        let color = match self.status_severity {
-            StatusSeverity::Warning => egui::Color32::from_rgb(245, 158, 11),
-            StatusSeverity::Error => egui::Color32::from_rgb(239, 68, 68),
-            StatusSeverity::Info | StatusSeverity::Success => return None,
-        };
-        Some((color, self.status.clone()))
     }
 
     pub fn show_panel_status_ui(&mut self, ui: &mut egui::Ui) {
@@ -1704,7 +1694,7 @@ impl Workspace {
                         .event_tx
                         .send(BrowserEvent::Popup(safe_url_label(&target)));
                 }
-                crate::sites::CefSurfaceEvent::DownloadStarted { filename } => {
+                crate::sites::CefSurfaceEvent::DownloadStarted { filename, .. } => {
                     let _ = self.event_tx.send(BrowserEvent::DownloadStarted(filename));
                 }
                 crate::sites::CefSurfaceEvent::DownloadRejected { .. } => {
@@ -2411,6 +2401,7 @@ impl Workspace {
         self.header_visible
     }
 
+    #[cfg(test)]
     pub fn toggle_header(&mut self) {
         self.header_visible = !self.header_visible;
     }
@@ -2420,10 +2411,6 @@ impl Workspace {
     pub fn navigate_forward(&mut self, _host: &mut crate::webview_host::EmbeddedWebViewHost) {}
 
     pub fn reload(&mut self, _host: &mut crate::webview_host::EmbeddedWebViewHost) {}
-
-    pub fn collapsed_header_alert(&self) -> Option<(egui::Color32, String)> {
-        None
-    }
 
     pub fn show_panel_status_ui(&mut self, _ui: &mut egui::Ui) {}
 

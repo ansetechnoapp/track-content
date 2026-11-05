@@ -158,6 +158,7 @@ impl CompositionRenderState {
             .filter(|_| self.status_project_id.as_deref() == Some(project_id))
     }
 
+    #[cfg(test)]
     pub fn is_active_preview_for_project(&self, project_id: &str, run_id: &str) -> bool {
         self.preview_spec.is_some()
             && self.status_project_id.as_deref() == Some(project_id)
@@ -171,6 +172,7 @@ impl CompositionRenderState {
                 .is_some_and(|composition| composition.project_id == project_id)
     }
 
+    #[cfg(test)]
     pub fn active_preview_matches(
         &self,
         project_id: &str,
@@ -1857,6 +1859,7 @@ fn validate_render_limits(composition: &Composition, is_preview: bool) -> Result
 /// sans agrandissement, petit côté plafonné par le profil (360/450/540 px), grand côté à 3840 px,
 /// sortie paire. Refuse les sources extrêmes si l’arrondi demanderait un
 /// agrandissement pour atteindre le minimum encodable de 2 px.
+#[cfg(test)]
 fn preview_encoded_dimensions(width: u32, height: u32) -> Result<(u32, u32), String> {
     preview_encoded_dimensions_with_limit(width, height, 360)
 }

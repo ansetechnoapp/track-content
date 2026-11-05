@@ -16,6 +16,16 @@ for (let index = 2; index < process.argv.length; index += 2) {
 const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
+const studioFixture = values.get("--studio-fixture") || "empty";
+if (!["empty", "review", "composition", "creative", "missing-media", "script-visuals", "script-source"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, script-visuals ou script-source.");
+const scriptSourceScenario = process.env.TRACK_GUI_SCRIPT_SOURCE_SCENARIO;
+if (scriptSourceScenario && !["empty", "states", "tiny", "stress", "endpoint"].includes(scriptSourceScenario)) throw new Error("Scénarios Script source : empty, states, tiny, stress ou endpoint.");
+const scriptSourceWidth = process.env.TRACK_GUI_SCRIPT_SOURCE_WIDTH;
+if (scriptSourceWidth && (!Number.isFinite(Number(scriptSourceWidth)) || Number(scriptSourceWidth) < 180 || Number(scriptSourceWidth) > 520)) throw new Error("La largeur de stress Script source doit être comprise entre 180 et 520 points.");
+if (scriptSourceWidth && (studioFixture !== "script-source" || values.get("--surface") !== "editing-studio-text-audio" || values.get("--size") !== "1920x1028")) throw new Error("La largeur forcée Script source exige la fixture script-source, la surface large et le viewport 1920 × 1028; la disposition empilée et les autres fixtures ignorent ce réglage.");
+if (studioFixture === "missing-media" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture missing-media exige --surface editing-studio-montage-video.");
+if (studioFixture === "script-visuals" && !["editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-script-visuals-research"].includes(values.get("--surface"))) throw new Error("La fixture script-visuals exige une surface Visuels du script.");
+if (studioFixture === "script-source" && !["editing-studio-text-audio", "editing-studio-text-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture script-source exige une surface Texte & audio.");
 if (![executable, outputDir, cwd].every((value) => value && path.isAbsolute(value))) throw new Error("Trois chemins absolus sont requis.");
 const projectTitle = values.get("--project-title")?.trim() || "Diagnostic natif — fixture synthétique";
 if (projectTitle.length > 200 || /[\r\n\u0000-\u001f]/u.test(projectTitle)) throw new Error("Le titre du projet doit tenir sur une ligne et faire 200 caractères au plus.");
@@ -42,7 +52,13 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
   "",
 ].join("\n"), "utf8");
 const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+  TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
+  ...(studioFixture === "script-source" || process.env.TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT === "1" ? { TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT: "1" } : {}),
+  ...(process.env.TRACK_GUI_SCRIPT_SOURCE_COMPACT === "1" ? { TRACK_GUI_SCRIPT_SOURCE_COMPACT: "1" } : {}),
+  ...(studioFixture === "script-source" && scriptSourceScenario ? { TRACK_GUI_SCRIPT_SOURCE_SCENARIO: scriptSourceScenario } : {}),
+  ...(studioFixture === "script-source" && scriptSourceWidth ? { TRACK_GUI_SCRIPT_SOURCE_WIDTH: scriptSourceWidth } : {}),
   ...(process.env.TRACK_GUI_SHARE_SELECTION_FIXTURE === "1" ? { TRACK_GUI_SHARE_SELECTION_FIXTURE: "1" } : {}),
+  ...(process.env.TRACK_GUI_STUDIO_SELECTED_KIND ? { TRACK_GUI_STUDIO_SELECTED_KIND: process.env.TRACK_GUI_STUDIO_SELECTED_KIND } : {}),
   ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
 const run = (args, overrides = {}) => runLocalCommand(executable, args, { cwd, additionalEnv,
   resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024,
@@ -62,8 +78,8 @@ if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
-const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-text-audio-compact", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
-surfaces.push("editing-studio-video", "editing-studio-montage-video");
+const surfaces = ["home", "primary-section-open", "browser-workspace-hyperframes-studio", "browser-workspace-hyperframes-studio-primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-text-audio", "editing-studio-text-audio-compact", "editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-timeline", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+surfaces.push("editing-studio-video", "editing-studio-montage-video", "editing-studio-script-visuals-research");
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";
@@ -72,8 +88,11 @@ const [width, height] = supportedSizes.get(requestedSize) || [];
 if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 980x780, 1280x820, 1600x1000, 1920x1028, 1920x1058 ou 1920x1080 points egui.");
 const projectState = values.get("--project-state") || "active";
 if (!["active", "empty"].includes(projectState)) throw new Error("États projet pris en charge : active ou empty.");
-const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition", "creative"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition ou creative.");
+const selectedClipKindOverride = process.env.TRACK_GUI_STUDIO_SELECTED_KIND || null;
+const scriptSourceSelectedClipId = studioFixture === "script-source"
+  && !["empty", "states", "stress"].includes(scriptSourceScenario || "default")
+  ? "fixture-graphic"
+  : null;
 await mkdir(outputDir); // Never replace a previous report; validate arguments before creating it.
 const databasePath = path.join(data, "track-content.db");
 const db = new DatabaseSync(databasePath);
@@ -281,9 +300,14 @@ const manifestPath = path.join(outputDir, "snapshots.json");
 const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diagnostics", executable,
   requestedViewportPoints: { width, height },
   projectState, projectTitle,
+  scriptSourceScenario: studioFixture === "script-source" ? scriptSourceScenario || "default" : null,
+  scriptSourceWidthOverridePoints: studioFixture === "script-source" && scriptSourceWidth ? Number(scriptSourceWidth) : null,
+  selectedClipKind: selectedClipKindOverride,
+  selectedClipKindOverride,
+  scriptSourceSelectedClipId,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
-  fixture: studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : studioFixture === "creative" ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
+  fixture: studioFixture === "script-source" ? `synthetic-script-source-panel-scenario-${scriptSourceScenario || "default"}; no saved user project data` : studioFixture === "script-visuals" ? "synthetic-in-memory-script-visuals-document-and-independent-timeline; no user script, media, or composition data" : studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : studioFixture === "creative" ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed" : studioFixture === "missing-media" ? "synthetic-composition-with-missing-media; no user files" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);

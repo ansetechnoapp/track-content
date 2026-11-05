@@ -178,6 +178,7 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
     source("native/track-content-desktop/src/app/script_ui.rs"),
     source("tools/agent-script-manager.mjs"),
   ]);
+  const registrySync = await source("tools/project-registry-sync.mjs");
   const readOnly = getAgentScript("video.preflight");
   const webStartedWrite = getAgentScript("video.prepare-workspace");
   const desktopOnlyWrite = getAgentScript("capcut.transitions-apply");
@@ -200,6 +201,8 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   assert.match(desktopBridge, /expiresAt: Date\.now\(\) \+ 10 \* 60 \* 1000/);
   assert.match(nativeUi, /J’autorise cette écriture ou ce rendu dans Track Content Desktop/);
   assert.match(nativeUi, /plan_matches_inputs/);
+  assert.match(registrySync, /new Error\(`une source requise est indisponible ou incomplète\./);
+  assert.doesNotMatch(registrySync, /new Error\(`Synchronisation suspendue : une source requise/);
   await assert.rejects(
     startAgentScript({
       owner: "web-owner",

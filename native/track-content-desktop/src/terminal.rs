@@ -71,6 +71,288 @@ fn toolbar_icon_button(
     });
     response.on_hover_text(tooltip)
 }
+
+const WORK_PANEL_TERMINAL_COMPACT_LIST_MAX_HEIGHT: f32 = 190.0;
+
+#[derive(Default)]
+struct SessionRowInteraction {
+    selected: bool,
+    closed: bool,
+}
+
+fn terminal_session_state(
+    ui: &egui::Ui,
+    running: bool,
+    stopping: bool,
+) -> (&'static str, &'static str, egui::Color32) {
+    if stopping {
+        ("Arrêt…", "Arrêt en cours", crate::ui_theme::warning(ui))
+    } else if running {
+        ("Actif", "Session active", crate::ui_theme::success(ui))
+    } else {
+        ("Arrêté", "Session arrêtée", ui.visuals().weak_text_color())
+    }
+}
+
+fn truncate_terminal_text(
+    ui: &mut egui::Ui,
+    text: &str,
+    font: &egui::FontId,
+    max_width: f32,
+) -> String {
+    if max_width <= 0.0 {
+        return String::new();
+    }
+
+    ui.fonts_mut(|fonts| {
+        let mut width = |value: &str| {
+            fonts
+                .layout_no_wrap(value.to_owned(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        };
+        if width(text) <= max_width {
+            return text.to_owned();
+        }
+
+        let characters = text.chars().collect::<Vec<_>>();
+        let ellipsis = "…";
+        if width(ellipsis) > max_width {
+            return String::new();
+        }
+        let (mut low, mut high) = (0, characters.len());
+        while low < high {
+            let middle = (low + high + 1) / 2;
+            let prefix = characters[..middle].iter().collect::<String>();
+            if width(&format!("{prefix}{ellipsis}")) <= max_width {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        format!("{}{ellipsis}", characters[..low].iter().collect::<String>())
+    })
+}
+
+fn paint_terminal_row_text(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    let text = truncate_terminal_text(ui, text, &font, rect.width());
+    ui.painter().with_clip_rect(rect).text(
+        rect.left_top(),
+        egui::Align2::LEFT_TOP,
+        text,
+        font,
+        color,
+    );
+}
+
+fn show_terminal_session_row(
+    ui: &mut egui::Ui,
+    id: u64,
+    shell_label: &str,
+    running: bool,
+    stopping: bool,
+    managed: bool,
+    is_active: bool,
+) -> SessionRowInteraction {
+    let mut interaction = SessionRowInteraction::default();
+    ui.horizontal(|ui| {
+        let close_width = 24.0;
+        let row_width =
+            (ui.available_width() - close_width - ui.spacing().item_spacing.x).max(96.0);
+        let response = ui.add_sized(
+            [row_width, 48.0],
+            egui::Button::new("")
+                .selected(is_active)
+                .frame_when_inactive(is_active)
+                .frame(true)
+                .corner_radius(egui::CornerRadius::same(5)),
+        );
+        if is_active {
+            ui.painter().rect_stroke(
+                response.rect,
+                egui::CornerRadius::same(5),
+                ui.visuals().selection.stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        let row = response.rect.shrink(5.0);
+        let text_left = row.left() + 28.0;
+        let text_right = row.right() - 5.0;
+        let (state_short, state_full, state_color) = terminal_session_state(ui, running, stopping);
+        let title_font = egui::FontId::proportional(12.5);
+        let state_font = egui::FontId::proportional(10.5);
+        let state_width = ui.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(state_short.to_owned(), state_font.clone(), state_color)
+                .size()
+                .x
+        });
+        let title_text = format!("Terminal {id}");
+        let title_natural_width = ui.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(title_text.clone(), title_font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        });
+        let content_width = (text_right - text_left).max(0.0);
+        let state_fits_title_line = title_natural_width + state_width + 21.0 <= content_width;
+        let text_color = ui.visuals().text_color();
+        let weak_text_color = ui.visuals().weak_text_color();
+        let icon_color = if is_active {
+            ui.visuals().hyperlink_color
+        } else {
+            weak_text_color
+        };
+        crate::shell_icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(
+                egui::pos2(row.left() + 11.0, row.center().y),
+                egui::vec2(14.0, 14.0),
+            ),
+            crate::shell_icons::Icon::Terminal,
+            icon_color,
+        );
+        if state_fits_title_line {
+            let state_left = (text_right - state_width - 14.0).max(text_left);
+            let title_width = (state_left - text_left - 7.0).max(0.0);
+            paint_terminal_row_text(
+                ui,
+                egui::Rect::from_min_max(
+                    egui::pos2(text_left, row.top() + 2.0),
+                    egui::pos2(text_left + title_width, row.top() + 20.0),
+                ),
+                &title_text,
+                title_font,
+                text_color,
+            );
+            ui.painter().circle_filled(
+                egui::pos2(state_left + 3.0, row.top() + 8.5),
+                3.0,
+                state_color,
+            );
+            paint_terminal_row_text(
+                ui,
+                egui::Rect::from_min_max(
+                    egui::pos2(state_left + 9.0, row.top() + 2.0),
+                    egui::pos2(text_right, row.top() + 20.0),
+                ),
+                state_short,
+                state_font,
+                state_color,
+            );
+            paint_terminal_row_text(
+                ui,
+                egui::Rect::from_min_max(
+                    egui::pos2(text_left, row.top() + 23.0),
+                    egui::pos2(text_right, row.bottom()),
+                ),
+                shell_label,
+                egui::FontId::proportional(10.5),
+                weak_text_color,
+            );
+        } else {
+            // The narrowest wide sidebar cannot fit the full session name and
+            // state on one line. Keep the session identity intact and move the
+            // state beside the shell label instead of truncating the title.
+            paint_terminal_row_text(
+                ui,
+                egui::Rect::from_min_max(
+                    egui::pos2(text_left, row.top() + 2.0),
+                    egui::pos2(text_right, row.top() + 20.0),
+                ),
+                &title_text,
+                title_font,
+                text_color,
+            );
+            ui.painter().circle_filled(
+                egui::pos2(text_left + 3.0, row.top() + 29.5),
+                3.0,
+                state_color,
+            );
+            let state_text_left = text_left + 9.0;
+            paint_terminal_row_text(
+                ui,
+                egui::Rect::from_min_max(
+                    egui::pos2(state_text_left, row.top() + 23.0),
+                    egui::pos2(
+                        (state_text_left + state_width + 2.0).min(text_right),
+                        row.bottom(),
+                    ),
+                ),
+                state_short,
+                state_font,
+                state_color,
+            );
+            let shell_text_left = (state_text_left + state_width + 8.0).min(text_right);
+            paint_terminal_row_text(
+                ui,
+                egui::Rect::from_min_max(
+                    egui::pos2(shell_text_left, row.top() + 23.0),
+                    egui::pos2(text_right, row.bottom()),
+                ),
+                shell_label,
+                egui::FontId::proportional(10.5),
+                weak_text_color,
+            );
+        }
+
+        let response = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!(
+                "Sélectionner Terminal {id} — {shell_label} — {state_full}"
+            ));
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                true,
+                is_active,
+                format!("Terminal {id}, {shell_label}, {state_full}"),
+            )
+        });
+        interaction.selected = response.clicked();
+
+        if crate::shell_icons::icon_button(
+            ui,
+            crate::shell_icons::Icon::Close,
+            false,
+            !managed,
+            if managed {
+                "Cette session est gérée par son service propriétaire"
+            } else {
+                "Fermer cette session Terminal"
+            },
+            egui::vec2(close_width, 28.0),
+            None,
+        )
+        .clicked()
+        {
+            interaction.closed = true;
+        }
+    });
+    interaction
+}
+
+fn show_terminal_sessions_header(ui: &mut egui::Ui, add_session: &mut Option<SystemShell>) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("SESSIONS")
+                .size(13.0)
+                .strong()
+                .color(ui.visuals().text_color()),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            *add_session = new_session_button(ui);
+        });
+    });
+    ui.separator();
+}
+
 const SCROLLBACK_LINES: usize = 8_000;
 const MAX_OUTPUT_CHUNKS_PER_FRAME: usize = 24;
 const MAX_PASTE_BYTES: usize = 1_000_000;
@@ -344,7 +626,7 @@ fn new_session_button(ui: &mut egui::Ui) -> Option<SystemShell> {
     });
     response
         .response
-        .on_hover_text("Créer une session Terminal avec cmd.exe par défaut");
+        .on_hover_text("Créer une nouvelle session Terminal");
     selected_shell
 }
 impl Default for Session {
@@ -452,35 +734,21 @@ impl Session {
     ) -> bool {
         let mut toggle_panel_focus = false;
         ui.add_space(5.0);
+        let shell_label = self.shell.label.clone();
+        let (state_short, state_full, state_color) =
+            terminal_session_state(ui, self.running, self.stopping);
+        let title_color = if theme_aware_header {
+            ui.visuals().text_color()
+        } else {
+            egui::Color32::from_rgb(226, 232, 240)
+        };
         ui.horizontal(|ui| {
-            let (title_color, status_color) = if theme_aware_header {
-                (ui.visuals().text_color(), ui.visuals().weak_text_color())
-            } else {
-                (
-                    egui::Color32::from_rgb(226, 232, 240),
-                    egui::Color32::from_rgb(148, 163, 184),
-                )
-            };
-            ui.label(egui::RichText::new("TERMINAL").strong().color(title_color));
-            let shell_label = self.shell.label.clone();
-            let status = if self.stopping {
-                format!("{shell_label} · arrêt en cours…")
-            } else if self.running {
-                format!("{shell_label} · session active")
-            } else {
-                format!("{shell_label} · session arrêtée")
-            };
-            let status = if self.managed {
-                format!(
-                    "{status} · service géré par l’application{}",
-                    self.managed_process_id
-                        .map(|pid| format!(" · PID {pid}"))
-                        .unwrap_or_default()
-                )
-            } else {
-                status
-            };
-            ui.label(egui::RichText::new(&status).small().color(status_color));
+            ui.label(
+                egui::RichText::new("TERMINAL")
+                    .size(14.0)
+                    .strong()
+                    .color(title_color),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if show_hide_button
                     && toolbar_icon_button(
@@ -559,6 +827,41 @@ impl Session {
                     );
                 }
             });
+        });
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(&shell_label)
+                    .size(12.5)
+                    .strong()
+                    .color(title_color),
+            )
+            .wrap(),
+        )
+        .on_hover_text(&shell_label);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(state_full)
+                    .size(12.0)
+                    .strong()
+                    .color(state_color),
+            );
+            if self.managed {
+                let managed_status = format!(
+                    "Service géré par l’application{}",
+                    self.managed_process_id
+                        .map(|pid| format!(" · PID {pid}"))
+                        .unwrap_or_default()
+                );
+                ui.label(egui::RichText::new(managed_status).size(11.0).color(
+                    if theme_aware_header {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        egui::Color32::from_rgb(148, 163, 184)
+                    },
+                ))
+                .on_hover_text(format!("{shell_label} · {state_short} · {state_full}"));
+            }
         });
         ui.add_space(5.0);
         ui.separator();
@@ -796,7 +1099,6 @@ struct TerminalTab {
 
 pub struct Workspace {
     open: bool,
-    request_panel_focus: bool,
     tabs: Vec<TerminalTab>,
     active_id: Option<u64>,
     next_id: u64,
@@ -808,13 +1110,9 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             open: false,
-            request_panel_focus: false,
-            tabs: vec![TerminalTab {
-                id: 1,
-                session: Session::default(),
-            }],
-            active_id: Some(1),
-            next_id: 2,
+            tabs: Vec::new(),
+            active_id: None,
+            next_id: 1,
             #[cfg(all(windows, feature = "gui-diagnostics"))]
             diagnostic_layout: WorkPanelTerminalDiagnostics::default(),
         }
@@ -822,12 +1120,9 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    #[cfg(test)]
     pub fn is_open(&self) -> bool {
         self.open
-    }
-
-    pub fn take_panel_focus_request(&mut self) -> bool {
-        std::mem::take(&mut self.request_panel_focus)
     }
 
     pub fn has_focus(&self) -> bool {
@@ -842,6 +1137,18 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn session_ids(&self) -> Vec<u64> {
         self.tabs.iter().map(|tab| tab.id).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_stopped_session_for_test(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.tabs.push(TerminalTab {
+            id,
+            session: Session::default(),
+        });
+        self.active_id = Some(id);
+        id
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -887,9 +1194,7 @@ impl Workspace {
             };
             if running && let Some(handle) = existing_handle {
                 self.active_id = Some(tab_id);
-                self.set_visible(true);
                 self.select_tab(tab_id);
-                self.request_panel_focus = true;
                 return Ok(handle);
             }
             tab_id
@@ -903,8 +1208,6 @@ impl Workspace {
             id
         };
         self.active_id = Some(id);
-        self.set_visible(true);
-        self.request_panel_focus = true;
         self.select_tab(id);
         let session = self
             .tabs
@@ -1037,23 +1340,16 @@ impl Workspace {
             #[cfg(all(windows, feature = "gui-diagnostics"))]
             let mut main_content_size = egui::Vec2::ZERO;
             let _row = ui.horizontal(|ui| {
-                ui.add(egui::Separator::default().spacing(separator_width).vertical());
+                ui.add(
+                    egui::Separator::default()
+                        .spacing(separator_width)
+                        .vertical(),
+                );
                 let _sidebar = ui.allocate_ui_with_layout(
                     egui::vec2(sidebar_width, column_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("SESSIONS")
-                                    .small()
-                                    .strong()
-                                    .color(ui.visuals().weak_text_color()),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                add_session = new_session_button(ui);
-                            });
-                        });
-                        ui.separator();
+                        show_terminal_sessions_header(ui, &mut add_session);
                         egui::ScrollArea::vertical()
                             .id_salt("work-panel-terminal-session-list")
                             .auto_shrink([false, false])
@@ -1062,97 +1358,24 @@ impl Workspace {
                                     ui.weak("Aucune session");
                                     return;
                                 }
-                                for (id, running, stopping, shell_label, managed, is_active) in &sessions {
-                                    ui.horizontal(|ui| {
-                                        let close_width = 24.0;
-                                        let row_width = (ui.available_width() - close_width - 4.0)
-                                            .max(90.0);
-                                        let response = ui.add_sized(
-                                            [row_width, 42.0],
-                                            egui::Button::new("")
-                                                .fill(if *is_active {
-                                                    ui.visuals().selection.bg_fill
-                                                } else {
-                                                    egui::Color32::TRANSPARENT
-                                                })
-                                                .stroke(if *is_active {
-                                                    ui.visuals().selection.stroke
-                                                } else {
-                                                    egui::Stroke::NONE
-                                                })
-                                                .corner_radius(egui::CornerRadius::same(4)),
-                                        );
-                                        let (state, state_color) = if *stopping {
-                                            ("Arrêt en cours", crate::ui_theme::warning(ui))
-                                        } else if *running {
-                                            ("En cours", crate::ui_theme::success(ui))
-                                        } else {
-                                            ("Arrêté", ui.visuals().weak_text_color())
-                                        };
-                                        let icon_color = if *is_active {
-                                            ui.visuals().hyperlink_color
-                                        } else {
-                                            ui.visuals().text_color()
-                                        };
-                                        let icon_rect = egui::Rect::from_center_size(
-                                            egui::pos2(
-                                                response.rect.left() + 27.0,
-                                                response.rect.center().y,
-                                            ),
-                                            egui::vec2(16.0, 16.0),
-                                        );
-                                        crate::shell_icons::paint(
-                                            ui.painter(),
-                                            icon_rect,
-                                            crate::shell_icons::Icon::Terminal,
-                                            icon_color,
-                                        );
-                                        ui.painter().text(
-                                            egui::pos2(
-                                                response.rect.left() + 43.0,
-                                                response.rect.center().y - 2.0,
-                                            ),
-                                            egui::Align2::LEFT_BOTTOM,
-                                            format!("Terminal {id}"),
-                                            egui::FontId::proportional(12.0),
-                                            ui.visuals().text_color(),
-                                        );
-                                        ui.painter().text(
-                                            egui::pos2(
-                                                response.rect.left() + 43.0,
-                                                response.rect.center().y + 2.0,
-                                            ),
-                                            egui::Align2::LEFT_TOP,
-                                            format!("{shell_label} · {state}"),
-                                            egui::FontId::proportional(10.0),
-                                            state_color,
-                                        );
-                                        if response
-                                            .on_hover_text(format!(
-                                                "Sélectionner Terminal {id} — session {shell_label} indépendante",
-                                            ))
-                                            .clicked()
-                                        {
-                                            selected = Some(*id);
-                                        }
-                                        if crate::shell_icons::icon_button(
-                                            ui,
-                                            crate::shell_icons::Icon::Close,
-                                            false,
-                                            !*managed,
-                                            if *managed {
-                                                "Cette session est gérée par son service propriétaire"
-                                            } else {
-                                                "Fermer cette session Terminal"
-                                            },
-                                            egui::vec2(close_width, 26.0),
-                                            None,
-                                        )
-                                        .clicked()
-                                        {
-                                            closed = Some(*id);
-                                        }
-                                    });
+                                for (id, running, stopping, shell_label, managed, is_active) in
+                                    &sessions
+                                {
+                                    let action = show_terminal_session_row(
+                                        ui,
+                                        *id,
+                                        shell_label,
+                                        *running,
+                                        *stopping,
+                                        *managed,
+                                        *is_active,
+                                    );
+                                    if action.selected {
+                                        selected = Some(*id);
+                                    }
+                                    if action.closed {
+                                        closed = Some(*id);
+                                    }
                                 }
                             });
                         #[cfg(all(windows, feature = "gui-diagnostics"))]
@@ -1213,38 +1436,34 @@ impl Workspace {
                 };
             }
         } else {
-            ui.horizontal_wrapped(|ui| {
-                for (id, running, stopping, shell_label, managed, is_active) in &sessions {
-                    let state = if *stopping {
-                        " · Arrêt"
-                    } else if *running {
-                        " · Actif"
-                    } else {
-                        " · Arrêté"
-                    };
-                    if ui
-                        .selectable_label(
+            show_terminal_sessions_header(ui, &mut add_session);
+            egui::ScrollArea::vertical()
+                .id_salt("work-panel-terminal-session-list-compact")
+                .max_height(WORK_PANEL_TERMINAL_COMPACT_LIST_MAX_HEIGHT)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if sessions.is_empty() {
+                        ui.weak("Aucune session");
+                        return;
+                    }
+                    for (id, running, stopping, shell_label, managed, is_active) in &sessions {
+                        let action = show_terminal_session_row(
+                            ui,
+                            *id,
+                            shell_label,
+                            *running,
+                            *stopping,
+                            *managed,
                             *is_active,
-                            format!("Terminal {id} · {shell_label}{state}"),
-                        )
-                        .clicked()
-                    {
-                        selected = Some(*id);
+                        );
+                        if action.selected {
+                            selected = Some(*id);
+                        }
+                        if action.closed {
+                            closed = Some(*id);
+                        }
                     }
-                    if ui
-                        .add_enabled(!*managed, egui::Button::new("×"))
-                        .on_hover_text(if *managed {
-                            "Cette session est gérée par son service propriétaire"
-                        } else {
-                            "Fermer cette session Terminal"
-                        })
-                        .clicked()
-                    {
-                        closed = Some(*id);
-                    }
-                }
-                add_session = new_session_button(ui);
-            });
+                });
             ui.separator();
             if let Some(id) = selected.take() {
                 self.select_tab(id);

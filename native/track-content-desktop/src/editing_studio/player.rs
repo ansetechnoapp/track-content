@@ -13,7 +13,7 @@ use std::{
 use wry::WebViewBuilderExtWindows;
 
 use super::composition::{Composition, CompositionAsset};
-use super::media_server::{MediaRegistrationHandle, MediaServer};
+use super::media_server::{MediaRegistrationHandle, MediaServer, PreparedMedia};
 use super::store::Version;
 
 #[cfg(windows)]
@@ -21,7 +21,7 @@ struct CompositionRegistrationMessage {
     project_id: String,
     composition_id: String,
     stamp: (String, u64, i64),
-    result: Result<Vec<(String, String, String)>, String>,
+    result: Result<Vec<(String, String, PreparedMedia)>, String>,
 }
 
 #[cfg(windows)]
@@ -279,6 +279,11 @@ impl Player {
             composition.revision,
             composition.updated_at_ms,
         );
+        if self.composition_registration_rx.is_some() {
+            // A result prepared for an earlier revision of this same
+            // composition must not be published after an edit.
+            self.composition_registration_stamp = Some(stamp.clone());
+        }
         if self.composition_failed_stamp.as_ref() == Some(&stamp) {
             return Err(self
                 .error
@@ -556,18 +561,39 @@ impl Player {
         };
         match rx.try_recv() {
             Ok(message) => {
+                let registration_is_current = registration_result_matches_current(
+                    self.media_composition_project_id.as_deref(),
+                    self.media_composition_id.as_deref(),
+                    self.composition_registration_stamp.as_ref(),
+                    &message.project_id,
+                    &message.composition_id,
+                    &message.stamp,
+                );
                 self.composition_registration_rx = None;
                 self.composition_registration_stamp = None;
-                if self.media_composition_project_id.as_deref() == Some(&message.project_id)
-                    && self.media_composition_id.as_deref() == Some(&message.composition_id)
-                {
+                if registration_is_current {
                     match message.result {
                         Ok(assets) => {
-                            for (asset_id, sha, url) in assets {
-                                self.composition_asset_urls.insert(asset_id, (sha, url));
-                            }
+                            let result = (|| -> Result<(), String> {
+                                let registration = self
+                                    .server
+                                    .as_ref()
+                                    .ok_or("Le lecteur du Studio n’est pas démarré.")?
+                                    .registration_handle();
+                                for (asset_id, sha, prepared) in assets {
+                                    let token = registration.publish(prepared)?;
+                                    self.composition_asset_urls
+                                        .insert(asset_id, (sha, registration.media_url(&token)));
+                                }
+                                Ok(())
+                            })();
                             self.prune_cached_composition_media();
-                            self.error = None;
+                            if let Err(error) = result {
+                                self.composition_failed_stamp = Some(message.stamp);
+                                self.error = Some(error);
+                            } else {
+                                self.error = None;
+                            }
                         }
                         Err(error) => {
                             self.composition_failed_stamp = Some(message.stamp);
@@ -826,13 +852,29 @@ impl Player {
 fn register_composition_assets(
     registration: MediaRegistrationHandle,
     assets: Vec<CompositionAsset>,
-) -> Result<Vec<(String, String, String)>, String> {
+) -> Result<Vec<(String, String, PreparedMedia)>, String> {
     let mut registered = Vec::with_capacity(assets.len());
     for asset in assets {
-        let token = registration.register(Path::new(&asset.path), &asset.sha256)?;
-        registered.push((asset.asset_id, asset.sha256, registration.media_url(&token)));
+        // Keep background preparation side-effect-free: stale worker results
+        // can arrive while the UI prunes tokens owned by another composition.
+        let prepared = registration.prepare(Path::new(&asset.path), &asset.sha256)?;
+        registered.push((asset.asset_id, asset.sha256, prepared));
     }
     Ok(registered)
+}
+
+#[cfg(windows)]
+fn registration_result_matches_current(
+    current_project_id: Option<&str>,
+    current_composition_id: Option<&str>,
+    current_stamp: Option<&(String, u64, i64)>,
+    result_project_id: &str,
+    result_composition_id: &str,
+    result_stamp: &(String, u64, i64),
+) -> bool {
+    current_project_id == Some(result_project_id)
+        && current_composition_id == Some(result_composition_id)
+        && current_stamp == Some(result_stamp)
 }
 
 #[cfg(not(windows))]
@@ -875,6 +917,97 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::{PlayerEvent, events_for_generation};
+
+    #[cfg(windows)]
+    #[test]
+    fn composition_asset_worker_does_not_publish_before_ui_acceptance() {
+        use super::register_composition_assets;
+        use crate::editing_studio::{CompositionAsset, CompositionAssetKind, hash_file};
+        use std::{
+            fs,
+            io::{Read, Write},
+            net::TcpStream,
+            time::Duration,
+        };
+
+        let root = std::env::temp_dir().join(format!(
+            "studio-player-media-publication-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("source.mp4");
+        fs::write(&path, b"0123456789").unwrap();
+        let asset = CompositionAsset {
+            asset_id: "asset-video".into(),
+            kind: CompositionAssetKind::Video,
+            name: "source.mp4".into(),
+            path: path.to_string_lossy().into_owned(),
+            sha256: hash_file(&path).unwrap(),
+            duration_us: 1_000_000,
+            width: 2,
+            height: 2,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let server = super::super::media_server::MediaServer::start(&root).unwrap();
+        let registration = server.registration_handle();
+
+        let prepared = register_composition_assets(registration.clone(), vec![asset]).unwrap();
+        assert_eq!(server.registered_media_count(), 0);
+
+        // Model a composition switch pruning media while the worker result is
+        // waiting for the UI thread to accept it.
+        server.retain_media_tokens(&Default::default());
+        assert_eq!(server.registered_media_count(), 0);
+
+        let (asset_id, sha256, prepared_media) = prepared.into_iter().next().unwrap();
+        assert_eq!(asset_id, "asset-video");
+        assert!(!sha256.is_empty());
+        let token = registration.publish(prepared_media).unwrap();
+        assert_eq!(server.registered_media_count(), 1);
+
+        let mut stream =
+            TcpStream::connect_timeout(&server.address_for_internal_use(), Duration::from_secs(2))
+                .unwrap();
+        write!(
+            stream,
+            "GET /media/{token} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 206 Partial Content"));
+        assert!(response.ends_with("0123"));
+
+        drop(server);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stale_composition_registration_stamp_is_rejected() {
+        use super::registration_result_matches_current;
+
+        let old_stamp = ("composition-1".to_owned(), 3, 100);
+        let current_stamp = ("composition-1".to_owned(), 4, 120);
+        assert!(!registration_result_matches_current(
+            Some("project-1"),
+            Some("composition-1"),
+            Some(&current_stamp),
+            "project-1",
+            "composition-1",
+            &old_stamp,
+        ));
+        assert!(registration_result_matches_current(
+            Some("project-1"),
+            Some("composition-1"),
+            Some(&current_stamp),
+            "project-1",
+            "composition-1",
+            &current_stamp,
+        ));
+    }
 
     #[test]
     fn webview_camel_case_metadata_and_frame_messages_are_decoded() {

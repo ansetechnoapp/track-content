@@ -46,7 +46,11 @@ try {
           session = await selectSession(executable);
           if (session.state.live_contract_revision === 1 && session.state.panel?.visible) break;
         } catch { /* Window startup, not readiness inferred from PID. */ }
+        if (child.exitCode !== null) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if ((!session || !session.state.panel?.visible) && /Commande native inconnue ou paramètres invalides/u.test(stderr)) {
+        throw new Error('Binaire de capture sans la fonctionnalité gui-diagnostics; le reconstruire avec --features gui-diagnostics.');
       }
       check('live session and visible native panel', session?.state.live_contract_revision === 1 && session.state.panel?.visible);
       const options = { sessionId: session.session_id, agentId: 'smoke-agent' };
@@ -103,6 +107,8 @@ try {
         : 'Real eframe window and CEF on loopback; agent commands use the local Desktop protocol; no external authentication or production data changed.';
     } finally {
       if (child.exitCode === null) { await closed; }
+      report.gui_exit_code = child.exitCode;
+      report.stderr = stderr;
       await release(); await new Promise((resolve) => server.close(resolve));
     }
   });

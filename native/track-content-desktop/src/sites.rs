@@ -55,6 +55,7 @@ pub(crate) use flow_browser::{CefBridgeEvent, CefLocalSurface};
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
+pub(crate) const MEDIA_SEARCH_QUERY_MAX_BYTES: usize = 200;
 const BROWSER_TABS_WIDE_WIDTH: f32 = 560.0;
 const BROWSER_TABS_COMPACT_RAIL_WIDTH: f32 = 44.0;
 #[cfg(any(not(windows), test))]
@@ -76,6 +77,12 @@ pub(crate) enum BrowserSurface {
     Navigator,
     Tools,
     HyperframesStudio,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MediaSearchType {
+    Images,
+    Videos,
 }
 
 pub(crate) fn browser_workspace_surface_picker(
@@ -999,11 +1006,11 @@ fn validate_action(request: &SiteRequest) -> Result<ValidatedAction, String> {
                 return Err("media_type doit valoir photos ou videos.".to_owned());
             }
             if params.query.trim().is_empty()
-                || params.query.len() > 200
+                || params.query.len() > MEDIA_SEARCH_QUERY_MAX_BYTES
                 || params.query.chars().any(char::is_control)
             {
                 return Err(
-                    "query doit contenir de 1 à 200 caractères sans caractères de contrôle."
+                    "query doit contenir de 1 à 200 octets UTF-8 sans caractères de contrôle."
                         .to_owned(),
                 );
             }
@@ -3987,6 +3994,24 @@ impl Workspace {
         std::mem::take(&mut self.sites_screen_requested)
     }
 
+    pub(crate) fn prepare_media_search(
+        &mut self,
+        query: impl Into<String>,
+        media_type: MediaSearchType,
+    ) {
+        self.search_query = query.into();
+        self.search_media_type = match media_type {
+            MediaSearchType::Images => "photos",
+            MediaSearchType::Videos => "videos",
+        }
+        .to_owned();
+        if !matches!(self.selected_provider.as_str(), "pexels" | "pixabay") {
+            self.selected_provider = "pexels".to_owned();
+            self.api_key_input.clear();
+        }
+        self.sites_screen_requested = true;
+    }
+
     fn browser_panel_header_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -5196,6 +5221,13 @@ impl Workspace {
         {
             None
         }
+    }
+
+    pub fn project_destination_selected(&mut self, project_id: &str) {
+        #[cfg(windows)]
+        self.flow_browser.project_destination_selected(project_id);
+        #[cfg(not(windows))]
+        let _ = project_id;
     }
 
     pub fn take_project_selection_request(&mut self) -> bool {

@@ -263,6 +263,14 @@ fn request_schema_and_serde_agree_on_all_command_variants() {
         Command::SelectProject {
             project_id: "project-a".into(),
         },
+        Command::StudioTimeline {
+            project_id: "project-a".into(),
+            composition_id: "composition-a".into(),
+            clip_id: None,
+            playhead_us: None,
+            zoom: Some(0.1),
+            start_seconds: Some(0.0),
+        },
         Command::CanvasRendererAcquire {
             project_id: "project-a".into(),
             lease_id: "lease-a".into(),
@@ -351,6 +359,14 @@ fn timeline_view_command_rejects_invalid_numeric_ranges() {
     };
     assert!(req.validate().is_ok());
     if let Command::StudioTimeline { zoom, .. } = &mut req.command {
+        *zoom = Some(0.1);
+    }
+    assert!(req.validate().is_ok());
+    if let Command::StudioTimeline { zoom, .. } = &mut req.command {
+        *zoom = Some(0.099);
+    }
+    assert!(req.validate().is_err());
+    if let Command::StudioTimeline { zoom, .. } = &mut req.command {
         *zoom = Some(f32::NAN);
     }
     assert!(req.validate().is_err());
@@ -372,6 +388,22 @@ fn studio_reveal_accepts_text_audio_workbench_view() {
         view: "text_audio_workbench".into(),
     };
     assert!(req.validate().is_ok());
+}
+
+#[test]
+fn studio_reveal_accepts_montage_video_view() {
+    let mut req = request("studio-montage-video", "window-a");
+    req.command = Command::StudioReveal {
+        project_id: "project".into(),
+        view: "montage_video".into(),
+    };
+    assert!(req.validate().is_ok());
+
+    req.command = Command::StudioReveal {
+        project_id: "project".into(),
+        view: "unknown".into(),
+    };
+    assert!(req.validate().unwrap_err().contains("montage_video"));
 }
 
 #[test]

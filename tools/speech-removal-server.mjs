@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { Readable, Writable } from "node:stream";
@@ -13,6 +14,7 @@ import { pipeline } from "node:stream/promises";
 import ffmpegStatic from "ffmpeg-static";
 import { runLocalCommand } from "./local-process.mjs";
 import { applyLocalCors, isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
+import { isClientResponseClosed } from "./http-response-lifecycle.mjs";
 import { normalizeSegments, restrictSegmentsToInaSpeech } from "./speech-detection.mjs";
 import { buildNonSpeechSegments } from "./speech-segment-operations.mjs";
 import { detectVisibleHumanSegments, visualHumanStatus } from "./visual-human-detection.mjs";
@@ -2853,7 +2855,7 @@ function assistantReport(key, name, status, detail) {
   return { key, name, status, detail };
 }
 
-async function runAutomationAssistants({ options, inputPath, subtitlePath, tempDir, media }) {
+async function runAutomationAssistants({ options, inputPath, subtitlePath, tempDir, media, resources, analysisRange }) {
   const reports = [];
   let updatedMedia = media;
   let sceneBoundaries = [];
@@ -2868,7 +2870,7 @@ async function runAutomationAssistants({ options, inputPath, subtitlePath, tempD
     if (!command) reports.push(assistantReport("mediaInfo", "MediaInfo", "unavailable", "Commande introuvable ; l’inspection FFmpeg reste utilisée."));
     else {
       try {
-        const result = await runCommand(command, ["--Output=JSON", inputPath], tempDir);
+        const result = await runCommand(command, ["--Output=JSON", inputPath], tempDir, { resources });
         const summary = parseMediaInfoSummary(JSON.parse(result.stdout));
         if (summary.duration > 0) updatedMedia = { ...updatedMedia, duration: summary.duration };
         reports.push(assistantReport("mediaInfo", "MediaInfo", "used", `${summary.width && summary.height ? `${summary.width}×${summary.height}` : "Format vidéo détecté"}${summary.videoCodec ? ` · ${summary.videoCodec}` : ""}${summary.audioCodec ? ` · audio ${summary.audioCodec}` : ""}.`));
@@ -2885,7 +2887,7 @@ async function runAutomationAssistants({ options, inputPath, subtitlePath, tempD
     if (!runner) reports.push(assistantReport("sceneDetection", "PySceneDetect", "unavailable", "PySceneDetect n’est pas détecté ; l’analyse continue sans ralentissement supplémentaire."));
     else {
       try {
-        sceneBoundaries = await detectScenes(inputPath, tempDir, runner);
+        sceneBoundaries = await detectScenes(inputPath, tempDir, runner, resources);
         reports.push(assistantReport("sceneDetection", "PySceneDetect", "used", `${sceneBoundaries.length} changement${sceneBoundaries.length > 1 ? "s" : ""} de plan utilisé${sceneBoundaries.length > 1 ? "s" : ""} pour sécuriser les raccords.`));
       } catch (error) {
         reports.push(assistantReport("sceneDetection", "PySceneDetect", "unavailable", `Détection impossible ; les limites Whisper sont conservées (${shortError(error)}).`));
@@ -2904,6 +2906,8 @@ async function runAutomationAssistants({ options, inputPath, subtitlePath, tempD
         ffmpeg: resolveFfmpegCommand(),
         sampleFps,
         confidence: 0.42,
+        startTime: analysisRange?.startSeconds ?? 0,
+        duration: analysisRange?.durationSeconds ?? null,
       });
       visualRanges = visualAnalysis.ranges || [];
       if (visualAnalysis.status === "used") {
@@ -2934,7 +2938,7 @@ async function runAutomationAssistants({ options, inputPath, subtitlePath, tempD
         const args = runner.mode === "python"
           ? ["-m", "ffsubsync", inputPath, "-i", subtitlePath, "-o", syncedPath]
           : [inputPath, "-i", subtitlePath, "-o", syncedPath];
-        await runCommand(runner.command, args, tempDir);
+        await runCommand(runner.command, args, tempDir, { resources });
         subtitleSegments = parseSubtitleSegments(await readFile(syncedPath, "utf8"));
         reports.push(assistantReport("subtitleSync", "FFsubsync", "used", `${subtitleSegments.length} plage${subtitleSegments.length > 1 ? "s" : ""} synchronisée${subtitleSegments.length > 1 ? "s" : ""} pour contrôler les segments ambigus.`));
       } catch (error) {
@@ -2963,15 +2967,15 @@ function parseMediaInfoSummary(payload) {
   };
 }
 
-async function detectScenes(inputPath, tempDir, runner) {
+async function detectScenes(inputPath, tempDir, runner, resources) {
   if (runner.mode === "python") {
     const script = "import json,sys; from scenedetect import detect, ContentDetector; scenes=detect(sys.argv[1], ContentDetector(), show_progress=False); print(json.dumps([[float(a.get_seconds()), float(b.get_seconds())] for a,b in scenes]))";
-    const result = await runCommand(runner.command, ["-c", script, inputPath], tempDir);
+    const result = await runCommand(runner.command, ["-c", script, inputPath], tempDir, { resources });
     return normalizeScenePairs(JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || "[]"));
   }
   const outputDir = path.join(tempDir, "pyscenedetect");
   await mkdir(outputDir, { recursive: true });
-  await runCommand(runner.command, ["-i", inputPath, "-o", outputDir, "detect-content", "list-scenes"], tempDir);
+  await runCommand(runner.command, ["-i", inputPath, "-o", outputDir, "detect-content", "list-scenes"], tempDir, { resources });
   const csvName = (await readdir(outputDir)).find((name) => name.toLowerCase().endsWith(".csv"));
   if (!csvName) throw new Error("aucune liste de scènes produite");
   const csv = await readFile(path.join(outputDir, csvName), "utf8");
@@ -3133,7 +3137,15 @@ async function analyzeSpeech(request) {
   throw new HttpError("Cette analyse autonome est désactivée. Sélectionnez d’abord un brouillon CapCut réel.", 410);
 }
 
-async function analyzeSpeechForm(formData, { draftId = null, sourceMediaId = null, sessionDirectory = null } = {}) {
+async function analyzeSpeechForm(formData, {
+  draftId = null,
+  sourceMediaId = null,
+  sessionDirectory = null,
+  sourcePath = null,
+  workingDirectory = null,
+  allowNoAudio = false,
+  sourceRange = null,
+} = {}) {
   let tempDir = null;
   try {
     const saved = draftId
@@ -3142,18 +3154,74 @@ async function analyzeSpeechForm(formData, { draftId = null, sourceMediaId = nul
         tempDir = await mkdtemp(path.join(os.tmpdir(), "track-content-capcut-speech-"));
         return { tempDir, inputPath: context.inputPath, projectId: null, project: null, speechState: context.project, capcutProject: context.capcutProject, draftId, sourceMediaId: context.sourceMediaId };
       })()
+      : sourcePath
+        ? {
+          tempDir: workingDirectory
+            ? await (async () => {
+              await mkdir(workingDirectory, { recursive: false });
+              return workingDirectory;
+            })()
+            : await mkdtemp(path.join(os.tmpdir(), "track-content-composition-speech-")),
+          inputPath: sourcePath,
+          projectId: null,
+          project: null,
+          speechState: null,
+          capcutProject: null,
+          draftId: null,
+          sourceMediaId: null,
+        }
       : sessionDirectory
         ? { tempDir: await mkdtemp(path.join(os.tmpdir(), "track-content-capcut-session-analysis-")), inputPath: path.join(sessionDirectory, "source-video"), projectId: null, project: null, speechState: null, capcutProject: null, draftId: null, sourceMediaId: null }
         : await prepareInput(formData);
     tempDir = saved.tempDir;
     const command = resolveFfmpegCommand();
     const engine = engineStatus();
-    if (!engine.ready) throw new HttpError("Le moteur local n’est pas configuré. Vérifiez whisper.cpp, les modèles GGML et l’environnement Python 3.13 de inaSpeechSegmenter avant de relancer le projet.", 503);
     let media = await inspectMedia(saved.inputPath, command);
-    if (!media.hasAudio) throw new HttpError("Cette vidéo ne contient pas de piste audio exploitable.", 422);
+    if (!media.hasVideo || !Number.isFinite(media.duration) || media.duration <= 0) {
+      throw new HttpError("Le fichier source ne contient pas de vidéo exploitable.", 422);
+    }
+    let analysisRange = null;
+    if (sourceRange) {
+      const startSeconds = Number(sourceRange.startSeconds);
+      const requestedDurationSeconds = Number(sourceRange.durationSeconds);
+      if (!Number.isFinite(startSeconds) || startSeconds < 0
+          || !Number.isFinite(requestedDurationSeconds) || requestedDurationSeconds <= 0
+          || startSeconds >= media.duration) {
+        throw new HttpError("La portion source du clip sélectionné est invalide ou vide.", 422);
+      }
+      if (startSeconds + requestedDurationSeconds > media.duration + 0.5) {
+        throw new HttpError("La portion source du clip dépasse la durée réelle de la vidéo.", 422);
+      }
+      analysisRange = {
+        startSeconds,
+        durationSeconds: Math.min(requestedDurationSeconds, media.duration - startSeconds),
+      };
+    }
+    if (!media.hasAudio) {
+      if (!allowNoAudio) throw new HttpError("Cette vidéo ne contient pas de piste audio exploitable.", 422);
+      const sourceHash = await hashFile(saved.inputPath);
+      return Response.json({ analysis: {
+        analysisVersion: SPEECH_ANALYSIS_VERSION,
+        sourceHash,
+        duration: media.duration,
+        segments: [],
+        warnings: [analysisRange
+          ? "Aucune piste audio exploitable : aucune parole ne peut être détectée dans le clip sélectionné. Il sera placé dans Reste."
+          : "Aucune piste audio exploitable : aucune parole ne peut être détectée. Le clip entier sera classé dans Reste."],
+        assistants: [],
+        visualHuman: { status: "not-needed-no-audio", sampleFps: null, sampleCount: 0, positiveCount: 0, rangeCount: 0, elapsedSeconds: 0 },
+        engine: "FFmpeg",
+      } });
+    }
+    if (!engine.ready) throw new HttpError("Le moteur local n’est pas configuré. Vérifiez whisper.cpp et ses modèles avant de relancer l’analyse.", 503);
     const referenceSubtitle = await saveReferenceSubtitle(formData, tempDir, saved.project);
-    const assistantOptions = parseAssistantOptions(formData.get("assistants"), { subtitleProvided: Boolean(referenceSubtitle) });
-    const assistants = await runAutomationAssistants({ options: assistantOptions, inputPath: saved.inputPath, subtitlePath: referenceSubtitle, tempDir, media });
+    const assistantOptions = sourceRange
+      ? { mediaInfo: false, sceneDetection: false, visualHuman: true, subtitleSync: false }
+      : parseAssistantOptions(formData.get("assistants"), { subtitleProvided: Boolean(referenceSubtitle) });
+    const analysisResources = sourcePath
+      ? { profile: "render", memoryMiB: 6144, cpuThreads: 2, locks: ["heavy-render"] }
+      : undefined;
+    const assistants = await runAutomationAssistants({ options: assistantOptions, inputPath: saved.inputPath, subtitlePath: referenceSubtitle, tempDir, media, resources: analysisResources, analysisRange });
     media = assistants.media;
 
     const sensitivity = String(formData.get("sensitivity") || "prudent");
@@ -3172,15 +3240,24 @@ async function analyzeSpeechForm(formData, { draftId = null, sourceMediaId = nul
       keepAmbiguous,
       mergeShortGaps,
       suffix: "analysis",
+      resources: analysisResources,
+      analysisRange,
     });
     if (assistants.sceneBoundaries.length) speechSegments = snapSpeechSegmentsToScenes(speechSegments, assistants.sceneBoundaries);
     if (assistants.subtitleSegments.length) speechSegments = alignSegmentsWithSubtitles(speechSegments, assistants.subtitleSegments);
-    const segments = splitSpeechByVisualContext(
+    const localizedSegments = splitSpeechByVisualContext(
       speechSegments,
       assistants.visualRanges,
-      media.duration,
+      analysisRange?.durationSeconds ?? media.duration,
       assistants.visualAnalysis?.status,
     );
+    const segments = analysisRange
+      ? localizedSegments.map((segment) => ({
+        ...segment,
+        start: segment.start + analysisRange.startSeconds,
+        end: segment.end + analysisRange.startSeconds,
+      }))
+      : localizedSegments;
     const warnings = [];
     warnings.push(assistants.visualAnalysis?.status === "used"
       ? "Chaque parole confirmée est classée selon le contexte visuel : humain visible ou absence de détection humaine. Le reste de la vidéo reste dans la troisième piste."
@@ -3189,7 +3266,9 @@ async function analyzeSpeechForm(formData, { draftId = null, sourceMediaId = nul
         : "Détection humaine et inaSpeechSegmenter indisponibles : le mode trois pistes restera bloqué jusqu’à une nouvelle analyse visuelle.");
     if (!engine.vadReady) warnings.push("Le modèle Silero VAD n’est pas configuré : les activités sonores non confirmées sont conservées par prudence et la précision des limites sera moins bonne.");
     if (assistants.visualAnalysis?.status !== "used") warnings.push("La détection humaine n’a pas pu être exécutée : les plages parlées sont conservées dans l’analyse, mais ne peuvent pas être classées en trois pistes.");
-    if (!segments.length) warnings.push("Aucune parole confirmée : toute la vidéo sera placée dans la piste RESTE.");
+    if (!segments.length) warnings.push(analysisRange
+      ? "Aucune parole confirmée dans le clip sélectionné : toute sa durée ira dans la piste RESTE."
+      : "Aucune parole confirmée : toute la vidéo sera placée dans la piste RESTE.");
     if (segments.some((segment) => ((segment.confidence || 0) < 0.65 || segment.confidenceEstimated))) warnings.push("Certains segments parlés ont une confiance estimée ou modérée : vérifiez la timeline avant l’export.");
     const reports = [...assistants.reports, engine.inaReady
       ? assistantReport("inaSpeechSegmenter", "inaSpeechSegmenter", "used", "Classification parole/musique/bruit utilisée comme filtre avant la décision Whisper.")
@@ -3266,13 +3345,18 @@ async function analyzeSpeechForm(formData, { draftId = null, sourceMediaId = nul
   }
 }
 
-async function detectInaSegments({ inputPath, tempDir, command, engine, suffix }) {
+// Keep the existing server export available to callers while the Desktop
+// runner imports the isolated local analyzer directly, without loading any
+// CapCut service or development-only ffmpeg-static dependency.
+export { analyzeCompositionSpeechFile } from "./speech-composition-analysis.mjs";
+
+async function detectInaSegments({ inputPath, tempDir, command, engine, suffix, resources }) {
   if (!engine.inaReady || !engine.inaPython || !engine.inaScript) {
     return null;
   }
   const outputPath = path.join(tempDir, `${suffix}-ina.json`);
   try {
-    await runCommand(engine.inaPython, [engine.inaScript, "--input", inputPath, "--output", outputPath, "--ffmpeg", command, "--batch-size", "16"], tempDir);
+    await runCommand(engine.inaPython, [engine.inaScript, "--input", inputPath, "--output", outputPath, "--ffmpeg", command, "--batch-size", "16"], tempDir, { resources });
     const payload = JSON.parse(await readFile(outputPath, "utf8"));
     return (Array.isArray(payload?.segments) ? payload.segments : []).map((segment) => ({
       label: String(segment?.label || ""),
@@ -3285,16 +3369,21 @@ async function detectInaSegments({ inputPath, tempDir, command, engine, suffix }
   }
 }
 
-async function detectSpeechSegments({ inputPath, tempDir, command, engine, media, sensitivity, keepAmbiguous, mergeShortGaps, suffix }) {
+async function detectSpeechSegments({ inputPath, tempDir, command, engine, media, sensitivity, keepAmbiguous, mergeShortGaps, suffix, resources, analysisRange }) {
   if (!media.hasAudio) return [];
   const audioPath = path.join(tempDir, `${suffix}.wav`);
-  await runCommand(command, ["-hide_banner", "-loglevel", "error", "-y", "-i", inputPath, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "" + 16000, "-c:a", "pcm_s16le", audioPath], tempDir);
-  const inaSegments = await detectInaSegments({ inputPath: audioPath, tempDir, command, engine, suffix });
+  const extractArgs = ["-hide_banner", "-loglevel", "error", "-y"];
+  if (analysisRange) extractArgs.push("-ss", String(analysisRange.startSeconds));
+  extractArgs.push("-i", inputPath);
+  if (analysisRange) extractArgs.push("-t", String(analysisRange.durationSeconds));
+  extractArgs.push("-map", "0:a:0", "-vn", "-ac", "1", "-ar", "" + 16000, "-c:a", "pcm_s16le", audioPath);
+  await runCommand(command, extractArgs, tempDir, { resources });
+  const inaSegments = await detectInaSegments({ inputPath: audioPath, tempDir, command, engine, suffix, resources });
   const outputPrefix = path.join(tempDir, `${suffix}-transcription`);
   const musicPresent = true;
-  await runCommand(engine.whisperCommand, buildWhisperArgs({ engine, audioPath, outputPrefix, sensitivity, keepAmbiguous, musicPresent }), tempDir);
+  await runCommand(engine.whisperCommand, buildWhisperArgs({ engine, audioPath, outputPrefix, sensitivity, keepAmbiguous, musicPresent }), tempDir, { resources });
   const raw = JSON.parse(await readFile(`${outputPrefix}.json`, "utf8"));
-  const confirmedSpeech = normalizeSegments(raw, media.duration, sensitivity, musicPresent, keepAmbiguous, mergeShortGaps, engine.vadReady);
+  const confirmedSpeech = normalizeSegments(raw, analysisRange?.durationSeconds ?? media.duration, sensitivity, musicPresent, keepAmbiguous, mergeShortGaps, engine.vadReady);
   return inaSegments ? restrictSegmentsToInaSpeech(confirmedSpeech, inaSegments) : confirmedSpeech;
 }
 
@@ -4304,6 +4393,7 @@ const server = createServer(async (request, response) => {
       await result.body.pipeTo(Writable.toWeb(response));
     }
   } catch (error) {
+    if (isClientResponseClosed(request, response)) return;
     const status = error instanceof HttpError ? error.status : 500;
     const message = error instanceof Error ? error.message : "Le traitement local a échoué.";
     const logPath = String(request.url || "/").split("?", 1)[0];
@@ -4318,7 +4408,9 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(PORT, "127.0.0.1", () => {
+if (process.argv[1]
+  && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  server.listen(PORT, "127.0.0.1", () => {
   if (process.env.TRACK_AUDACITY_PIPELINE_SERVICE === "1") {
     void hydrateAudacityPipeline().catch((error) => console.error("[speech-remove] restauration du service natif Audacity impossible", error));
   }
@@ -4336,4 +4428,5 @@ server.listen(PORT, "127.0.0.1", () => {
   let status;
   try { status = engineStatus(); } catch { status = { ready: false }; }
   console.log(`[speech-remove] moteur local prêt sur http://127.0.0.1:${PORT} · whisper.cpp ${status.ready ? "configuré" : "à configurer"}`);
-});
+  });
+}

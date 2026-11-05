@@ -18,6 +18,7 @@ use super::media::hash_file;
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const MAX_CAPTURE_PNG_BYTES: usize = 64 * 1024 * 1024;
 const CAPTURE_REQUEST_TTL: Duration = Duration::from_secs(60);
+const MEDIA_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 struct RegisteredMedia {
@@ -137,6 +138,14 @@ impl MediaServer {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn registered_media_count(&self) -> usize {
+        self.media
+            .lock()
+            .expect("media registry remains available during tests")
+            .len()
+    }
+
     pub fn request_frame_capture(
         &self,
     ) -> Result<(String, Receiver<Result<Vec<u8>, String>>), String> {
@@ -166,6 +175,11 @@ impl MediaServer {
 
 impl MediaRegistrationHandle {
     pub fn register(&self, path: &Path, expected_sha: &str) -> Result<String, String> {
+        let prepared = self.prepare(path, expected_sha)?;
+        self.publish(prepared)
+    }
+
+    pub fn prepare(&self, path: &Path, expected_sha: &str) -> Result<PreparedMedia, String> {
         let path = path
             .canonicalize()
             .map_err(|error| format!("La version vidéo ne peut pas être ouverte : {error}"))?;
@@ -182,19 +196,20 @@ impl MediaRegistrationHandle {
         let metadata = std::fs::metadata(&path)
             .map_err(|error| format!("Impossible de vérifier la taille du rendu : {error}"))?;
         let content_type = media_content_type(&path).to_owned();
+        Ok(PreparedMedia(RegisteredMedia {
+            path,
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+            content_type,
+        }))
+    }
+
+    pub fn publish(&self, prepared: PreparedMedia) -> Result<String, String> {
         let token = uuid::Uuid::new_v4().to_string();
         self.media
             .lock()
             .map_err(|_| "Le registre temporaire des vidéos est indisponible.".to_owned())?
-            .insert(
-                token.clone(),
-                RegisteredMedia {
-                    path,
-                    size: metadata.len(),
-                    modified: metadata.modified().ok(),
-                    content_type,
-                },
-            );
+            .insert(token.clone(), prepared.0);
         Ok(token)
     }
 
@@ -202,6 +217,8 @@ impl MediaRegistrationHandle {
         format!("http://{}/media/{}", self.address, token)
     }
 }
+
+pub struct PreparedMedia(RegisteredMedia);
 
 impl Drop for MediaServer {
     fn drop(&mut self) {
@@ -219,8 +236,14 @@ fn serve_request(
     media: &Mutex<HashMap<String, RegisteredMedia>>,
     captures: &Mutex<HashMap<String, PendingCapture>>,
 ) {
+    // The listener is nonblocking for its accept loop. On Windows, accepted
+    // sockets can inherit that mode; make each response socket blocking so
+    // write_all cannot stop with WSAEWOULDBLOCK after the TCP send buffer fills.
+    if stream.set_nonblocking(false).is_err() {
+        return;
+    }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(MEDIA_WRITE_TIMEOUT));
     let mut reader = match stream.try_clone() {
         Ok(clone) => BufReader::new(clone),
         Err(_) => return,
@@ -399,7 +422,9 @@ fn serve_request(
     let mut buffer = [0u8; 64 * 1024];
     loop {
         match limited.read(&mut buffer) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
             Ok(count) => {
                 if stream.write_all(&buffer[..count]).is_err() {
                     break;
@@ -475,6 +500,7 @@ fn media_content_type(path: &Path) -> &'static str {
         "png" => "image/png",
         "webp" => "image/webp",
         "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
         "aac" => "audio/aac",
         "flac" => "audio/flac",
         "m4a" => "audio/mp4",
@@ -545,6 +571,75 @@ mod tests {
         assert_eq!(parse_range("bytes=-3", 10), Ok(Some((7, 9))));
         assert!(parse_range("bytes=10-", 10).is_err());
         assert!(parse_range("bytes=1-2,4-5", 10).is_err());
+    }
+
+    #[test]
+    fn prepared_media_survives_pruning_before_publication() {
+        let root =
+            std::env::temp_dir().join(format!("studio-media-prepare-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("source.mp4");
+        fs::write(&path, b"0123456789").unwrap();
+        let server = MediaServer::start(&root).unwrap();
+        let registration = server.registration_handle();
+        let prepared = registration
+            .prepare(&path, &super::hash_file(&path).unwrap())
+            .unwrap();
+        server.retain_media_tokens(&Default::default());
+        let token = registration.publish(prepared).unwrap();
+        let mut stream =
+            TcpStream::connect_timeout(&server.address, Duration::from_secs(2)).unwrap();
+        write!(stream, "GET /media/{token} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3\r\nConnection: close\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 206 Partial Content"));
+        assert!(response.ends_with("0123"));
+        drop(server);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn open_ended_video_range_streams_the_complete_file() {
+        let root =
+            std::env::temp_dir().join(format!("studio-media-full-range-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("source.mp4");
+        let contents = vec![0x5a; 3_313_210];
+        fs::write(&path, &contents).unwrap();
+        let server = MediaServer::start(&root).unwrap();
+        let token = server
+            .register(&path, &super::hash_file(&path).unwrap())
+            .unwrap();
+        let mut stream =
+            TcpStream::connect_timeout(&server.address, Duration::from_secs(2)).unwrap();
+        write!(stream, "GET /media/{token} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-\r\nConnection: close\r\n\r\n").unwrap();
+        // Hold off reading so the sender must exercise TCP backpressure on
+        // Windows before it can complete this multi-megabyte response.
+        std::thread::sleep(Duration::from_millis(50));
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let header_end = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("response headers are terminated")
+            + 4;
+        let headers = std::str::from_utf8(&response[..header_end]).unwrap();
+        assert!(headers.starts_with("HTTP/1.1 206 Partial Content"));
+        assert!(headers.contains(&format!("Content-Length: {}\r\n", contents.len())));
+        assert!(headers.contains(&format!(
+            "Content-Range: bytes 0-{}/{}\r\n",
+            contents.len() - 1,
+            contents.len()
+        )));
+        let body = &response[header_end..];
+        assert_eq!(
+            body.len(),
+            contents.len(),
+            "complete video response body was truncated"
+        );
+        assert!(body.iter().all(|byte| *byte == 0x5a));
+        drop(server);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,5 +1,23 @@
 # Sites et médias dans Track Content
 
+## Audit du sélecteur Flow et des destinations — 3 novembre 2026
+
+Le sélecteur de médias et les téléchargements restent disponibles lorsqu’un projet n’a pas encore de média. L’identité de destination provient du registre local synchronisé; l’absence de ligne métier, d’import préalable, de révision ou de liaison CapCut ne bloque pas la sélection ni la création de la première bibliothèque média.
+
+Après le démarrage d’un téléchargement, la page et le projet d’origine restent liés au reçu même si l’événement est traité après un changement de page ou de projet. Sans projet au démarrage, le fichier attend le choix du projet; la restauration passive d’un projet ne le rattache pas automatiquement. Un changement de sélection pendant le choix du projet annule la reprise différée et demande de vérifier les médias. Les événements essentiels de téléchargement sont conservés dans les files lors d’une rafale de navigation, et les reçus/fichiers peuvent être repris après une erreur d’écriture ou un redémarrage.
+
+Validation du premier suivi : la suite CEF Release passe 33/33, les tests JavaScript Flow 38/38 et les tests Rust Flow 115 réussis (2 ignorés). À ce snapshot, les tests Desktop avaient des attentes SQLite obsolètes (schéma 7 attendu, 8 courant) et un build concurrent signalait des champs Script Visuals incohérents. Ces diagnostics de compilation ont été corrigés et revalidés dans l’audit final ci-dessous; ils ne décrivent pas l’état actuel.
+
+## Audit correctif final du sélecteur et des téléchargements — 3 novembre 2026
+
+L’audit complet a trouvé un défaut d’interface : la reprise d’un ancien téléchargement occupait le même bouton que l’import de la sélection Flow et pouvait détourner son clic. Les deux actions ont maintenant des boutons distincts. Une sélection sans projet ouvre la destination; un projet actif sans données métier ni média reste une cible valide.
+
+Les contrôles de destination et de sélection sont liés au même onglet, à la même page et aux identifiants exacts des médias. Le projet est invalidé dès le début d’un changement, y compris pendant un import précédent. Pour les téléchargements manuels, l’URL d’origine suit les événements du cadre principal de la session CEF active; un snapshot périodique ne peut plus rétablir une page périmée. Le compteur de tentatives d’import est durable avant chaque tentative : trois relances automatiques maximum, puis une action de reprise manuelle conserve le reçu et le fichier.
+
+La vérification du paquet a aussi trouvé deux garde-fous encore au protocole CEF 8 alors que l’hôte et le runtime courant sont au protocole 9. `Build-AgentUpdate.mjs` et le lecteur de manifeste d’`agent-control` ont été réalignés au 9.
+
+Validation finale : suite Rust Desktop **787 réussis, 0 échec, 4 ignorés**; suites JavaScript Flow **38/38** et agent-control **14/14**; registre projets **14 identités** synchronisées. Le bundle diagnostique `ec601ee52626a39205b7942cc9870f1b0d1637c567b938bcd7b65feca0d5a5c2` utilise CEF 9 et son smoke média isolé passe **16/16** : images blob/data, vidéo HTTP, image et MP4 téléchargés octet par octet dans un projet registre sans données métier, sélection mixte, reprise après import partiel et fermeture propre (`killed_pids: []`). Aucune session Google réelle n’était ouverte. Le raccourci utilisateur reste sur `e9cb353…`; l’accord antérieur portait sur cette build précise et l’arbre contient aussi des changements locaux Studio non liés encore à revoir.
+
 Pour la génération d’images Google Flow par l’interface CEF, suivre le [guide images Flow](google-flow-images.md) et le [skill des agents](../../../.agents/skills/google-flow-images/SKILL.md). Les paragraphes historiques d’indisponibilité des adaptateurs API ne décrivent pas ce parcours navigateur.
 
 ## Migration d’Outils web et HyperFrames — 24 octobre 2026
@@ -211,14 +229,19 @@ Les modifications locales de l’hôte passent le protocole CEF à 7 pour transm
 
 ## Sélection et médias du projet
 
-1. Sélectionner un projet natif, ouvrir **Navigateur** dans le panneau droit, saisir `https://flow.google.com/` puis cliquer sur **Ouvrir**; se connecter dans cette page.
-2. Cliquer sur **Commencer la sélection**. Le navigateur redémarre dans le même profil, conserve la session Flow et active le sélecteur automatiquement. Cliquer sur plusieurs images/vidéos visibles; recliquer retire une sélection. **Terminer la sélection** rend la navigation du site disponible et conserve les médias choisis. Le logiciel ajoute un contour vert et un compteur.
-3. **Importer (N)** récupère les sources affichées via le réseau du navigateur connecté. Le lot conserve l’identifiant et la révision du projet au moment du clic.
-4. Pour un original, une source blob ou une vidéo segmentée, utiliser le téléchargement du site. Le contrôleur associe le fichier au projet lié au navigateur au début du téléchargement, puis importe le fichier complet. Les ZIP sont lus et leurs médias sont enregistrés au même projet. Flow documente ses [téléchargements de projet, collection et vidéos](https://support.google.com/flow/answer/16935308?co=GENIE.Platform%3DDesktop&hl=en); ces commandes restent utilisables.
+1. Ouvrir **Navigateur** puis la page contenant les images ou vidéos. Un projet peut être choisi avant la sélection ou au moment de l’enregistrement.
+2. Activer **Sélectionner les médias**. Le passage au mode contrôlé conserve le profil du navigateur. Cliquer sur plusieurs images/vidéos visibles; recliquer retire une sélection. Mettre la sélection en pause rend la navigation du site disponible et conserve les médias choisis. Le logiciel ajoute un contour vert et un compteur.
+3. **Importer les médias** (ou **Importer (N)** dans le dock) récupère les sources affichées via le navigateur connecté. Le lot conserve le `projectId` choisi. Sans projet, choisir sa destination dans le panneau Projets; l’import reprend avec la même sélection.
+4. Pour un original absent de la source affichée ou une vidéo segmentée, utiliser le téléchargement du site. Le fichier terminé est importé dans le projet connu au début du téléchargement, ou attend le choix explicite d’une destination. Les ZIP sont lus et leurs médias sont enregistrés dans ce même projet.
+
 
 Le sélecteur générique est limité à 100 médias. Il lit les images, vidéos et fonds CSS simples. Les iframes, canvas, formats non reconnus, contenus chiffrés et originaux absents de la source affichée exigent le téléchargement du site ou peuvent rester indisponibles. La qualité displayed_source est distinguée de site_download; aucune vignette n’est annoncée comme original.
 
-Les imports utilisent les artefacts et opérations natifs existants dans une transaction à révision vérifiée. Les fichiers et reçus sont rangés dans **Desktop/artifacts/sites/empreinte-du-projet/opération**. Aucun identifiant de production ni brouillon CapCut n’est créé ou renommé. Un changement de projet remet la sélection à zéro; un import lancé conserve sa cible. Une révision périmée ou un projet archivé refuse la publication tout en conservant les médias et le reçu. Le catalogue natif propre est invalidé après import; un catalogue modifié par l’utilisateur est préservé.
+La sélection d’images et de vidéos appartient à la page du navigateur, identifiée par son `targetId` exact. Elle fonctionne avec ou sans projet actif et reste conservée lorsque la destination change. Au clic sur Importer sans destination disponible, Desktop ouvre le panneau Projets et reprend l’import après la sélection d’une identité canonique active; un projet sans médias convient. Le projet actif est utilisé automatiquement lorsqu’il est disponible. Les données métier Desktop, leur révision et la liaison CapCut ne conditionnent pas ce parcours.
+
+Les téléchargements du site sont pris en charge dans les modes manuel CEF et contrôlé CDP. Leur destination est conservée séparément pour chaque téléchargement. Sans projet, le fichier et son reçu attendent un choix explicite; restaurer une autre sélection au démarrage ne choisit pas cette destination. Le panneau peut être fermé pendant cette attente. Les écritures de reçus et la vérification des fichiers s’exécutent hors du fil GUI. Les erreurs d’import manuel sont reprises de façon bornée; le bouton de reprise des téléchargements réutilise ensuite les fichiers conservés sans exiger un nouveau transfert. Un transfert signalé échoué ne devient pas un téléchargement terminé au redémarrage.
+
+Les nouveaux imports navigateur utilisent un stockage dédié d’opérations et d’artefacts, rattaché au registre canonique et relu par les catalogues habituels; les imports historiques restent reprenables dans leurs tables d’origine. Les fichiers et reçus sont rangés dans **Desktop/artifacts/sites/empreinte-du-projet/opération**. Aucun identifiant de production, projet métier ni brouillon CapCut n’est créé ou renommé par un téléchargement. Un import lancé conserve sa cible; les changements de projet pendant cette opération attendent sa fin. Les identités absentes ou archivées, erreurs réseau/disque et fichiers non reconnus sont signalés avec leurs fichiers et reçus conservés pour reprise. Le catalogue natif propre est invalidé après import; un catalogue modifié par l’utilisateur est préservé.
 
 Les limites sont 1 Gio par fichier, 2 Gio par lot, 1 000 entrées par ZIP et 100 médias. Les chemins ZIP ne deviennent jamais des chemins de sortie; les liens symboliques sont refusés. Le travail se fait hors du fil GUI. Les téléchargements ont un reçu durable, repris au démarrage du contrôleur; leur identité d’opération reste stable et leurs fichiers sont rehashés avant un rejeu. Les fichiers partiels ne sont pas publiés. Les erreurs d’import partiel sont conservées dans l’opération.
 

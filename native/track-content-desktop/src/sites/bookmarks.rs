@@ -23,6 +23,7 @@ const RETIRED_SITE_CONTENT_FOLDER_TITLE: &str = "Track Content";
 #[cfg(not(test))]
 const CACHE_KEY: &str = "sites_browser_bookmarks_cache_v1";
 const STATUS_KEY: &str = "sites_browser_bookmarks_sync_status_v1";
+#[cfg(not(test))]
 const PROFILE_BOOKMARKS_PENDING: &str = "Favoris de la session d’origine : le fichier Chromium n’existe pas encore; ouvre le Navigateur pour initialiser ce profil.";
 const MAX_FAVORITES: usize = 100;
 const MAX_BOOKMARKS_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -1399,7 +1400,11 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         fs::write(&path, b"{\"roots\":").unwrap();
-        assert!(read_bookmarks_file(&path).is_err());
+        assert!(matches!(
+            read_bookmarks_file(&path),
+            Err(BookmarkReadError::Recoverable(message))
+                if message.contains("Le fichier des favoris CEF est illisible")
+        ));
         let _ = fs::remove_file(path);
     }
 

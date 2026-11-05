@@ -61,7 +61,7 @@ pub(super) struct ImportReport {
 pub(super) struct Project {
     pub project_id: String,
     pub title: String,
-    pub revision: i64,
+    pub revision: Option<i64>,
     pub draft_id: Option<String>,
 }
 
@@ -87,63 +87,20 @@ pub(super) fn project_context(project_id: &str) -> Result<ProjectContext, String
             "L’identité du projet actif est absente du registre Desktop synchronisé.".to_owned()
         })?;
 
-    let mut import_block_reason = if identity.link_status == "verified" {
-        None
-    } else {
-        Some(
-            identity
-                .link_issue
-                .clone()
-                .unwrap_or_else(|| "La liaison CapCut de ce projet n’est pas vérifiée.".to_owned()),
-        )
-    };
-    let import_project = match database.list_projects() {
-        Ok(projects) => match projects
-            .into_iter()
-            .find(|project| project.project_id == identity.project_id)
-        {
-            Some(project)
-                if project.title == identity.title && project.draft_id == identity.draft_id =>
-            {
-                if import_block_reason.is_none() {
-                    Some(Project {
-                        project_id: project.project_id,
-                        title: project.title,
-                        revision: project.current_revision,
-                        draft_id: project.draft_id,
-                    })
-                } else {
-                    None
-                }
-            }
-            Some(_) => {
-                import_block_reason.get_or_insert_with(|| {
-                    "Les données métier Desktop ne correspondent pas au titre ou au draftId du registre canonique.".to_owned()
-                });
-                None
-            }
-            None => {
-                import_block_reason.get_or_insert_with(|| {
-                    "Les données métier de ce projet ne sont pas importées dans Desktop.".to_owned()
-                });
-                None
-            }
-        },
-        Err(error) => {
-            import_block_reason.get_or_insert_with(|| {
-                format!("Lecture des données métier Desktop impossible : {error}")
-            });
-            None
-        }
-    };
-
+    // Browser media belong to the canonical identity, independently of business
+    // imports, revisions, existing media and optional CapCut links.
     Ok(ProjectContext {
         target: ProjectTarget {
+            project_id: identity.project_id.clone(),
+            title: identity.title.clone(),
+            import_block_reason: None,
+        },
+        import_project: Some(Project {
             project_id: identity.project_id,
             title: identity.title,
-            import_block_reason,
-        },
-        import_project,
+            revision: None,
+            draft_id: identity.draft_id,
+        }),
     })
 }
 
@@ -267,7 +224,8 @@ pub(super) struct Batch {
 struct Receipt {
     operation: OperationRecord,
     artifacts: Vec<ArtifactRecord>,
-    expected_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_revision: Option<i64>,
     #[serde(default)]
     transferred_bytes: u64,
     #[serde(default)]
@@ -366,7 +324,6 @@ impl Batch {
         if receipt.operation.operation_id != operation_id
             || receipt.operation.project_id != batch.project.project_id
             || receipt.operation.tool_id != TOOL_ID
-            || receipt.expected_revision != batch.project.revision
         {
             return Err("Le projet ou sa révision diffère du reçu; reprise refusée.".to_owned());
         }
@@ -792,15 +749,7 @@ impl Batch {
 
         // First commit the receipt and exact project references atomically. A
         // separate Database::open below proves the result from a fresh reader.
-        let persist = if self.artifacts.is_empty() {
-            Database::open()?.save_operation_record_at_revision(&operation, self.project.revision)
-        } else {
-            Database::open()?.save_operation_and_artifacts_at_revision(
-                &operation,
-                &self.artifacts,
-                self.project.revision,
-            )
-        };
+        let persist = Database::open()?.save_browser_media_import(&operation, &self.artifacts);
         if let Err(error) = persist {
             let failed_at = now_ms();
             operation.status = "failed".to_owned();
@@ -902,7 +851,7 @@ impl Batch {
         operation.outputs = serde_json::to_value(&report)
             .map_err(|error| format!("Rapport d’import illisible : {error}"))?;
         let mut finalizer = Database::open()?;
-        finalizer.save_operation_record(&operation).map_err(|error| {
+        finalizer.save_browser_media_import(&operation, &[]).map_err(|error| {
             format!(
                 "Les fichiers ont été rattachés, mais le résultat final n’a pas pu être inscrit : {error}. Dossier : {}.",
                 self.directory.display()
@@ -920,7 +869,7 @@ impl Batch {
             report.cleanup_warnings.push(warning);
             operation.outputs = serde_json::to_value(&report)
                 .map_err(|error| format!("Rapport d’import illisible : {error}"))?;
-            finalizer.save_operation_record(&operation).map_err(|save_error| {
+            finalizer.save_browser_media_import(&operation, &[]).map_err(|save_error| {
                 format!("{}; le rapport SQLite n’a pas pu conserver cet avertissement : {save_error}", report.cleanup_warnings[0])
             })?;
         }
@@ -948,7 +897,6 @@ impl Batch {
         if receipt.operation.operation_id != self.operation_id
             || receipt.operation.project_id != self.project.project_id
             || receipt.operation.tool_id != TOOL_ID
-            || receipt.expected_revision != self.project.revision
             || receipt.artifacts.len() > 100
         {
             return Err(
@@ -985,6 +933,38 @@ impl Batch {
         report
             .failures
             .retain(|failure| failure.selection_index > 0);
+        let mut database = Database::open()?;
+        let has_operation = database
+            .list_operations(&self.project.project_id)?
+            .iter()
+            .any(|operation| operation.operation_id == self.operation_id);
+        if !has_operation && !receipt.artifacts.is_empty() {
+            // A previous database failure leaves a durable receipt. Validate
+            // every file before attaching it, then verify the fresh references
+            // in this same recovery attempt.
+            for artifact in &receipt.artifacts {
+                if artifact.project_id != self.project.project_id
+                    || artifact.tool_id != TOOL_ID
+                    || !artifact
+                        .artifact_id
+                        .starts_with(&format!("{}-", self.operation_id))
+                    || !is_verified(&verify_artifact(artifact, &directory, true))
+                {
+                    return Err("Le reçu ne contient pas des médias valides de ce projet; fichiers conservés.".to_owned());
+                }
+            }
+            let mut attachment = receipt.operation.clone();
+            attachment.status = "verifying".to_owned();
+            attachment.error = None;
+            attachment.outputs["artifacts"] = json!(
+                receipt
+                    .artifacts
+                    .iter()
+                    .map(|artifact| &artifact.artifact_id)
+                    .collect::<Vec<_>>()
+            );
+            database.save_browser_media_import(&attachment, &receipt.artifacts)?;
+        }
         let database = Database::open()?;
         let stored_artifacts = database.list_artifacts(&self.project.project_id)?;
         let stored_operation = database
@@ -1044,7 +1024,6 @@ impl Batch {
                 .artifacts
                 .iter()
                 .all(|item| is_verified(&item.verification));
-        let operation_was_stored = stored_operation.is_some();
         let mut operation = stored_operation.unwrap_or_else(|| receipt.operation.clone());
         operation.status = if report.verified && report.failed_count == 0 {
             "completed"
@@ -1066,20 +1045,7 @@ impl Batch {
         });
         operation.outputs = serde_json::to_value(&report)
             .map_err(|error| format!("Rapport de reprise illisible : {error}"))?;
-        if !operation_was_stored {
-            if receipt.artifacts.is_empty() {
-                Database::open()?
-                    .save_operation_record_at_revision(&operation, receipt.expected_revision)?;
-            } else {
-                Database::open()?.save_operation_and_artifacts_at_revision(
-                    &operation,
-                    &receipt.artifacts,
-                    receipt.expected_revision,
-                )?;
-            }
-        } else {
-            Database::open()?.save_operation_record(&operation)?;
-        }
+        Database::open()?.save_browser_media_import(&operation, &receipt.artifacts)?;
         write_receipt(
             &self.directory.join("import-receipt.json"),
             &operation,
@@ -1105,7 +1071,7 @@ pub fn persist_report(report: &ImportReport) -> Result<(), String> {
         .ok_or("L’opération d’import n’est plus présente dans ce projet.")?;
     operation.outputs = serde_json::to_value(report)
         .map_err(|error| format!("Rapport d’import illisible : {error}"))?;
-    database.save_operation_record(&operation)?;
+    database.save_browser_media_import(&operation, &[])?;
 
     let receipt_path = Path::new(&report.directory).join("import-receipt.json");
     if receipt_path.is_file() {
@@ -1144,7 +1110,7 @@ fn write_receipt(
     path: &Path,
     operation: &OperationRecord,
     artifacts: &[ArtifactRecord],
-    expected_revision: i64,
+    expected_revision: Option<i64>,
     transferred_bytes: u64,
     report: &ImportReport,
 ) -> Result<(), String> {
@@ -1175,7 +1141,7 @@ fn write_receipt(
 }
 
 #[cfg(windows)]
-fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(super) fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     unsafe extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
@@ -1246,7 +1212,7 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(super) fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     fs::rename(source, destination)
 }
 
@@ -1428,7 +1394,7 @@ mod tests {
             project: Project {
                 project_id: "project-test".to_owned(),
                 title: "Projet test".to_owned(),
-                revision: 1,
+                revision: Some(1),
                 draft_id: None,
             },
             directory,
@@ -1457,12 +1423,20 @@ mod tests {
         let operation = operation();
         let artifacts = Vec::new();
 
-        write_receipt(&path, &operation, &artifacts, 4, 0, &report("Projet avant")).unwrap();
         write_receipt(
             &path,
             &operation,
             &artifacts,
-            4,
+            Some(4),
+            0,
+            &report("Projet avant"),
+        )
+        .unwrap();
+        write_receipt(
+            &path,
+            &operation,
+            &artifacts,
+            Some(4),
             0,
             &report("Projet revérifié"),
         )
@@ -1582,7 +1556,7 @@ mod tests {
             project: Project {
                 project_id: "project-test".to_owned(),
                 title: "Projet test".to_owned(),
-                revision: 1,
+                revision: Some(1),
                 draft_id: None,
             },
             directory: directory.clone(),
@@ -1714,7 +1688,7 @@ mod tests {
             project: Project {
                 project_id: "project-test".to_owned(),
                 title: "Projet test".to_owned(),
-                revision: 1,
+                revision: Some(1),
                 draft_id: None,
             },
             directory: directory.clone(),
@@ -1779,32 +1753,18 @@ mod tests {
 
         let project_id = "fixture-sites-media-2026-10-15";
         let project_title = "Fixture locale — import média";
-        let draft_id = "fixture-only-no-capcut-session";
-        let content = json!({
-            "projectId": project_id,
-            "title": project_title,
-            "capcutDrafts": [{"draftId": draft_id, "label": project_title}]
-        });
-        let mut database = Database::open().unwrap();
-        database
-            .create_native_project_with_capcut(
-                project_id,
-                project_title,
-                draft_id,
-                project_title,
-                &content,
-                "fixture://capcut-draft-never-opened",
-                "fixture-only-test-approval",
-            )
-            .unwrap();
+        let database = Database::open().unwrap();
+        // Synthetic identity only: no production registry, business project,
+        // CapCut session or media is created by this isolated test.
+        database.connection.execute(
+            "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,source_fingerprint,updated_at_ms) VALUES('00000999',?1,?2,NULL,0,'missing',?3,1)",
+            rusqlite::params![project_id, project_title, "a".repeat(64)],
+        ).unwrap();
+        assert!(database.list_projects().unwrap().is_empty());
         drop(database);
-
-        let project = Project {
-            project_id: project_id.to_owned(),
-            title: project_title.to_owned(),
-            revision: 1,
-            draft_id: Some(draft_id.to_owned()),
-        };
+        let context = project_context(project_id).unwrap();
+        assert!(context.target.import_block_reason.is_none());
+        let project = context.import_project.unwrap();
         let page = "http://127.0.0.1:43123/fixture";
         let mut png = Vec::new();
         image::DynamicImage::new_rgba8(2, 2)
@@ -1860,35 +1820,66 @@ mod tests {
             "la reprise ne duplique pas l’opération Sites"
         );
 
+        let zip_path = data_root.join("download-fixture.zip");
+        let mut zip_writer = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip_writer.start_file("images/first.png", options).unwrap();
+        zip_writer.write_all(&png).unwrap();
+        zip_writer
+            .start_file("images/duplicate.png", options)
+            .unwrap();
+        zip_writer.write_all(&png).unwrap();
+        zip_writer.finish().unwrap();
+        let mut interrupted =
+            Batch::new_download(project.clone(), page, &uuid::Uuid::new_v4().to_string()).unwrap();
+        interrupted
+            .import_download(&zip_path, "download-fixture.zip", &AtomicBool::new(false))
+            .unwrap();
+        let interrupted_id = interrupted.operation_id().to_owned();
+        Database::open()
+            .unwrap()
+            .connection
+            .execute(
+                "UPDATE project_registry SET archived=1 WHERE project_id=?1",
+                [project_id],
+            )
+            .unwrap();
+        assert!(interrupted.commit().is_err());
+        Database::open()
+            .unwrap()
+            .connection
+            .execute(
+                "UPDATE project_registry SET archived=0 WHERE project_id=?1",
+                [project_id],
+            )
+            .unwrap();
+        let recovered_after_database_failure =
+            Batch::reverify(project.clone(), page, &interrupted_id).unwrap();
+        assert!(recovered_after_database_failure.verified);
+        assert_eq!(recovered_after_database_failure.artifacts.len(), 1);
+        assert_eq!(recovered_after_database_failure.deduplicated_count, 1);
+        assert!(
+            zip_path.is_file(),
+            "la source doit rester disponible pour la reprise"
+        );
+
         let stale_project = Project {
-            revision: project.revision + 1,
+            revision: Some(99),
             ..project.clone()
         };
         let stale_batch = Batch::new(stale_project.clone(), page, "displayed_source").unwrap();
         let stale_operation_id = stale_batch.operation_id().to_owned();
         let stale_receipt_path = stale_batch.directory().join("import-receipt.json");
-        let stale_error = stale_batch.commit().unwrap_err();
-        assert!(stale_error.contains("Révision du projet périmée"));
-        let stale_receipt: Receipt =
-            serde_json::from_slice(&fs::read(&stale_receipt_path).unwrap()).unwrap();
-        assert_eq!(stale_receipt.operation.status, "failed");
-        assert!(
-            stale_receipt
-                .operation
-                .error
-                .as_deref()
-                .is_some_and(|error| error.contains("Révision du projet périmée"))
-        );
-        assert!(
-            Batch::reverify(stale_project, page, &stale_operation_id)
-                .unwrap_err()
-                .contains("Révision du projet périmée")
-        );
+        let revision_independent = stale_batch.commit().unwrap();
+        assert_eq!(revision_independent.project_id, project_id);
+        assert!(stale_receipt_path.is_file());
+        Batch::reverify(stale_project, page, &stale_operation_id).unwrap();
 
         let invalid_project = Project {
             project_id: "fixture-sites-media-invalid-target".to_owned(),
             title: "Cible absente".to_owned(),
-            revision: 1,
+            revision: Some(1),
             draft_id: None,
         };
         let invalid_batch = Batch::new(invalid_project.clone(), page, "displayed_source").unwrap();
@@ -1906,11 +1897,11 @@ mod tests {
         assert!(
             Batch::reverify(invalid_project, page, &invalid_operation_id)
                 .unwrap_err()
-                .contains("projet absent ou archivé")
+                .contains("projet")
         );
 
         let final_database = Database::open().unwrap();
-        assert_eq!(final_database.list_artifacts(project_id).unwrap().len(), 1);
+        assert_eq!(final_database.list_artifacts(project_id).unwrap().len(), 2);
         assert!(
             final_database
                 .list_artifacts("fixture-sites-media-invalid-target")

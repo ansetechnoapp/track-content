@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\text-motion-preview-diagnostic-36c1ffb870f841799267bc903beef010\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Démonstration synthétique — modèles de texte animé",
+  "selectedClipKind": null,
+  "executableSha256": "defe7e9dccd06e0b74af9c5a3d5a9b5e39d028dd0b01eab617b59cfccacc7966",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-nGjuxv",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-text-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-text-audio-motion-library-2026-11-04\\postbuild-implementation-2026-11-05\\wide\\editing-studio-text-audio.png",
+      "sha256": "0f4770006076c3e9dcd6e393e6377dd01f3b19ad5cbeeab29ce5c845332a546d",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

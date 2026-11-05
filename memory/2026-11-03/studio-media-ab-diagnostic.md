@@ -1,0 +1,57 @@
+# Studio : chargement média et assemblage A/B
+
+## Contexte et symptôme
+
+La capture du montage Mirinda montre `networkState=3`, `readyState=0`, `mediaError=4` pour une URL locale et un refus A/B faute de séquence narrative commune. L'URL de la capture ne répondait plus lors du diagnostic ; son statut HTTP au moment de l'incident est inconnu.
+
+## Cause confirmée et résolution
+
+Le serveur enregistre les médias sous des jetons temporaires. Un défaut de concurrence permettait à l'élagage du cache de supprimer un jeton publié par un worker avant que son résultat soit accepté. La préparation ne publie plus les jetons ; le thread du lecteur publie seulement les résultats encore pertinents. La capture ne prouve pas que cette course a provoqué son erreur : un média inaccessible, modifié ou non décodable peut produire le même code. Le message de chargement ne prétend plus que l'échec est forcément un problème de décodage.
+
+Le refus A/B est un contrôle métier : les clips doivent figurer dans une même séquence narrative. Le message indique désormais où corriger cette condition. La capture montre aussi un intervalle affiché entre 57,733 s et 57,800 s ; la contiguïté est un autre précontrôle.
+
+## Prévention et validation
+
+Deux tests Rust ciblés passent : publication après élagage, puis rejet A/B sans mutation. Les 35 tests Node du rendu, `rustfmt --check` ciblé et `git diff --check` passent. Le bundle diagnostique `1d29d641d4ce23877ff2aedb355a02b35c1939f24aea4647b8f1b6a30236691f` a été compilé, son runtime CEF vérifié et le raccourci Windows activé vers son exécutable SHA-256 `10ce0edc70cc9feb85041dff066fb24ebb060133bad50539fc1973368c89da3b`. La capture native `work/studio-media-ab-proof-activated-20261103/editing-studio-montage-video.png` est liée au même SHA dans `snapshots.json`; elle montre une composition vidéo synthétique dans une fixture temporaire et confirme que sa révision est restée inchangée. Ce diagnostic ne prouve pas le décodage WebView2 d'un média de production. L'instance déjà ouverte utilise encore le bundle précédent et doit être redémarrée pour charger le correctif. Le build de diagnostic n'est pas un test du paquet Release.
+
+## Suivi — bornes A/B hors cadence — 3 novembre 2026
+
+Une capture ultérieure du Studio montre A et B déjà sélectionnés, mais **Créer l’alternance** reste désactivé avec « Les débuts et fins de A et B doivent tomber sur une image de la cadence de composition ». La cause est confirmée dans l’ancien précontrôle `require_video_ab_frame_boundary` : il convertissait chaque borne en numéro d’image puis refusait les temps qui ne revenaient pas identiques. Le contrôle mesurait la cadence de composition, pas la validité des sources. La timeline Outils web prend les durées réelles en secondes, produit des blocs de 3 s et accepte un dernier bloc partiel; elle n’impose pas cette précondition de cadence.
+
+Le Studio utilise maintenant les bornes visibles exactes en microsecondes, découpe A et B en blocs de 3 s avec reste partiel, conserve l’intervalle total de la paire et ne décale pas les clips suivants. Le rendu échantillonne cette timeline selon la cadence de composition. Les vérifications structurelles (médias disponibles, même piste visible et déverrouillée, séquence contiguë et clips voisins) restent actives.
+
+La compilation `cargo check --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` réussit sous le bail Cargo partagé (2 048 Mio, 2 fils, verrou `cargo-target:native-track-content-desktop`). `rustfmt --check` ciblé et `git diff --check` réussissent. Le test existant des bornes non alignées a été remplacé par des assertions d’acceptation et de conservation des bornes; aucun test automatisé ni essai en fenêtre n’a été exécuté pour ce suivi.
+
+## Suivi du chargement média — 3 novembre 2026
+
+Le jeton de la capture répond encore sur le serveur live en `206 Partial Content`, `video/mp4`, taille déclarée 3 313 210 octets. FFprobe lit H.264 High 1280×720 et AAC LC; les deux copies d’assets de 3 313 210 octets du montage se décodent entièrement depuis le disque. Le lecteur WebView2 live a aussi deux éléments vidéo avec `readyState=4` et sans erreur. Ces observations ne reconstituent pas l’état HTTP au moment de la capture.
+
+Une lecture réseau complète avec FFmpeg et certains transferts vers un fichier ont reçu un corps incomplet, alors qu’un GET `curl` vers NUL a aussi réussi. La source locale se décode, mais cette différence client/transport impose de renforcer le serveur : le délai d’écriture passe de 5 à 30 secondes et les lectures disque `Interrupted` sont reprises. Un nouveau test couvre une réponse de plage ouverte sur 3 313 210 octets; un test dans `player.rs` appelle le vrai préparateur du worker, élague avant acceptation, puis vérifie que seul le lecteur publie le média.
+
+Le test Cargo ciblé n’a pas été mené à terme : un `cargo run --manifest-path native/track-content-desktop/Cargo.toml` était encore actif sur la cible partagée; la tentative a été interrompue avant le résultat pour ne pas perturber ce processus. Les nouveaux tests et le dernier contrôle rustfmt restent donc à exécuter; aucune fenêtre n’a été fermée ou relancée.
+
+## Résolution confirmée — troncature Windows du flux — 3 novembre 2026
+
+Le test de plage ouverte sur une fixture de 3 313 210 octets a reproduit l’incident : le serveur annonçait la longueur complète, mais n’envoyait que 2 490 368 octets. Le diagnostic a capturé `WSAEWOULDBLOCK` (erreur Windows 10035) dans `write_all` après le remplissage du tampon TCP. Le socket d’écoute est non bloquant pour boucler sur `accept`; le socket accepté ne l’était pas réinitialisé et restait non bloquant sous Windows. La boucle abandonnait alors la réponse avec un `Content-Length` supérieur au corps envoyé. Une requête `HEAD` et le décodage du fichier depuis le disque pouvaient réussir, masquant la troncature en lecture vidéo complète.
+
+`serve_request` force maintenant le socket accepté en mode bloquant avant de lire ou d’écrire; le délai d’écriture borné est de 30 s et les lectures disque `Interrupted` sont reprises. Le test de plage ouverte confirme les 3 313 210 octets transmis; le test du worker confirme que l’élagage ne peut plus retirer le jeton avant son acceptation par le fil UI. Les deux tests Cargo ciblés passent. L’état HTTP exact au moment de la capture demeure inconnu, mais le défaut Windows a été reproduit sur le même volume et supprimait assez d’octets pour expliquer `mediaError=4`.
+
+L’audit suivant a relevé qu’un worker de la même composition pouvait terminer après une nouvelle révision. L’UI suit maintenant le stamp de révision demandé pendant la préparation et rejette le résultat si son stamp diffère; le worker reste sans effets de bord. Le test de plage ouverte attend brièvement avant de lire le corps pour exercer la contre-pression TCP. Les trois tests Cargo ciblés passent : transfert complet, publication après élagage et rejet du stamp périmé. `rustfmt --check` et `git diff --check` passent aussi.
+
+## Audit de la correction A/B — 3 novembre 2026
+
+La première version supprimait aussi l’alignement des coupes intérieures. À cadence fractionnaire, une coupe à 3 s pouvait tomber entre des images et décaler les images clés recopiées d’un segment. Les coupes intérieures utilisent maintenant le nombre d’images le plus proche; le reliquat reste dans le dernier segment de chaque source. Les bornes de début et de fin de la paire restent exactes et peuvent être sous-image. `split_keyframes` ajoute aussi une clé de frontière au segment précédent et découpe la courbe Bézier pour que l’animation ne disparaisse pas sur sa partie avant. Le plan conserve les `source_in` ajustés à la vitesse, l’intervalle extérieur et les clips suivants.
+
+L’audit a d’abord trouvé une attente de test erronée : la fixture commence à 2 s, tandis que le test supposait 0 s. Le test a été corrigé puis étendu aux `source_in` à vitesses x0,5/x1,5, au clip suivant et aux clés Bézier. `rustfmt --check` et `git diff --check` passent. La compilation du binaire de tests n’a pas abouti : le checkout contient des modifications sans rapport avec A/B dans `workspace/composition_editor.rs` et `app/editing_studio_composition_ui.rs`, qui produisent 13 erreurs Rust (fonctions d’identité média absentes, appel sans `egui::Context` et incohérences de type `AssetPathCheck`). Les tests n’ont donc pas été exécutés après ces modifications; aucune fenêtre n’a été relancée.
+
+## Suivi — les pistes restent réutilisables après A/B — 3 novembre 2026
+
+La capture de la timeline montre une piste A/B vide avant le début de la séquence, mais les contrôles d’insertion la traitaient comme entièrement réservée. La cause était `track_has_narrative_sequence`, une barrière globale utilisée par l’ajout de texte, le dépôt de médias, l’import fichier et la voix off. Une seconde erreur touchait le sélecteur de fichiers : le calcul de position utilisait les vidéos de toutes les pistes. Des clips cachés sur Piste 4 pouvaient donc empêcher le remplissage d’un espace réellement libre sur Piste 1.
+
+La règle est désormais portée par les intervalles membres de la séquence sur la piste cible. Les intervalles vides restent éditables; les séquences d’une autre piste et les vidéos des autres pistes n’interviennent pas. Les vidéos évitent en plus tout chevauchement vidéo sur leur piste. Texte, dépôt bibliothèque, imports image/audio/vidéo et voix off passent par cette planification. Les opérations construisent et valident une composition candidate avant de créer l’instantané Annuler. Les contrôles de piste inexistante/verrouillée restent appliqués; pour un import asynchrone ils sont vérifiés à nouveau à la fin. Le fichier source de voix off n’est supprimé qu’après l’insertion réussie.
+
+Le test de non-régression couvre l’intervalle libre avant une séquence, la portée par piste, la prévention des chevauchements vidéo, le dépôt bibliothèque, le texte dans un intervalle libre et le refus d’une piste verrouillée. Trois tests filtrés de séquence et le test A/B existant réussissent avec `cargo test --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop`; `rustfmt --check` ciblé réussit. Le premier passage de compilation a révélé puis corrigé une erreur de déréférencement dans la recherche de créneau. L’interface ouverte n’a pas été redémarrée; la correction est validée par tests et source, pas par interaction réelle dans la fenêtre.
+
+Le premier audit complet a exécuté 764 tests : 759 réussissent, 4 sont ignorés et `video_ab_preserves_cubic_keyframes_across_frame_aligned_splits` échoue. L’échec révèle un défaut réel de `split_keyframes` : la coupe recalculait la valeur et l’interpolation du suffixe après avoir déjà remplacé la courbe du préfixe. Le suffixe repartait donc d’une animation tronquée. La correction capture, avant toute mutation, les valeurs et les courbes des deux côtés; les fractions d’interpolation suivent désormais le repère image, cohérent avec l’évaluateur.
+
+Le test de régression contrôle plusieurs échantillons avant et après la coupe à 23,5 images/s, ainsi que la clé de fin du suffixe. La suite complète passe maintenant : **760 réussis, 0 échec, 4 ignorés sur 764**. `rustfmt --check` ciblé et `git diff --check` passent. L’interface ouverte n’a pas été redémarrée; le comportement réel de la fenêtre reste à confirmer lors du prochain lancement.

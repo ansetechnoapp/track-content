@@ -464,6 +464,7 @@ fn save_snapshot(
     save_snapshot_at_with_control(&root, request_id, image, control, deadline, Some(state))
 }
 
+#[cfg(test)]
 fn save_snapshot_at(
     root: &std::path::Path,
     request_id: &str,

@@ -1,9 +1,12 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
@@ -11,7 +14,8 @@ use eframe::egui;
 
 use crate::editing_studio::composition::DEFAULT_TRACK_ID;
 use crate::editing_studio::{
-    AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, ImageClip,
+    AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
+    CompositionAssetKind, ImageClip, ReviewedSpeechInterval, SpeechClassificationTracks,
     StudioStore, TextAlignment, TextClip, TimelineEdit, Version, VideoClip,
     import_composition_asset,
 };
@@ -19,6 +23,11 @@ use crate::editing_studio::{
 const MAX_UNDO_STEPS: usize = 100;
 const DEFAULT_TEXT_DURATION_US: i64 = 3_000_000;
 const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
+const MEDIA_PATH_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+const MEDIA_PATH_CHECK_RETRY_DELAY: Duration = Duration::from_secs(60);
+const MAX_ACTIVE_MEDIA_METADATA_WORKERS: usize = 8;
+
+static ACTIVE_MEDIA_METADATA_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
 pub struct CompositionEditorState {
     pub project_id: String,
@@ -46,7 +55,11 @@ pub struct CompositionEditorState {
     file_dialog_rx: Option<Receiver<Option<PathBuf>>>,
     file_dialog_intent: Option<ImportIntent>,
     file_dialog_track_id: Option<String>,
+    file_dialog_context: Option<FileDialogContext>,
+    pending_new_composition_aspect_ratio: Option<CompositionAspectRatio>,
     import_rx: Option<Receiver<AssetImportMessage>>,
+    missing_asset_removal_rx: Option<Receiver<MissingAssetRemovalMessage>>,
+    pending_missing_asset_removal: Option<String>,
     saving_revision: Option<u64>,
     undo: Vec<Composition>,
     redo: Vec<Composition>,
@@ -60,6 +73,11 @@ pub struct CompositionEditorState {
     video_preview_attempted: HashSet<String>,
     video_preview_errors: HashMap<String, String>,
     video_preview_rx: Option<Receiver<VideoPreviewMessage>>,
+    asset_path_statuses: HashMap<String, (String, Option<(bool, String)>)>,
+    asset_path_fingerprints: HashMap<String, AssetPathFingerprint>,
+    media_path_retry_after: HashMap<String, Instant>,
+    asset_path_scan_rx: Option<Receiver<AssetPathScanMessage>>,
+    asset_path_scan_at: Option<Instant>,
     waveform_textures: HashMap<String, egui::TextureHandle>,
     waveform_attempted: HashSet<String>,
     waveform_rx: Option<Receiver<WaveformPreviewMessage>>,
@@ -71,6 +89,8 @@ struct CompositionProjectCache {
     project_id: String,
     compositions: Vec<Composition>,
     active: Option<Composition>,
+    asset_path_statuses: HashMap<String, (String, Option<(bool, String)>)>,
+    asset_path_fingerprints: HashMap<String, AssetPathFingerprint>,
     video_preview_textures: HashMap<String, egui::TextureHandle>,
     video_preview_attempted: HashSet<String>,
     video_preview_errors: HashMap<String, String>,
@@ -119,6 +139,51 @@ struct VideoPreviewMessage {
     result: Result<egui::ColorImage, String>,
 }
 
+struct AssetPathScanMessage {
+    project_id: String,
+    composition_id: String,
+    results: Vec<(String, String, AssetPathCheck)>,
+    complete: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AssetPathFingerprint {
+    path: String,
+    expected_sha256: String,
+    size: u64,
+    modified: Option<SystemTime>,
+    unavailable: Option<(bool, String)>,
+}
+
+#[derive(Clone, Debug)]
+struct AssetPathCheck {
+    unavailable: Option<(bool, String)>,
+    fingerprint: Option<AssetPathFingerprint>,
+    verified: bool,
+    retry_after_timeout: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReplacementSourceIdentity {
+    asset_id: String,
+    path: String,
+    sha256: String,
+    kind: CompositionAssetKind,
+}
+
+struct FileDialogContext {
+    project_id: String,
+    composition_id: String,
+    source: ReplacementSourceIdentity,
+}
+
+struct MissingAssetRemovalMessage {
+    project_id: String,
+    composition_id: String,
+    source: ReplacementSourceIdentity,
+    check: AssetPathCheck,
+}
+
 struct CompositionLoadMessage {
     project_id: String,
     result: Result<Vec<Composition>, String>,
@@ -135,7 +200,14 @@ struct CompositionSaveMessage {
 enum ImportIntent {
     Image,
     Video,
+    OpenToonzAnimation,
     Audio(AudioClipKind),
+}
+
+impl ImportIntent {
+    fn is_video(self) -> bool {
+        matches!(self, Self::Video | Self::OpenToonzAnimation)
+    }
 }
 
 struct AssetImportMessage {
@@ -144,6 +216,10 @@ struct AssetImportMessage {
     intent: ImportIntent,
     insert_start_us: Option<i64>,
     target_track_id: Option<String>,
+    source_cleanup_path: Option<PathBuf>,
+    replacement_source: Option<ReplacementSourceIdentity>,
+    replacement_source_check: Option<AssetPathCheck>,
+    imported_asset_fingerprint: Option<AssetPathFingerprint>,
     result: Result<CompositionAsset, String>,
 }
 
@@ -173,7 +249,11 @@ impl Default for CompositionEditorState {
             file_dialog_rx: None,
             file_dialog_intent: None,
             file_dialog_track_id: None,
+            file_dialog_context: None,
+            pending_new_composition_aspect_ratio: None,
             import_rx: None,
+            missing_asset_removal_rx: None,
+            pending_missing_asset_removal: None,
             saving_revision: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -187,6 +267,11 @@ impl Default for CompositionEditorState {
             video_preview_attempted: HashSet::new(),
             video_preview_errors: HashMap::new(),
             video_preview_rx: None,
+            asset_path_statuses: HashMap::new(),
+            asset_path_fingerprints: HashMap::new(),
+            media_path_retry_after: HashMap::new(),
+            asset_path_scan_rx: None,
+            asset_path_scan_at: None,
             waveform_textures: HashMap::new(),
             waveform_attempted: HashSet::new(),
             waveform_rx: None,
@@ -223,6 +308,7 @@ impl CompositionEditorState {
     pub fn media_import_pending(&self) -> bool {
         self.file_dialog_rx.is_some()
             || self.import_rx.is_some()
+            || self.missing_asset_removal_rx.is_some()
             || self.timeline_tools.recording_active()
     }
 
@@ -315,6 +401,9 @@ impl CompositionEditorState {
         self.file_dialog_rx = None;
         self.file_dialog_intent = None;
         self.file_dialog_track_id = None;
+        self.file_dialog_context = None;
+        self.missing_asset_removal_rx = None;
+        self.pending_missing_asset_removal = None;
         self.import_rx = None;
         self.saving_revision = None;
         self.undo.clear();
@@ -327,6 +416,10 @@ impl CompositionEditorState {
         self.video_preview_attempted.clear();
         self.video_preview_errors.clear();
         self.video_preview_rx = None;
+        self.asset_path_statuses.clear();
+        self.asset_path_fingerprints.clear();
+        self.asset_path_scan_rx = None;
+        self.asset_path_scan_at = None;
         self.waveform_textures.clear();
         self.waveform_attempted.clear();
         self.waveform_rx = None;
@@ -336,6 +429,8 @@ impl CompositionEditorState {
         if let Some(cache) = restored_cache {
             self.compositions = cache.compositions;
             self.active = cache.active;
+            self.asset_path_statuses = cache.asset_path_statuses;
+            self.asset_path_fingerprints = cache.asset_path_fingerprints;
             self.video_preview_textures = cache.video_preview_textures;
             self.video_preview_attempted = cache.video_preview_attempted;
             self.video_preview_errors = cache.video_preview_errors;
@@ -373,6 +468,8 @@ impl CompositionEditorState {
             project_id: self.project_id.clone(),
             compositions: std::mem::take(&mut self.compositions),
             active: self.active.take(),
+            asset_path_statuses: std::mem::take(&mut self.asset_path_statuses),
+            asset_path_fingerprints: std::mem::take(&mut self.asset_path_fingerprints),
             video_preview_textures,
             video_preview_attempted,
             video_preview_errors,
@@ -398,7 +495,10 @@ impl CompositionEditorState {
                     .into(),
             );
         }
-        if self.file_dialog_rx.is_some() || self.import_rx.is_some() {
+        if self.file_dialog_rx.is_some()
+            || self.import_rx.is_some()
+            || self.missing_asset_removal_rx.is_some()
+        {
             return Err("L’import d’un média est encore en cours. Attends sa fin avant de changer de projet.".into());
         }
         Ok(())
@@ -416,6 +516,8 @@ impl CompositionEditorState {
 
     pub fn poll_workers(&mut self, ctx: &egui::Context) {
         self.poll_external_compositions(ctx);
+        self.poll_asset_path_scan(ctx);
+        self.poll_missing_asset_removal(ctx);
         self.poll_video_preview(ctx);
         self.poll_waveform(ctx);
         self.poll_file_dialog(ctx);
@@ -629,6 +731,47 @@ impl CompositionEditorState {
         self.request_file_import(ImportIntent::Video, ctx);
     }
 
+    pub fn request_video_import_with_aspect_ratio(
+        &mut self,
+        ctx: &egui::Context,
+        aspect_ratio: CompositionAspectRatio,
+    ) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
+            return;
+        }
+        if self.project_id.trim().is_empty() {
+            self.error = Some("Sélectionne un projet avant d’importer une vidéo.".into());
+            return;
+        }
+        self.pending_new_composition_aspect_ratio = Some(aspect_ratio);
+        self.request_file_import(ImportIntent::Video, ctx);
+        if self.file_dialog_rx.is_none() {
+            self.pending_new_composition_aspect_ratio = None;
+        }
+    }
+
+    pub fn request_opentoonz_animation_import(&mut self, ctx: &egui::Context) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
+            return;
+        }
+        if self.project_id.trim().is_empty() {
+            self.error =
+                Some("Sélectionne un projet avant d’importer une animation OpenToonz.".into());
+            return;
+        }
+        self.open_media_file_dialog(ImportIntent::OpenToonzAnimation, None, None, ctx);
+    }
+
     pub fn request_image_import(&mut self, ctx: &egui::Context) {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -645,7 +788,412 @@ impl CompositionEditorState {
         self.request_file_import(ImportIntent::Audio(kind), ctx);
     }
 
+    pub fn request_missing_asset_replacement(&mut self, asset_id: &str, ctx: &egui::Context) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
+            return;
+        }
+        let Some(asset) = self
+            .active
+            .as_ref()
+            .and_then(|composition| composition.asset(asset_id))
+        else {
+            self.error = Some("La source à remplacer n’existe plus dans ce montage.".into());
+            return;
+        };
+        if self.media_path_check_retry_blocked(&asset.path) {
+            self.error = Some(
+                "La vérification de ce chemin a expiré; réessaie après un court délai.".into(),
+            );
+            return;
+        }
+        if self.asset_path_unavailable(asset_id, &asset.path).is_none() {
+            self.error =
+                Some("Cette source est de nouveau accessible; actualise le bac Médias.".into());
+            return;
+        }
+        let intent = match asset.kind {
+            CompositionAssetKind::Image => ImportIntent::Image,
+            CompositionAssetKind::Video => ImportIntent::Video,
+            CompositionAssetKind::Audio => ImportIntent::Audio(AudioClipKind::Music),
+        };
+        self.open_media_file_dialog(intent, None, Some(asset_id.to_owned()), ctx);
+    }
+
+    pub fn pending_missing_asset_removal(&self) -> Option<&str> {
+        self.pending_missing_asset_removal.as_deref()
+    }
+
+    pub fn missing_asset_removal_check_pending(&self, asset_id: &str) -> bool {
+        self.pending_missing_asset_removal.as_deref() == Some(asset_id)
+            && self.missing_asset_removal_rx.is_some()
+    }
+
+    pub fn request_missing_asset_removal_confirmation(&mut self, asset_id: &str) {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’opération média en cours.".into());
+            return;
+        }
+        let Some(asset) = self
+            .active
+            .as_ref()
+            .and_then(|composition| composition.asset(asset_id))
+            .cloned()
+        else {
+            self.error = Some("La source à retirer n’existe plus dans ce montage.".into());
+            return;
+        };
+        if self.asset_path_unavailable(asset_id, &asset.path).is_none() {
+            self.error =
+                Some("Le chemin doit être vérifié dans le bac Médias avant son retrait.".into());
+            return;
+        }
+        self.pending_missing_asset_removal = Some(asset_id.to_owned());
+    }
+
+    pub fn cancel_missing_asset_removal(&mut self) {
+        self.pending_missing_asset_removal = None;
+        self.missing_asset_removal_rx = None;
+    }
+
+    pub fn remove_missing_asset(&mut self, asset_id: &str, ctx: &egui::Context) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’opération média en cours.".into());
+            return false;
+        }
+        if self.pending_missing_asset_removal.as_deref() != Some(asset_id) {
+            self.error = Some("Confirme le retrait de la source avant de continuer.".into());
+            return false;
+        }
+        let Some(composition) = self.active.as_ref() else {
+            self.pending_missing_asset_removal = None;
+            self.error = Some("Le montage actif a changé; le retrait est annulé.".into());
+            return false;
+        };
+        let Some(asset) = composition.asset(asset_id) else {
+            self.pending_missing_asset_removal = None;
+            self.error = Some("La source à retirer n’existe plus dans ce montage.".into());
+            return false;
+        };
+        if self.media_path_check_retry_blocked(&asset.path) {
+            self.error = Some(
+                "La vérification de ce chemin a expiré; réessaie après un court délai.".into(),
+            );
+            return false;
+        }
+        let source = replacement_source_identity(asset);
+        let project_id = self.project_id.clone();
+        let composition_id = composition.composition_id.clone();
+        let (tx, rx) = mpsc::channel();
+        self.missing_asset_removal_rx = Some(rx);
+        let ctx = ctx.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("studio-missing-media-removal-check".into())
+            .spawn(move || {
+                let check = inspect_media_asset(&source.path, &source.sha256, None);
+                let _ = tx.send(MissingAssetRemovalMessage {
+                    project_id,
+                    composition_id,
+                    source,
+                    check,
+                });
+                ctx.request_repaint();
+            })
+        {
+            self.missing_asset_removal_rx = None;
+            self.error = Some(format!(
+                "Impossible de vérifier la source avant son retrait : {error}"
+            ));
+            return false;
+        }
+        false
+    }
+
+    fn commit_missing_asset_removal(&mut self, source: &ReplacementSourceIdentity) -> bool {
+        let Some(mut updated) = self.active.clone() else {
+            self.pending_missing_asset_removal = None;
+            self.error = Some("Le montage actif a changé; le retrait est annulé.".into());
+            return false;
+        };
+        let Some(asset) = updated.asset(&source.asset_id).cloned() else {
+            self.pending_missing_asset_removal = None;
+            self.error = Some("La source à retirer n’existe plus dans ce montage.".into());
+            return false;
+        };
+        if !asset_matches_identity(&asset, source) {
+            self.pending_missing_asset_removal = None;
+            self.error = Some("La source a changé; le retrait est annulé.".into());
+            return false;
+        }
+        let clip_ids = asset_clip_ids(&updated, &source.asset_id);
+        let locked_tracks = updated
+            .tracks
+            .iter()
+            .filter(|track| track.locked)
+            .map(|track| track.track_id.clone())
+            .collect::<HashSet<_>>();
+        for track in &mut updated.tracks {
+            if locked_tracks.contains(&track.track_id) {
+                track.locked = false;
+            }
+        }
+        for clip_id in &clip_ids {
+            if let Err(error) = updated.apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: clip_id.clone(),
+                ripple: false,
+            }) {
+                self.error = Some(format!(
+                    "Impossible de retirer les clips liés à cette source : {error}"
+                ));
+                return false;
+            }
+        }
+        for track in &mut updated.tracks {
+            if locked_tracks.contains(&track.track_id) {
+                track.locked = true;
+            }
+        }
+        updated
+            .assets
+            .retain(|current| current.asset_id != source.asset_id);
+        if let Err(error) = updated.validate() {
+            self.error = Some(format!(
+                "La source ne peut pas être retirée sans invalider le montage : {error}"
+            ));
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.selected_clip_id = self.selected_clip_id.take().filter(|clip_id| {
+            self.active
+                .as_ref()
+                .is_some_and(|composition| composition.clip_exists(clip_id))
+        });
+        self.clear_stale_selection();
+        self.invalidate_asset_previews();
+        self.asset_path_statuses.remove(&source.asset_id);
+        self.asset_path_fingerprints.remove(&source.asset_id);
+        self.pending_missing_asset_removal = None;
+        self.mark_changed();
+        self.notice = Some(format!(
+            "Source retirée avec {} clip(s). Le fichier reste sur le disque; Annuler restaure le montage.",
+            clip_ids.len()
+        ));
+        true
+    }
+
+    fn poll_missing_asset_removal(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.missing_asset_removal_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(message) => {
+                self.missing_asset_removal_rx = None;
+                let source_is_current = message.project_id == self.project_id
+                    && self.active.as_ref().is_some_and(|composition| {
+                        composition.composition_id == message.composition_id
+                            && composition
+                                .asset(&message.source.asset_id)
+                                .is_some_and(|asset| asset_matches_identity(asset, &message.source))
+                    })
+                    && self.pending_missing_asset_removal.as_deref()
+                        == Some(message.source.asset_id.as_str());
+                if !source_is_current {
+                    self.pending_missing_asset_removal = None;
+                    self.error =
+                        Some("La source ou le montage a changé; le retrait est annulé.".into());
+                    ctx.request_repaint();
+                    return;
+                }
+
+                let availability_changed = self
+                    .asset_path_statuses
+                    .get(&message.source.asset_id)
+                    .filter(|(path, _)| path == &message.source.path)
+                    .is_some_and(|(_, previous)| {
+                        previous.is_some() != message.check.unavailable.is_some()
+                    });
+                let fingerprint_changed =
+                    self.asset_path_fingerprints.get(&message.source.asset_id)
+                        != message.check.fingerprint.as_ref();
+                self.asset_path_statuses.insert(
+                    message.source.asset_id.clone(),
+                    (
+                        message.source.path.clone(),
+                        message.check.unavailable.clone(),
+                    ),
+                );
+                if let Some(fingerprint) = message.check.fingerprint.clone() {
+                    self.asset_path_fingerprints
+                        .insert(message.source.asset_id.clone(), fingerprint);
+                } else {
+                    self.asset_path_fingerprints
+                        .remove(&message.source.asset_id);
+                }
+                if availability_changed || fingerprint_changed {
+                    self.invalidate_asset_previews();
+                }
+
+                if !message.check.verified {
+                    if message.check.retry_after_timeout {
+                        self.note_media_path_check_timeout(&message.source.path);
+                    }
+                    self.pending_missing_asset_removal = None;
+                    self.error = Some(if message.check.retry_after_timeout {
+                        "La vérification du chemin ne répond pas. Le retrait est annulé; tu peux continuer le montage et réessayer après une minute.".into()
+                    } else {
+                        "La vérification du chemin est temporairement indisponible. Le retrait est annulé; tu peux continuer le montage et réessayer.".into()
+                    });
+                } else if message.check.unavailable.is_none() {
+                    self.pending_missing_asset_removal = None;
+                    self.error = Some(
+                        "Cette source est de nouveau accessible; le retrait est annulé.".into(),
+                    );
+                } else {
+                    self.commit_missing_asset_removal(&message.source);
+                }
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.missing_asset_removal_rx = None;
+                self.pending_missing_asset_removal = None;
+                self.error = Some("La vérification du média s’est interrompue.".into());
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
+    }
+
+    fn commit_missing_asset_replacement(
+        &mut self,
+        source: &ReplacementSourceIdentity,
+        mut replacement: CompositionAsset,
+        source_check: AssetPathCheck,
+        imported_fingerprint: Option<AssetPathFingerprint>,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            remove_imported_asset(replacement);
+            return false;
+        }
+        let Some(mut updated) = self.active.clone() else {
+            remove_imported_asset(replacement);
+            self.error = Some("Le montage actif a changé; le média importé a été écarté.".into());
+            return false;
+        };
+        let Some(index) = updated
+            .assets
+            .iter()
+            .position(|asset| asset.asset_id == source.asset_id)
+        else {
+            remove_imported_asset(replacement);
+            self.error = Some("La source à remplacer n’existe plus dans ce montage.".into());
+            return false;
+        };
+        if !asset_matches_identity(&updated.assets[index], source) {
+            remove_imported_asset(replacement);
+            self.error =
+                Some("La source a changé pendant l’import; le remplacement est annulé.".into());
+            return false;
+        }
+        if !source_check.verified {
+            if source_check.retry_after_timeout {
+                self.note_media_path_check_timeout(&source.path);
+            }
+            remove_imported_asset(replacement);
+            self.error = Some(if source_check.retry_after_timeout {
+                "La disponibilité de la source n’a pas pu être vérifiée. Le remplacement est annulé; tu peux continuer le montage et réessayer après une minute.".into()
+            } else {
+                "La disponibilité de la source est temporairement indisponible. Le remplacement est annulé; tu peux continuer le montage et réessayer.".into()
+            });
+            return false;
+        }
+        self.asset_path_statuses.insert(
+            source.asset_id.clone(),
+            (source.path.clone(), source_check.unavailable.clone()),
+        );
+        if let Some(fingerprint) = source_check.fingerprint.clone() {
+            self.asset_path_fingerprints
+                .insert(source.asset_id.clone(), fingerprint);
+        } else {
+            self.asset_path_fingerprints.remove(&source.asset_id);
+        }
+        if source_check.unavailable.is_none() {
+            remove_imported_asset(replacement);
+            self.error =
+                Some("Cette source est de nouveau accessible; le remplacement est annulé.".into());
+            return false;
+        }
+        if updated.assets[index].kind != replacement.kind || source.kind != replacement.kind {
+            remove_imported_asset(replacement);
+            self.error = Some("Le fichier choisi n’a pas le même type que la source.".into());
+            return false;
+        }
+
+        replacement.asset_id = source.asset_id.clone();
+        let replacement_name = replacement.name.clone();
+        let replacement_path = replacement.path.clone();
+        updated.assets[index] = replacement.clone();
+        if let Err(error) = updated.validate() {
+            remove_imported_asset(replacement);
+            self.error = Some(format!(
+                "Le média choisi ne peut pas remplacer cette source : {error}"
+            ));
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.clear_stale_selection();
+        self.invalidate_asset_previews();
+        self.asset_path_statuses
+            .insert(source.asset_id.clone(), (replacement_path, None));
+        if let Some(fingerprint) = imported_fingerprint {
+            self.asset_path_fingerprints
+                .insert(source.asset_id.clone(), fingerprint);
+        } else {
+            self.asset_path_fingerprints.remove(&source.asset_id);
+        }
+        self.pending_missing_asset_removal = None;
+        self.mark_changed();
+        self.notice = Some(format!(
+            "Source remplacée par « {replacement_name} ». Les clips existants restent liés au média."
+        ));
+        true
+    }
+
     pub fn create_blank(&mut self, project_id: &str) {
+        self.create_blank_with_aspect_ratio_option(project_id, None);
+    }
+
+    pub fn create_blank_with_aspect_ratio(
+        &mut self,
+        project_id: &str,
+        aspect_ratio: CompositionAspectRatio,
+    ) {
+        self.create_blank_with_aspect_ratio_option(project_id, Some(aspect_ratio));
+    }
+
+    fn create_blank_with_aspect_ratio_option(
+        &mut self,
+        project_id: &str,
+        aspect_ratio: Option<CompositionAspectRatio>,
+    ) {
         if self.read_only() {
             self.reject_read_only_edit();
             return;
@@ -656,7 +1204,10 @@ impl CompositionEditorState {
             );
             return;
         }
-        if self.file_dialog_rx.is_some() || self.import_rx.is_some() {
+        if self.file_dialog_rx.is_some()
+            || self.import_rx.is_some()
+            || self.missing_asset_removal_rx.is_some()
+        {
             self.error =
                 Some("Attends la fin de l’import du média avant de créer un autre montage.".into());
             return;
@@ -665,11 +1216,30 @@ impl CompositionEditorState {
             self.error = Some("Sélectionne un projet avant de créer un montage.".into());
             return;
         }
-        let composition = Composition::blank(project_id, "Montage sans titre");
+        let composition = aspect_ratio.map_or_else(
+            || Composition::blank(project_id, "Montage sans titre"),
+            |aspect_ratio| {
+                Composition::blank_with_aspect_ratio(project_id, "Montage sans titre", aspect_ratio)
+            },
+        );
         self.set_active(composition, true);
     }
 
-    pub fn create_from_version(&mut self, project_id: &str, version: &Version) {
+    pub fn create_from_version_with_aspect_ratio(
+        &mut self,
+        project_id: &str,
+        version: &Version,
+        aspect_ratio: CompositionAspectRatio,
+    ) {
+        self.create_from_version_with_aspect_ratio_option(project_id, version, Some(aspect_ratio));
+    }
+
+    fn create_from_version_with_aspect_ratio_option(
+        &mut self,
+        project_id: &str,
+        version: &Version,
+        aspect_ratio: Option<CompositionAspectRatio>,
+    ) {
         if self.read_only() {
             self.reject_read_only_edit();
             return;
@@ -680,7 +1250,10 @@ impl CompositionEditorState {
             );
             return;
         }
-        if self.file_dialog_rx.is_some() || self.import_rx.is_some() {
+        if self.file_dialog_rx.is_some()
+            || self.import_rx.is_some()
+            || self.missing_asset_removal_rx.is_some()
+        {
             self.error =
                 Some("Attends la fin de l’import du média avant de créer un autre montage.".into());
             return;
@@ -689,7 +1262,17 @@ impl CompositionEditorState {
             self.error = Some("Sélectionne un projet avant de créer un montage.".into());
             return;
         }
-        let composition = Composition::from_version(project_id, version);
+        let composition = aspect_ratio.map_or_else(
+            || Composition::from_version(project_id, version),
+            |aspect_ratio| {
+                Composition::from_version_with_aspect_ratio(
+                    project_id,
+                    version,
+                    aspect_ratio,
+                    crate::editing_studio::MediaFitMode::Contain,
+                )
+            },
+        );
         self.set_active(composition, true);
     }
 
@@ -699,6 +1282,7 @@ impl CompositionEditorState {
             || self.saving
             || self.file_dialog_rx.is_some()
             || self.import_rx.is_some()
+            || self.missing_asset_removal_rx.is_some()
         {
             return false;
         }
@@ -736,10 +1320,15 @@ impl CompositionEditorState {
         self.redo.clear();
         self.undo_edit_deadline = None;
         self.undo_edit_key = None;
+        self.pending_missing_asset_removal = None;
         self.video_preview_textures.clear();
         self.video_preview_attempted.clear();
         self.video_preview_errors.clear();
         self.video_preview_rx = None;
+        self.asset_path_statuses.clear();
+        self.asset_path_fingerprints.clear();
+        self.asset_path_scan_rx = None;
+        self.asset_path_scan_at = None;
         self.active = Some(composition.clone());
         if let Some(item) = self
             .compositions
@@ -792,6 +1381,19 @@ impl CompositionEditorState {
         self.undo_edit_key = Some(edit_key.to_owned());
     }
 
+    fn invalidate_asset_previews(&mut self) {
+        // A single worker receiver is shared by thumbnails. Clear its caches
+        // together so a late result cannot paint the replaced source under its
+        // stable asset ID; the visible cards request fresh previews next frame.
+        self.video_preview_textures.clear();
+        self.video_preview_attempted.clear();
+        self.video_preview_errors.clear();
+        self.video_preview_rx = None;
+        self.waveform_textures.clear();
+        self.waveform_attempted.clear();
+        self.waveform_rx = None;
+    }
+
     fn push_undo_snapshot(&mut self) {
         if let Some(active) = &self.active {
             self.undo.push(active.clone());
@@ -803,6 +1405,11 @@ impl CompositionEditorState {
     }
 
     pub fn undo(&mut self) {
+        if self.media_import_pending() {
+            self.error =
+                Some("Attends la fin de l’opération média en cours avant d’annuler.".into());
+            return;
+        }
         if self.read_only() {
             self.reject_read_only_edit();
             return;
@@ -818,10 +1425,20 @@ impl CompositionEditorState {
         }
         self.active = Some(previous);
         self.clear_stale_selection();
+        self.invalidate_asset_previews();
+        self.asset_path_statuses.clear();
+        self.asset_path_fingerprints.clear();
+        self.asset_path_scan_rx = None;
+        self.asset_path_scan_at = None;
         self.mark_changed();
     }
 
     pub fn redo(&mut self) {
+        if self.media_import_pending() {
+            self.error =
+                Some("Attends la fin de l’opération média en cours avant de rétablir.".into());
+            return;
+        }
         if self.read_only() {
             self.reject_read_only_edit();
             return;
@@ -837,6 +1454,11 @@ impl CompositionEditorState {
         }
         self.active = Some(next);
         self.clear_stale_selection();
+        self.invalidate_asset_previews();
+        self.asset_path_statuses.clear();
+        self.asset_path_fingerprints.clear();
+        self.asset_path_scan_rx = None;
+        self.asset_path_scan_at = None;
         self.mark_changed();
     }
 
@@ -890,11 +1512,11 @@ impl CompositionEditorState {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.read_only() && !self.undo.is_empty()
+        !self.read_only() && !self.media_import_pending() && !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.read_only() && !self.redo.is_empty()
+        !self.read_only() && !self.media_import_pending() && !self.redo.is_empty()
     }
 
     pub fn edit_revision(&self) -> u64 {
@@ -903,6 +1525,7 @@ impl CompositionEditorState {
 
     /// Force le lecteur à transmettre un manifeste temporaire ou restauré,
     /// sans marquer la composition modifiée ni déclencher une sauvegarde.
+    #[cfg(test)]
     pub fn invalidate_preview_manifest(&mut self) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
     }
@@ -949,32 +1572,28 @@ impl CompositionEditorState {
         if self
             .active
             .as_ref()
-            .is_some_and(|composition| track_has_narrative_sequence(composition, &track_id))
-        {
-            self.error = Some(
-                "Ce calque porte une séquence narrative; sélectionne ou crée un calque libre pour un overlay.".into(),
-            );
-            return None;
-        }
-        if self
-            .active
-            .as_ref()
             .is_some_and(|composition| composition.track_is_locked(&track_id))
         {
             self.error = Some("La piste sélectionnée est verrouillée.".into());
             return None;
         }
         let active = self.active.as_ref()?;
-        let start_us = self.playhead_us.min(active.duration_us()).max(0);
-        let remaining = active.duration_us().saturating_sub(start_us);
+        let remaining = active.duration_us().saturating_sub(self.playhead_us.max(0));
         let duration_us = if remaining > 0 {
             DEFAULT_TEXT_DURATION_US.min(remaining)
         } else {
             DEFAULT_TEXT_DURATION_US
         };
-        self.snapshot_undo();
+        let Some(start_us) =
+            nearest_track_insert_start(active, &track_id, self.playhead_us, duration_us, false)
+        else {
+            self.error =
+                Some("Aucun intervalle libre sur cette piste ne peut accueillir le texte.".into());
+            return None;
+        };
+        let mut candidate = active.clone();
         let clip_id = uuid::Uuid::new_v4().to_string();
-        self.active.as_mut()?.text_clips.push(TextClip {
+        candidate.text_clips.push(TextClip {
             clip_id: clip_id.clone(),
             track_id,
             start_us,
@@ -987,60 +1606,17 @@ impl CompositionEditorState {
             alignment: TextAlignment::Center,
             bold: true,
         });
-        self.selected_clip_id = Some(clip_id.clone());
-        self.mark_changed();
-        Some(clip_id)
-    }
-
-    pub fn add_audio_clip(
-        &mut self,
-        asset: &CompositionAsset,
-        kind: AudioClipKind,
-    ) -> Option<String> {
-        if self.read_only() {
-            self.reject_read_only_edit();
-            return None;
-        }
-        if asset.kind != CompositionAssetKind::Audio {
-            return None;
-        }
-        let track_id = self.active_track_id()?;
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|composition| track_has_narrative_sequence(composition, &track_id))
-        {
-            self.error = Some(
-                "Ce calque porte une séquence narrative; sélectionne ou crée un calque libre pour l’audio.".into(),
-            );
-            return None;
-        }
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|composition| composition.track_is_locked(&track_id))
-        {
-            self.error = Some("La piste sélectionnée est verrouillée.".into());
+        if let Err(error) = candidate.validate() {
+            self.error = Some(error);
             return None;
         }
         self.snapshot_undo();
-        let clip_id = uuid::Uuid::new_v4().to_string();
-        let audio = AudioClip {
-            clip_id: clip_id.clone(),
-            asset_id: asset.asset_id.clone(),
-            track_id,
-            kind,
-            start_us: self.playhead_us.max(0),
-            source_in_us: 0,
-            duration_us: asset.duration_us,
-            gain: 1.0,
-            fade_in_us: 0,
-            fade_out_us: 0,
-            narration_text: String::new(),
-        };
-        self.active.as_mut()?.audio_clips.push(audio);
+        self.active = Some(candidate);
         self.selected_clip_id = Some(clip_id.clone());
         self.mark_changed();
+        self.notice = (start_us != self.playhead_us.max(0)).then(|| {
+            "Le texte a été placé dans le créneau libre le plus proche sur cette piste.".into()
+        });
         Some(clip_id)
     }
 
@@ -1078,6 +1654,43 @@ impl CompositionEditorState {
 
     pub fn apply_edit(&mut self, edit: TimelineEdit) -> bool {
         self.apply_edits(&[edit])
+    }
+
+    /// Adds the reviewed three-track speech classification as one undoable
+    /// composition change. The selected source clip remains untouched.
+    pub fn apply_speech_classification(
+        &mut self,
+        source_clip_id: &str,
+        intervals: &[ReviewedSpeechInterval],
+    ) -> Result<SpeechClassificationTracks, String> {
+        if self.read_only() {
+            return Err(
+                "Le montage est en lecture seule; le classement ne peut pas être appliqué.".into(),
+            );
+        }
+        if self.media_import_pending() {
+            return Err("Attends la fin de l’enregistrement ou de l’import en cours avant de créer les pistes.".into());
+        }
+        if self.selected_clip_id.as_deref() != Some(source_clip_id) {
+            return Err(
+                "La vidéo sélectionnée a changé. Relance l’analyse sur le clip courant.".into(),
+            );
+        }
+        let mut updated = self
+            .active
+            .clone()
+            .ok_or("Aucun montage actif ne peut recevoir les pistes classées.")?;
+        let result = updated.create_speech_classification_tracks(source_clip_id, intervals)?;
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.clear_stale_selection();
+        self.set_playhead_us(self.playhead_us);
+        self.mark_changed();
+        self.notice = Some(
+            "Les trois pistes classées ont été créées et masquées pour préserver l’image actuelle. L’audio source reste inchangé.".into(),
+        );
+        Ok(result)
     }
 
     /// Commits the A/B timeline transformation as one undoable composition edit.
@@ -1129,6 +1742,8 @@ impl CompositionEditorState {
                             | TimelineEdit::MoveTrack { .. }
                             | TimelineEdit::DeleteTrack { .. }
                             | TimelineEdit::SetTrackState { .. }
+                            | TimelineEdit::SetAspectRatio { .. }
+                            | TimelineEdit::SetFitMode { .. }
                     ) =>
                 {
                     selected = id
@@ -1216,6 +1831,100 @@ impl CompositionEditorState {
             move |composition| composition.reorder_sequence_clip(&sequence_id, &clip_id, index),
             "Ordre narratif modifié; la Timeline est synchronisée.",
         )
+    }
+
+    pub fn move_sequence_clip(
+        &mut self,
+        sequence_id: &str,
+        clip_id: &str,
+        index: usize,
+        track_id: &str,
+    ) -> bool {
+        let sequence_id = sequence_id.to_owned();
+        let clip_id = clip_id.to_owned();
+        let track_id = track_id.to_owned();
+        self.apply_sequence_change(
+            move |composition| {
+                composition.move_sequence_clip(&sequence_id, &clip_id, index, &track_id)
+            },
+            "Clip narratif déplacé; l’ordre et les liens sont synchronisés.",
+        )
+    }
+
+    pub fn move_sequence_clip_to(
+        &mut self,
+        sequence_id: &str,
+        clip_id: &str,
+        index: usize,
+        track_id: &str,
+        target_start_us: i64,
+    ) -> bool {
+        let sequence_id = sequence_id.to_owned();
+        let clip_id = clip_id.to_owned();
+        let track_id = track_id.to_owned();
+        self.apply_sequence_change(
+            move |composition| {
+                composition.move_sequence_clip_to(
+                    &sequence_id,
+                    &clip_id,
+                    index,
+                    &track_id,
+                    target_start_us,
+                )
+            },
+            "Séquence déplacée; l’ordre, les liens et la piste sont synchronisés.",
+        )
+    }
+
+    pub fn resolve_sequence_drag_start(
+        &self,
+        sequence_id: &str,
+        clip_id: &str,
+        requested_start_us: i64,
+        snap_enabled: bool,
+        snap_tolerance_us: i64,
+        playhead_us: i64,
+    ) -> Option<i64> {
+        let composition = self.active.as_ref()?;
+        let sequence = composition
+            .sequences
+            .iter()
+            .find(|sequence| sequence.sequence_id == sequence_id)?;
+        if !sequence.clip_ids.iter().any(|member| member == clip_id) {
+            return None;
+        }
+        let original = timeline_clip_data(composition, clip_id)?;
+        let (original_start_us, _) = timeline_clip_bounds(&original);
+        let mut moved_clip_ids = sequence.clip_ids.iter().cloned().collect::<HashSet<_>>();
+        for member_id in &sequence.clip_ids {
+            if let Some(group) = composition.linked_clip_group(member_id) {
+                moved_clip_ids.extend(group.iter().cloned());
+            }
+        }
+        let drag = TimelineDrag {
+            clip_id: clip_id.to_owned(),
+            mode: TimelineDragMode::Move,
+            original,
+            linked_originals: Vec::new(),
+        };
+        let requested_delta_us = quantize_delta_to_frame(
+            requested_start_us.saturating_sub(original_start_us),
+            composition.fps_num,
+            composition.fps_den,
+        );
+        let resolved_delta_us = if snap_enabled {
+            snap_timeline_drag_delta(
+                composition,
+                &drag,
+                requested_delta_us,
+                playhead_us,
+                snap_tolerance_us,
+                &moved_clip_ids,
+            )
+        } else {
+            requested_delta_us
+        };
+        Some(original_start_us.saturating_add(resolved_delta_us).max(0))
     }
 
     pub fn trim_sequence_clip_by_delta(
@@ -1493,12 +2202,6 @@ impl CompositionEditorState {
         let track_id = self
             .active_track_id()
             .unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
-        if track_has_narrative_sequence(composition, &track_id) {
-            self.error = Some(
-                "Ce calque porte une séquence narrative; crée un calque libre pour enregistrer la voix off.".into(),
-            );
-            return;
-        }
         if composition.track_is_locked(&track_id) {
             self.error = Some("La piste sélectionnée est verrouillée.".into());
             return;
@@ -1611,13 +2314,14 @@ impl CompositionEditorState {
     ) -> Option<(i64, i64)> {
         let composition = self.active.as_ref()?;
         let asset = composition.asset(asset_id)?;
-        if target_track_id.is_some_and(|track_id| composition.track_is_locked(track_id)) {
+        if self.asset_path_unavailable(asset_id, &asset.path).is_some() {
             return None;
         }
-        if target_track_id
-            .is_some_and(|track_id| track_has_narrative_sequence(composition, track_id))
-        {
-            return None;
+        if let Some(track_id) = target_track_id {
+            if composition.track_index(track_id).is_none() || composition.track_is_locked(track_id)
+            {
+                return None;
+            }
         }
         let duration_us = if asset.kind == CompositionAssetKind::Image {
             DEFAULT_IMAGE_DURATION_US
@@ -1632,17 +2336,11 @@ impl CompositionEditorState {
             crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
                 .saturating_sub(duration_us),
         );
-        let start_us = if asset.kind == CompositionAssetKind::Video {
-            if let Some(track_id) = target_track_id {
-                let same_track_clips = composition
-                    .video_clips
-                    .iter()
-                    .filter(|clip| clip.track_id == track_id)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                nearest_video_start(&same_track_clips, start_us, duration_us)?
+        let start_us = if let Some(track_id) = target_track_id {
+            if asset.kind == CompositionAssetKind::Video {
+                video_insert_start_for_track(composition, track_id, start_us, duration_us)?
             } else {
-                start_us
+                nearest_track_insert_start(composition, track_id, start_us, duration_us, false)?
             }
         } else {
             start_us
@@ -1681,18 +2379,16 @@ impl CompositionEditorState {
         let Some(asset) = composition.asset(asset_id).cloned() else {
             return false;
         };
+        if let Some((_, reason)) = self.asset_path_unavailable(asset_id, &asset.path) {
+            self.error = Some(format!(
+                "Cette source est indisponible; répare-la avant de créer un clip. {reason}"
+            ));
+            return false;
+        }
         let creates_track = target_track_id.is_none();
         if let Some(track_id) = target_track_id
             && composition.track_index(track_id).is_none()
         {
-            return false;
-        }
-        if target_track_id
-            .is_some_and(|track_id| track_has_narrative_sequence(composition, track_id))
-        {
-            self.error = Some(
-                "Ce calque est réservé à sa séquence narrative; dépose le média sur un calque libre.".into(),
-            );
             return false;
         }
         if target_track_id.is_some_and(|track_id| composition.track_is_locked(track_id)) {
@@ -1711,91 +2407,81 @@ impl CompositionEditorState {
         let Some((start_us, clip_duration_us)) =
             self.preview_asset_drop(asset_id, target_track_id, requested_start_us)
         else {
-            if asset.kind == CompositionAssetKind::Video {
-                self.error = Some(
-                    "Aucun espace libre ne peut accueillir cette vidéo dans les six heures autorisées.".into(),
-                );
-            }
+            self.error = Some(
+                "Aucun intervalle libre sur cette piste ne peut accueillir ce média dans les six heures autorisées.".into(),
+            );
             return false;
         };
-        let video_shifted = asset.kind == CompositionAssetKind::Video
-            && target_track_id.is_some()
-            && start_us != snapped_start_us;
+        let shifted_to_free_slot = target_track_id.is_some() && start_us != snapped_start_us;
         if clip_duration_us <= 0 {
             return false;
         }
 
-        self.snapshot_undo();
         let clip_id = uuid::Uuid::new_v4().to_string();
+        let mut candidate = composition.clone();
         let track_id = if let Some(track_id) = target_track_id {
             track_id.to_owned()
-        } else if let Some(track_id) = self.active.as_mut().and_then(Composition::add_track) {
+        } else if let Some(track_id) = candidate.add_track() {
             track_id
         } else {
-            self.undo.pop();
             self.error = Some("La composition a atteint sa limite de 32 pistes.".into());
             return false;
         };
-        if let Some(composition) = &mut self.active {
-            match asset.kind {
-                CompositionAssetKind::Image => {
-                    if composition.video_clips.is_empty() && composition.image_clips.is_empty() {
-                        (composition.width, composition.height) =
-                            crate::editing_studio::composition_canvas_size(
-                                asset.width,
-                                asset.height,
-                            );
-                    }
-                    composition.image_clips.push(ImageClip {
-                        clip_id: clip_id.clone(),
-                        asset_id: asset.asset_id,
-                        track_id: track_id.clone(),
-                        start_us,
-                        duration_us: clip_duration_us,
-                    });
+        match asset.kind {
+            CompositionAssetKind::Image => {
+                if candidate.should_adopt_first_visual_media_canvas() {
+                    (candidate.width, candidate.height) =
+                        crate::editing_studio::composition_canvas_size(asset.width, asset.height);
                 }
-                CompositionAssetKind::Video => {
-                    if composition.video_clips.is_empty() && composition.image_clips.is_empty() {
-                        (composition.width, composition.height) =
-                            crate::editing_studio::composition_canvas_size(
-                                asset.width,
-                                asset.height,
-                            );
-                        (composition.fps_num, composition.fps_den) =
-                            crate::editing_studio::composition_frame_rate(
-                                asset.fps_num,
-                                asset.fps_den,
-                            );
-                    }
-                    composition.video_clips.push(VideoClip {
-                        clip_id: clip_id.clone(),
-                        asset_id: asset.asset_id,
-                        track_id: track_id.clone(),
-                        start_us,
-                        source_in_us: 0,
-                        duration_us: clip_duration_us,
-                    });
-                }
-                CompositionAssetKind::Audio => composition.audio_clips.push(AudioClip {
+                candidate.image_clips.push(ImageClip {
                     clip_id: clip_id.clone(),
-                    asset_id: asset.asset_id,
+                    asset_id: asset.asset_id.clone(),
                     track_id: track_id.clone(),
-                    kind: AudioClipKind::Voiceover,
+                    start_us,
+                    duration_us: clip_duration_us,
+                });
+            }
+            CompositionAssetKind::Video => {
+                if candidate.should_adopt_first_visual_media_canvas() {
+                    (candidate.width, candidate.height) =
+                        crate::editing_studio::composition_canvas_size(asset.width, asset.height);
+                    (candidate.fps_num, candidate.fps_den) =
+                        crate::editing_studio::composition_frame_rate(asset.fps_num, asset.fps_den);
+                }
+                candidate.video_clips.push(VideoClip {
+                    clip_id: clip_id.clone(),
+                    asset_id: asset.asset_id.clone(),
+                    track_id: track_id.clone(),
                     start_us,
                     source_in_us: 0,
                     duration_us: clip_duration_us,
-                    gain: 1.0,
-                    fade_in_us: 0,
-                    fade_out_us: 0,
-                    narration_text: String::new(),
-                }),
+                });
             }
+            CompositionAssetKind::Audio => candidate.audio_clips.push(AudioClip {
+                clip_id: clip_id.clone(),
+                asset_id: asset.asset_id.clone(),
+                track_id: track_id.clone(),
+                kind: AudioClipKind::Voiceover,
+                start_us,
+                source_in_us: 0,
+                duration_us: clip_duration_us,
+                gain: 1.0,
+                fade_in_us: 0,
+                fade_out_us: 0,
+                narration_text: String::new(),
+            }),
         }
+        if let Err(error) = candidate.validate() {
+            self.error = Some(error);
+            return false;
+        }
+        self.snapshot_undo();
+        self.active = Some(candidate);
         self.selected_track_id = Some(track_id);
         self.selected_clip_id = Some(clip_id);
         self.mark_changed();
-        self.notice = Some(if video_shifted {
-            "La vidéo chevauchait un clip existant; elle a été placée au créneau libre le plus proche.".into()
+        self.notice = Some(if shifted_to_free_slot {
+            "Le média a été placé dans le créneau libre le plus proche sur cette piste.".into()
         } else if creates_track {
             "Piste créée et média ajouté à la position du dépôt.".into()
         } else {
@@ -1881,6 +2567,7 @@ impl CompositionEditorState {
         });
     }
 
+    #[cfg(test)]
     pub fn update_timeline_drag(&mut self, delta_us: i64, target_track_id: Option<&str>) {
         self.update_timeline_drag_with_snap(delta_us, target_track_id, false, 0, self.playhead_us);
     }
@@ -1918,7 +2605,14 @@ impl CompositionEditorState {
             active.track_index(track_id).is_some() && !active.track_is_locked(track_id)
         });
         let delta_us = if snap_enabled {
-            snap_timeline_drag_delta(active, &drag, delta_us, playhead_us, snap_tolerance_us)
+            snap_timeline_drag_delta(
+                active,
+                &drag,
+                delta_us,
+                playhead_us,
+                snap_tolerance_us,
+                &HashSet::new(),
+            )
         } else {
             delta_us
         };
@@ -2141,6 +2835,202 @@ impl CompositionEditorState {
 
     pub fn waveform_texture(&self, asset_id: &str) -> Option<&egui::TextureHandle> {
         self.waveform_textures.get(asset_id)
+    }
+
+    pub fn asset_path_status_checked(&self, asset_id: &str, path: &str) -> bool {
+        self.asset_path_statuses
+            .get(asset_id)
+            .is_some_and(|(checked_path, _)| checked_path == path)
+    }
+
+    pub fn asset_path_unavailable(&self, asset_id: &str, path: &str) -> Option<(bool, String)> {
+        self.asset_path_statuses
+            .get(asset_id)
+            .filter(|(checked_path, _)| checked_path == path)
+            .and_then(|(_, unavailable)| unavailable.clone())
+    }
+
+    fn media_path_check_retry_blocked(&self, path: &str) -> bool {
+        self.media_path_retry_after
+            .get(path)
+            .is_some_and(|retry_after| *retry_after > Instant::now())
+    }
+
+    fn note_media_path_check_timeout(&mut self, path: &str) {
+        self.media_path_retry_after.insert(
+            path.to_owned(),
+            Instant::now() + MEDIA_PATH_CHECK_RETRY_DELAY,
+        );
+    }
+
+    fn poll_asset_path_scan(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.asset_path_scan_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(message) => {
+                if message.complete {
+                    self.asset_path_scan_rx = None;
+                }
+                if message.project_id == self.project_id
+                    && self
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.composition_id == message.composition_id)
+                {
+                    for (asset_id, path, check) in message.results {
+                        let still_current = self.active.as_ref().is_some_and(|active| {
+                            active.asset(&asset_id).is_some_and(|asset| {
+                                asset.path == path
+                                    && check.fingerprint.as_ref().is_none_or(|fingerprint| {
+                                        fingerprint
+                                            .expected_sha256
+                                            .eq_ignore_ascii_case(&asset.sha256)
+                                    })
+                            })
+                        });
+                        if still_current {
+                            let availability_changed = self
+                                .asset_path_statuses
+                                .get(&asset_id)
+                                .filter(|(checked_path, _)| checked_path == &path)
+                                .is_some_and(|(_, previous)| {
+                                    previous.is_some() != check.unavailable.as_ref().is_some()
+                                });
+                            let fingerprint_changed = self.asset_path_fingerprints.get(&asset_id)
+                                != check.fingerprint.as_ref();
+                            if check.verified {
+                                self.media_path_retry_after.remove(&path);
+                            } else if check.retry_after_timeout {
+                                self.note_media_path_check_timeout(&path);
+                            }
+                            self.asset_path_statuses
+                                .insert(asset_id.clone(), (path.clone(), check.unavailable));
+                            if let Some(fingerprint) = check.fingerprint {
+                                self.asset_path_fingerprints
+                                    .insert(asset_id.clone(), fingerprint);
+                            } else {
+                                self.asset_path_fingerprints.remove(&asset_id);
+                            }
+                            if availability_changed || fingerprint_changed {
+                                self.invalidate_asset_previews();
+                            }
+                        }
+                    }
+                }
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.asset_path_scan_rx = None;
+                self.asset_path_scan_at = None;
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+        }
+    }
+
+    pub fn refresh_asset_path_status(&mut self, assets: &[CompositionAsset], ctx: &egui::Context) {
+        if assets.is_empty() || self.asset_path_scan_rx.is_some() {
+            return;
+        }
+        if self
+            .asset_path_scan_at
+            .is_some_and(|checked_at| checked_at.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        let Some(composition) = self.active.as_ref() else {
+            return;
+        };
+        let project_id = self.project_id.clone();
+        let composition_id = composition.composition_id.clone();
+        let now = Instant::now();
+        self.media_path_retry_after
+            .retain(|_, retry_after| *retry_after > now);
+        let mut paths = Vec::new();
+        for asset in assets {
+            if self.media_path_check_retry_blocked(&asset.path) {
+                self.asset_path_statuses.insert(
+                    asset.asset_id.clone(),
+                    (
+                        asset.path.clone(),
+                        Some((
+                            false,
+                            "La vérification du chemin a expiré; nouvelle tentative différée."
+                                .into(),
+                        )),
+                    ),
+                );
+                continue;
+            }
+            paths.push((
+                asset.asset_id.clone(),
+                asset.path.clone(),
+                asset.sha256.clone(),
+                self.asset_path_fingerprints.get(&asset.asset_id).cloned(),
+            ));
+        }
+        if paths.is_empty() {
+            self.asset_path_scan_at = Some(now);
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.asset_path_scan_rx = Some(rx);
+        self.asset_path_scan_at = Some(Instant::now());
+        let ctx = ctx.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("studio-composition-media-path-scan".into())
+            .spawn(move || {
+                let next = AtomicUsize::new(0);
+                let worker_count = paths.len().min(2);
+                thread::scope(|scope| {
+                    for _ in 0..worker_count {
+                        let tx = tx.clone();
+                        let ctx = ctx.clone();
+                        let project_id = project_id.clone();
+                        let composition_id = composition_id.clone();
+                        let paths = &paths;
+                        let next = &next;
+                        scope.spawn(move || {
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                let Some((asset_id, path, sha256, previous)) =
+                                    paths.get(index).cloned()
+                                else {
+                                    break;
+                                };
+                                let check = inspect_media_asset(&path, &sha256, previous.as_ref());
+                                if tx
+                                    .send(AssetPathScanMessage {
+                                        project_id: project_id.clone(),
+                                        composition_id: composition_id.clone(),
+                                        results: vec![(asset_id, path, check)],
+                                        complete: false,
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                            }
+                        });
+                    }
+                });
+                let _ = tx.send(AssetPathScanMessage {
+                    project_id,
+                    composition_id,
+                    results: Vec::new(),
+                    complete: true,
+                });
+                ctx.request_repaint();
+            })
+        {
+            self.asset_path_scan_rx = None;
+            self.asset_path_scan_at = Some(Instant::now());
+            self.error = Some(format!(
+                "Impossible de vérifier les chemins des médias : {error}"
+            ));
+        }
     }
 
     pub fn video_preview_texture(&self, preview_id: &str) -> Option<&egui::TextureHandle> {
@@ -2368,12 +3258,22 @@ impl CompositionEditorState {
             self.error = Some("La piste sélectionnée est verrouillée.".into());
             return;
         }
-        if let (Some(composition), Some(track_id)) = (self.active.as_ref(), self.active_track_id())
-            && track_has_narrative_sequence(composition, &track_id)
-        {
-            self.error = Some(
-                "Ce calque porte une séquence narrative; sélectionne un calque libre pour importer un overlay.".into(),
-            );
+        if self.project_id.trim().is_empty() {
+            self.error = Some("Sélectionne un projet avant d’importer un média.".into());
+            return;
+        }
+        self.open_media_file_dialog(intent, self.active_track_id(), None, ctx);
+    }
+
+    fn open_media_file_dialog(
+        &mut self,
+        intent: ImportIntent,
+        target_track_id: Option<String>,
+        replacement_asset_id: Option<String>,
+        ctx: &egui::Context,
+    ) {
+        if self.media_import_pending() {
+            self.error = Some("Attends la fin de l’enregistrement ou de l’import en cours.".into());
             return;
         }
         if self.project_id.trim().is_empty() {
@@ -2383,15 +3283,40 @@ impl CompositionEditorState {
         let (tx, rx) = mpsc::channel();
         self.file_dialog_rx = Some(rx);
         self.file_dialog_intent = Some(intent);
-        self.file_dialog_track_id = self.active_track_id();
+        self.file_dialog_track_id = target_track_id;
+        self.file_dialog_context = replacement_asset_id.as_ref().and_then(|asset_id| {
+            let composition = self.active.as_ref()?;
+            let asset = composition.asset(asset_id)?;
+            Some(FileDialogContext {
+                project_id: self.project_id.clone(),
+                composition_id: composition.composition_id.clone(),
+                source: replacement_source_identity(asset),
+            })
+        });
+        if replacement_asset_id.is_some() && self.file_dialog_context.is_none() {
+            self.file_dialog_rx = None;
+            self.file_dialog_intent = None;
+            self.file_dialog_track_id = None;
+            self.error =
+                Some("Aucun montage actif ne peut recevoir le média de remplacement.".into());
+            return;
+        }
         let ctx = ctx.clone();
         let spawned = thread::Builder::new()
             .name("studio-composition-file-dialog".into())
             .spawn(move || {
-                let dialog = rfd::FileDialog::new().set_title(match intent {
-                    ImportIntent::Image => "Ajouter une image fixe au montage",
-                    ImportIntent::Video => "Ajouter une vidéo au montage",
-                    ImportIntent::Audio(_) => "Ajouter un média audio au montage",
+                let replacing = replacement_asset_id.is_some();
+                let dialog = rfd::FileDialog::new().set_title(match (replacing, intent) {
+                    (false, ImportIntent::Image) => "Ajouter une image fixe au montage",
+                    (false, ImportIntent::Video) => "Ajouter une vidéo au montage",
+                    (false, ImportIntent::OpenToonzAnimation) => "Importer une animation OpenToonz",
+                    (false, ImportIntent::Audio(_)) => "Ajouter un média audio au montage",
+                    (true, ImportIntent::Image) => "Choisir l’image de remplacement",
+                    (true, ImportIntent::Video) => "Choisir la vidéo de remplacement",
+                    (true, ImportIntent::OpenToonzAnimation) => {
+                        "Choisir le rendu OpenToonz de remplacement"
+                    }
+                    (true, ImportIntent::Audio(_)) => "Choisir le média audio de remplacement",
                 });
                 let picked = match intent {
                     ImportIntent::Image => dialog
@@ -2400,6 +3325,9 @@ impl CompositionEditorState {
                     ImportIntent::Video => {
                         dialog.add_filter("Vidéo MP4 H.264", &["mp4"]).pick_file()
                     }
+                    ImportIntent::OpenToonzAnimation => dialog
+                        .add_filter("Animation OpenToonz WebM VP9 avec alpha", &["webm"])
+                        .pick_file(),
                     ImportIntent::Audio(_) => dialog
                         .add_filter(
                             "Audio",
@@ -2414,6 +3342,7 @@ impl CompositionEditorState {
             self.file_dialog_rx = None;
             self.file_dialog_intent = None;
             self.file_dialog_track_id = None;
+            self.file_dialog_context = None;
             self.error = Some(format!(
                 "Impossible d’ouvrir le sélecteur de médias : {error}"
             ));
@@ -2428,15 +3357,50 @@ impl CompositionEditorState {
             Ok(path) => {
                 let intent = self.file_dialog_intent.take();
                 let target_track_id = self.file_dialog_track_id.take();
+                let dialog_context = self.file_dialog_context.take();
+                let new_composition_aspect_ratio = self.pending_new_composition_aspect_ratio.take();
                 self.file_dialog_rx = None;
                 if let (Some(path), Some(intent)) = (path, intent) {
-                    if self.active.is_none() {
-                        self.set_active(
-                            Composition::blank(&self.project_id, "Montage sans titre"),
-                            false,
-                        );
+                    let mut replacement_source = None;
+                    if let Some(context) = dialog_context {
+                        let context_matches = context.project_id == self.project_id
+                            && self.active.as_ref().is_some_and(|active| {
+                                active.composition_id == context.composition_id
+                                    && active.asset(&context.source.asset_id).is_some_and(|asset| {
+                                        asset_matches_identity(asset, &context.source)
+                                    })
+                            });
+                        if !context_matches {
+                            self.error = Some(
+                                "Le projet ou le montage actif a changé; le remplacement est annulé.".into(),
+                            );
+                            ctx.request_repaint();
+                            return;
+                        }
+                        replacement_source = Some(context.source);
                     }
-                    self.start_asset_import_at(path, intent, None, target_track_id, false, ctx);
+                    if self.active.is_none() {
+                        let composition = new_composition_aspect_ratio.map_or_else(
+                            || Composition::blank(&self.project_id, "Montage sans titre"),
+                            |aspect_ratio| {
+                                Composition::blank_with_aspect_ratio(
+                                    &self.project_id,
+                                    "Montage sans titre",
+                                    aspect_ratio,
+                                )
+                            },
+                        );
+                        self.set_active(composition, false);
+                    }
+                    self.start_asset_import_at(
+                        path,
+                        intent,
+                        None,
+                        target_track_id,
+                        false,
+                        replacement_source,
+                        ctx,
+                    );
                 }
                 ctx.request_repaint();
             }
@@ -2444,6 +3408,8 @@ impl CompositionEditorState {
                 self.file_dialog_rx = None;
                 self.file_dialog_intent = None;
                 self.file_dialog_track_id = None;
+                self.file_dialog_context = None;
+                self.pending_new_composition_aspect_ratio = None;
                 self.error = Some("Le sélecteur de médias s’est interrompu.".into());
                 ctx.request_repaint();
             }
@@ -2458,12 +3424,10 @@ impl CompositionEditorState {
         insert_start_us: Option<i64>,
         target_track_id: Option<String>,
         delete_source_after_import: bool,
+        replacement_source: Option<ReplacementSourceIdentity>,
         ctx: &egui::Context,
     ) {
         let Some(composition) = self.active.as_ref() else {
-            if delete_source_after_import {
-                let _ = std::fs::remove_file(path);
-            }
             return;
         };
         let project_id = self.project_id.clone();
@@ -2472,13 +3436,13 @@ impl CompositionEditorState {
         let worker_composition_id = composition_id.clone();
         let kind = match intent {
             ImportIntent::Image => CompositionAssetKind::Image,
-            ImportIntent::Video => CompositionAssetKind::Video,
+            ImportIntent::Video | ImportIntent::OpenToonzAnimation => CompositionAssetKind::Video,
             ImportIntent::Audio(_) => CompositionAssetKind::Audio,
         };
         let (tx, rx) = mpsc::channel();
         self.import_rx = Some(rx);
         let ctx = ctx.clone();
-        let cleanup_path = path.clone();
+        let source_cleanup_path = delete_source_after_import.then(|| path.clone());
         let spawned = thread::Builder::new()
             .name("studio-composition-media-import".into())
             .spawn(move || {
@@ -2488,24 +3452,34 @@ impl CompositionEditorState {
                     &path,
                     kind,
                 );
-                if delete_source_after_import {
-                    let _ = std::fs::remove_file(&path);
-                }
-                let _ = tx.send(AssetImportMessage {
+                let replacement_source_check = replacement_source
+                    .as_ref()
+                    .map(|source| inspect_media_asset(&source.path, &source.sha256, None));
+                let imported_asset_fingerprint =
+                    result.as_ref().ok().and_then(fingerprint_imported_asset);
+                if let Err(mpsc::SendError(message)) = tx.send(AssetImportMessage {
                     project_id,
                     composition_id,
                     intent,
                     insert_start_us,
                     target_track_id,
+                    source_cleanup_path,
+                    replacement_source,
+                    replacement_source_check,
+                    imported_asset_fingerprint,
                     result,
-                });
+                }) {
+                    if let Ok(asset) = message.result {
+                        let _ = std::fs::remove_file(&asset.path);
+                        if let Some(waveform_path) = asset.waveform_path {
+                            let _ = std::fs::remove_file(waveform_path);
+                        }
+                    }
+                }
                 ctx.request_repaint();
             });
         if let Err(error) = spawned {
             self.import_rx = None;
-            if delete_source_after_import {
-                let _ = std::fs::remove_file(cleanup_path);
-            }
             self.error = Some(format!("Impossible de lancer l’import du média : {error}"));
         }
     }
@@ -2545,6 +3519,7 @@ impl CompositionEditorState {
                             Some(start_us),
                             Some(track_id),
                             true,
+                            None,
                             ctx,
                         );
                     }
@@ -2566,200 +3541,130 @@ impl CompositionEditorState {
         match rx.try_recv() {
             Ok(message) => {
                 self.import_rx = None;
-                if message.project_id == self.project_id
+                let AssetImportMessage {
+                    project_id,
+                    composition_id,
+                    intent,
+                    insert_start_us,
+                    target_track_id,
+                    source_cleanup_path,
+                    replacement_source,
+                    replacement_source_check,
+                    imported_asset_fingerprint,
+                    result,
+                } = message;
+                let context_matches = project_id == self.project_id
                     && self
                         .active
                         .as_ref()
-                        .is_some_and(|active| active.composition_id == message.composition_id)
-                {
-                    match message.result {
-                        Ok(asset) => {
-                            let video_start_us = if matches!(message.intent, ImportIntent::Video) {
-                                let start = self.active.as_ref().and_then(|active| {
-                                    video_insert_start(
-                                        &active.video_clips,
-                                        self.playhead_us,
-                                        asset.duration_us,
-                                    )
-                                });
-                                if start.is_none() {
-                                    self.error = Some(
-                                        "Aucun espace libre ne peut accueillir cette vidéo dans les six heures autorisées.".into(),
-                                    );
-                                    remove_imported_asset(asset);
-                                    ctx.request_repaint();
-                                    return;
-                                }
-                                start
-                            } else {
-                                None
-                            };
-                            let playhead_us =
-                                message.insert_start_us.unwrap_or(self.playhead_us).clamp(
-                                    0,
-                                    crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
-                                        .saturating_sub(1),
-                                );
-                            let track_id = message
-                                .target_track_id
-                                .unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
-                            let target_status = self.active.as_ref().map(|composition| {
-                                (
-                                    composition.track_index(&track_id).is_some(),
-                                    composition.track_is_locked(&track_id),
-                                    track_has_narrative_sequence(composition, &track_id),
-                                )
-                            });
-                            if !target_status.is_some_and(|(exists, _, _)| exists) {
-                                self.error = Some(
-                                    "La piste ciblée n’existe plus; le média n’a pas été ajouté."
-                                        .into(),
-                                );
-                                remove_imported_asset(asset);
-                                ctx.request_repaint();
-                                return;
-                            }
-                            if target_status.is_some_and(|(_, locked, _)| locked) {
-                                self.error = Some("La piste ciblée est verrouillée.".into());
-                                remove_imported_asset(asset);
-                                ctx.request_repaint();
-                                return;
-                            }
-                            if target_status.is_some_and(|(_, _, narrative)| narrative) {
-                                self.error = Some(
-                                    "Le calque ciblé porte une séquence narrative; le média n’a pas été ajouté.".into(),
-                                );
-                                remove_imported_asset(asset);
-                                ctx.request_repaint();
-                                return;
-                            }
-                            self.snapshot_undo();
-                            let selected_clip_id = match message.intent {
-                                ImportIntent::Image => {
-                                    let maximum_duration_us =
-                                        crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
-                                    let frame_duration_us =
-                                        self.active.as_ref().map_or(33_334, |active| {
-                                            let fps_num = i64::from(active.fps_num.max(1));
-                                            let fps_den = i64::from(active.fps_den.max(1));
-                                            (1_000_000_i64
-                                                .saturating_mul(fps_den)
-                                                .saturating_add(fps_num - 1)
-                                                / fps_num)
-                                                .clamp(1, maximum_duration_us)
-                                        });
-                                    let image_duration_us = DEFAULT_IMAGE_DURATION_US
-                                        .max(frame_duration_us)
-                                        .min(maximum_duration_us);
-                                    let requested_start_us =
-                                        playhead_us.min(maximum_duration_us.saturating_sub(1));
-                                    let remaining_us =
-                                        maximum_duration_us.saturating_sub(requested_start_us);
-                                    let (image_start_us, image_duration_us) = if remaining_us
-                                        >= frame_duration_us
-                                    {
-                                        (requested_start_us, image_duration_us.min(remaining_us))
-                                    } else {
-                                        (
-                                            maximum_duration_us.saturating_sub(frame_duration_us),
-                                            frame_duration_us,
-                                        )
-                                    };
-                                    let clip_id = uuid::Uuid::new_v4().to_string();
-                                    if let Some(active) = &mut self.active {
-                                        active.assets.push(asset.clone());
-                                        if active.video_clips.is_empty()
-                                            && active.image_clips.is_empty()
-                                        {
-                                            (active.width, active.height) =
-                                                crate::editing_studio::composition_canvas_size(
-                                                    asset.width,
-                                                    asset.height,
-                                                );
-                                        }
-                                        active.image_clips.push(ImageClip {
-                                            clip_id: clip_id.clone(),
-                                            asset_id: asset.asset_id,
-                                            track_id,
-                                            start_us: image_start_us,
-                                            duration_us: image_duration_us,
-                                        });
-                                    }
-                                    clip_id
-                                }
-                                ImportIntent::Video => {
-                                    let clip_id = uuid::Uuid::new_v4().to_string();
-                                    if let Some(active) = &mut self.active {
-                                        active.assets.push(asset.clone());
-                                        if active.video_clips.is_empty()
-                                            && active.image_clips.is_empty()
-                                        {
-                                            (active.width, active.height) =
-                                                crate::editing_studio::composition_canvas_size(
-                                                    asset.width,
-                                                    asset.height,
-                                                );
-                                        }
-                                        if active.video_clips.is_empty() {
-                                            (active.fps_num, active.fps_den) =
-                                                crate::editing_studio::composition_frame_rate(
-                                                    asset.fps_num,
-                                                    asset.fps_den,
-                                                );
-                                        }
-                                        active.video_clips.push(crate::editing_studio::VideoClip {
-                                            clip_id: clip_id.clone(),
-                                            asset_id: asset.asset_id,
-                                            track_id,
-                                            start_us: video_start_us.unwrap_or(playhead_us),
-                                            source_in_us: 0,
-                                            duration_us: asset.duration_us,
-                                        });
-                                    }
-                                    clip_id
-                                }
-                                ImportIntent::Audio(kind) => {
-                                    let clip_id = uuid::Uuid::new_v4().to_string();
-                                    if let Some(active) = &mut self.active {
-                                        active.assets.push(asset.clone());
-                                        active.audio_clips.push(AudioClip {
-                                            clip_id: clip_id.clone(),
-                                            asset_id: asset.asset_id,
-                                            track_id,
-                                            kind,
-                                            start_us: playhead_us,
-                                            source_in_us: 0,
-                                            duration_us: asset.duration_us,
-                                            gain: 1.0,
-                                            fade_in_us: 0,
-                                            fade_out_us: 0,
-                                            narration_text: String::new(),
-                                        });
-                                    }
-                                    clip_id
-                                }
-                            };
-                            self.selected_clip_id = Some(selected_clip_id);
-                            self.mark_changed();
-                            self.notice = Some(
-                                if video_start_us.is_some_and(|start| start != playhead_us) {
-                                    "La vidéo chevauchait un clip existant; elle a été placée juste après lui.".into()
-                                } else {
-                                    "Média ajouté au montage".into()
-                                },
+                        .is_some_and(|active| active.composition_id == composition_id);
+                if !context_matches {
+                    if let Ok(asset) = result {
+                        remove_imported_asset(asset);
+                    }
+                    self.error = Some(if source_cleanup_path.is_some() {
+                        "Le projet ou le montage actif a changé; le média importé a été écarté et l’enregistrement source a été conservé.".into()
+                    } else {
+                        "Le projet ou le montage actif a changé; le média importé a été écarté."
+                            .into()
+                    });
+                    ctx.request_repaint();
+                    return;
+                }
+                if let Some(source) = replacement_source.as_ref() {
+                    match (result, replacement_source_check) {
+                        (Ok(asset), Some(source_check)) => {
+                            self.commit_missing_asset_replacement(
+                                source,
+                                asset,
+                                source_check,
+                                imported_asset_fingerprint,
                             );
                         }
-                        Err(error) => self.error = Some(error),
-                    }
-                } else if let Ok(asset) = message.result {
-                    let path = PathBuf::from(asset.path);
-                    let waveform = asset.waveform_path.map(PathBuf::from);
-                    thread::spawn(move || {
-                        let _ = std::fs::remove_file(path);
-                        if let Some(waveform) = waveform {
-                            let _ = std::fs::remove_file(waveform);
+                        (Ok(asset), None) => {
+                            remove_imported_asset(asset);
+                            self.error = Some(
+                                "La disponibilité de la source n’a pas pu être vérifiée; le remplacement est annulé.".into(),
+                            );
                         }
-                    });
+                        (Err(error), _) => self.error = Some(error),
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+                match result {
+                    Ok(asset) => {
+                        let track_id =
+                            target_track_id.unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
+                        let requested_start_us = insert_start_us.unwrap_or(self.playhead_us);
+                        let insertion = self.active.as_ref().map(|active| {
+                            build_imported_asset_composition(
+                                active,
+                                &asset,
+                                intent,
+                                &track_id,
+                                requested_start_us,
+                            )
+                        });
+                        match insertion {
+                            Some(Ok((candidate, selected_clip_id, inserted_start_us, shifted))) => {
+                                let inserted_track_id =
+                                    if matches!(intent, ImportIntent::OpenToonzAnimation) {
+                                        candidate
+                                            .video_clips
+                                            .iter()
+                                            .find(|clip| clip.clip_id == selected_clip_id)
+                                            .map(|clip| clip.track_id.clone())
+                                            .unwrap_or(track_id)
+                                    } else {
+                                        track_id
+                                    };
+                                self.snapshot_undo();
+                                self.active = Some(candidate);
+                                self.asset_path_statuses
+                                    .insert(asset.asset_id.clone(), (asset.path.clone(), None));
+                                if let Some(fingerprint) = imported_asset_fingerprint {
+                                    self.asset_path_fingerprints
+                                        .insert(asset.asset_id.clone(), fingerprint);
+                                }
+                                self.selected_track_id = Some(inserted_track_id);
+                                self.selected_clip_id = Some(selected_clip_id);
+                                self.mark_changed();
+                                self.notice = Some(if shifted {
+                                    format!(
+                                        "Le média a été placé dans un intervalle libre à {:.3} s sur cette piste.",
+                                        inserted_start_us as f64 / 1_000_000.0
+                                    )
+                                } else {
+                                    "Média ajouté au montage".into()
+                                });
+                                if let Some(source_path) = source_cleanup_path {
+                                    let _ = std::fs::remove_file(source_path);
+                                }
+                            }
+                            Some(Err(error)) => {
+                                self.error = Some(if source_cleanup_path.is_some() {
+                                    format!("{error} L’enregistrement source a été conservé.")
+                                } else {
+                                    error
+                                });
+                                remove_imported_asset(asset);
+                            }
+                            None => {
+                                self.error = Some(
+                                    "Le montage actif a disparu avant l’ajout du média.".into(),
+                                );
+                                remove_imported_asset(asset);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.error = Some(if source_cleanup_path.is_some() {
+                            format!("{error} L’enregistrement source a été conservé.")
+                        } else {
+                            error
+                        });
+                    }
                 }
                 ctx.request_repaint();
             }
@@ -2788,6 +3693,7 @@ impl CompositionEditorState {
         };
         self.timeline_drag = None;
         self.timeline_drag_history = None;
+        self.pending_missing_asset_removal = None;
         self.cancel_track_rename();
         self.active = composition;
         self.selected_clip_id = None;
@@ -2811,10 +3717,14 @@ impl CompositionEditorState {
             self.video_preview_textures.clear();
             self.video_preview_attempted.clear();
             self.video_preview_errors.clear();
+            self.asset_path_statuses.clear();
+            self.asset_path_fingerprints.clear();
+            self.asset_path_scan_at = None;
             self.waveform_textures.clear();
             self.waveform_attempted.clear();
         }
         self.video_preview_rx = None;
+        self.asset_path_scan_rx = None;
         self.waveform_rx = None;
     }
 }
@@ -3058,22 +3968,13 @@ fn timeline_drag_range_overlaps_sequence(
     false
 }
 
-fn track_has_narrative_sequence(composition: &Composition, track_id: &str) -> bool {
-    composition.sequences.iter().any(|sequence| {
-        sequence.clip_ids.iter().any(|clip_id| {
-            composition
-                .clip_timing_on_track(clip_id)
-                .is_some_and(|(_, _, sequence_track_id)| sequence_track_id == track_id)
-        })
-    })
-}
-
 fn snap_timeline_drag_delta(
     composition: &Composition,
     drag: &TimelineDrag,
     delta_us: i64,
     playhead_us: i64,
     tolerance_us: i64,
+    additional_dragged_ids: &HashSet<String>,
 ) -> i64 {
     if tolerance_us <= 0 {
         return delta_us;
@@ -3084,11 +3985,12 @@ fn snap_timeline_drag_delta(
         TimelineDragMode::TrimStart => [Some(start_us), None],
         TimelineDragMode::TrimEnd => [Some(start_us.saturating_add(duration_us)), None],
     };
-    let mut dragged_ids = drag
-        .linked_originals
-        .iter()
-        .map(|clip| timeline_clip_id(clip).to_owned())
-        .collect::<HashSet<_>>();
+    let mut dragged_ids = additional_dragged_ids.clone();
+    dragged_ids.extend(
+        drag.linked_originals
+            .iter()
+            .map(|clip| timeline_clip_id(clip).to_owned()),
+    );
     dragged_ids.insert(drag.clip_id.clone());
     let mut targets = vec![playhead_us.max(0)];
     for clip in composition
@@ -3535,6 +4437,23 @@ fn apply_video_timeline_change(
 }
 
 fn nearest_video_start(clips: &[VideoClip], requested_us: i64, duration_us: i64) -> Option<i64> {
+    let blockers = clips
+        .iter()
+        .map(|clip| {
+            (
+                clip.start_us,
+                clip.start_us.saturating_add(clip.duration_us),
+            )
+        })
+        .collect::<Vec<_>>();
+    nearest_unblocked_start(&blockers, requested_us, duration_us)
+}
+
+fn nearest_unblocked_start(
+    blockers: &[(i64, i64)],
+    requested_us: i64,
+    duration_us: i64,
+) -> Option<i64> {
     use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
 
     if duration_us <= 0 || duration_us > MAX_COMPOSITION_DURATION_US {
@@ -3543,55 +4462,426 @@ fn nearest_video_start(clips: &[VideoClip], requested_us: i64, duration_us: i64)
     let maximum_start = MAX_COMPOSITION_DURATION_US.saturating_sub(duration_us);
     let requested_us = requested_us.clamp(0, maximum_start);
     let mut candidates = vec![requested_us, 0, maximum_start];
-    for clip in clips {
+    for (blocker_start_us, blocker_end_us) in blockers {
         candidates.push(
-            clip.start_us
+            blocker_start_us
                 .saturating_sub(duration_us)
                 .clamp(0, maximum_start),
         );
-        candidates.push(
-            clip.start_us
-                .saturating_add(clip.duration_us)
-                .clamp(0, maximum_start),
-        );
+        candidates.push((*blocker_end_us).clamp(0, maximum_start));
     }
     candidates.sort_unstable();
     candidates.dedup();
     candidates
         .into_iter()
         .filter(|start_us| {
-            clips.iter().all(|clip| {
-                let end_us = clip.start_us.saturating_add(clip.duration_us);
-                *start_us >= end_us || start_us.saturating_add(duration_us) <= clip.start_us
+            blockers.iter().all(|(blocker_start_us, blocker_end_us)| {
+                *start_us >= *blocker_end_us
+                    || start_us.saturating_add(duration_us) <= *blocker_start_us
             })
         })
         .min_by_key(|start_us| (start_us.abs_diff(requested_us), *start_us))
 }
 
-fn video_insert_start(clips: &[VideoClip], requested_us: i64, duration_us: i64) -> Option<i64> {
-    use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
-
-    if duration_us <= 0 || duration_us > MAX_COMPOSITION_DURATION_US {
+fn nearest_track_insert_start(
+    composition: &Composition,
+    track_id: &str,
+    requested_us: i64,
+    duration_us: i64,
+    avoid_video_overlaps: bool,
+) -> Option<i64> {
+    if composition.track_index(track_id).is_none() {
         return None;
     }
-    let maximum_start = MAX_COMPOSITION_DURATION_US.saturating_sub(duration_us);
-    let mut candidate = requested_us.clamp(0, maximum_start);
-    let mut ordered = clips.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|clip| (clip.start_us, clip.duration_us));
-    for clip in ordered {
-        let end_us = clip.start_us.saturating_add(clip.duration_us);
-        if end_us <= candidate {
-            continue;
-        }
-        if candidate.saturating_add(duration_us) <= clip.start_us {
-            return Some(candidate);
-        }
-        candidate = end_us;
-        if candidate > maximum_start {
+
+    let mut blockers = composition
+        .sequences
+        .iter()
+        .flat_map(|sequence| sequence.clip_ids.iter())
+        .filter_map(|clip_id| composition.clip_timing_on_track(clip_id))
+        .filter(|(_, _, member_track_id)| *member_track_id == track_id)
+        .map(|(start_us, duration_us, _)| (start_us, start_us.saturating_add(duration_us)))
+        .collect::<Vec<_>>();
+    if avoid_video_overlaps {
+        blockers.extend(
+            composition
+                .video_clips
+                .iter()
+                .filter(|clip| clip.track_id == track_id)
+                .map(|clip| {
+                    (
+                        clip.start_us,
+                        clip.start_us.saturating_add(clip.duration_us),
+                    )
+                }),
+        );
+    }
+    nearest_unblocked_start(&blockers, requested_us, duration_us)
+}
+
+struct MediaMetadataWorkerPermit;
+
+impl Drop for MediaMetadataWorkerPermit {
+    fn drop(&mut self) {
+        ACTIVE_MEDIA_METADATA_WORKERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+enum MediaMetadataResult {
+    Found(std::fs::Metadata),
+    Missing,
+    Unavailable(String),
+    Failed(String),
+    TimedOut,
+    Saturated,
+}
+
+fn acquire_media_metadata_worker() -> Option<MediaMetadataWorkerPermit> {
+    let mut active = ACTIVE_MEDIA_METADATA_WORKERS.load(Ordering::Acquire);
+    loop {
+        if active >= MAX_ACTIVE_MEDIA_METADATA_WORKERS {
             return None;
         }
+        match ACTIVE_MEDIA_METADATA_WORKERS.compare_exchange_weak(
+            active,
+            active + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(MediaMetadataWorkerPermit),
+            Err(current) => active = current,
+        }
     }
-    (candidate <= maximum_start).then_some(candidate)
+}
+
+fn read_media_metadata(path: &str, timeout: Duration) -> MediaMetadataResult {
+    let Some(permit) = acquire_media_metadata_worker() else {
+        return MediaMetadataResult::Saturated;
+    };
+    let path = PathBuf::from(path);
+    let (tx, rx) = mpsc::channel();
+    if let Err(error) = thread::Builder::new()
+        .name("studio-media-metadata-check".into())
+        .spawn(move || {
+            let _permit = permit;
+            let result = std::fs::metadata(path).map_err(|error| (error.kind(), error.to_string()));
+            let _ = tx.send(result);
+        })
+    {
+        return MediaMetadataResult::Failed(format!(
+            "Impossible de lancer la vérification du fichier : {error}"
+        ));
+    }
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(metadata)) => MediaMetadataResult::Found(metadata),
+        Ok(Err((std::io::ErrorKind::NotFound, _))) => MediaMetadataResult::Missing,
+        Ok(Err((_, error))) => MediaMetadataResult::Unavailable(error),
+        Err(mpsc::RecvTimeoutError::Timeout) => MediaMetadataResult::TimedOut,
+        Err(mpsc::RecvTimeoutError::Disconnected) => MediaMetadataResult::Failed(
+            "Le contrôle des métadonnées du média s’est interrompu.".into(),
+        ),
+    }
+}
+
+fn inspect_media_asset(
+    path: &str,
+    expected_sha256: &str,
+    previous: Option<&AssetPathFingerprint>,
+) -> AssetPathCheck {
+    let metadata = match read_media_metadata(path, MEDIA_PATH_CHECK_TIMEOUT) {
+        MediaMetadataResult::Found(metadata) => metadata,
+        MediaMetadataResult::Missing => {
+            return AssetPathCheck {
+                unavailable: Some((true, "Le fichier a été déplacé ou supprimé.".to_owned())),
+                fingerprint: None,
+                verified: true,
+                retry_after_timeout: false,
+            };
+        }
+        MediaMetadataResult::Unavailable(error) => {
+            return AssetPathCheck {
+                unavailable: Some((false, format!("Le fichier est inaccessible : {error}"))),
+                fingerprint: None,
+                verified: true,
+                retry_after_timeout: false,
+            };
+        }
+        MediaMetadataResult::Failed(error) => {
+            return AssetPathCheck {
+                unavailable: Some((false, error)),
+                fingerprint: None,
+                verified: false,
+                retry_after_timeout: false,
+            };
+        }
+        MediaMetadataResult::TimedOut => {
+            return AssetPathCheck {
+                unavailable: Some((
+                    false,
+                    "La vérification du chemin a dépassé huit secondes.".into(),
+                )),
+                fingerprint: None,
+                verified: false,
+                retry_after_timeout: true,
+            };
+        }
+        MediaMetadataResult::Saturated => {
+            return AssetPathCheck {
+                unavailable: Some((
+                    false,
+                    "La vérification du chemin est différée; trop de contrôles réseau sont bloqués.".into(),
+                )),
+                fingerprint: None,
+                verified: false,
+                retry_after_timeout: false,
+            };
+        }
+    };
+    if !metadata.is_file() {
+        return AssetPathCheck {
+            unavailable: Some((
+                false,
+                "Le chemin enregistré ne désigne pas un fichier.".to_owned(),
+            )),
+            fingerprint: None,
+            verified: true,
+            retry_after_timeout: false,
+        };
+    }
+
+    let size = metadata.len();
+    let modified = metadata.modified().ok();
+    if let Some(previous) = previous
+        && previous.path == path
+        && previous
+            .expected_sha256
+            .eq_ignore_ascii_case(expected_sha256)
+        && previous.size == size
+        && previous.modified == modified
+    {
+        return AssetPathCheck {
+            unavailable: previous.unavailable.clone(),
+            fingerprint: Some(previous.clone()),
+            verified: true,
+            retry_after_timeout: false,
+        };
+    }
+
+    // Keep the UI status scan responsive for multi-gigabyte media and network
+    // paths. Content integrity remains the responsibility of the existing
+    // media reader when it opens the source.
+    let unavailable = None;
+    AssetPathCheck {
+        fingerprint: Some(AssetPathFingerprint {
+            path: path.to_owned(),
+            expected_sha256: expected_sha256.to_owned(),
+            size,
+            modified,
+            unavailable: unavailable.clone(),
+        }),
+        unavailable,
+        verified: true,
+        retry_after_timeout: false,
+    }
+}
+
+fn fingerprint_imported_asset(asset: &CompositionAsset) -> Option<AssetPathFingerprint> {
+    let metadata = std::fs::metadata(&asset.path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    Some(AssetPathFingerprint {
+        path: asset.path.clone(),
+        expected_sha256: asset.sha256.clone(),
+        size: metadata.len(),
+        modified: metadata.modified().ok(),
+        unavailable: None,
+    })
+}
+
+fn replacement_source_identity(asset: &CompositionAsset) -> ReplacementSourceIdentity {
+    ReplacementSourceIdentity {
+        asset_id: asset.asset_id.clone(),
+        path: asset.path.clone(),
+        sha256: asset.sha256.clone(),
+        kind: asset.kind,
+    }
+}
+
+fn asset_matches_identity(asset: &CompositionAsset, source: &ReplacementSourceIdentity) -> bool {
+    asset.asset_id == source.asset_id
+        && asset.path == source.path
+        && asset.sha256.eq_ignore_ascii_case(&source.sha256)
+        && asset.kind == source.kind
+}
+
+fn asset_clip_ids(composition: &Composition, asset_id: &str) -> Vec<String> {
+    composition
+        .video_clips
+        .iter()
+        .filter(|clip| clip.asset_id == asset_id)
+        .map(|clip| clip.clip_id.clone())
+        .chain(
+            composition
+                .image_clips
+                .iter()
+                .filter(|clip| clip.asset_id == asset_id)
+                .map(|clip| clip.clip_id.clone()),
+        )
+        .chain(
+            composition
+                .audio_clips
+                .iter()
+                .filter(|clip| clip.asset_id == asset_id)
+                .map(|clip| clip.clip_id.clone()),
+        )
+        .collect()
+}
+
+#[cfg(test)]
+fn video_insert_start(clips: &[VideoClip], requested_us: i64, duration_us: i64) -> Option<i64> {
+    nearest_video_start(clips, requested_us, duration_us)
+}
+
+fn video_insert_start_for_track(
+    composition: &Composition,
+    track_id: &str,
+    requested_us: i64,
+    duration_us: i64,
+) -> Option<i64> {
+    nearest_track_insert_start(composition, track_id, requested_us, duration_us, true)
+}
+
+fn build_imported_asset_composition(
+    composition: &Composition,
+    asset: &CompositionAsset,
+    intent: ImportIntent,
+    track_id: &str,
+    requested_start_us: i64,
+) -> Result<(Composition, String, i64, bool), String> {
+    let is_opentoonz = matches!(intent, ImportIntent::OpenToonzAnimation);
+    if !is_opentoonz {
+        if composition.track_index(track_id).is_none() {
+            return Err("La piste ciblée n’existe plus; le média n’a pas été ajouté.".into());
+        }
+        if composition.track_is_locked(track_id) {
+            return Err("La piste ciblée est verrouillée.".into());
+        }
+    }
+
+    use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
+    let duration_us = match intent {
+        ImportIntent::Image => {
+            let fps_num = i64::from(composition.fps_num.max(1));
+            let fps_den = i64::from(composition.fps_den.max(1));
+            let frame_duration_us = (1_000_000_i64
+                .saturating_mul(fps_den)
+                .saturating_add(fps_num - 1)
+                / fps_num)
+                .clamp(1, MAX_COMPOSITION_DURATION_US);
+            DEFAULT_IMAGE_DURATION_US
+                .max(frame_duration_us)
+                .min(MAX_COMPOSITION_DURATION_US)
+        }
+        ImportIntent::Video | ImportIntent::OpenToonzAnimation | ImportIntent::Audio(_) => {
+            asset.duration_us
+        }
+    };
+    if duration_us <= 0 || duration_us > MAX_COMPOSITION_DURATION_US {
+        return Err("La durée du média dépasse les six heures autorisées.".into());
+    }
+
+    let bounded_request =
+        requested_start_us.clamp(0, MAX_COMPOSITION_DURATION_US.saturating_sub(1));
+    let mut candidate = composition.clone();
+    let insertion_track_id = if is_opentoonz {
+        let Some(track_id) = candidate.add_track() else {
+            return Err(
+                "Le montage a atteint sa limite de pistes; l’animation n’a pas été ajoutée.".into(),
+            );
+        };
+        if let Some(track) = candidate
+            .tracks
+            .iter_mut()
+            .find(|track| track.track_id == track_id)
+        {
+            track.name = "Personnage".into();
+        }
+        track_id
+    } else {
+        track_id.to_owned()
+    };
+    let normalized_request = if intent.is_video() {
+        let (fps_num, fps_den) = asset_drop_frame_rate(composition, asset);
+        snap_to_frame(bounded_request, fps_num, fps_den)
+    } else {
+        bounded_request
+    };
+    let Some(start_us) = nearest_track_insert_start(
+        &candidate,
+        &insertion_track_id,
+        normalized_request,
+        duration_us,
+        intent.is_video(),
+    ) else {
+        return Err(
+            "Aucun intervalle libre sur cette piste ne peut accueillir le média dans les six heures autorisées.".into(),
+        );
+    };
+
+    let clip_id = uuid::Uuid::new_v4().to_string();
+    candidate.assets.push(asset.clone());
+    match intent {
+        ImportIntent::Image => {
+            if candidate.should_adopt_first_visual_media_canvas() {
+                (candidate.width, candidate.height) =
+                    crate::editing_studio::composition_canvas_size(asset.width, asset.height);
+            }
+            candidate.image_clips.push(ImageClip {
+                clip_id: clip_id.clone(),
+                asset_id: asset.asset_id.clone(),
+                track_id: insertion_track_id.clone(),
+                start_us,
+                duration_us,
+            });
+        }
+        ImportIntent::Video | ImportIntent::OpenToonzAnimation => {
+            if candidate.should_adopt_first_visual_media_canvas() {
+                (candidate.width, candidate.height) =
+                    crate::editing_studio::composition_canvas_size(asset.width, asset.height);
+            }
+            if candidate.video_clips.is_empty() {
+                (candidate.fps_num, candidate.fps_den) =
+                    crate::editing_studio::composition_frame_rate(asset.fps_num, asset.fps_den);
+            }
+            candidate
+                .video_clips
+                .push(crate::editing_studio::VideoClip {
+                    clip_id: clip_id.clone(),
+                    asset_id: asset.asset_id.clone(),
+                    track_id: insertion_track_id.clone(),
+                    start_us,
+                    source_in_us: 0,
+                    duration_us,
+                });
+        }
+        ImportIntent::Audio(kind) => candidate.audio_clips.push(AudioClip {
+            clip_id: clip_id.clone(),
+            asset_id: asset.asset_id.clone(),
+            track_id: insertion_track_id,
+            kind,
+            start_us,
+            source_in_us: 0,
+            duration_us,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: String::new(),
+        }),
+    }
+    candidate.validate()?;
+
+    Ok((candidate, clip_id, start_us, start_us != normalized_request))
 }
 
 fn remove_imported_asset(asset: CompositionAsset) {
@@ -4774,6 +6064,213 @@ mod tests {
     }
 
     #[test]
+    fn narrative_sequence_blocks_only_its_own_clip_ranges_and_track() {
+        let mut composition = Composition::blank("project", "Timeline");
+        let other_track_id = composition.add_track().unwrap();
+        composition.text_clips.push(TextClip {
+            clip_id: "sequence-title".into(),
+            track_id: "track-1".into(),
+            start_us: 10_000_000,
+            duration_us: 10_000_000,
+            text: "Séquence".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        composition
+            .sequences
+            .push(crate::editing_studio::CompositionSequence {
+                sequence_id: "narrative".into(),
+                name: "Narration".into(),
+                clip_ids: vec!["sequence-title".into()],
+            });
+        composition.video_clips.push(VideoClip {
+            clip_id: "other-track-video".into(),
+            asset_id: "unused-fixture-asset".into(),
+            track_id: other_track_id.clone(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 100_000_000,
+        });
+
+        assert_eq!(
+            nearest_track_insert_start(&composition, "track-1", 0, 10_000_000, true),
+            Some(0),
+            "the empty interval before the sequence remains usable even when another track has video"
+        );
+        assert_eq!(
+            nearest_track_insert_start(&composition, "track-1", 10_000_000, 5_000_000, false),
+            Some(5_000_000),
+            "a new clip is moved to the nearest free interval around a sequence member"
+        );
+        assert_eq!(
+            nearest_track_insert_start(&composition, &other_track_id, 0, 5_000_000, false),
+            Some(0),
+            "a sequence on one track does not reserve the same time on a different track"
+        );
+        assert_eq!(
+            nearest_track_insert_start(&composition, &other_track_id, 0, 5_000_000, true),
+            Some(100_000_000),
+            "video placement still avoids overlapping video on its own destination track"
+        );
+    }
+
+    #[test]
+    fn media_and_text_insertions_can_reuse_gaps_beside_a_narrative_sequence() {
+        let fixture_asset =
+            |asset_id: &str, duration_us: i64, kind: CompositionAssetKind| -> CompositionAsset {
+                CompositionAsset {
+                    asset_id: asset_id.into(),
+                    kind,
+                    name: format!("{asset_id}.mp4"),
+                    path: std::env::current_exe()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                    sha256: "a".repeat(64),
+                    duration_us,
+                    width: 1280,
+                    height: 720,
+                    fps_num: 30,
+                    fps_den: 1,
+                    waveform_path: None,
+                }
+            };
+        let sequence_asset =
+            fixture_asset("sequence-asset", 30_000_000, CompositionAssetKind::Video);
+        let free_asset = fixture_asset("free-asset", 10_000_000, CompositionAssetKind::Video);
+        let mut composition = Composition::blank("project", "Sequence gap");
+        composition.assets.push(sequence_asset);
+        composition.video_clips.push(VideoClip {
+            clip_id: "sequence-video".into(),
+            asset_id: "sequence-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 10_000_000,
+            source_in_us: 0,
+            duration_us: 10_000_000,
+        });
+        composition
+            .sequences
+            .push(crate::editing_studio::CompositionSequence {
+                sequence_id: "narrative".into(),
+                name: "Narration".into(),
+                clip_ids: vec!["sequence-video".into()],
+            });
+        composition.validate().unwrap();
+
+        let (imported, imported_clip_id, imported_start_us, shifted) =
+            build_imported_asset_composition(
+                &composition,
+                &free_asset,
+                ImportIntent::Video,
+                "track-1",
+                0,
+            )
+            .unwrap();
+        assert_eq!(imported_start_us, 0);
+        assert!(!shifted);
+        assert_eq!(
+            imported
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == imported_clip_id)
+                .unwrap()
+                .start_us,
+            0
+        );
+        imported.validate().unwrap();
+
+        let image_asset = fixture_asset("free-image", 1, CompositionAssetKind::Image);
+        let (with_image, image_clip_id, image_start_us, image_shifted) =
+            build_imported_asset_composition(
+                &composition,
+                &image_asset,
+                ImportIntent::Image,
+                "track-1",
+                10_000_000,
+            )
+            .unwrap();
+        assert_eq!(image_start_us, 5_000_000);
+        assert!(image_shifted);
+        assert!(
+            with_image
+                .image_clips
+                .iter()
+                .any(|clip| clip.clip_id == image_clip_id)
+        );
+        with_image.validate().unwrap();
+
+        let audio_asset = fixture_asset("free-audio", 10_000_000, CompositionAssetKind::Audio);
+        let (with_audio, audio_clip_id, audio_start_us, audio_shifted) =
+            build_imported_asset_composition(
+                &composition,
+                &audio_asset,
+                ImportIntent::Audio(AudioClipKind::Voiceover),
+                "track-1",
+                0,
+            )
+            .unwrap();
+        assert_eq!(audio_start_us, 0);
+        assert!(!audio_shifted);
+        assert!(
+            with_audio
+                .audio_clips
+                .iter()
+                .any(|clip| clip.clip_id == audio_clip_id)
+        );
+        with_audio.validate().unwrap();
+
+        let mut locked = composition.clone();
+        locked.tracks[0].locked = true;
+        assert!(
+            build_imported_asset_composition(
+                &locked,
+                &free_asset,
+                ImportIntent::Video,
+                "track-1",
+                0,
+            )
+            .unwrap_err()
+            .contains("verrouillée")
+        );
+
+        let mut shelf_composition = composition;
+        shelf_composition.assets.push(free_asset);
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(shelf_composition);
+        assert!(editor.drop_asset_on_track("free-asset", "track-1", 0));
+        assert!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .video_clips
+                .iter()
+                .any(|clip| {
+                    clip.asset_id == "free-asset"
+                        && clip.track_id == "track-1"
+                        && clip.start_us == 0
+                })
+        );
+
+        editor.set_playhead_us(10_000_000);
+        let text_clip_id = editor.add_text_clip().unwrap();
+        let text_clip = editor
+            .active
+            .as_ref()
+            .unwrap()
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == text_clip_id)
+            .unwrap();
+        assert_eq!(text_clip.start_us, 7_000_000);
+        editor.active.as_ref().unwrap().validate().unwrap();
+    }
+
+    #[test]
     fn snapping_moves_a_clip_edge_to_the_playhead_within_pixel_tolerance() {
         let mut composition = Composition::blank("project", "Timeline");
         composition.text_clips.push(TextClip {
@@ -4847,5 +6344,152 @@ mod tests {
             composition.video_clips[0].start_us + composition.video_clips[0].duration_us
                 <= 3_000_000
         );
+    }
+
+    #[test]
+    fn known_unavailable_asset_cannot_be_dropped_into_timeline() {
+        let mut composition = Composition::blank("project", "Média manquant");
+        let asset = CompositionAsset {
+            asset_id: "missing-video".into(),
+            kind: CompositionAssetKind::Video,
+            name: "source.mp4".into(),
+            path: "C:/fixture/missing.mp4".into(),
+            sha256: "a".repeat(64),
+            duration_us: 5_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        composition.assets.push(asset.clone());
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.asset_path_statuses.insert(
+            asset.asset_id.clone(),
+            (asset.path.clone(), Some((true, "fichier absent".into()))),
+        );
+
+        assert!(
+            editor
+                .preview_asset_drop(&asset.asset_id, Some("track-1"), 0)
+                .is_none()
+        );
+        assert!(!editor.drop_asset_on_track(&asset.asset_id, "track-1", 0));
+        assert!(editor.active.as_ref().unwrap().video_clips.is_empty());
+    }
+
+    #[test]
+    fn media_path_status_tracks_same_path_metadata_changes_without_hashing() {
+        let path = std::env::temp_dir().join(format!(
+            "track-content-media-status-{}.bin",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&path, b"original bytes").unwrap();
+        let expected_sha256 = crate::editing_studio::hash_file(&path).unwrap();
+        let original = inspect_media_asset(path.to_string_lossy().as_ref(), &expected_sha256, None);
+        assert!(original.unavailable.is_none());
+
+        std::fs::write(&path, b"replacement bytes with a different length").unwrap();
+        let replacement = inspect_media_asset(
+            path.to_string_lossy().as_ref(),
+            &expected_sha256,
+            original.fingerprint.as_ref(),
+        );
+        assert!(replacement.unavailable.is_none());
+        assert_ne!(replacement.fingerprint, original.fingerprint);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn media_operations_lock_undo_and_redo() {
+        let composition = Composition::blank("project", "Undo");
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition.clone());
+        editor.undo.push(composition.clone());
+        editor.redo.push(composition.clone());
+        assert!(editor.can_undo());
+        assert!(editor.can_redo());
+
+        let (_sender, receiver) = mpsc::channel();
+        editor.import_rx = Some(receiver);
+        assert!(!editor.can_undo());
+        assert!(!editor.can_redo());
+        editor.undo();
+        editor.redo();
+        assert_eq!(editor.active.as_ref(), Some(&composition));
+    }
+
+    #[test]
+    fn replacement_source_identity_includes_path_hash_and_kind() {
+        let asset = CompositionAsset {
+            asset_id: "asset".into(),
+            kind: CompositionAssetKind::Video,
+            name: "source.mp4".into(),
+            path: "C:/fixture/source.mp4".into(),
+            sha256: "a".repeat(64),
+            duration_us: 5_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let identity = replacement_source_identity(&asset);
+        assert!(asset_matches_identity(&asset, &identity));
+
+        let mut changed = asset.clone();
+        changed.path = "C:/fixture/other.mp4".into();
+        assert!(!asset_matches_identity(&changed, &identity));
+        changed = asset.clone();
+        changed.sha256 = "b".repeat(64);
+        assert!(!asset_matches_identity(&changed, &identity));
+        changed = asset;
+        changed.kind = CompositionAssetKind::Audio;
+        assert!(!asset_matches_identity(&changed, &identity));
+    }
+
+    #[test]
+    fn replacement_commit_is_rejected_if_source_is_available_again() {
+        let original = CompositionAsset {
+            asset_id: "asset".into(),
+            kind: CompositionAssetKind::Video,
+            name: "source.mp4".into(),
+            path: "C:/fixture/source.mp4".into(),
+            sha256: "a".repeat(64),
+            duration_us: 5_000_000,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let mut composition = Composition::blank("project", "Replacement");
+        composition.assets.push(original.clone());
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition.clone());
+        let replacement_path = std::env::temp_dir().join(format!(
+            "track-content-rejected-replacement-{}.mp4",
+            uuid::Uuid::new_v4()
+        ));
+        let replacement = CompositionAsset {
+            asset_id: "temporary-import".into(),
+            path: replacement_path.to_string_lossy().into_owned(),
+            name: "replacement.mp4".into(),
+            ..original.clone()
+        };
+
+        assert!(!editor.commit_missing_asset_replacement(
+            &replacement_source_identity(&original),
+            replacement,
+            AssetPathCheck {
+                unavailable: None,
+                fingerprint: None,
+                verified: true,
+                retry_after_timeout: false,
+            },
+            None,
+        ));
+        assert_eq!(editor.active.as_ref(), Some(&composition));
     }
 }

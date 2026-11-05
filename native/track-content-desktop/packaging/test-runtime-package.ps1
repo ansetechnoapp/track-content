@@ -129,6 +129,16 @@ try {
     $env:TRACK_CONTENT_DESKTOP_FFMPEG_PATH = Join-Path $installRoot 'runtime/ffmpeg.exe'
     $env:HYPERFRAMES_NO_TELEMETRY = '1'
 
+    $python = Join-Path $installRoot 'runtime/python/python.exe'
+    $visualModel = Join-Path $installRoot 'tools/models/yolov8n.onnx'
+    $visualRuntimeCheck = Invoke-NativeCommandCapture {
+        & $python -c 'import sys, numpy, onnxruntime, flatbuffers, packaging, google.protobuf; options = onnxruntime.SessionOptions(); options.intra_op_num_threads = 2; options.inter_op_num_threads = 1; session = onnxruntime.InferenceSession(sys.argv[1], sess_options=options, providers=["CPUExecutionProvider"]); tensor = numpy.zeros((1, 3, 640, 640), dtype=numpy.float32); result = session.run(None, {session.get_inputs()[0].name: tensor}); assert result and result[0].shape[0] == 1; print(numpy.__version__, onnxruntime.__version__, session.get_providers())' $visualModel
+    }
+    if ($visualRuntimeCheck.ExitCode -ne 0 -or $visualRuntimeCheck.OutputText -notmatch 'CPUExecutionProvider') {
+        throw "Le runtime Python installé ne charge pas le détecteur visuel local : $($visualRuntimeCheck.OutputText)"
+    }
+    Write-Output 'Test du paquet : le runtime Python isolé charge NumPy, ONNX Runtime et le modèle YOLO CPU.'
+
     $outsideWorkDirectory = Join-Path $tempRoot 'outside-repository'
     New-Item -ItemType Directory -Path $outsideWorkDirectory -Force | Out-Null
     Push-Location -LiteralPath $outsideWorkDirectory
@@ -732,14 +742,35 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         $referenceCatalog.resources.Count -ne 3) {
         throw 'Le catalogue des ressources HyperFrames doit publier MP4, WebM et VTT versionnés.'
     }
+    $availableReferenceVideoCount = 0
+    $missingOptionalReferenceVideoCount = 0
     foreach ($resourceId in @('mp4', 'webm', 'captions')) {
+        $catalogEntry = @($referenceCatalog.resources | Where-Object { $_.id -eq $resourceId })
+        if ($catalogEntry.Count -ne 1) {
+            throw "Le catalogue HyperFrames doit publier exactement une entrée $resourceId."
+        }
+        if (-not $catalogEntry[0].available) {
+            if ($resourceId -eq 'captions' -or [string]::IsNullOrWhiteSpace([string]$catalogEntry[0].error)) {
+                throw "Une ressource HyperFrames requise est indisponible : $resourceId"
+            }
+            $resourceDirectory = Join-Path $tempRoot (Join-Path 'hyperframes-reference' $resourceId)
+            New-Item -ItemType Directory -Path $resourceDirectory -Force | Out-Null
+            $missingExport = Invoke-NativeCommandCapture { & $launcher hyperframes export-reference $resourceId $resourceDirectory }
+            if ($missingExport.ExitCode -eq 0) { throw "Export inattendu de la ressource absente : $resourceId" }
+            $missingExportError = $missingExport.OutputText | ConvertFrom-Json
+            if ($missingExportError.error.message -ne $catalogEntry[0].error) {
+                throw "L’export HyperFrames ne signale pas l’indisponibilité attendue de la ressource facultative : $resourceId"
+            }
+            $missingOptionalReferenceVideoCount++
+            continue
+        }
+        if ($resourceId -ne 'captions') { $availableReferenceVideoCount++ }
         $resourceDirectory = Join-Path $tempRoot (Join-Path 'hyperframes-reference' $resourceId)
         New-Item -ItemType Directory -Path $resourceDirectory -Force | Out-Null
         $exportText = & $launcher hyperframes export-reference $resourceId $resourceDirectory
         if ($LASTEXITCODE -ne 0) { throw "L’export HyperFrames installé a échoué : $resourceId" }
         $export = ($exportText -join "`n") | ConvertFrom-Json
-        $catalogEntry = @($referenceCatalog.resources | Where-Object { $_.id -eq $resourceId })
-        if ($export.schema_version -ne 1 -or $export.resource_id -ne $resourceId -or $catalogEntry.Count -ne 1 -or
+        if ($export.schema_version -ne 1 -or $export.resource_id -ne $resourceId -or
             -not (Test-Path -LiteralPath $export.path -PathType Leaf) -or
             (Get-Item -LiteralPath $export.path).Length -ne $catalogEntry[0].size_bytes -or
             (Get-FileHash -LiteralPath $export.path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalogEntry[0].sha256) {
@@ -755,7 +786,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
             }
         }
     }
-    Write-Output "Test HyperFrames : fichiers MP4, WebM et VTT exportés depuis l’installation; empreintes contrôlées, deux vidéos validées par FFprobe."
+    Write-Output "Test HyperFrames : $availableReferenceVideoCount vidéo(s) de référence disponible(s), $missingOptionalReferenceVideoCount absente(s) et facultative(s); les ressources disponibles et le VTT ont été vérifiés."
     $comparisonToolText = & $launcher tool comparison
     if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Comparaison du binaire installé a échoué.' }
     $comparisonTool = ($comparisonToolText -join "`n") | ConvertFrom-Json
@@ -940,14 +971,26 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
 
     $ffmpeg = Join-Path $installRoot 'runtime/ffmpeg.exe'
     if (-not (Test-Path -LiteralPath $ffmpeg -PathType Leaf)) { throw 'FFmpeg manque au runtime installé; les pages stickman ne pourront pas lire leur aperçu vidéo.' }
-    $stickmanExportText = & $launcher stickman export mp4
-    if ($LASTEXITCODE -ne 0) { throw "Échec de l'export MP4 stickman depuis le binaire installé." }
-    $stickmanExport = ($stickmanExportText -join "`n") | ConvertFrom-Json
-    if (-not $stickmanExport.exported -or $stickmanExport.paths.Count -ne 1 -or -not (Test-Path -LiteralPath $stickmanExport.paths[0] -PathType Leaf)) {
-        throw "Le MP4 stickman intégré n'a pas été exporté vers le profil temporaire."
+    if ($stickman.asset_status.video -eq 'available') {
+        $stickmanExportText = & $launcher stickman export mp4
+        if ($LASTEXITCODE -ne 0) { throw "Échec de l'export MP4 stickman depuis le binaire installé." }
+        $stickmanExport = ($stickmanExportText -join "`n") | ConvertFrom-Json
+        if (-not $stickmanExport.exported -or $stickmanExport.paths.Count -ne 1 -or -not (Test-Path -LiteralPath $stickmanExport.paths[0] -PathType Leaf)) {
+            throw "Le MP4 stickman intégré n'a pas été exporté vers le profil temporaire."
+        }
+        & $ffmpeg -hide_banner -loglevel error -i $stickmanExport.paths[0] -frames:v 1 -f null -
+        if ($LASTEXITCODE -ne 0) { throw 'FFmpeg du paquet installé ne décode pas le MP4 stickman exporté.' }
+    } elseif ($stickman.asset_status.video -eq 'missing_optional') {
+        $missingStickmanVideo = Invoke-NativeCommandCapture { & $launcher stickman export mp4 }
+        if ($missingStickmanVideo.ExitCode -eq 0) { throw 'Le MP4 stickman facultatif était présent contre toute attente.' }
+        $missingStickmanVideoError = $missingStickmanVideo.OutputText | ConvertFrom-Json
+        if ($missingStickmanVideoError.error.message -notmatch '(?i)vidéo de démonstration') {
+            throw 'Le MP4 stickman facultatif a échoué pour une raison différente de son absence.'
+        }
+        Write-Output 'Test Stickman : les poses et le manifeste restent disponibles; le MP4 facultatif absent renvoie une erreur claire.'
+    } else {
+        throw "État inconnu pour la vidéo stickman facultative : $($stickman.asset_status.video)"
     }
-    & $ffmpeg -hide_banner -loglevel error -i $stickmanExport.paths[0] -frames:v 1 -f null -
-    if ($LASTEXITCODE -ne 0) { throw 'FFmpeg du paquet installé ne décode pas le MP4 stickman exporté.' }
 
     $initializeDatabase = & $launcher operations package-smoke
     if ($LASTEXITCODE -ne 0) { throw 'Le schéma SQLite installé ne peut pas être initialisé.' }

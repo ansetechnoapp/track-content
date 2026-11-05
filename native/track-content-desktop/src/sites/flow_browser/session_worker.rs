@@ -317,7 +317,19 @@ pub(super) fn run_session_worker(
     };
     let restore_plan =
         (startup_pages.len() > 1).then(|| (startup_pages.clone(), request.active_index));
-    let (component, mut child, executable, config_file) = match Component::start(
+    let surface_policy = if request.controlled {
+        None
+    } else {
+        match super::native_downloads::surface_policy(&profile) {
+            Ok(policy) => Some(policy),
+            Err(error) => {
+                drop(lock);
+                send_start_result(&start_sender, &ctx, Err(error));
+                return;
+            }
+        }
+    };
+    let (component, mut child, executable, config_file) = match Component::start_with_surface_policy(
         request.parent_window,
         request.initial_bounds,
         profile.clone(),
@@ -326,6 +338,7 @@ pub(super) fn run_session_worker(
         request.session_ids,
         request.controlled,
         restore_plan,
+        surface_policy,
     ) {
         Ok(started) => started,
         Err(error) => {

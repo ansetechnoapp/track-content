@@ -5,9 +5,10 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod browser_media;
 mod project_revisions;
 
-const CURRENT_SCHEMA_VERSION: i64 = 7;
+const CURRENT_SCHEMA_VERSION: i64 = 12;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -502,6 +503,30 @@ impl Database {
                    created_at_ms INTEGER NOT NULL,
                    consumed_at_ms INTEGER
                  );
+                  CREATE TABLE IF NOT EXISTS browser_media_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                    draft_id TEXT,
+                    tool_id TEXT NOT NULL CHECK(tool_id = 'sites-browser'),
+                    operation_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                  );
+                  CREATE INDEX IF NOT EXISTS browser_media_operations_project_created
+                    ON browser_media_operations(project_id, created_at_ms DESC, operation_id);
+                  CREATE TABLE IF NOT EXISTS browser_media_artifacts (
+                    artifact_id TEXT PRIMARY KEY,
+                    operation_id TEXT NOT NULL REFERENCES browser_media_operations(operation_id) ON DELETE CASCADE,
+                    project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                    tool_id TEXT NOT NULL CHECK(tool_id = 'sites-browser'),
+                    kind TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    artifact_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                  );
+                  CREATE INDEX IF NOT EXISTS browser_media_artifacts_project_updated
+                    ON browser_media_artifacts(project_id, updated_at_ms DESC, artifact_id);
                  ",
             )
             .map_err(|error| format!("Impossible de préparer la base locale : {error}"))?;
@@ -770,6 +795,181 @@ impl Database {
                  COMMIT;",
             )
             .map_err(|error| format!("Impossible de migrer les compositions du Studio : {error}"))?;
+        }
+        if current_schema_version < 8 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE IF NOT EXISTS studio_script_visual_documents (
+                       project_id TEXT PRIMARY KEY REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       document_id TEXT NOT NULL UNIQUE,
+                       revision INTEGER NOT NULL CHECK(revision > 0),
+                       payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+                       created_at_ms INTEGER NOT NULL,
+                       updated_at_ms INTEGER NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS studio_script_visual_transfers (
+                       placement_id TEXT PRIMARY KEY,
+                       project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       document_id TEXT NOT NULL REFERENCES studio_script_visual_documents(document_id) ON DELETE CASCADE,
+                       target_composition_id TEXT NOT NULL REFERENCES studio_compositions(composition_id) ON DELETE RESTRICT,
+                       target_composition_revision INTEGER NOT NULL CHECK(target_composition_revision > 0),
+                       receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json)),
+                       committed_at_ms INTEGER NOT NULL,
+                       UNIQUE(document_id, placement_id)
+                     );
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_transfers_project
+                       ON studio_script_visual_transfers(project_id, committed_at_ms DESC);
+                     PRAGMA user_version = 8;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de migrer Visuels du script : {error}")
+                })?;
+        }
+        if current_schema_version < 9 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE studio_script_visual_transfers_v9 (
+                       placement_id TEXT PRIMARY KEY,
+                       project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       document_id TEXT NOT NULL REFERENCES studio_script_visual_documents(document_id) ON DELETE RESTRICT,
+                       target_composition_id TEXT NOT NULL REFERENCES studio_compositions(composition_id) ON DELETE RESTRICT,
+                       target_composition_revision INTEGER NOT NULL CHECK(target_composition_revision > 0),
+                       receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json)),
+                       committed_at_ms INTEGER NOT NULL,
+                       UNIQUE(document_id, placement_id)
+                     );
+                     INSERT INTO studio_script_visual_transfers_v9
+                       (placement_id, project_id, document_id, target_composition_id,
+                        target_composition_revision, receipt_json, committed_at_ms)
+                     SELECT placement_id, project_id, document_id, target_composition_id,
+                            target_composition_revision, receipt_json, committed_at_ms
+                     FROM studio_script_visual_transfers;
+                     DROP TABLE studio_script_visual_transfers;
+                     ALTER TABLE studio_script_visual_transfers_v9
+                       RENAME TO studio_script_visual_transfers;
+                     CREATE INDEX studio_script_visual_transfers_project
+                       ON studio_script_visual_transfers(project_id, committed_at_ms DESC);
+                     PRAGMA user_version = 9;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de sécuriser l’historique des transferts Visuels du script : {error}")
+                })?;
+        }
+        if current_schema_version < 10 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE IF NOT EXISTS studio_script_visual_transfer_operations (
+                       placement_id TEXT PRIMARY KEY,
+                       project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       document_id TEXT NOT NULL REFERENCES studio_script_visual_documents(document_id) ON DELETE RESTRICT,
+                       target_composition_id TEXT NOT NULL REFERENCES studio_compositions(composition_id) ON DELETE RESTRICT,
+                       request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+                       operation_json TEXT NOT NULL CHECK(json_valid(operation_json)),
+                       reserved_clip_id TEXT NOT NULL UNIQUE,
+                       status TEXT NOT NULL CHECK(status IN ('prepared','in_progress','committed','cancelled','undone','reconcile')),
+                       worker_pid INTEGER,
+                       worker_token TEXT,
+                       created_at_ms INTEGER NOT NULL,
+                       updated_at_ms INTEGER NOT NULL,
+                       UNIQUE(document_id, placement_id)
+                     );
+                     CREATE INDEX studio_script_visual_operations_project
+                       ON studio_script_visual_transfer_operations(project_id, updated_at_ms DESC);
+                     PRAGMA user_version = 10;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de préparer la reprise durable des transferts Visuels du script : {error}")
+                })?;
+        }
+        if current_schema_version < 11 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE studio_script_visual_transfer_operations_v11 (
+                       operation_id TEXT PRIMARY KEY,
+                       placement_id TEXT NOT NULL,
+                       project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       document_id TEXT NOT NULL REFERENCES studio_script_visual_documents(document_id) ON DELETE RESTRICT,
+                       target_composition_id TEXT NOT NULL REFERENCES studio_compositions(composition_id) ON DELETE RESTRICT,
+                       request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+                       request_sha256 TEXT NOT NULL DEFAULT '',
+                       reserved_asset_id TEXT NOT NULL,
+                       operation_json TEXT NOT NULL CHECK(json_valid(operation_json)),
+                       reserved_clip_id TEXT NOT NULL UNIQUE,
+                       status TEXT NOT NULL CHECK(status IN ('prepared','committed','cancelled','undone','reconcile')),
+                       created_at_ms INTEGER NOT NULL,
+                       updated_at_ms INTEGER NOT NULL,
+                       UNIQUE(document_id, operation_id)
+                     );
+                     INSERT INTO studio_script_visual_transfer_operations_v11
+                       (operation_id, placement_id, project_id, document_id, target_composition_id,
+                        request_json, request_sha256, reserved_asset_id, operation_json,
+                        reserved_clip_id, status, created_at_ms, updated_at_ms)
+                     SELECT placement_id, placement_id, project_id, document_id, target_composition_id,
+                            request_json, '', placement_id, operation_json, reserved_clip_id,
+                            CASE WHEN status IN ('prepared','in_progress') THEN 'reconcile' ELSE status END,
+                            created_at_ms, updated_at_ms
+                     FROM studio_script_visual_transfer_operations;
+                     DROP TABLE studio_script_visual_transfer_operations;
+                     ALTER TABLE studio_script_visual_transfer_operations_v11
+                       RENAME TO studio_script_visual_transfer_operations;
+                     CREATE INDEX studio_script_visual_operations_project
+                       ON studio_script_visual_transfer_operations(project_id, updated_at_ms DESC);
+                     CREATE INDEX studio_script_visual_operations_placement
+                       ON studio_script_visual_transfer_operations(project_id, document_id, placement_id, updated_at_ms DESC);
+                     CREATE UNIQUE INDEX studio_script_visual_one_prepared_operation
+                       ON studio_script_visual_transfer_operations(project_id, document_id, placement_id)
+                       WHERE status = 'prepared';
+
+                     CREATE TABLE studio_script_visual_transfers_v11 (
+                       operation_id TEXT PRIMARY KEY,
+                       placement_id TEXT NOT NULL,
+                       project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       document_id TEXT NOT NULL REFERENCES studio_script_visual_documents(document_id) ON DELETE RESTRICT,
+                       target_composition_id TEXT NOT NULL REFERENCES studio_compositions(composition_id) ON DELETE RESTRICT,
+                       target_composition_revision INTEGER NOT NULL CHECK(target_composition_revision > 0),
+                       receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json)),
+                       committed_at_ms INTEGER NOT NULL,
+                       UNIQUE(document_id, operation_id)
+                     );
+                     INSERT INTO studio_script_visual_transfers_v11
+                       (operation_id, placement_id, project_id, document_id, target_composition_id,
+                        target_composition_revision, receipt_json, committed_at_ms)
+                     SELECT placement_id, placement_id, project_id, document_id, target_composition_id,
+                            target_composition_revision, receipt_json, committed_at_ms
+                     FROM studio_script_visual_transfers;
+                     DROP TABLE studio_script_visual_transfers;
+                     ALTER TABLE studio_script_visual_transfers_v11
+                       RENAME TO studio_script_visual_transfers;
+                     CREATE INDEX studio_script_visual_transfers_project
+                       ON studio_script_visual_transfers(project_id, committed_at_ms DESC);
+                     CREATE INDEX studio_script_visual_transfers_placement
+                       ON studio_script_visual_transfers(project_id, document_id, placement_id, committed_at_ms DESC);
+                     PRAGMA user_version = 11;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de migrer les opérations de transfert Visuels du script : {error}")
+                })?;
+        }
+        if current_schema_version < 12 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     ALTER TABLE studio_script_visual_transfer_operations ADD COLUMN worker_pid INTEGER;
+                     ALTER TABLE studio_script_visual_transfer_operations ADD COLUMN worker_token TEXT;
+                     PRAGMA user_version = 12;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de préparer les transferts actifs de Visuels du script : {error}")
+                })?;
         }
 
         Ok(Self { connection })
@@ -1658,7 +1858,8 @@ impl Database {
         let rows = rows
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| format!("Une opération locale est illisible : {error}"))?;
-        rows.into_iter()
+        let mut operations = rows
+            .into_iter()
             .map(|row| {
                 let operation_id = row.0.clone();
                 Ok(OperationRecord {
@@ -1677,7 +1878,47 @@ impl Database {
                     duration_ms: row.12,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut browser_statement = self
+            .connection
+            .prepare(
+                "SELECT operation_json FROM browser_media_operations
+                 WHERE project_id=?1 ORDER BY created_at_ms DESC,operation_id",
+            )
+            .map_err(|error| {
+                format!("Impossible de préparer les opérations média du navigateur : {error}")
+            })?;
+        let browser_rows = browser_statement
+            .query_map([project_id], |row| row.get::<_, String>(0))
+            .map_err(|error| {
+                format!("Impossible de parcourir les opérations média du navigateur : {error}")
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| {
+                format!("Une opération média du navigateur est illisible : {error}")
+            })?;
+        for json in browser_rows {
+            let operation: OperationRecord = serde_json::from_str(&json).map_err(|error| {
+                format!("Une opération média du navigateur est illisible : {error}")
+            })?;
+            if operations
+                .iter()
+                .any(|existing| existing.operation_id == operation.operation_id)
+            {
+                return Err(format!(
+                    "L’identifiant d’opération {} existe dans deux catalogues locaux.",
+                    operation.operation_id
+                ));
+            }
+            operations.push(operation);
+        }
+        operations.sort_by(|left, right| {
+            right
+                .created_at_ms
+                .cmp(&left.created_at_ms)
+                .then_with(|| left.operation_id.cmp(&right.operation_id))
+        });
+        Ok(operations)
     }
 
     pub fn list_artifacts(&self, project_id: &str) -> Result<Vec<ArtifactRecord>, String> {
@@ -1706,7 +1947,8 @@ impl Database {
         let rows = rows
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| format!("Un artefact local est illisible : {error}"))?;
-        rows.into_iter()
+        let mut artifacts = rows
+            .into_iter()
             .map(|row| {
                 let artifact_id = row.0.clone();
                 Ok(ArtifactRecord {
@@ -1724,13 +1966,52 @@ impl Database {
                     updated_at_ms: row.11,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut browser_statement = self
+            .connection
+            .prepare(
+                "SELECT artifact_json FROM browser_media_artifacts
+                 WHERE project_id=?1 ORDER BY updated_at_ms DESC,artifact_id",
+            )
+            .map_err(|error| {
+                format!("Impossible de préparer les artefacts média du navigateur : {error}")
+            })?;
+        let browser_rows = browser_statement
+            .query_map([project_id], |row| row.get::<_, String>(0))
+            .map_err(|error| {
+                format!("Impossible de parcourir les artefacts média du navigateur : {error}")
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| format!("Un artefact média du navigateur est illisible : {error}"))?;
+        for json in browser_rows {
+            let artifact: ArtifactRecord = serde_json::from_str(&json).map_err(|error| {
+                format!("Un artefact média du navigateur est illisible : {error}")
+            })?;
+            if artifacts
+                .iter()
+                .any(|existing| existing.artifact_id == artifact.artifact_id)
+            {
+                return Err(format!(
+                    "L’identifiant d’artefact {} existe dans deux catalogues locaux.",
+                    artifact.artifact_id
+                ));
+            }
+            artifacts.push(artifact);
+        }
+        artifacts.sort_by(|left, right| {
+            right
+                .updated_at_ms
+                .cmp(&left.updated_at_ms)
+                .then_with(|| left.artifact_id.cmp(&right.artifact_id))
+        });
+        Ok(artifacts)
     }
 
     pub fn save_operation_record(&mut self, operation: &OperationRecord) -> Result<(), String> {
         self.save_operation_record_if_revision(operation, None)
     }
 
+    #[allow(dead_code)] // API for revision-guarded operation-only persistence; current callers use batch writes.
     pub fn save_operation_record_at_revision(
         &mut self,
         operation: &OperationRecord,
@@ -1810,18 +2091,22 @@ impl Database {
         project_id: &str,
         tool_id: &str,
     ) -> Result<bool, String> {
-        let found: Option<i64> = self
+        let found: bool = self
             .connection
             .query_row(
-                "SELECT 1 FROM operations WHERE operation_id=?1 AND project_id=?2 AND tool_id=?3",
+                "SELECT EXISTS(
+                    SELECT 1 FROM operations WHERE operation_id=?1 AND project_id=?2 AND tool_id=?3
+                 ) OR EXISTS(
+                    SELECT 1 FROM browser_media_operations
+                    WHERE operation_id=?1 AND project_id=?2 AND tool_id=?3
+                 )",
                 params![operation_id, project_id, tool_id],
                 |row| row.get(0),
             )
-            .optional()
             .map_err(|error| {
                 format!("Impossible de vérifier l’opération {operation_id} : {error}")
             })?;
-        Ok(found.is_some())
+        Ok(found)
     }
 
     /// Replace a CapCut link only after an explicit desktop decision, and persist that decision atomically.
@@ -2078,6 +2363,7 @@ impl Database {
     }
 
     /// A browser batch keeps the project and revision selected when it started.
+    #[allow(dead_code)] // API for revision-guarded batch persistence; current callers use unguarded batch writes.
     pub fn save_operation_and_artifacts_at_revision(
         &mut self,
         operation: &OperationRecord,
@@ -3460,16 +3746,19 @@ mod tests {
         connection
             .execute_batch(
                 "CREATE TABLE future_schema_sentinel(value TEXT NOT NULL);
-                 INSERT INTO future_schema_sentinel(value) VALUES ('preserve me');
-                  PRAGMA user_version = 8;",
+                 INSERT INTO future_schema_sentinel(value) VALUES ('preserve me');",
             )
+            .unwrap();
+        let future_version = CURRENT_SCHEMA_VERSION + 1;
+        connection
+            .pragma_update(None, "user_version", future_version)
             .unwrap();
         drop(connection);
 
         let error = Database::open_at(&root)
             .err()
             .expect("future schema must be rejected");
-        assert!(error.contains("version du schéma local (8)"));
+        assert!(error.contains(&format!("version du schéma local ({future_version})")));
 
         let connection = Connection::open(&database_path).unwrap();
         let version: i64 = connection
@@ -3490,7 +3779,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, future_version);
         assert_eq!(journal_mode, "delete");
         assert_eq!(sentinel, "preserve me");
         assert_eq!(runs_table_count, 0);

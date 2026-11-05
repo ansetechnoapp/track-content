@@ -140,6 +140,47 @@ impl KeyframeInterpolation {
             }
         }
     }
+
+    fn preceding_before(&self, progress: f64) -> Self {
+        match self {
+            Self::Hold => Self::Hold,
+            Self::Linear => Self::Linear,
+            Self::CubicBezier { x1, y1, x2, y2 } => {
+                let progress = progress.clamp(0.0, 1.0);
+                if progress <= 0.0 {
+                    return Self::Linear;
+                }
+                if progress >= 1.0 {
+                    return self.clone();
+                }
+                let t = bezier_parameter_for_x(progress, *x1, *x2);
+                let p0 = (0.0, 0.0);
+                let p1 = (*x1, *y1);
+                let p2 = (*x2, *y2);
+                let p3 = (1.0, 1.0);
+                let q0 = lerp_point(p0, p1, t);
+                let q1 = lerp_point(p1, p2, t);
+                let q2 = lerp_point(p2, p3, t);
+                let r0 = lerp_point(q0, q1, t);
+                let r1 = lerp_point(q1, q2, t);
+                let end = lerp_point(r0, r1, t);
+                if end.0 <= f64::EPSILON || end.1.abs() <= f64::EPSILON {
+                    return Self::Linear;
+                }
+                let previous = Self::CubicBezier {
+                    x1: (q0.0 / end.0).clamp(0.0, 1.0),
+                    y1: (q0.1 / end.1).clamp(-MAX_BEZIER_Y_HANDLE, MAX_BEZIER_Y_HANDLE),
+                    x2: (r0.0 / end.0).clamp(0.0, 1.0),
+                    y2: (r0.1 / end.1).clamp(-MAX_BEZIER_Y_HANDLE, MAX_BEZIER_Y_HANDLE),
+                };
+                if previous.validate().is_ok() {
+                    previous
+                } else {
+                    Self::Linear
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -161,6 +202,16 @@ pub fn evaluate_property(
     property: AnimationProperty,
     local_time_us: i64,
 ) -> f64 {
+    let frame = frame_at_time_us(composition, local_time_us);
+    evaluate_property_at_frame(composition, clip_id, property, frame)
+}
+
+fn evaluate_property_at_frame(
+    composition: &Composition,
+    clip_id: &str,
+    property: AnimationProperty,
+    frame: f64,
+) -> f64 {
     let mut keys = composition
         .keyframes
         .iter()
@@ -170,8 +221,6 @@ pub fn evaluate_property(
         return property.default_value();
     }
     keys.sort_by_key(|key| key.frame);
-    let frame = local_time_us.max(0) as f64 * composition.fps_num as f64
-        / (1_000_000.0 * composition.fps_den.max(1) as f64);
     if frame <= f64::from(keys[0].frame) {
         return keys[0].value;
     }
@@ -316,14 +365,63 @@ pub fn split_keyframes(
         let has_prior = keys
             .iter()
             .any(|key| frame_to_us(composition, key.frame) < split_offset_us);
-        if has_prior && !has_exact {
+        let has_after = keys
+            .iter()
+            .any(|key| frame_to_us(composition, key.frame) >= split_offset_us);
+        let suffix_boundary = (has_prior && !has_exact).then(|| {
+            (
+                evaluate_property(composition, clip_id, property, split_offset_us),
+                interpolation_after_frame(
+                    composition,
+                    clip_id,
+                    property,
+                    frame_at_time_us(composition, split_offset_us),
+                ),
+            )
+        });
+        if has_prior && has_after {
+            let boundary_frame = max_keyframe_frame(composition, split_offset_us);
+            let previous_frame = keys
+                .iter()
+                .filter(|key| frame_to_us(composition, key.frame) < split_offset_us)
+                .map(|key| key.frame)
+                .max();
+            if previous_frame.is_none_or(|frame| frame < boundary_frame) {
+                let boundary_value = evaluate_property_at_frame(
+                    composition,
+                    clip_id,
+                    property,
+                    f64::from(boundary_frame),
+                );
+                let previous_interpolation =
+                    interpolation_before_frame(composition, clip_id, property, boundary_frame);
+                if let Some(previous_frame) = previous_frame
+                    && let Some(previous_keyframe) = composition.keyframes.iter_mut().find(|key| {
+                        key.clip_id == clip_id
+                            && key.property == property
+                            && key.frame == previous_frame
+                    })
+                {
+                    previous_keyframe.interpolation = previous_interpolation;
+                }
+                boundary.push(CompositionKeyframe {
+                    keyframe_id: uuid::Uuid::new_v4().to_string(),
+                    clip_id: clip_id.to_owned(),
+                    property,
+                    frame: boundary_frame,
+                    value: boundary_value,
+                    interpolation: KeyframeInterpolation::Linear,
+                });
+            }
+        }
+        if let Some((boundary_value, interpolation)) = suffix_boundary {
             boundary.push(CompositionKeyframe {
                 keyframe_id: uuid::Uuid::new_v4().to_string(),
                 clip_id: new_clip_id.to_owned(),
                 property,
                 frame: 0,
-                value: evaluate_property(composition, clip_id, property, split_offset_us),
-                interpolation: interpolation_after(composition, clip_id, property, split_offset_us),
+                value: boundary_value,
+                interpolation,
             });
         }
         if !has_prior
@@ -429,11 +527,11 @@ pub fn rebase_keyframes_for_clip(
                 property,
                 frame: 0,
                 value: boundary_value,
-                interpolation: interpolation_after(
+                interpolation: interpolation_after_frame(
                     composition,
                     clip_id,
                     property,
-                    removed_prefix_us,
+                    frame_at_time_us(composition, removed_prefix_us),
                 ),
             });
         }
@@ -448,6 +546,11 @@ pub fn frame_to_us(composition: &Composition, frame: u32) -> i64 {
     let numerator = i128::from(frame) * 1_000_000 * i128::from(composition.fps_den.max(1));
     let denominator = i128::from(composition.fps_num.max(1));
     ((numerator + denominator / 2) / denominator).min(i128::from(i64::MAX)) as i64
+}
+
+fn frame_at_time_us(composition: &Composition, time_us: i64) -> f64 {
+    time_us.max(0) as f64 * composition.fps_num.max(1) as f64
+        / (1_000_000.0 * composition.fps_den.max(1) as f64)
 }
 
 pub fn max_keyframe_frame(composition: &Composition, duration_us: i64) -> u32 {
@@ -514,7 +617,7 @@ fn cubic_bezier(t: f64, p0: f64, p1: f64, p2: f64, p3: f64) -> f64 {
 fn bezier_parameter_for_x(progress: f64, x1: f64, x2: f64) -> f64 {
     let mut low = 0.0;
     let mut high = 1.0;
-    for _ in 0..24 {
+    for _ in 0..32 {
         let middle = (low + high) * 0.5;
         if cubic_bezier(middle, 0.0, x1, x2, 1.0) < progress {
             low = middle;
@@ -532,11 +635,11 @@ fn lerp_point(left: (f64, f64), right: (f64, f64), progress: f64) -> (f64, f64) 
     )
 }
 
-fn interpolation_after(
+fn interpolation_after_frame(
     composition: &Composition,
     clip_id: &str,
     property: AnimationProperty,
-    time_us: i64,
+    boundary_frame: f64,
 ) -> KeyframeInterpolation {
     let mut keys = composition
         .keyframes
@@ -545,11 +648,33 @@ fn interpolation_after(
         .collect::<Vec<_>>();
     keys.sort_by_key(|key| key.frame);
     for pair in keys.windows(2) {
-        let left_time = frame_to_us(composition, pair[0].frame);
-        let right_time = frame_to_us(composition, pair[1].frame);
-        if left_time <= time_us && time_us < right_time {
-            let progress = (time_us - left_time) as f64 / (right_time - left_time).max(1) as f64;
+        let left_frame = f64::from(pair[0].frame);
+        let right_frame = f64::from(pair[1].frame);
+        if left_frame <= boundary_frame && boundary_frame < right_frame {
+            let progress = (boundary_frame - left_frame) / (right_frame - left_frame).max(1.0);
             return pair[0].interpolation.remaining_after(progress);
+        }
+    }
+    KeyframeInterpolation::Linear
+}
+
+fn interpolation_before_frame(
+    composition: &Composition,
+    clip_id: &str,
+    property: AnimationProperty,
+    boundary_frame: u32,
+) -> KeyframeInterpolation {
+    let mut keys = composition
+        .keyframes
+        .iter()
+        .filter(|key| key.clip_id == clip_id && key.property == property)
+        .collect::<Vec<_>>();
+    keys.sort_by_key(|key| key.frame);
+    for pair in keys.windows(2) {
+        if pair[0].frame < boundary_frame && boundary_frame < pair[1].frame {
+            let progress = f64::from(boundary_frame - pair[0].frame)
+                / f64::from((pair[1].frame - pair[0].frame).max(1));
+            return pair[0].interpolation.preceding_before(progress);
         }
     }
     KeyframeInterpolation::Linear

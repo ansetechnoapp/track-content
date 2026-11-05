@@ -46,6 +46,38 @@ use windows_sys::Win32::{
 };
 
 const MAX_QUEUED_EVENTS: usize = 256;
+const MAX_SURFACE_EVENTS: usize = 64;
+
+fn preserve_surface_event(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::NavigationBlocked { .. }
+            | Event::PopupBlocked { .. }
+            | Event::DownloadStarted { .. }
+            | Event::DownloadRejected { .. }
+            | Event::DownloadCompleted { .. }
+            | Event::OffscreenRendererAuthorizationResult { .. }
+    )
+}
+
+pub(super) fn queue_surface_event(events: &mut VecDeque<Event>, event: Event) {
+    if let Event::NavigationState { page_id, .. } = &event {
+        events.retain(|queued| {
+            !matches!(queued, Event::NavigationState { page_id: queued_id, .. } if queued_id == page_id)
+        });
+    }
+    if events.len() >= MAX_SURFACE_EVENTS {
+        if let Some(index) = events
+            .iter()
+            .position(|queued| !preserve_surface_event(queued))
+        {
+            events.remove(index);
+        } else if !preserve_surface_event(&event) {
+            return;
+        }
+    }
+    events.push_back(event);
+}
 const STARTUP_IPC_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn authenticated_hello_matches(
@@ -510,7 +542,7 @@ impl Component {
         self.last_bounds
     }
 
-    pub fn start(
+    pub fn start_with_surface_policy(
         parent_window: u64,
         bounds: Bounds,
         profile: PathBuf,
@@ -519,6 +551,7 @@ impl Component {
         session_ids: Vec<String>,
         controlled: bool,
         restore_plan: Option<(Vec<PageState>, usize)>,
+        surface_policy: Option<SurfacePolicy>,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         Self::start_with_options(
             parent_window,
@@ -530,7 +563,7 @@ impl Component {
             controlled,
             restore_plan,
             false,
-            None,
+            surface_policy,
             false,
         )
     }
@@ -1021,10 +1054,7 @@ impl Component {
                 } => {
                     self.navigation_states
                         .insert(page_id, (is_loading, can_go_back, can_go_forward));
-                    if self.surface_events.len() >= 64 {
-                        self.surface_events.pop_front();
-                    }
-                    self.surface_events.push_back(event);
+                    queue_surface_event(&mut self.surface_events, event);
                 }
                 Event::BookmarkOperationResult {
                     request_id,
@@ -1046,10 +1076,7 @@ impl Component {
                 | Event::DownloadStarted { .. }
                 | Event::DownloadRejected { .. }
                 | Event::DownloadCompleted { .. }) => {
-                    if self.surface_events.len() >= 64 {
-                        self.surface_events.pop_front();
-                    }
-                    self.surface_events.push_back(event);
+                    queue_surface_event(&mut self.surface_events, event);
                 }
                 Event::PresentationChanged {
                     presentation_revision,
@@ -1077,10 +1104,7 @@ impl Component {
                 Event::Closed => self.window = None,
                 Event::Error { message } => return Err(message),
                 event @ Event::OffscreenRendererAuthorizationResult { .. } => {
-                    if self.surface_events.len() >= 64 {
-                        self.surface_events.pop_front();
-                    }
-                    self.surface_events.push_back(event);
+                    queue_surface_event(&mut self.surface_events, event);
                 }
                 Event::Hello { .. } => {}
             }
@@ -1286,7 +1310,11 @@ fn communicate(
                 }
                 let candidate_addr = candidate.peer_addr().ok();
                 match serde_json::from_slice::<Event>(&hello) {
-                    Ok(Event::Hello { schema_version, token: proof, process_id }) => {
+                    Ok(Event::Hello {
+                        schema_version,
+                        token: proof,
+                        process_id,
+                    }) => {
                         let schema_matches = schema_version == PROTOCOL_VERSION;
                         let token_matches = proof == token;
                         let pid_matches = process_id == pid;
@@ -1297,7 +1325,9 @@ fn communicate(
                             &token,
                             pid,
                         ) {
-                            eprintln!("Browser IPC: authenticated Hello accepted from {candidate_addr:?} (pid={process_id}, schema={schema_version}).");
+                            eprintln!(
+                                "Browser IPC: authenticated Hello accepted from {candidate_addr:?} (pid={process_id}, schema={schema_version})."
+                            );
                             ipc_connected.store(true, Ordering::Release);
                             if close_requested {
                                 pending.clear();
@@ -1305,10 +1335,16 @@ fn communicate(
                             }
                             break candidate;
                         }
-                        eprintln!("Browser IPC: rejected Hello from {candidate_addr:?} (schema={schema_version}, schema_matches={schema_matches}, pid={process_id}, expected_pid={pid}, pid_matches={pid_matches}, token_matches={token_matches}).");
+                        eprintln!(
+                            "Browser IPC: rejected Hello from {candidate_addr:?} (schema={schema_version}, schema_matches={schema_matches}, pid={process_id}, expected_pid={pid}, pid_matches={pid_matches}, token_matches={token_matches})."
+                        );
                     }
-                    Ok(_) => eprintln!("Browser IPC: rejected non-Hello message from {candidate_addr:?} during handshake."),
-                    Err(error) => eprintln!("Browser IPC: rejected malformed Hello from {candidate_addr:?}: {error}"),
+                    Ok(_) => eprintln!(
+                        "Browser IPC: rejected non-Hello message from {candidate_addr:?} during handshake."
+                    ),
+                    Err(error) => eprintln!(
+                        "Browser IPC: rejected malformed Hello from {candidate_addr:?}: {error}"
+                    ),
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -1400,6 +1436,7 @@ mod tests {
         new_attempt_log_directory, validate_runtime,
     };
     use std::{
+        collections::VecDeque,
         fs,
         io::{BufRead, BufReader, Write},
         net::{TcpListener, TcpStream},
@@ -1411,6 +1448,59 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    #[test]
+    fn queued_download_events_survive_navigation_event_bursts() {
+        let mut events = VecDeque::new();
+        for page_id in 0..64 {
+            super::queue_surface_event(
+                &mut events,
+                Event::NavigationState {
+                    page_id,
+                    is_loading: false,
+                    can_go_back: false,
+                    can_go_forward: false,
+                },
+            );
+        }
+        super::queue_surface_event(
+            &mut events,
+            Event::DownloadStarted {
+                filename: "flow-fixture.png".to_owned(),
+                page_id: 12,
+                page_url: "https://flow.google/project/current".to_owned(),
+                started_at_us: 10,
+            },
+        );
+        for page_id in 64..132 {
+            super::queue_surface_event(
+                &mut events,
+                Event::NavigationState {
+                    page_id,
+                    is_loading: false,
+                    can_go_back: false,
+                    can_go_forward: false,
+                },
+            );
+        }
+        super::queue_surface_event(
+            &mut events,
+            Event::DownloadCompleted {
+                filename: "flow-fixture.png".to_owned(),
+                success: true,
+            },
+        );
+
+        let started = events
+            .iter()
+            .position(|event| matches!(event, Event::DownloadStarted { .. }));
+        let completed = events
+            .iter()
+            .position(|event| matches!(event, Event::DownloadCompleted { .. }));
+        assert!(started.is_some());
+        assert!(completed.is_some());
+        assert!(started.unwrap() < completed.unwrap());
+    }
 
     #[test]
     fn authenticated_hello_requires_matching_schema_token_and_pid() {
@@ -1487,7 +1577,7 @@ mod tests {
         }
         let mut manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 8,
+            "protocol_version": 9,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",

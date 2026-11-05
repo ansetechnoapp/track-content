@@ -9,9 +9,14 @@ mod media;
 mod media_server;
 mod player;
 mod scene_detection;
+mod script_visuals;
+mod script_visuals_store;
+mod script_visuals_transfer;
+mod speech_classification;
 mod store;
 mod text_audio;
 mod text_audio_proposals;
+mod text_motion_templates;
 mod timeline_edit;
 mod workspace;
 
@@ -22,12 +27,14 @@ pub use animation::{
 #[cfg(any(test, feature = "gui-diagnostics"))]
 pub use composition::CompositionSequence;
 pub use composition::{
-    AudioClip, AudioClipKind, Composition, CompositionAsset,
-    CompositionAssetKind, CompositionRenderEngine, CompositionTrack,
-    ImageClip, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, TextAlignment, TextClip,
+    AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
+    CompositionAssetKind, CompositionRenderEngine, CompositionTrack, ImageClip,
+    MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip,
     VideoClip, composition_canvas_size, composition_frame_rate, import_composition_asset,
     parse_color, scale_video_time_us, validate_video_playback_rate,
 };
+#[cfg(test)]
+pub use creative_system::MotionAnchor;
 pub use creative_system::{
     AccentShape, BadgeCorner, CreativeCostProfile, MAX_MOTION_ELEMENTS, MotionAnchorKind,
     MotionElement, MotionElementKind, MotionElementStyle, creative_catalog, creative_pack,
@@ -42,30 +49,54 @@ pub(crate) use media::extract_frame_png;
 pub use media::{FrameIndex, FramePoint, MediaInfo, hash_file, inspect_media, present_media};
 pub use player::{Player, PlayerEvent, PlayerMedia};
 pub(crate) use scene_detection::detect_scene_change_times_in_range;
+pub(crate) use script_visuals::script_sha256;
+pub use script_visuals::{
+    ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage, ScriptVisualPlacement,
+    ScriptVisualSource, ScriptVisualToken, ScriptVisualVoiceReference, ScriptVisualWordCue,
+    VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice, tokenize_script,
+};
+pub use script_visuals_store::ScriptVisualTransferReceipt;
+pub use script_visuals_store::{
+    ScriptVisualTransferOperation, ScriptVisualTransferOperationStatus,
+    ScriptVisualTransferProvenance,
+};
+pub use script_visuals_transfer::{
+    ScriptVisualTransferReconciliation, ScriptVisualTransferRequest,
+    cancel_script_visual_transfer_operation, reconcile_script_visual_transfer_operation,
+    resume_script_visual_transfer_operation, snap_script_visual_time_to_frame,
+    transfer_script_visual_placement, undo_script_visual_transfer,
+};
+pub use speech_classification::{
+    ReviewedSpeechInterval, SpeechClassificationTracks, SpeechTrackCategory,
+    speech_classification_track_ids,
+};
 pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,
 };
 pub use text_audio::{
     AudioAnchor, AudioAnchorKind, AudioTreatment, BackgroundStyle, DuckingSettings, FrameStyle,
-    GainPoint, OutlineStyle, PassageReviewState, ReviewIssue, ReviewRecord, ShadowStyle,
-    TEXT_AUDIO_SCHEMA_VERSION, TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty,
-    TextAnimationTarget, TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind,
-    TextPassage, TextRecipe, TextRole, TextToken, TextTreatment, TimingSource,
+    GainPoint, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle, PassageReviewState, ReviewIssue,
+    ReviewRecord, ShadowStyle, TEXT_AUDIO_SCHEMA_VERSION, TextAccent, TextAnimation,
+    TextAnimationKey, TextAnimationProperty, TextAnimationTarget, TextAudioEdit, TextAudioStudio,
+    TextDecoration, TextDecorationKind, TextPassage, TextRecipe, TextRole, TextToken,
+    TextTreatment, TimingSource,
 };
 pub use text_audio_proposals::{
     CreativeProposal, PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION, ProposalOperation,
     ProposalPreview, ProposalPreviewStatus, ProposalSet, ProposalSetStatus, apply_proposal_to,
     ensure_revision_current, preview_window_for_passage, validate_proposal_set,
 };
+pub(crate) use text_motion_templates::{
+    text_motion_template_catalog, text_motion_template_catalog_json,
+    text_motion_template_guide_markdown,
+};
 pub use timeline_edit::{TimelineEdit, VideoAbAssemblyPreview};
-#[cfg(test)]
-pub use creative_system::MotionAnchor;
 pub use workspace::TimelineDragMode;
 pub use workspace::{
-    AppliedProposal, CompositionEditorState, CorrectionReview, DesignAnchorTool, ReviewFilter,
-    TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget,
-    Workspace, timeline_share_target_label,
+    AppliedProposal, CompositionEditorState, CompositionSpeechJobState, CorrectionReview,
+    DesignAnchorTool, ReviewFilter, TimelineShareContext, TimelineShareSnapshot,
+    TimelineShareTarget, Workspace, timeline_share_target_label,
 };
 
 pub fn import_request(

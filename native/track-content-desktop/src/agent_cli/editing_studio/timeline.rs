@@ -1,9 +1,10 @@
 use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, read_json};
 use crate::agent_cli::print_json;
 use crate::editing_studio::{
-    AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, StudioStore, TimelineEdit,
-    VideoClip, composition_canvas_size, composition_frame_rate, detect_scene_change_times_in_range,
-    hash_file, import_composition_asset, scale_video_time_us, validate_video_playback_rate,
+    AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
+    MediaFitMode, StudioStore, TimelineEdit, VideoClip, composition_canvas_size,
+    composition_frame_rate, detect_scene_change_times_in_range, hash_file,
+    import_composition_asset, scale_video_time_us, validate_video_playback_rate,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -24,6 +25,10 @@ struct CreateRequest {
     name: Option<String>,
     #[serde(default)]
     source_path: Option<PathBuf>,
+    #[serde(default)]
+    aspect_ratio: Option<CompositionAspectRatio>,
+    #[serde(default)]
+    fit_mode: Option<MediaFitMode>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,6 +75,8 @@ struct InsertMediaRequest {
     audio_kind: Option<AudioClipKind>,
     #[serde(default)]
     gain: Option<f32>,
+    #[serde(default)]
+    fit_mode: Option<MediaFitMode>,
 }
 
 pub fn list(project_id: &str) -> Result<(), String> {
@@ -264,10 +271,19 @@ fn frame_duration_us(fps_num: u32, fps_den: u32) -> i64 {
 
 pub fn create(request_path: &str) -> Result<(), String> {
     let request: CreateRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    if request.fit_mode.is_some() && request.source_path.is_none() {
+        return Err(
+            "fit_mode ne peut être défini à la création que si source_path fournit une vidéo."
+                .into(),
+        );
+    }
     let name = request
         .name
         .unwrap_or_else(|| "Montage principal".to_owned());
     let mut composition = Composition::blank(&request.project_id, &name);
+    if let Some(aspect_ratio) = request.aspect_ratio {
+        composition.set_aspect_ratio(aspect_ratio);
+    }
 
     if let Some(source_path) = request.source_path {
         let asset = import_composition_asset(
@@ -276,8 +292,10 @@ pub fn create(request_path: &str) -> Result<(), String> {
             &source_path,
             CompositionAssetKind::Video,
         )?;
-        (composition.width, composition.height) =
-            composition_canvas_size(asset.width, asset.height);
+        if request.aspect_ratio.is_none() {
+            (composition.width, composition.height) =
+                composition_canvas_size(asset.width, asset.height);
+        }
         (composition.fps_num, composition.fps_den) =
             composition_frame_rate(asset.fps_num, asset.fps_den);
         let track_id = composition
@@ -286,14 +304,16 @@ pub fn create(request_path: &str) -> Result<(), String> {
             .ok_or("Le montage ne possède aucune piste.")?
             .track_id
             .clone();
+        let clip_id = uuid::Uuid::new_v4().to_string();
         composition.video_clips.push(VideoClip {
-            clip_id: uuid::Uuid::new_v4().to_string(),
+            clip_id: clip_id.clone(),
             asset_id: asset.asset_id.clone(),
             track_id,
             start_us: 0,
             source_in_us: 0,
             duration_us: asset.duration_us,
         });
+        composition.set_video_fit_mode(&clip_id, request.fit_mode.unwrap_or_default())?;
         composition.assets.push(asset);
     }
 
@@ -425,6 +445,9 @@ pub fn insert_media(request_path: &str) -> Result<(), String> {
         request.expected_media_revision,
         &request.media_id,
     )?;
+    if request.fit_mode.is_some() && kind != CompositionAssetKind::Video {
+        return Err("fit_mode ne s’applique qu’aux médias vidéo.".into());
+    }
     let asset = import_composition_asset(
         &request.project_id,
         &request.composition_id,
@@ -485,6 +508,9 @@ pub fn insert_media(request_path: &str) -> Result<(), String> {
             audio_kind,
             gain,
         )?;
+        if let Some(fit_mode) = request.fit_mode {
+            composition.set_video_fit_mode(&clip_id, fit_mode)?;
+        }
         let saved = store.save_composition(&composition)?;
         Ok(json!({
             "schema_version": SCHEMA_VERSION,

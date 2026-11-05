@@ -71,6 +71,7 @@ impl ProposalOperation {
         }
     }
 
+    #[cfg(test)]
     pub fn action(&self) -> &'static str {
         match self {
             Self::AddTextClip { .. } => "add_text_clip",
@@ -307,6 +308,7 @@ fn proposal_render_signature(composition: &Composition) -> Result<Vec<u8>, Strin
 }
 
 /// Rejoue la proposition sur un clone de la composition sans la muter.
+#[cfg(test)]
 pub fn dry_run_proposal(
     composition: &Composition,
     proposal: &CreativeProposal,

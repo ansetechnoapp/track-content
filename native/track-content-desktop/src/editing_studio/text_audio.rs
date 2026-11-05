@@ -389,6 +389,13 @@ pub enum TextAudioEdit {
     RemoveTextClip {
         clip_id: String,
     },
+    ApplyMotionTemplate {
+        template_id: String,
+        #[serde(default)]
+        instance_id: Option<String>,
+        #[serde(default)]
+        parameters: Value,
+    },
     AddMotionElement {
         element: MotionElement,
     },
@@ -677,6 +684,16 @@ impl Composition {
                 Ok(serde_json::json!({"clip_id": clip.clip_id, "updated": true}))
             }
             TextAudioEdit::RemoveTextClip { clip_id } => self.remove_text_clip(clip_id),
+            TextAudioEdit::ApplyMotionTemplate {
+                template_id,
+                instance_id,
+                parameters,
+            } => super::text_motion_templates::apply_motion_template(
+                self,
+                template_id,
+                parameters,
+                instance_id.as_deref(),
+            ),
             TextAudioEdit::AddMotionElement { element } => {
                 validate_motion_element(element)?;
                 validate_motion_element_against(self, element)?;

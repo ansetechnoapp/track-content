@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="300" viewBox="0 0 520 300">
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #e4e8e8; }
+      .muted { fill: #96969e; }
+      .accent { fill: #00c1cd; }
+      .tiny { font-size: 11px; }
+      .small { font-size: 12px; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="519" height="299" rx="8" fill="#1e1e22" stroke="#34343b"/>
+  <text class="accent tiny" x="15" y="25" font-weight="700">SCRIPT SOURCE</text>
+  <text class="small" x="128" y="25">Mises en scène</text>
+  <text class="small" x="243" y="25">Bibliothèque</text>
+  <path d="M12 34 H107" stroke="#00c1cd" stroke-width="2"/>
+  <path d="M12 39 H508" stroke="#34343b"/>
+  <rect x="12" y="49" width="496" height="86" rx="6" fill="#151519" stroke="#00c1cd"/>
+  <text class="muted small" x="22" y="70">Colle ici le texte à comprendre et mettre en scène…</text>
+  <text x="13" y="160" font-size="13" font-weight="700">Passages</text>
+  <rect x="397" y="142" width="111" height="30" rx="6" fill="#2a2a30" stroke="#34343b"/>
+  <text class="muted small" x="417" y="161">+ Passage</text>
+  <text class="muted small" x="14" y="199">Écris un texte dans le champ ci-dessus pour créer ton premier passage.</text>
+  <text class="muted tiny" x="14" y="222">Le bouton reste désactivé tant que le script est vide.</text>
+</svg>
