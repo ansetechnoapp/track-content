@@ -105,7 +105,7 @@ track-content-desktop.exe editing-studio timeline edit <request.json>
 }
 ```
 
-L’atelier **Texte & audio** se pilote avec `editing-studio text-audio`. Lire son catalogue puis le guide complet de compréhension, calage, composition, animation, écoute et revue dans [le guide CLI agent-first](docs/agent-first-cli.md#atelier-texte--audio). `preview` nécessite une session Desktop ouverte sur le projet et la composition exacts; le rendu de plage et ses images ciblées restent dans un dossier temporaire de preview.
+L’atelier **Texte & audio** se pilote avec `editing-studio text-audio`. Lire son catalogue puis le guide complet de compréhension, calage, composition, animation, écoute et revue dans [le guide CLI agent-first](docs/agent-first-cli.md#atelier-texte--audio). `preview` nécessite une instance Desktop ouverte sur le projet et la composition exacts; le rendu de plage et ses images ciblées restent dans un dossier temporaire de preview.
 
 ```powershell
 track-content-desktop.exe editing-studio text-audio capabilities

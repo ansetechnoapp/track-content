@@ -1,0 +1,13 @@
+{
+  "id": "speed_ramp_freeze",
+  "name_fr": "Speed Ramp & Arrêt sur image (Freeze)",
+  "category_fr": "Vitesse & Temporalité",
+  "summary_fr": "Module la vitesse de lecture (accélération fluide puis ralenti ou arrêt figé) pour dramatiser un instant clé.",
+  "intent_fr": "Attirer l'attention sur un détail microscopique, un mouvement rapide ou suspendre le suspense avant résolution.",
+  "use_when_fr": "Geste technique, mouvement dynamique, révélation de détail, transition d'impact narratif.",
+  "files": {
+    "json": "speed_ramp_freeze.json",
+    "md": "speed_ramp_freeze.md"
+  },
+  "prompt_template_fr": "Applique le skill de montage 'Speed Ramp & Arrêt sur image' sur ce passage. Module la courbe de vitesse (200% -> arrêt 0.8s -> 100%) et propose 2 timings d'impact en Partition A et B."
+}

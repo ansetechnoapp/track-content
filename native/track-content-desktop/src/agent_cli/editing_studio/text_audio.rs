@@ -66,6 +66,7 @@ pub fn catalogue() -> serde_json::Value {
         "mutation_envelope": ["project_id", "composition_id", "expected_revision", "operations"],
         "operation_catalogue": [
             {"action":"set_script","parameters":{"text":{"type":"string","max_characters":200000}},"effect":"Keeps exact unchanged passage and token IDs; flags changed or ambiguous source ranges."},
+            {"action":"set_passage_source_track","parameters":{"track_id":"track ID, '*all*' for all text tracks (default), or null for Script manuel"},"effect":"Continuously derives the script and one passage per text block across all text tracks or from the selected track; null restores manual script editing."},
             {"action":"upsert_passage","parameters":{"passage":{"type":"TextPassage","max_tokens":50000}},"effect":"Creates or updates source, intent, accents, placement notes, explicit timing and stable token IDs."},
             {"action":"delete_passage","parameters":{"passage_id":"stable ID"},"effect":"Removes the passage; dependent sound, decoration and animation anchors are reported by check."},
             {"action":"set_review_state","parameters":{"passage_id":"stable ID","state":["to_prepare","in_progress","needs_review","reviewed"]},"explicit_only":true},
@@ -112,7 +113,7 @@ pub fn catalogue() -> serde_json::Value {
             "preview_request": {"schema_version":TEXT_AUDIO_SCHEMA_VERSION,"project_id":"project-01","composition_id":"composition-01","expected_revision":12,"start_us":1000000,"end_us":5000000,"frame_times_us":[2100000,2400000]}
         },
         "preview": {"range_max_us":30000000,"frame_targets_max":120,"status":"connected_to_desktop_studio_preview_queue","surface":"CanvasRenderer CEF","render":"PixiJS 8.19.0 / WebGL 2 / WebCodecs VP8 in IVF; CEF OSR or the legacy Tools iframe according to the selected render mode","unsupported_targets":["HyperFrames engine"],"motion_elements":"preview_supported; final_export_blocked_pending_visual_qualification","final_video":"bundled FFmpeg software H.264 plus AAC audio mix","output":"per-run preview.mp4, report.json, and requested PNG frames; never published to the Renders library"},
-        "read_only_checks": ["missing_clip_links", "linked_clip_timing_drift", "timeline_dependency_changed", "invalid_passage_and_token_timing", "estimated_timing", "token_timing_overlaps", "estimated_text_frame_overflow", "estimated_text_area_overlaps", "stale_script_source", "invalid_audio_envelope", "audio_envelope_outside_clip", "audio_anchor_missing", "audio_anchor_out_of_range", "missing_decoration_anchor"],
+        "read_only_checks": ["missing_clip_links", "linked_clip_timing_drift", "timeline_dependency_changed", "invalid_passage_and_token_timing", "estimated_timing", "token_timing_overlaps", "estimated_text_frame_overflow", "estimated_text_area_overlaps", "stale_script_source", "passage_source_track_missing", "invalid_audio_envelope", "audio_envelope_outside_clip", "audio_anchor_missing", "audio_anchor_out_of_range", "missing_decoration_anchor"],
         "notes": [
             "Les commandes de mutation acceptent uniquement des opérations typées et sauvegardent un lot atomique.",
             "Le diagnostic de temps de lecture est un avertissement à revoir, jamais une validation artistique.",
@@ -152,6 +153,7 @@ pub fn capabilities() -> Result<(), String> {
         "creative_proposals": super::creative_proposals::capabilities()?,
         "operations": [
             {"action":"set_script","fields":["text"]},
+            {"action":"set_passage_source_track","fields":["track_id"]},
             {"action":"add_text_clip","fields":["clip","treatment"],"duplicate_clip_id":"rejected"},
             {"action":"update_text_clip","fields":["clip"]},
             {"action":"remove_text_clip","fields":["clip_id"]},

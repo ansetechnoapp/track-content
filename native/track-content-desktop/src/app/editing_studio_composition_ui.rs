@@ -21,9 +21,10 @@ use super::{
 };
 use crate::editing_studio::{
     AnimationProperty, AudioClipKind, Composition, CompositionAspectRatio, CompositionAssetKind,
-    CompositionEditorState, CompositionTrack, KeyframeInterpolation, TextAlignment,
-    TimelineDragMode, TimelineEdit, Workspace as StudioWorkspace, evaluate_property, frame_to_us,
-    max_keyframe_frame, prune_keyframes_for_clip, timeline_share_target_label, us_to_frame,
+    CompositionClipEffectKind, CompositionEditorState, CompositionTrack, KeyframeInterpolation,
+    TextAlignment, TextClip, TimelineDragMode, TimelineEdit, Workspace as StudioWorkspace, evaluate_property,
+    frame_to_us, max_keyframe_frame, prune_keyframes_for_clip, timeline_share_target_label,
+    us_to_frame,
 };
 
 #[path = "editing_studio_composition_ui/animation.rs"]
@@ -880,7 +881,7 @@ pub(super) fn composition_editor_ui(
             ui.set_min_height(inner_height);
             ui.set_max_height(inner_height);
             let available = ui.available_size();
-            let gap = 10.0;
+            let gap = panel_resize::SPLITTER_WIDTH;
             let resizable_montage =
                 !expanded_timeline && editor_ui.view == EditingStudioView::MontageVideo;
             let resizable_timeline = expanded_timeline
@@ -892,13 +893,13 @@ pub(super) fn composition_editor_ui(
             } else {
                 gap
             };
-            let (left_width, inspector_width) = if resizable_montage {
+            let (left_width, inspector_width, montage_preview_width) = if resizable_montage {
                 let widths = panel_resize::resolve_montage_widths(
                     available.x,
                     workspace.composition_media_width_override,
                     workspace.composition_inspector_width_override,
                 );
-                (widths.media, widths.inspector)
+                (widths.media, widths.inspector, widths.preview)
             } else {
                 let timeline_splitter_count = timeline_workspace_open as usize
                     + timeline_inspector_open as usize;
@@ -962,7 +963,8 @@ pub(super) fn composition_editor_ui(
                         .clamp(300.0, 560.0)
                         .min((available.x - left_width - 320.0).max(260.0))
                 };
-                (left_width, inspector_width)
+                let preview_fallback = (available.x - left_width - inspector_width - horizontal_gap * 2.0).max(220.0);
+                (left_width, inspector_width, preview_fallback)
             };
             let visible_gaps =
                 (if left_width > 0.0 { horizontal_gap } else { 0.0 })
@@ -977,7 +979,7 @@ pub(super) fn composition_editor_ui(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let project_available = !workspace.project_id.is_empty();
-                        let tab_count = if project_available { 4.0 } else { 3.0 };
+                        let tab_count = if project_available { 6.0 } else { 5.0 };
                         let tab_width =
                             ((ui.available_width() - 6.0 * (tab_count - 1.0)) / tab_count).max(0.0);
                         for (pane, label, tooltip) in [
@@ -985,6 +987,16 @@ pub(super) fn composition_editor_ui(
                                 EditingStudioCompactCompositionPane::Media,
                                 "Médias",
                                 "Choisir une source à glisser sur la timeline",
+                            ),
+                            (
+                                EditingStudioCompactCompositionPane::Skills,
+                                "Skills",
+                                "Catalogue des skills motion design",
+                            ),
+                            (
+                                EditingStudioCompactCompositionPane::Effects,
+                                "Effects",
+                                "Ajouter et régler un effet vidéo sur le clip sélectionné",
                             ),
                             (
                                 EditingStudioCompactCompositionPane::Preview,
@@ -1006,6 +1018,22 @@ pub(super) fn composition_editor_ui(
                                 .on_hover_text(tooltip);
                             if response.clicked() {
                                 editor_ui.composition_compact_pane = pane;
+                                match pane {
+                                    EditingStudioCompactCompositionPane::Media => {
+                                        editor_ui.composition_panel =
+                                            EditingStudioCompositionPanel::Media;
+                                    }
+                                    EditingStudioCompactCompositionPane::Skills => {
+                                        editor_ui.composition_panel =
+                                            EditingStudioCompositionPanel::Skills;
+                                    }
+                                    EditingStudioCompactCompositionPane::Effects => {
+                                        editor_ui.composition_panel =
+                                            EditingStudioCompositionPanel::Effects;
+                                    }
+                                    EditingStudioCompactCompositionPane::Preview
+                                    | EditingStudioCompactCompositionPane::Inspector => {}
+                                }
                             }
                             if pane == EditingStudioCompactCompositionPane::Media
                                 && project_available
@@ -1035,6 +1063,28 @@ pub(super) fn composition_editor_ui(
                         egui::Layout::top_down(egui::Align::Min),
                         |panel_ui| match pane {
                             EditingStudioCompactCompositionPane::Media => {
+                                composition_workspace_panel(
+                                    panel_ui,
+                                    ctx,
+                                    workspace,
+                                    editor_ui,
+                                    false,
+                                    true,
+                                    composition_selector_in_header,
+                                );
+                            }
+                            EditingStudioCompactCompositionPane::Skills => {
+                                composition_workspace_panel(
+                                    panel_ui,
+                                    ctx,
+                                    workspace,
+                                    editor_ui,
+                                    false,
+                                    true,
+                                    composition_selector_in_header,
+                                );
+                            }
+                            EditingStudioCompactCompositionPane::Effects => {
                                 composition_workspace_panel(
                                     panel_ui,
                                     ctx,
@@ -1140,8 +1190,11 @@ pub(super) fn composition_editor_ui(
                     .map(|rect| rect.intersect(scroll_output.inner_rect))
                     .filter(|rect| rect.is_positive());
             } else {
-                let preview_width =
-                    (available.x - left_width - inspector_width - visible_gaps).max(220.0);
+                let preview_width = if resizable_montage {
+                    montage_preview_width
+                } else {
+                    (available.x - left_width - inspector_width - visible_gaps).max(220.0)
+                };
                 let mut media_resize_delta = None;
                 let mut inspector_resize_delta = None;
                 ui.horizontal_top(|ui| {
@@ -1190,7 +1243,7 @@ pub(super) fn composition_editor_ui(
                         }
                     }
                     if preview_width > 0.0 {
-                        ui.allocate_ui_with_layout(
+                        let center_response = ui.allocate_ui_with_layout(
                             egui::vec2(preview_width, available.y),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
@@ -1205,6 +1258,10 @@ pub(super) fn composition_editor_ui(
                                 );
                             },
                         );
+                        let center_rect = center_response.response.rect;
+                        preview_rect = preview_rect
+                            .map(|rect| rect.intersect(center_rect))
+                            .filter(|r| r.is_positive() && r.width() >= 40.0 && r.height() >= 40.0);
                         if inspector_width > 0.0 {
                             if resizable_side_panels {
                                 let (id, accessible_name, tooltip) = if resizable_timeline {
@@ -1338,10 +1395,27 @@ pub(super) fn composition_editor_ui(
             maximum_height,
         );
     }
-    let _ = editor_ui;
+    if editor_ui.video_montage_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::video_montage_skill_guide_modal(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+        preview_rect = None;
+    }
+    if editor_ui.text_motion_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::text_audio_skill_guide_modal(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+        preview_rect = None;
+    }
     preview_rect
         .map(|rect| rect.intersect(content_rect))
-        .filter(|rect| rect.is_positive())
+        .filter(|rect| rect.is_positive() && rect.width() >= 40.0 && rect.height() >= 40.0)
 }
 
 pub(super) fn timeline_share_selection_button(
@@ -1375,10 +1449,13 @@ fn empty_state(ui: &mut egui::Ui, title: &str, detail: &str, action: Option<&str
 pub(super) fn composition_selector(ui: &mut egui::Ui, editor: &mut CompositionEditorState) {
     if editor.compositions.len() <= 1 {
         if let Some(composition) = &editor.active {
-            ui.label(
-                egui::RichText::new(&composition.name)
-                    .small()
-                    .color(TEXT_MUTED),
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&composition.name)
+                        .small()
+                        .color(TEXT_MUTED),
+                )
+                .selectable(false),
             );
         }
         return;
@@ -1389,12 +1466,15 @@ pub(super) fn composition_selector(ui: &mut egui::Ui, editor: &mut CompositionEd
         .as_ref()
         .map(|composition| composition.composition_id.clone())
         .unwrap_or_default();
+    let selected_text = editor
+        .active
+        .as_ref()
+        .map_or("Choisir un montage".to_owned(), |c| {
+            format!("{} ▾", c.name)
+        });
     egui::ComboBox::from_id_salt("studio-composition-select")
         .selected_text(
-            editor
-                .active
-                .as_ref()
-                .map_or("Choisir un montage", |composition| &composition.name),
+            egui::RichText::new(selected_text).small().color(TEXT),
         )
         .show_ui(ui, |ui| {
             let items = editor.compositions.clone();
@@ -1432,23 +1512,47 @@ fn composition_workspace_panel(
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        for (tab, label, tab_width) in [
-                            (EditingStudioCompositionPanel::Sequences, "Séquences", 120.0),
-                            (EditingStudioCompositionPanel::Media, "Médias", 100.0),
+                        let library_available = !workspace.project_id.is_empty();
+                        let tab_count = if library_available { 5.0 } else { 4.0 };
+                        let tab_width = (ui.available_width() / tab_count).max(0.0);
+                        for (tab, label, tooltip) in [
+                            (
+                                EditingStudioCompositionPanel::Sequences,
+                                "Séquences",
+                                "Ordre narratif des plans et séquences",
+                            ),
+                            (
+                                EditingStudioCompositionPanel::Media,
+                                "Médias",
+                                "Médias et rushes de la composition",
+                            ),
+                            (
+                                EditingStudioCompositionPanel::Skills,
+                                "Skills",
+                                "Catalogue des skills de montage vidéo à demander à l’agent",
+                            ),
+                            (
+                                EditingStudioCompositionPanel::Effects,
+                                "Effects",
+                                "Effets vidéo de la composition",
+                            ),
                         ] {
-                            let selected = editor_ui.composition_panel == tab;
-                            let response = ui.add_sized(
-                                egui::vec2(tab_width, 38.0),
-                                egui::Button::new(
-                                    egui::RichText::new(label).small().color(if selected {
-                                        ACCENT
-                                    } else {
-                                        TEXT
-                                    }),
+                            let selected = !editor_ui.library_drawer_open && editor_ui.composition_panel == tab;
+                            let response = ui
+                                .add_sized(
+                                    egui::vec2(tab_width, 38.0),
+                                    egui::Button::new(
+                                        egui::RichText::new(label).small().color(if selected {
+                                            ACCENT
+                                        } else {
+                                            TEXT
+                                        }),
+                                    )
+                                    .frame(false),
                                 )
-                                .frame(false),
-                            );
+                                .on_hover_text(tooltip);
                             if response.clicked() {
+                                editor_ui.library_drawer_open = false;
                                 editor_ui.composition_panel = tab;
                             }
                             if selected {
@@ -1461,8 +1565,8 @@ fn composition_workspace_panel(
                                 );
                             }
                         }
-                        if !workspace.project_id.is_empty() {
-                            composition_library_tab_button(ui, editor_ui);
+                        if library_available {
+                            composition_library_tab_button(ui, editor_ui, tab_width);
                         }
                     });
                 });
@@ -1478,7 +1582,12 @@ fn composition_workspace_panel(
             } else {
                 ui.label(
                     egui::RichText::new(if expanded_timeline {
-                        "CALQUES"
+                        match editor_ui.timeline_composition_panel {
+                            EditingStudioCompositionPanel::Sequences => "CALQUES",
+                            EditingStudioCompositionPanel::Media => "MÉDIAS",
+                            EditingStudioCompositionPanel::Skills => "SKILLS",
+                            EditingStudioCompositionPanel::Effects => "EFFETS",
+                        }
                     } else {
                         "MONTAGE"
                     })
@@ -1495,7 +1604,7 @@ fn composition_workspace_panel(
             let panel = if expanded_timeline {
                 editor_ui.timeline_composition_panel
             } else if hide_composition_tabs {
-                EditingStudioCompositionPanel::Media
+                editor_ui.composition_panel
             } else {
                 editor_ui.composition_panel
             };
@@ -1524,15 +1633,30 @@ fn composition_workspace_panel(
                     show_composition_tabs,
                     &mut editor_ui.opentoonz_action_requested,
                 ),
+                EditingStudioCompositionPanel::Skills => {
+                    super::editing_studio_skills_ui::video_montage_skills_panel_contents(
+                        ui,
+                        ctx,
+                        workspace,
+                        editor_ui,
+                    );
+                }
+                EditingStudioCompositionPanel::Effects => {
+                    composition_effects_contents(ui, workspace)
+                }
             }
         });
 }
 
-fn composition_library_tab_button(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
+fn composition_library_tab_button(
+    ui: &mut egui::Ui,
+    editor_ui: &mut EditingStudioUiState,
+    width: f32,
+) {
     let selected = editor_ui.library_drawer_open;
     let response = ui
         .add_sized(
-            egui::vec2(100.0, 38.0),
+            egui::vec2(width, 38.0),
             egui::Button::new(
                 egui::RichText::new("Bibliothèque")
                     .small()
@@ -1556,6 +1680,481 @@ fn composition_library_tab_button(ui: &mut egui::Ui, editor_ui: &mut EditingStud
     }
     if response.clicked() {
         editor_ui.library_drawer_open = !selected;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EffectCategoryFilter {
+    All,
+    Color,
+    Blur,
+}
+
+impl EffectCategoryFilter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "Tous",
+            Self::Color => "Couleur",
+            Self::Blur => "Flou",
+        }
+    }
+
+    fn includes(self, kind: CompositionClipEffectKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Color => kind.category() == "Couleur",
+            Self::Blur => kind.category() == "Flou",
+        }
+    }
+}
+
+fn composition_effects_contents(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
+    let Some(composition) = workspace.composition.active.as_ref() else {
+        ui.label(egui::RichText::new("Aucun montage actif").color(TEXT_MUTED));
+        return;
+    };
+    let composition_id = composition.composition_id.clone();
+    let selected_clip = workspace
+        .composition
+        .selected_clip_id
+        .as_deref()
+        .and_then(|clip_id| {
+            composition
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| {
+                    (
+                        clip.clip_id.clone(),
+                        composition
+                            .asset(&clip.asset_id)
+                            .map_or_else(|| "Vidéo".to_owned(), |asset| asset.name.clone()),
+                        "VIDÉO",
+                        clip.start_us,
+                        clip.duration_us,
+                        composition.track_is_locked(&clip.track_id),
+                    )
+                })
+                .or_else(|| {
+                    composition
+                        .image_clips
+                        .iter()
+                        .find(|clip| clip.clip_id == clip_id)
+                        .map(|clip| {
+                            (
+                                clip.clip_id.clone(),
+                                composition
+                                    .asset(&clip.asset_id)
+                                    .map_or_else(|| "Image".to_owned(), |asset| asset.name.clone()),
+                                "IMAGE",
+                                clip.start_us,
+                                clip.duration_us,
+                                composition.track_is_locked(&clip.track_id),
+                            )
+                        })
+                })
+        });
+    let existing_effects = selected_clip
+        .as_ref()
+        .and_then(|clip| composition.clip_effects.get(&clip.0))
+        .cloned()
+        .unwrap_or_default();
+    let read_only = workspace.composition.read_only();
+    let can_add = selected_clip
+        .as_ref()
+        .is_some_and(|clip| !clip.5 && !read_only);
+
+    ui.label(
+        egui::RichText::new(format!(
+            "EFFETS VIDÉO · {}",
+            CompositionClipEffectKind::ALL.len()
+        ))
+        .small()
+        .strong()
+        .color(ACCENT),
+    );
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new("Ajoute un effet au clip sélectionné. Le lecteur montre le montage.")
+            .size(TEXT_SMALL)
+            .color(TEXT_MUTED),
+    );
+    ui.add_space(8.0);
+
+    if let Some((_, name, kind, start_us, duration_us, track_locked)) = &selected_clip {
+        let start = *start_us as f64 / 1_000_000.0;
+        let end = start + (*duration_us as f64 / 1_000_000.0);
+        egui::Frame::new()
+            .fill(PANEL_HEADER)
+            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+            .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("CLIP {kind} · CIBLE ACTIVE"))
+                        .size(TEXT_TINY)
+                        .strong()
+                        .color(ACCENT),
+                );
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "{name} · {}–{}",
+                            format_timestamp(start),
+                            format_timestamp(end)
+                        ))
+                        .size(TEXT_SMALL)
+                        .color(TEXT),
+                    )
+                    .truncate(),
+                );
+                if *track_locked {
+                    ui.small("Piste verrouillée : les effets restent en lecture seule.");
+                }
+            });
+    } else {
+        ui.label(
+            egui::RichText::new("Sélectionne un clip vidéo ou une image dans la timeline.")
+                .size(TEXT_SMALL)
+                .color(TEXT_MUTED),
+        );
+        ui.add_space(6.0);
+    }
+
+    let search_id = egui::Id::new(("composition-effect-search", &composition_id));
+    let mut search = ui
+        .data_mut(|data| data.get_temp::<String>(search_id))
+        .unwrap_or_default();
+    if ui
+        .add(
+            egui::TextEdit::singleline(&mut search)
+                .hint_text("⌕  Rechercher un effet")
+                .desired_width(f32::INFINITY),
+        )
+        .changed()
+    {
+        ui.data_mut(|data| data.insert_temp(search_id, search.clone()));
+    }
+
+    let category_id = egui::Id::new(("composition-effect-category", &composition_id));
+    let mut category = ui
+        .data_mut(|data| data.get_temp::<EffectCategoryFilter>(category_id))
+        .unwrap_or(EffectCategoryFilter::All);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for filter in [
+            EffectCategoryFilter::All,
+            EffectCategoryFilter::Color,
+            EffectCategoryFilter::Blur,
+        ] {
+            if ui
+                .selectable_label(category == filter, filter.label())
+                .clicked()
+            {
+                category = filter;
+                ui.data_mut(|data| data.insert_temp(category_id, filter));
+            }
+        }
+    });
+
+    let normalized_search = search.trim().to_lowercase();
+    let mut pending_add = None;
+    egui::ScrollArea::vertical()
+        .id_salt(("composition-effect-catalog", &composition_id))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for kind in CompositionClipEffectKind::ALL {
+                if !category.includes(kind)
+                    || (!normalized_search.is_empty()
+                        && !kind.label().to_lowercase().contains(&normalized_search)
+                        && !kind
+                            .description()
+                            .to_lowercase()
+                            .contains(&normalized_search))
+                {
+                    continue;
+                }
+                let already_added = existing_effects.iter().any(|effect| effect.kind == kind);
+                egui::Frame::new()
+                    .fill(if already_added {
+                        PANEL_HEADER
+                    } else {
+                        PANEL_RAISED
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if already_added { ACCENT } else { SEPARATOR },
+                    ))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            paint_video_effect_thumbnail(ui, kind);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(kind.label())
+                                        .size(TEXT_BODY)
+                                        .strong()
+                                        .color(TEXT),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} · intensité réglable",
+                                        kind.category()
+                                    ))
+                                    .size(TEXT_TINY)
+                                    .color(TEXT_MUTED),
+                                );
+                                ui.label(
+                                    egui::RichText::new(kind.description())
+                                        .size(TEXT_TINY)
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let response = ui.add_enabled(
+                                        can_add && !already_added,
+                                        egui::Button::new(if already_added {
+                                            "Ajouté"
+                                        } else {
+                                            "+ Ajouter"
+                                        })
+                                        .small(),
+                                    );
+                                    if response.clicked() {
+                                        pending_add = Some(kind);
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        });
+
+    if let Some(kind) = pending_add
+        && let Some((clip_id, ..)) = &selected_clip
+    {
+        workspace
+            .composition
+            .apply_edit(TimelineEdit::AddClipEffect {
+                clip_id: clip_id.clone(),
+                effect_id: uuid::Uuid::new_v4().to_string(),
+                kind,
+                intensity: 1.0,
+            });
+    }
+    if read_only {
+        ui.small("Le montage est en lecture seule.");
+    }
+}
+
+fn paint_video_effect_thumbnail(ui: &mut egui::Ui, kind: CompositionClipEffectKind) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(58.0, 44.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, egui::CornerRadius::same(3), PANEL);
+    let tint = match kind {
+        CompositionClipEffectKind::Grayscale => egui::Color32::from_gray(166),
+        CompositionClipEffectKind::Sepia => egui::Color32::from_rgb(193, 156, 103),
+        CompositionClipEffectKind::GaussianBlur => egui::Color32::from_rgb(109, 155, 161),
+    };
+    painter.rect_filled(rect.shrink(4.0), egui::CornerRadius::ZERO, tint);
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            rect.left_top() + egui::vec2(5.0, 5.0),
+            rect.right_top() + egui::vec2(-5.0, 23.0),
+        ),
+        egui::CornerRadius::ZERO,
+        egui::Color32::from_rgb(206, 214, 211),
+    );
+    painter.circle_filled(
+        egui::pos2(rect.center().x, rect.top() + 20.0),
+        6.0,
+        egui::Color32::from_rgb(50, 59, 61),
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 11.0, rect.top() + 26.0),
+            egui::pos2(rect.right() - 11.0, rect.bottom() - 4.0),
+        ),
+        egui::CornerRadius::same(3),
+        egui::Color32::from_rgb(238, 238, 230),
+    );
+}
+
+#[derive(Clone)]
+struct ClipEffectIntensityDraft {
+    original: f32,
+    percent: f32,
+    changed: bool,
+}
+
+fn composition_clip_effects_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
+    let Some(composition) = workspace.composition.active.as_ref() else {
+        return;
+    };
+    let Some(clip_id) = workspace.composition.selected_clip_id.clone() else {
+        return;
+    };
+    let Some((track_id, effects)) = composition
+        .track_id_for_clip(&clip_id)
+        .filter(|_| {
+            composition
+                .video_clips
+                .iter()
+                .any(|clip| clip.clip_id == clip_id)
+                || composition
+                    .image_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == clip_id)
+        })
+        .map(|track_id| {
+            (
+                track_id.to_owned(),
+                composition
+                    .clip_effects
+                    .get(&clip_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        })
+    else {
+        return;
+    };
+    let composition_id = composition.composition_id.clone();
+    let track_locked = composition.track_is_locked(&track_id);
+    let read_only = workspace.composition.read_only();
+    ui.add_space(10.0);
+    ui.label(
+        egui::RichText::new(format!("EFFETS APPLIQUÉS · {}", effects.len()))
+            .small()
+            .strong()
+            .color(ACCENT),
+    );
+    ui.add_space(6.0);
+    if effects.is_empty() {
+        ui.label(
+            egui::RichText::new("Aucun effet. Choisis-en un dans l’onglet Effects.")
+                .size(TEXT_SMALL)
+                .color(TEXT_MUTED),
+        );
+        return;
+    }
+    for effect in effects {
+        let mut enabled_value = effect.enabled;
+        let mut set_enabled = None;
+        let mut remove = false;
+        egui::Frame::new()
+            .fill(PANEL_RAISED)
+            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+            .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(effect.kind.label())
+                            .size(TEXT_BODY)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled_ui(!track_locked && !read_only, |ui| {
+                                ui.checkbox(&mut enabled_value, "")
+                            })
+                            .inner
+                            .changed()
+                        {
+                            set_enabled = Some(enabled_value);
+                        }
+                    });
+                });
+                let draft_id = egui::Id::new((
+                    "composition-clip-effect-intensity",
+                    &composition_id,
+                    &clip_id,
+                    &effect.effect_id,
+                ));
+                let mut draft = ui
+                    .data_mut(|data| data.get_temp::<ClipEffectIntensityDraft>(draft_id))
+                    .filter(|draft| draft.original.to_bits() == effect.intensity.to_bits())
+                    .unwrap_or(ClipEffectIntensityDraft {
+                        original: effect.intensity,
+                        percent: effect.intensity * 100.0,
+                        changed: false,
+                    });
+                let response = ui.add_enabled(
+                    !track_locked && !read_only,
+                    egui::Slider::new(&mut draft.percent, 0.0..=100.0)
+                        .text("Intensité")
+                        .suffix(" %"),
+                );
+                if response.changed() {
+                    draft.changed = true;
+                }
+                let commit_intensity =
+                    draft.changed && (response.drag_stopped() || response.lost_focus());
+                ui.data_mut(|data| data.insert_temp(draft_id, draft.clone()));
+                if ui
+                    .add_enabled(
+                        !track_locked && !read_only,
+                        egui::Button::new(egui::RichText::new("Supprimer l’effet").small().color(
+                            if track_locked || read_only {
+                                TEXT_DISABLED
+                            } else {
+                                egui::Color32::from_rgb(239, 150, 147)
+                            },
+                        ))
+                        .frame(false),
+                    )
+                    .clicked()
+                {
+                    remove = true;
+                }
+                if commit_intensity {
+                    ui.data_mut(|data| {
+                        data.insert_temp(
+                            draft_id,
+                            ClipEffectIntensityDraft {
+                                original: draft.percent / 100.0,
+                                percent: draft.percent,
+                                changed: false,
+                            },
+                        )
+                    });
+                }
+                if commit_intensity {
+                    workspace
+                        .composition
+                        .apply_edit(TimelineEdit::SetClipEffectIntensity {
+                            clip_id: clip_id.clone(),
+                            effect_id: effect.effect_id.clone(),
+                            intensity: draft.percent / 100.0,
+                        });
+                }
+            });
+        if let Some(enabled) = set_enabled {
+            workspace
+                .composition
+                .apply_edit(TimelineEdit::SetClipEffectEnabled {
+                    clip_id: clip_id.clone(),
+                    effect_id: effect.effect_id.clone(),
+                    enabled,
+                });
+        }
+        if remove {
+            workspace
+                .composition
+                .apply_edit(TimelineEdit::RemoveClipEffect {
+                    clip_id: clip_id.clone(),
+                    effect_id: effect.effect_id,
+                });
+        }
+    }
+    if track_locked {
+        ui.small("Piste verrouillée : les effets restent en lecture seule.");
     }
 }
 
@@ -1687,14 +2286,19 @@ fn composition_sequence_list(
                 for (clip_id, label, _track_id, _track_order, track_name, start_us, duration_us) in
                     clips
                 {
-                    let selected = editor.selected_clip_id.as_deref() == Some(clip_id.as_str());
+                    let selected = editor.is_clip_selected(&clip_id);
                     let text = format!(
                         "{label}\n{track_name} · {:.2}–{:.2} s",
                         start_us.max(0) as f64 / 1_000_000.0,
                         start_us.saturating_add(duration_us).max(0) as f64 / 1_000_000.0,
                     );
                     if ui.selectable_label(selected, text).clicked() {
-                        editor.select_clip(Some(clip_id));
+                        let ctrl_or_shift = ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+                        if ctrl_or_shift {
+                            editor.toggle_clip_selection(&clip_id);
+                        } else {
+                            editor.select_clip(Some(clip_id));
+                        }
                     }
                 }
             });
@@ -1819,7 +2423,7 @@ fn composition_sequence_list(
                     };
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        let selected = selected_clip_id.as_deref() == Some(clip_id.as_str());
+                        let selected = editor.is_clip_selected(&clip_id);
                         let can_drag = sequence_drag_enabled && !source_track_locked;
                         let minimum_width = (ui.available_width() - 64.0).max(0.0);
                         let (clip_kind, source_label) =
@@ -1941,7 +2545,12 @@ fn composition_sequence_list(
                             )
                         });
                         if label_response.clicked() {
-                            editor.select_clip(Some(clip_id.clone()));
+                            let ctrl_or_shift = ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+                            if ctrl_or_shift {
+                                editor.toggle_clip_selection(&clip_id);
+                            } else {
+                                editor.select_clip(Some(clip_id.clone()));
+                            }
                         }
                         if can_drag {
                             begin_sequence_clip_drag(
@@ -2626,10 +3235,7 @@ pub(super) fn preview_panel(
                         || !composition.audio_clips.is_empty()
                 });
         let media_loading = workspace.player.composition_media_loading();
-        let player_error = workspace
-            .player
-            .error()
-            .or(workspace.player_error.as_deref());
+        let player_error = workspace.reader_error();
         let status_height = if composition_has_content && (media_loading || player_error.is_some())
         {
             ui.spacing().interact_size.y
@@ -2672,16 +3278,21 @@ pub(super) fn preview_panel(
             let width = canvas_width.min(preview_height * aspect).max(1.0);
             let height = (width / aspect).min(preview_height);
             let video_rect =
-                egui::Rect::from_center_size(preview_area.center(), egui::vec2(width, height));
-            ui.painter()
-                .rect_filled(video_rect, egui::CornerRadius::same(RADIUS_CLIP), CANVAS);
-            ui.painter().rect_stroke(
-                video_rect,
-                egui::CornerRadius::same(RADIUS_CLIP),
-                egui::Stroke::new(1.0, SEPARATOR),
-                egui::StrokeKind::Inside,
-            );
-            preview_rect = Some(video_rect);
+                egui::Rect::from_center_size(preview_area.center(), egui::vec2(width, height))
+                    .intersect(preview_area);
+            if video_rect.is_positive() && video_rect.width() >= 40.0 && video_rect.height() >= 40.0 {
+                ui.painter()
+                    .rect_filled(video_rect, egui::CornerRadius::same(RADIUS_CLIP), CANVAS);
+                ui.painter().rect_stroke(
+                    video_rect,
+                    egui::CornerRadius::same(RADIUS_CLIP),
+                    egui::Stroke::new(1.0, SEPARATOR),
+                    egui::StrokeKind::Inside,
+                );
+                preview_rect = Some(video_rect);
+            } else {
+                preview_rect = None;
+            }
             if media_loading {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -2699,10 +3310,25 @@ pub(super) fn preview_panel(
                 egui::Stroke::new(1.0, SEPARATOR),
                 egui::StrokeKind::Inside,
             );
+            let audio_only = workspace
+                .composition
+                .active
+                .as_ref()
+                .is_some_and(|c| {
+                    !c.audio_clips.is_empty()
+                        && c.video_clips.is_empty()
+                        && c.image_clips.is_empty()
+                        && c.text_clips.is_empty()
+                });
+            let (message, icon) = if audio_only {
+                ("Lecture audio seule", "🎵")
+            } else {
+                ("Ajoute une vidéo pour démarrer l’aperçu", "🎬")
+            };
             ui.painter().text(
                 preview_area.center(),
                 egui::Align2::CENTER_CENTER,
-                "Ajoute une vidéo pour démarrer l’aperçu",
+                format!("{icon}  {message}"),
                 ui_font(ui.ctx(), TEXT_BODY),
                 TEXT_MUTED,
             );
@@ -2760,6 +3386,8 @@ pub(super) fn preview_panel(
         panel_menu::timeline_panel_menu_button(&mut button_ui, ctx, editor_ui, panel_menu_size);
     }
     preview_rect
+        .map(|rect| rect.intersect(ui.max_rect()))
+        .filter(|r| r.is_positive() && r.width() >= 40.0 && r.height() >= 40.0)
 }
 
 fn preview_fullscreen_button_size(compact_controls: bool) -> egui::Vec2 {
@@ -3065,7 +3693,7 @@ pub(super) fn transport_controls(
             0.0
         }
         + item_spacing * if show_panel_menu { 3.0 } else { 2.0 };
-    let minimum_slider_width = if compact_controls { 0.0 } else { 48.0 };
+    let minimum_slider_width = if compact_controls { 60.0 } else { 120.0 };
     let slider_width =
         (control_width - left_control_width - right_control_width).max(minimum_slider_width);
     let transport_response = ui.allocate_ui_with_layout(
@@ -3107,6 +3735,52 @@ pub(super) fn transport_controls(
                 workspace.composition.set_playhead_us(0);
                 workspace.current_time_seconds = 0.0;
             }
+            if !compact_controls {
+                let frame_dur = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .map_or(1.0 / 30.0, |c| {
+                        if c.fps_den > 0 {
+                            c.fps_den as f64 / c.fps_num.max(1) as f64
+                        } else {
+                            1.0 / 30.0
+                        }
+                    });
+                let prev_resp = ui
+                    .add_sized(
+                        egui::vec2(button_size.x * 0.7, button_size.y),
+                        egui::Button::new("⏮"),
+                    )
+                    .on_hover_text("Image précédente");
+                if prev_resp.clicked() {
+                    let new_time = (workspace.composition.playhead_us as f64 / 1_000_000.0
+                        - frame_dur)
+                        .max(0.0);
+                    workspace.composition.set_playhead_us(
+                        (new_time * 1_000_000.0).round() as i64,
+                    );
+                    workspace.current_time_seconds = new_time;
+                    let _ = workspace.player.command("seek", Some(new_time));
+                }
+                let next_resp = ui
+                    .add_sized(
+                        egui::vec2(button_size.x * 0.7, button_size.y),
+                        egui::Button::new("⏭"),
+                    )
+                    .on_hover_text("Image suivante");
+                if next_resp.clicked() {
+                    let dur = duration_seconds;
+                    let new_time = (workspace.composition.playhead_us as f64 / 1_000_000.0
+                        + frame_dur)
+                        .min(dur);
+                    workspace.composition.set_playhead_us(
+                        (new_time * 1_000_000.0).round() as i64,
+                    );
+                    workspace.current_time_seconds = new_time;
+                    let _ = workspace.player.command("seek", Some(new_time));
+                }
+            }
             let mut seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
             ui.spacing_mut().slider_width = slider_width;
             let response = ui.add_sized(
@@ -3141,7 +3815,30 @@ pub(super) fn transport_controls(
     if workspace.is_playing {
         ctx.request_repaint_after(Duration::from_millis(33));
     }
-    transport_response.response.rect
+    let transport_rect = transport_response.response.rect;
+    let left_control_width = button_size.x * 2.0 + item_spacing * 2.0;
+    let slider_left = transport_rect.left() + left_control_width;
+    if duration_seconds > 0.01 && slider_width > 20.0 {
+        let passages = workspace
+            .composition
+            .active
+            .as_ref()
+            .map(|c| c.text_audio.passages.clone())
+            .unwrap_or_default();
+        let painter = ui.painter_at(transport_rect);
+        for passage in &passages {
+            let t = passage.start_us as f64 / 1_000_000.0;
+            let x = slider_left + (t / duration_seconds) as f32 * slider_width;
+            if x >= slider_left && x <= slider_left + slider_width {
+                let rail_y = transport_rect.center().y;
+                painter.line_segment(
+                    [egui::pos2(x, rail_y - 4.0), egui::pos2(x, rail_y + 4.0)],
+                    egui::Stroke::new(1.5, CLIP_TEXT_HEAD),
+                );
+            }
+        }
+    }
+    transport_rect
 }
 
 fn inspector_panel(
@@ -3227,36 +3924,44 @@ fn inspector_panel(
                     egui::Stroke::new(1.0, SEPARATOR),
                 );
                 header.horizontal(|ui| {
+                    let multi_count = workspace.composition.selected_clip_ids.len();
+                    let inspector_title = if multi_count > 1 {
+                        format!("Inspecteur · {multi_count} éléments")
+                    } else {
+                        "Inspecteur".to_owned()
+                    };
                     ui.label(
-                        egui::RichText::new("Inspecteur")
+                        egui::RichText::new(inspector_title)
                             .size(TEXT_PANEL_TITLE)
                             .strong()
                             .color(TEXT),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        share_button(
-                            ui,
-                            &mut editor_ui.context_share,
-                            ShareSurface::CompositionSelection,
-                            share_enabled,
-                            &share_label,
-                            move || {
-                                let composition = share_composition.as_ref().ok_or_else(|| {
-                                    "Aucun montage actif ne permet de partager la sélection."
-                                        .to_owned()
-                                })?;
-                                selection_payload(
-                                    project_title,
-                                    share_snapshot.as_ref(),
-                                    composition,
-                                    share_edit_revision,
-                                    share_dirty,
-                                    share_playhead_us,
-                                    fallback_clip_id.as_deref(),
-                                )
-                            },
-                        );
-                    });
+                    if editor_ui.view != EditingStudioView::MontageVideo {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            share_button(
+                                ui,
+                                &mut editor_ui.context_share,
+                                ShareSurface::CompositionSelection,
+                                share_enabled,
+                                &share_label,
+                                move || {
+                                    let composition = share_composition.as_ref().ok_or_else(|| {
+                                        "Aucun montage actif ne permet de partager la sélection."
+                                            .to_owned()
+                                    })?;
+                                    selection_payload(
+                                        project_title,
+                                        share_snapshot.as_ref(),
+                                        composition,
+                                        share_edit_revision,
+                                        share_dirty,
+                                        share_playhead_us,
+                                        fallback_clip_id.as_deref(),
+                                    )
+                                },
+                            );
+                        });
+                    }
                 });
             },
         );
@@ -3270,6 +3975,11 @@ fn inspector_panel(
             .id_salt("studio-composition-inspector")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if editor_ui.view == EditingStudioView::MontageVideo
+                    && matches!(clip_kind, Some(InspectorKind::Video | InspectorKind::Image))
+                {
+                    composition_clip_effects_inspector(ui, workspace);
+                }
                 let show_pause_panel = matches!(
                     editor_ui.view,
                     EditingStudioView::Timeline | EditingStudioView::MontageVideo
@@ -3277,54 +3987,77 @@ fn inspector_panel(
                 if show_pause_panel && !matches!(clip_kind, Some(InspectorKind::Video)) {
                     super::editing_studio_pause_ui::pause_review_panel(ui, workspace);
                 }
-                match clip_kind {
-                    Some(InspectorKind::Text) => edit_selected_text(ui, workspace),
-                    Some(InspectorKind::Audio) => edit_selected_audio(ui, ctx, workspace),
-                    Some(InspectorKind::Video) => super::editing_studio_rush_ui::video_inspector(
-                        ui,
-                        workspace,
-                        !composition_layers && editor_ui.view == EditingStudioView::MontageVideo,
-                        show_pause_panel,
-                    ),
-                    Some(InspectorKind::Image) => edit_selected_image(ui, ctx, workspace),
-                    None => {
-                        ui.label(
-                            "Sélectionne un élément dans la piste pour régler ses propriétés.",
-                        );
-                        ui.add_space(8.0);
-                        if let Some(composition) = &workspace.composition.active {
-                            let media_count = composition
-                                .video_clips
+                if workspace.composition.selected_clip_ids.len() > 1 {
+                    let selected_ids: Vec<String> = workspace
+                        .composition
+                        .selected_clip_ids
+                        .iter()
+                        .cloned()
+                        .collect();
+                    let all_text = workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .is_some_and(|composition| {
+                            selected_ids
                                 .iter()
-                                .map(|clip| clip.asset_id.as_str())
-                                .chain(
-                                    composition
-                                        .image_clips
-                                        .iter()
-                                        .map(|clip| clip.asset_id.as_str()),
-                                )
-                                .chain(
-                                    composition
-                                        .audio_clips
-                                        .iter()
-                                        .map(|clip| clip.asset_id.as_str()),
-                                )
-                                .collect::<HashSet<_>>()
-                                .len();
-                            ui.small(format!(
-                                "{} médias utilisés · {} éléments",
-                                media_count,
-                                composition.video_clips.len()
-                                    + composition.image_clips.len()
-                                    + composition.text_clips.len()
-                                    + composition.audio_clips.len()
-                            ));
-                            ui.small(format!(
-                                "{} × {} · {} i/s",
-                                composition.width,
-                                composition.height,
-                                composition.fps_num / composition.fps_den.max(1)
-                            ));
+                                .all(|id| composition.text_clips.iter().any(|c| &c.clip_id == id))
+                        });
+                    if all_text {
+                        edit_selected_text_multi(ui, workspace, &selected_ids);
+                    } else {
+                        edit_selected_multi_summary(ui, workspace, &selected_ids);
+                    }
+                } else {
+                    match clip_kind {
+                        Some(InspectorKind::Text) => edit_selected_text(ui, workspace),
+                        Some(InspectorKind::Audio) => edit_selected_audio(ui, ctx, workspace),
+                        Some(InspectorKind::Video) => super::editing_studio_rush_ui::video_inspector(
+                            ui,
+                            workspace,
+                            !composition_layers && editor_ui.view == EditingStudioView::MontageVideo,
+                            show_pause_panel,
+                        ),
+                        Some(InspectorKind::Image) => edit_selected_image(ui, ctx, workspace),
+                        None => {
+                            ui.label(
+                                "Sélectionne un élément dans la piste pour régler ses propriétés.",
+                            );
+                            ui.add_space(8.0);
+                            if let Some(composition) = &workspace.composition.active {
+                                let media_count = composition
+                                    .video_clips
+                                    .iter()
+                                    .map(|clip| clip.asset_id.as_str())
+                                    .chain(
+                                        composition
+                                            .image_clips
+                                            .iter()
+                                            .map(|clip| clip.asset_id.as_str()),
+                                    )
+                                    .chain(
+                                        composition
+                                            .audio_clips
+                                            .iter()
+                                            .map(|clip| clip.asset_id.as_str()),
+                                    )
+                                    .collect::<HashSet<_>>()
+                                    .len();
+                                ui.small(format!(
+                                    "{} médias utilisés · {} éléments",
+                                    media_count,
+                                    composition.video_clips.len()
+                                        + composition.image_clips.len()
+                                        + composition.text_clips.len()
+                                        + composition.audio_clips.len()
+                                ));
+                                ui.small(format!(
+                                    "{} × {} · {} i/s",
+                                    composition.width,
+                                    composition.height,
+                                    composition.fps_num / composition.fps_den.max(1)
+                                ));
+                            }
                         }
                     }
                 }
@@ -3595,6 +4328,254 @@ fn edit_selected_text(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     });
     if track_locked {
         ui.small("Piste verrouillée : déverrouille-la pour modifier ce clip.");
+    }
+}
+
+fn edit_selected_text_multi(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    selected_ids: &[String],
+) {
+    let Some(composition) = workspace.composition.active.as_ref() else {
+        return;
+    };
+    let clips: Vec<TextClip> = composition
+        .text_clips
+        .iter()
+        .filter(|clip| selected_ids.contains(&clip.clip_id))
+        .cloned()
+        .collect();
+    if clips.is_empty() {
+        return;
+    }
+    let any_track_locked = clips
+        .iter()
+        .any(|clip| composition.track_is_locked(&clip.track_id));
+
+    ui.label(
+        egui::RichText::new(format!("TEXTE À L’ÉCRAN ({} CLIPS)", clips.len()))
+            .small()
+            .strong(),
+    );
+    ui.add_space(6.0);
+
+    ui.add_enabled_ui(!any_track_locked, |ui| {
+        let mut text_label = format!("[ Textes multiples · {} phrases distinctes ]", clips.len());
+        ui.label("Texte");
+        ui.add_enabled(
+            false,
+            egui::TextEdit::multiline(&mut text_label).desired_rows(2),
+        );
+        ui.small("🔒 Chaque clip conserve son texte individuel.");
+        ui.add_space(6.0);
+
+        let min_start = clips.iter().map(|c| c.start_us).min().unwrap_or(0);
+        let max_end = clips
+            .iter()
+            .map(|c| c.start_us.saturating_add(c.duration_us))
+            .max()
+            .unwrap_or(0);
+        let span_seconds = (max_end.saturating_sub(min_start)) as f64 / 1_000_000.0;
+        let start_seconds = min_start as f64 / 1_000_000.0;
+        ui.horizontal(|ui| {
+            ui.label("Début premier clip");
+            ui.monospace(format_timestamp(start_seconds));
+        });
+        ui.horizontal(|ui| {
+            ui.label("Étendue totale");
+            ui.monospace(format_timestamp(span_seconds));
+        });
+        ui.add_space(6.0);
+
+        let mut changed_size = None;
+        let mut changed_color = None;
+        let mut changed_alignment = None;
+        let mut changed_pos = None;
+        let mut changed_bold = None;
+
+        let all_same_size = clips
+            .windows(2)
+            .all(|w| (w[0].font_size_px - w[1].font_size_px).abs() < 0.1);
+        let mut size = clips[0].font_size_px;
+        ui.horizontal(|ui| {
+            ui.label("Taille");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut size)
+                        .range(8.0..=512.0)
+                        .speed(1.0)
+                        .suffix(" px"),
+                )
+                .changed()
+            {
+                changed_size = Some(size);
+            }
+            if !all_same_size && changed_size.is_none() {
+                ui.small("(variées)");
+            }
+        });
+
+        let all_same_color = clips.windows(2).all(|w| w[0].color_hex == w[1].color_hex);
+        let rgb =
+            crate::editing_studio::parse_color(&clips[0].color_hex).unwrap_or([255, 255, 255]);
+        let mut color = color_from_rgb(rgb);
+        ui.horizontal(|ui| {
+            ui.label("Couleur");
+            if ui.color_edit_button_srgba(&mut color).changed() {
+                changed_color =
+                    Some(format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b()));
+            }
+            if !all_same_color && changed_color.is_none() {
+                ui.small("(variées)");
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Alignement");
+            for (alignment, label) in [
+                (TextAlignment::Left, "Gauche"),
+                (TextAlignment::Center, "Centre"),
+                (TextAlignment::Right, "Droite"),
+            ] {
+                let all_match = clips.iter().all(|c| c.alignment == alignment);
+                if ui.selectable_label(all_match, label).clicked() {
+                    changed_alignment = Some(alignment);
+                }
+            }
+        });
+
+        let mut x_percent = clips[0].x_percent;
+        let mut y_percent = clips[0].y_percent;
+        ui.horizontal(|ui| {
+            ui.label("Position");
+            let mut pos_changed = false;
+            pos_changed |= ui
+                .add(
+                    egui::DragValue::new(&mut x_percent)
+                        .range(0.0..=100.0)
+                        .speed(0.5)
+                        .suffix(" % X"),
+                )
+                .changed();
+            pos_changed |= ui
+                .add(
+                    egui::DragValue::new(&mut y_percent)
+                        .range(0.0..=100.0)
+                        .speed(0.5)
+                        .suffix(" % Y"),
+                )
+                .changed();
+            if pos_changed {
+                changed_pos = Some((x_percent, y_percent));
+            }
+        });
+
+        let all_bold = clips.iter().all(|c| c.bold);
+        let mut bold = all_bold;
+        if ui.checkbox(&mut bold, "Gras").changed() {
+            changed_bold = Some(bold);
+        }
+
+        let any_change = changed_size.is_some()
+            || changed_color.is_some()
+            || changed_alignment.is_some()
+            || changed_pos.is_some()
+            || changed_bold.is_some();
+
+        if any_change {
+            workspace
+                .composition
+                .snapshot_undo_coalesced("text:batch_styling");
+            if let Some(active) = &mut workspace.composition.active {
+                for clip in &mut active.text_clips {
+                    if selected_ids.contains(&clip.clip_id) {
+                        if let Some(size) = changed_size {
+                            clip.font_size_px = size;
+                        }
+                        if let Some(ref color) = changed_color {
+                            clip.color_hex = color.clone();
+                        }
+                        if let Some(alignment) = changed_alignment {
+                            clip.alignment = alignment;
+                        }
+                        if let Some((x, y)) = changed_pos {
+                            clip.x_percent = x;
+                            clip.y_percent = y;
+                        }
+                        if let Some(bold) = changed_bold {
+                            clip.bold = bold;
+                        }
+                    }
+                }
+            }
+            workspace.composition.mark_changed();
+        }
+
+        ui.add_space(12.0);
+        let delete_btn = egui::Button::new(
+            egui::RichText::new(format!("Supprimer les {} clips sélectionnés", clips.len()))
+                .color(ERROR),
+        );
+        if ui.add(delete_btn).clicked() {
+            workspace.composition.remove_selected();
+        }
+    });
+
+    if any_track_locked {
+        ui.add_space(4.0);
+        ui.small("Certains clips sélectionnés se trouvent sur une piste verrouillée.");
+    }
+}
+
+fn edit_selected_multi_summary(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    selected_ids: &[String],
+) {
+    let Some(composition) = workspace.composition.active.as_ref() else {
+        return;
+    };
+    let mut text_count = 0;
+    let mut video_count = 0;
+    let mut image_count = 0;
+    let mut audio_count = 0;
+    for id in selected_ids {
+        if composition.text_clips.iter().any(|c| &c.clip_id == id) {
+            text_count += 1;
+        } else if composition.video_clips.iter().any(|c| &c.clip_id == id) {
+            video_count += 1;
+        } else if composition.image_clips.iter().any(|c| &c.clip_id == id) {
+            image_count += 1;
+        } else if composition.audio_clips.iter().any(|c| &c.clip_id == id) {
+            audio_count += 1;
+        }
+    }
+    ui.label(
+        egui::RichText::new(format!("SÉLECTION MULTIPLE ({} ÉLÉMENTS)", selected_ids.len()))
+            .small()
+            .strong(),
+    );
+    ui.add_space(8.0);
+    ui.label("Éléments inclus :");
+    if text_count > 0 {
+        ui.label(format!("• {text_count} clip(s) texte"));
+    }
+    if video_count > 0 {
+        ui.label(format!("• {video_count} clip(s) vidéo"));
+    }
+    if image_count > 0 {
+        ui.label(format!("• {image_count} clip(s) image"));
+    }
+    if audio_count > 0 {
+        ui.label(format!("• {audio_count} clip(s) audio"));
+    }
+    ui.add_space(12.0);
+    let delete_btn = egui::Button::new(
+        egui::RichText::new(format!("Supprimer les {} éléments sélectionnés", selected_ids.len()))
+            .color(ERROR),
+    );
+    if ui.add(delete_btn).clicked() {
+        workspace.composition.remove_selected();
     }
 }
 
@@ -4721,6 +5702,10 @@ fn paint_timeline(
                     row: track_row(track_layout, &clip.track_id),
                     fill: CLIP_VIDEO_BODY,
                     kind: TimelineClipKind::Video,
+                    effect_count: composition
+                        .clip_effects
+                        .get(&clip.clip_id)
+                        .map_or(0, Vec::len),
                     media: asset.map(|asset| TimelineClipMedia::Video {
                         asset_id: asset.asset_id.clone(),
                         path: asset.path.clone(),
@@ -4741,6 +5726,10 @@ fn paint_timeline(
                     row: track_row(track_layout, &clip.track_id),
                     fill: CLIP_IMAGE_BODY,
                     kind: TimelineClipKind::Image,
+                    effect_count: composition
+                        .clip_effects
+                        .get(&clip.clip_id)
+                        .map_or(0, Vec::len),
                     media: asset.map(|asset| TimelineClipMedia::Image {
                         asset_id: asset.asset_id.clone(),
                         path: asset.path.clone(),
@@ -4756,6 +5745,7 @@ fn paint_timeline(
                 row: track_row(track_layout, &clip.track_id),
                 fill: CLIP_TEXT_BODY,
                 kind: TimelineClipKind::Text,
+                effect_count: 0,
                 media: None,
             }));
             clips.extend(composition.audio_clips.iter().map(|clip| {
@@ -4769,6 +5759,7 @@ fn paint_timeline(
                     row: track_row(track_layout, &clip.track_id),
                     fill: CLIP_AUDIO_BODY,
                     kind: TimelineClipKind::Audio,
+                    effect_count: 0,
                     media: asset.map(|asset| TimelineClipMedia::Audio {
                         asset_id: asset.asset_id.clone(),
                         waveform_path: asset.waveform_path.clone(),
@@ -4778,6 +5769,9 @@ fn paint_timeline(
             clips
         })
         .unwrap_or_default();
+
+    let mut rendered_clip_rects: Vec<(String, egui::Rect)> = Vec::new();
+    let mut any_clip_interacted = false;
 
     for clip in clips {
         let narrative_sequence = workspace
@@ -4806,6 +5800,7 @@ fn paint_timeline(
             egui::pos2(left, top),
             egui::pos2(right.max(left + 6.0), top + row_height - 6.0),
         );
+        rendered_clip_rects.push((clip.id.clone(), clip_rect));
         #[cfg(test)]
         ctx.data_mut(|data| {
             data.insert_temp(
@@ -4826,7 +5821,10 @@ fn paint_timeline(
                 egui::Sense::click_and_drag()
             },
         );
-        let selected = workspace.composition.selected_clip_id.as_deref() == Some(clip.id.as_str());
+        if response.clicked() || response.drag_started() || response.dragged() {
+            any_clip_interacted = true;
+        }
+        let selected = workspace.composition.is_clip_selected(&clip.id);
         let track_visible = track_layout.get(clip.row).is_none_or(|track| track.visible);
         let share_target_index = if share_mode {
             share_selection::selection_clip_target_index(&share_targets, &clip.id)
@@ -4845,7 +5843,9 @@ fn paint_timeline(
             clip_rect,
             egui::CornerRadius::same(RADIUS_CLIP),
             egui::Stroke::new(
-                if share_target_index.is_some() {
+                if selected {
+                    2.5
+                } else if share_target_index.is_some() {
                     2.0
                 } else {
                     1.0
@@ -5015,13 +6015,47 @@ fn paint_timeline(
             egui::CornerRadius::ZERO,
             egui::Color32::from_rgba_unmultiplied(7, 15, 18, 220),
         );
-        clip_painter.with_clip_rect(label_band).text(
+        let effect_badge =
+            (clip.effect_count > 0 && share_target_index.is_none() && clip_rect.width() >= 50.0)
+                .then(|| {
+                    egui::Rect::from_min_size(
+                        egui::pos2(clip_rect.right() - 43.0, clip_rect.top() + 5.0),
+                        egui::vec2(40.0, 15.0),
+                    )
+                });
+        let label_clip = effect_badge.map_or(label_band, |badge| {
+            egui::Rect::from_min_max(
+                label_band.min,
+                egui::pos2(badge.left() - 2.0, label_band.bottom()),
+            )
+        });
+        clip_painter.with_clip_rect(label_clip).text(
             label_band.left_top() + egui::vec2(5.0, 2.0),
             egui::Align2::LEFT_TOP,
             format!("{} · {}", clip.kind_label, clip.label),
             ui_font(ui.ctx(), TEXT_SMALL),
             if track_visible { TEXT } else { TEXT_MUTED },
         );
+        if let Some(badge_rect) = effect_badge {
+            clip_painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(2),
+                egui::Color32::from_rgb(19, 55, 58),
+            );
+            clip_painter.rect_stroke(
+                badge_rect,
+                egui::CornerRadius::same(2),
+                egui::Stroke::new(1.0, ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            clip_painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("FX · {}", clip.effect_count),
+                egui::FontId::proportional(8.0),
+                ACCENT,
+            );
+        }
         if let Some(target_index) = share_target_index {
             let badge_rect = egui::Rect::from_min_size(
                 egui::pos2(
@@ -5044,7 +6078,9 @@ fn paint_timeline(
             clip_rect,
             egui::CornerRadius::same(RADIUS_CLIP),
             egui::Stroke::new(
-                if share_target_index.is_some() {
+                if selected {
+                    2.5
+                } else if share_target_index.is_some() {
                     2.0
                 } else {
                     1.0
@@ -5085,10 +6121,16 @@ fn paint_timeline(
             }
             super::editing_studio_ab_ui::select_timeline_clip(ab_assembly, workspace, &clip.id);
         } else if response.clicked() {
+            let ctrl_held = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            let shift_held = ui.input(|i| i.modifiers.shift);
             if let Some(track) = track_layout.get(clip.row) {
                 workspace.composition.select_track(&track.track_id);
             }
-            workspace.composition.select_timeline_clip(&clip.id);
+            if ctrl_held || shift_held {
+                workspace.composition.toggle_clip_selection(&clip.id);
+            } else {
+                workspace.composition.select_timeline_clip(&clip.id);
+            }
             if let Some(position) = response.interact_pointer_pos() {
                 super::editing_studio_rush_ui::seek(
                     workspace,
@@ -5578,12 +6620,51 @@ fn paint_timeline(
     }
     if !share_mode
         && !ab_mode
+        && !any_clip_interacted
         && (background_response.clicked() || background_response.dragged())
         && let Some(position) = background_response.interact_pointer_pos()
         && position.x >= timeline_left
     {
-        let seconds = start + (position.x - timeline_left) as f64 / px_per_second;
-        super::editing_studio_rush_ui::seek(workspace, seconds);
+        let press_origin = ctx
+            .input(|i| i.pointer.press_origin())
+            .or_else(|| background_response.interact_pointer_pos());
+        let is_drag = background_response.dragged()
+            && press_origin.is_some_and(|origin| (position - origin).length() > 4.0);
+
+        if is_drag {
+            if let Some(origin) = press_origin {
+                let marquee_rect = egui::Rect::from_two_pos(origin, position);
+                painter.rect_filled(
+                    marquee_rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(13, 166, 143, 40),
+                );
+                painter.rect_stroke(
+                    marquee_rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Stroke::new(1.5, ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                let ctrl_or_shift =
+                    ctx.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+                let mut hit_ids: std::collections::HashSet<String> = rendered_clip_rects
+                    .iter()
+                    .filter(|(_, clip_r)| marquee_rect.intersects(*clip_r))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                if ctrl_or_shift {
+                    hit_ids.extend(workspace.composition.selected_clip_ids.iter().cloned());
+                }
+                workspace.composition.set_selected_clips(hit_ids);
+                ctx.request_repaint();
+            }
+        } else if background_response.clicked() {
+            if !ctx.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift) {
+                workspace.composition.clear_clip_selection();
+            }
+            let seconds = start + (position.x - timeline_left) as f64 / px_per_second;
+            super::editing_studio_rush_ui::seek(workspace, seconds);
+        }
     }
     if ui.rect_contains_pointer(rect) {
         let (scroll, ctrl, position, zoom_delta) = ctx.input(|input| {
@@ -5667,6 +6748,7 @@ struct TimelineClip {
     row: usize,
     fill: egui::Color32,
     kind: TimelineClipKind,
+    effect_count: usize,
     media: Option<TimelineClipMedia>,
 }
 
@@ -6931,5 +8013,30 @@ mod sequence_drag_tests {
         );
 
         assert_eq!(workspace.composition.active.as_ref(), Some(&before));
+    }
+
+    #[test]
+    fn composition_workspace_panel_skills_tab_renders_without_panic() {
+        let mut workspace = drag_test_workspace(false);
+        let ctx = egui::Context::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        editor_ui.composition_panel = EditingStudioCompositionPanel::Skills;
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                composition_workspace_panel(
+                    ui,
+                    ctx,
+                    &mut workspace,
+                    &mut editor_ui,
+                    false,
+                    false,
+                    true,
+                );
+            });
+        });
+        assert_eq!(
+            editor_ui.composition_panel,
+            EditingStudioCompositionPanel::Skills
+        );
     }
 }

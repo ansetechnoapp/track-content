@@ -42,26 +42,52 @@ test("les scripts vocaux suivent le port configuré de l’application Desktop",
   }
 });
 
-test("Henri est ajouté comme option sans retirer les deux voix existantes", async () => {
+test("Henri reste interdit mais conserve son mapping Edge TTS brut", async () => {
   const [panel, server, voiceCatalog] = await Promise.all([
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/tts-voice-catalog.mjs", import.meta.url), "utf8"),
   ]);
 
-  assert.match(panel, /type TtsVoice = "male" \| "female" \| "henri"/);
+  assert.match(panel, /type TtsVoice = "male" \| "female" \| "denise" \| "ariane" \| "charline"/);
   assert.match(panel, /value: "male", label: "Masculine"/);
   assert.match(panel, /value: "female", label: "Féminine"/);
-  assert.match(panel, /value: "henri", label: "Henri"/);
-  assert.match(panel, /Henri reste une option séparée/);
+  assert.match(panel, /value: "denise", label: "Denise"/);
+  assert.match(panel, /value: "ariane", label: "Ariane"/);
+  assert.match(panel, /value: "charline", label: "Charline"/);
+  assert.doesNotMatch(panel, /value: "henri"/);
   assert.match(server, /from "\.\/tts-voice-catalog\.mjs"/);
-  assert.match(voiceCatalog, /henri: \{ id: "fr-FR-HenriNeural", label: "Voix masculine · Henri" \}/);
-  assert.match(voiceCatalog, /export const TTS_VOICE_KEYS = new Set\(\["male", "female", "henri"\]\)/);
-  assert.match(server, /voiceKey === "henri" && detection\.language !== "fr"/);
+  assert.match(voiceCatalog, /TTS_FORBIDDEN_VOICE_KEYS = new Set\(\["henri"\]\)/);
+  assert.match(voiceCatalog, /"fr-FR-HenriNeural"/);
+  assert.match(voiceCatalog, /TTS_FORBIDDEN_VOICE_IDS/);
 
-  const { resolveTtsVoice } = await import("../tools/tts-voice-catalog.mjs");
-  assert.equal(resolveTtsVoice("henri", "fr", "Bonjour").id, "fr-FR-HenriNeural");
-  assert.throws(() => resolveTtsVoice("henri", "en", "Hello"), /uniquement pour le français/u);
+  const { resolveTtsVoice, TTS_ALLOWED_VOICES } = await import("../tools/tts-voice-catalog.mjs");
+  assert.equal(TTS_ALLOWED_VOICES.length, 15);
+  assert.throws(() => resolveTtsVoice("henri", "fr", "Bonjour"), /Voix invalide/);
+  assert.equal(resolveTtsVoice("denise", "fr", "Bonjour").id, "fr-FR-DeniseNeural");
+  assert.throws(() => resolveTtsVoice("denise", "en", "Hello"), /uniquement pour le français/u);
+
+  // Vérification des 15 résolutions voix/langue
+  const test15 = [
+    ["male", "fr", "fr-FR-RemyMultilingualNeural"],
+    ["female", "fr", "fr-FR-VivienneMultilingualNeural"],
+    ["denise", "fr", "fr-FR-DeniseNeural"],
+    ["ariane", "fr", "fr-CH-ArianeNeural"],
+    ["charline", "fr", "fr-BE-CharlineNeural"],
+    ["male", "en", "en-US-AndrewMultilingualNeural"],
+    ["female", "en", "en-US-AvaMultilingualNeural"],
+    ["male", "es", "es-ES-AlvaroNeural"],
+    ["female", "es", "es-ES-ElviraNeural"],
+    ["male", "it", "it-IT-GiuseppeMultilingualNeural"],
+    ["female", "it", "it-IT-IsabellaNeural"],
+    ["male", "de", "de-DE-FlorianMultilingualNeural"],
+    ["female", "de", "de-DE-SeraphinaMultilingualNeural"],
+    ["male", "pt", "pt-BR-AntonioNeural"],
+    ["female", "pt", "pt-BR-FranciscaNeural"],
+  ];
+  for (const [voice, lang, expectedId] of test15) {
+    assert.equal(resolveTtsVoice(voice, lang, "Texte").id, expectedId);
+  }
 });
 
 test("la narration complète expose un audit du texte et un téléchargement fiable", async () => {
@@ -144,7 +170,7 @@ test("la voix par défaut du projet est Vivienne et vient d’un propriétaire u
   assert.match(panel, /import \{ TTS_DEFAULT_VOICE_KEY \} from "\.\.\/\.\.\/tools\/tts-voice-catalog\.mjs"/);
   assert.match(panel, /useState<TtsVoice>\(TTS_DEFAULT_VOICE_KEY\)/);
   assert.match(auditions, /args\.get\("--voices"\) \|\| TTS_DEFAULT_VOICE_KEY/);
-  assert.match(registry, /--manifest <manifest\.json> \[--voices <all\|male\|female\|henri>\]/);
+  assert.match(registry, /--manifest <manifest\.json> \[--voices <all\|male\|female\|denise\|ariane\|charline>\]/);
 
   const { resolveTtsVoice } = await import("../tools/tts-voice-catalog.mjs");
   assert.equal(resolveTtsVoice("", "fr", "Bonjour tout le monde").id, "fr-FR-VivienneMultilingualNeural");

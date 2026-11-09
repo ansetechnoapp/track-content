@@ -182,6 +182,17 @@ export function makeSceneHtml(prepared, assetUrl) {
   const sortedLayers = [...prepared.layers].filter((layer) => layer.visible).sort((left, right) =>
     left.trackIndex - right.trackIndex || kindOrder[left.kind] - kindOrder[right.kind] || left.order - right.order);
   const timelineLayers = [];
+  const cssFilterForEffects = (effects) => (effects || [])
+    .filter((effect) => effect.enabled !== false && Number(effect.intensity) > 0)
+    .map((effect) => {
+      const intensity = Number(effect.intensity);
+      if (effect.kind === "grayscale") return `grayscale(${(intensity * 100).toFixed(2)}%)`;
+      if (effect.kind === "sepia") return `sepia(${(intensity * 100).toFixed(2)}%)`;
+      if (effect.kind === "gaussian_blur") return `blur(${(intensity * 12).toFixed(2)}px)`;
+      return "";
+    })
+    .filter(Boolean)
+    .join(" ");
   let trackIndex = 0;
   const markup = sortedLayers.map((layer) => {
     const renderStartUs = Math.max(layer.startUs, prepared.range.startUs);
@@ -192,13 +203,15 @@ export function makeSceneHtml(prepared, assetUrl) {
     const zIndex = htmlTrack;
     const timelineId = layer.kind === "video" ? layer.clipId + "-motion-wrapper" : layer.clipId;
     const base = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1 };
+    const filter = cssFilterForEffects(layer.effects);
     if (layer.kind === "video") base.transform = "";
     let html = "";
     if (layer.kind === "image") {
       html = "<img id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" src=\""
         + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;left:50%;top:50%;"
-        + "width:100%;height:100%;object-fit:contain;z-index:" + zIndex + "\">";
+        + "width:100%;height:100%;object-fit:contain;z-index:" + zIndex
+        + (filter ? ";filter:" + filter : "") + "\">";
     } else if (layer.kind === "video") {
       const mediaStart = seconds(layer.sourceInUs + renderStartUs - layer.startUs);
       const fitMode = layer.fitMode === "cover" ? "cover" : "contain";
@@ -206,7 +219,8 @@ export function makeSceneHtml(prepared, assetUrl) {
         + "<video id=\"" + escapeHtml(layer.clipId) + "\" data-start=\"" + timing.start + "\" data-duration=\""
         + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-media-start=\"" + mediaStart
         + "\" data-volume=\"0\" src=\"" + escapeHtml(assetUrl(layer.assetId))
-        + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:" + fitMode + "\"></video></div>";
+        + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:" + fitMode
+        + (filter ? ";filter:" + filter : "") + "\"></video></div>";
     } else if (layer.kind === "text") {
       const tokenCount = String(layer.text).match(/\S+/gu)?.length || 0;
       const tokens = (layer.tokens || []).slice(0, tokenCount);

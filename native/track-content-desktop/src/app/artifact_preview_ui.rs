@@ -1,15 +1,15 @@
-//! Artifact jobs, playback, previews, and stickman exports.
+//! Artifact jobs, playback, and previews.
 
 use super::{
     ArtifactAction, ArtifactOutput, ArtifactRecord, Command, ComparisonProbeTarget, Duration,
-    OpenOptions, PathBuf, Read, RightPanelTab, STICKMAN_PREVIEW_FPS, STICKMAN_PREVIEW_HEIGHT,
-    STICKMAN_PREVIEW_WIDTH, Stdio, StickmanFrameMessage, StickmanPlayer, TrackContentApp,
-    TryRecvError, Write, artifact_preview_duration_ms, egui, local_desktop_artifact_path, mpsc,
-    read_stickman_rgba_frame,
+    PathBuf, Read, RightPanelTab, Stdio, TrackContentApp, TryRecvError,
+    VIDEO_PREVIEW_FPS, VIDEO_PREVIEW_HEIGHT, VIDEO_PREVIEW_WIDTH, VideoFrameMessage,
+    VideoPreviewPlayer, artifact_preview_duration_ms, egui, local_desktop_artifact_path,
+    mpsc, read_video_rgba_frame,
 };
 use std::sync::mpsc::Receiver;
 
-const STICKMAN_MAX_STDERR_BYTES: usize = 64 * 1024;
+const VIDEO_MAX_STDERR_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
 pub(super) struct ArtifactIoState {
@@ -65,16 +65,9 @@ enum ArtifactIoTask {
         artifact: ArtifactRecord,
         reveal: bool,
     },
-    OpenPath {
-        path: PathBuf,
-        reveal: bool,
-        label: String,
-    },
-    ExportStickman(StickmanExportKind),
     PreparePlayback {
         target: PreviewPlayerTarget,
         source_path: Option<PathBuf>,
-        built_in_preview: bool,
         video_generation: u64,
         realtime: bool,
         duration_ms: u64,
@@ -86,19 +79,8 @@ enum ArtifactIoTask {
 }
 
 #[derive(Clone)]
-enum StickmanExportKind {
-    Video,
-    Manifest,
-    Pose(u8),
-    Bundle,
-}
-
 enum ArtifactIoOutput {
     Message(String),
-    ExportedStickman {
-        paths: Vec<PathBuf>,
-        root: PathBuf,
-    },
     PreparedPlayback {
         source_path: PathBuf,
         executable: PathBuf,
@@ -113,7 +95,7 @@ enum ArtifactIoOutput {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PreviewPlayerTarget {
-    Stickman,
+    ArtifactPreview,
     MediaViewer,
 }
 
@@ -325,24 +307,6 @@ impl TrackContentApp {
                         self.artifacts.io.status = Some(Ok(message));
                         self.artifacts.io.retry_request = None;
                     }
-                    Ok(ArtifactIoOutput::ExportedStickman { paths, root }) => {
-                        if current_project {
-                            self.artifacts.resource_path =
-                                paths.first().map(|path| path.display().to_string());
-                            self.shell.notice = Some(format!(
-                                "{} fichier(s) exporté(s) dans {}",
-                                paths.len(),
-                                root.display()
-                            ));
-                            self.shell.error = None;
-                        }
-                        self.artifacts.io.status = Some(Ok(format!(
-                            "{} fichier(s) exporté(s) dans {}",
-                            paths.len(),
-                            root.display()
-                        )));
-                        self.artifacts.io.retry_request = None;
-                    }
                     Ok(ArtifactIoOutput::PreparedPlayback {
                         source_path,
                         executable,
@@ -372,14 +336,6 @@ impl TrackContentApp {
                             ));
                             self.artifacts.io.retry_request = None;
                             return;
-                        }
-                        if matches!(target, PreviewPlayerTarget::Stickman)
-                            && let ArtifactIoTask::PreparePlayback {
-                                built_in_preview: true,
-                                ..
-                            } = &reply.request.task
-                        {
-                            self.stickman.stickman_player.source_path = Some(source_path.clone());
                         }
                         let (duration_ms, last_seek_ms, playhead_ms) = match &reply.request.task {
                             ArtifactIoTask::PreparePlayback {
@@ -479,18 +435,6 @@ impl TrackContentApp {
         }
     }
 
-    fn start_artifact_io_task_from_ui(&mut self, task: ArtifactIoTask) -> bool {
-        let Some(ctx) = self.artifacts.io.context.clone() else {
-            self.artifacts.io.status = Some(Err(
-                "Le contexte de l’interface n’est pas encore disponible pour lancer le worker."
-                    .to_owned(),
-            ));
-            self.artifacts.io.status_project_id = self.shell.project_id.clone();
-            return false;
-        };
-        self.start_artifact_io_task(task, &ctx)
-    }
-
     fn retry_artifact_job(&mut self) {
         let Some(request) = self.artifacts.io.retry_artifact_job.take() else {
             return;
@@ -516,27 +460,15 @@ impl TrackContentApp {
         if self.artifacts.io.video_generation != video_generation {
             return false;
         }
-        let ArtifactIoTask::PreparePlayback {
-            source_path,
-            built_in_preview,
-            ..
-        } = &request.task
-        else {
+        let ArtifactIoTask::PreparePlayback { source_path, .. } = &request.task else {
             return false;
         };
         match target {
-            PreviewPlayerTarget::Stickman => {
+            PreviewPlayerTarget::ArtifactPreview => {
                 if self.artifacts.io.video_artifact_id.as_deref() != artifact_id {
                     return false;
                 }
-                if *built_in_preview {
-                    self.stickman.stickman_player.external_video_path.is_none()
-                        && self.stickman.stickman_player.source_path.as_ref()
-                            == source_path.as_ref()
-                } else {
-                    self.stickman.stickman_player.external_video_path.as_ref()
-                        == source_path.as_ref()
-                }
+                self.artifacts.player.external_video_path.as_ref() == source_path.as_ref()
             }
             PreviewPlayerTarget::MediaViewer => {
                 media_generation == self.media_viewer.io.generation
@@ -600,10 +532,10 @@ impl TrackContentApp {
                     self.artifacts.io.video_generation =
                         self.artifacts.io.video_generation.wrapping_add(1).max(1);
                     self.artifacts.io.video_artifact_id = Some(artifact.artifact_id.clone());
-                    self.stop_stickman_player();
-                    self.stickman.stickman_player.external_video_path = None;
-                    self.stickman.stickman_player.external_duration_ms = None;
-                    self.stickman.stickman_player.texture = None;
+                    self.stop_artifact_video_player();
+                    self.artifacts.player.external_video_path = None;
+                    self.artifacts.player.external_duration_ms = None;
+                    self.artifacts.player.texture = None;
                     self.artifacts.video_preview_name = Some(artifact.name.clone());
                     self.artifacts.video_preview_project_id = artifact.project_id.clone();
                     self.artifacts.video_preview_loading = true;
@@ -686,19 +618,19 @@ impl TrackContentApp {
                     Err(reason)
                 }
                 Ok(ArtifactOutput::Video(path)) => {
-                    self.stop_stickman_player();
-                    self.stickman.stickman_player.external_video_path = Some(path);
-                    self.stickman.stickman_player.external_duration_ms =
+                    self.stop_artifact_video_player();
+                    self.artifacts.player.external_video_path = Some(path);
+                    self.artifacts.player.external_duration_ms =
                         Some(artifact_preview_duration_ms(&done.artifact));
-                    self.stickman.stickman_player.playhead_ms = 0;
-                    self.stickman.stickman_player.texture = None;
-                    self.stickman.stickman_player.error = None;
+                    self.artifacts.player.playhead_ms = 0;
+                    self.artifacts.player.texture = None;
+                    self.artifacts.player.error = None;
                     self.artifacts.video_preview_name = Some(done.artifact.name.clone());
                     self.artifacts.video_preview_project_id = done.artifact.project_id;
                     self.artifacts.video_preview_loading = false;
                     self.artifacts.video_preview_error = None;
                     self.activate_right_panel_tab(RightPanelTab::ArtifactPreview, ctx);
-                    self.start_video_player(PreviewPlayerTarget::Stickman, false, ctx);
+                    self.start_video_player(PreviewPlayerTarget::ArtifactPreview, false, ctx);
                     if done.artifact.tool_id == "comparison-preview" {
                         self.workspaces.comparison_tasks.preview_ref =
                             Some(done.artifact.storage_ref.clone());
@@ -842,16 +774,16 @@ impl TrackContentApp {
         if self.artifacts.video_preview_loading {
             self.artifacts.jobs.cancel();
         }
-        self.stop_stickman_player();
+        self.stop_artifact_video_player();
         self.artifacts.video_preview_name = None;
         self.artifacts.video_preview_project_id.clear();
         self.artifacts.video_preview_loading = false;
         self.artifacts.video_preview_error = None;
-        self.stickman.stickman_player.external_video_path = None;
-        self.stickman.stickman_player.external_duration_ms = None;
-        self.stickman.stickman_player.texture = None;
-        self.stickman.stickman_player.playhead_ms = 0;
-        self.stickman.stickman_player.error = None;
+        self.artifacts.player.external_video_path = None;
+        self.artifacts.player.external_duration_ms = None;
+        self.artifacts.player.texture = None;
+        self.artifacts.player.playhead_ms = 0;
+        self.artifacts.player.error = None;
         self.workspaces.comparison_tasks.preview_pending = None;
         self.workspaces.comparison_tasks.preview_ref = None;
         self.workspaces
@@ -878,10 +810,10 @@ impl TrackContentApp {
             ui.colored_label(crate::ui_theme::error(ui), error);
             return;
         }
-        let Some(_path) = self.stickman.stickman_player.external_video_path.as_ref() else {
+        let Some(_path) = self.artifacts.player.external_video_path.as_ref() else {
             return;
         };
-        let duration_ms = self.stickman.stickman_player.active_duration_ms();
+        let duration_ms = self.artifacts.player.active_duration_ms();
         ui.add_space(6.0);
         self.video_preview_controls(ui, &format!("Aperçu intégré · {name}"), duration_ms);
     }
@@ -1229,7 +1161,7 @@ impl TrackContentApp {
         title: &str,
         duration_ms: u64,
     ) {
-        self.video_preview_controls_for(ui, title, duration_ms, PreviewPlayerTarget::Stickman);
+        self.video_preview_controls_for(ui, title, duration_ms, PreviewPlayerTarget::ArtifactPreview);
     }
 
     pub(super) fn media_video_preview_controls(
@@ -1256,9 +1188,9 @@ impl TrackContentApp {
         let image_width = ui
             .available_width()
             .max(1.0)
-            .min(STICKMAN_PREVIEW_WIDTH as f32);
+            .min(VIDEO_PREVIEW_WIDTH as f32);
         let image_height =
-            image_width * STICKMAN_PREVIEW_HEIGHT as f32 / STICKMAN_PREVIEW_WIDTH as f32;
+            image_width * VIDEO_PREVIEW_HEIGHT as f32 / VIDEO_PREVIEW_WIDTH as f32;
         let details_side_by_side = ui.available_width() >= 430.0;
         let texture = player.texture.as_ref().map(|(_, texture)| texture.clone());
         let error = player.error.clone();
@@ -1282,7 +1214,7 @@ impl TrackContentApp {
                 "{seconds:.2} s / {:.2} s",
                 duration_ms as f64 / 1000.0
             ));
-            ui.label(format!("Aperçu à {} i/s", STICKMAN_PREVIEW_FPS));
+            ui.label(format!("Aperçu à {} i/s", VIDEO_PREVIEW_FPS));
             ui.label("Décodage local dans la fenêtre Desktop.");
             if let Some(error) = &error {
                 ui.colored_label(crate::ui_theme::error(ui), error);
@@ -1337,16 +1269,16 @@ impl TrackContentApp {
         }
     }
 
-    fn preview_player(&self, target: PreviewPlayerTarget) -> &StickmanPlayer {
+    fn preview_player(&self, target: PreviewPlayerTarget) -> &VideoPreviewPlayer {
         match target {
-            PreviewPlayerTarget::Stickman => &self.stickman.stickman_player,
+            PreviewPlayerTarget::ArtifactPreview => &self.artifacts.player,
             PreviewPlayerTarget::MediaViewer => &self.media_viewer.player,
         }
     }
 
-    fn preview_player_mut(&mut self, target: PreviewPlayerTarget) -> &mut StickmanPlayer {
+    fn preview_player_mut(&mut self, target: PreviewPlayerTarget) -> &mut VideoPreviewPlayer {
         match target {
-            PreviewPlayerTarget::Stickman => &mut self.stickman.stickman_player,
+            PreviewPlayerTarget::ArtifactPreview => &mut self.artifacts.player,
             PreviewPlayerTarget::MediaViewer => &mut self.media_viewer.player,
         }
     }
@@ -1373,27 +1305,26 @@ impl TrackContentApp {
         }
         self.stop_video_player(target);
         self.preview_player_mut(target).error = None;
-        let (source_path, built_in_preview, media_generation, artifact_id) = match target {
-            PreviewPlayerTarget::Stickman => {
-                let external = self.stickman.stickman_player.external_video_path.clone();
+        let (source_path, media_generation, artifact_id) = match target {
+            PreviewPlayerTarget::ArtifactPreview => {
+                let external = self.artifacts.player.external_video_path.clone();
                 let source = external
                     .clone()
-                    .or_else(|| self.stickman.stickman_player.source_path.clone());
+                    .or_else(|| self.artifacts.player.source_path.clone());
                 let artifact_id = if external.is_some() {
                     self.artifacts.io.video_artifact_id.clone()
                 } else {
                     None
                 };
-                (source, external.is_none(), 0, artifact_id)
+                (source, 0, artifact_id)
             }
             PreviewPlayerTarget::MediaViewer => (
                 self.media_viewer.path.clone(),
-                false,
                 self.media_viewer.io.generation,
                 None,
             ),
         };
-        if source_path.is_none() && !built_in_preview {
+        if source_path.is_none() {
             self.preview_player_mut(target).error = Some("Choisis une vidéo à lire.".to_owned());
             return;
         }
@@ -1406,7 +1337,6 @@ impl TrackContentApp {
         let task = ArtifactIoTask::PreparePlayback {
             target,
             source_path,
-            built_in_preview,
             video_generation: self.artifacts.io.video_generation,
             realtime,
             duration_ms,
@@ -1437,14 +1367,14 @@ impl TrackContentApp {
         playhead_ms: u64,
     ) -> Result<(), String> {
         let start_ms = playhead_ms.min(last_seek_ms);
-        let base_frame = ((start_ms * STICKMAN_PREVIEW_FPS + 500) / 1000) as usize;
+        let base_frame = ((start_ms * VIDEO_PREVIEW_FPS + 500) / 1000) as usize;
         let start_seconds = start_ms as f64 / 1000.0;
         let remaining_seconds = duration_ms.saturating_sub(start_ms) as f64 / 1000.0;
         let source_text = source.to_string_lossy().into_owned();
         let seek_text = format!("{start_seconds:.3}");
         let remaining_text = format!("{remaining_seconds:.3}");
         let video_filter = format!(
-            "fps={STICKMAN_PREVIEW_FPS},scale={STICKMAN_PREVIEW_WIDTH}:{STICKMAN_PREVIEW_HEIGHT}:force_original_aspect_ratio=decrease:flags=bicubic,pad={STICKMAN_PREVIEW_WIDTH}:{STICKMAN_PREVIEW_HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=rgba"
+            "fps={VIDEO_PREVIEW_FPS},scale={VIDEO_PREVIEW_WIDTH}:{VIDEO_PREVIEW_HEIGHT}:force_original_aspect_ratio=decrease:flags=bicubic,pad={VIDEO_PREVIEW_WIDTH}:{VIDEO_PREVIEW_HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=rgba"
         );
         let mut command = Command::new(executable);
         command.args([
@@ -1503,14 +1433,14 @@ impl TrackContentApp {
             .name("desktop-video-frame-reader".to_owned())
             .spawn(move || {
                 let mut output = stdout;
-                let frame_bytes = (STICKMAN_PREVIEW_WIDTH * STICKMAN_PREVIEW_HEIGHT * 4) as usize;
+                let frame_bytes = (VIDEO_PREVIEW_WIDTH * VIDEO_PREVIEW_HEIGHT * 4) as usize;
                 let mut frame_index = 0usize;
                 let decode_result = loop {
                     let mut rgba = vec![0u8; frame_bytes];
-                    match read_stickman_rgba_frame(&mut output, &mut rgba) {
+                    match read_video_rgba_frame(&mut output, &mut rgba) {
                         Ok(true) => {
                             if frame_tx
-                                .send(StickmanFrameMessage::Frame {
+                                .send(VideoFrameMessage::Frame {
                                     index: base_frame + frame_index,
                                     rgba,
                                 })
@@ -1526,7 +1456,7 @@ impl TrackContentApp {
                         }
                     }
                 };
-                let mut stderr_bytes = Vec::with_capacity(STICKMAN_MAX_STDERR_BYTES);
+                let mut stderr_bytes = Vec::with_capacity(VIDEO_MAX_STDERR_BYTES);
                 let mut stderr_buffer = [0_u8; 8192];
                 let mut stderr_truncated = false;
                 let mut stderr_read_error = None;
@@ -1536,7 +1466,7 @@ impl TrackContentApp {
                         Ok(0) => break,
                         Ok(read) => {
                             let remaining =
-                                STICKMAN_MAX_STDERR_BYTES.saturating_sub(stderr_bytes.len());
+                                VIDEO_MAX_STDERR_BYTES.saturating_sub(stderr_bytes.len());
                             let kept = read.min(remaining);
                             stderr_bytes.extend_from_slice(&stderr_buffer[..kept]);
                             stderr_truncated |= kept < read;
@@ -1562,7 +1492,7 @@ impl TrackContentApp {
                     }
                     (result, _) => result,
                 };
-                let _ = frame_tx.send(StickmanFrameMessage::Finished(result));
+                let _ = frame_tx.send(VideoFrameMessage::Finished(result));
             });
         if let Err(error) = reader_thread {
             let _ = child.kill();
@@ -1576,8 +1506,8 @@ impl TrackContentApp {
         Ok(())
     }
 
-    pub(super) fn poll_stickman_player(&mut self, ctx: &egui::Context) {
-        self.poll_video_player(PreviewPlayerTarget::Stickman, ctx);
+    pub(super) fn poll_artifact_video_player(&mut self, ctx: &egui::Context) {
+        self.poll_video_player(PreviewPlayerTarget::ArtifactPreview, ctx);
     }
 
     pub(super) fn poll_media_viewer_player(&mut self, ctx: &egui::Context) {
@@ -1597,14 +1527,14 @@ impl TrackContentApp {
         }
         for message in messages {
             match message {
-                StickmanFrameMessage::Frame { index, rgba } => {
+                VideoFrameMessage::Frame { index, rgba } => {
                     let size = [
-                        STICKMAN_PREVIEW_WIDTH as usize,
-                        STICKMAN_PREVIEW_HEIGHT as usize,
+                        VIDEO_PREVIEW_WIDTH as usize,
+                        VIDEO_PREVIEW_HEIGHT as usize,
                     ];
                     let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
                     let texture_name = match target {
-                        PreviewPlayerTarget::Stickman => "stickman-video-frame",
+                        PreviewPlayerTarget::ArtifactPreview => "artifact-video-frame",
                         PreviewPlayerTarget::MediaViewer => "media-video-frame",
                     };
                     let texture = ctx.load_texture(
@@ -1615,11 +1545,11 @@ impl TrackContentApp {
                     let player = self.preview_player_mut(target);
                     player.texture = Some((index, texture));
                     player.frame_index = index;
-                    player.playhead_ms = ((((index + 1) * 1000) / STICKMAN_PREVIEW_FPS as usize)
+                    player.playhead_ms = ((((index + 1) * 1000) / VIDEO_PREVIEW_FPS as usize)
                         as u64)
                         .min(duration_ms);
                 }
-                StickmanFrameMessage::Finished(result) => {
+                VideoFrameMessage::Finished(result) => {
                     let player = self.preview_player_mut(target);
                     if let Some(mut child) = player.child.take() {
                         match child.wait() {
@@ -1641,7 +1571,7 @@ impl TrackContentApp {
                     player.playing = false;
                     player.frame_rx = None;
                     let final_frame =
-                        (duration_ms * STICKMAN_PREVIEW_FPS / 1000).saturating_sub(1) as usize;
+                        (duration_ms * VIDEO_PREVIEW_FPS / 1000).saturating_sub(1) as usize;
                     if player.error.is_none() && player.frame_index >= final_frame {
                         player.playhead_ms = duration_ms;
                     }
@@ -1650,8 +1580,8 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn stop_stickman_player(&mut self) {
-        self.stop_video_player(PreviewPlayerTarget::Stickman);
+    pub(super) fn stop_artifact_video_player(&mut self) {
+        self.stop_video_player(PreviewPlayerTarget::ArtifactPreview);
     }
 
     pub(super) fn stop_media_viewer_player(&mut self) {
@@ -1683,123 +1613,6 @@ impl TrackContentApp {
         }
         Err("FFmpeg embarqué absent de runtime/ffmpeg.exe; le lecteur vidéo de l’installation est incomplet.".to_owned())
     }
-    pub(super) fn load_pose_texture(
-        &mut self,
-        ctx: &egui::Context,
-        pose_index: u8,
-    ) -> Option<egui::TextureHandle> {
-        if let Some((loaded_index, texture)) = &self.stickman.pose_texture {
-            if *loaded_index == pose_index {
-                return Some(texture.clone());
-            }
-        }
-        let pose = crate::stickman::POSES
-            .iter()
-            .find(|pose| pose.index == pose_index)?;
-        let decoded = match image::load_from_memory(pose.png) {
-            Ok(image) => image.to_rgba8(),
-            Err(error) => {
-                self.shell.error = Some(format!(
-                    "Impossible de lire l’image de la pose {pose_index} : {error}"
-                ));
-                return None;
-            }
-        };
-        let size = [decoded.width() as usize, decoded.height() as usize];
-        let color_image = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
-        let texture = ctx.load_texture(
-            format!("stickman-pose-{pose_index}"),
-            color_image,
-            egui::TextureOptions::LINEAR,
-        );
-        self.stickman.pose_texture = Some((pose_index, texture.clone()));
-        Some(texture)
-    }
-
-    fn stickman_resource_dir() -> Result<PathBuf, String> {
-        let local_app_data = crate::desktop_data::local_root_os()
-            .map(PathBuf::from)
-            .ok_or_else(|| {
-                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible de déterminer le dossier d’export Desktop."
-                    .to_owned()
-            })?;
-        Ok(local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("resources"))
-    }
-
-    pub(super) fn export_stickman_video(&mut self) {
-        self.start_artifact_io_task_from_ui(ArtifactIoTask::ExportStickman(
-            StickmanExportKind::Video,
-        ));
-    }
-
-    pub(super) fn export_stickman_manifest(&mut self) {
-        self.start_artifact_io_task_from_ui(ArtifactIoTask::ExportStickman(
-            StickmanExportKind::Manifest,
-        ));
-    }
-
-    pub(super) fn export_stickman_pose(&mut self, pose_index: u8) {
-        self.start_artifact_io_task_from_ui(ArtifactIoTask::ExportStickman(
-            StickmanExportKind::Pose(pose_index),
-        ));
-    }
-
-    pub(super) fn export_stickman_bundle(&mut self) {
-        self.start_artifact_io_task_from_ui(ArtifactIoTask::ExportStickman(
-            StickmanExportKind::Bundle,
-        ));
-    }
-
-    pub(super) fn show_stickman_export_location(&mut self, ui: &mut egui::Ui) {
-        if let Some(path) = self.artifacts.resource_path.clone() {
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Fichier accessible : {path}"));
-                if ui.small_button("Copier le chemin").clicked() {
-                    ui.ctx().copy_text(path.clone());
-                }
-                if path.to_lowercase().ends_with(".mp4") && ui.small_button("Lire le MP4").clicked()
-                {
-                    self.start_artifact_io_task(
-                        ArtifactIoTask::OpenPath {
-                            path: PathBuf::from(path.clone()),
-                            reveal: false,
-                            label: "Ouverture du lecteur vidéo".to_owned(),
-                        },
-                        ui.ctx(),
-                    );
-                }
-                if ui.small_button("Afficher les ressources").clicked() {
-                    match Self::stickman_resource_dir() {
-                        Ok(root) => {
-                            self.start_artifact_io_task(
-                                ArtifactIoTask::OpenPath {
-                                    path: root,
-                                    reveal: false,
-                                    label: "Ouverture du dossier des ressources".to_owned(),
-                                },
-                                ui.ctx(),
-                            );
-                        }
-                        Err(error) => {
-                            self.artifacts.io.status_project_id = self.shell.project_id.clone();
-                            self.artifacts.io.status = Some(Err(error));
-                        }
-                    }
-                }
-            });
-        }
-        self.artifact_io_status_ui(ui);
-        if let Some(error) = &self.shell.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.shell.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-    }
 }
 
 fn execute_artifact_io(request: &ArtifactIoRequest) -> Result<ArtifactIoOutput, String> {
@@ -1824,53 +1637,9 @@ fn execute_artifact_io(request: &ArtifactIoRequest) -> Result<ArtifactIoOutput, 
                 format!("Ouverture demandée : {}", artifact.name)
             }))
         }
-        ArtifactIoTask::OpenPath {
-            path,
-            reveal,
-            label,
-        } => {
-            let metadata = std::fs::metadata(path).map_err(|error| {
-                format!(
-                    "Impossible de valider le chemin {} : {error}",
-                    path.display()
-                )
-            })?;
-            if !metadata.is_file() && !metadata.is_dir() {
-                return Err(format!(
-                    "Le chemin n’est pas un fichier ou un dossier : {}",
-                    path.display()
-                ));
-            }
-            let mut command = Command::new("explorer.exe");
-            if *reveal {
-                command.arg("/select,");
-            }
-            command
-                .arg(path)
-                .spawn()
-                .map_err(|error| format!("{label} impossible : {error}"))?;
-            Ok(ArtifactIoOutput::Message(format!("{label} demandé.")))
-        }
-        ArtifactIoTask::ExportStickman(kind) => {
-            let root = TrackContentApp::stickman_resource_dir()?;
-            let paths = match kind {
-                StickmanExportKind::Video => vec![crate::stickman::export_video(&root)?],
-                StickmanExportKind::Manifest => vec![crate::stickman::export_manifest(&root)?],
-                StickmanExportKind::Pose(index) => {
-                    vec![crate::stickman::export_pose(&root, *index)?]
-                }
-                StickmanExportKind::Bundle => crate::stickman::export_bundle(&root)?,
-            };
-            let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
-            if paths.is_empty() {
-                return Err("L’export Stickman n’a produit aucun fichier.".to_owned());
-            }
-            Ok(ArtifactIoOutput::ExportedStickman { paths, root })
-        }
         ArtifactIoTask::PreparePlayback {
             target,
             source_path,
-            built_in_preview,
             video_generation,
             realtime,
             media_generation,
@@ -1878,55 +1647,23 @@ fn execute_artifact_io(request: &ArtifactIoRequest) -> Result<ArtifactIoOutput, 
             ..
         } => {
             let executable = TrackContentApp::ffmpeg_executable()?;
-            let (source_path, created_preview) = if *built_in_preview {
-                if let Some(path) = source_path
-                    && std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
-                {
-                    (path.clone(), false)
-                } else {
-                    let path = std::env::temp_dir().join(format!(
-                        "track-content-stickman-preview-{}.mp4",
-                        uuid::Uuid::new_v4()
-                    ));
-                    let demo_bytes = crate::stickman::demo_video()?;
-                    let mut file = OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&path)
-                        .map_err(|error| {
-                            format!("Impossible de créer le cache vidéo temporaire : {error}")
-                        })?;
-                    if let Err(error) = file.write_all(&demo_bytes).and_then(|()| file.sync_all()) {
-                        let cleanup = std::fs::remove_file(&path).err();
-                        return Err(match cleanup {
-                            Some(cleanup) => format!(
-                                "Impossible de préparer l’aperçu vidéo : {error}. Le nettoyage a échoué : {cleanup}"
-                            ),
-                            None => format!("Impossible de préparer l’aperçu vidéo : {error}"),
-                        });
-                    }
-                    (path, true)
-                }
-            } else {
-                let path = source_path.clone().ok_or_else(|| {
-                    "Aucun fichier vidéo n’est sélectionné pour la lecture.".to_owned()
-                })?;
-                (path, false)
-            };
-            let metadata = std::fs::metadata(&source_path).map_err(|error| {
+            let path = source_path.clone().ok_or_else(|| {
+                "Aucun fichier vidéo n’est sélectionné pour la lecture.".to_owned()
+            })?;
+            let metadata = std::fs::metadata(&path).map_err(|error| {
                 format!(
                     "Impossible de valider la vidéo {} : {error}",
-                    source_path.display()
+                    path.display()
                 )
             })?;
             if !metadata.is_file() {
                 return Err("Le chemin vidéo choisi ne désigne pas un fichier.".to_owned());
             }
             Ok(ArtifactIoOutput::PreparedPlayback {
-                source_path,
+                source_path: path,
                 executable,
                 realtime: *realtime,
-                created_preview,
+                created_preview: false,
                 target: *target,
                 video_generation: *video_generation,
                 media_generation: *media_generation,

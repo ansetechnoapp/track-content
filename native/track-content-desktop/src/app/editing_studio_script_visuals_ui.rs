@@ -20,11 +20,11 @@ use crate::editing_studio::{
     AudioClipKind, Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage,
     ScriptVisualPlacement, ScriptVisualSource, ScriptVisualToken, ScriptVisualTransferProvenance,
     ScriptVisualTransferReconciliation, ScriptVisualTransferRequest, ScriptVisualVoiceReference,
-    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis,
+    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis, Workspace as StudioWorkspace,
     cancel_script_visual_transfer_operation, char_slice, hash_file, inspect_media,
     reconcile_script_visual_transfer_operation, resume_script_visual_transfer_operation,
-    script_sha256, snap_script_visual_time_to_frame, tokenize_script,
-    transfer_script_visual_placement, undo_script_visual_transfer,
+    script_sha256, snap_script_visual_time_to_frame, sync_script_visual_document_with_composition,
+    tokenize_script, transfer_script_visual_placement, undo_script_visual_transfer,
 };
 
 const WORDS_PER_PAGE: usize = 90;
@@ -78,7 +78,10 @@ fn independent_timeline_tick_step(pixels_per_second: f32) -> i64 {
     })
 }
 
-fn independent_timeline_end_seconds(document: &ScriptVisualDocument) -> f32 {
+fn independent_timeline_end_seconds(
+    document: &ScriptVisualDocument,
+    compositions: &[Composition],
+) -> f32 {
     let mut end_us = 10_000_000_i64;
     for passage in &document.passages {
         if let Some(end) = passage.end_us {
@@ -90,6 +93,12 @@ fn independent_timeline_end_seconds(document: &ScriptVisualDocument) -> f32 {
     }
     for placement in &document.placements {
         end_us = end_us.max(placement.end_us);
+    }
+    for comp in compositions {
+        let comp_dur = comp.duration_us();
+        if comp_dur > 0 {
+            end_us = end_us.max(comp_dur);
+        }
     }
     (end_us as f32 / 1_000_000.0).max(10.0)
 }
@@ -126,60 +135,135 @@ mod independent_timeline_zoom_tests {
         assert_eq!(independent_timeline_tick_step(minimum_scale), 300);
         assert_eq!(independent_timeline_tick_step(0.00001), 10_000_000);
     }
+
+    #[test]
+    fn independent_timeline_end_seconds_respects_compositions_and_passages() {
+        let mut document = ScriptVisualDocument::new("proj1");
+        assert_eq!(independent_timeline_end_seconds(&document, &[]), 10.0);
+
+        let mut comp = Composition::blank("proj1", "Montage 1");
+        comp.video_clips.push(crate::editing_studio::VideoClip {
+            clip_id: "clip1".into(),
+            asset_id: "asset1".into(),
+            track_id: "track1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 480_000_000,
+        });
+        assert_eq!(independent_timeline_end_seconds(&document, &[comp]), 480.0);
+
+        document.passages.push(ScriptVisualPassage {
+            passage_id: "pass1".into(),
+            start_char: 0,
+            end_char: 5,
+            text: "Hello".into(),
+            meaning: String::new(),
+            intent: String::new(),
+            script_sha256: String::new(),
+            word_cues: Vec::new(),
+            start_us: Some(0),
+            end_us: Some(600_000_000),
+            timing_basis: None,
+            decision: VisualDecision::Unresolved,
+            needs_review: false,
+            timing_needs_review: false,
+            linked_text_passage_id: None,
+        });
+        assert_eq!(independent_timeline_end_seconds(&document, &[]), 600.0);
+    }
 }
 
 pub(super) fn script_visuals_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
-    project_id: &str,
-    state: &mut ScriptVisualsUiState,
-    view: &mut EditingStudioView,
-    pending_open_composition_id: &mut Option<String>,
+    workspace: &StudioWorkspace,
+    editor_ui: &mut super::app_state::EditingStudioUiState,
     sites_workspace: &mut crate::sites::Workspace,
     project_title: &str,
 ) {
-    if state.project_id != project_id {
-        if !state.project_id.is_empty() && (state.dirty || busy_state(state)) {
-            let previous_project_id = state.project_id.clone();
-            if busy_state(state) {
-                poll_io(&previous_project_id, state, ctx);
-            }
-            if state.dirty || busy_state(state) {
-                render_project_switch_guard(ui, state, project_id, ctx);
-                return;
-            }
-        }
-        *state = ScriptVisualsUiState::default();
-        state.project_id = project_id.to_owned();
-    }
+    let project_id = workspace.project_id.clone();
     if project_id.trim().is_empty() {
         empty_project_ui(ui);
         return;
     }
-    if !state.loaded && !state.loading && state.load_rx.is_none() {
-        start_load(project_id, state, ctx);
-    }
-    poll_io(project_id, state, ctx);
-    poll_candidate_file_status(state, ctx);
-    poll_candidate_preview(state, ctx);
-    if let Some(script) = state
-        .document
-        .as_ref()
-        .map(|document| document.script_text())
     {
-        let hash = script_sha256(script);
-        if state.cached_script_sha256 != hash {
-            refresh_word_cache_fields(
-                &mut state.cached_script_sha256,
-                &mut state.script_tokens,
-                script,
-                &mut state.word_range_start,
-                &mut state.word_range_end,
-            );
+        let state = &mut editor_ui.script_visuals;
+        if state.project_id != project_id {
+            if !state.project_id.is_empty() && (state.dirty || busy_state(state)) {
+                let previous_project_id = state.project_id.clone();
+                if busy_state(state) {
+                    poll_io(&previous_project_id, state, ctx);
+                }
+                if state.dirty || busy_state(state) {
+                    render_project_switch_guard(ui, state, &project_id, ctx);
+                    return;
+                }
+            }
+            *state = ScriptVisualsUiState::default();
+            state.project_id = project_id.clone();
+        }
+        if !state.loaded && !state.loading && state.load_rx.is_none() {
+            start_load(&project_id, state, ctx);
+        }
+        poll_io(&project_id, state, ctx);
+        poll_candidate_file_status(state, ctx);
+        poll_candidate_preview(state, ctx);
+
+        // Auto-hydrate from composition if document is none or empty but composition has script or passages
+        if state.loaded {
+            let doc_is_empty = state
+                .document
+                .as_ref()
+                .map(|d| d.script_text().trim().is_empty() && d.passages.is_empty())
+                .unwrap_or(true);
+            if doc_is_empty {
+                if let Some(composition) = workspace.composition.active.as_ref() {
+                    if !composition.text_audio.script.trim().is_empty()
+                        || !composition.text_audio.passages.is_empty()
+                    {
+                        if state.document.is_none() {
+                            state.document = Some(ScriptVisualDocument::new(&project_id));
+                        }
+                        if let Some(doc) = state.document.as_mut() {
+                            crate::editing_studio::sync_script_visual_document_with_composition(
+                                doc, composition,
+                            );
+                            state.dirty = true;
+                            start_save(&project_id, state, ctx);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(script) = state
+            .document
+            .as_ref()
+            .map(|document| document.script_text())
+        {
+            let hash = script_sha256(script);
+            if state.cached_script_sha256 != hash {
+                refresh_word_cache_fields(
+                    &mut state.cached_script_sha256,
+                    &mut state.script_tokens,
+                    script,
+                    &mut state.word_range_start,
+                    &mut state.word_range_end,
+                );
+            }
         }
     }
 
-    render_header(ui, state, project_title, project_id, ctx);
+    render_header(ui, workspace, editor_ui, project_title, ctx);
+    if editor_ui.view != EditingStudioView::ScriptVisuals {
+        return;
+    }
+
+    let state = &mut editor_ui.script_visuals;
+    let view = &mut editor_ui.view;
+    let pending_open_composition_id =
+        &mut editor_ui.script_visuals_pending_open_composition_id;
+
     if let Some(error) = state.error.as_deref() {
         ui.colored_label(ERROR, error);
     }
@@ -199,7 +283,7 @@ pub(super) fn script_visuals_ui(
         ui.add_space(12.0);
         if ui.button("Réessayer le chargement").clicked() {
             state.error = None;
-            start_load(project_id, state, ctx);
+            start_load(&project_id, state, ctx);
         }
         return;
     }
@@ -208,29 +292,14 @@ pub(super) fn script_visuals_ui(
         return;
     }
     if state.document.is_none() {
-        render_first_document_ui(ui, state, project_id, ctx);
+        render_first_document_ui(ui, state, &project_id, ctx);
         render_empty_independent_timeline(ui);
         return;
     }
 
     render_pending_transfer_recovery(ui, state, view, pending_open_composition_id, ctx);
 
-    let compact = ui.available_width() < 920.0;
-    ui.horizontal_wrapped(|ui| {
-        for (tab, label) in [
-            (ScriptVisualsPanel::Script, "Script"),
-            (ScriptVisualsPanel::Research, "Recherche"),
-            (ScriptVisualsPanel::Timeline, "Timeline dédiée"),
-        ] {
-            if ui
-                .selectable_label(state.panel.unwrap_or(tab) == tab, label)
-                .clicked()
-            {
-                state.panel = Some(tab);
-            }
-        }
-    });
-
+    let compact = ui.available_width() < 1000.0;
     let busy = state.save_rx.is_some()
         || state.candidate_import_rx.is_some()
         || state.transfer_rx.is_some()
@@ -240,22 +309,43 @@ pub(super) fn script_visuals_ui(
         || has_reconcile_transfer_operation(state)
         || state.transfer_journal_refresh_required;
     ui.add_enabled_ui(!busy && !transfer_pins_document, |ui| {
-        match state.panel.unwrap_or(ScriptVisualsPanel::Script) {
-            ScriptVisualsPanel::Script => {
-                render_script_panel(ui, state);
-                if compact {
+        if compact {
+            ui.horizontal_wrapped(|ui| {
+                for (tab, label) in [
+                    (ScriptVisualsPanel::Script, "1 · Script & Passages"),
+                    (ScriptVisualsPanel::Research, "2 · Recherche & Aperçu"),
+                    (ScriptVisualsPanel::Timeline, "3 · Timeline & Transfert"),
+                ] {
+                    if ui
+                        .selectable_label(state.panel.unwrap_or(tab) == tab, label)
+                        .clicked()
+                    {
+                        state.panel = Some(tab);
+                    }
+                }
+            });
+            match state.panel.unwrap_or(ScriptVisualsPanel::Script) {
+                ScriptVisualsPanel::Script => {
+                    render_script_panel(ui, state, view);
                     render_compact_timeline_overview(ui, state);
                 }
-            }
-            ScriptVisualsPanel::Research => {
-                render_research_panel(ui, state, sites_workspace, ctx);
-                if compact {
+                ScriptVisualsPanel::Research => {
+                    render_research_panel(ui, state, sites_workspace, ctx);
                     render_compact_timeline_overview(ui, state);
                 }
+                ScriptVisualsPanel::Timeline => {
+                    render_timeline_and_transfer(ui, state, view, pending_open_composition_id, ctx)
+                }
             }
-            ScriptVisualsPanel::Timeline => {
-                render_timeline_and_transfer(ui, state, view, pending_open_composition_id, ctx)
-            }
+        } else {
+            render_workbench_3columns(
+                ui,
+                state,
+                sites_workspace,
+                view,
+                pending_open_composition_id,
+                ctx,
+            );
         }
     });
     if state.dirty
@@ -265,7 +355,7 @@ pub(super) fn script_visuals_ui(
         && !has_prepared_transfer_operation(state)
         && state.save_due.is_some_and(|due| due <= Instant::now())
     {
-        start_save(project_id, state, ctx);
+        start_save(&project_id, state, ctx);
     }
     if busy {
         ctx.request_repaint_after(Duration::from_millis(150));
@@ -287,24 +377,60 @@ fn empty_project_ui(ui: &mut egui::Ui) {
 }
 
 fn render_empty_independent_timeline(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
     egui::Frame::group(ui.style())
         .fill(PANEL)
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .inner_margin(egui::Margin::same(14))
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .show(ui, |ui| {
-            ui.heading("Timeline dédiée");
-            ui.label(
-                egui::RichText::new(
-                    "Elle ne partage aucun clip avec Montage vidéo, Timeline ou Frames de conception.",
-                )
-                .small()
-                .color(TEXT_MUTED),
-            );
-            for row in ["Passages", "Voix repère", "Visuels", "À explorer"] {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(row).color(TEXT_MUTED));
-                    ui.label("— aucun repère tant que le document est vide");
-                });
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("TIMELINE DÉDIÉE (BAC À SABLE)")
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.label(
+                    egui::RichText::new("· Indépendante : aucun impact sur le montage officiel avant validation")
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            });
+            ui.add_space(8.0);
+
+            let tracks = [
+                ("1 · Passages", "Sera actif dès la création de votre premier passage de texte"),
+                ("2 · Voix repère", "Calé sur la piste voix importée ou temps personnalisés"),
+                ("3 · Visuels", "Affiche vos médias associés et leur plage temporelle"),
+                ("4 · À explorer", "Conserve vos idées conceptuelles et références en attente"),
+            ];
+
+            for (index, (label, desc)) in tracks.iter().enumerate() {
+                egui::Frame::NONE
+                    .fill(if index % 2 == 0 {
+                        egui::Color32::from_rgb(28, 34, 44)
+                    } else {
+                        egui::Color32::from_rgb(24, 30, 39)
+                    })
+                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 46, 58)))
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(*label)
+                                    .color(TEXT)
+                                    .strong()
+                                    .small(),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("— {desc}"))
+                                    .small()
+                                    .color(TEXT_MUTED),
+                            );
+                        });
+                    });
+                ui.add_space(3.0);
             }
         });
 }
@@ -351,11 +477,18 @@ fn render_project_switch_guard(
 
 fn render_header(
     ui: &mut egui::Ui,
-    state: &mut ScriptVisualsUiState,
+    workspace: &StudioWorkspace,
+    editor_ui: &mut super::app_state::EditingStudioUiState,
     project_title: &str,
-    project_id: &str,
     ctx: &egui::Context,
 ) {
+    let project_id = workspace.project_id.clone();
+    #[cfg(windows)]
+    let inline_navigation =
+        super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
+    #[cfg(not(windows))]
+    let inline_navigation = false;
+
     egui::Frame::group(ui.style())
         .fill(STRIP)
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
@@ -372,81 +505,95 @@ fn render_header(
                         .color(TEXT_MUTED),
                     );
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can_save = state.dirty
-                        && state.document.is_some()
-                        && state.save_rx.is_none()
-                        && state.transfer_rx.is_none();
-                    if ui
-                        .add_enabled(can_save, egui::Button::new("Enregistrer"))
-                        .clicked()
-                    {
-                        start_save(project_id, state, ctx);
-                    }
-                    if state.dirty && state.error.is_some() {
-                        if state.reload_confirmation {
-                            ui.label(
-                                egui::RichText::new(
-                                    "Copier le brouillon puis remplacer les changements locaux ?",
-                                )
-                                .small()
-                                .color(ERROR),
-                            );
-                            if ui.small_button("Copier et recharger").clicked() {
-                                if let Some(document) = &state.document {
-                                    if let Ok(snapshot) = serde_json::to_string_pretty(document) {
-                                        ctx.copy_text(snapshot);
-                                    }
-                                }
-                                state.document = None;
-                                state.dirty = false;
-                                state.save_due = None;
-                                state.reload_confirmation = false;
-                                state.loaded = false;
-                                state.error = None;
-                                state.notice = Some(
-                                    "Le brouillon local a été copié dans le presse-papiers avant le rechargement.".into(),
-                                );
-                                start_load(project_id, state, ctx);
-                            }
-                            if ui.small_button("Annuler").clicked() {
-                                state.reload_confirmation = false;
-                            }
-                        } else if ui.small_button("Résoudre le conflit…").clicked() {
-                            state.reload_confirmation = true;
-                        }
-                    } else {
-                        let can_reload = state.loaded
-                            && !state.dirty
-                            && !state.loading
+                #[cfg(windows)]
+                if inline_navigation {
+                    ui.separator();
+                    super::editing_studio_editor_ui::render_studio_view_navigation_inline(
+                        ui, workspace, editor_ui,
+                    );
+                }
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center).with_main_align(egui::Align::Max),
+                    |ui| {
+                        super::editing_studio_editor_ui::studio_view_visibility_control(
+                            ui, ctx, workspace, editor_ui,
+                        );
+                        let state = &mut editor_ui.script_visuals;
+                        let can_save = state.dirty
+                            && state.document.is_some()
                             && state.save_rx.is_none()
-                            && state.candidate_import_rx.is_none()
-                            && state.transfer_rx.is_none()
-                            && state.transfer_action_rx.is_none()
-                            && state.file_picker_rx.is_none();
+                            && state.transfer_rx.is_none();
                         if ui
-                            .add_enabled(can_reload, egui::Button::new("Recharger"))
+                            .add_enabled(can_save, egui::Button::new("Enregistrer"))
                             .clicked()
                         {
-                            state.loaded = false;
-                            state.error = None;
-                            state.notice = None;
-                            start_load(project_id, state, ctx);
+                            start_save(&project_id, state, ctx);
                         }
-                    }
-                    let status = if state.save_rx.is_some() {
-                        "Enregistrement…".to_owned()
-                    } else if state.dirty {
-                        "Modifications locales à enregistrer".to_owned()
-                    } else if let Some(document) = &state.document {
-                        format!("Enregistré · rév. {}", document.revision)
-                    } else if state.loading {
-                        "Chargement…".to_owned()
-                    } else {
-                        "Aucun document".to_owned()
-                    };
-                    ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
-                });
+                        if state.dirty && state.error.is_some() {
+                            if state.reload_confirmation {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Copier le brouillon puis remplacer les changements locaux ?",
+                                    )
+                                    .small()
+                                    .color(ERROR),
+                                );
+                                if ui.small_button("Copier et recharger").clicked() {
+                                    if let Some(document) = &state.document {
+                                        if let Ok(snapshot) = serde_json::to_string_pretty(document) {
+                                            ctx.copy_text(snapshot);
+                                        }
+                                    }
+                                    state.document = None;
+                                    state.dirty = false;
+                                    state.save_due = None;
+                                    state.reload_confirmation = false;
+                                    state.loaded = false;
+                                    state.error = None;
+                                    state.notice = Some(
+                                        "Le brouillon local a été copié dans le presse-papiers avant le rechargement.".into(),
+                                    );
+                                    start_load(&project_id, state, ctx);
+                                }
+                                if ui.small_button("Annuler").clicked() {
+                                    state.reload_confirmation = false;
+                                }
+                            } else if ui.small_button("Résoudre le conflit…").clicked() {
+                                state.reload_confirmation = true;
+                            }
+                        } else {
+                            let can_reload = state.loaded
+                                && !state.dirty
+                                && !state.loading
+                                && state.save_rx.is_none()
+                                && state.candidate_import_rx.is_none()
+                                && state.transfer_rx.is_none()
+                                && state.transfer_action_rx.is_none()
+                                && state.file_picker_rx.is_none();
+                            if ui
+                                .add_enabled(can_reload, egui::Button::new("Recharger"))
+                                .clicked()
+                            {
+                                state.loaded = false;
+                                state.error = None;
+                                state.notice = None;
+                                start_load(&project_id, state, ctx);
+                            }
+                        }
+                        let status = if state.save_rx.is_some() {
+                            "Enregistrement…".to_owned()
+                        } else if state.dirty {
+                            "Modifications locales à enregistrer".to_owned()
+                        } else if let Some(document) = &state.document {
+                            format!("Enregistré · rév. {}", document.revision)
+                        } else if state.loading {
+                            "Chargement…".to_owned()
+                        } else {
+                            "Aucun document".to_owned()
+                        };
+                        ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
+                    },
+                );
             });
         });
 }
@@ -457,99 +604,204 @@ fn render_first_document_ui(
     project_id: &str,
     ctx: &egui::Context,
 ) {
-    ui.add_space(12.0);
+    ui.add_space(8.0);
     egui::Frame::group(ui.style())
         .fill(PANEL)
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .inner_margin(egui::Margin::same(18))
+        .inner_margin(egui::Margin::symmetric(24, 20))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .show(ui, |ui| {
-            ui.heading("Créer le document indépendant");
-            ui.label(
-                "Cette recherche garde son propre script, ses décisions et sa timeline. Elle ne modifie pas le Montage vidéo, Timeline ni Frames de conception.",
+            ui.heading(
+                egui::RichText::new("Visuels du script — Bac à sable de recherche & synchronisation")
+                    .color(TEXT)
+                    .strong(),
             );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(
+                    "Préparez vos idées, recherchez des médias (Sites B-roll / Pexels / Pixabay) et synchronisez vos visuels avec le script avant de les transférer dans votre montage officiel.",
+                )
+                .color(TEXT_MUTED),
+            );
+
+            ui.add_space(14.0);
+
+            // 3-step pill flow
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Créer un script de travail").clicked() {
-                    let mut document = ScriptVisualDocument::new(project_id);
-                    document.draft_text = Some(String::new());
-                    state.document = Some(document);
-                    mark_dirty(state);
-                    start_save(project_id, state, ctx);
-                }
-                ui.label(egui::RichText::new("ou importer une copie figée d’un script existant").small().color(TEXT_MUTED));
-            });
-            if state.compositions.is_empty() {
-                ui.label("Aucun montage n’est disponible. Crée un montage dans l’onglet Montage vidéo, puis reviens importer son script si nécessaire.");
-            } else {
-                let choices = state
-                    .compositions
-                    .iter()
-                    .filter(|composition| !composition.text_audio.script.trim().is_empty())
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if choices.is_empty() {
-                    ui.label("Les montages du projet ne contiennent pas encore de script.");
-                } else {
-                    if !choices.iter().any(|composition| {
-                        composition.composition_id == state.selected_source_composition_id
-                    }) {
-                        state.selected_source_composition_id = choices[0].composition_id.clone();
-                    }
-                    egui::ComboBox::from_id_salt("script-visuals-source-composition")
-                        .selected_text(
-                            choices
-                                .iter()
-                                .find(|composition| {
-                                    composition.composition_id
-                                        == state.selected_source_composition_id
-                                })
-                                .map(|composition| composition.name.as_str())
-                                .unwrap_or("Choisir un montage"),
-                        )
-                        .show_ui(ui, |ui| {
-                            for composition in &choices {
-                                ui.selectable_value(
-                                    &mut state.selected_source_composition_id,
-                                    composition.composition_id.clone(),
-                                    format!("{} · rév. {}", composition.name, composition.revision),
-                                );
-                            }
-                        });
-                    render_voice_source_selector(ui, state);
-                    let can_import = choices.iter().any(|composition| {
-                        composition.composition_id == state.selected_source_composition_id
-                    });
-                    if ui
-                        .add_enabled(can_import, egui::Button::new("Importer une copie figée du script"))
-                        .clicked()
-                    {
-                    if let Some(source) = choices
-                            .iter()
-                            .find(|composition| composition.composition_id == state.selected_source_composition_id)
-                        {
-                            let mut document = ScriptVisualDocument::new(project_id);
-                            document.draft_text = None;
-                            document.source = Some(ScriptVisualSource {
-                                composition_id: source.composition_id.clone(),
-                                composition_revision: source.revision,
-                                script_revision: source.text_audio.script_revision,
-                                script_sha256: script_sha256(&source.text_audio.script),
-                                text: source.text_audio.script.clone(),
+                for (step_num, title, subtitle) in [
+                    ("1", "Script & Passages", "Découpez des phrases en repères visuels"),
+                    ("2", "Recherche & Aperçu", "Associez des fichiers locaux ou des idées B-roll"),
+                    ("3", "Validation & Transfert", "Vérifiez les collisions et injectez dans le montage"),
+                ] {
+                    egui::Frame::NONE
+                        .fill(STRIP)
+                        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(step_num).color(ACCENT).strong());
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(title).color(TEXT).strong().small());
+                                    ui.label(egui::RichText::new(subtitle).color(TEXT_MUTED).small());
+                                });
                             });
-                            document.voice_reference = source
-                                .audio_clips
-                                .iter()
-                                .find(|clip| {
-                                    clip.clip_id == state.selected_voice_clip_id
-                                        && clip.kind == AudioClipKind::Voiceover
-                                })
-                                .map(|clip| voice_reference(source, clip));
+                        });
+                    ui.add_space(6.0);
+                }
+            });
+
+            ui.add_space(18.0);
+
+            // 2 main cards side by side
+            let available_w = ui.available_width();
+            let card_w = ((available_w - 20.0) / 2.0).max(280.0);
+
+            ui.horizontal_top(|ui| {
+                // Card 1: Script de travail libre
+                egui::Frame::NONE
+                    .fill(STRIP)
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .inner_margin(egui::Margin::same(16))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                    .show(ui, |ui| {
+                        ui.set_width(card_w);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Option A").color(ACCENT).small().strong());
+                            ui.label(egui::RichText::new("· Brouillon indépendant").color(TEXT_MUTED).small());
+                        });
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new("Script de travail libre").color(TEXT).strong());
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Rédigez ou collez librement votre texte dans cet espace sans affecter vos montages existants. Idéal pour explorer des concepts ou débuter un script.",
+                            )
+                            .small()
+                            .color(TEXT_MUTED),
+                        );
+                        ui.add_space(14.0);
+                        if ui.button("+ Créer un script de travail libre").clicked() {
+                            let mut document = ScriptVisualDocument::new(project_id);
+                            document.draft_text = Some(String::new());
                             state.document = Some(document);
                             mark_dirty(state);
                             start_save(project_id, state, ctx);
                         }
-                    }
-                }
-            }
+                    });
+
+                ui.add_space(12.0);
+
+                // Card 2: Importer la copie figée d'un montage existant
+                egui::Frame::NONE
+                    .fill(STRIP)
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .inner_margin(egui::Margin::same(16))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                    .show(ui, |ui| {
+                        ui.set_width(card_w);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Option B").color(ACCENT).small().strong());
+                            ui.label(egui::RichText::new("· Synchronisé avec le projet").color(TEXT_MUTED).small());
+                        });
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new("Importer la copie figée d'un montage").color(TEXT).strong());
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Importe le texte et la piste voix d'un montage déjà existant. Les modifications faites ici restent isolées jusqu'au transfert final.",
+                            )
+                            .small()
+                            .color(TEXT_MUTED),
+                        );
+                        ui.add_space(12.0);
+
+                        if state.compositions.is_empty() {
+                            ui.label(
+                                egui::RichText::new(
+                                    "ℹ Aucun montage n'est disponible dans ce projet. Commencez avec un script libre (Option A) ou créez d'abord un montage dans l'onglet Montage vidéo.",
+                                )
+                                .small()
+                                .color(TEXT_MUTED),
+                            );
+                        } else {
+                            let choices = state
+                                .compositions
+                                .iter()
+                                .filter(|composition| !composition.text_audio.script.trim().is_empty())
+                                .cloned()
+                                .collect::<Vec<_>>();
+                            if choices.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "ℹ Des montages existent dans ce projet, mais aucun ne contient de texte de script pour le moment.",
+                                    )
+                                    .small()
+                                    .color(TEXT_MUTED),
+                                );
+                            } else {
+                                if !choices.iter().any(|composition| {
+                                    composition.composition_id == state.selected_source_composition_id
+                                }) {
+                                    state.selected_source_composition_id = choices[0].composition_id.clone();
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label("Montage source :");
+                                    egui::ComboBox::from_id_salt("script-visuals-source-composition")
+                                        .selected_text(
+                                            choices
+                                                .iter()
+                                                .find(|composition| {
+                                                    composition.composition_id
+                                                        == state.selected_source_composition_id
+                                                })
+                                                .map(|composition| composition.name.as_str())
+                                                .unwrap_or("Choisir un montage"),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            for composition in &choices {
+                                                ui.selectable_value(
+                                                    &mut state.selected_source_composition_id,
+                                                    composition.composition_id.clone(),
+                                                    format!("{} · rév. {}", composition.name, composition.revision),
+                                                );
+                                            }
+                                        });
+                                });
+                                render_voice_source_selector(ui, state);
+                                ui.add_space(6.0);
+                                let can_import = choices.iter().any(|composition| {
+                                    composition.composition_id == state.selected_source_composition_id
+                                });
+                                if ui
+                                    .add_enabled(can_import, egui::Button::new("📥 Importer cette copie de script"))
+                                    .clicked()
+                                {
+                                    if let Some(source) = choices
+                                        .iter()
+                                        .find(|composition| composition.composition_id == state.selected_source_composition_id)
+                                    {
+                                        let mut document = ScriptVisualDocument::new(project_id);
+                                        crate::editing_studio::sync_script_visual_document_with_composition(
+                                            &mut document,
+                                            source,
+                                        );
+                                        state.document = Some(document);
+                                        mark_dirty(state);
+                                        start_save(project_id, state, ctx);
+                                    }
+                                }
+                            }
+                        }
+                    });
+            });
+
+            ui.add_space(14.0);
+            ui.label(
+                egui::RichText::new("🔒 Garantie d'isolation totale : Tant que vous ne cliquez pas sur « Transférer », rien n'est écrit dans vos pistes de montage.")
+                    .small()
+                    .color(TEXT_MUTED),
+            );
         });
 }
 
@@ -738,7 +990,11 @@ fn placement_has_stale_voice_timing(
             .is_some_and(|voice| !voice_reference_is_current(voice, compositions))
 }
 
-fn render_script_panel(ui: &mut egui::Ui, state: &mut ScriptVisualsUiState) {
+fn render_script_panel(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    view: &mut EditingStudioView,
+) {
     let Some(mut document) = state.document.take() else {
         return;
     };
@@ -748,6 +1004,32 @@ fn render_script_panel(ui: &mut egui::Ui, state: &mut ScriptVisualsUiState) {
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.heading("Script et passages");
+            let source_comp_id = document.source.as_ref().map(|s| s.composition_id.clone());
+            if let Some(source_comp_id) = source_comp_id {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new("✓ Synchronisé avec l'atelier Texte")
+                            .color(ACCENT)
+                            .small()
+                            .strong(),
+                    );
+                    if let Some(composition) = state
+                        .compositions
+                        .iter()
+                        .find(|c| c.composition_id == source_comp_id)
+                    {
+                        if ui.small_button("🔄 Réaligner les passages").clicked() {
+                            crate::editing_studio::sync_script_visual_document_with_composition(
+                                &mut document,
+                                composition,
+                            );
+                            mark_dirty(state);
+                            state.notice = Some("Passages et repères synchronisés avec l'atelier Texte.".into());
+                        }
+                    }
+                });
+                ui.add_space(2.0);
+            }
             if let Some(voice) = document.voice_reference.clone() {
                 let current = voice_reference_is_current(&voice, &state.compositions);
                 ui.horizontal_wrapped(|ui| {
@@ -990,7 +1272,7 @@ fn render_script_panel(ui: &mut egui::Ui, state: &mut ScriptVisualsUiState) {
                         }
                     });
             }
-            render_passage_inspector(ui, state, &mut document);
+            render_passage_inspector(ui, state, &mut document, view);
         });
     state.document = Some(document);
 }
@@ -1030,6 +1312,7 @@ fn passage_from_word_range(
         decision: VisualDecision::Unresolved,
         needs_review: false,
         timing_needs_review: false,
+        linked_text_passage_id: None,
     })
 }
 
@@ -1059,6 +1342,7 @@ fn render_passage_inspector(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
     document: &mut ScriptVisualDocument,
+    view: &mut EditingStudioView,
 ) {
     let Some(selected_id) = state.selected_passage_id.clone() else {
         return;
@@ -1096,6 +1380,12 @@ fn render_passage_inspector(
                 );
             }
         });
+
+        // Cross-navigation button to edit in Texte workshop
+        if ui.button("✍ Éditer le titre / cinétique dans Texte").clicked() {
+            *view = EditingStudioView::TextAudioWorkshop;
+        }
+
         ui.label(egui::RichText::new(&passage.text).strong().color(TEXT));
         ui.label(egui::RichText::new("Mots clés").small().color(TEXT_MUTED));
         ui.horizontal_wrapped(|ui| {
@@ -2212,9 +2502,10 @@ fn render_timeline_and_transfer(
         return;
     };
     ui.add_space(6.0);
+    let end_seconds = independent_timeline_end_seconds(&document, &state.compositions);
     let visible_plot_width = (ui.available_width() - 122.0 - 28.0).max(1.0);
     let minimum_scale = independent_timeline_min_scale(
-        independent_timeline_end_seconds(&document),
+        end_seconds,
         visible_plot_width,
     );
     state.timeline_pixels_per_second = state
@@ -2232,6 +2523,15 @@ fn render_timeline_and_transfer(
             .logarithmic(true)
             .show_value(false),
         );
+        if ui
+            .small_button("Tout voir")
+            .on_hover_text("Ajuster le zoom pour afficher toute la durée du projet")
+            .clicked()
+        {
+            let fit_scale = (visible_plot_width / end_seconds.max(1.0))
+                .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
+            state.timeline_pixels_per_second = fit_scale;
+        }
     });
     draw_independent_timeline(ui, &document, state);
     render_placement_and_transfer(
@@ -2256,6 +2556,847 @@ fn render_compact_timeline_overview(ui: &mut egui::Ui, state: &mut ScriptVisuals
     });
     draw_independent_timeline(ui, &document, state);
     state.document = Some(document);
+}
+
+fn render_workbench_3columns(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    sites_workspace: &mut crate::sites::Workspace,
+    view: &mut EditingStudioView,
+    pending_open_composition_id: &mut Option<String>,
+    ctx: &egui::Context,
+) {
+    let Some(mut document) = state.document.take() else {
+        return;
+    };
+
+    let total_w = ui.available_width();
+    let total_h = ui.available_height();
+    let needed_timeline_h = 272.0_f32;
+    let workbench_h = (total_h - needed_timeline_h - 14.0).max(250.0);
+
+    let col_spacing = 6.0;
+    let total_spacing = col_spacing * 2.0;
+    let col1_w = (total_w * 0.28).clamp(280.0, 420.0);
+    let col3_w = (total_w * 0.28).clamp(280.0, 420.0);
+    let col2_w = (total_w - col1_w - col3_w - total_spacing).max(280.0);
+
+    egui::ScrollArea::vertical()
+        .id_salt("workbench-3col-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(total_w, workbench_h),
+                egui::Layout::left_to_right(egui::Align::Min),
+                |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(col1_w, workbench_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            render_col1_script_passages(ui, state, &mut document, view, col1_w, workbench_h);
+                        },
+                    );
+                    ui.add_space(col_spacing);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(col2_w, workbench_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            render_col2_research_preview(ui, state, &mut document, sites_workspace, col2_w, workbench_h, ctx);
+                        },
+                    );
+                    ui.add_space(col_spacing);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(col3_w, workbench_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            render_col3_inspector_transfer(ui, state, &mut document, col3_w, workbench_h, view, pending_open_composition_id, ctx);
+                        },
+                    );
+                },
+            );
+
+            ui.add_space(8.0);
+            render_workbench_bottom_timeline(ui, state, &document);
+        });
+
+    state.document = Some(document);
+}
+
+fn render_workbench_bottom_timeline(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    document: &ScriptVisualDocument,
+) {
+    let end_seconds = independent_timeline_end_seconds(document, &state.compositions);
+    egui::Frame::group(ui.style())
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new("TIMELINE DÉDIÉE (BAC À SABLE)")
+                        .strong()
+                        .color(TEXT),
+                );
+                let badge = if ui.available_width() > 460.0 {
+                    "✓ Indépendante : aucun impact sur le montage avant transfert"
+                } else {
+                    "✓ Indépendante (bac à sable)"
+                };
+                ui.label(
+                    egui::RichText::new(badge)
+                        .small()
+                        .color(egui::Color32::from_rgb(52, 211, 153)),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let visible_plot_width = (ui.available_width() - 170.0).max(1.0);
+                    let minimum_scale = independent_timeline_min_scale(
+                        end_seconds,
+                        visible_plot_width,
+                    );
+                    state.timeline_pixels_per_second = state
+                        .timeline_pixels_per_second
+                        .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
+                    ui.add(
+                        egui::Slider::new(
+                            &mut state.timeline_pixels_per_second,
+                            minimum_scale..=MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND,
+                        )
+                        .logarithmic(true)
+                        .show_value(false),
+                    );
+                    ui.label(egui::RichText::new("Zoom").small().color(TEXT_MUTED));
+                    if ui
+                        .small_button("Tout voir")
+                        .on_hover_text("Ajuster le zoom pour afficher toute la durée du projet")
+                        .clicked()
+                    {
+                        let fit_scale = (visible_plot_width / end_seconds.max(1.0))
+                            .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
+                        state.timeline_pixels_per_second = fit_scale;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            draw_independent_timeline(ui, document, state);
+        });
+}
+
+fn render_col1_script_passages(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    document: &mut ScriptVisualDocument,
+    view: &mut EditingStudioView,
+    col_width: f32,
+    col_height: f32,
+) {
+    egui::Frame::group(ui.style())
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .inner_margin(egui::Margin::same(10))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+        .show(ui, |ui| {
+            ui.set_width((col_width - 20.0).max(100.0));
+            ui.set_height((col_height - 20.0).max(100.0));
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("1 · SCRIPT & PASSAGES").strong().color(TEXT));
+                let badge_text = if document.is_source_read_only() {
+                    "Source figée"
+                } else if document.source.is_some() {
+                    "Copie modifiable"
+                } else {
+                    "Brouillon libre"
+                };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(badge_text).small().color(TEXT_MUTED));
+                });
+            });
+            ui.separator();
+
+            // Sync status with Texte workshop
+            let selected_comp_id = state.selected_source_composition_id.clone();
+            if !selected_comp_id.is_empty() {
+                let linked_passage_count = document.passages.iter()
+                    .filter(|p| p.linked_text_passage_id.is_some())
+                    .count();
+                let total_passages = document.passages.len();
+
+                ui.horizontal_wrapped(|ui| {
+                    if linked_passage_count == total_passages && total_passages > 0 {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "✓ Synchronisé avec l'atelier Texte ({} passage(s))",
+                                total_passages
+                            ))
+                            .small()
+                            .color(ACCENT),
+                        );
+                    } else if total_passages > 0 {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "⚠ {}/{} passage(s) lié(s) à Texte",
+                                linked_passage_count, total_passages
+                            ))
+                            .small()
+                            .color(WARNING),
+                        );
+                        if ui.small_button("🔄 Synchroniser").clicked() {
+                            if let Some(composition) = state.compositions.iter_mut().find(|c| c.composition_id == selected_comp_id) {
+                                sync_script_visual_document_with_composition(document, composition);
+                                mark_dirty(state);
+                                state.notice = Some(format!(
+                                    "{} passage(s) synchronisé(s) depuis l'atelier Texte.",
+                                    document.passages.len()
+                                ));
+                            }
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Aucun passage · liez depuis l'atelier Texte")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                    }
+                });
+            }
+
+            egui::ScrollArea::vertical()
+                .id_salt("col1-script-passages-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if let Some(voice) = document.voice_reference.clone() {
+                        let current = voice_reference_is_current(&voice, &state.compositions);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(if current {
+                                format!("✓ Voix : {}", voice.label)
+                            } else {
+                                format!("⚠ Voix à actualiser : {}", voice.label)
+                            }).small().color(if current { ACCENT } else { WARNING }));
+                            if ui.small_button("Détacher").clicked() {
+                                let timing_review_count = mark_voice_dependent_timings_for_review(document);
+                                document.voice_reference = None;
+                                mark_dirty(state);
+                                if timing_review_count > 0 {
+                                    state.notice = Some(format!("Voix repère détachée. Vérifie {timing_review_count} plage(s) avant transfert."));
+                                }
+                            }
+                        });
+                    }
+
+                    if document.is_source_read_only() {
+                        ui.label(egui::RichText::new("Copie source figée · modifications isolées.").small().color(TEXT_MUTED));
+                        if ui.small_button("Rendre modifiable localement").clicked() {
+                            document.draft_text = Some(document.script_text().to_owned());
+                            mark_dirty(state);
+                            refresh_word_cache(state, document.script_text());
+                        }
+                    } else {
+                        let mut script_changed = false;
+                        if let Some(script) = document.draft_text.as_mut() {
+                            script_changed = ui
+                                .add_sized(
+                                    [ui.available_width(), 95.0],
+                                    egui::TextEdit::multiline(script)
+                                        .desired_rows(5)
+                                        .hint_text("Colle ou écris ici le script à illustrer…"),
+                                )
+                                .changed();
+                        }
+                        if script_changed {
+                            let new_hash = script_sha256(document.script_text());
+                            if !state.cached_script_sha256.is_empty()
+                                && state.cached_script_sha256 != new_hash
+                            {
+                                for passage in &mut document.passages {
+                                    passage.needs_review = true;
+                                }
+                            }
+                            mark_dirty(state);
+                            refresh_word_cache(state, document.script_text());
+                        }
+                    }
+
+                    let script_empty = document.script_text().trim().is_empty();
+
+                    if script_empty {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("ℹ Saisissez un texte de script ci-dessus pour découper vos passages.")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                    } else {
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(format!("{} mots", state.script_tokens.len())).small().color(TEXT_MUTED));
+                            if state.script_tokens.len() > WORDS_PER_PAGE {
+                                let last_start = state.script_tokens.len().saturating_sub(WORDS_PER_PAGE);
+                                if ui.small_button("‹").clicked() {
+                                    state.word_range_start = state.word_range_start.saturating_sub(WORDS_PER_PAGE as u32).max(1);
+                                }
+                                if ui.small_button("›").clicked() {
+                                    state.word_range_start = (state.word_range_start as usize + WORDS_PER_PAGE).min(last_start + 1) as u32;
+                                }
+                            }
+                        });
+
+                        egui::ScrollArea::vertical()
+                            .id_salt("col1-word-chips-scroll")
+                            .max_height(55.0)
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    let start = (state.word_range_start as usize).saturating_sub(1).min(state.script_tokens.len());
+                                    let start = if state.script_tokens.len() > WORDS_PER_PAGE && start >= WORDS_PER_PAGE {
+                                        start.min(state.script_tokens.len() - WORDS_PER_PAGE)
+                                    } else {
+                                        0
+                                    };
+                                    for (index, token) in state.script_tokens.iter().enumerate().skip(start).take(WORDS_PER_PAGE) {
+                                        let selected = (index as u32 + 1) >= state.word_range_start
+                                            && (index as u32 + 1) <= state.word_range_end;
+                                        if ui.selectable_label(selected, &token.text).clicked() {
+                                            state.word_range_start = index as u32 + 1;
+                                            state.word_range_end = index as u32 + 1;
+                                        }
+                                    }
+                                });
+                            });
+
+                        ui.horizontal_wrapped(|ui| {
+                            let token_count = state.script_tokens.len().max(1) as u32;
+                            ui.label(egui::RichText::new("De").small());
+                            ui.add(egui::DragValue::new(&mut state.word_range_start).range(1..=token_count));
+                            ui.label(egui::RichText::new("à").small());
+                            ui.add(egui::DragValue::new(&mut state.word_range_end).range(1..=token_count));
+                            if state.word_range_end < state.word_range_start {
+                                state.word_range_end = state.word_range_start;
+                            }
+
+                            let valid_range = !script_empty
+                                && state.word_range_start > 0
+                                && state.word_range_end >= state.word_range_start
+                                && state.word_range_end as usize <= state.script_tokens.len();
+                            if ui.add_enabled(valid_range, egui::Button::new("+ Créer ce passage")).clicked() {
+                                if let Some(passage) = passage_from_word_range(
+                                    document,
+                                    &state.script_tokens,
+                                    state.word_range_start,
+                                    state.word_range_end,
+                                ) {
+                                    state.selected_passage_id = Some(passage.passage_id.clone());
+                                    state.passage_start_seconds = 0.0;
+                                    state.passage_end_seconds = 3.0;
+                                    document.passages.push(passage);
+                                    mark_dirty(state);
+                                }
+                            }
+                        });
+                    }
+
+                    ui.separator();
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(format!("Passages du script ({})", document.passages.len())).strong());
+                    });
+
+                    if document.passages.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Aucun passage. Sélectionnez des mots ci-dessus et cliquez sur « + Créer ce passage ».")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                    } else {
+                        for passage in &document.passages {
+                            let is_selected = state.selected_passage_id.as_deref() == Some(passage.passage_id.as_str());
+                            let snippet = passage.text.chars().take(44).collect::<String>();
+
+                            let has_candidate = document.candidates.iter().any(|c| c.passage_ids.contains(&passage.passage_id));
+                            let has_transferred = document.placements.iter().any(|p| {
+                                p.passage_ids.contains(&passage.passage_id)
+                                    && receipt_for_placement(state, &p.placement_id).is_some()
+                            });
+
+                            let (status_badge, badge_color) = if has_transferred {
+                                ("✓ Transféré", egui::Color32::from_rgb(52, 211, 153))
+                            } else if has_candidate {
+                                ("1 visuel prêt", ACCENT)
+                            } else {
+                                ("À explorer", WARNING)
+                            };
+
+                            let timing_label = match (passage.start_us, passage.end_us) {
+                                (Some(s), Some(e)) => format!("{:.1}s - {:.1}s", s as f64 / 1_000_000.0, e as f64 / 1_000_000.0),
+                                _ => "Non calé".to_owned(),
+                            };
+
+                            egui::Frame::NONE
+                                .fill(if is_selected {
+                                    egui::Color32::from_rgb(34, 42, 56)
+                                } else {
+                                    STRIP
+                                })
+                                .stroke(egui::Stroke::new(1.0, if is_selected { ACCENT } else { SEPARATOR }))
+                                .inner_margin(egui::Margin::symmetric(8, 6))
+                                .corner_radius(egui::CornerRadius::same(4))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new(status_badge).small().color(badge_color));
+                                        ui.label(egui::RichText::new(timing_label).small().color(TEXT_MUTED));
+                                    });
+                                    if ui.selectable_label(is_selected, egui::RichText::new(format!("« {snippet} »")).small()).clicked() {
+                                        state.selected_passage_id = Some(passage.passage_id.clone());
+                                        state.passage_start_seconds = passage.start_us.unwrap_or(0) as f64 / 1_000_000.0;
+                                        state.passage_end_seconds = passage.end_us.unwrap_or(3_000_000) as f64 / 1_000_000.0;
+                                    }
+                                });
+                            ui.add_space(3.0);
+                        }
+                    }
+
+                    if state.selected_passage_id.is_some() {
+                        render_passage_inspector(ui, state, document, view);
+                    }
+                });
+        });
+}
+
+fn render_col2_research_preview(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    document: &mut ScriptVisualDocument,
+    sites_workspace: &mut crate::sites::Workspace,
+    col_width: f32,
+    col_height: f32,
+    ctx: &egui::Context,
+) {
+    egui::Frame::group(ui.style())
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .inner_margin(egui::Margin::same(10))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+        .show(ui, |ui| {
+            ui.set_width((col_width - 20.0).max(100.0));
+            ui.set_height((col_height - 20.0).max(100.0));
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("2 · RECHERCHE & APERÇU DU VISUEL").strong().color(TEXT));
+                if let Some(passage) = state.selected_passage_id.as_deref().and_then(|id| document.passage(id)) {
+                    let snippet = passage.text.chars().take(22).collect::<String>();
+                    ui.label(egui::RichText::new(format!("· « {snippet} »")).small().color(TEXT_MUTED));
+                } else {
+                    ui.label(egui::RichText::new("· Aucun passage sélectionné").small().color(TEXT_MUTED));
+                }
+            });
+            ui.separator();
+
+            egui::ScrollArea::vertical()
+                .id_salt("col2-research-preview-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new("Requête de recherche (Sites : Pexels / Pixabay)").small().color(TEXT_MUTED));
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.candidate_query)
+                                .desired_width(ui.available_width() - 8.0)
+                                .hint_text("Mots-clés ou description de la scène…"),
+                        );
+                    });
+
+                    let query = normalized_media_search_query(&state.candidate_query);
+                    let query = if query.is_empty() {
+                        state
+                            .selected_passage_id
+                            .as_deref()
+                            .and_then(|id| document.passage(id))
+                            .map(|passage| normalized_media_search_query(&passage.text))
+                            .unwrap_or_default()
+                    } else {
+                        query
+                    };
+                    let query_is_valid = !query.is_empty()
+                        && query.len() <= crate::sites::MEDIA_SEARCH_QUERY_MAX_BYTES;
+
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(
+                                query_is_valid,
+                                egui::Button::new("🔍 Rechercher images (Sites)"),
+                            )
+                            .clicked()
+                        {
+                            sites_workspace.prepare_media_search(
+                                query.clone(),
+                                crate::sites::MediaSearchType::Images,
+                            );
+                        }
+                        if ui
+                            .add_enabled(
+                                query_is_valid,
+                                egui::Button::new("🎬 Rechercher vidéos (Sites)"),
+                            )
+                            .clicked()
+                        {
+                            sites_workspace.prepare_media_search(
+                                query.clone(),
+                                crate::sites::MediaSearchType::Videos,
+                            );
+                        }
+                    });
+
+                    ui.label(
+                        egui::RichText::new("Sites s'ouvre prérempli sans lancer la recherche. Vérifiez la source et les droits avant usage.")
+                            .small()
+                            .color(TEXT_MUTED),
+                    );
+
+                    ui.add_space(6.0);
+
+                    // 16:9 GRAND APERÇU
+                    let preview_w = (ui.available_width() - 8.0).max(180.0);
+                    let preview_h = (preview_w * 9.0 / 16.0).clamp(110.0, 230.0);
+
+                    let selected_candidate = state
+                        .selected_candidate_id
+                        .as_deref()
+                        .and_then(|id| document.candidate(id))
+                        .cloned();
+
+                    egui::Frame::NONE
+                        .fill(egui::Color32::from_rgb(15, 18, 24))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 46, 58)))
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .show(ui, |ui| {
+                            ui.set_width(preview_w);
+                            ui.set_height(preview_h);
+
+                            if let Some(candidate) = &selected_candidate {
+                                if !candidate.media_path.trim().is_empty() {
+                                    let key = ScriptVisualPreviewKey {
+                                        candidate_id: candidate.candidate_id.clone(),
+                                        media_path: candidate.media_path.clone(),
+                                        media_sha256: candidate.media_sha256.clone(),
+                                    };
+                                    ensure_candidate_file_status(key.clone(), state, ctx);
+                                    ensure_candidate_preview(key.clone(), candidate.kind, state, ctx);
+
+                                    let preview_err = state
+                                        .preview_error
+                                        .as_ref()
+                                        .filter(|(k, _)| k == &key)
+                                        .map(|(_, err)| err.clone());
+                                    let preview_texture = state
+                                        .preview_texture
+                                        .as_ref()
+                                        .filter(|(k, _)| k == &key)
+                                        .map(|(_, tex)| (tex.id(), tex.size_vec2()));
+
+                                    if let Some((tex_id, source_size)) = preview_texture {
+                                        let scale = (preview_w / source_size.x).min(preview_h / source_size.y).min(1.0);
+                                        ui.vertical_centered(|ui| {
+                                            ui.add(egui::Image::new((tex_id, source_size)).fit_to_exact_size(source_size * scale));
+                                        });
+                                    } else if let Some(error) = preview_err {
+                                        ui.vertical_centered(|ui| {
+                                            ui.add_space(20.0);
+                                            ui.colored_label(ERROR, format!("Erreur d'aperçu : {error}"));
+                                            if ui.small_button("Retrouver le fichier...").clicked() {
+                                                start_file_picker_for_candidate(candidate.candidate_id.clone(), state, ctx);
+                                            }
+                                        });
+                                    } else {
+                                        ui.vertical_centered(|ui| {
+                                            ui.add_space(35.0);
+                                            ui.spinner();
+                                            ui.label(egui::RichText::new("Chargement de l'aperçu...").small().color(TEXT_MUTED));
+                                        });
+                                    }
+                                } else {
+                                    ui.vertical_centered(|ui| {
+                                        ui.add_space(20.0);
+                                        ui.label(egui::RichText::new("💡 Idée / Référence conceptuelle").strong().color(ACCENT));
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new("Ce candidat est une note conceptuelle sans fichier local.")
+                                                .small()
+                                                .color(TEXT_MUTED),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new("Associez un fichier média pour prévisualiser et permettre le transfert.")
+                                                .small()
+                                                .color(TEXT_MUTED),
+                                        );
+                                        ui.add_space(6.0);
+                                        if ui.button("+ Associer un fichier local...").clicked() {
+                                            start_file_picker_for_candidate(candidate.candidate_id.clone(), state, ctx);
+                                        }
+                                    });
+                                }
+                            } else {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(24.0);
+                                    ui.label(egui::RichText::new("🖼 Aucun visuel sélectionné").strong().color(TEXT_MUTED));
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new("Sélectionnez un candidat ci-dessous ou préparez une recherche dans Sites.")
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal_centered(|ui| {
+                                        if ui.small_button("+ Ajouter fichier local").clicked() {
+                                            start_file_picker(state, ctx);
+                                        }
+                                        if ui.small_button("+ Ajouter idée / réf.").clicked() {
+                                            state.candidate_kind = VisualCandidateKind::Idea;
+                                        }
+                                    });
+                                });
+                            }
+                        });
+
+                    if let Some(candidate) = &selected_candidate {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&candidate.title).strong());
+                            ui.label(egui::RichText::new(format!("({})", candidate.kind.label())).small().color(TEXT_MUTED));
+                            let rights_str = rights_label(&candidate.declared_use);
+                            let rights_color = if candidate.rights_declared() {
+                                egui::Color32::from_rgb(52, 211, 153)
+                            } else {
+                                WARNING
+                            };
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new(rights_str).small().color(rights_color));
+                            });
+                        });
+                    }
+
+                    ui.separator();
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(format!("Candidats visuels ({})", document.candidates.len())).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("+ Idée / Réf.").clicked() {
+                                let candidate = ScriptVisualCandidate {
+                                    candidate_id: uuid::Uuid::new_v4().to_string(),
+                                    kind: VisualCandidateKind::Idea,
+                                    title: if state.candidate_title.trim().is_empty() { "Nouvelle idée".into() } else { std::mem::take(&mut state.candidate_title) },
+                                    description: std::mem::take(&mut state.candidate_description),
+                                    query: std::mem::take(&mut state.candidate_query),
+                                    source_url: std::mem::take(&mut state.candidate_source_url),
+                                    provider: std::mem::take(&mut state.candidate_provider),
+                                    creator: String::new(),
+                                    license: String::new(),
+                                    credit: String::new(),
+                                    declared_use: String::new(),
+                                    media_path: String::new(),
+                                    media_sha256: String::new(),
+                                    media_duration_us: 0,
+                                    media_width: 0,
+                                    media_height: 0,
+                                    media_fps_num: 0,
+                                    media_fps_den: 1,
+                                    passage_ids: state.selected_passage_id.iter().cloned().collect(),
+                                };
+                                state.selected_candidate_id = Some(candidate.candidate_id.clone());
+                                document.candidates.push(candidate);
+                                mark_dirty(state);
+                            }
+                            if ui.small_button("+ Fichier local").clicked() {
+                                start_file_picker(state, ctx);
+                            }
+                        });
+                    });
+
+                    if document.candidates.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Aucun candidat visuel enregistré. Cliquez sur « + Fichier local » ou « + Idée / Réf. » ci-dessus.")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                    } else {
+                        for candidate in &document.candidates {
+                            let is_selected = state.selected_candidate_id.as_deref() == Some(candidate.candidate_id.as_str());
+                            let has_file = !candidate.media_path.is_empty();
+                            let is_placed = document.placements.iter().any(|p| p.candidate_id == candidate.candidate_id);
+
+                            egui::Frame::NONE
+                                .fill(if is_selected {
+                                    egui::Color32::from_rgb(34, 42, 56)
+                                } else {
+                                    STRIP
+                                })
+                                .stroke(egui::Stroke::new(1.0, if is_selected { ACCENT } else { SEPARATOR }))
+                                .inner_margin(egui::Margin::symmetric(8, 6))
+                                .corner_radius(egui::CornerRadius::same(4))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let icon = if candidate.kind == VisualCandidateKind::Video {
+                                            "🎬"
+                                        } else if has_file {
+                                            "🖼"
+                                        } else {
+                                            "💡"
+                                        };
+                                        ui.label(icon);
+                                        if ui.selectable_label(is_selected, &candidate.title).clicked() {
+                                            state.selected_candidate_id = Some(candidate.candidate_id.clone());
+                                            state.selected_placement_id = document
+                                                .placements
+                                                .iter()
+                                                .find(|p| p.candidate_id == candidate.candidate_id)
+                                                .map(|p| p.placement_id.clone());
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(
+                                                egui::RichText::new(if is_placed { "Sur timeline" } else { "À placer" })
+                                                    .small()
+                                                    .color(TEXT_MUTED),
+                                            );
+                                        });
+                                    });
+                                });
+                            ui.add_space(3.0);
+                        }
+                    }
+
+                    if state.selected_candidate_id.is_some() {
+                        render_candidate_inspector(ui, state, document, ctx);
+                    }
+                });
+        });
+}
+
+fn render_col3_inspector_transfer(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    document: &mut ScriptVisualDocument,
+    col_width: f32,
+    col_height: f32,
+    view: &mut EditingStudioView,
+    pending_open_composition_id: &mut Option<String>,
+    ctx: &egui::Context,
+) {
+    egui::Frame::group(ui.style())
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .inner_margin(egui::Margin::same(10))
+        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+        .show(ui, |ui| {
+            ui.set_width((col_width - 20.0).max(100.0));
+            ui.set_height((col_height - 20.0).max(100.0));
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("3 · INSPECTEUR & TRANSFERT").strong().color(TEXT));
+            });
+            ui.separator();
+
+            egui::ScrollArea::vertical()
+                .id_salt("col3-inspector-transfer-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let selected_placement_id = state.selected_placement_id.clone();
+                    let selected_index = selected_placement_id.as_deref().and_then(|id| {
+                        document.placements.iter().position(|p| p.placement_id == id)
+                    });
+
+                    if let Some(index) = selected_index {
+                        render_selected_placement(ui, state, document, index, view, pending_open_composition_id, ctx);
+                    } else {
+                        if let Some(candidate_id) = state.selected_candidate_id.clone() {
+                            if let Some(candidate) = document.candidate(&candidate_id).cloned() {
+                                ui.label(egui::RichText::new("SYNCHRONISER VERS LE MONTAGE").strong());
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Candidat : {} ({})",
+                                        candidate.title,
+                                        candidate.kind.label()
+                                    ))
+                                    .small()
+                                    .color(TEXT_MUTED),
+                                );
+                                ui.add_space(8.0);
+
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("Début (s)");
+                                    ui.add(egui::DragValue::new(&mut state.placement_start_seconds).speed(0.05).range(0.0..=21_600.0));
+                                    ui.label("Fin (s)");
+                                    ui.add(egui::DragValue::new(&mut state.placement_end_seconds).speed(0.05).range(0.01..=21_600.0));
+                                    ui.label("Entrée source (s)");
+                                    ui.add(egui::DragValue::new(&mut state.placement_source_in_seconds).speed(0.05).range(0.0..=21_600.0));
+                                });
+                                ui.add_space(8.0);
+
+                                if ui.button("+ Ajouter ce visuel à la timeline dédiée").clicked() {
+                                    let placement = ScriptVisualPlacement {
+                                        placement_id: uuid::Uuid::new_v4().to_string(),
+                                        candidate_id: candidate.candidate_id.clone(),
+                                        passage_ids: candidate.passage_ids.clone(),
+                                        start_us: (state.placement_start_seconds * 1_000_000.0).round() as i64,
+                                        end_us: (state.placement_end_seconds * 1_000_000.0).round() as i64,
+                                        timing_basis: VisualTimingBasis::Manual,
+                                        source_in_us: (state.placement_source_in_seconds * 1_000_000.0).round() as i64,
+                                        timing_needs_review: false,
+                                    };
+                                    state.selected_placement_id = Some(placement.placement_id.clone());
+                                    document.placements.push(placement);
+                                    mark_dirty(state);
+                                }
+                            }
+                        } else {
+                            ui.add_space(8.0);
+                            egui::Frame::NONE
+                                .fill(egui::Color32::from_rgb(20, 25, 34))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 46, 58)))
+                                .inner_margin(egui::Margin::same(12))
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new("🎯 Inspecteur & Transfert")
+                                            .strong()
+                                            .color(TEXT),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new("Cet inspecteur permet d'ajuster le minutage et de transférer des visuels vers le montage officiel dès qu'un élément est sélectionné.")
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.add_space(10.0);
+                                    ui.label(
+                                        egui::RichText::new("Pour commencer :")
+                                            .small()
+                                            .strong()
+                                            .color(ACCENT),
+                                    );
+                                    ui.add_space(3.0);
+                                    ui.label(
+                                        egui::RichText::new("1. Découpez un passage dans le script (colonne 1).")
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new("2. Associez un média ou une idée visuelle (colonne 2).")
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new("3. Cliquez sur un visuel candidat ou un segment sur la timeline pour le caler et le transférer.")
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                });
+                        }
+                    }
+                });
+        });
 }
 
 struct ScriptVisualReceiptUiState {
@@ -3527,6 +4668,16 @@ fn render_selected_placement(
             track.track_id == state.destination_track_id && !track.locked && track.visible
         })
     });
+    if !video_track_overlap && target.is_some() && track_valid {
+        ui.label(
+            egui::RichText::new(format!(
+                "✓ Aucun chevauchement vidéo sur la piste {}",
+                state.destination_track_id
+            ))
+            .small()
+            .color(egui::Color32::from_rgb(52, 211, 153)),
+        );
+    }
     let can_transfer = !state.dirty
         && !busy_state(state)
         && !state.transfer_journal_refresh_required
@@ -3565,7 +4716,9 @@ fn render_selected_placement(
     if ui
         .add_enabled(
             can_transfer,
-            egui::Button::new("Transférer ce placement vers le montage choisi"),
+            egui::Button::new(
+                egui::RichText::new("✓ Transférer ce visuel dans le montage").strong(),
+            ),
         )
         .clicked()
     {
@@ -3718,7 +4871,7 @@ fn draw_independent_timeline(
             })
         })
         .collect::<Vec<_>>();
-    let end_seconds = independent_timeline_end_seconds(document);
+    let end_seconds = independent_timeline_end_seconds(document, &state.compositions);
     let row_height = 42.0;
     let label_width = 122.0;
     let visible_plot_width = (ui.available_width() - label_width - 28.0).max(0.0);

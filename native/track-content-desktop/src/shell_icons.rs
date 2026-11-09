@@ -38,6 +38,8 @@ pub enum Icon {
     Stop,
     NewTab,
     Download,
+    Info,
+    Check,
 }
 
 fn point(rect: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
@@ -593,6 +595,20 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 stroke,
             );
         }
+        Icon::Info => {
+            painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.42, stroke);
+            painter.circle_filled(point(rect, 0.5, 0.30), rect.width() * 0.055, color);
+            line(painter, rect, &[(0.50, 0.45), (0.50, 0.72)], stroke);
+        }
+        Icon::Check => {
+            let stroke = egui::Stroke::new(1.8, color);
+            line(
+                painter,
+                rect,
+                &[(0.22, 0.52), (0.42, 0.74), (0.78, 0.26)],
+                stroke,
+            );
+        }
     }
 }
 
@@ -660,11 +676,16 @@ pub fn action_icon_button(
     } else {
         ui.visuals().text_color()
     };
-    paint(ui.painter(), response.rect.shrink(7.0), icon, color);
+    let padding = (size.x * 0.22).clamp(4.0, 7.0);
+    paint(ui.painter(), response.rect.shrink(padding), icon, color);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, accessibility_label)
     });
-    response.on_hover_text(tooltip)
+    if enabled {
+        response.on_hover_text(tooltip)
+    } else {
+        response.on_disabled_hover_text(tooltip)
+    }
 }
 
 pub fn workspace_rail_toggle_rect(rail_rect: egui::Rect) -> egui::Rect {
@@ -779,11 +800,16 @@ pub fn toolbar_icon_button(
         .stroke(stroke)
         .corner_radius(egui::CornerRadius::same(7));
     let response = ui.add_enabled(enabled, button);
-    paint(ui.painter(), response.rect.shrink(7.0), icon, color);
+    let padding = (size.x * 0.22).clamp(4.0, 7.0);
+    paint(ui.painter(), response.rect.shrink(padding), icon, color);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, accessibility_label)
     });
-    response.on_hover_text(tooltip)
+    if enabled {
+        response.on_hover_text(tooltip)
+    } else {
+        response.on_disabled_hover_text(tooltip)
+    }
 }
 
 pub fn rail_button(

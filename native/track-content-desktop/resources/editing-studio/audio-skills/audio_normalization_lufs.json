@@ -1,0 +1,13 @@
+{
+  "id": "audio_normalization_lufs",
+  "name_fr": "Normalisation sonore LUFS (EBU R128)",
+  "category_fr": "Mastering & Niveaux",
+  "summary_fr": "Normalise le niveau sonore global de la composition aux normes internationales de diffusion (-14 LUFS YouTube, -16 LUFS Podcast, True Peak -1.0 dBTP).",
+  "intent_fr": "Éviter toute saturation numérique ou rejet par les algorithmes de compression de volume des plateformes d'hébergement vidéo.",
+  "use_when_fr": "Étape finale de mixage avant export vidéo, alignement de plusieurs épisodes ou scènes montées séparément.",
+  "files": {
+    "json": "audio_normalization_lufs.json",
+    "md": "audio_normalization_lufs.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Normalisation sonore LUFS (EBU R128)' : mesure le Loudness intégré de la composition, calibre le gain master et les compresseurs/limiteurs pour atteindre exactement -14.0 LUFS intégré (LRA < 8 LU) avec un True Peak plafonné à -1.0 dBTP."
+}

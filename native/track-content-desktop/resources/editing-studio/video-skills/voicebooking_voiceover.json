@@ -1,0 +1,29 @@
+{
+  "id": "voicebooking_voiceover",
+  "name_fr": "Génération Voix Off (VoiceBooking)",
+  "category_fr": "Sites",
+  "summary_fr": "Génère des enregistrements audio de voix off française naturelle depuis le générateur en ligne gratuit VoiceBooking via le navigateur intégré CEF.",
+  "intent_fr": "Produire rapidement des voix off de haute qualité, claires et expressives pour doubler ou rythmer la composition vidéo sans abonnement ni carte bancaire.",
+  "use_when_fr": "Création ou remplacement de voix off, doublage de répliques, narration de scènes, prototypes audio avant mixage final.",
+  "files": {
+    "json": "voicebooking_voiceover.json",
+    "md": "voicebooking_voiceover.md"
+  },
+  "url": "https://www.voicebooking.com/fr/generateur-voix-off-gratuit",
+  "voices": {
+    "fr": {
+      "male": [
+        { "id": "guy", "label": "Guy", "preferred": true },
+        { "id": "yanisy", "label": "Yanisy", "preferred": false },
+        { "id": "martin", "label": "Martin", "preferred": false },
+        { "id": "florian", "label": "Florian", "preferred": false }
+      ],
+      "female": [
+        { "id": "lucile", "label": "Lucile", "preferred": true },
+        { "id": "estelle", "label": "Estelle", "preferred": false },
+        { "id": "celestine", "label": "Célestine", "preferred": false }
+      ]
+    }
+  },
+  "prompt_template_fr": "Applique le skill 'Génération Voix Off (VoiceBooking)' : ouvre https://www.voicebooking.com/fr/generateur-voix-off-gratuit dans le navigateur CEF, sélectionne impérativement le pays/la langue (Français) et le nom de la voix (Hommes : guy [préféré], yanisy, martin, florian ; Femmes : lucile [préférée], estelle, celestine) toujours avant de commencer la traduction ou la saisie du texte, vérifie l'absence de balises résiduelles (cliquer sur 'Effacer les effets' si besoin), saisis le texte de narration dans la limite stricte de 1500 caractères affichée à l'écran, télécharge l'audio et importe-le via l'import officiel du Studio (copie dans le dossier Desktop contrôlé editing-studio/{projet}/compositions/{composition}/assets/{uuid}.wav, jamais un chemin project/...) sur la piste voix off de la composition."
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ToolId } from "../domain/tool-catalog.ts";
 import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
@@ -839,7 +840,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     setLocalPersistenceFailed(false);
     setPersistenceError("");
     const operation = createScopedToolRun(
-      "comparison",
+      "comparison" as unknown as ToolId,
       { projectId, draftId: saved.capcutDraftId || activeProject.capcutDrafts[0]?.draftId || "" },
       [saved.sourceA.fileName, saved.sourceB.fileName, saved.updatedAt],
       { action: "save-plan", template: saved.comparisonTemplateId || DEFAULT_COMPARISON_TEMPLATE_ID },
@@ -851,7 +852,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
       try {
         const artifact = await createToolsArtifact({
           projectId,
-          toolId: "comparison",
+          toolId: "comparison" as unknown as ToolId,
           name: `${activeProject.title.replace(/[^a-zA-Z0-9À-ÿ._-]+/g, "-") || "comparaison"}-plan.json`,
           kind: "json",
           mimeType: "application/json",

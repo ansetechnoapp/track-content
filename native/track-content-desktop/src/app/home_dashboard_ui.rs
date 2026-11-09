@@ -166,7 +166,6 @@ impl TrackContentApp {
         ui.add_space(10.0);
         let mut open_projects = false;
         let mut open_history = false;
-        let mut open_reference = false;
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
             if home_action_button(ui, "Projets").clicked() {
@@ -174,9 +173,6 @@ impl TrackContentApp {
             }
             if home_action_button(ui, "Voir les exécutions").clicked() {
                 open_history = true;
-            }
-            if home_action_button(ui, "Consulter les ressources Stickman").clicked() {
-                open_reference = true;
             }
             if home_action_button(ui, "Actualiser le suivi").clicked() {
                 refresh = true;
@@ -188,9 +184,6 @@ impl TrackContentApp {
         if open_history {
             self.shell.screen = Screen::History;
             self.refresh_operations();
-        }
-        if open_reference {
-            self.shell.screen = Screen::Reference;
         }
         if refresh {
             self.refresh_home_snapshot();

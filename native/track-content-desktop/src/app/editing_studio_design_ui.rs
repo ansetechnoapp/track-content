@@ -73,6 +73,11 @@ pub(super) fn frame_panel_ui(
     workspace: &mut StudioWorkspace,
     height: f32,
 ) -> Option<egui::Rect> {
+    if workspace.video_capture.active {
+        return super::editing_studio_video_capture_ui::video_capture_preview_ui(
+            ui, ctx, workspace, height,
+        );
+    }
     workspace.refresh_design(false);
     let selected = workspace.design.selected_revision_id.clone();
     let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
@@ -514,6 +519,12 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
             revision.revision_number,
             scene_frame_title(workspace.design.board.as_ref(), revision)
         ));
+    } else if workspace.video_capture.active {
+        if let Some(idx) = workspace.video_capture.selected_frame_index {
+            if let Some(frame) = workspace.video_capture.frames.get(idx) {
+                ui.small(format!("{} · Frame #{}", frame.timecode_str, frame.frame_number));
+            }
+        }
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -579,7 +590,9 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
             ui.small("Brouillon sauvegardé sur cet ordinateur");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let enabled = !workspace.design.selected_revision_id.is_empty()
+            let enabled = (!workspace.design.selected_revision_id.is_empty()
+                || (workspace.video_capture.active
+                    && workspace.video_capture.selected_frame_index.is_some()))
                 && !workspace.design.draft_text.trim().is_empty()
                 && !workspace.design.draft_dirty
                 && !workspace.design_mutation_locked();
@@ -587,7 +600,18 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
                 .add_enabled(enabled, egui::Button::new("Publier le retour"))
                 .clicked()
             {
-                workspace.publish_design_comment_async();
+                if workspace.video_capture.active {
+                    if let Some(idx) = workspace.video_capture.selected_frame_index {
+                        if let Some(frame) = workspace.video_capture.frames.get_mut(idx) {
+                            frame.has_comment = true;
+                        }
+                    }
+                    workspace.video_capture.status =
+                        Some("Remarque enregistrée sur la capture vidéo.".into());
+                    workspace.design.draft_text.clear();
+                } else {
+                    workspace.publish_design_comment_async();
+                }
             }
         });
     });
@@ -859,6 +883,30 @@ pub(super) fn board_inline_ui(
     board_open: &mut bool,
     columns: &mut DesignBoardColumns,
 ) {
+    ui.horizontal(|ui| {
+        let is_board = !workspace.video_capture.active;
+        if ui
+            .selectable_label(is_board, "Planche de conception (12 frames)")
+            .clicked()
+        {
+            workspace.video_capture.active = false;
+        }
+        let is_video = workspace.video_capture.active;
+        if ui
+            .selectable_label(is_video, "Captures vidéo du projet")
+            .clicked()
+        {
+            workspace.video_capture.active = true;
+        }
+    });
+    ui.add_space(4.0);
+
+    if workspace.video_capture.active {
+        let ctx = ui.ctx().clone();
+        super::editing_studio_video_capture_ui::video_capture_board_ui(ui, &ctx, workspace);
+        return;
+    }
+
     let board_snapshot = workspace.design.board.clone();
     ui.set_min_width(ui.available_width());
     ui.horizontal(|ui| {
@@ -1338,7 +1386,7 @@ fn rationale_block(ui: &mut egui::Ui, heading: &str, text: &str, fallback: &str)
     ui.add_space(4.0);
 }
 
-fn fit_rect(bounds: egui::Rect, size: egui::Vec2) -> egui::Rect {
+pub(super) fn fit_rect(bounds: egui::Rect, size: egui::Vec2) -> egui::Rect {
     let safe_size = size.max(egui::vec2(1.0, 1.0));
     let scale = (bounds.width() / safe_size.x)
         .min(bounds.height() / safe_size.y)

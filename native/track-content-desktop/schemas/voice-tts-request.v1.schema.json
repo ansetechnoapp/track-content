@@ -13,7 +13,7 @@
     "approved_audition_request_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
     "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
     "language": { "enum": ["auto", "fr", "en", "es", "it", "de", "pt"] },
-    "voice": { "enum": ["male", "female", "henri"] },
+    "voice": { "enum": ["male", "female", "denise", "ariane", "charline"] },
     "profile": { "enum": ["natural", "warm", "clear", "dynamic"] },
     "settings": {
       "type": "object",

@@ -1382,6 +1382,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::ToPrepare,
             linked_clip_ids: Vec::new(),
+            source_clip_ids: Vec::new(),
             tokens: Vec::new(),
             source_outdated: false,
             timeline_outdated: false,

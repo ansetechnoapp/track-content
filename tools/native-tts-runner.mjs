@@ -11,7 +11,7 @@ import ffmpegStatic from "ffmpeg-static";
 import { runLocalCommand } from "./local-process.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
 import { countTtsWords } from "./tts-text-audit.mjs";
-import { resolveTtsVoice } from "./tts-voice-catalog.mjs";
+import { resolveTtsVoice, TTS_FORBIDDEN_VOICE_IDS, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -21,7 +21,7 @@ const MIN_FREE_SPACE_MIB = 96;
 const LOCKS = ["voice-tts"];
 const PROFILE_IDS = new Set(["natural", "warm", "clear", "dynamic"]);
 const LANGUAGE_IDS = new Set(["auto", "fr", "en", "es", "it", "de", "pt"]);
-const VOICE_IDS = new Set(["male", "female", "henri"]);
+const VOICE_IDS = TTS_VOICE_KEYS;
 const PROFILE_ORDER = ["natural", "warm", "clear", "dynamic"];
 const PROFILE_DEFAULTS = Object.freeze({
   natural: { rate: 2, pitch: 0, volume: 0, bass: 0, presence: 0, brilliance: 0 },
@@ -74,12 +74,13 @@ export function normalizeTtsRequest(value, expectedProjectId = "") {
     }
   }
   if (!LANGUAGE_IDS.has(value.language)) throw new Error("Langue invalide : choisissez auto, fr, en, es, it, de ou pt.");
-  if (!VOICE_IDS.has(value.voice)) throw new Error("Voix invalide : choisissez male, female ou henri.");
+  if (!VOICE_IDS.has(value.voice)) throw new Error("Voix invalide : choisissez une voix du catalogue autorise.");
   if (!PROFILE_IDS.has(value.profile)) throw new Error("Profil vocal invalide : choisissez natural, warm, clear ou dynamic.");
   strictKeys(value.settings, ["rate", "pitch", "volume", "bass", "presence", "brilliance"], "Réglages de narration");
   const defaults = PROFILE_DEFAULTS[value.profile];
   const settings = resolveTtsSettings({ ...defaults, ...value.settings });
   const selectedVoice = resolveTtsVoice(value.voice, value.language, text);
+  if (TTS_FORBIDDEN_VOICE_IDS.has(selectedVoice.id)) throw new Error("Cette voix est interdite en production.");
   return { ...value, purpose, approved_audition_request_id: approvedAuditionRequestId || null, text, settings, selectedVoice };
 }
 

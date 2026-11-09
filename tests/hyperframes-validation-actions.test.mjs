@@ -6,7 +6,6 @@ import { agentScriptExecutionTimeoutMs, agentScriptNeedsHumanApproval } from "..
 test("fixed HyperFrames validation renders are Desktop-approved and confined to work", () => {
   const expected = [
     ["video.codex-training-validation-render", "work/codex-training-hyperframes-validation", 3],
-    ["video.stickman-demo-validation-render", "work/stickman-demo-hyperframes-validation", 3],
   ];
 
   for (const [scriptId, outputDirectory, cpuThreads] of expected) {
@@ -30,10 +29,8 @@ test("fixed HyperFrames validation renders are Desktop-approved and confined to 
 
 test("heavy HyperFrames renders can use their registered 90 minute deadline", () => {
   const codexRender = getAgentScript("video.codex-training-validation-render");
-  const stickmanRender = getAgentScript("video.stickman-demo-validation-render");
 
   assert.equal(agentScriptExecutionTimeoutMs(codexRender), 90 * 60 * 1000);
-  assert.equal(agentScriptExecutionTimeoutMs(stickmanRender), 90 * 60 * 1000);
   assert.equal(agentScriptExecutionTimeoutMs({ risk: "render", timeoutSeconds: 5400 }), 30 * 60 * 1000);
   assert.equal(agentScriptExecutionTimeoutMs({ risk: "read", timeoutSeconds: 5400 }), 30 * 60 * 1000);
 });

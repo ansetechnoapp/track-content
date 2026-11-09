@@ -39,6 +39,8 @@ pub(super) fn update_creative_proposal_state(
         state.creative_proposal_loading = false;
         state.creative_proposal_load_attempted = false;
         state.creative_proposal_load_rx = None;
+        state.creative_proposal_discard_confirmation = None;
+        state.creative_proposal_retain_confirmation = None;
         return;
     };
     poll_proposals(ctx, state, &project_id, &composition_id);
@@ -56,7 +58,7 @@ pub(super) fn creative_system_section(
         return;
     };
     let (project_id, composition_id) = (active.project_id.clone(), active.composition_id.clone());
-    if ui.button("Actualiser les lots").clicked() {
+    if ui.button("Actualiser les partitions").clicked() {
         state.creative_proposal_load_rx = None;
         state.creative_proposal_loading = false;
         state.creative_proposal_loaded = false;
@@ -64,6 +66,7 @@ pub(super) fn creative_system_section(
         state.creative_proposal_error = None;
         state.creative_proposal_notice = None;
         state.creative_proposal_discard_confirmation = None;
+        state.creative_proposal_retain_confirmation = None;
         poll_proposals(ctx, state, &project_id, &composition_id);
     }
 
@@ -362,19 +365,20 @@ pub(super) fn creative_system_section(
 
     ui.add_space(10.0);
     ui.separator();
-    ui.label(egui::RichText::new("Propositions créatives").strong());
+    ui.label(egui::RichText::new("Partitions créées par l’agent").strong());
     if state.creative_proposal_loading {
-        ui.small(egui::RichText::new("Lecture du lot actif…").color(TEXT_MUTED));
+        ui.small(egui::RichText::new("Chargement des partitions…").color(TEXT_MUTED));
     } else if state.creative_proposal_set.is_none()
         && let Some(error) = state.creative_proposal_error.as_deref()
     {
         ui.small(egui::RichText::new(error).color(ERROR));
     } else if state.creative_proposal_set.is_none() && state.creative_proposal_loaded {
-        ui.label(egui::RichText::new("Aucun lot actif pour cette composition.").color(TEXT_MUTED));
-    } else if state.creative_proposal_set.is_none() {
-        ui.small(
-            egui::RichText::new("Le lot actif sera chargé depuis StudioStore.").color(TEXT_MUTED),
+        ui.label(
+            egui::RichText::new("Aucune partition active pour cette composition.")
+                .color(TEXT_MUTED),
         );
+    } else if state.creative_proposal_set.is_none() {
+        ui.small(egui::RichText::new("Les partitions seront chargées.").color(TEXT_MUTED));
     }
     if let Some(error) = state.creative_proposal_error.as_deref()
         && state.creative_proposal_set.is_some()
@@ -521,6 +525,7 @@ fn poll_proposals(
         state.creative_proposal_error = None;
         state.creative_proposal_notice = None;
         state.creative_proposal_discard_confirmation = None;
+        state.creative_proposal_retain_confirmation = None;
         state.creative_proposal_load_rx = None;
     }
     let reply = state
@@ -613,10 +618,10 @@ pub(super) fn proposal_row_visible(state: &EditingStudioUiState) -> bool {
 }
 
 pub(super) fn proposal_row_height(compact: bool) -> f32 {
-    if compact { 182.0 } else { 168.0 }
+    if compact { 74.0 } else { 66.0 }
 }
 
-fn common_preview_window(set: &ProposalSet) -> Option<(i64, i64)> {
+pub(super) fn common_preview_window(set: &ProposalSet) -> Option<(i64, i64)> {
     let mut ready_by_window = BTreeMap::<(i64, i64), usize>::new();
     for proposal in &set.proposals {
         let mut proposal_windows = BTreeSet::new();
@@ -706,11 +711,14 @@ pub(super) fn proposal_timeline_row(
     });
     let mut compare_clicked = false;
     row.horizontal(|ui| {
-        ui.label(egui::RichText::new("PROPOSITIONS CRÉATIVES").strong());
+        ui.label(egui::RichText::new("PARTITIONS").strong());
         if state.creative_proposal_loading {
             ui.small(egui::RichText::new("Chargement…").color(TEXT_MUTED));
         } else if let Some(set) = set.as_ref() {
-            ui.small(egui::RichText::new(format!("Lot {}", set.set_id)).color(TEXT_MUTED));
+            ui.small(
+                egui::RichText::new(format!("{} disponibles", set.proposals.len()))
+                    .color(TEXT_MUTED),
+            );
             if let Some((start_us, end_us)) = comparison_window {
                 ui.small(
                     egui::RichText::new(format!(
@@ -724,13 +732,13 @@ pub(super) fn proposal_timeline_row(
         } else if let Some(error) = state.creative_proposal_error.as_deref() {
             ui.small(egui::RichText::new(error).color(ERROR));
         } else {
-            ui.small(egui::RichText::new("Aucun lot actif").color(TEXT_MUTED));
+            ui.small(egui::RichText::new("Aucune partition active").color(TEXT_MUTED));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             compare_clicked = ui
                 .add_enabled(can_compare, egui::Button::new("Comparer"))
                 .on_hover_text(
-                    "Charge le rendu suivant dans le lecteur partagé; clique à nouveau pour alterner.",
+                    "Passe à la partition suivante dans le lecteur partagé; reclique pour comparer les rendus.",
                 )
                 .clicked();
         });
@@ -764,9 +772,9 @@ pub(super) fn proposal_timeline_row(
     let Some(set) = set else {
         row.label(
             egui::RichText::new(if state.creative_proposal_loading {
-                "Le lot actif est en cours de lecture."
+                "Lecture des partitions en cours."
             } else {
-                "Le lot de propositions n’a pas pu être chargé."
+                "Les partitions n’ont pas pu être chargées."
             })
             .small()
             .color(if state.creative_proposal_error.is_some() {
@@ -777,56 +785,81 @@ pub(super) fn proposal_timeline_row(
         );
         return;
     };
+    if set.proposals.is_empty() {
+        row.label(egui::RichText::new("Aucune partition dans cette demande.").color(WARNING));
+        return;
+    }
+    state.creative_proposal_selected = state
+        .creative_proposal_selected
+        .min(set.proposals.len().saturating_sub(1));
 
     if compact && width < 840.0 {
-        row.horizontal(|ui| {
-            for (index, variant) in ["A", "B", "C"].into_iter().enumerate() {
-                ui.selectable_value(&mut state.creative_proposal_selected, index, variant);
-            }
-        });
-        let index = state.creative_proposal_selected.min(2);
+        egui::ScrollArea::horizontal()
+            .id_salt("creative-proposal-partition-selector")
+            .auto_shrink([false, true])
+            .max_height(28.0)
+            .show(&mut row, |ui| {
+                ui.horizontal(|ui| {
+                    for (index, proposal) in set.proposals.iter().enumerate() {
+                        let label = format!("Partition {}", index + 1);
+                        let response = ui.selectable_value(
+                            &mut state.creative_proposal_selected,
+                            index,
+                            label,
+                        );
+                        if response.clicked() {
+                            state.creative_proposal_retain_confirmation = None;
+                        }
+                        response.on_hover_text(format!(
+                            "Partition {} · {}",
+                            index + 1,
+                            proposal.label
+                        ));
+                    }
+                });
+            });
+        let index = state.creative_proposal_selected;
         let card_width = row.available_width();
         row.allocate_ui_with_layout(
             egui::vec2(card_width, row.available_height()),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 if let Some(proposal) = set.proposals.get(index) {
-                    proposal_card(
-                        ui,
-                        ctx,
-                        ["A", "B", "C"][index],
-                        &set,
-                        proposal,
-                        index,
-                        workspace,
-                        state,
-                    );
+                    proposal_card(ui, ctx, index + 1, &set, proposal, index, workspace, state);
                 } else {
                     ui.small(egui::RichText::new("Proposition absente du lot.").color(WARNING));
                 }
             },
         );
     } else {
-        let card_width = ((row.available_width() - 16.0) / 3.0).max(0.0);
-        row.horizontal(|ui| {
-            for (index, variant) in ["A", "B", "C"].into_iter().enumerate() {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(card_width, ui.available_height()),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        if let Some(proposal) = set.proposals.get(index) {
-                            proposal_card(
-                                ui, ctx, variant, &set, proposal, index, workspace, state,
-                            );
-                        } else {
-                            ui.small(
-                                egui::RichText::new("Proposition absente du lot.").color(WARNING),
-                            );
-                        }
-                    },
-                );
-            }
-        });
+        let columns = set.proposals.len().clamp(1, 3) as f32;
+        let card_width = ((row.available_width() - 24.0) / columns).clamp(240.0, 440.0);
+        egui::ScrollArea::horizontal()
+            .id_salt("creative-proposal-partition-cards")
+            .auto_shrink([false, true])
+            .max_height(row.available_height())
+            .show(&mut row, |ui| {
+                ui.horizontal(|ui| {
+                    for (index, proposal) in set.proposals.iter().enumerate() {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(card_width, ui.available_height()),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                proposal_card(
+                                    ui,
+                                    ctx,
+                                    index + 1,
+                                    &set,
+                                    proposal,
+                                    index,
+                                    workspace,
+                                    state,
+                                );
+                            },
+                        );
+                    }
+                });
+            });
     }
 }
 
@@ -849,9 +882,12 @@ fn proposal_set_discard_controls(
             .add_enabled(
                 can_discard,
                 egui::Button::new(if confirming {
-                    "Confirmer l’écartement du lot"
+                    format!(
+                        "Confirmer l’écartement des {} partitions",
+                        set.proposals.len()
+                    )
                 } else {
-                    "Écarter les trois propositions"
+                    format!("Écarter toutes les partitions ({})", set.proposals.len())
                 }),
             )
             .clicked()
@@ -867,16 +903,69 @@ fn proposal_set_discard_controls(
                 state.creative_proposal_discard_confirmation = None;
             }
             ui.small(
-                egui::RichText::new("Les fichiers des aperçus seront retirés.").color(WARNING),
+                egui::RichText::new(
+                    "Les fichiers d’aperçu seront retirés après vérification de leur reçu.",
+                )
+                .color(WARNING),
             );
         }
     });
 }
 
+pub(super) fn format_partition_display_title(
+    partition_number: usize,
+    index: usize,
+    label: &str,
+) -> String {
+    let letter = crate::editing_studio::timeline_share_target_label(index);
+    let trimmed = label.trim();
+
+    let full_expected = format!("Partition {partition_number} · Partition {letter}");
+    if trimmed.eq_ignore_ascii_case(&full_expected)
+        || trimmed
+            .to_ascii_lowercase()
+            .starts_with(&format!("partition {partition_number} · partition {letter}"))
+    {
+        return full_expected;
+    }
+
+    let prefix = if let Some((before, _)) = trimmed.split_once('—').or_else(|| trimmed.split_once(" - ")) {
+        before.trim()
+    } else {
+        trimmed
+    };
+
+    if prefix.eq_ignore_ascii_case(&format!("partition {letter}"))
+        || prefix.eq_ignore_ascii_case(&letter)
+        || prefix.eq_ignore_ascii_case(&format!("variante {letter}"))
+        || prefix.eq_ignore_ascii_case(&format!("proposition {letter}"))
+    {
+        return format!("Partition {partition_number} · Partition {letter}");
+    }
+
+    if prefix.to_ascii_lowercase().starts_with("partition ") {
+        let after_partition = prefix["partition ".len()..].trim();
+        if after_partition.eq_ignore_ascii_case(&letter) {
+            return format!("Partition {partition_number} · Partition {letter}");
+        }
+        if let Some((_, rest)) = after_partition.split_once('·') {
+            let r = rest.trim();
+            if r.eq_ignore_ascii_case(&format!("partition {letter}"))
+                || r.eq_ignore_ascii_case(&letter)
+            {
+                return format!("Partition {partition_number} · Partition {letter}");
+            }
+        }
+        return format!("Partition {partition_number} · {prefix}");
+    }
+
+    format!("Partition {partition_number} · Partition {letter}")
+}
+
 fn proposal_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
-    variant: &str,
+    partition_number: usize,
     set: &ProposalSet,
     proposal: &CreativeProposal,
     index: usize,
@@ -915,6 +1004,14 @@ fn proposal_card(
         && !workspace.composition_render.running()
         && !workspace.composition.proposal_preview_read_only
         && proposal.base_revision == revision;
+    let selected = state.creative_proposal_selected == index;
+    let confirming_retain = state
+        .creative_proposal_retain_confirmation
+        .as_ref()
+        .is_some_and(|(set_id, proposal_id)| {
+            set_id == &set.set_id && proposal_id == &proposal.proposal_id
+        });
+    let can_retain = can_change && set.is_active() && set.proposals.len() > 1;
     let preview_available = engine_capabilities(proposal.engine).preview_available;
     let latest_preview = proposal.previews.last();
     let playable_preview = proposal
@@ -943,101 +1040,357 @@ fn proposal_card(
         && proposal.base_revision == revision
         && preview_available
         && preview_ready;
+    let mut retain_selected = false;
+    let display_title = format_partition_display_title(partition_number, index, &proposal.label);
+
     egui::Frame::new()
         .fill(PANEL_RAISED)
         .stroke(egui::Stroke::new(
             1.0,
-            if state.creative_proposal_selected == index {
+            if selected {
                 ACCENT
             } else {
                 SEPARATOR
             },
         ))
         .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(7, 5))
+        .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 2.0;
+
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(format!("{variant} · {}", proposal.label)).strong(),
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+
+                let select_response = ui
+                    .selectable_label(
+                        selected,
+                        egui::RichText::new(&display_title).strong(),
                     )
-                    .truncate(),
-                )
-                .on_hover_text(&proposal.label);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(proposal.engine.label());
-                });
-            });
-            ui.add(egui::Label::new(&proposal.intention).truncate())
-                .on_hover_text(&proposal.intention);
-            ui.horizontal(|ui| {
-                ui.small(
-                    egui::RichText::new(proposal_scope_summary(
-                        proposal,
-                        workspace.composition.active.as_ref(),
-                    ))
-                    .color(TEXT_MUTED),
-                );
-                ui.small(
-                    egui::RichText::new(format!("base rév. {}", proposal.base_revision))
-                        .color(TEXT_MUTED),
-                );
-                ui.small(egui::RichText::new(freshness).color(color));
-            });
-            if let Some(preview) = latest_preview {
-                let (status, status_color) = match preview.status {
-                    ProposalPreviewStatus::Pending => ("En attente", TEXT_MUTED),
-                    ProposalPreviewStatus::Rendering => ("Rendu en cours", ACCENT),
-                    ProposalPreviewStatus::Completed => ("MP4 vérifié", ACCENT),
-                    ProposalPreviewStatus::Failed => ("Échec", ERROR),
-                    ProposalPreviewStatus::EngineUnavailable => ("Moteur indisponible", WARNING),
-                };
-                ui.small(
-                    egui::RichText::new(format!(
-                        "{status} · {:.1}–{:.1} s",
-                        preview.start_us as f64 / 1_000_000.0,
-                        preview.end_us as f64 / 1_000_000.0
-                    ))
-                    .color(status_color),
-                );
-                if let Some(error) = preview
-                    .error
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                {
-                    ui.small(egui::RichText::new(error).color(ERROR).small());
+                    .on_hover_text("Cliquer pour sélectionner cette partition");
+                if select_response.clicked() && !selected {
+                    state.creative_proposal_selected = index;
+                    state.creative_proposal_retain_confirmation = None;
                 }
-            } else {
-                ui.small(egui::RichText::new("Aucun rendu MP4 associé.").color(TEXT_MUTED));
-            }
-            ui.horizontal(|ui| {
+
                 if local_preview_active {
-                    if ui.small_button("Arrêter").clicked() {
+                    let stop_response = ui
+                        .push_id(
+                            (
+                                "stop-preview-btn",
+                                set.set_id.as_str(),
+                                proposal.proposal_id.as_str(),
+                            ),
+                            |ui| {
+                                crate::shell_icons::action_icon_button(
+                                    ui,
+                                    crate::shell_icons::Icon::Stop,
+                                    true,
+                                    "Arrêter l’aperçu",
+                                    "Arrêter la lecture de l’aperçu",
+                                    egui::vec2(24.0, 24.0),
+                                )
+                            },
+                        )
+                        .inner;
+                    if stop_response.clicked() {
                         stop_local_preview(workspace, state);
                         ctx.request_repaint();
                     }
-                } else if ui
-                    .add_enabled(can_preview, egui::Button::new("Lire l’aperçu"))
-                    .on_disabled_hover_text(if !preview_ready {
-                        "Un rendu MP4 terminé est nécessaire pour lire cette proposition."
+                } else {
+                    let preview_tooltip = if !can_preview {
+                        if !preview_ready {
+                            "Un rendu MP4 terminé est nécessaire pour lire cette proposition."
+                        } else {
+                            "La proposition ou la révision doit être à jour pour lire l’aperçu."
+                        }
                     } else {
-                        "La proposition ou la révision doit être à jour."
-                    })
-                    .clicked()
-                {
-                    state.creative_proposal_selected = index;
-                    start_local_preview(ctx, set, proposal, None, workspace, state);
+                        "Lire l’aperçu vidéo"
+                    };
+                    let play_response = ui
+                        .push_id(
+                            (
+                                "play-preview-btn",
+                                set.set_id.as_str(),
+                                proposal.proposal_id.as_str(),
+                            ),
+                            |ui| {
+                                crate::shell_icons::action_icon_button(
+                                    ui,
+                                    crate::shell_icons::Icon::Play,
+                                    can_preview,
+                                    "Lire l’aperçu",
+                                    preview_tooltip,
+                                    egui::vec2(24.0, 24.0),
+                                )
+                            },
+                        )
+                        .inner;
+                    if play_response.clicked() {
+                        state.creative_proposal_selected = index;
+                        start_local_preview(ctx, set, proposal, None, workspace, state);
+                    }
                 }
-                if ui
-                    .add_enabled(can_change, egui::Button::new("Appliquer"))
-                    .clicked()
-                {
+
+                if selected && set.proposals.len() > 1 {
+                    let retain_tooltip = if confirming_retain {
+                        format!(
+                            "Confirmer : conserver cette partition et retirer {} autre(s)",
+                            set.proposals.len() - 1
+                        )
+                    } else {
+                        "Garder cette partition (retirer les autres partitions)".to_owned()
+                    };
+                    let retain_icon = if confirming_retain {
+                        crate::shell_icons::Icon::Check
+                    } else {
+                        crate::shell_icons::Icon::Bookmark
+                    };
+                    let retain_response = ui
+                        .push_id(
+                            (
+                                "retain-proposal-btn",
+                                set.set_id.as_str(),
+                                proposal.proposal_id.as_str(),
+                            ),
+                            |ui| {
+                                crate::shell_icons::action_icon_button(
+                                    ui,
+                                    retain_icon,
+                                    can_retain,
+                                    "Garder cette partition",
+                                    &retain_tooltip,
+                                    egui::vec2(24.0, 24.0),
+                                )
+                            },
+                        )
+                        .inner;
+                    if confirming_retain {
+                        ui.painter().rect_stroke(
+                            retain_response.rect,
+                            egui::CornerRadius::same(4),
+                            egui::Stroke::new(1.0, WARNING),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if retain_response.clicked() {
+                        if confirming_retain {
+                            retain_selected = true;
+                        } else {
+                            state.creative_proposal_retain_confirmation = Some((
+                                set.set_id.clone(),
+                                proposal.proposal_id.clone(),
+                            ));
+                        }
+                    }
+
+                    if confirming_retain {
+                        let cancel_response = ui
+                            .push_id(
+                                (
+                                    "cancel-retain-btn",
+                                    set.set_id.as_str(),
+                                    proposal.proposal_id.as_str(),
+                                ),
+                                |ui| {
+                                    crate::shell_icons::action_icon_button(
+                                        ui,
+                                        crate::shell_icons::Icon::Close,
+                                        true,
+                                        "Annuler",
+                                        "Annuler la conservation exclusive",
+                                        egui::vec2(24.0, 24.0),
+                                    )
+                                },
+                            )
+                            .inner;
+                        if cancel_response.clicked() {
+                            state.creative_proposal_retain_confirmation = None;
+                        }
+                    }
+                }
+
+                let apply_tooltip = if can_change {
+                    "Appliquer cette partition à la composition active"
+                } else {
+                    "Impossible d’appliquer : la composition a été modifiée ou la révision diffère."
+                };
+                let apply_response = ui
+                    .push_id(
+                        (
+                            "apply-proposal-btn",
+                            set.set_id.as_str(),
+                            proposal.proposal_id.as_str(),
+                        ),
+                        |ui| {
+                            crate::shell_icons::action_icon_button(
+                                ui,
+                                crate::shell_icons::Icon::Check,
+                                can_change,
+                                "Appliquer",
+                                apply_tooltip,
+                                egui::vec2(24.0, 24.0),
+                            )
+                        },
+                    )
+                    .inner;
+                if apply_response.clicked() {
+                    state.creative_proposal_selected = index;
                     apply_selected_proposal(set, proposal, workspace, state);
                 }
+
+                let info_response = ui
+                    .push_id(
+                        (
+                            "proposal-info-btn",
+                            set.set_id.as_str(),
+                            proposal.proposal_id.as_str(),
+                        ),
+                        |ui| {
+                            crate::shell_icons::action_icon_button(
+                                ui,
+                                crate::shell_icons::Icon::Info,
+                                true,
+                                "Détails de la partition",
+                                "Afficher les informations détaillées de la partition",
+                                egui::vec2(24.0, 24.0),
+                            )
+                        },
+                    )
+                    .inner;
+
+                let popup_open = egui::Popup::is_id_open(
+                    ctx,
+                    egui::Popup::default_response_id(&info_response),
+                );
+                if popup_open {
+                    ui.painter().rect_stroke(
+                        info_response.rect,
+                        egui::CornerRadius::same(4),
+                        egui::Stroke::new(1.0, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+
+                egui::Popup::menu(&info_response)
+                    .align(egui::RectAlign::BOTTOM_START)
+                    .width(360.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(PANEL)
+                            .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                            .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
+                            .inner_margin(egui::Margin::same(10)),
+                    )
+                    .show(|menu| {
+                        menu.set_min_width(320.0);
+                        menu.set_max_width(380.0);
+                        menu.spacing_mut().item_spacing.y = 5.0;
+
+                        menu.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Partition {partition_number} · {}",
+                                    proposal.label
+                                ))
+                                .size(13.0)
+                                .strong()
+                                .color(TEXT),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.small(
+                                    egui::RichText::new(proposal.engine.label())
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                        });
+                        menu.separator();
+
+                        if !proposal.intention.trim().is_empty() {
+                            menu.label(
+                                egui::RichText::new("Intention :")
+                                    .small()
+                                    .strong()
+                                    .color(TEXT),
+                            );
+                            menu.label(
+                                egui::RichText::new(&proposal.intention)
+                                    .color(TEXT),
+                            );
+                        }
+
+                        if !proposal.explanation.trim().is_empty() {
+                            menu.label(
+                                egui::RichText::new(&proposal.explanation)
+                                    .small()
+                                    .color(TEXT_MUTED),
+                            );
+                        }
+
+                        let scope = proposal_scope_summary(
+                            proposal,
+                            workspace.composition.active.as_ref(),
+                        );
+                        if !scope.trim().is_empty() {
+                            menu.horizontal(|ui| {
+                                ui.small(egui::RichText::new("Portée :").strong().color(TEXT));
+                                ui.small(egui::RichText::new(scope).color(TEXT_MUTED));
+                            });
+                        }
+
+                        menu.horizontal(|ui| {
+                            ui.small(
+                                egui::RichText::new(format!("Base rév. {}", proposal.base_revision))
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.small(egui::RichText::new("·").color(TEXT_MUTED));
+                            ui.small(egui::RichText::new(freshness).color(color));
+                            ui.small(egui::RichText::new("·").color(TEXT_MUTED));
+                            ui.small(
+                                egui::RichText::new(format!(
+                                    "{} op.",
+                                    proposal.operations.len()
+                                ))
+                                .color(TEXT_MUTED),
+                            );
+                        });
+
+                        if let Some(preview) = latest_preview {
+                            let (status, status_color) = match preview.status {
+                                ProposalPreviewStatus::Pending => ("En attente", TEXT_MUTED),
+                                ProposalPreviewStatus::Rendering => ("Rendu en cours", ACCENT),
+                                ProposalPreviewStatus::Completed => ("MP4 vérifié", ACCENT),
+                                ProposalPreviewStatus::Failed => ("Échec", ERROR),
+                                ProposalPreviewStatus::EngineUnavailable => ("Moteur indisponible", WARNING),
+                            };
+                            menu.horizontal(|ui| {
+                                ui.small(egui::RichText::new("Aperçu :").strong().color(TEXT));
+                                ui.small(
+                                    egui::RichText::new(format!(
+                                        "{status} · {:.1}–{:.1} s",
+                                        preview.start_us as f64 / 1_000_000.0,
+                                        preview.end_us as f64 / 1_000_000.0
+                                    ))
+                                    .color(status_color),
+                                );
+                            });
+                            if let Some(error) = preview
+                                .error
+                                .as_deref()
+                                .filter(|value| !value.trim().is_empty())
+                            {
+                                menu.label(egui::RichText::new(error).color(ERROR).small());
+                            }
+                        } else {
+                            menu.small(
+                                egui::RichText::new("Aucun rendu MP4 associé.").color(TEXT_MUTED),
+                            );
+                        }
+                    });
             });
         });
+    if retain_selected {
+        retain_selected_proposal(set, proposal, workspace, state);
+    }
 }
 
 fn proposal_scope_summary(
@@ -1117,7 +1470,7 @@ fn synchronize_local_preview(
     }
 }
 
-fn start_local_preview(
+pub(super) fn start_local_preview(
     ctx: &egui::Context,
     expected_set: &ProposalSet,
     expected_proposal: &CreativeProposal,
@@ -1426,7 +1779,79 @@ fn apply_selected_proposal(
             state.creative_proposal_notice = Some(format!(
                 "« {label} » appliquée et enregistrée dans le montage."
             ));
+            state.creative_proposal_selected = 0;
             state.creative_proposal_discard_confirmation = None;
+            state.creative_proposal_retain_confirmation = None;
+        }
+        Err(error) if is_post_commit_cleanup_error(&error) => {
+            refresh_after_committed_proposal_mutation(&error, expected_set, workspace, state);
+        }
+        Err(error) => state.creative_proposal_error = Some(error),
+    }
+}
+
+fn retain_selected_proposal(
+    expected_set: &ProposalSet,
+    proposal: &CreativeProposal,
+    workspace: &mut StudioWorkspace,
+    state: &mut EditingStudioUiState,
+) {
+    let Some(active) = workspace.composition.active.as_ref() else {
+        state.creative_proposal_error =
+            Some("Aucun montage actif pour conserver cette partition.".into());
+        return;
+    };
+    if workspace.composition.dirty
+        || workspace.composition.saving
+        || workspace.composition.loading
+        || workspace.composition.media_import_pending()
+        || workspace.composition_render.running()
+        || workspace.composition.proposal_preview_read_only
+        || workspace.project_id != expected_set.project_id
+        || active.project_id != expected_set.project_id
+        || active.composition_id != expected_set.composition_id
+        || active.revision != proposal.base_revision
+    {
+        state.creative_proposal_error = Some(
+            "Conservation refusée : enregistre le montage et recharge les partitions si sa révision a changé.".into(),
+        );
+        return;
+    }
+
+    let result = (|| -> Result<ProposalSet, String> {
+        let mut store = StudioStore::open()?;
+        let latest_set = store
+            .active_proposal_set(&expected_set.project_id, &expected_set.composition_id)?
+            .ok_or_else(|| "Ce lot n’est plus actif pour la composition.".to_owned())?;
+        if &latest_set != expected_set {
+            return Err("Les partitions ont changé; actualise-les avant de continuer.".into());
+        }
+        let persisted = store
+            .list_compositions(&expected_set.project_id)?
+            .into_iter()
+            .find(|item| item.composition_id == expected_set.composition_id)
+            .ok_or_else(|| "La composition enregistrée est introuvable.".to_owned())?;
+        if persisted.revision != proposal.base_revision {
+            return Err(
+                "La composition enregistrée a changé; recharge les partitions avant de continuer."
+                    .into(),
+            );
+        }
+        store.retain_proposal(&expected_set.set_id, &proposal.proposal_id)
+    })();
+
+    match result {
+        Ok(retained) => {
+            let removed_count = expected_set.proposals.len().saturating_sub(1);
+            state.creative_proposal_set = Some(retained);
+            state.creative_proposal_selected = 0;
+            state.creative_proposal_error = None;
+            state.creative_proposal_notice = Some(format!(
+                "Partition « {} » conservée; {} autre(s) écartée(s).",
+                proposal.label, removed_count
+            ));
+            state.creative_proposal_discard_confirmation = None;
+            state.creative_proposal_retain_confirmation = None;
         }
         Err(error) if is_post_commit_cleanup_error(&error) => {
             refresh_after_committed_proposal_mutation(&error, expected_set, workspace, state);
@@ -1457,9 +1882,10 @@ fn discard_proposal_set(
             state.creative_proposal_loaded = true;
             state.creative_proposal_error = None;
             state.creative_proposal_notice = Some(
-                "Lot écarté; les fichiers d’aperçu suivent le nettoyage vérifié du Studio.".into(),
+                "Toutes les partitions sont écartées; les aperçus suivent le nettoyage vérifié du Studio.".into(),
             );
             state.creative_proposal_discard_confirmation = None;
+            state.creative_proposal_retain_confirmation = None;
         }
         Err(error) if is_post_commit_cleanup_error(&error) => {
             refresh_after_committed_proposal_mutation(&error, expected_set, workspace, state);
@@ -1473,6 +1899,8 @@ fn is_post_commit_cleanup_error(error: &str) -> bool {
         "La variante et sa composition sont appliquées dans SQLite, mais le nettoyage différé reste à reprendre :",
     ) || error.starts_with(
         "Le lot est écarté dans SQLite, mais le nettoyage différé reste à reprendre :",
+    ) || error.starts_with(
+        "La partition retenue est enregistrée dans SQLite, mais le nettoyage différé reste à reprendre :",
     )
 }
 
@@ -1505,6 +1933,7 @@ fn refresh_after_committed_proposal_mutation(
     })();
 
     state.creative_proposal_discard_confirmation = None;
+    state.creative_proposal_retain_confirmation = None;
     state.creative_proposal_load_rx = None;
     state.creative_proposal_loading = false;
     match refreshed {
@@ -1537,6 +1966,11 @@ fn install_committed_proposal_snapshot(
 ) {
     workspace.composition.set_active(composition, false);
     state.creative_proposal_set = proposal_set;
+    state.creative_proposal_selected = state.creative_proposal_set.as_ref().map_or(0, |set| {
+        state
+            .creative_proposal_selected
+            .min(set.proposals.len().saturating_sub(1))
+    });
     state.creative_proposal_loaded = true;
     state.creative_proposal_load_attempted = true;
     state.creative_proposal_error = Some(committed_error.to_owned());
@@ -1710,5 +2144,46 @@ mod tests {
         disjoint.proposals[1].previews[0].start_us = 8_000_000;
         disjoint.proposals[1].previews[0].end_us = 16_000_000;
         assert_eq!(common_preview_window(&disjoint), None);
+    }
+
+    #[test]
+    fn format_partition_display_title_produces_clean_partition_labels() {
+        use super::{format_partition_display_title, proposal_row_height};
+
+        assert_eq!(
+            format_partition_display_title(
+                1,
+                0,
+                "Partition A — Télémétrie complète HUD & Typographie technique",
+            ),
+            "Partition 1 · Partition A"
+        );
+        assert_eq!(
+            format_partition_display_title(
+                2,
+                1,
+                "Partition B — Typographie épurée & Paramètres cinétiques",
+            ),
+            "Partition 2 · Partition B"
+        );
+        assert_eq!(
+            format_partition_display_title(2, 1, "Partition B - Titre minimal"),
+            "Partition 2 · Partition B"
+        );
+        assert_eq!(
+            format_partition_display_title(2, 1, "Partition B"),
+            "Partition 2 · Partition B"
+        );
+        assert_eq!(
+            format_partition_display_title(2, 1, "Typographie épurée"),
+            "Partition 2 · Partition B"
+        );
+        assert_eq!(
+            format_partition_display_title(2, 1, "Partition 2 · Partition B"),
+            "Partition 2 · Partition B"
+        );
+
+        assert_eq!(proposal_row_height(false), 66.0);
+        assert_eq!(proposal_row_height(true), 74.0);
     }
 }

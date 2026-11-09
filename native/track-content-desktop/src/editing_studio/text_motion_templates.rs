@@ -15,6 +15,151 @@ const CATALOG_JSON: &str =
 const GUIDE_MARKDOWN: &str =
     include_str!("../../resources/editing-studio/text-motion-templates.md");
 
+const SKILL_KINETIC_WORD_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/kinetic_word_2d.json");
+const SKILL_KINETIC_WORD_MD: &str =
+    include_str!("../../resources/editing-studio/skills/kinetic_word_2d.md");
+
+const SKILL_FRAMED_CARD_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/framed_card.json");
+const SKILL_FRAMED_CARD_MD: &str =
+    include_str!("../../resources/editing-studio/skills/framed_card.md");
+
+const SKILL_SEQUENCED_LIST_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/sequenced_list.json");
+const SKILL_SEQUENCED_LIST_MD: &str =
+    include_str!("../../resources/editing-studio/skills/sequenced_list.md");
+
+const SKILL_SPLIT_SCREEN_TITLE_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/split_screen_title.json");
+const SKILL_SPLIT_SCREEN_TITLE_MD: &str =
+    include_str!("../../resources/editing-studio/skills/split_screen_title.md");
+
+const SKILL_TECHNICAL_KINETIC_REEL_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/technical_kinetic_reel.json");
+const SKILL_TECHNICAL_KINETIC_REEL_MD: &str =
+    include_str!("../../resources/editing-studio/skills/technical_kinetic_reel.md");
+
+const SKILL_AUDIO_EXPRESSIVE_TAGS_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/audio_expressive_tags.json");
+const SKILL_AUDIO_EXPRESSIVE_TAGS_MD: &str =
+    include_str!("../../resources/editing-studio/skills/audio_expressive_tags.md");
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct MotionSkillItem {
+    pub id: String,
+    pub name_fr: String,
+    pub category_fr: String,
+    pub summary_fr: String,
+    pub intent_fr: String,
+    pub use_when_fr: String,
+    pub prompt_template_fr: String,
+    pub markdown_guide: String,
+    pub json_filename: String,
+    pub md_filename: String,
+}
+
+#[derive(Deserialize)]
+struct RawSkillJson {
+    id: String,
+    name_fr: String,
+    category_fr: String,
+    summary_fr: String,
+    intent_fr: String,
+    use_when_fr: String,
+    prompt_template_fr: String,
+}
+
+pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
+    let embedded = [
+        (
+            SKILL_KINETIC_WORD_JSON,
+            SKILL_KINETIC_WORD_MD,
+            "kinetic_word_2d.json",
+            "kinetic_word_2d.md",
+        ),
+        (
+            SKILL_FRAMED_CARD_JSON,
+            SKILL_FRAMED_CARD_MD,
+            "framed_card.json",
+            "framed_card.md",
+        ),
+        (
+            SKILL_SEQUENCED_LIST_JSON,
+            SKILL_SEQUENCED_LIST_MD,
+            "sequenced_list.json",
+            "sequenced_list.md",
+        ),
+        (
+            SKILL_SPLIT_SCREEN_TITLE_JSON,
+            SKILL_SPLIT_SCREEN_TITLE_MD,
+            "split_screen_title.json",
+            "split_screen_title.md",
+        ),
+        (
+            SKILL_TECHNICAL_KINETIC_REEL_JSON,
+            SKILL_TECHNICAL_KINETIC_REEL_MD,
+            "technical_kinetic_reel.json",
+            "technical_kinetic_reel.md",
+        ),
+        (
+            SKILL_AUDIO_EXPRESSIVE_TAGS_JSON,
+            SKILL_AUDIO_EXPRESSIVE_TAGS_MD,
+            "audio_expressive_tags.json",
+            "audio_expressive_tags.md",
+        ),
+    ];
+    let mut skills = Vec::new();
+    for (json_str, md_str, json_name, md_name) in embedded {
+        if let Ok(raw) = serde_json::from_str::<RawSkillJson>(json_str) {
+            skills.push(MotionSkillItem {
+                id: raw.id,
+                name_fr: raw.name_fr,
+                category_fr: raw.category_fr,
+                summary_fr: raw.summary_fr,
+                intent_fr: raw.intent_fr,
+                use_when_fr: raw.use_when_fr,
+                prompt_template_fr: raw.prompt_template_fr,
+                markdown_guide: md_str.to_string(),
+                json_filename: json_name.to_string(),
+                md_filename: md_name.to_string(),
+            });
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir("resources/editing-studio/skills").or_else(|_| {
+        std::fs::read_dir("native/track-content-desktop/resources/editing-studio/skills")
+    }) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                if skills.iter().any(|s| s.id == stem) {
+                    continue;
+                }
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    if let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
+                        let md_path = path.with_extension("md");
+                        let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
+                        skills.push(MotionSkillItem {
+                            id: raw.id,
+                            name_fr: raw.name_fr,
+                            category_fr: raw.category_fr,
+                            summary_fr: raw.summary_fr,
+                            intent_fr: raw.intent_fr,
+                            use_when_fr: raw.use_when_fr,
+                            prompt_template_fr: raw.prompt_template_fr,
+                            markdown_guide: md_content,
+                            json_filename: format!("{stem}.json"),
+                            md_filename: format!("{stem}.md"),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    skills
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct TextMotionTemplateCatalog {
     pub schema_version: u32,
@@ -117,7 +262,7 @@ fn parsed_catalog() -> Result<&'static TextMotionTemplateCatalog, String> {
         .get_or_init(|| {
             let catalog: TextMotionTemplateCatalog =
                 serde_json::from_str(CATALOG_JSON).map_err(|error| {
-                    format!("Le catalogue des modèles de texte animé est invalide : {error}")
+                    format!("Le catalogue des effets de texte animé est invalide : {error}")
                 })?;
             if catalog.schema_version != 2 || catalog.templates.is_empty() {
                 return Err("Le catalogue v2 doit déclarer au moins un modèle exécutable.".into());
@@ -129,7 +274,7 @@ fn parsed_catalog() -> Result<&'static TextMotionTemplateCatalog, String> {
                 .any(|template| template.id.trim().is_empty() || !ids.insert(template.id.as_str()))
             {
                 return Err(
-                    "Les identifiants des modèles de texte animé doivent être uniques.".into(),
+                    "Les identifiants des effets de texte animé doivent être uniques.".into(),
                 );
             }
             for template in &catalog.templates {
@@ -169,6 +314,7 @@ fn parsed_catalog() -> Result<&'static TextMotionTemplateCatalog, String> {
         .map_err(Clone::clone)
 }
 
+#[allow(dead_code)]
 pub(crate) fn text_motion_template_catalog() -> Result<&'static TextMotionTemplateCatalog, String> {
     parsed_catalog()
 }
@@ -193,7 +339,7 @@ pub(crate) fn apply_motion_template(
         .templates
         .iter()
         .find(|template| template.id == template_id)
-        .ok_or_else(|| format!("Le modèle de texte animé « {template_id} » n’existe pas."))?;
+        .ok_or_else(|| format!("L’effet de texte animé « {template_id} » n’existe pas."))?;
     let parameters: MotionTemplateParameters =
         serde_json::from_value(parameters.clone()).map_err(|error| {
             format!(
@@ -633,7 +779,7 @@ fn resolve_target(
 
 fn reject_list_items(parameters: &MotionTemplateParameters) -> Result<(), String> {
     if parameters.items.is_some() {
-        Err("Le modèle sélectionné attend un texte simple, pas une liste d’éléments.".into())
+        Err("L’effet sélectionné attend un texte simple, pas une liste d’éléments.".into())
     } else {
         Ok(())
     }
@@ -801,6 +947,37 @@ fn link_to_passage(
     let Some(passage_id) = passage_id else {
         return Ok(());
     };
+    let passage_snapshot = composition
+        .text_audio
+        .passages
+        .iter()
+        .find(|passage| passage.passage_id == passage_id)
+        .cloned()
+        .ok_or_else(|| format!("Le passage « {passage_id} » a disparu pendant l’application."))?;
+    let raw_clips_to_remove = passage_snapshot
+        .source_clip_ids
+        .iter()
+        .chain(passage_snapshot.linked_clip_ids.iter())
+        .filter(|existing_id| {
+            !clip_ids.contains(existing_id)
+                && composition.clip_exists(existing_id)
+                && !composition
+                    .text_audio
+                    .treatments
+                    .iter()
+                    .any(|t| &t.clip_id == *existing_id)
+                && !composition
+                    .sequences
+                    .iter()
+                    .any(|seq| seq.clip_ids.iter().any(|m| m == *existing_id))
+        })
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    for raw_clip_id in &raw_clips_to_remove {
+        composition.apply_text_audio_edit(&TextAudioEdit::RemoveTextClip {
+            clip_id: raw_clip_id.clone(),
+        })?;
+    }
     let mut passage = composition
         .text_audio
         .passages
@@ -808,11 +985,18 @@ fn link_to_passage(
         .find(|passage| passage.passage_id == passage_id)
         .cloned()
         .ok_or_else(|| format!("Le passage « {passage_id} » a disparu pendant l’application."))?;
+    passage
+        .linked_clip_ids
+        .retain(|id| !raw_clips_to_remove.contains(id));
+    passage
+        .timeline_changed_clip_ids
+        .retain(|id| !raw_clips_to_remove.contains(id));
     for clip_id in clip_ids {
         if !passage.linked_clip_ids.contains(clip_id) {
             passage.linked_clip_ids.push(clip_id.clone());
         }
     }
+    passage.timeline_outdated = !passage.timeline_changed_clip_ids.is_empty();
     composition.apply_text_audio_edit(&TextAudioEdit::UpsertPassage { passage })?;
     Ok(())
 }
@@ -830,5 +1014,64 @@ fn validate_instance_id(instance_id: &str) -> Result<&str, String> {
         )
     } else {
         Ok(instance_id)
+    }
+}
+
+#[cfg(test)]
+mod motion_skills_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn motion_skills_catalog_loads_all_skills_with_md_and_json() {
+        let skills = motion_skills_catalog();
+        assert!(
+            skills.len() >= 4,
+            "Should have at least 4 skills, found {}",
+            skills.len()
+        );
+
+        let kinetic = skills
+            .iter()
+            .find(|s| s.id == "kinetic_word_2d")
+            .expect("kinetic_word_2d skill missing");
+        assert_eq!(kinetic.name_fr, "Mot cinétique 2D");
+        assert!(
+            !kinetic.markdown_guide.is_empty(),
+            "markdown guide should not be empty"
+        );
+        assert!(kinetic.markdown_guide.contains("Intention artistique"));
+        assert!(kinetic.json_filename.ends_with(".json"));
+        assert!(kinetic.md_filename.ends_with(".md"));
+
+        let card = skills
+            .iter()
+            .find(|s| s.id == "framed_card")
+            .expect("framed_card skill missing");
+        assert_eq!(card.name_fr, "Carte encadrée");
+
+        let audio_tags = skills
+            .iter()
+            .find(|s| s.id == "audio_expressive_tags")
+            .expect("audio_expressive_tags skill missing");
+        assert_eq!(audio_tags.name_fr, "Balises Audio Expressives");
+        assert!(!audio_tags.markdown_guide.is_empty());
+
+        let list = skills
+            .iter()
+            .find(|s| s.id == "sequenced_list")
+            .expect("sequenced_list skill missing");
+        assert_eq!(list.name_fr, "Liste séquencée");
+
+        let split = skills
+            .iter()
+            .find(|s| s.id == "split_screen_title")
+            .expect("split_screen_title skill missing");
+        assert_eq!(split.name_fr, "Titre cinématique");
+
+        let technical_reel = skills
+            .iter()
+            .find(|s| s.id == "technical_kinetic_reel")
+            .expect("technical_kinetic_reel skill missing");
+        assert_eq!(technical_reel.name_fr, "Reel cinétique HUD & Typographie technique");
     }
 }

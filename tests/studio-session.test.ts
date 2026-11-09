@@ -65,7 +65,7 @@ test("tools and operation subviews are encoded only in their environment", () =>
   const selected = parseStudioSearch("?environment=tools&tool=speech&projectId=p&capcutDraftId=draft-1&capcutMediaId=media-2");
   assert.equal(selected.capcutDraftId, "draft-1");
   assert.equal(selected.capcutMediaId, "media-2");
-  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "comparison", projectId: "p" }), "?environment=tools&projectId=p&tool=comparison");
+  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "captures", projectId: "p" }), "?environment=tools&projectId=p&tool=captures");
   assert.equal(studioSearch({ ...defaultStudioRoute, environment: "operations", view: "validation", projectId: "p" }), "?environment=operations&projectId=p&view=validation");
 });
 
@@ -93,7 +93,7 @@ test("tools workspace has an independent dashboard URL and preserves CapCut iden
   assert.equal(toolsSearch(route, true), "?projectId=project-1&capcutDraftId=draft-1&capcutMediaId=media-1");
   assert.equal(toolsHref(route, true), "/tools?projectId=project-1&capcutDraftId=draft-1&capcutMediaId=media-1");
   assert.equal(toolsSearch(route), "?projectId=project-1&tool=speech&capcutDraftId=draft-1&capcutMediaId=media-1");
-  assert.equal(toolsHref({ ...route, tool: "comparison", capcutDraftId: "", capcutMediaId: "" }), "/tools?projectId=project-1&tool=comparison");
+  assert.equal(toolsHref({ ...route, tool: "captures", capcutDraftId: "", capcutMediaId: "" }), "/tools?projectId=project-1&tool=captures");
 });
 
 test("Motion belongs to the tools workspace and legacy environment URLs are canonicalized", () => {

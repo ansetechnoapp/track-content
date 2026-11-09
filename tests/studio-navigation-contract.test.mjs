@@ -38,7 +38,7 @@ test("tools have a dedicated authenticated dashboard and shell", async () => {
   assert.match(shell, /renderToolsDashboard/);
   assert.match(shell, /<StudioToolsDashboard/);
   assert.match(dashboard, /ESPACE OUTILS/);
-  for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Convertir les légendes CapCut", "Assembler Vidéo A + Vidéo B", "Motion"]) {
+  for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Convertir les légendes CapCut", "Motion"]) {
     assert.match(configuration, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(shell, /routeReady/);
@@ -118,7 +118,7 @@ test("legacy redirects preserve CapCut identity and project-scoped tool isolatio
   ]);
   assert.match(legacy, /source\.capcutDraftId/);
   assert.match(legacy, /source\.capcutMediaId/);
-  for (const scope of ["captures", "voice", "comparison", "motion", "atlas"]) {
+  for (const scope of ["captures", "voice", "motion", "atlas"]) {
     assert.match(`${workspace}\n${shell}`, new RegExp(`${scope}[^\\n]*activeProjectId`));
   }
   assert.match(shell, /requestedProjectMissing/);
@@ -126,9 +126,9 @@ test("legacy redirects preserve CapCut identity and project-scoped tool isolatio
   assert.match(shell, /workspace !== "tools" && Boolean\(route\.projectId\) && !activeProject/);
   assert.match(shell, /staleToolsProject = workspace === "tools" && Boolean\(route\.projectId\) && !toolsProject/);
   assert.match(lifecycle, /canonicalToolsDraftId/);
-  assert.match(lifecycle, /: staleToolsProject\s*\? ""\s*: workspace === "tools"/);
+  assert.match(lifecycle, /(?:=|:)\s*staleToolsProject\s*\? ""\s*: workspace === "tools"/);
   assert.match(lifecycle, /workspace === "tools"\s*\? canonicalToolsDraftId/);
-  assert.match(lifecycle, /: staleToolsProject \? "" : route\.capcutMediaId/);
+  assert.match(lifecycle, /(?:=|:)\s*staleToolsProject \? "" : route\.capcutMediaId/);
 });
 
 test("the draft inbox is registered before the angle environment", async () => {
@@ -515,11 +515,11 @@ test("the shell exposes contextual actions and a persistent theme toggle", async
   assert.match(shell, /studio-main-atlas/);
   assert.match(shell, /data-studio-theme=\{theme\}/);
   assert.match(sources.join("\n"), /track-content:studio-theme:v1/);
-  for (const marker of ["surface=\"idea\"", "surface=\"production\"", "surface=\"operations\"", "surface=\"atlas\"", "surface=\"tool:speech\"", "surface=\"tool:captures\"", "surface=\"tool:voice\"", "surface=\"tool:capcut\"", "surface=\"tool:comparison\"", "surface=\"tool:motion\""]) {
+  for (const marker of ["surface=\"idea\"", "surface=\"production\"", "surface=\"operations\"", "surface=\"atlas\"", "surface=\"tool:speech\"", "surface=\"tool:captures\"", "surface=\"tool:voice\"", "surface=\"tool:capcut\"", "surface=\"tool:motion\""]) {
     assert.match(sources.join("\n"), new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(sources[2], /Archiver cette idée/);
-  assert.match(sources[3], /Comparer 2 vidéos/);
+  assert.match(sources[3], /Produire et valider les clips/);
   assert.match(sources[3], /Sauvegarder/);
   assert.match(sources[4], /Sauvegarde ZIP/);
   assert.match(sources[7], /Créer (?:le projet|un brouillon) CapCut/);

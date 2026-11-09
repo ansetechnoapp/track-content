@@ -38,7 +38,6 @@ mod script_bridge;
 mod shell_icons;
 mod sites;
 mod speech;
-mod stickman;
 mod storage;
 mod terminal;
 mod tool_catalog;

@@ -1,4 +1,4 @@
-//! Lot actif unique de propositions créatives A/B/C par composition.
+//! Ensemble actif unique de partitions créatives par composition.
 //!
 //! Le manifeste du lot vit dans les réglages locaux :
 //! - `creative-proposals:set:{set_id}` → le lot complet (propositions,
@@ -624,6 +624,12 @@ impl StudioStore {
         let mut candidate = composition.clone();
         apply_proposal_to(&mut candidate, &proposal)?;
 
+        let discarded_previews = set
+            .proposals
+            .iter()
+            .filter(|proposal| proposal.proposal_id != proposal_id)
+            .flat_map(|proposal| proposal.previews.iter().cloned())
+            .collect::<Vec<_>>();
         let mut updated = set.clone();
         updated.status = ProposalSetStatus::Applied {
             proposal_id: proposal_id.to_owned(),
@@ -637,12 +643,6 @@ impl StudioStore {
         let active_setting_key = active_key(&set.project_id, &set.composition_id);
         let expected_set_id = set.set_id.clone();
         let expected_set = set.clone();
-        let discarded_previews = set
-            .proposals
-            .iter()
-            .filter(|proposal| proposal.proposal_id != proposal_id)
-            .flat_map(|proposal| proposal.previews.iter().cloned())
-            .collect::<Vec<_>>();
         let saved = self.save_composition_with_transaction(&candidate, move |tx| {
             let stored_active_json = tx
                 .query_row(
@@ -723,6 +723,42 @@ impl StudioStore {
             set: updated,
             proposal_id: proposal_id.to_owned(),
         })
+    }
+
+    /// Conserve une partition choisie et retire les autres du manifeste actif.
+    /// Les aperçus rejetés sont nettoyés après vérification de leur reçu terminal.
+    pub fn retain_proposal(
+        &mut self,
+        set_id: &str,
+        proposal_id: &str,
+    ) -> Result<ProposalSet, String> {
+        let Some(set) = self.load_proposal_set(set_id)? else {
+            return Err(format!("Aucun lot de propositions « {set_id} »."));
+        };
+        if !set.is_active() {
+            return Err("Ce lot de propositions a déjà été appliqué ou écarté.".into());
+        }
+        let active_id = self.active_proposal_set_id(&set.project_id, &set.composition_id)?;
+        if active_id.as_deref() != Some(set_id) {
+            return Err("Ce lot n’est plus le lot actif de la composition.".into());
+        }
+        let retained = set
+            .proposal(proposal_id)
+            .ok_or_else(|| format!("La partition « {proposal_id} » n’existe pas dans ce lot."))?
+            .clone();
+        let discarded_previews = set
+            .proposals
+            .iter()
+            .filter(|proposal| proposal.proposal_id != proposal_id)
+            .flat_map(|proposal| proposal.previews.iter().cloned())
+            .collect::<Vec<_>>();
+        let mut updated = set.clone();
+        updated.proposals = vec![retained];
+        self.save_active_proposal_set_if_current(&set, &updated, &discarded_previews)?;
+        self.retry_deferred_preview_cleanups_after_commit(
+            "La partition retenue est enregistrée dans SQLite",
+        )?;
+        Ok(updated)
     }
 
     /// Écarte le lot actif en supprimant son manifeste et son pointeur dans

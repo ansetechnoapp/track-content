@@ -85,9 +85,10 @@ test("full narration requests must carry a Desktop audition reference", () => {
   assert.throws(() => normalizeTtsRequest(validRequest({ approved_audition_request_id: "bad-id" })), /référencer une audition validée/);
 });
 
-test("native Edge TTS requests reject unknown fields, unsupported Henri language, and project mismatch", () => {
+test("native Edge TTS requests reject unknown fields, forbidden voices, and project mismatch", () => {
   assert.throws(() => normalizeTtsRequest(validRequest({ unexpected: true })), /champ inconnu/);
-  assert.throws(() => normalizeTtsRequest(validRequest({ voice: "henri", language: "en" })), /Henri.*français/);
+  assert.throws(() => normalizeTtsRequest(validRequest({ voice: "henri" })), /Voix invalide/);
+  assert.throws(() => normalizeTtsRequest(validRequest({ voice: "denise", language: "en" })), /uniquement pour le français/);
   assert.throws(() => normalizeTtsRequest(validRequest(), "another-project"), /project_id/);
 });
 

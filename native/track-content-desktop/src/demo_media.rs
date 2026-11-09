@@ -51,13 +51,6 @@ pub fn video_path(name: &str) -> Result<PathBuf, String> {
     Ok(demos_directory().join(path))
 }
 
-pub fn video_exists(name: &str) -> bool {
-    video_path(name)
-        .ok()
-        .and_then(|path| fs::symlink_metadata(path).ok())
-        .is_some_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
-}
-
 pub fn read_video(name: &str) -> Result<Vec<u8>, String> {
     let path = video_path(name)?;
     match fs::symlink_metadata(&path) {

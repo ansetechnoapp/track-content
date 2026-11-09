@@ -217,7 +217,7 @@ export function validateVideoFitModes(videoFitModes, videoClips) {
 }
 
 function validateUnsupportedFeatures(composition) {
-  if (![8, 9].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 et 9.");
+  if (![8, 9, 10].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 à 10.");
   if (composition?.render_engine !== "hyperframes") {
     fail("Le manifeste ne demande pas le moteur HyperFrames; aucun remplacement de moteur n’est effectué.");
   }
@@ -228,6 +228,7 @@ function validateUnsupportedFeatures(composition) {
     if (!Array.isArray(composition[key])) fail("La liste " + key + " du manifeste est invalide.");
   }
   validateVideoFitModes(composition.video_fit_modes, composition.video_clips);
+  validateClipEffects(composition.clip_effects, composition.video_clips, composition.image_clips);
   if (composition.image_clips.length + composition.video_clips.length
     + composition.text_clips.length + composition.audio_clips.length > 10_000) {
     fail("La composition dépasse la limite de 10 000 clips.");
@@ -253,6 +254,38 @@ function validateUnsupportedFeatures(composition) {
   if (composition.audio_clips.length > MAX_HYPERFRAMES_AUDIO_OCCURRENCES) {
     fail("L’adaptateur HyperFrames accepte au plus 48 clips audio sources par rendu.");
   }
+}
+
+function validateClipEffects(rawEffects, videoClips, imageClips) {
+  const effectsByClip = rawEffects === undefined ? {} : rawEffects;
+  if (effectsByClip === null || typeof effectsByClip !== "object" || Array.isArray(effectsByClip)) {
+    fail("La pile des effets vidéo du manifeste est invalide.");
+  }
+  const visualClipIds = new Set([
+    ...videoClips.map((clip) => String(clip?.clip_id || "")),
+    ...imageClips.map((clip) => String(clip?.clip_id || "")),
+  ]);
+  let total = 0;
+  for (const [clipId, effects] of Object.entries(effectsByClip)) {
+    if (!visualClipIds.has(clipId) || !Array.isArray(effects) || effects.length > 16) {
+      fail("Une pile d’effets pointe vers un clip absent ou dépasse 16 effets.");
+    }
+    total += effects.length;
+    if (total > 10_000) fail("La composition dépasse la limite de 10 000 effets vidéo.");
+    const ids = new Set();
+    for (const effect of effects) {
+      const effectId = String(effect?.effect_id || "");
+      const intensity = Number(effect?.intensity);
+      if (!effectId || ids.has(effectId)
+        || !["grayscale", "sepia", "gaussian_blur"].includes(String(effect?.kind || ""))
+        || !Number.isFinite(intensity) || intensity < 0 || intensity > 1
+        || (effect?.enabled !== undefined && typeof effect.enabled !== "boolean")) {
+        fail("Un effet vidéo contient un identifiant, une intensité ou un état invalide.");
+      }
+      ids.add(effectId);
+    }
+  }
+  return effectsByClip;
 }
 
 function calcFrameRange(durationUs, fpsNum, fpsDen, preview) {
@@ -572,6 +605,7 @@ async function prepare(args, desktop) {
     layers.push({
       kind: "image",
       clipId,
+      effects: composition.clip_effects?.[clipId] || [],
       assetId,
       startUs: timing.startUs,
       endUs: timing.endUs,
@@ -598,6 +632,7 @@ async function prepare(args, desktop) {
     layers.push({
       kind: "video",
       clipId,
+      effects: composition.clip_effects?.[clipId] || [],
       assetId,
       startUs: timing.startUs,
       endUs: timing.endUs,
@@ -1214,7 +1249,7 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
     completedAt: new Date().toISOString(),
     status: "completed",
     supportedFeatures: [
-      "schema 8 and 9", "images", "video clips at native speed", "text", "text treatments", "text decorations",
+      "schema 8, 9 and 10", "images", "video clips at native speed", "per-clip video effects", "text", "text treatments", "text decorations",
       "motion elements", "composition keyframes", "audio clips", "audio gain and fades", "audio envelopes",
       "audio ducking", "token timing", "visible and muted tracks", "preview frame extraction",
     ],

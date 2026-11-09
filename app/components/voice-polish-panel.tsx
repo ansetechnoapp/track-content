@@ -16,7 +16,7 @@ type VoiceSource = "generated" | "recorded";
 type VoicePace = "normal" | "calm" | "fast";
 type VoiceHum = "auto" | "off" | "50" | "60";
 type VoiceStatus = "idle" | "processing" | "ready" | "error";
-type TtsVoice = "male" | "female" | "henri";
+type TtsVoice = "male" | "female" | "denise" | "ariane" | "charline";
 type TtsLanguage = "auto" | "fr" | "en" | "es" | "it" | "de" | "pt";
 type TtsStatus = "idle" | "processing" | "ready" | "error";
 type VoiceFlow = "choose" | "generate" | "polish" | "audacity";
@@ -121,7 +121,9 @@ const TTS_GENERATION_TIMEOUT_MS = 5 * 60 * 1000 + 15000;
 const TTS_VOICES: Array<{ value: TtsVoice; label: string; note: string }> = [
   { value: "male", label: "Masculine", note: "voix masculine · Rémy en français · paire native selon la langue" },
   { value: "female", label: "Féminine", note: "voix féminine · Vivienne en français · paire native selon la langue" },
-  { value: "henri", label: "Henri", note: "voix masculine · Henri · option française supplémentaire" },
+  { value: "denise", label: "Denise", note: "voix féminine · Denise en français · posée et radiophonique" },
+  { value: "ariane", label: "Ariane", note: "voix féminine · Ariane · français suisse" },
+  { value: "charline", label: "Charline", note: "voix féminine · Charline · français belgique" },
 ];
 const TTS_LANGUAGES: Array<{ value: TtsLanguage; label: string }> = [
   { value: "auto", label: "Détection automatique" },
@@ -751,7 +753,6 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
           <div className="ccs-choice-grid ccs-tts-voice-grid" aria-label="Voix de narration">
             {TTS_VOICES.map((option) => <button key={option.value} type="button" className={ttsVoice === option.value ? "selected" : ""} disabled={ttsBusy} onClick={() => { setTtsVoice(option.value); resetTtsValidation(); }} aria-pressed={ttsVoice === option.value}><strong>{option.label}</strong><small>{option.note}</small></button>)}
           </div>
-          {ttsVoice === "henri" ? <small className="ccs-field-note ccs-tts-voice-note">Henri reste une option séparée et fonctionne avec le français. Les voix Masculine et Féminine restent disponibles.</small> : null}
         </div>
         <div className="ccs-tts-generate-row">
           <button className="ccs-primary-button ccs-tts-full-button" type="submit" disabled={!canGenerateTts}>{ttsStatus === "processing" ? "Génération des quatre profils en cours…" : "Générer et lire tout le texte"}<span>▶</span></button>

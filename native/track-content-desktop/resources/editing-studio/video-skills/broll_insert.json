@@ -1,0 +1,13 @@
+{
+  "id": "broll_insert",
+  "name_fr": "Incrustation B-roll contextuel",
+  "category_fr": "B-Roll & Couverture",
+  "summary_fr": "Recherche et incruste des plans de coupe illustratifs (B-roll) sur une piste supérieure pour imager les concepts énoncés.",
+  "intent_fr": "Rompre la monotonie d'un plan continu et apporter des preuves visuelles ou métaphores concrètes.",
+  "use_when_fr": "Mention de faits précis, données chiffrées, lieux, démonstrations concrètes ou transition de thème.",
+  "files": {
+    "json": "broll_insert.json",
+    "md": "broll_insert.md"
+  },
+  "prompt_template_fr": "Applique le skill de montage 'Incrustation B-roll contextuel' sur ce segment. Sélectionne des médias B-roll pertinents de la bibliothèque ou du projet, ajuste le cadrage et propose 2 choix d'illustrations en Partition A et B."
+}

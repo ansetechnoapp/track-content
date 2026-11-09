@@ -4,16 +4,16 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-11-05
+## État du registre — 2026-11-07
 
 | Mesure | Résultat observé |
 |---|---:|
-| Dossiers-projets à la racine | 15 |
-| Projets Studio dans la base D1 locale | 15 |
-| Projets CapCut trouvés sur le PC | 35 |
-| Dossiers dont la correspondance Studio est documentée | 15 |
+| Dossiers-projets à la racine | 16 |
+| Projets Studio dans la base D1 locale | 16 |
+| Projets CapCut trouvés sur le PC | 36 |
+| Dossiers dont la correspondance Studio est documentée | 16 |
 | Dossiers avec un brouillon CapCut lié | 13 |
-| Dossiers dont le type de contenu est confirmé | 6 |
+| Dossiers dont le type de contenu est confirmé | 7 |
 
 La note de migration ci-dessous décrit l’état historique des six premiers dossiers; elle ne remplace pas les mesures actuelles du tableau. Les correspondances des deux premiers dossiers avaient été attribuées une seule fois par ordre de création Studio, car leurs fichiers étaient vides; cette convention de migration ne prouve pas un ancien lien. Les dossiers `00000003` et `00000004` ont été créés avec leur projet Studio et leur brouillon CapCut sous le même titre exact, puis les identifiants ont été relus dans les services locaux. Le 26 septembre 2026, l’audit a confirmé 5 dossiers ↔ 5 projets Studio sans erreur.
 
@@ -42,6 +42,7 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | [00000013](./00000013/Info.md) | `Pourquoi c’est l’enfer d’être apprentie boulangère à Pompéi` | Non classé | `projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f` | `65883386-9ACC-498E-9364-946278D1B06F` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000014](./00000014/Info.md) | `60 secondes pour commencer` | Non classé | `projet-33d9a771-485a-485a-ad2b-e2cfff921104` | `6B51DAEF-6F73-4014-9145-EA874FA6C492` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000015](./00000015/Info.md) | `Les mots prennent le rythme` | Démonstration | `projet-67646b26-ebf9-4cc2-8572-e635d36b6073` | `223E5020-29C4-4913-9620-855C86DB224A` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000016](./00000016/Info.md) | `L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile` | Récit documentaire | `projet-93c33ff9-7199-4c6b-9bac-4342b2502069` | `0A6785C7-AD27-4875-83E4-18B98475B878` | Studio ↔ CapCut vérifiée; création locale par script |
 
 ## Répertoire par type
 
@@ -51,6 +52,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 |---|---|---|
 | Démonstration |  | [00000015](./00000015/Info.md) |
 | Réaction documentée |  | [00000006](./00000006/Info.md) |
+| Récit documentaire |  | [00000016](./00000016/Info.md) |
 | Transformation avant / après |  | [00000002](./00000002/Info.md), [00000003](./00000003/Info.md) |
 | Tutoriel |  | [00000004](./00000004/Info.md) |
 | Vidéo explainer avec illustrations et animations synchronisées au discours |  | [00000005](./00000005/Info.md) |
@@ -67,6 +69,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | `A calm product promo animation for Claude- a Fable 5.5 video` | `projet-7364f9b0-7114-43cd-87ce-2e768c5039eb` | `297D66A0-CA21-447D-818A-5EA881DC02EB` | Actif |
 | `Expérience avec une bouteille Mirinda` | `projet-777d310e-93ff-4e7c-b546-838c5ce79553` | `4F048783-0AEA-4825-B93A-A474CA3B9D4C` | Actif |
 | `Formation Codex — prise en main en 1 minute` | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Archivé |
+| `L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile` | `projet-93c33ff9-7199-4c6b-9bac-4342b2502069` | `0A6785C7-AD27-4875-83E4-18B98475B878` | Actif |
 | `La discipline bat la motivation` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Actif |
 | `Le buffet du raton laveur` | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Actif |
 | `Le poisson qui produit de la foudre` | `projet-caa5e6a8-846d-4cde-973d-711446f8faae` | `9D0FD859-5389-488C-A0AE-F95CBC786442` | Actif |
@@ -82,8 +85,8 @@ Après toute modification, vérifier que chaque dossier apparaît une seule fois
 
 ## Compteur de dossiers
 
-- Dernier identifiant attribué : `00000015`
-- Prochain identifiant : `00000016`
+- Dernier identifiant attribué : `00000016`
+- Prochain identifiant : `00000017`
 
 Calcul : `prochain = max(dernier identifiant attribué, plus grand identifiant de dossier existant) + 1`. Le compteur ne baisse jamais, même si un dossier manque; les numéros archivés restent réservés.
 

@@ -1,0 +1,13 @@
+{
+  "id": "audio_ducking_auto",
+  "name_fr": "Ducking automatique & Mixage Voix/Musique",
+  "category_fr": "Mixage & Dynamique",
+  "summary_fr": "Atténue automatiquement la musique et l'ambiance lors des prises de parole pour garantir une intelligibilité optimale de la voix off.",
+  "intent_fr": "Calibrer un ducking dynamique réduisant de -12 dB à -18 dB les pistes musicales sous les passages parlés avec une attaque de 50 ms et un relâchement progressif de 400 ms.",
+  "use_when_fr": "Narration superposée à une musique d'ambiance, transitions entre voix et interludes musicaux, mixage multipiste dynamique.",
+  "files": {
+    "json": "audio_ducking_auto.json",
+    "md": "audio_ducking_auto.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Ducking automatique & Mixage Voix/Musique' : calibre le ducking sur la piste musique sous les clips de voix off de la composition, applique une atténuation de -15 dB, un temps d'attaque de 60 ms et un relâchement fluide de 400 ms afin que la musique ne masque jamais les répliques."
+}

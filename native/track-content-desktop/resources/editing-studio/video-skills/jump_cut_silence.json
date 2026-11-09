@@ -1,0 +1,13 @@
+{
+  "id": "jump_cut_silence",
+  "name_fr": "Jump Cut dynamique & Resserrement",
+  "category_fr": "Rythme & Découpage",
+  "summary_fr": "Supprime les silences, hésitations et respirations pour dynamiser la prise de parole par ripple edit sans décalage.",
+  "intent_fr": "Éliminer les temps morts narratifs et maintenir l'attention continue du spectateur sur le propos.",
+  "use_when_fr": "Face-caméra, interview, monologue ou passage d'explication dense nécessitant un tempo percutant.",
+  "files": {
+    "json": "jump_cut_silence.json",
+    "md": "jump_cut_silence.md"
+  },
+  "prompt_template_fr": "Applique le skill de montage 'Jump Cut dynamique & Resserrement' sur la sélection. Découpe les respirations et hésitations, applique le ripple edit et propose 2 variantes de rythme (Partition A resserrée, Partition B naturelle)."
+}

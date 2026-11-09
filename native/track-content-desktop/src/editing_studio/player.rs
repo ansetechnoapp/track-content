@@ -4,6 +4,8 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 use std::{
     collections::HashMap,
     path::Path,
@@ -119,6 +121,8 @@ pub struct Player {
     composition_failed_stamp: Option<(String, u64, i64)>,
     reader_was_active: bool,
     generation: Arc<AtomicU64>,
+    build_attempts: u32,
+    build_retry_at: Option<Instant>,
     error: Option<String>,
 }
 
@@ -152,6 +156,8 @@ impl Default for Player {
             composition_failed_stamp: None,
             reader_was_active: false,
             generation: Arc::new(AtomicU64::new(0)),
+            build_attempts: 0,
+            build_retry_at: None,
             error: None,
         }
     }
@@ -357,6 +363,7 @@ impl Player {
             "fpsDen": composition.fps_den,
             "durationUs": composition.duration_us(),
             "sourceAudioMutedClipIds": &composition.source_audio_muted_clip_ids,
+            "clipEffects": &composition.clip_effects,
             "tracks": composition.tracks.iter().map(|track| serde_json::json!({
                 "id": track.track_id,
                 "locked": track.locked,
@@ -399,6 +406,13 @@ impl Player {
             })).collect::<Vec<_>>(),
             "audioClips": composition.audio_clips.iter().filter_map(|clip| {
                 let asset = composition.asset(&clip.asset_id)?;
+                // Mute explicite, ou solo actif sur un autre clip.
+                let treatments = &composition.text_audio.audio;
+                let any_solo = treatments.iter().any(|t| t.solo);
+                let muted = treatments
+                    .iter()
+                    .find(|t| t.clip_id == clip.clip_id)
+                    .map_or(any_solo, |t| t.muted || (any_solo && !t.solo));
                 Some(serde_json::json!({
                     "id": clip.clip_id,
                     "url": asset_url(asset)?,
@@ -413,7 +427,8 @@ impl Player {
                     },
                     "gain": clip.gain,
                     "fadeInUs": clip.fade_in_us,
-                    "fadeOutUs": clip.fade_out_us
+                    "fadeOutUs": clip.fade_out_us,
+                    "muted": muted
                 }))
             }).collect::<Vec<_>>(),
             "imageClips": composition.image_clips.iter().filter_map(|clip| {
@@ -713,6 +728,7 @@ impl Player {
         media: Option<PlayerMedia<'_>>,
     ) {
         self.poll_composition_registration();
+        let rect = rect.filter(|r| r.is_positive() && r.width() >= 40.0 && r.height() >= 40.0);
         if !studio_active || rect.is_none() || media.is_none() || occluded_by_popup {
             let reader_area_available = studio_active && rect.is_some() && media.is_some();
             // Switching to the frame view should pause and hide the native child while
@@ -745,6 +761,14 @@ impl Player {
             }
         }
         if self.view.is_none() {
+            // WebView2 allows one session per user data folder: retrying on every repaint
+            // collides again with the browser process left by the previous attempt.
+            if self
+                .build_retry_at
+                .is_some_and(|deadline| Instant::now() < deadline)
+            {
+                return;
+            }
             let Some(server) = self.server.as_ref() else {
                 return;
             };
@@ -753,6 +777,7 @@ impl Player {
                 return;
             };
             let profile = desktop_root.join("editing-studio-profile");
+            let profile_label = profile.display().to_string();
             if let Err(error) = std::fs::create_dir_all(&profile) {
                 self.error = Some(format!(
                     "Impossible de créer le profil vidéo séparé : {error}"
@@ -805,12 +830,17 @@ impl Player {
                 Ok(view) => {
                     self.context = Some(context);
                     self.view = Some(view);
+                    self.build_attempts = 0;
+                    self.build_retry_at = None;
                     self.error = None;
                 }
                 Err(error) => {
                     self.context = Some(context);
+                    self.build_attempts = self.build_attempts.saturating_add(1);
+                    self.build_retry_at =
+                        Some(Instant::now() + build_retry_delay(self.build_attempts));
                     self.error = Some(format!(
-                        "WebView2 n’a pas pu créer le lecteur du Studio : {error}"
+                        "WebView2 n’a pas pu créer le lecteur du Studio : {error} (profil {profile_label})"
                     ));
                     return;
                 }
@@ -846,6 +876,11 @@ impl Player {
             self.error = Some(error)
         }
     }
+}
+
+#[cfg(windows)]
+fn build_retry_delay(attempts: u32) -> Duration {
+    Duration::from_millis(250u64 << attempts.saturating_sub(1).min(4))
 }
 
 #[cfg(windows)]
@@ -1076,5 +1111,18 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_reader_builds_back_off_to_a_ceiling() {
+        use super::{Duration, build_retry_delay};
+
+        assert_eq!(build_retry_delay(1), Duration::from_millis(250));
+        assert_eq!(build_retry_delay(2), Duration::from_millis(500));
+        assert_eq!(build_retry_delay(3), Duration::from_millis(1_000));
+        assert_eq!(build_retry_delay(4), Duration::from_millis(2_000));
+        assert_eq!(build_retry_delay(5), Duration::from_millis(4_000));
+        assert_eq!(build_retry_delay(u32::MAX), Duration::from_millis(4_000));
     }
 }

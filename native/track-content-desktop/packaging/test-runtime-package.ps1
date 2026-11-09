@@ -687,8 +687,8 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
     $catalogText = & $launcher tools
     if ($LASTEXITCODE -ne 0) { throw "La commande CLI tools du binaire installé a échoué." }
     $catalog = ($catalogText -join "`n") | ConvertFrom-Json
-    if ($catalog.schema_version -ne 1 -or $catalog.modules.Count -ne 18 -or $catalog.reference_pages.Count -ne 2) {
-        throw "Parité CLI installée incorrecte : $($catalog.modules.Count) module(s), $($catalog.reference_pages.Count) page(s) stickman."
+    if ($catalog.schema_version -ne 1 -or $catalog.modules.Count -ne 18 -or $catalog.reference_pages.Count -ne 0) {
+        throw "Parité CLI installée incorrecte : $($catalog.modules.Count) module(s), $($catalog.reference_pages.Count) page(s) de référence."
     }
     $sitesCatalogText = & $launcher sites catalog
     if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Sites du binaire installé a échoué.' }
@@ -962,35 +962,8 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         }
     }
 
-    $stickmanText = & $launcher stickman
-    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue stickman du binaire installé a échoué.' }
-    $stickman = ($stickmanText -join "`n") | ConvertFrom-Json
-    if ($stickman.presets.Count -ne 3 -or $stickman.poses.Count -ne 9) {
-        throw "Catalogue stickman incomplet : $($stickman.presets.Count) preset(s), $($stickman.poses.Count) pose(s)."
-    }
-
     $ffmpeg = Join-Path $installRoot 'runtime/ffmpeg.exe'
-    if (-not (Test-Path -LiteralPath $ffmpeg -PathType Leaf)) { throw 'FFmpeg manque au runtime installé; les pages stickman ne pourront pas lire leur aperçu vidéo.' }
-    if ($stickman.asset_status.video -eq 'available') {
-        $stickmanExportText = & $launcher stickman export mp4
-        if ($LASTEXITCODE -ne 0) { throw "Échec de l'export MP4 stickman depuis le binaire installé." }
-        $stickmanExport = ($stickmanExportText -join "`n") | ConvertFrom-Json
-        if (-not $stickmanExport.exported -or $stickmanExport.paths.Count -ne 1 -or -not (Test-Path -LiteralPath $stickmanExport.paths[0] -PathType Leaf)) {
-            throw "Le MP4 stickman intégré n'a pas été exporté vers le profil temporaire."
-        }
-        & $ffmpeg -hide_banner -loglevel error -i $stickmanExport.paths[0] -frames:v 1 -f null -
-        if ($LASTEXITCODE -ne 0) { throw 'FFmpeg du paquet installé ne décode pas le MP4 stickman exporté.' }
-    } elseif ($stickman.asset_status.video -eq 'missing_optional') {
-        $missingStickmanVideo = Invoke-NativeCommandCapture { & $launcher stickman export mp4 }
-        if ($missingStickmanVideo.ExitCode -eq 0) { throw 'Le MP4 stickman facultatif était présent contre toute attente.' }
-        $missingStickmanVideoError = $missingStickmanVideo.OutputText | ConvertFrom-Json
-        if ($missingStickmanVideoError.error.message -notmatch '(?i)vidéo de démonstration') {
-            throw 'Le MP4 stickman facultatif a échoué pour une raison différente de son absence.'
-        }
-        Write-Output 'Test Stickman : les poses et le manifeste restent disponibles; le MP4 facultatif absent renvoie une erreur claire.'
-    } else {
-        throw "État inconnu pour la vidéo stickman facultative : $($stickman.asset_status.video)"
-    }
+    if (-not (Test-Path -LiteralPath $ffmpeg -PathType Leaf)) { throw 'FFmpeg manque au runtime installé; les prévisualisations vidéo ne pourront pas lire leur aperçu vidéo.' }
 
     $initializeDatabase = & $launcher operations package-smoke
     if ($LASTEXITCODE -ne 0) { throw 'Le schéma SQLite installé ne peut pas être initialisé.' }
@@ -1379,7 +1352,7 @@ globalThis.fetch = async (input) => {
     if ($LASTEXITCODE -ne 0) { throw 'Le script de désinstallation inclus dans le ZIP a échoué.' }
     if (Test-Path -LiteralPath $installRoot) { throw 'La désinstallation temporaire a laissé les fichiers applicatifs.' }
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'La désinstallation a supprimé les données Desktop temporaires.' }
-    Write-Output "Paquet natif vérifié hors dépôt : USERPROFILE/stockage Desktop installateur sous tempRoot, installation par utilisateur, démarrages GUI avec override et fallback USERPROFILE temporaire, base locale, CLI 18/2, $($scriptIds.Count) scripts exposés sur $($entrypointAudit.registeredScripts) enregistrés (4 écritures CapCut non liées masquées), $($entrypointAudit.verifiedFiles) points d’entrée hachés, aperçus D1/navigateur et import D1 appliqué/rejoué sur fixture avec base Desktop isolée, recherche médias et précontrôle Texte dynamique HyperFrames/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, refus du runner Dossiers direct sous project/ sans mutation sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, stickman 3/9 et MP4 décodé par FFmpeg, précontrôle HyperFrames prêt et données conservées après désinstallation."
+    Write-Output "Paquet natif vérifié hors dépôt : USERPROFILE/stockage Desktop installateur sous tempRoot, installation par utilisateur, démarrages GUI avec override et fallback USERPROFILE temporaire, base locale, CLI 18/0, $($scriptIds.Count) scripts exposés sur $($entrypointAudit.registeredScripts) enregistrés (4 écritures CapCut non liées masquées), $($entrypointAudit.verifiedFiles) points d’entrée hachés, aperçus D1/navigateur et import D1 appliqué/rejoué sur fixture avec base Desktop isolée, recherche médias et précontrôle Texte dynamique HyperFrames/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, refus du runner Dossiers direct sous project/ sans mutation sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, précontrôle HyperFrames prêt et données conservées après désinstallation."
     $testCompleted = $true
 } catch {
     Write-Output "Échec du test du paquet : $($_.Exception.Message)"

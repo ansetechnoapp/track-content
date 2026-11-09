@@ -34,6 +34,7 @@ pub struct CompositionEditorState {
     pub compositions: Vec<Composition>,
     pub active: Option<Composition>,
     pub selected_clip_id: Option<String>,
+    pub selected_clip_ids: HashSet<String>,
     pub selected_track_id: Option<String>,
     pub track_rename_target: Option<String>,
     pub track_rename_draft: String,
@@ -230,6 +231,7 @@ impl Default for CompositionEditorState {
             compositions: Vec::new(),
             active: None,
             selected_clip_id: None,
+            selected_clip_ids: HashSet::new(),
             selected_track_id: None,
             track_rename_target: None,
             track_rename_draft: String::new(),
@@ -1309,6 +1311,11 @@ impl CompositionEditorState {
             selection.take_notice()
         };
         composition.normalize_linked_clip_groups();
+        let (source_sync_changed, source_sync_notice) =
+            match composition.sync_text_audio_from_source_track() {
+                Ok(changed) => (changed, None),
+                Err(error) => (false, Some(error)),
+            };
         self.timeline_tools.cancel_link();
         self.selected_clip_id = None;
         self.selected_track_id = composition
@@ -1339,9 +1346,9 @@ impl CompositionEditorState {
         } else {
             self.compositions.insert(0, composition);
         }
-        self.dirty = persist;
+        self.dirty = persist || source_sync_changed;
         self.error = None;
-        self.notice = share_notice;
+        self.notice = source_sync_notice.or(share_notice);
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.dirty {
             self.start_save();
@@ -1485,7 +1492,16 @@ impl CompositionEditorState {
         {
             self.timeline_tools.cancel_link();
         }
+        if let Some(composition) = &self.active {
+            self.selected_clip_ids
+                .retain(|clip_id| composition.clip_exists(clip_id));
+        } else {
+            self.selected_clip_ids.clear();
+        }
         let Some(selected_id) = self.selected_clip_id.as_deref() else {
+            if !self.selected_clip_ids.is_empty() {
+                self.selected_clip_id = self.selected_clip_ids.iter().next().cloned();
+            }
             return;
         };
         let exists = self.active.as_ref().is_some_and(|composition| {
@@ -1507,7 +1523,7 @@ impl CompositionEditorState {
                     .any(|clip| clip.clip_id == selected_id)
         });
         if !exists {
-            self.selected_clip_id = None;
+            self.selected_clip_id = self.selected_clip_ids.iter().next().cloned();
         }
     }
 
@@ -1548,6 +1564,9 @@ impl CompositionEditorState {
         let Some(active) = &mut self.active else {
             return;
         };
+        let source_sync_notice = active
+            .sync_text_audio_from_source_track()
+            .err();
         let share_notice = {
             let selection = self.timeline_tools.share_selection_mut();
             selection.invalidate_for_edit();
@@ -1555,6 +1574,9 @@ impl CompositionEditorState {
         };
         if share_notice.is_some() {
             self.notice = share_notice;
+        }
+        if source_sync_notice.is_some() {
+            self.notice = source_sync_notice;
         }
         active.updated_at_ms = now_ms();
         self.dirty = true;
@@ -2040,13 +2062,21 @@ impl CompositionEditorState {
     }
 
     pub fn split_selected(&mut self) -> bool {
-        let Some(clip_id) = self.selected_clip_id.clone() else {
+        let targets: Vec<String> = if !self.selected_clip_ids.is_empty() {
+            self.selected_clip_ids.iter().cloned().collect()
+        } else if let Some(clip_id) = &self.selected_clip_id {
+            vec![clip_id.clone()]
+        } else {
             return false;
         };
-        self.apply_edit(TimelineEdit::Split {
-            clip_id,
-            at_us: self.playhead_us,
-        })
+        let edits: Vec<TimelineEdit> = targets
+            .into_iter()
+            .map(|clip_id| TimelineEdit::Split {
+                clip_id,
+                at_us: self.playhead_us,
+            })
+            .collect();
+        self.apply_edits(&edits)
     }
 
     pub fn remove_selected(&mut self) -> bool {
@@ -2054,14 +2084,64 @@ impl CompositionEditorState {
     }
 
     pub fn remove_selected_with_ripple(&mut self, ripple: bool) -> bool {
-        let Some(clip_id) = self.selected_clip_id.clone() else {
+        let targets: Vec<String> = if !self.selected_clip_ids.is_empty() {
+            self.selected_clip_ids.iter().cloned().collect()
+        } else if let Some(clip_id) = &self.selected_clip_id {
+            vec![clip_id.clone()]
+        } else {
             return false;
         };
-        self.apply_edit(TimelineEdit::Delete { clip_id, ripple })
+        let edits: Vec<TimelineEdit> = targets
+            .into_iter()
+            .map(|clip_id| TimelineEdit::Delete { clip_id, ripple })
+            .collect();
+        let success = self.apply_edits(&edits);
+        if success {
+            self.selected_clip_ids.clear();
+            self.selected_clip_id = None;
+        }
+        success
     }
 
     pub fn select_clip(&mut self, clip_id: Option<String>) {
-        self.selected_clip_id = clip_id;
+        self.selected_clip_id = clip_id.clone();
+        self.selected_clip_ids.clear();
+        if let Some(id) = clip_id {
+            self.selected_clip_ids.insert(id);
+        }
+    }
+
+    pub fn is_clip_selected(&self, clip_id: &str) -> bool {
+        self.selected_clip_ids.contains(clip_id) || self.selected_clip_id.as_deref() == Some(clip_id)
+    }
+
+    pub fn toggle_clip_selection(&mut self, clip_id: &str) {
+        if self.selected_clip_ids.contains(clip_id) {
+            self.selected_clip_ids.remove(clip_id);
+            if self.selected_clip_id.as_deref() == Some(clip_id) {
+                self.selected_clip_id = self.selected_clip_ids.iter().next().cloned();
+            }
+        } else {
+            self.selected_clip_ids.insert(clip_id.to_owned());
+            self.selected_clip_id = Some(clip_id.to_owned());
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn set_selected_clips(&mut self, ids: HashSet<String>) {
+        self.selected_clip_ids = ids;
+        if let Some(ref current) = self.selected_clip_id {
+            if !self.selected_clip_ids.contains(current) {
+                self.selected_clip_id = self.selected_clip_ids.iter().next().cloned();
+            }
+        } else {
+            self.selected_clip_id = self.selected_clip_ids.iter().next().cloned();
+        }
+    }
+
+    pub fn clear_clip_selection(&mut self) {
+        self.selected_clip_id = None;
+        self.selected_clip_ids.clear();
     }
 
     pub fn selected_clip_track_is_locked(&self) -> bool {
@@ -2080,6 +2160,10 @@ impl CompositionEditorState {
             return;
         };
         self.timeline_tools.cancel_link();
+        if !self.selected_clip_ids.contains(clip_id) {
+            self.selected_clip_ids.clear();
+            self.selected_clip_ids.insert(clip_id.to_owned());
+        }
         self.selected_clip_id = Some(clip_id.to_owned());
         if source_id == clip_id {
             self.notice = Some("Liaison annulée : choisis un autre clip cible.".into());
@@ -2518,11 +2602,16 @@ impl CompositionEditorState {
             return;
         }
         let linked_originals = if matches!(mode, TimelineDragMode::Move) {
-            active
-                .linked_clip_group(clip_id)
-                .into_iter()
-                .flat_map(|group| group.iter())
-                .filter(|member| member.as_str() != clip_id)
+            let mut linked_ids: HashSet<String> = HashSet::new();
+            if let Some(group) = active.linked_clip_group(clip_id) {
+                linked_ids.extend(group.iter().cloned());
+            }
+            if self.selected_clip_ids.contains(clip_id) {
+                linked_ids.extend(self.selected_clip_ids.iter().cloned());
+            }
+            linked_ids.remove(clip_id);
+            linked_ids
+                .iter()
                 .filter_map(|member| timeline_clip_data(active, member))
                 .collect()
         } else {
@@ -2558,6 +2647,10 @@ impl CompositionEditorState {
         };
         self.snapshot_undo();
         self.timeline_drag_history = Some(history);
+        if !self.selected_clip_ids.contains(clip_id) {
+            self.selected_clip_ids.clear();
+            self.selected_clip_ids.insert(clip_id.to_owned());
+        }
         self.selected_clip_id = Some(clip_id.to_owned());
         self.timeline_drag = Some(TimelineDrag {
             clip_id: clip_id.to_owned(),
@@ -4994,6 +5087,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn multi_clip_selection_and_batch_deletion_in_single_undo_step() {
+        let mut composition = Composition::blank("multi-select-proj", "Test");
+        composition.text_clips = vec![
+            TextClip {
+                clip_id: "text-1".into(),
+                track_id: "track-1".into(),
+                start_us: 0,
+                duration_us: 2_000_000,
+                text: "Premier".into(),
+                font_size_px: 36.0,
+                color_hex: "#FFFFFF".into(),
+                alignment: TextAlignment::Center,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                bold: false,
+            },
+            TextClip {
+                clip_id: "text-2".into(),
+                track_id: "track-1".into(),
+                start_us: 2_500_000,
+                duration_us: 2_000_000,
+                text: "Deuxième".into(),
+                font_size_px: 36.0,
+                color_hex: "#FFFFFF".into(),
+                alignment: TextAlignment::Center,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                bold: false,
+            },
+            TextClip {
+                clip_id: "text-3".into(),
+                track_id: "track-1".into(),
+                start_us: 5_000_000,
+                duration_us: 2_000_000,
+                text: "Troisième".into(),
+                font_size_px: 36.0,
+                color_hex: "#FFFFFF".into(),
+                alignment: TextAlignment::Center,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                bold: false,
+            },
+        ];
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+
+        // Select first clip
+        editor.select_clip(Some("text-1".into()));
+        assert!(editor.is_clip_selected("text-1"));
+        assert_eq!(editor.selected_clip_ids.len(), 1);
+
+        // Multi-select second clip with toggle
+        editor.toggle_clip_selection("text-2");
+        assert!(editor.is_clip_selected("text-1"));
+        assert!(editor.is_clip_selected("text-2"));
+        assert_eq!(editor.selected_clip_ids.len(), 2);
+
+        // Remove both selected in one batch
+        assert!(editor.remove_selected());
+        assert_eq!(editor.active.as_ref().unwrap().text_clips.len(), 1);
+        assert_eq!(editor.active.as_ref().unwrap().text_clips[0].clip_id, "text-3");
+        assert!(editor.selected_clip_ids.is_empty());
+        assert!(editor.selected_clip_id.is_none());
+
+        // Undo restores both clips
+        editor.undo();
+        assert_eq!(editor.active.as_ref().unwrap().text_clips.len(), 3);
+    }
+
+    #[test]
     fn video_ab_assembly_is_one_undoable_and_redoable_composition_edit() {
         let mut composition = Composition::blank("synthetic-ab-project", "A/B test");
         composition.assets = vec![
@@ -5483,6 +5646,7 @@ mod tests {
                 placement_notes: "Haut gauche".into(),
                 review_state: crate::editing_studio::PassageReviewState::InProgress,
                 linked_clip_ids: vec!["title-1".into()],
+                source_clip_ids: Vec::new(),
                 tokens: vec![],
                 source_outdated: false,
                 timeline_outdated: false,
@@ -6491,5 +6655,129 @@ mod tests {
             None,
         ));
         assert_eq!(editor.active.as_ref(), Some(&composition));
+    }
+
+    #[test]
+    fn tts_asset_insertion_is_undoable_and_redoable() {
+        let tts_asset = CompositionAsset {
+            asset_id: "tts-undo-audition".into(),
+            kind: crate::editing_studio::CompositionAssetKind::Audio,
+            name: "audition.mp3".into(),
+            path: "agent-output/tts-undo-audition.mp3".into(),
+            sha256: "4".repeat(64),
+            duration_us: 3_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(Composition::blank("project", "TTS undo"));
+
+        editor.snapshot_undo_coalesced("tts-insert");
+        let clip_id = editor
+            .active
+            .as_mut()
+            .unwrap()
+            .insert_asset_clip(
+                tts_asset.clone(),
+                DEFAULT_TRACK_ID,
+                5_000_000,
+                0,
+                3_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .expect("insertion initiale doit réussir");
+        assert_eq!(editor.active.as_ref().unwrap().audio_clips.len(), 1);
+
+        editor.undo();
+        assert!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .audio_clips
+                .iter()
+                .all(|c| c.clip_id != clip_id),
+            "l'undo doit retirer le clip inséré"
+        );
+        assert!(editor
+            .active
+            .as_ref()
+            .unwrap()
+            .assets
+            .iter()
+            .all(|a| a.asset_id != "tts-undo-audition"));
+
+        editor.redo();
+        let after_redo = editor.active.as_ref().unwrap();
+        assert!(after_redo
+            .audio_clips
+            .iter()
+            .any(|clip| clip.clip_id == clip_id));
+        assert!(after_redo
+            .assets
+            .iter()
+            .any(|asset| asset.asset_id == "tts-undo-audition"));
+    }
+
+    #[test]
+    fn tts_asset_insertion_failure_leaves_the_audio_asset_and_existing_clips_untouched() {
+        let mut composition = Composition::blank("project", "TTS failure");
+        composition
+            .insert_asset_clip(
+                CompositionAsset {
+                    asset_id: "tts-original".into(),
+                    kind: crate::editing_studio::CompositionAssetKind::Audio,
+                    name: "first.mp3".into(),
+                    path: "agent-output/first.mp3".into(),
+                    sha256: "5".repeat(64),
+                    duration_us: 4_000_000,
+                    width: 0,
+                    height: 0,
+                    fps_num: 0,
+                    fps_den: 1,
+                    waveform_path: None,
+                },
+                DEFAULT_TRACK_ID,
+                0,
+                0,
+                4_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .unwrap();
+        let before = composition.clone();
+
+        let error = composition
+            .insert_asset_clip(
+                CompositionAsset {
+                    asset_id: "tts-original".into(),
+                    kind: crate::editing_studio::CompositionAssetKind::Audio,
+                    name: "duplicate.mp3".into(),
+                    path: "agent-output/duplicate.mp3".into(),
+                    sha256: "5".repeat(64),
+                    duration_us: 4_000_000,
+                    width: 0,
+                    height: 0,
+                    fps_num: 0,
+                    fps_den: 1,
+                    waveform_path: None,
+                },
+                DEFAULT_TRACK_ID,
+                6_000_000,
+                0,
+                4_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .expect_err("duplicate media id must be rejected");
+        assert!(error.contains("déjà importé"));
+        assert_eq!(composition, before, "l'échec ne doit ni supprimer ni régénérer l'audio");
     }
 }

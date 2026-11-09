@@ -10,13 +10,14 @@ use crate::editing_studio::Workspace as StudioWorkspace;
 
 use super::editing_studio_theme::*;
 
-const STUDIO_VIEWS: [EditingStudioView; 6] = [
+const STUDIO_VIEWS: [EditingStudioView; 7] = [
     EditingStudioView::MontageVideo,
-    EditingStudioView::FrameReview,
-    EditingStudioView::VideoReview,
     EditingStudioView::Timeline,
     EditingStudioView::TextAudioWorkshop,
+    EditingStudioView::AudioWorkshop,
     EditingStudioView::ScriptVisuals,
+    EditingStudioView::FrameReview,
+    EditingStudioView::VideoReview,
 ];
 
 const REVIEW_COLUMN_GAP: f32 = 12.0;
@@ -50,6 +51,7 @@ fn empty_view_status(view: EditingStudioView) -> &'static str {
     match view {
         EditingStudioView::MontageVideo | EditingStudioView::Timeline => "aucun média ni clip",
         EditingStudioView::TextAudioWorkshop => "atelier disponible",
+        EditingStudioView::AudioWorkshop => "atelier audio disponible",
         EditingStudioView::ScriptVisuals => "recherche et synchronisation indépendantes",
         EditingStudioView::FrameReview => "aucune frame",
         EditingStudioView::VideoReview => "aucun rendu",
@@ -88,7 +90,9 @@ fn view_availability(workspace: &StudioWorkspace, view: EditingStudioView) -> Vi
     }
 
     match view {
-        EditingStudioView::TextAudioWorkshop | EditingStudioView::ScriptVisuals => {
+        EditingStudioView::TextAudioWorkshop
+        | EditingStudioView::AudioWorkshop
+        | EditingStudioView::ScriptVisuals => {
             ViewAvailability::Present
         }
         EditingStudioView::MontageVideo | EditingStudioView::Timeline => {
@@ -177,7 +181,8 @@ fn studio_view_label(view: EditingStudioView) -> &'static str {
         EditingStudioView::FrameReview => "Frame sélectionnée",
         EditingStudioView::VideoReview => "Lecteur vidéo",
         EditingStudioView::Timeline => "Timeline",
-        EditingStudioView::TextAudioWorkshop => "Texte & audio",
+        EditingStudioView::TextAudioWorkshop => "Texte",
+        EditingStudioView::AudioWorkshop => "Audio",
         EditingStudioView::ScriptVisuals => "Visuels du script",
     }
 }
@@ -233,6 +238,8 @@ pub(super) fn studio_view_uses_merged_toolbar(
         EditingStudioView::MontageVideo
             | EditingStudioView::Timeline
             | EditingStudioView::TextAudioWorkshop
+            | EditingStudioView::AudioWorkshop
+            | EditingStudioView::ScriptVisuals
     )
 }
 
@@ -583,13 +590,8 @@ pub(super) fn render_editor_workspace(
                 if !navigation_inline {
                     ui.add_space(8.0);
                 }
-                let text_motion_preview_active = editor_ui.text_motion_template_preview.is_some()
-                    && workspace.composition.proposal_preview_read_only;
-                let preview_locked =
-                    workspace.composition.read_only() && !text_motion_preview_active;
-                if text_motion_preview_active {
-                    ui.small("Aperçu temporaire du modèle · le montage source reste intact.");
-                } else if workspace.composition.proposal_preview_read_only {
+                let preview_locked = workspace.composition.read_only();
+                if workspace.composition.proposal_preview_read_only {
                     ui.small(
                         "Preview d’une variante en cours · édition temporairement désactivée.",
                     );
@@ -617,32 +619,42 @@ pub(super) fn render_editor_workspace(
                     })
                     .inner;
             }
-            EditingStudioView::ScriptVisuals => {
-                ui.label(
-                    egui::RichText::new(
-                        "Faites défiler vers le bas pour accéder au reste de la vue.",
-                    )
-                    .small()
-                    .color(TEXT_MUTED),
-                );
-                egui::ScrollArea::vertical()
-                    .id_salt("script-visuals-root-vertical-scroll")
-                    .scroll_bar_visibility(
-                        egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                    )
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        super::editing_studio_script_visuals_ui::script_visuals_ui(
+            EditingStudioView::AudioWorkshop => {
+                workspace
+                    .composition
+                    .ensure_loaded(&workspace.project_id, ctx);
+                if !navigation_inline {
+                    ui.add_space(8.0);
+                }
+                let preview_locked = workspace.composition.read_only();
+                if workspace.composition.cached_state_stale() {
+                    ui.small(if workspace.composition.load_failed {
+                        "Montage mémorisé · actualisation impossible pour le moment."
+                    } else {
+                        "Montage mémorisé · vérification du projet en cours."
+                    });
+                }
+                reader_rect = ui
+                    .add_enabled_ui(!preview_locked, |ui| {
+                        super::editing_studio_audio_ui::audio_workbench_ui(
                             ui,
                             ctx,
-                            &workspace.project_id,
-                            &mut editor_ui.script_visuals,
-                            &mut editor_ui.view,
-                            &mut editor_ui.script_visuals_pending_open_composition_id,
-                            sites_workspace,
+                            workspace,
+                            editor_ui,
                             project_title,
-                        );
-                    });
+                        )
+                    })
+                    .inner;
+            }
+            EditingStudioView::ScriptVisuals => {
+                super::editing_studio_script_visuals_ui::script_visuals_ui(
+                    ui,
+                    ctx,
+                    workspace,
+                    editor_ui,
+                    sites_workspace,
+                    project_title,
+                );
             }
         }
     } else {
@@ -669,6 +681,16 @@ pub(super) fn render_editor_workspace(
         design_board_modal(ctx, workspace, editor_ui, navigation_rect, studio_bounds);
         reader_rect = None;
     }
+    if editor_ui.text_motion_skill_guide_open.is_some()
+        || editor_ui.video_montage_skill_guide_open.is_some()
+        || editor_ui.audio_skill_guide_open.is_some()
+        || editor_ui.audio_tts_modal_open
+    {
+        reader_rect = None;
+    }
+    let reader_rect = reader_rect
+        .map(|rect| rect.intersect(ui.max_rect()))
+        .filter(|r| r.is_positive() && r.width() >= 40.0 && r.height() >= 40.0);
     (reader_rect, add_render_requested)
 }
 
@@ -742,10 +764,17 @@ fn render_view_navigation(
         ),
         (
             EditingStudioView::TextAudioWorkshop,
-            "Texte & audio",
-            "Texte & audio",
-            "Script · mouvement · son · revue",
-            if compact_labels { 100.0 } else { 164.0 },
+            "Texte",
+            "Texte",
+            "Script · passages · revue",
+            if compact_labels { 72.0 } else { 130.0 },
+        ),
+        (
+            EditingStudioView::AudioWorkshop,
+            "Audio",
+            "Audio",
+            "Sources · mixage · ancres · pauses",
+            if compact_labels { 64.0 } else { 150.0 },
         ),
         (
             EditingStudioView::ScriptVisuals,
@@ -1172,7 +1201,7 @@ fn design_board_work_area(screen: egui::Rect, studio_bounds: egui::Rect) -> egui
     studio_bounds.intersect(screen)
 }
 
-fn studio_backdrop(ctx: &egui::Context, id: egui::Id, bounds: egui::Rect) -> egui::Response {
+pub(super) fn studio_backdrop(ctx: &egui::Context, id: egui::Id, bounds: egui::Rect) -> egui::Response {
     egui::Area::new(id)
         .fixed_pos(bounds.min)
         .order(egui::Order::Middle)
@@ -1588,7 +1617,7 @@ mod tests {
     fn frame_review_stage_keeps_preview_and_board_accessible_at_compact_sizes() {
         let side_by_side = frame_review_stage_layout(376.0, 500.0);
         assert!(side_by_side.board_beside_preview);
-        assert_eq!(side_by_side.preview_width, 200.0);
+        assert_eq!(side_by_side.preview_width, 212.0);
         assert_eq!(side_by_side.board_width, 160.0);
 
         let stacked = frame_review_stage_layout(320.0, 300.0);

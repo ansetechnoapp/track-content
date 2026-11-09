@@ -9,6 +9,7 @@ use super::super::editing_studio_theme::{PANEL, RADIUS_PANEL, SEPARATOR, TEXT};
 enum PanelChoice {
     Media,
     Sequences,
+    Skills,
     Inspector,
     Library,
 }
@@ -23,6 +24,8 @@ pub(super) fn timeline_panel_menu_button(
         && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Media;
     let sequences_selected = editor_ui.timeline_workspace_panel_open
         && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Sequences;
+    let skills_selected = editor_ui.timeline_workspace_panel_open
+        && editor_ui.timeline_composition_panel == EditingStudioCompositionPanel::Skills;
     let inspector_selected = editor_ui.timeline_inspector_panel_open;
     let library_selected = editor_ui.library_drawer_open;
 
@@ -92,6 +95,14 @@ pub(super) fn timeline_panel_menu_button(
                 menu.close();
             }
             if menu
+                .selectable_label(skills_selected, egui::RichText::new("Skills").color(TEXT))
+                .on_hover_text("Afficher ou masquer le catalogue des skills motion design")
+                .clicked()
+            {
+                action = Some(PanelChoice::Skills);
+                menu.close();
+            }
+            if menu
                 .selectable_label(
                     inspector_selected,
                     egui::RichText::new("Inspecteur").color(TEXT),
@@ -125,6 +136,9 @@ pub(super) fn timeline_panel_menu_button(
         }
         Some(PanelChoice::Sequences) => {
             toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Sequences)
+        }
+        Some(PanelChoice::Skills) => {
+            toggle_workspace_panel(editor_ui, EditingStudioCompositionPanel::Skills)
         }
         Some(PanelChoice::Inspector) => toggle_inspector_panel(editor_ui),
         Some(PanelChoice::Library) => {

@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::composition::{CompositionSequence, MAX_CLIPS};
+use super::composition::{CompositionClipEffect, CompositionSequence, MAX_CLIPS};
 use super::{
     AnimationProperty, AudioClip, AudioClipKind, Composition, CompositionAspectRatio,
-    CompositionAsset, CompositionAssetKind, CompositionKeyframe, ImageClip, KeyframeInterpolation,
-    MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode, TextClip, VideoClip,
+    CompositionAsset, CompositionAssetKind, CompositionClipEffectKind, CompositionKeyframe,
+    ImageClip, KeyframeInterpolation, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
+    MediaFitMode, TextClip, TextRole, TextTreatment, VideoClip,
     animation::{prune_keyframes_for_clip, split_keyframes},
     frame_to_us, scale_video_time_us, us_to_frame, validate_video_playback_rate,
 };
@@ -111,6 +112,26 @@ pub enum TimelineEdit {
     SetFitMode {
         clip_id: String,
         fit_mode: MediaFitMode,
+    },
+    AddClipEffect {
+        clip_id: String,
+        effect_id: String,
+        kind: CompositionClipEffectKind,
+        intensity: f32,
+    },
+    SetClipEffectIntensity {
+        clip_id: String,
+        effect_id: String,
+        intensity: f32,
+    },
+    SetClipEffectEnabled {
+        clip_id: String,
+        effect_id: String,
+        enabled: bool,
+    },
+    RemoveClipEffect {
+        clip_id: String,
+        effect_id: String,
     },
     AddTrack {
         track_id: String,
@@ -403,8 +424,11 @@ impl Composition {
                 set_clip_track(&mut candidate, clip_id, track_id)?;
             }
         }
+        candidate.sync_text_audio_from_source_track()?;
+        candidate.reconcile_text_audio_timeline_bounds();
         candidate.validate()?;
         validate_video_sequence(&candidate.video_clips)?;
+        validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
         *self = candidate;
         Ok(())
     }
@@ -492,8 +516,11 @@ impl Composition {
         let plan = plan_video_ab_assembly(&original, clip_a_id, clip_b_id)?;
         let result = apply_video_ab_alternation(&original, &mut candidate, plan)?;
         candidate.normalize_linked_clip_groups();
+        candidate.sync_text_audio_from_source_track()?;
+        candidate.reconcile_text_audio_timeline_bounds();
         candidate.validate()?;
         validate_video_sequence(&candidate.video_clips)?;
+        validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
         *self = candidate;
         Ok(result)
     }
@@ -570,6 +597,10 @@ impl Composition {
             | TimelineEdit::KeepRange { clip_id, .. }
             | TimelineEdit::SetPlaybackRate { clip_id, .. }
             | TimelineEdit::SetFitMode { clip_id, .. }
+            | TimelineEdit::AddClipEffect { clip_id, .. }
+            | TimelineEdit::SetClipEffectIntensity { clip_id, .. }
+            | TimelineEdit::SetClipEffectEnabled { clip_id, .. }
+            | TimelineEdit::RemoveClipEffect { clip_id, .. }
             | TimelineEdit::SetClipTrack { clip_id, .. }
             | TimelineEdit::SetKeyframe { clip_id, .. }
             | TimelineEdit::RemoveKeyframe { clip_id, .. } => Some(clip_id.as_str()),
@@ -589,7 +620,13 @@ impl Composition {
             .text_audio
             .passages
             .iter()
-            .flat_map(|passage| passage.linked_clip_ids.iter().cloned())
+            .flat_map(|passage| {
+                passage
+                    .linked_clip_ids
+                    .iter()
+                    .chain(passage.source_clip_ids.iter())
+                    .cloned()
+            })
             .collect::<std::collections::HashSet<_>>();
         let original_bounds = linked_clip_ids
             .iter()
@@ -695,6 +732,69 @@ impl Composition {
                 candidate.set_video_fit_mode(clip_id, *fit_mode)?;
                 Some(clip_id.clone())
             }
+            TimelineEdit::AddClipEffect {
+                clip_id,
+                effect_id,
+                kind,
+                intensity,
+            } => {
+                add_clip_effect(&mut candidate, clip_id, effect_id, *kind, *intensity)?;
+                Some(clip_id.clone())
+            }
+            TimelineEdit::SetClipEffectIntensity {
+                clip_id,
+                effect_id,
+                intensity,
+            } => {
+                if !intensity.is_finite() || !(0.0..=1.0).contains(intensity) {
+                    return Err(
+                        "L’intensité d’un effet doit être comprise entre 0 et 100 %.".into(),
+                    );
+                }
+                let effect = candidate
+                    .clip_effects
+                    .get_mut(clip_id)
+                    .and_then(|effects| {
+                        effects
+                            .iter_mut()
+                            .find(|effect| effect.effect_id == *effect_id)
+                    })
+                    .ok_or("L’effet sélectionné n’existe plus sur ce clip.")?;
+                effect.intensity = *intensity;
+                Some(clip_id.clone())
+            }
+            TimelineEdit::SetClipEffectEnabled {
+                clip_id,
+                effect_id,
+                enabled,
+            } => {
+                let effect = candidate
+                    .clip_effects
+                    .get_mut(clip_id)
+                    .and_then(|effects| {
+                        effects
+                            .iter_mut()
+                            .find(|effect| effect.effect_id == *effect_id)
+                    })
+                    .ok_or("L’effet sélectionné n’existe plus sur ce clip.")?;
+                effect.enabled = *enabled;
+                Some(clip_id.clone())
+            }
+            TimelineEdit::RemoveClipEffect { clip_id, effect_id } => {
+                let effects = candidate
+                    .clip_effects
+                    .get_mut(clip_id)
+                    .ok_or("Le clip sélectionné ne contient pas cet effet.")?;
+                let before = effects.len();
+                effects.retain(|effect| effect.effect_id != *effect_id);
+                if effects.len() == before {
+                    return Err("L’effet sélectionné n’existe plus sur ce clip.".into());
+                }
+                if effects.is_empty() {
+                    candidate.clip_effects.remove(clip_id);
+                }
+                Some(clip_id.clone())
+            }
             TimelineEdit::RemoveRanges { clip_id, ranges } => {
                 remove_ranges_with_ripple(&mut candidate, clip_id, ranges)?;
                 Some(clip_id.clone())
@@ -796,8 +896,11 @@ impl Composition {
 
         prune_video_playback_rates(&mut candidate);
         candidate.normalize_linked_clip_groups();
+        candidate.sync_text_audio_from_source_track()?;
+        candidate.reconcile_text_audio_timeline_bounds();
         candidate.validate()?;
         validate_video_sequence(&candidate.video_clips)?;
+        validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
         *self = candidate;
         Ok(selection)
     }
@@ -900,9 +1003,109 @@ impl Composition {
         }
         candidate.validate()?;
         validate_video_sequence(&candidate.video_clips)?;
+        if matches!(asset.kind, CompositionAssetKind::Video | CompositionAssetKind::Image) {
+            validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
+        }
         *self = candidate;
         Ok(clip_id)
     }
+
+    /// Calculates the nearest unblocked start time for a given range on an audio track.
+    pub fn nearest_unblocked_audio_start(
+        &self,
+        track_id: &str,
+        kind: AudioClipKind,
+        requested_us: i64,
+        duration_us: i64,
+    ) -> Option<i64> {
+        let blockers = self
+            .audio_clips
+            .iter()
+            .filter(|c| c.track_id == track_id || c.kind == kind)
+            .map(|c| (c.start_us, c.start_us.saturating_add(c.duration_us)))
+            .collect::<Vec<_>>();
+        nearest_unblocked_range_start(&blockers, requested_us, duration_us)
+    }
+
+    /// Atomically inserts a generated TTS MP3 audio clip as Voiceover on the specified track.
+    /// Adjusts start time if overlapping existing clips at requested playhead, preserves narration text,
+    /// and returns (clip_id, actual_start_us, adjusted).
+    pub fn insert_tts_clip(
+        &mut self,
+        asset: CompositionAsset,
+        track_id: &str,
+        requested_playhead_us: i64,
+        narration_text: &str,
+    ) -> Result<(String, i64, bool), String> {
+        if self.track_index(track_id).is_none() {
+            return Err("La piste cible n’existe pas dans cette composition.".into());
+        }
+        if self.track_is_locked(track_id) {
+            return Err("La piste cible est verrouillée. Déverrouille-la pour insérer.".into());
+        }
+        let duration_us = asset.duration_us;
+        if duration_us <= 0 || duration_us > MAX_COMPOSITION_DURATION_US {
+            return Err("La durée du média audio est invalide.".into());
+        }
+        let adjusted_start_us = self
+            .nearest_unblocked_audio_start(
+                track_id,
+                AudioClipKind::Voiceover,
+                requested_playhead_us,
+                duration_us,
+            )
+            .ok_or_else(|| {
+                "Aucun intervalle libre ne peut accueillir le clip dans la composition.".to_string()
+            })?;
+        let adjusted = adjusted_start_us != requested_playhead_us;
+
+        let clip_id = self.insert_asset_clip(
+            asset,
+            track_id,
+            adjusted_start_us,
+            0,
+            duration_us,
+            1.0,
+            AudioClipKind::Voiceover,
+            1.0,
+        )?;
+        if let Some(clip) = self.audio_clips.iter_mut().find(|c| c.clip_id == clip_id) {
+            clip.narration_text = narration_text.to_owned();
+        }
+        Ok((clip_id, adjusted_start_us, adjusted))
+    }
+}
+
+pub fn nearest_unblocked_range_start(
+    blockers: &[(i64, i64)],
+    requested_us: i64,
+    duration_us: i64,
+) -> Option<i64> {
+    if duration_us <= 0 || duration_us > MAX_COMPOSITION_DURATION_US {
+        return None;
+    }
+    let maximum_start = MAX_COMPOSITION_DURATION_US.saturating_sub(duration_us);
+    let requested_us = requested_us.clamp(0, maximum_start);
+    let mut candidates = vec![requested_us, 0, maximum_start];
+    for (blocker_start_us, blocker_end_us) in blockers {
+        candidates.push(
+            blocker_start_us
+                .saturating_sub(duration_us)
+                .clamp(0, maximum_start),
+        );
+        candidates.push((*blocker_end_us).clamp(0, maximum_start));
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+    candidates
+        .into_iter()
+        .filter(|start_us| {
+            blockers.iter().all(|(blocker_start_us, blocker_end_us)| {
+                *start_us >= *blocker_end_us
+                    || start_us.saturating_add(duration_us) <= *blocker_start_us
+            })
+        })
+        .min_by_key(|start_us| (start_us.abs_diff(requested_us), *start_us))
 }
 
 fn plan_video_ab_assembly(
@@ -1067,7 +1270,13 @@ fn apply_video_ab_alternation(
         .text_audio
         .passages
         .iter()
-        .flat_map(|passage| passage.linked_clip_ids.iter().cloned())
+        .flat_map(|passage| {
+            passage
+                .linked_clip_ids
+                .iter()
+                .chain(passage.source_clip_ids.iter())
+                .cloned()
+        })
         .collect::<HashSet<_>>();
     let previous_linked_bounds = linked_passage_clip_ids
         .iter()
@@ -1432,6 +1641,7 @@ fn reflow_sequence(
             let changed_passage_clip_ids = passage
                 .linked_clip_ids
                 .iter()
+                .chain(passage.source_clip_ids.iter())
                 .filter(|clip_id| changed_clip_ids.contains(*clip_id))
                 .cloned()
                 .collect::<Vec<_>>();
@@ -1599,6 +1809,7 @@ pub(super) fn mark_text_audio_passages_for_timeline_changes(
         let changed_for_passage = passage
             .linked_clip_ids
             .iter()
+            .chain(passage.source_clip_ids.iter())
             .filter(|clip_id| changed_clip_ids.contains(*clip_id))
             .cloned()
             .collect::<Vec<_>>();
@@ -1630,6 +1841,66 @@ fn prune_video_playback_rates(composition: &mut Composition) {
     composition
         .source_audio_muted_clip_ids
         .retain(|clip_id| clip_ids.contains(clip_id));
+    let visual_clip_ids = composition
+        .video_clips
+        .iter()
+        .map(|clip| clip.clip_id.clone())
+        .chain(
+            composition
+                .image_clips
+                .iter()
+                .map(|clip| clip.clip_id.clone()),
+        )
+        .collect::<std::collections::HashSet<_>>();
+    composition
+        .clip_effects
+        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+}
+
+fn add_clip_effect(
+    composition: &mut Composition,
+    clip_id: &str,
+    effect_id: &str,
+    kind: CompositionClipEffectKind,
+    intensity: f32,
+) -> Result<(), String> {
+    if !composition
+        .video_clips
+        .iter()
+        .any(|clip| clip.clip_id == clip_id)
+        && !composition
+            .image_clips
+            .iter()
+            .any(|clip| clip.clip_id == clip_id)
+    {
+        return Err("Les effets visuels doivent cibler un clip vidéo ou image.".into());
+    }
+    if effect_id.trim().is_empty() {
+        return Err("Un identifiant d’effet est obligatoire.".into());
+    }
+    if !intensity.is_finite() || !(0.0..=1.0).contains(&intensity) {
+        return Err("L’intensité d’un effet doit être comprise entre 0 et 100 %.".into());
+    }
+    let effects = composition
+        .clip_effects
+        .entry(clip_id.to_owned())
+        .or_default();
+    if effects.len() >= 16 {
+        return Err("Un clip ne peut pas contenir plus de 16 effets.".into());
+    }
+    if effects.iter().any(|effect| effect.effect_id == effect_id) {
+        return Err("Un effet porte déjà cet identifiant sur le clip.".into());
+    }
+    if effects.iter().any(|effect| effect.kind == kind) {
+        return Err("Ce type d’effet est déjà appliqué à ce clip.".into());
+    }
+    effects.push(CompositionClipEffect {
+        effect_id: effect_id.to_owned(),
+        kind,
+        intensity,
+        enabled: true,
+    });
+    Ok(())
 }
 
 fn add_track(composition: &mut Composition, track_id: &str, name: &str) -> Result<(), String> {
@@ -1746,25 +2017,59 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
     let index = composition
         .track_index(track_id)
         .ok_or("Le calque à supprimer n’existe pas.")?;
-    if composition
-        .video_clips
-        .iter()
-        .any(|clip| clip.track_id == track_id)
-        || composition
-            .image_clips
-            .iter()
-            .any(|clip| clip.track_id == track_id)
-        || composition
-            .text_clips
-            .iter()
-            .any(|clip| clip.track_id == track_id)
-        || composition
-            .audio_clips
-            .iter()
-            .any(|clip| clip.track_id == track_id)
-    {
-        return Err("Déplace les clips du calque avant de le supprimer.".into());
+    if composition.tracks[index].locked {
+        return Err("Déverrouille la piste avant de la supprimer.".into());
     }
+    if composition.text_audio.passage_source_track_id.as_deref() == Some(track_id) {
+        composition.text_audio.passage_source_track_id = None;
+    }
+    let mut deleted_clip_ids = Vec::new();
+    for clip in &composition.video_clips {
+        if clip.track_id == track_id {
+            deleted_clip_ids.push(clip.clip_id.clone());
+        }
+    }
+    for clip in &composition.image_clips {
+        if clip.track_id == track_id {
+            deleted_clip_ids.push(clip.clip_id.clone());
+        }
+    }
+    for clip in &composition.audio_clips {
+        if clip.track_id == track_id {
+            deleted_clip_ids.push(clip.clip_id.clone());
+        }
+    }
+    for clip in &composition.text_clips {
+        if clip.track_id == track_id {
+            deleted_clip_ids.push(clip.clip_id.clone());
+        }
+    }
+
+    composition
+        .video_clips
+        .retain(|clip| clip.track_id != track_id);
+    composition
+        .image_clips
+        .retain(|clip| clip.track_id != track_id);
+    composition
+        .audio_clips
+        .retain(|clip| clip.track_id != track_id);
+    composition
+        .text_clips
+        .retain(|clip| clip.track_id != track_id);
+
+    for id in &deleted_clip_ids {
+        composition.video_playback_rates.remove(id);
+        composition.clip_effects.remove(id);
+        composition.source_audio_muted_clip_ids.remove(id);
+        composition.linked_clip_groups.retain(|group| !group.contains(id));
+    }
+    composition
+        .keyframes
+        .retain(|key| !deleted_clip_ids.contains(&key.clip_id));
+
+    composition.prune_text_audio_for_deleted_clips(&deleted_clip_ids);
+
     composition.tracks.remove(index);
     Ok(())
 }
@@ -1896,6 +2201,11 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
                 .source_audio_muted_clip_ids
                 .insert(second.clip_id.clone());
         }
+        if let Some(effects) = composition.clip_effects.get(clip_id).cloned() {
+            composition
+                .clip_effects
+                .insert(second.clip_id.clone(), effects);
+        }
         composition.attach_split_clip_to_linked_group(clip_id, &second.clip_id);
         return Ok(second.clip_id);
     }
@@ -1917,6 +2227,11 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
         split_keyframes(composition, clip_id, &second.clip_id, offset);
         composition.image_clips[index].duration_us = offset;
         composition.image_clips.push(second.clone());
+        if let Some(effects) = composition.clip_effects.get(clip_id).cloned() {
+            composition
+                .clip_effects
+                .insert(second.clip_id.clone(), effects);
+        }
         composition.attach_split_clip_to_linked_group(clip_id, &second.clip_id);
         return Ok(second.clip_id);
     }
@@ -2336,6 +2651,9 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
         );
         for (original_id, suffix_id, _, _) in &keyframe_plan.splits {
             composition.attach_split_clip_to_linked_group(original_id, suffix_id);
+            if let Some(effects) = composition.clip_effects.get(original_id).cloned() {
+                composition.clip_effects.insert(suffix_id.clone(), effects);
+            }
         }
         for (clip_id, offset_us) in keyframe_plan.rebases {
             super::animation::rebase_keyframes_for_clip(composition, &clip_id, offset_us);
@@ -2346,6 +2664,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
         }
         prune_video_playback_rates(composition);
         prune_keyframes_for_existing_clips(composition, clip_id);
+        composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
         return Ok(());
     }
 
@@ -2363,6 +2682,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
         .retain(|clip| clip.clip_id != clip_id);
     composition.video_playback_rates.remove(clip_id);
     composition.keyframes.retain(|key| key.clip_id != clip_id);
+    composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
 
     Ok(())
 }
@@ -2764,14 +3084,41 @@ fn validate_video_sequence(clips: &[VideoClip]) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_text_sequence(clips: &[TextClip], treatments: &[TextTreatment]) -> Result<(), String> {
+    let role_for_clip = |clip_id: &str| -> TextRole {
+        treatments
+            .iter()
+            .find(|t| t.clip_id == clip_id)
+            .map_or(TextRole::Graphic, |t| t.role)
+    };
+    let mut ordered = clips.iter().collect::<Vec<_>>();
+    ordered.sort_by(|left, right| {
+        let left_role = role_for_clip(&left.clip_id);
+        let right_role = role_for_clip(&right.clip_id);
+        (left_role as u8)
+            .cmp(&(right_role as u8))
+            .then_with(|| left.start_us.cmp(&right.start_us))
+            .then_with(|| left.duration_us.cmp(&right.duration_us))
+    });
+    if ordered.windows(2).any(|pair| {
+        let role_a = role_for_clip(&pair[0].clip_id);
+        let role_b = role_for_clip(&pair[1].clip_id);
+        role_a == role_b
+            && pair[1].start_us < pair[0].start_us.saturating_add(pair[0].duration_us)
+    }) {
+        return Err("Les clips texte ne peuvent pas se chevaucher sur un même rôle.".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::editing_studio::{
         AnimationProperty, AudioAnchor, AudioAnchorKind, AudioClipKind, AudioTreatment,
         CompositionAsset, CompositionAssetKind, CompositionKeyframe, CompositionTrack,
-        KeyframeInterpolation, PassageReviewState, TextAudioEdit, TextPassage, TimingSource,
-        frame_to_us,
+        KeyframeInterpolation, PassageReviewState, TextAlignment, TextAudioEdit, TextPassage,
+        TimingSource, frame_to_us,
     };
 
     fn sample_composition() -> Composition {
@@ -2982,6 +3329,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::Reviewed,
             linked_clip_ids: vec!["video-a".into()],
+            source_clip_ids: Vec::new(),
             tokens: vec![],
             source_outdated: false,
             timeline_outdated: false,
@@ -3480,6 +3828,9 @@ mod tests {
                 offset_us: 0,
             }),
             ducking: None,
+            muted: false,
+            solo: false,
+            locked: false,
         });
         composition
             .create_sequence("sequence-a", "Séquence principale")
@@ -3741,6 +4092,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::Reviewed,
             linked_clip_ids: vec!["video-a".into()],
+            source_clip_ids: Vec::new(),
             tokens: vec![],
             source_outdated: false,
             timeline_outdated: false,
@@ -3801,6 +4153,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::Reviewed,
             linked_clip_ids: vec!["audio-a".into()],
+            source_clip_ids: Vec::new(),
             tokens: vec![],
             source_outdated: false,
             timeline_outdated: false,
@@ -3882,6 +4235,58 @@ mod tests {
     }
 
     #[test]
+    fn invalid_text_overlap_on_same_role_is_rejected_and_leaves_composition_unchanged() {
+        let mut composition = sample_composition();
+        composition.text_clips.clear();
+        let track_id = composition.add_track().unwrap();
+
+        composition.text_clips.push(TextClip {
+            clip_id: "text-1".into(),
+            track_id: track_id.clone(),
+            start_us: 0,
+            duration_us: 7_000_000,
+            text: "First".into(),
+            font_size_px: 48.0,
+            color_hex: "#ffffff".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+
+        composition.text_clips.push(TextClip {
+            clip_id: "text-2".into(),
+            track_id: track_id.clone(),
+            start_us: 10_000_000,
+            duration_us: 8_000_000,
+            text: "Second".into(),
+            font_size_px: 48.0,
+            color_hex: "#ffffff".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+
+        let before_overlap_move = composition.clone();
+        // Moving text-2 to 650_000 collides with text-1 (0 to 7_000_000)
+        let result = composition.apply_timeline_edit(&TimelineEdit::Move {
+            clip_id: "text-2".into(),
+            start_us: 650_000,
+        });
+        assert!(result.is_err());
+        assert_eq!(composition, before_overlap_move);
+
+        // Moving text-2 to exactly 7_000_000 (edge-to-edge) should succeed
+        let success = composition.apply_timeline_edit(&TimelineEdit::Move {
+            clip_id: "text-2".into(),
+            start_us: 7_000_000,
+        });
+        assert!(success.is_ok());
+        assert_eq!(composition.text_clips[1].start_us, 7_000_000);
+    }
+
+    #[test]
     fn deleting_the_last_clip_keeps_its_track_until_explicit_deletion() {
         let mut composition = sample_composition();
         let audio_track_id = composition.add_track().unwrap();
@@ -3933,6 +4338,107 @@ mod tests {
                 .iter()
                 .any(|track| track.track_id == deleted_track_id)
         );
+    }
+
+    #[test]
+    fn delete_track_with_clips_removes_track_and_all_associated_clips() {
+        let mut composition = sample_composition();
+        assert!(!composition.video_clips.is_empty());
+        let video_track_id = composition.video_clips[0].track_id.clone();
+        let clip_id = composition.video_clips[0].clip_id.clone();
+
+        // Add a second track so we can delete the first
+        let _new_track_id = composition.add_track().unwrap();
+        assert!(composition.tracks.len() > 1);
+
+        // Delete track with clips
+        composition
+            .apply_timeline_edit(&TimelineEdit::DeleteTrack {
+                track_id: video_track_id.clone(),
+            })
+            .unwrap();
+
+        assert!(!composition.tracks.iter().any(|t| t.track_id == video_track_id));
+        assert!(!composition.video_clips.iter().any(|c| c.clip_id == clip_id));
+    }
+
+    #[test]
+    fn delete_track_with_text_passages_exceeding_remaining_duration_prunes_passages_and_validates() {
+        let mut composition = Composition::blank("proj-text-test", "Track Delete Test");
+        // Track 1 will have a long text clip
+        let track_1 = "track-1".to_string();
+        // Track 2 will have a shorter clip
+        let track_2 = composition.add_track().unwrap();
+
+        let long_clip_id = "text-motion-card-01-01".to_string();
+        composition.text_clips.push(TextClip {
+            clip_id: long_clip_id.clone(),
+            track_id: track_1.clone(),
+            start_us: 12_000_000,
+            duration_us: 13_000_000, // ends at 25s
+            text: "LE RYTHME LUI DONNE UNE FORME.".into(),
+            font_size_px: 54.0,
+            color_hex: "#FFFFFF".into(),
+            alignment: TextAlignment::Center,
+            x_percent: 50.0,
+            y_percent: 50.0,
+            bold: true,
+        });
+
+        let short_clip_id = "text-short".to_string();
+        composition.text_clips.push(TextClip {
+            clip_id: short_clip_id.clone(),
+            track_id: track_2.clone(),
+            start_us: 0,
+            duration_us: 5_000_000, // ends at 5s
+            text: "Court texte".into(),
+            font_size_px: 54.0,
+            color_hex: "#FFFFFF".into(),
+            alignment: TextAlignment::Center,
+            x_percent: 50.0,
+            y_percent: 50.0,
+            bold: false,
+        });
+
+        composition.text_audio.passage_source_track_id = Some(track_1.clone());
+        composition.text_audio.passages.push(TextPassage {
+            passage_id: "passage-text-motion-card-01-01".into(),
+            text: "LE RYTHME LUI DONNE UNE FORME.".into(),
+            script_start_char: Some(0),
+            script_end_char: Some(30),
+            start_us: 12_000_000,
+            end_us: 25_000_000,
+            timing_source: TimingSource::Imported,
+            intent: String::new(),
+            accents: Vec::new(),
+            placement_notes: String::new(),
+            review_state: PassageReviewState::InProgress,
+            linked_clip_ids: Vec::new(),
+            source_clip_ids: vec![long_clip_id.clone()],
+            tokens: Vec::new(),
+            source_outdated: false,
+            timeline_outdated: false,
+            timeline_changed_clip_ids: Vec::new(),
+        });
+
+        assert_eq!(composition.duration_us(), 25_000_000);
+        assert!(composition.validate().is_ok());
+
+        // Now delete track_1 (which has the long clip and passage ending at 25s)
+        composition
+            .apply_timeline_edit(&TimelineEdit::DeleteTrack {
+                track_id: track_1.clone(),
+            })
+            .expect("Supprimer la piste avec des passages doit réussir");
+
+        // Remaining track has clips only up to 5s
+        assert_eq!(composition.duration_us(), 5_000_000);
+        assert!(!composition.tracks.iter().any(|t| t.track_id == track_1));
+        assert!(!composition.text_clips.iter().any(|c| c.clip_id == long_clip_id));
+        // The passage whose source clips were on track_1 must have been pruned
+        assert!(!composition.text_audio.passages.iter().any(|p| p.passage_id == "passage-text-motion-card-01-01"));
+        // Final composition must be strictly valid
+        assert!(composition.validate().is_ok());
     }
 
     #[test]
@@ -4203,6 +4709,213 @@ mod tests {
             .unwrap_err();
 
         assert!(error.contains("verrouillée"));
+        assert_eq!(composition, before);
+    }
+
+    fn tts_asset(asset_id: &str) -> CompositionAsset {
+        CompositionAsset {
+            asset_id: asset_id.into(),
+            kind: CompositionAssetKind::Audio,
+            name: format!("{asset_id}.mp3"),
+            path: format!("agent-output/{asset_id}.mp3"),
+            sha256: "3".repeat(64),
+            duration_us: 3_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        }
+    }
+
+    #[test]
+    fn direct_asset_insertion_places_voiceover_at_the_playhead_on_an_unlocked_track() {
+        let mut composition = sample_composition();
+        let clip_id = composition
+            .insert_asset_clip(
+                tts_asset("tts-audition-1"),
+                "track-1",
+                12_000_000,
+                0,
+                3_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .unwrap();
+        let clip = composition
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .expect("clip inséré introuvable");
+        assert_eq!(clip.start_us, 12_000_000);
+        assert_eq!(clip.duration_us, 3_000_000);
+        assert_eq!(clip.kind, AudioClipKind::Voiceover);
+        assert_eq!(clip.gain, 1.0);
+    }
+
+    #[test]
+    fn direct_asset_insertion_keeps_existing_audio_and_reports_actual_playhead_start() {
+        let mut composition = sample_composition();
+        let clip_id = composition
+            .insert_asset_clip(
+                tts_asset("tts-audition-adjacent"),
+                "track-1",
+                8_000_000,
+                0,
+                2_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .expect("insertion avec audio voisin doit réussir");
+        let clip = composition
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .expect("clip inséré introuvable");
+        assert_eq!(clip.start_us, 8_000_000);
+        assert!(composition
+            .audio_clips
+            .iter()
+            .any(|clip| clip.clip_id == "audio-a"));
+    }
+
+    #[test]
+    fn direct_asset_insertion_rejects_a_missing_track() {
+        let mut composition = sample_composition();
+        let before = composition.clone();
+        let error = composition
+            .insert_asset_clip(
+                tts_asset("tts-audition-missing-track"),
+                "track-does-not-exist",
+                1_000_000,
+                0,
+                2_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .unwrap_err();
+        assert!(error.contains("piste"));
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn direct_asset_insertion_rejects_a_duplicate_media_id() {
+        let mut composition = sample_composition();
+        composition
+            .insert_asset_clip(
+                tts_asset("tts-audition-once"),
+                "track-1",
+                12_000_000,
+                0,
+                3_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .unwrap();
+        let before = composition.clone();
+        let error = composition
+            .insert_asset_clip(
+                tts_asset("tts-audition-once"),
+                "track-1",
+                16_000_000,
+                0,
+                3_000_000,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .unwrap_err();
+        assert!(error.contains("déjà importé"));
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn direct_asset_insertion_rejects_nonpositive_duration_without_mutation() {
+        let mut composition = sample_composition();
+        let before = composition.clone();
+        let error = composition
+            .insert_asset_clip(
+                tts_asset("tts-audition-zero"),
+                "track-1",
+                12_000_000,
+                0,
+                0,
+                1.0,
+                AudioClipKind::Voiceover,
+                1.0,
+            )
+            .unwrap_err();
+        assert!(error.contains("bornes temporelles"));
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn insert_tts_clip_places_voiceover_and_preserves_narration_text() {
+        let mut composition = sample_composition();
+        let narration = "Bienvenue dans ce nouvel épisode de Track Content.";
+        let (clip_id, actual_start, adjusted) = composition
+            .insert_tts_clip(tts_asset("tts-voice-clip-1"), "track-1", 12_000_000, narration)
+            .expect("insertion TTS doit réussir");
+        assert_eq!(actual_start, 12_000_000);
+        assert!(!adjusted);
+        let clip = composition
+            .audio_clips
+            .iter()
+            .find(|c| c.clip_id == clip_id)
+            .expect("clip inséré introuvable");
+        assert_eq!(clip.start_us, 12_000_000);
+        assert_eq!(clip.duration_us, 3_000_000);
+        assert_eq!(clip.kind, AudioClipKind::Voiceover);
+        assert_eq!(clip.narration_text, narration);
+    }
+
+    #[test]
+    fn insert_tts_clip_adjusts_start_time_when_overlapping_existing_voiceover() {
+        let mut composition = sample_composition();
+        // In sample_composition, audio-a is on track-1 from 7_000_000 to 9_000_000 us.
+        // Request playhead at 7_500_000 us with duration 3_000_000 us.
+        let narration = "Texte décalé pour éviter le chevauchement";
+        let (clip_id, actual_start, adjusted) = composition
+            .insert_tts_clip(tts_asset("tts-voice-clip-overlap"), "track-1", 7_500_000, narration)
+            .expect("insertion TTS avec décalage doit réussir");
+        assert!(adjusted);
+        assert_ne!(actual_start, 7_500_000);
+        let clip = composition
+            .audio_clips
+            .iter()
+            .find(|c| c.clip_id == clip_id)
+            .expect("clip inséré introuvable");
+        assert_eq!(clip.start_us, actual_start);
+        assert_eq!(clip.narration_text, narration);
+        // Ensure no collision with audio-a (7_000_000..9_000_000)
+        let clip_end = actual_start + clip.duration_us;
+        assert!(clip_end <= 7_000_000 || actual_start >= 9_000_000);
+    }
+
+    #[test]
+    fn insert_tts_clip_rejects_locked_track_without_modifying_composition() {
+        let mut composition = sample_composition();
+        composition.tracks[0].locked = true;
+        let before = composition.clone();
+        let error = composition
+            .insert_tts_clip(tts_asset("tts-locked"), "track-1", 12_000_000, "Narration")
+            .unwrap_err();
+        assert!(error.contains("verrouillée"));
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn insert_tts_clip_rejects_nonexistent_track_without_modifying_composition() {
+        let mut composition = sample_composition();
+        let before = composition.clone();
+        let error = composition
+            .insert_tts_clip(tts_asset("tts-missing-track"), "track-inexistante", 12_000_000, "Narration")
+            .unwrap_err();
+        assert!(error.contains("n’existe pas"));
         assert_eq!(composition, before);
     }
 

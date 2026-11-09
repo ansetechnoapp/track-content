@@ -22,7 +22,6 @@ import {
   CapCutReuseStudio,
   CapCutSpeechStudio,
   ContentMediaClassifier,
-  DynamicTextWorkspace,
   HyperFramesWorkspace,
   MotionHyperFramesWorkspace,
   MotionStudio,
@@ -30,7 +29,6 @@ import {
   QuizVideoWorkspace,
   VectorizeWorkspace,
   VideoCapture,
-  VideoComparisonBuilder,
   VisualVariationStudio,
   VoicePolishPanel,
 } from "./studio-shell-modules";
@@ -117,7 +115,6 @@ export default function StudioToolWorkspace({
   onNavigateCapcutMedia,
   onLinkDraft,
   onReplaceCapcutDraft,
-  onCreateStudioProject,
   projectSelectionControlled = false,
   onAudacityLinkChanged,
   onMediaChanged,
@@ -226,23 +223,6 @@ export default function StudioToolWorkspace({
           initialDraftId={currentLinkedDraftId}
           linkedDraftId={currentLinkedDraftId}
           lockedDraftId={currentLinkedDraftId}
-        />
-      );
-    case "comparison":
-      return (
-        <VideoComparisonBuilder
-          key={`comparison:${activeProjectId}`}
-          embedded
-          projectId={activeProjectId}
-          onCreateStudioProject={onCreateStudioProject}
-        />
-      );
-    case "dynamic-text":
-      return (
-        <DynamicTextWorkspace
-          key={"dynamic-text:" + activeProjectId}
-          projectId={activeProjectId}
-          linkedDraftId={currentLinkedDraftId}
         />
       );
     case "quiz-video":

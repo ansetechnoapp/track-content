@@ -1,6 +1,7 @@
 //! Revue durable de rendus présentés par les agents ou ajoutés localement.
 
 mod animation;
+mod audio_skills;
 mod composition;
 mod composition_store;
 mod creative_system;
@@ -17,7 +18,10 @@ mod store;
 mod text_audio;
 mod text_audio_proposals;
 mod text_motion_templates;
+mod tts_catalog;
 mod timeline_edit;
+pub mod video_capture;
+mod video_montage_skills;
 mod workspace;
 
 pub use animation::{
@@ -26,12 +30,14 @@ pub use animation::{
 };
 #[cfg(any(test, feature = "gui-diagnostics"))]
 pub use composition::CompositionSequence;
+#[allow(unused_imports)]
 pub use composition::{
     AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-    CompositionAssetKind, CompositionRenderEngine, CompositionTrack, ImageClip,
-    MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip,
-    VideoClip, composition_canvas_size, composition_frame_rate, import_composition_asset,
-    parse_color, scale_video_time_us, validate_video_playback_rate,
+    CompositionAssetKind, CompositionClipEffect, CompositionClipEffectKind,
+    CompositionRenderEngine, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
+    MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip, VideoClip,
+    composition_canvas_size, composition_frame_rate, import_composition_asset, parse_color,
+    scale_video_time_us, validate_video_playback_rate,
 };
 #[cfg(test)]
 pub use creative_system::MotionAnchor;
@@ -45,6 +51,14 @@ pub use design::{
     DesignEventsPage, DesignFrame, DesignPlanRequest, DesignPresentRequest, DesignRevision,
     DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
+#[allow(unused_imports)]
+pub use timeline_edit::nearest_unblocked_range_start;
+#[allow(unused_imports)]
+pub use tts_catalog::{
+    FORBIDDEN_VOICE_IDS, FORBIDDEN_VOICE_KEYS, TtsVoiceEntry, default_voice_for_language,
+    is_allowed_voice_key, is_forbidden_voice, resolve_voice_by_key_and_language, tts_voices,
+    tts_voices_for_language,
+};
 pub(crate) use media::extract_frame_png;
 pub use media::{FrameIndex, FramePoint, MediaInfo, hash_file, inspect_media, present_media};
 pub use player::{Player, PlayerEvent, PlayerMedia};
@@ -53,7 +67,9 @@ pub(crate) use script_visuals::script_sha256;
 pub use script_visuals::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage, ScriptVisualPlacement,
     ScriptVisualSource, ScriptVisualToken, ScriptVisualVoiceReference, ScriptVisualWordCue,
-    VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice, tokenize_script,
+    VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice,
+    sync_script_visual_document_with_composition,
+    tokenize_script,
 };
 pub use script_visuals_store::ScriptVisualTransferReceipt;
 pub use script_visuals_store::{
@@ -74,24 +90,31 @@ pub use store::{
     Comment, CommentDraft, CorrectionBatch, CorrectionResult, PresentRequest, Render, StudioStore,
     Version,
 };
+#[allow(unused_imports)]
 pub use text_audio::{
-    AudioAnchor, AudioAnchorKind, AudioTreatment, BackgroundStyle, DuckingSettings, FrameStyle,
-    GainPoint, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle, PassageReviewState, ReviewIssue,
-    ReviewRecord, ShadowStyle, TEXT_AUDIO_SCHEMA_VERSION, TextAccent, TextAnimation,
-    TextAnimationKey, TextAnimationProperty, TextAnimationTarget, TextAudioEdit, TextAudioStudio,
-    TextDecoration, TextDecorationKind, TextPassage, TextRecipe, TextRole, TextToken,
-    TextTreatment, TimingSource,
+    ALL_TEXT_TRACKS_SOURCE, AudioAnchor, AudioAnchorKind, AudioTreatment, BackgroundStyle,
+    DuckingSettings, FrameStyle, GainPoint, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle,
+    PassageReviewState, ReviewIssue, ReviewRecord, ShadowStyle, TEXT_AUDIO_SCHEMA_VERSION,
+    TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty, TextAnimationTarget,
+    TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind, TextPassage, TextRecipe,
+    TextRole, TextToken, TextTreatment, TimingSource, generate_estimated_tokens_for_segment,
+    split_script_into_segments,
 };
 pub use text_audio_proposals::{
-    CreativeProposal, PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION, ProposalOperation,
-    ProposalPreview, ProposalPreviewStatus, ProposalSet, ProposalSetStatus, apply_proposal_to,
-    ensure_revision_current, preview_window_for_passage, validate_proposal_set,
+    CreativeProposal, MAX_PROPOSALS_PER_SET, MIN_PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION,
+    ProposalOperation, ProposalPreview, ProposalPreviewStatus, ProposalSet, ProposalSetStatus,
+    apply_proposal_to, ensure_revision_current, preview_window_for_passage, validate_proposal_set,
 };
+#[allow(unused_imports)]
 pub(crate) use text_motion_templates::{
-    text_motion_template_catalog, text_motion_template_catalog_json,
-    text_motion_template_guide_markdown,
+    MotionSkillItem, motion_skills_catalog, text_motion_template_catalog,
+    text_motion_template_catalog_json, text_motion_template_guide_markdown,
 };
+pub(crate) use audio_skills::audio_skills_catalog;
+pub(crate) use video_montage_skills::video_montage_skills_catalog;
 pub use timeline_edit::{TimelineEdit, VideoAbAssemblyPreview};
+#[allow(unused_imports)]
+pub use video_capture::{VideoCaptureFrame, VideoCaptureMode, VideoCaptureState};
 pub use workspace::TimelineDragMode;
 pub use workspace::{
     AppliedProposal, CompositionEditorState, CompositionSpeechJobState, CorrectionReview,

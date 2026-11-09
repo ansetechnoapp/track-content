@@ -108,7 +108,7 @@ export function parseStreamFrameRate(stream) {
 }
 
 export function isSupportedCompositionSchemaVersion(schemaVersion) {
-  return [1, 2, 3, 4, 5, 6, 7, 8, 9].includes(Number(schemaVersion));
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(Number(schemaVersion));
 }
 
 export function validateCompositionRenderCompatibility(composition) {

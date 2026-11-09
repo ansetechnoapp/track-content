@@ -1,0 +1,13 @@
+{
+  "id": "split_screen_title",
+  "name_fr": "Titre cinématique",
+  "category_fr": "Titre & Accroche",
+  "summary_fr": "Grand titre typographique à fort impact visuel avec révélation cinématique et espacement large.",
+  "intent_fr": "Poser un thème majeur, ouvrir un chapitre ou démarrer la vidéo avec autorité.",
+  "use_when_fr": "Début de vidéo, transition de chapitre, déclaration de thèse.",
+  "files": {
+    "json": "split_screen_title.json",
+    "md": "split_screen_title.md"
+  },
+  "prompt_template_fr": "Applique le skill motion design 'Titre cinématique' pour le titre de cette section. Réalise 2 propositions de style en Partition A et B."
+}

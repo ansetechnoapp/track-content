@@ -1,0 +1,27 @@
+{
+  "batchId": "20261107104003068-667bac2e",
+  "projectFolderId": "00000016",
+  "projectId": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "profile": "natural",
+  "voices": [
+    "female"
+  ],
+  "results": [
+    {
+      "artifactId": "voice-audition-f1473dd0-f4e6-44ec-abbe-c5840fc53b88",
+      "sample": "Ouverture du récit d'enquête",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 28.78,
+      "audioUrl": "/production/00000016-voice-auditions/20261107104003068-667bac2e/ouverture-female-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-6caaa58e-1ff0-45b1-8780-143cd152d42d",
+      "sample": "Passage technique et balistique",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 22.54,
+      "audioUrl": "/production/00000016-voice-auditions/20261107104003068-667bac2e/chiffres-female-natural.mp3"
+    }
+  ]
+}

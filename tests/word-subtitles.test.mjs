@@ -41,3 +41,17 @@ test("l’arrondi milliseconde SRT reste monotone pour des timecodes sub-millise
   assert.match(srt, /00:00:00,001 --> 00:00:00,002\nb/);
   assert.match(srt, /00:00:00,002 --> 00:00:00,003\nc/);
 });
+
+test("un repère WordBoundary multi-mots (ex: nombre suivi d’un mot) est découpé mot par mot de façon monotone", () => {
+  const cues = validateWordCues([
+    { index: 0, text: "avec", startUs: 3_762_500, durationUs: 400_000 },
+    { index: 1, text: "123 pour", startUs: 4_175_000, durationUs: 837_500 },
+    { index: 2, text: "vérifier", startUs: 5_012_500, durationUs: 475_000 },
+  ]);
+  assert.equal(cues.length, 4);
+  assert.deepEqual(cues.map((cue) => cue.text), ["avec", "123", "pour", "vérifier"]);
+  assert.deepEqual(cues.map((cue) => cue.index), [0, 1, 2, 3]);
+  assert.equal(cues[1].startUs, 4_175_000);
+  assert.equal(cues[1].startUs + cues[1].durationUs, cues[2].startUs);
+  assert.equal(cues[1].durationUs + cues[2].durationUs, 837_500);
+});

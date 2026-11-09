@@ -470,7 +470,6 @@ export default function ContentProductionStudio({
           )}
           <span className="studio-contextbar-status">{isSaving ? "Sauvegarde…" : "Modifications locales"}</span>
           <span className="studio-contextbar-spacer" />
-          {onNavigate ? <button className="studio-contextbar-action" type="button" onClick={() => onNavigate({ environment: "tools", tool: "comparison", projectId: project.projectId })}>Comparer 2 vidéos</button> : null}
           {onNavigate ? <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => onNavigate({ environment: "operations", projectId: project.projectId })}>Produire et valider les clips →</button> : null}
           <details className="studio-contextbar-menu">
             <summary className="studio-contextbar-action" aria-label="Plus d’actions">Actions <span aria-hidden="true">⌄</span></summary>
@@ -524,15 +523,6 @@ export default function ContentProductionStudio({
             >
               {isSaving ? "Sauvegarde…" : "Sauvegarder"}
             </button>
-            {onNavigate ? (
-              <button
-                className="production-button production-button-outline production-comparison-launch"
-                type="button"
-                onClick={() => onNavigate({ environment: "tools", tool: "comparison", projectId: project.projectId })}
-              >
-                Comparer 2 vidéos
-              </button>
-            ) : null}
           </div>
         </div>
       </header>

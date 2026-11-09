@@ -12,7 +12,8 @@ mod text_audio;
 mod timeline;
 pub use creative_proposals::{
     apply as text_audio_apply_proposal, discard as text_audio_discard_proposal,
-    propose as text_audio_propose, show as text_audio_proposal_show,
+    propose as text_audio_propose, retain as text_audio_retain_proposal,
+    show as text_audio_proposal_show,
 };
 pub use text_audio::{
     capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
@@ -112,6 +113,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio propose <request.json>",
     "editing-studio text-audio proposal show <set-id>",
     "editing-studio text-audio apply-proposal <set-id> <proposal-id>",
+    "editing-studio text-audio retain-proposal <set-id> <proposal-id>",
     "editing-studio text-audio discard-proposal <set-id>",
 ];
 

@@ -75,6 +75,8 @@ fn is_known_surface(surface: &str) -> bool {
             | "editing-studio-design"
             | "editing-studio-text-audio"
             | "editing-studio-text-audio-compact"
+            | "editing-studio-audio"
+            | "editing-studio-audio-compact"
             | "editing-studio-script-visuals"
             | "editing-studio-script-visuals-compact"
             | "editing-studio-script-visuals-research"
@@ -88,8 +90,6 @@ fn is_known_surface(surface: &str) -> bool {
             | "tools-panel-right"
             | "hyperframes-studio"
             | "motion-templates"
-            | "stickman-mocap"
-            | "stickman-template"
     ) || crate::tool_catalog::find_module(surface).is_some()
 }
 
@@ -324,6 +324,8 @@ mod tests {
         assert!(is_known_surface("editing-studio-design"));
         assert!(is_known_surface("editing-studio-text-audio"));
         assert!(is_known_surface("editing-studio-text-audio-compact"));
+        assert!(is_known_surface("editing-studio-audio"));
+        assert!(is_known_surface("editing-studio-audio-compact"));
         assert!(is_known_surface("editing-studio-script-visuals"));
         assert!(is_known_surface("editing-studio-script-visuals-compact"));
         assert!(is_known_surface("tools-panel-bottom"));

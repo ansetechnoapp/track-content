@@ -2,24 +2,31 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-use super::composition::{Composition, MAX_COMPOSITION_DURATION_US, TextAlignment, TextClip};
+use super::composition::{
+    Composition, CompositionTrack, MAX_COMPOSITION_DURATION_US, TextAlignment, TextClip,
+};
 use super::creative_system::{
     CreativeDirection, MAX_MOTION_ELEMENTS, MotionAnchorKind, MotionElement,
     deserialize_motion_elements, validate_creative_direction, validate_motion_budget_for_profile,
     validate_motion_element, validate_motion_element_against,
 };
 
-pub const TEXT_AUDIO_SCHEMA_VERSION: u32 = 2;
+pub const TEXT_AUDIO_SCHEMA_VERSION: u32 = 3;
+pub const ALL_TEXT_TRACKS_SOURCE: &str = "*all*";
 pub const MAX_SCRIPT_CHARS: usize = 200_000;
 pub const MAX_TEXT_AUDIO_PASSAGES: usize = 10_000;
 pub const MAX_TEXT_AUDIO_ITEMS: usize = 50_000;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TextAudioStudio {
     #[serde(default)]
     pub script: String,
     #[serde(default)]
     pub script_revision: u64,
+    /// Text clips on this track continuously define the script and passages.
+    /// `None` keeps the script editable by hand.
+    #[serde(default = "default_passage_source_track_id")]
+    pub passage_source_track_id: Option<String>,
     #[serde(default)]
     pub passages: Vec<TextPassage>,
     #[serde(default)]
@@ -36,6 +43,24 @@ pub struct TextAudioStudio {
     pub creative: CreativeDirection,
     #[serde(default, deserialize_with = "deserialize_motion_elements")]
     pub motion_elements: Vec<MotionElement>,
+}
+
+impl Default for TextAudioStudio {
+    fn default() -> Self {
+        Self {
+            script: String::new(),
+            script_revision: 0,
+            passage_source_track_id: None,
+            passages: Vec::new(),
+            treatments: Vec::new(),
+            decorations: Vec::new(),
+            animations: Vec::new(),
+            audio: Vec::new(),
+            reviews: Vec::new(),
+            creative: CreativeDirection::default(),
+            motion_elements: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -92,6 +117,9 @@ pub struct TextPassage {
     pub review_state: PassageReviewState,
     #[serde(default)]
     pub linked_clip_ids: Vec<String>,
+    /// Text clips on the designated source track that generated this passage.
+    #[serde(default)]
+    pub source_clip_ids: Vec<String>,
     #[serde(default)]
     pub tokens: Vec<TextToken>,
     #[serde(default)]
@@ -348,6 +376,12 @@ pub struct AudioTreatment {
     pub anchor: Option<AudioAnchor>,
     #[serde(default)]
     pub ducking: Option<DuckingSettings>,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -377,6 +411,27 @@ pub struct ReviewIssue {
 pub enum TextAudioEdit {
     SetScript {
         text: String,
+    },
+    SetPassageSourceTrack {
+        #[serde(default)]
+        track_id: Option<String>,
+    },
+    GenerateClipsFromManualScript {
+        #[serde(default)]
+        track_id: Option<String>,
+        #[serde(default)]
+        start_us: Option<i64>,
+        #[serde(default)]
+        replace_existing: Option<bool>,
+    },
+    ClearTextTrack {
+        #[serde(default)]
+        track_id: Option<String>,
+    },
+    ReconcileScriptLive {
+        text: String,
+        #[serde(default)]
+        auto_ripple: Option<bool>,
     },
     AddTextClip {
         clip: TextClip,
@@ -455,7 +510,1008 @@ pub enum TextAudioEdit {
     },
 }
 
+pub fn split_script_into_segments(script: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    for raw_line in script.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let word_count = line.split_whitespace().count();
+        if word_count > 18 || line.chars().count() > 120 {
+            let mut current_sentence = String::new();
+            for ch in line.chars() {
+                current_sentence.push(ch);
+                if (ch == '.' || ch == '!' || ch == '?' || ch == ';')
+                    && current_sentence.split_whitespace().count() >= 3
+                {
+                    let trimmed = current_sentence.trim().to_string();
+                    if !trimmed.is_empty() {
+                        segments.push(trimmed);
+                    }
+                    current_sentence.clear();
+                }
+            }
+            let remaining = current_sentence.trim().to_string();
+            if !remaining.is_empty() {
+                segments.push(remaining);
+            }
+        } else {
+            segments.push(line.to_string());
+        }
+    }
+    segments
+}
+
+pub fn generate_estimated_tokens_for_segment(
+    segment: &str,
+    start_us: i64,
+    duration_us: i64,
+) -> Vec<TextToken> {
+    let words = segment.split_whitespace().collect::<Vec<_>>();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let total_chars: usize = words.iter().map(|w| w.chars().count().max(1)).sum();
+    let mut current_time = start_us;
+    let mut tokens = Vec::new();
+
+    for (i, word) in words.iter().enumerate() {
+        let char_count = word.chars().count().max(1);
+        let word_duration = if i == words.len() - 1 {
+            (start_us + duration_us).saturating_sub(current_time).max(100_000)
+        } else {
+            ((duration_us as f64 * (char_count as f64 / total_chars as f64)).round() as i64).max(150_000)
+        };
+        let end_time = (current_time + word_duration).min(start_us + duration_us);
+        tokens.push(TextToken {
+            token_id: format!("token-{}", uuid::Uuid::new_v4()),
+            text: word.to_string(),
+            start_us: current_time,
+            end_us: end_time,
+            timing_source: TimingSource::Estimated,
+            group_id: None,
+        });
+        current_time = end_time;
+    }
+    tokens
+}
+
+pub fn segment_word_similarity(a: &str, b: &str) -> f64 {
+    let a_trim = a.trim();
+    let b_trim = b.trim();
+    if a_trim.eq_ignore_ascii_case(b_trim) {
+        return 1.0;
+    }
+    let words_a: HashSet<String> = a_trim
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let words_b: HashSet<String> = b_trim
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+
+    if words_a.is_empty() && words_b.is_empty() {
+        return 1.0;
+    }
+    if words_a.is_empty() || words_b.is_empty() {
+        return 0.0;
+    }
+    let intersection = words_a.intersection(&words_b).count();
+    let union = words_a.union(&words_b).count();
+    if union == 0 {
+        return 0.0;
+    }
+    intersection as f64 / union as f64
+}
+
 impl Composition {
+    /// Generates text clips and synchronized passages sequentially from the manual script.
+    /// When `replace_existing` is true (default), any existing text clips on the target track
+    /// are cleanly replaced to prevent duplicate clips on the timeline.
+    pub fn generate_clips_from_manual_script(
+        &mut self,
+        target_track_id: Option<String>,
+        start_us: Option<i64>,
+        replace_existing: Option<bool>,
+    ) -> Result<serde_json::Value, String> {
+        let script = self.text_audio.script.trim();
+        if script.is_empty() {
+            return Err("Le script est vide. Écris ou colle du texte avant de générer les clips.".into());
+        }
+
+        let segments = split_script_into_segments(script);
+        if segments.is_empty() {
+            return Err("Aucun segment de texte n'a pu être extrait du script.".into());
+        }
+
+        let track_id = if let Some(id) = target_track_id {
+            if !self.tracks.iter().any(|t| t.track_id == id) {
+                return Err(format!("La piste cible « {id} » n'existe pas."));
+            }
+            id
+        } else if let Some(existing_track) = self.tracks.iter().find(|t| {
+            let lower = t.name.to_lowercase();
+            lower.contains("texte") || lower.contains("sous-titre") || lower.contains("piste 1")
+        }) {
+            existing_track.track_id.clone()
+        } else if let Some(first_track) = self.tracks.first() {
+            first_track.track_id.clone()
+        } else {
+            let new_track_id = "track-text-1".to_string();
+            self.tracks.push(CompositionTrack {
+                track_id: new_track_id.clone(),
+                name: "Piste texte".to_string(),
+                locked: false,
+                visible: true,
+                muted: false,
+            });
+            new_track_id
+        };
+
+        let should_replace = replace_existing.unwrap_or(true);
+        if should_replace {
+            let existing_clip_ids: Vec<String> = self
+                .text_clips
+                .iter()
+                .filter(|clip| clip.track_id == track_id)
+                .map(|clip| clip.clip_id.clone())
+                .collect();
+
+            for clip_id in &existing_clip_ids {
+                self.text_clips.retain(|c| c.clip_id != *clip_id);
+                self.text_audio.treatments.retain(|t| t.clip_id != *clip_id);
+                self.text_audio.decorations.retain(|d| d.clip_id != *clip_id);
+                self.text_audio.animations.retain(|a| a.clip_id != *clip_id);
+                self.text_audio.motion_elements.retain(|element| {
+                    element.anchor.kind != MotionAnchorKind::Clip
+                        || element.anchor.clip_id.as_deref() != Some(clip_id.as_str())
+                });
+                self.keyframes.retain(|key| key.clip_id != *clip_id);
+            }
+        }
+
+        let mut current_start_us = start_us.unwrap_or(0).max(0);
+        let mut created_clip_ids = Vec::new();
+        let mut created_passage_ids = Vec::new();
+        let mut new_clips = Vec::new();
+        let mut new_passages = Vec::new();
+        let mut script_char_offset = 0u32;
+
+        for segment in &segments {
+            let word_count = segment.split_whitespace().count().max(1);
+            let duration_us = ((word_count as i64 * 300_000) + 700_000).clamp(1_500_000, 6_000_000);
+            let clip_id = format!("text-clip-{}", uuid::Uuid::new_v4());
+            let passage_id = format!("passage-{}", clip_id);
+
+            let clip = TextClip {
+                clip_id: clip_id.clone(),
+                track_id: track_id.clone(),
+                start_us: current_start_us,
+                duration_us,
+                text: segment.clone(),
+                font_size_px: 54.0,
+                color_hex: "#FFFFFF".to_string(),
+                x_percent: 50.0,
+                y_percent: 85.0,
+                alignment: TextAlignment::Center,
+                bold: true,
+            };
+
+            let tokens = generate_estimated_tokens_for_segment(segment, current_start_us, duration_us);
+            let seg_char_count = segment.chars().count() as u32;
+
+            let passage = TextPassage {
+                passage_id: passage_id.clone(),
+                text: segment.clone(),
+                script_start_char: Some(script_char_offset),
+                script_end_char: Some(script_char_offset + seg_char_count),
+                start_us: current_start_us,
+                end_us: current_start_us + duration_us,
+                timing_source: TimingSource::Estimated,
+                intent: String::new(),
+                accents: Vec::new(),
+                placement_notes: String::new(),
+                review_state: PassageReviewState::InProgress,
+                linked_clip_ids: vec![clip_id.clone()],
+                source_clip_ids: vec![clip_id.clone()],
+                tokens,
+                source_outdated: false,
+                timeline_outdated: false,
+                timeline_changed_clip_ids: Vec::new(),
+            };
+
+            created_clip_ids.push(clip_id);
+            created_passage_ids.push(passage_id);
+            new_clips.push(clip);
+            new_passages.push(passage);
+
+            current_start_us += duration_us;
+            script_char_offset += seg_char_count + 1;
+        }
+
+        for clip in new_clips {
+            self.upsert_text_clip(&clip, false)?;
+        }
+
+        if should_replace {
+            self.text_audio.passages = new_passages;
+        } else {
+            self.text_audio.passages.extend(new_passages);
+        }
+        self.text_audio.passage_source_track_id = Some(track_id.clone());
+
+        Ok(serde_json::json!({
+            "generated_clips_count": created_clip_ids.len(),
+            "replaced_existing": should_replace,
+            "track_id": track_id,
+            "clips": created_clip_ids,
+            "passages": created_passage_ids,
+        }))
+    }
+
+    /// Clears all text clips on the target track (or text tracks if None) and removes associated passages.
+    pub fn clear_text_track(
+        &mut self,
+        target_track_id: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let target_id = if let Some(id) = target_track_id {
+            if !self.tracks.iter().any(|t| t.track_id == id) {
+                return Err(format!("La piste cible « {id} » n'existe pas."));
+            }
+            Some(id.to_string())
+        } else {
+            self.tracks.iter().find(|t| {
+                let lower = t.name.to_lowercase();
+                lower.contains("texte") || lower.contains("sous-titre") || lower.contains("piste 1")
+            }).map(|t| t.track_id.clone())
+        };
+
+        let clip_ids_to_remove: Vec<String> = self
+            .text_clips
+            .iter()
+            .filter(|clip| {
+                match &target_id {
+                    Some(tid) => clip.track_id == *tid,
+                    None => true,
+                }
+            })
+            .map(|clip| clip.clip_id.clone())
+            .collect();
+
+        let removed_count = clip_ids_to_remove.len();
+        for clip_id in &clip_ids_to_remove {
+            self.text_clips.retain(|c| c.clip_id != *clip_id);
+            self.text_audio.treatments.retain(|t| t.clip_id != *clip_id);
+            self.text_audio.decorations.retain(|d| d.clip_id != *clip_id);
+            self.text_audio.animations.retain(|a| a.clip_id != *clip_id);
+            self.text_audio.motion_elements.retain(|element| {
+                element.anchor.kind != MotionAnchorKind::Clip
+                    || element.anchor.clip_id.as_deref() != Some(clip_id.as_str())
+            });
+            self.keyframes.retain(|key| key.clip_id != *clip_id);
+        }
+
+        self.text_audio.passages.retain(|passage| {
+            !passage.source_clip_ids.iter().any(|id| clip_ids_to_remove.contains(id))
+                && !passage.linked_clip_ids.iter().any(|id| clip_ids_to_remove.contains(id))
+        });
+
+        Ok(serde_json::json!({
+            "removed_clips_count": removed_count,
+            "target_track_id": target_id,
+        }))
+    }
+
+    /// Reconciles the script with timeline text clips and passages in real time.
+    /// Uses sequence alignment to update matched clips in-place (preserving styles,
+    /// clip IDs, and manually adjusted timings) while inserting new segments and
+    /// removing deleted ones cleanly without duplication.
+    pub fn reconcile_script_live(
+        &mut self,
+        new_script: &str,
+        auto_ripple: Option<bool>,
+    ) -> Result<serde_json::Value, String> {
+        check_text_length(new_script, MAX_SCRIPT_CHARS, "Le script")?;
+        let trimmed_script = new_script.trim();
+        let new_segments = split_script_into_segments(trimmed_script);
+
+        // Determine or create default text track
+        let track_id = if let Some(id) = self.text_audio.passage_source_track_id.clone() {
+            if id != ALL_TEXT_TRACKS_SOURCE && self.tracks.iter().any(|t| t.track_id == id) {
+                id
+            } else if let Some(existing_track) = self.tracks.iter().find(|t| {
+                let lower = t.name.to_lowercase();
+                lower.contains("texte") || lower.contains("sous-titre") || lower.contains("piste 1")
+            }) {
+                existing_track.track_id.clone()
+            } else if let Some(first_track) = self.tracks.first() {
+                first_track.track_id.clone()
+            } else {
+                let new_track_id = "track-text-1".to_string();
+                self.tracks.push(CompositionTrack {
+                    track_id: new_track_id.clone(),
+                    name: "Piste texte".to_string(),
+                    locked: false,
+                    visible: true,
+                    muted: false,
+                });
+                new_track_id
+            }
+        } else if let Some(existing_track) = self.tracks.iter().find(|t| {
+            let lower = t.name.to_lowercase();
+            lower.contains("texte") || lower.contains("sous-titre") || lower.contains("piste 1")
+        }) {
+            existing_track.track_id.clone()
+        } else if let Some(first_track) = self.tracks.first() {
+            first_track.track_id.clone()
+        } else {
+            let new_track_id = "track-text-1".to_string();
+            self.tracks.push(CompositionTrack {
+                track_id: new_track_id.clone(),
+                name: "Piste texte".to_string(),
+                locked: false,
+                visible: true,
+                muted: false,
+            });
+            new_track_id
+        };
+
+        if new_segments.is_empty() {
+            let _ = self.clear_text_track(Some(&track_id));
+            self.text_audio.script = new_script.to_string();
+            self.text_audio.script_revision = self.text_audio.script_revision.saturating_add(1);
+            return Ok(serde_json::json!({
+                "reconciled": true,
+                "segments_count": 0,
+            }));
+        }
+
+        // If no existing passages, generate sequentially
+        if self.text_audio.passages.is_empty() {
+            self.text_audio.script = new_script.to_string();
+            let mut gen_res = self.generate_clips_from_manual_script(Some(track_id), Some(0), Some(true))?;
+            if let Some(obj) = gen_res.as_object_mut() {
+                obj.insert("reconciled".to_string(), serde_json::Value::Bool(true));
+            }
+            return Ok(gen_res);
+        }
+
+        let existing_passages = self.text_audio.passages.clone();
+        let m = existing_passages.len();
+        let n = new_segments.len();
+
+        // Needleman-Wunsch sequence alignment based on word-overlap similarity
+        let mut dp = vec![vec![0.0f64; n + 1]; m + 1];
+        for i in 0..=m {
+            dp[i][0] = -(i as f64) * 0.5;
+        }
+        for j in 0..=n {
+            dp[0][j] = -(j as f64) * 0.5;
+        }
+        for i in 1..=m {
+            for j in 1..=n {
+                let sim = segment_word_similarity(&existing_passages[i - 1].text, &new_segments[j - 1]);
+                let match_score = if sim >= 0.25 { sim * 2.5 } else { -0.5 };
+                let score_diag = dp[i - 1][j - 1] + match_score;
+                let score_del = dp[i - 1][j] - 0.5;
+                let score_ins = dp[i][j - 1] - 0.5;
+                dp[i][j] = score_diag.max(score_del).max(score_ins);
+            }
+        }
+
+        #[derive(Debug)]
+        enum AlignOp {
+            Match(usize, usize),
+            Insert(usize),
+            Delete(usize),
+        }
+
+        let mut ops = Vec::new();
+        let mut curr_i = m;
+        let mut curr_j = n;
+
+        while curr_i > 0 || curr_j > 0 {
+            let mut matched = false;
+            if curr_i > 0 && curr_j > 0 {
+                let sim = segment_word_similarity(&existing_passages[curr_i - 1].text, &new_segments[curr_j - 1]);
+                let match_score = if sim >= 0.25 { sim * 2.5 } else { -0.5 };
+                if (dp[curr_i][curr_j] - (dp[curr_i - 1][curr_j - 1] + match_score)).abs() < 1e-5 {
+                    ops.push(AlignOp::Match(curr_i - 1, curr_j - 1));
+                    curr_i -= 1;
+                    curr_j -= 1;
+                    matched = true;
+                }
+            }
+            if !matched {
+                if curr_i > 0 && (dp[curr_i][curr_j] - (dp[curr_i - 1][curr_j] - 0.5)).abs() < 1e-5 {
+                    ops.push(AlignOp::Delete(curr_i - 1));
+                    curr_i -= 1;
+                } else if curr_j > 0 {
+                    ops.push(AlignOp::Insert(curr_j - 1));
+                    curr_j -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        ops.reverse();
+
+        let mut reconciled_passages = Vec::with_capacity(n);
+        let mut deleted_clip_ids = Vec::new();
+
+        for op in ops {
+            match op {
+                AlignOp::Delete(old_idx) => {
+                    let passage = &existing_passages[old_idx];
+                    for clip_id in &passage.linked_clip_ids {
+                        deleted_clip_ids.push(clip_id.clone());
+                    }
+                    for clip_id in &passage.source_clip_ids {
+                        deleted_clip_ids.push(clip_id.clone());
+                    }
+                }
+                AlignOp::Match(old_idx, new_idx) => {
+                    let mut passage = existing_passages[old_idx].clone();
+                    let new_text = &new_segments[new_idx];
+                    if passage.text != *new_text {
+                        passage.text = new_text.clone();
+                        let word_count = new_text.split_whitespace().count().max(1);
+                        let is_estimated = passage.timing_source == TimingSource::Estimated;
+                        let new_dur = if is_estimated {
+                            ((word_count as i64 * 300_000) + 700_000).clamp(1_500_000, 6_000_000)
+                        } else {
+                            (passage.end_us - passage.start_us).max(500_000)
+                        };
+                        passage.end_us = passage.start_us + new_dur;
+
+                        for clip_id in &passage.linked_clip_ids {
+                            if let Some(clip) = self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id) {
+                                clip.text = new_text.clone();
+                                if is_estimated {
+                                    clip.duration_us = new_dur;
+                                }
+                            }
+                        }
+                        passage.tokens = generate_estimated_tokens_for_segment(
+                            new_text,
+                            passage.start_us,
+                            passage.end_us - passage.start_us,
+                        );
+                    }
+                    reconciled_passages.push(passage);
+                }
+                AlignOp::Insert(new_idx) => {
+                    let new_text = &new_segments[new_idx];
+                    let clip_id = format!("text-clip-{}", uuid::Uuid::new_v4());
+                    let passage_id = format!("passage-{}", clip_id);
+                    let word_count = new_text.split_whitespace().count().max(1);
+                    let duration_us = ((word_count as i64 * 300_000) + 700_000).clamp(1_500_000, 6_000_000);
+
+                    let clip = TextClip {
+                        clip_id: clip_id.clone(),
+                        track_id: track_id.clone(),
+                        start_us: 0,
+                        duration_us,
+                        text: new_text.clone(),
+                        font_size_px: 54.0,
+                        color_hex: "#FFFFFF".to_string(),
+                        x_percent: 50.0,
+                        y_percent: 85.0,
+                        alignment: TextAlignment::Center,
+                        bold: true,
+                    };
+                    self.text_clips.push(clip);
+
+                    let tokens = generate_estimated_tokens_for_segment(new_text, 0, duration_us);
+                    let passage = TextPassage {
+                        passage_id: passage_id.clone(),
+                        text: new_text.clone(),
+                        script_start_char: None,
+                        script_end_char: None,
+                        start_us: 0,
+                        end_us: duration_us,
+                        timing_source: TimingSource::Estimated,
+                        intent: String::new(),
+                        accents: Vec::new(),
+                        placement_notes: String::new(),
+                        review_state: PassageReviewState::InProgress,
+                        linked_clip_ids: vec![clip_id.clone()],
+                        source_clip_ids: vec![clip_id.clone()],
+                        tokens,
+                        source_outdated: false,
+                        timeline_outdated: false,
+                        timeline_changed_clip_ids: Vec::new(),
+                    };
+                    reconciled_passages.push(passage);
+                }
+            }
+        }
+
+        for clip_id in &deleted_clip_ids {
+            self.text_clips.retain(|c| c.clip_id != *clip_id);
+            self.text_audio.treatments.retain(|t| t.clip_id != *clip_id);
+            self.text_audio.decorations.retain(|d| d.clip_id != *clip_id);
+            self.text_audio.animations.retain(|a| a.clip_id != *clip_id);
+            self.text_audio.motion_elements.retain(|element| {
+                element.anchor.kind != MotionAnchorKind::Clip
+                    || element.anchor.clip_id.as_deref() != Some(clip_id.as_str())
+            });
+            self.keyframes.retain(|key| key.clip_id != *clip_id);
+        }
+
+        if auto_ripple.unwrap_or(true) {
+            let mut current_cursor_us = 0i64;
+            for passage in &mut reconciled_passages {
+                let duration_us = (passage.end_us - passage.start_us).max(500_000);
+                if passage.timing_source == TimingSource::Imported {
+                    current_cursor_us = passage.end_us;
+                } else {
+                    passage.start_us = current_cursor_us;
+                    passage.end_us = current_cursor_us + duration_us;
+                    for clip_id in &passage.linked_clip_ids {
+                        if let Some(clip) = self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id) {
+                            clip.start_us = passage.start_us;
+                            clip.duration_us = duration_us;
+                        }
+                    }
+                    passage.tokens = generate_estimated_tokens_for_segment(
+                        &passage.text,
+                        passage.start_us,
+                        duration_us,
+                    );
+                    current_cursor_us = passage.end_us;
+                }
+            }
+        }
+
+        let mut script_char_offset = 0u32;
+        for passage in &mut reconciled_passages {
+            let seg_char_count = passage.text.chars().count() as u32;
+            passage.script_start_char = Some(script_char_offset);
+            passage.script_end_char = Some(script_char_offset + seg_char_count);
+            script_char_offset += seg_char_count + 1;
+        }
+
+        self.text_clips.sort_by_key(|c| (c.start_us, c.clip_id.clone()));
+        self.text_audio.passages = reconciled_passages;
+        self.text_audio.script = new_script.to_string();
+        self.text_audio.script_revision = self.text_audio.script_revision.saturating_add(1);
+        self.text_audio.passage_source_track_id = Some(track_id.clone());
+
+        Ok(serde_json::json!({
+            "reconciled": true,
+            "segments_count": n,
+            "passages_count": self.text_audio.passages.len(),
+            "track_id": track_id,
+        }))
+    }
+
+    /// Rebuilds the script and generated passages from the selected text track.
+    /// Existing passage IDs and editorial annotations are kept when their source
+    /// clip IDs still exist; missing source clips remain visible for review.
+    pub fn sync_text_audio_from_source_track(&mut self) -> Result<bool, String> {
+        #[derive(Clone)]
+        struct SourcePassageDraft {
+            text: String,
+            source_clip_ids: Vec<String>,
+            start_us: i64,
+            end_us: i64,
+        }
+
+        let Some(source_track_id) = self.text_audio.passage_source_track_id.clone() else {
+            return Ok(false);
+        };
+        let is_all_tracks = source_track_id == ALL_TEXT_TRACKS_SOURCE;
+        if !is_all_tracks
+            && !self
+                .tracks
+                .iter()
+                .any(|track| track.track_id == source_track_id)
+        {
+            return Err(format!(
+                "La piste source « {source_track_id} » n’existe plus. Choisis une autre piste ou le mode Script manuel."
+            ));
+        }
+
+        let mut clips = self
+            .text_clips
+            .iter()
+            .filter(|clip| {
+                (is_all_tracks || clip.track_id == source_track_id) && !clip.text.trim().is_empty()
+            })
+            .collect::<Vec<_>>();
+        clips.sort_by(|left, right| {
+            left.start_us
+                .cmp(&right.start_us)
+                .then_with(|| left.clip_id.cmp(&right.clip_id))
+        });
+
+        if clips.is_empty() {
+            // Older compositions can contain a hand-authored script without
+            // source clip metadata. Preserve that legacy text until a source
+            // passage proves the selected track previously owned the script.
+            let source_was_materialized = self
+                .text_audio
+                .passages
+                .iter()
+                .any(|passage| !passage.source_clip_ids.is_empty());
+            let script_changed = source_was_materialized && !self.text_audio.script.is_empty();
+            if script_changed {
+                self.text_audio.script.clear();
+                self.text_audio.script_revision =
+                    self.text_audio.script_revision.saturating_add(1);
+            }
+            let mut changed = script_changed;
+            for passage in &mut self.text_audio.passages {
+                let before = passage.clone();
+                if !passage.source_clip_ids.is_empty() {
+                    passage.source_outdated = true;
+                    passage.timeline_outdated = true;
+                    passage.review_state = PassageReviewState::NeedsReview;
+                } else if script_changed {
+                    passage.source_outdated = true;
+                    passage.review_state = PassageReviewState::NeedsReview;
+                }
+                changed |= *passage != before;
+            }
+            return Ok(changed);
+        }
+
+        let mut drafts = Vec::<SourcePassageDraft>::new();
+        for clip in clips {
+            let can_extend_previous = drafts.last().is_some_and(|draft| {
+                draft.text == clip.text
+                    && draft.end_us == clip.start_us
+                    && draft.source_clip_ids.last().is_some_and(|previous_id| {
+                        self.linked_clip_groups.iter().any(|group| {
+                            group.contains(previous_id) && group.contains(&clip.clip_id)
+                        })
+                    })
+            });
+            if can_extend_previous {
+                if let Some(draft) = drafts.last_mut() {
+                    draft.source_clip_ids.push(clip.clip_id.clone());
+                    draft.end_us = clip.start_us.saturating_add(clip.duration_us);
+                }
+            } else {
+                drafts.push(SourcePassageDraft {
+                    text: clip.text.clone(),
+                    source_clip_ids: vec![clip.clip_id.clone()],
+                    start_us: clip.start_us,
+                    end_us: clip.start_us.saturating_add(clip.duration_us),
+                });
+            }
+        }
+
+        let script = drafts
+            .iter()
+            .map(|draft| draft.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if script.chars().count() > MAX_SCRIPT_CHARS {
+            return Err(format!(
+                "Le texte de la piste source dépasse la limite de {MAX_SCRIPT_CHARS} caractères; la synchronisation est suspendue."
+            ));
+        }
+        let new_passage_count = drafts
+            .iter()
+            .filter(|draft| {
+                !self.text_audio.passages.iter().any(|passage| {
+                    passage.source_clip_ids.iter().any(|clip_id| {
+                        draft.source_clip_ids.iter().any(|source_id| source_id == clip_id)
+                    })
+                })
+            })
+            .count();
+        if self.text_audio.passages.len().saturating_add(new_passage_count)
+            > MAX_TEXT_AUDIO_PASSAGES
+        {
+            return Err(format!(
+                "La piste source dépasserait la limite de {MAX_TEXT_AUDIO_PASSAGES} passages; la synchronisation est suspendue."
+            ));
+        }
+
+        let old_script = self.text_audio.script.clone();
+        let script_changed = old_script != script;
+        let mut changed = false;
+        if script_changed {
+            for passage in &mut self.text_audio.passages {
+                if !passage.source_clip_ids.is_empty() {
+                    continue;
+                }
+                let before = passage.clone();
+                let old_range = unique_script_range(&old_script, &passage.text);
+                let new_range = unique_script_range(&script, &passage.text);
+                if let (Some(_), Some((start, end))) = (old_range, new_range) {
+                    passage.script_start_char = Some(start);
+                    passage.script_end_char = Some(end);
+                    passage.source_outdated = false;
+                } else {
+                    passage.source_outdated = true;
+                    passage.review_state = PassageReviewState::NeedsReview;
+                }
+                changed |= *passage != before;
+            }
+            self.text_audio.script = script;
+            self.text_audio.script_revision = self.text_audio.script_revision.saturating_add(1);
+            changed = true;
+        }
+
+        let mut script_offset = 0usize;
+        let active_source_clip_ids = drafts
+            .iter()
+            .flat_map(|draft| draft.source_clip_ids.iter().cloned())
+            .collect::<HashSet<_>>();
+        let passage_order_before = self
+            .text_audio
+            .passages
+            .iter()
+            .map(|passage| passage.passage_id.clone())
+            .collect::<Vec<_>>();
+        for draft in &drafts {
+            let text_length = draft.text.chars().count();
+            let script_start_char = u32::try_from(script_offset)
+                .map_err(|_| "Le décalage du script dépasse la limite interne.".to_owned())?;
+            let script_end_char = u32::try_from(script_offset.saturating_add(text_length))
+                .map_err(|_| "Le décalage du script dépasse la limite interne.".to_owned())?;
+
+            let existing_index = self.text_audio.passages.iter().position(|passage| {
+                passage.source_clip_ids.iter().any(|clip_id| {
+                    draft.source_clip_ids.iter().any(|source_id| source_id == clip_id)
+                })
+            });
+            if let Some(index) = existing_index {
+                let passage = &mut self.text_audio.passages[index];
+                let before = passage.clone();
+                let text_changed = passage.text != draft.text;
+                let bounds_changed =
+                    passage.start_us != draft.start_us || passage.end_us != draft.end_us;
+
+                passage.text.clone_from(&draft.text);
+                passage.script_start_char = Some(script_start_char);
+                passage.script_end_char = Some(script_end_char);
+                passage.source_clip_ids.clone_from(&draft.source_clip_ids);
+                passage.source_outdated = false;
+
+                let mut bounds_synchronized = true;
+                if bounds_changed {
+                    let delta_us = draft.start_us.saturating_sub(passage.start_us);
+                    let shifted_tokens_fit = passage.tokens.iter().all(|token| {
+                        let start_us = token.start_us.saturating_add(delta_us);
+                        let end_us = token.end_us.saturating_add(delta_us);
+                        start_us >= draft.start_us
+                            && end_us > start_us
+                            && end_us <= draft.end_us
+                    });
+                    if shifted_tokens_fit {
+                        for token in &mut passage.tokens {
+                            token.start_us = token.start_us.saturating_add(delta_us);
+                            token.end_us = token.end_us.saturating_add(delta_us);
+                        }
+                        passage.start_us = draft.start_us;
+                        passage.end_us = draft.end_us;
+                        passage.timing_source = TimingSource::Imported;
+                    } else {
+                        bounds_synchronized = false;
+                        passage.timeline_outdated = true;
+                        passage.review_state = PassageReviewState::NeedsReview;
+                        for clip_id in &draft.source_clip_ids {
+                            if !passage.timeline_changed_clip_ids.contains(clip_id) {
+                                passage.timeline_changed_clip_ids.push(clip_id.clone());
+                            }
+                        }
+                    }
+                }
+
+                if bounds_synchronized {
+                    passage
+                        .timeline_changed_clip_ids
+                        .retain(|clip_id| !draft.source_clip_ids.contains(clip_id));
+                    passage.timeline_outdated = !passage.timeline_changed_clip_ids.is_empty();
+                }
+                if text_changed {
+                    passage.review_state = PassageReviewState::NeedsReview;
+                }
+                changed |= *passage != before;
+            } else {
+                let passage_id = format!("passage-{}", draft.source_clip_ids.join("-"));
+                self.text_audio.passages.push(TextPassage {
+                    passage_id,
+                    text: draft.text.clone(),
+                    script_start_char: Some(script_start_char),
+                    script_end_char: Some(script_end_char),
+                    start_us: draft.start_us,
+                    end_us: draft.end_us,
+                    timing_source: TimingSource::Imported,
+                    intent: String::new(),
+                    accents: Vec::new(),
+                    placement_notes: String::new(),
+                    review_state: PassageReviewState::InProgress,
+                    linked_clip_ids: Vec::new(),
+                    source_clip_ids: draft.source_clip_ids.clone(),
+                    tokens: Vec::new(),
+                    source_outdated: false,
+                    timeline_outdated: false,
+                    timeline_changed_clip_ids: Vec::new(),
+                });
+                changed = true;
+            }
+            script_offset = script_offset.saturating_add(text_length + 1);
+        }
+
+        for passage in &mut self.text_audio.passages {
+            if passage.source_clip_ids.is_empty()
+                || passage
+                    .source_clip_ids
+                    .iter()
+                    .any(|clip_id| active_source_clip_ids.contains(clip_id))
+            {
+                continue;
+            }
+            let before = passage.clone();
+            passage.source_outdated = true;
+            passage.timeline_outdated = true;
+            passage.review_state = PassageReviewState::NeedsReview;
+            changed |= *passage != before;
+        }
+
+        self.text_audio
+            .passages
+            .sort_by_key(|passage| (passage.start_us, passage.passage_id.clone()));
+        changed |= passage_order_before
+            != self
+                .text_audio
+                .passages
+                .iter()
+                .map(|passage| passage.passage_id.clone())
+                .collect::<Vec<_>>();
+
+        self.reconcile_text_audio_timeline_bounds();
+
+        Ok(changed)
+    }
+
+    /// Prunes text-audio references for deleted clips:
+    /// - Removes treatments, decorations, animations, and audio tied to deleted clips.
+    /// - Removes clip-anchored motion elements for deleted clips.
+    /// - Removes deleted clip IDs from passage linked_clip_ids and timeline_changed_clip_ids.
+    /// - For passages with source_clip_ids: removes deleted clips from source_clip_ids.
+    ///   If all source clips for a passage were deleted, removes that passage and any elements anchored to it.
+    pub fn prune_text_audio_for_deleted_clips(&mut self, deleted_clip_ids: &[String]) {
+        if deleted_clip_ids.is_empty() {
+            return;
+        }
+        let deleted_set: HashSet<&str> = deleted_clip_ids.iter().map(|id| id.as_str()).collect();
+
+        self.text_audio
+            .treatments
+            .retain(|t| !deleted_set.contains(t.clip_id.as_str()));
+        self.text_audio
+            .decorations
+            .retain(|d| !deleted_set.contains(d.clip_id.as_str()));
+        self.text_audio
+            .animations
+            .retain(|a| !deleted_set.contains(a.clip_id.as_str()));
+        self.text_audio
+            .audio
+            .retain(|a| !deleted_set.contains(a.clip_id.as_str()));
+        self.text_audio.motion_elements.retain(|element| {
+            element.anchor.kind != MotionAnchorKind::Clip
+                || element
+                    .anchor
+                    .clip_id
+                    .as_deref()
+                    .map_or(true, |id| !deleted_set.contains(id))
+        });
+
+        let mut removed_passage_ids = HashSet::new();
+        self.text_audio.passages.retain_mut(|passage| {
+            passage
+                .linked_clip_ids
+                .retain(|id| !deleted_set.contains(id.as_str()));
+            passage
+                .timeline_changed_clip_ids
+                .retain(|id| !deleted_set.contains(id.as_str()));
+
+            if !passage.source_clip_ids.is_empty() {
+                passage
+                    .source_clip_ids
+                    .retain(|id| !deleted_set.contains(id.as_str()));
+                if passage.source_clip_ids.is_empty() {
+                    removed_passage_ids.insert(passage.passage_id.clone());
+                    return false;
+                }
+            }
+            true
+        });
+
+        if !removed_passage_ids.is_empty() {
+            self.text_audio.motion_elements.retain(|element| {
+                (element.anchor.kind != MotionAnchorKind::Passage
+                    && element.anchor.kind != MotionAnchorKind::Token)
+                    || element
+                        .anchor
+                        .passage_id
+                        .as_deref()
+                        .map_or(true, |id| !removed_passage_ids.contains(id))
+            });
+            self.text_audio.reviews.retain(|r| {
+                r.passage_id
+                    .as_deref()
+                    .map_or(true, |id| !removed_passage_ids.contains(id))
+            });
+            self.text_audio.audio.retain(|a| {
+                a.anchor.as_ref().map_or(true, |anchor| {
+                    anchor
+                        .passage_id
+                        .as_deref()
+                        .map_or(true, |id| !removed_passage_ids.contains(id))
+                })
+            });
+        }
+    }
+
+    /// Reconciles passage and token timings against the current composition duration:
+    /// - If duration > 0, removes passages starting at or beyond duration.
+    /// - Clamps passages and tokens ending past duration to duration.
+    /// - Removes any orphaned motion elements, reviews, or audio anchors.
+    pub fn reconcile_text_audio_timeline_bounds(&mut self) {
+        let duration = self.duration_us();
+        if duration <= 0 {
+            return;
+        }
+
+        let mut removed_passage_ids = HashSet::new();
+        self.text_audio.passages.retain_mut(|passage| {
+            if passage.start_us >= duration {
+                removed_passage_ids.insert(passage.passage_id.clone());
+                return false;
+            }
+            if passage.end_us > duration {
+                passage.end_us = duration;
+                passage.tokens.retain(|tok| tok.start_us < duration);
+                for token in &mut passage.tokens {
+                    if token.end_us > duration {
+                        token.end_us = duration;
+                    }
+                }
+                passage.tokens.retain(|tok| tok.end_us > tok.start_us);
+                passage.timeline_outdated = true;
+                passage.review_state = PassageReviewState::NeedsReview;
+            }
+            true
+        });
+
+        if !removed_passage_ids.is_empty() {
+            self.text_audio.motion_elements.retain(|element| {
+                (element.anchor.kind != MotionAnchorKind::Passage
+                    && element.anchor.kind != MotionAnchorKind::Token)
+                    || element
+                        .anchor
+                        .passage_id
+                        .as_deref()
+                        .map_or(true, |id| !removed_passage_ids.contains(id))
+            });
+            self.text_audio.reviews.retain(|r| {
+                r.passage_id
+                    .as_deref()
+                    .map_or(true, |id| !removed_passage_ids.contains(id))
+            });
+            self.text_audio.audio.retain(|a| {
+                a.anchor.as_ref().map_or(true, |anchor| {
+                    anchor
+                        .passage_id
+                        .as_deref()
+                        .map_or(true, |id| !removed_passage_ids.contains(id))
+                })
+            });
+        }
+    }
+
     pub fn effective_audio_clip_start_us(&self, clip_id: &str, fallback_us: i64) -> i64 {
         let Some(anchor) = self
             .text_audio
@@ -584,11 +1640,12 @@ impl Composition {
         });
         self.keyframes.retain(|key| key.clip_id != clip_id);
         for passage in &mut self.text_audio.passages {
-            if passage
+            let linked = passage
                 .linked_clip_ids
                 .iter()
-                .any(|linked| linked == clip_id)
-            {
+                .any(|linked| linked == clip_id);
+            let source = passage.source_clip_ids.iter().any(|source| source == clip_id);
+            if linked || source {
                 passage.linked_clip_ids.retain(|linked| linked != clip_id);
                 passage.timeline_outdated = true;
                 if !passage
@@ -621,6 +1678,7 @@ impl Composition {
                 format!("Opération texte & audio {} refusée : {error}", index + 1)
             })?);
         }
+        candidate.sync_text_audio_from_source_track()?;
         candidate.validate()?;
         *self = candidate;
         Ok(results)
@@ -632,6 +1690,18 @@ impl Composition {
     ) -> Result<serde_json::Value, String> {
         match edit {
             TextAudioEdit::SetScript { text } => {
+                if let Some(source_track) = self.text_audio.passage_source_track_id.as_deref() {
+                    let has_source_clips = self.text_clips.iter().any(|clip| {
+                        !clip.text.trim().is_empty()
+                            && (source_track == ALL_TEXT_TRACKS_SOURCE || clip.track_id == source_track)
+                    });
+                    if has_source_clips {
+                        return Err(
+                            "Le script est synchronisé depuis la piste source. Choisis Script manuel avant de le modifier directement.".into(),
+                        );
+                    }
+                    self.text_audio.passage_source_track_id = None;
+                }
                 check_text_length(text, MAX_SCRIPT_CHARS, "Le script")?;
                 if self.text_audio.script != *text {
                     let old_script = self.text_audio.script.clone();
@@ -657,6 +1727,35 @@ impl Composition {
                     }
                 }
                 Ok(serde_json::json!({"script_revision": self.text_audio.script_revision}))
+            }
+            TextAudioEdit::SetPassageSourceTrack { track_id } => {
+                if let Some(track_id) = track_id {
+                    if track_id != ALL_TEXT_TRACKS_SOURCE
+                        && !self.tracks.iter().any(|track| track.track_id == *track_id)
+                    {
+                        return Err(
+                            "La piste source choisie n’existe pas dans cette composition.".into(),
+                        );
+                    }
+                }
+                self.text_audio.passage_source_track_id.clone_from(track_id);
+                self.sync_text_audio_from_source_track()?;
+                Ok(serde_json::json!({"passage_source_track_id": track_id}))
+            }
+            TextAudioEdit::GenerateClipsFromManualScript {
+                track_id,
+                start_us,
+                replace_existing,
+            } => self.generate_clips_from_manual_script(
+                track_id.clone(),
+                *start_us,
+                *replace_existing,
+            ),
+            TextAudioEdit::ClearTextTrack { track_id } => {
+                self.clear_text_track(track_id.as_deref())
+            }
+            TextAudioEdit::ReconcileScriptLive { text, auto_ripple } => {
+                self.reconcile_script_live(text, *auto_ripple)
             }
             TextAudioEdit::AddTextClip { clip, treatment } => {
                 let mut candidate = self.clone();
@@ -785,7 +1884,20 @@ impl Composition {
                             }
                         }
                     }
+                    // Provenance is owned by source-track synchronization, not
+                    // by an annotation edit supplied by the UI or an agent.
+                    let text_changed = existing.text != passage.text;
+                    updated
+                        .source_clip_ids
+                        .clone_from(&existing.source_clip_ids);
                     *existing = updated;
+                    if text_changed {
+                        for clip_id in existing.source_clip_ids.iter().chain(existing.linked_clip_ids.iter()) {
+                            if let Some(clip) = self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id) {
+                                clip.text = passage.text.clone();
+                            }
+                        }
+                    }
                     if changed {
                         existing.review_state = if existing.timeline_outdated
                             || passage.review_state == PassageReviewState::Reviewed
@@ -799,7 +1911,9 @@ impl Composition {
                     if self.text_audio.passages.len() >= MAX_TEXT_AUDIO_PASSAGES {
                         return Err("Trop de passages dans l’atelier.".into());
                     }
-                    self.text_audio.passages.push(passage.clone());
+                    let mut manual_passage = passage.clone();
+                    manual_passage.source_clip_ids.clear();
+                    self.text_audio.passages.push(manual_passage);
                 }
                 self.text_audio
                     .passages
@@ -807,6 +1921,19 @@ impl Composition {
                 Ok(serde_json::json!({"passage_id": passage.passage_id}))
             }
             TextAudioEdit::DeletePassage { passage_id } => {
+                if self.text_audio.passage_source_track_id.is_some()
+                    && self
+                        .text_audio
+                        .passages
+                        .iter()
+                        .any(|item| {
+                            item.passage_id == *passage_id && !item.source_clip_ids.is_empty()
+                        })
+                {
+                    return Err(
+                        "Ce passage suit les clips de la piste source. Passe en Script manuel avant de le supprimer.".into(),
+                    );
+                }
                 let before = self.text_audio.passages.len();
                 self.text_audio
                     .passages
@@ -980,6 +2107,20 @@ impl Composition {
             .flat_map(|p| p.tokens.iter().map(|t| t.token_id.as_str()))
             .collect::<HashSet<_>>();
         let duration = self.duration_us();
+        if let Some(track_id) = self.text_audio.passage_source_track_id.as_deref()
+            && track_id != ALL_TEXT_TRACKS_SOURCE
+            && !self.tracks.iter().any(|track| track.track_id == track_id)
+        {
+            diagnostic(
+                &mut diagnostics,
+                "passage_source_track_missing",
+                "error",
+                track_id,
+                0,
+                0,
+                "La piste qui alimente le script n’existe plus. Choisir une nouvelle piste source ou Script manuel.",
+            );
+        }
         for passage in &self.text_audio.passages {
             if passage.source_outdated {
                 diagnostic(
@@ -1948,6 +3089,9 @@ fn default_text_width() -> f32 {
 fn default_true() -> bool {
     true
 }
+fn default_passage_source_track_id() -> Option<String> {
+    None
+}
 fn one_f32() -> f32 {
     1.0
 }
@@ -1975,6 +3119,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::Reviewed,
             linked_clip_ids: vec![],
+            source_clip_ids: Vec::new(),
             tokens: vec![],
             source_outdated: false,
             timeline_outdated: false,
@@ -2048,6 +3193,9 @@ mod tests {
             }],
             anchor: None,
             ducking: None,
+            muted: false,
+            solo: false,
+            locked: false,
         });
 
         let diagnostics = composition.text_audio_diagnostics();
@@ -2074,6 +3222,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::Reviewed,
             linked_clip_ids: vec![],
+            source_clip_ids: Vec::new(),
             tokens: vec![],
             source_outdated: false,
             timeline_outdated: false,
@@ -2107,6 +3256,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::NeedsReview,
             linked_clip_ids: vec!["text-a".into()],
+            source_clip_ids: Vec::new(),
             tokens: vec![],
             source_outdated: false,
             timeline_outdated: true,
@@ -2143,6 +3293,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::ToPrepare,
             linked_clip_ids: vec!["deleted-clip".into()],
+            source_clip_ids: Vec::new(),
             tokens: vec![],
             source_outdated: false,
             timeline_outdated: false,
@@ -2233,6 +3384,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::Reviewed,
             linked_clip_ids: Vec::new(),
+            source_clip_ids: Vec::new(),
             tokens: Vec::new(),
             source_outdated: false,
             timeline_outdated: false,
@@ -2473,6 +3625,7 @@ mod tests {
             placement_notes: String::new(),
             review_state: PassageReviewState::Reviewed,
             linked_clip_ids: vec!["title-1".into()],
+            source_clip_ids: Vec::new(),
             tokens: Vec::new(),
             source_outdated: false,
             timeline_outdated: false,
@@ -2694,5 +3847,209 @@ mod tests {
 
         composition.text_audio.motion_elements[0].anchor.clip_id = Some("absent".into());
         assert!(composition.validate().is_err());
+    }
+
+    #[test]
+    fn sync_text_audio_from_all_tracks_orders_clips_across_multiple_tracks() {
+        let mut composition = Composition::blank("project-1", "Test");
+        composition.tracks.push(crate::editing_studio::composition::CompositionTrack {
+            track_id: "track-2".into(),
+            name: "Piste 2".into(),
+            muted: false,
+            locked: false,
+            visible: true,
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "clip-intro".into(),
+            track_id: "track-2".into(),
+            text: "Votre texte pour voir comment sa se présente".into(),
+            start_us: 0,
+            duration_us: 3_000_000,
+            font_size_px: 72.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "clip-hook".into(),
+            track_id: "track-1".into(),
+            text: "UN MOT".into(),
+            start_us: 3_000_000,
+            duration_us: 8_000_000,
+            font_size_px: 170.0,
+            color_hex: "#FF654F".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: true,
+        });
+        composition.text_audio.passage_source_track_id = Some(ALL_TEXT_TRACKS_SOURCE.into());
+        let synced = composition.sync_text_audio_from_source_track().unwrap();
+        assert!(synced);
+        assert_eq!(
+            composition.text_audio.script,
+            "Votre texte pour voir comment sa se présente\nUN MOT"
+        );
+        assert_eq!(composition.text_audio.passages.len(), 2);
+        assert_eq!(
+            composition.text_audio.passages[0].text,
+            "Votre texte pour voir comment sa se présente"
+        );
+        assert_eq!(composition.text_audio.passages[0].start_us, 0);
+        assert_eq!(composition.text_audio.passages[0].end_us, 3_000_000);
+        assert_eq!(
+            composition.text_audio.passages[0].source_clip_ids,
+            vec!["clip-intro".to_string()]
+        );
+        assert_eq!(composition.text_audio.passages[1].text, "UN MOT");
+        assert_eq!(composition.text_audio.passages[1].start_us, 3_000_000);
+        assert_eq!(composition.text_audio.passages[1].end_us, 11_000_000);
+        assert_eq!(
+            composition.text_audio.passages[1].source_clip_ids,
+            vec!["clip-hook".to_string()]
+        );
+    }
+
+    #[test]
+    fn generate_clips_from_manual_script_creates_text_clips_and_synchronized_passages() {
+        let mut composition = Composition::blank("project-1", "Test Script to Clips");
+        composition.text_audio.script = "UN MOT\ndeux mots\nLE RYTHME LUI DONNE UNE FORME".into();
+        let result = composition
+            .apply_text_audio_edit(&TextAudioEdit::GenerateClipsFromManualScript {
+                track_id: None,
+                start_us: Some(0),
+                replace_existing: None,
+            })
+            .unwrap();
+
+        assert_eq!(result["generated_clips_count"], 3);
+        assert_eq!(result["replaced_existing"], true);
+        assert_eq!(composition.text_clips.len(), 3);
+        assert_eq!(composition.text_audio.passages.len(), 3);
+
+        // Clips checks
+        assert_eq!(composition.text_clips[0].text, "UN MOT");
+        assert_eq!(composition.text_clips[1].text, "deux mots");
+        assert_eq!(
+            composition.text_clips[2].text,
+            "LE RYTHME LUI DONNE UNE FORME"
+        );
+
+        // Passages checks
+        assert_eq!(composition.text_audio.passages[0].text, "UN MOT");
+        assert_eq!(
+            composition.text_audio.passages[0].source_clip_ids,
+            vec![composition.text_clips[0].clip_id.clone()]
+        );
+        assert_eq!(composition.text_audio.passages[0].tokens.len(), 2);
+        assert_eq!(composition.text_audio.passages[0].tokens[0].text, "UN");
+        assert_eq!(composition.text_audio.passages[0].tokens[1].text, "MOT");
+
+        // Source track check
+        assert!(composition.text_audio.passage_source_track_id.is_some());
+
+        // Re-generating with replacement must NOT create duplicates
+        composition.text_audio.script = "PREMIER MOT MODIFIE\nSECOND MOT".into();
+        let result2 = composition
+            .apply_text_audio_edit(&TextAudioEdit::GenerateClipsFromManualScript {
+                track_id: None,
+                start_us: Some(0),
+                replace_existing: Some(true),
+            })
+            .unwrap();
+
+        assert_eq!(result2["generated_clips_count"], 2);
+        assert_eq!(composition.text_clips.len(), 2);
+        assert_eq!(composition.text_audio.passages.len(), 2);
+        assert_eq!(composition.text_clips[0].text, "PREMIER MOT MODIFIE");
+        assert_eq!(composition.text_clips[1].text, "SECOND MOT");
+
+        // Testing ClearTextTrack
+        let clear_result = composition
+            .apply_text_audio_edit(&TextAudioEdit::ClearTextTrack { track_id: None })
+            .unwrap();
+        assert_eq!(clear_result["removed_clips_count"], 2);
+        assert_eq!(composition.text_clips.len(), 0);
+        assert_eq!(composition.text_audio.passages.len(), 0);
+    }
+
+    #[test]
+    fn reconcile_script_live_updates_in_place_inserts_deletes_and_ripples() {
+        let mut composition = Composition::blank("project-live", "Test Live Sync");
+
+        // 1. Initial live reconcile with 3 lines
+        let res1 = composition
+            .apply_text_audio_edit(&TextAudioEdit::ReconcileScriptLive {
+                text: "Ligne une\nLigne deux originale\nLigne trois".into(),
+                auto_ripple: Some(true),
+            })
+            .unwrap();
+        assert_eq!(res1["reconciled"], true);
+        assert_eq!(composition.text_clips.len(), 3);
+        assert_eq!(composition.text_audio.passages.len(), 3);
+        let clip_id_0 = composition.text_clips[0].clip_id.clone();
+        let clip_id_1 = composition.text_clips[1].clip_id.clone();
+        let clip_id_2 = composition.text_clips[2].clip_id.clone();
+
+        // 2. In-place typo fix on line 2 (must preserve clip IDs and not duplicate)
+        composition
+            .apply_text_audio_edit(&TextAudioEdit::ReconcileScriptLive {
+                text: "Ligne une\nLigne deux corrigée\nLigne trois".into(),
+                auto_ripple: Some(true),
+            })
+            .unwrap();
+        assert_eq!(composition.text_clips.len(), 3);
+        assert_eq!(composition.text_audio.passages.len(), 3);
+        assert_eq!(composition.text_clips[0].clip_id, clip_id_0);
+        assert_eq!(composition.text_clips[1].clip_id, clip_id_1);
+        assert_eq!(composition.text_clips[2].clip_id, clip_id_2);
+        assert_eq!(composition.text_clips[1].text, "Ligne deux corrigée");
+
+        // 3. Inserting a new line between line 1 and 2
+        composition
+            .apply_text_audio_edit(&TextAudioEdit::ReconcileScriptLive {
+                text: "Ligne une\nLigne intermédiaire insérée\nLigne deux corrigée\nLigne trois".into(),
+                auto_ripple: Some(true),
+            })
+            .unwrap();
+        assert_eq!(composition.text_clips.len(), 4);
+        assert_eq!(composition.text_audio.passages.len(), 4);
+        assert_eq!(composition.text_clips[0].text, "Ligne une");
+        assert_eq!(composition.text_clips[1].text, "Ligne intermédiaire insérée");
+        assert_eq!(composition.text_clips[2].text, "Ligne deux corrigée");
+        assert_eq!(composition.text_clips[3].text, "Ligne trois");
+        assert_eq!(composition.text_clips[2].clip_id, clip_id_1); // Still the same clip!
+
+        // 4. Deleting line
+        composition
+            .apply_text_audio_edit(&TextAudioEdit::ReconcileScriptLive {
+                text: "Ligne une\nLigne deux corrigée\nLigne trois".into(),
+                auto_ripple: Some(true),
+            })
+            .unwrap();
+        assert_eq!(composition.text_clips.len(), 3);
+        assert_eq!(composition.text_clips[1].text, "Ligne deux corrigée");
+
+        // 5. User calibrates timing on passage 1 (TimingSource::Imported)
+        composition.text_audio.passages[1].timing_source = TimingSource::Imported;
+        composition.text_audio.passages[1].start_us = 10_000_000;
+        composition.text_audio.passages[1].end_us = 14_000_000;
+        composition.text_clips[1].start_us = 10_000_000;
+        composition.text_clips[1].duration_us = 4_000_000;
+
+        // Editing line 1 and line 2 must preserve the 10s-14s timing of line 2
+        composition
+            .apply_text_audio_edit(&TextAudioEdit::ReconcileScriptLive {
+                text: "Ligne une modifiée\nLigne deux nouvelle version\nLigne trois".into(),
+                auto_ripple: Some(true),
+            })
+            .unwrap();
+        assert_eq!(composition.text_clips[1].start_us, 10_000_000);
+        assert_eq!(composition.text_clips[1].duration_us, 4_000_000);
+        assert_eq!(composition.text_clips[1].text, "Ligne deux nouvelle version");
+        // Line 3 chained automatically from line 2 end (14s)
+        assert_eq!(composition.text_clips[2].start_us, 14_000_000);
     }
 }

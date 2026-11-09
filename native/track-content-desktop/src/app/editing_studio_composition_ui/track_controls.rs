@@ -118,7 +118,7 @@ pub(super) fn interact(
             Some((
                 composition.track_index(&track.track_id)?,
                 composition.tracks.len(),
-                composition.tracks.len() > 1 && !composition.track_has_clips(&track.track_id),
+                composition.tracks.len() > 1 && !track.locked,
             ))
         })
     else {
@@ -147,22 +147,32 @@ pub(super) fn interact(
                     .color(TEXT),
             );
             menu.separator();
-            if menu.button("Renommer…").clicked() {
+            if menu
+                .add(egui::Button::new(
+                    egui::RichText::new("Renommer…").color(TEXT),
+                ))
+                .clicked()
+            {
                 action = Some(TrackMenuAction::Rename);
                 menu.close();
             }
+            let up_color = if track_index > 0 { TEXT } else { TEXT_DISABLED };
             if menu
-                .add_enabled(track_index > 0, egui::Button::new("Déplacer vers le haut"))
+                .add_enabled(
+                    track_index > 0,
+                    egui::Button::new(egui::RichText::new("Déplacer vers le haut").color(up_color)),
+                )
                 .on_hover_text("Remonter cette piste dans l’ordre de composition.")
                 .clicked()
             {
                 action = Some(TrackMenuAction::Move(track_index - 1));
                 menu.close();
             }
+            let down_color = if track_index + 1 < track_count { TEXT } else { TEXT_DISABLED };
             if menu
                 .add_enabled(
                     track_index + 1 < track_count,
-                    egui::Button::new("Déplacer vers le bas"),
+                    egui::Button::new(egui::RichText::new("Déplacer vers le bas").color(down_color)),
                 )
                 .on_hover_text("Descendre cette piste dans l’ordre de composition.")
                 .clicked()
@@ -171,25 +181,25 @@ pub(super) fn interact(
                 menu.close();
             }
             menu.separator();
+            let delete_color = if can_delete { ERROR } else { TEXT_DISABLED };
             let delete_response = menu
                 .add_enabled(
                     can_delete,
-                    egui::Button::new(format!("Supprimer {definite} {noun}")),
+                    egui::Button::new(
+                        egui::RichText::new(format!("Supprimer {definite} {noun}"))
+                            .color(delete_color),
+                    ),
                 )
                 .on_hover_text(if can_delete {
                     if composition_layers {
-                        "Supprimer ce calque vide. Cette action peut être annulée."
+                        "Supprimer ce calque et tous ses clips. Cette action peut être annulée (Ctrl+Z)."
                     } else {
-                        "Supprimer cette piste vide. Cette action peut être annulée."
+                        "Supprimer cette piste et tous ses clips. Cette action peut être annulée (Ctrl+Z)."
                     }
                 } else if track_count <= 1 {
                     "La composition doit garder au moins une piste."
                 } else {
-                    if composition_layers {
-                        "Déplace les clips de ce calque avant de le supprimer."
-                    } else {
-                        "Déplace les clips de cette piste avant de la supprimer."
-                    }
+                    "Déverrouille la piste avant de la supprimer."
                 });
             if delete_response.clicked() {
                 action = Some(TrackMenuAction::Delete(track_index));

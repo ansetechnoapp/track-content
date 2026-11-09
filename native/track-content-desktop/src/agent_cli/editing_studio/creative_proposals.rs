@@ -1,5 +1,5 @@
-//! Propositions créatives A/B/C : soumission en série, lecture, application
-//! et abandon du lot actif d'une composition.
+//! Partitions créatives : soumission du nombre demandé, lecture, sélection,
+//! application ou retrait de l'ensemble actif d'une composition.
 
 use super::{
     MAX_REQUEST_BYTES, PreviewStartPollAction, preview_report_matches_request,
@@ -9,8 +9,9 @@ use crate::agent_cli::print_json;
 use crate::agent_runtime::store::Store;
 use crate::agent_runtime::{contract, store::now_ms};
 use crate::editing_studio::{
-    Composition, CreativeProposal, PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION, ProposalPreview,
-    ProposalPreviewStatus, ProposalSet, ProposalSetStatus, StudioStore, preview_window_for_passage,
+    Composition, CreativeProposal, MAX_PROPOSALS_PER_SET, MIN_PROPOSALS_PER_SET,
+    PROPOSALS_SCHEMA_VERSION, ProposalPreview, ProposalPreviewStatus, ProposalSet,
+    ProposalSetStatus, StudioStore, preview_window_for_passage,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -32,6 +33,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio propose <request.json>",
     "editing-studio text-audio proposal show <set-id>",
     "editing-studio text-audio apply-proposal <set-id> <proposal-id>",
+    "editing-studio text-audio retain-proposal <set-id> <proposal-id>",
     "editing-studio text-audio discard-proposal <set-id>",
 ];
 
@@ -50,6 +52,11 @@ pub fn catalogue() -> Result<serde_json::Value, String> {
         "creative_catalog": creative_catalog,
         "commands": COMMANDS,
         "proposal_fields": ["proposal_id", "label", "engine", "intention", "explanation", "base_revision", "operations"],
+        "proposal_count": {
+            "minimum": MIN_PROPOSALS_PER_SET,
+            "maximum": MAX_PROPOSALS_PER_SET,
+            "determined_by": "request.proposals.length",
+        },
         "operation_catalogue": [
             {"action":"add_text_clip","parameters":{"clip":"TextClip","treatment":"TextTreatment optional"},"effect":"Crée un clip texte (et son traitement) sur une piste existante."},
             {"action":"update_text_clip","parameters":{"clip":"TextClip"},"effect":"Met à jour un clip texte existant."},
@@ -76,6 +83,8 @@ pub fn catalogue() -> Result<serde_json::Value, String> {
             "Un seul lot actif par composition; un nouveau propose remplace le lot précédent et nettoie ses prévisualisations.",
             "base_revision de chaque proposition doit égaler la révision courante; une composition modifiée rend le lot périmé.",
             "L'application re-vérifie la révision, rejoue toutes les opérations sur un clone puis enregistre en une mutation atomique.",
+            "retain-proposal conserve la partition choisie et retire les autres; apply-proposal applique la partition choisie et retire aussi ses alternatives.",
+            "discard-proposal retire toutes les partitions actives; les fichiers d’aperçu sont nettoyés après vérification du reçu de rendu.",
             "Ne jamais marquer la revue comme acceptée par l'utilisateur; l'approbation reste humaine dans le Studio."
         ]
     }))
@@ -84,7 +93,11 @@ pub fn catalogue() -> Result<serde_json::Value, String> {
 pub fn capabilities() -> Result<serde_json::Value, String> {
     Ok(json!({
         "proposals_schema_version": PROPOSALS_SCHEMA_VERSION,
-        "proposals_per_set": PROPOSALS_PER_SET,
+        "proposal_count": {
+            "minimum": MIN_PROPOSALS_PER_SET,
+            "maximum": MAX_PROPOSALS_PER_SET,
+            "determined_by": "request.proposals.length",
+        },
         "single_active_set": true,
         "preview_window_us": 8_000_000,
         "proposal_operations": ["add_text_clip", "update_text_clip", "remove_text_clip", "add_motion_element", "update_motion_element", "remove_motion_element", "text_audio_edit"],
@@ -103,9 +116,9 @@ pub fn propose(request_path: &str) -> Result<(), String> {
     contract::validate_id(&request.set_id, "set_id")?;
     contract::validate_id(&request.project_id, "project_id")?;
     contract::validate_id(&request.composition_id, "composition_id")?;
-    if request.proposals.len() != PROPOSALS_PER_SET {
+    if !(MIN_PROPOSALS_PER_SET..=MAX_PROPOSALS_PER_SET).contains(&request.proposals.len()) {
         return Err(format!(
-            "proposals doit contenir exactement {PROPOSALS_PER_SET} propositions comparables (A/B/C)."
+            "proposals doit contenir de {MIN_PROPOSALS_PER_SET} à {MAX_PROPOSALS_PER_SET} partitions comparables, selon la demande."
         ));
     }
     for proposal in &request.proposals {
@@ -159,10 +172,11 @@ pub fn propose(request_path: &str) -> Result<(), String> {
         "composition_id": request.composition_id,
         "revision": composition.revision,
         "set_id": set.set_id,
+        "partition_count": final_set.proposals.len(),
         "preview_window": {"start_us": start_us, "end_us": end_us},
         "proposals": final_set.proposals,
         "preview_results": preview_results,
-        "next_steps": ["editing-studio text-audio proposal show", "apply-proposal après validation humaine dans le Studio"],
+        "next_steps": ["editing-studio text-audio proposal show", "retain-proposal <set-id> <proposal-id> pour garder un seul choix", "apply-proposal <set-id> <proposal-id> après validation humaine dans le Studio"],
     }))
 }
 
@@ -219,6 +233,28 @@ pub fn apply(set_id: &str, proposal_id: &str) -> Result<(), String> {
         "saved_revision": applied.saved_revision,
         "set_status": applied.set.status,
         "composition": applied.composition,
+    }))
+}
+
+pub fn retain(set_id: &str, proposal_id: &str) -> Result<(), String> {
+    contract::validate_id(set_id, "set-id")?;
+    contract::validate_id(proposal_id, "proposal-id")?;
+    let mut store = StudioStore::open()?;
+    store.retry_deferred_preview_cleanups()?;
+    let previous_count = store
+        .load_proposal_set(set_id)?
+        .ok_or_else(|| format!("Aucun lot de propositions « {set_id} »."))?
+        .proposals
+        .len();
+    let retained = store.retain_proposal(set_id, proposal_id)?;
+    print_json(&json!({
+        "schema_version": PROPOSALS_SCHEMA_VERSION,
+        "set_id": retained.set_id,
+        "retained_proposal_id": proposal_id,
+        "retained_partition_count": retained.proposals.len(),
+        "discarded_partition_count": previous_count.saturating_sub(retained.proposals.len()),
+        "set_status": retained.status,
+        "cleanup": "preview files are removed only after a matching terminal render receipt is verified",
     }))
 }
 

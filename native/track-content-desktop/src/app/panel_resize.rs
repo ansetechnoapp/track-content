@@ -1,9 +1,9 @@
 use super::{editing_studio_theme, egui};
 
-pub(super) const SPLITTER_WIDTH: f32 = 16.0;
+pub(super) const SPLITTER_WIDTH: f32 = 4.0;
 
-const MEDIA_MIN_WIDTH: f32 = 320.0;
-const MEDIA_MAX_WIDTH: f32 = 560.0;
+const MEDIA_MIN_WIDTH: f32 = 280.0;
+const MEDIA_MAX_WIDTH: f32 = 520.0;
 const INSPECTOR_MIN_WIDTH: f32 = 260.0;
 const INSPECTOR_MAX_WIDTH: f32 = 560.0;
 const MONTAGE_PREVIEW_MIN_WIDTH: f32 = 220.0;
@@ -11,6 +11,7 @@ const MONTAGE_PREVIEW_MIN_WIDTH: f32 = 220.0;
 pub(super) struct MontagePanelWidths {
     pub media: f32,
     pub inspector: f32,
+    pub preview: f32,
 }
 
 pub(super) fn resolve_montage_widths(
@@ -18,23 +19,50 @@ pub(super) fn resolve_montage_widths(
     media_override: Option<f32>,
     inspector_override: Option<f32>,
 ) -> MontagePanelWidths {
-    let maximum_media = maximum_media_width(available_width, INSPECTOR_MIN_WIDTH);
-    let automatic_media = (available_width * 0.42)
-        .clamp(MEDIA_MIN_WIDTH, 420.0)
+    let splitters_width = SPLITTER_WIDTH * 2.0;
+    let min_needed = MEDIA_MIN_WIDTH + INSPECTOR_MIN_WIDTH + MONTAGE_PREVIEW_MIN_WIDTH + splitters_width;
+    if available_width < min_needed {
+        let left_part = (available_width * 0.35).min(MEDIA_MAX_WIDTH);
+        let inspector_part = (available_width * 0.30).min(INSPECTOR_MAX_WIDTH);
+        let preview_part = (available_width - left_part - inspector_part - splitters_width).max(0.0);
+        return MontagePanelWidths {
+            media: left_part,
+            inspector: inspector_part,
+            preview: preview_part,
+        };
+    }
+
+    let maximum_media = (available_width
+        - INSPECTOR_MIN_WIDTH
+        - splitters_width
+        - MONTAGE_PREVIEW_MIN_WIDTH)
+        .clamp(MEDIA_MIN_WIDTH, MEDIA_MAX_WIDTH);
+    let automatic_media = (available_width * 0.32)
+        .clamp(MEDIA_MIN_WIDTH, MEDIA_MAX_WIDTH)
         .min(maximum_media);
     let media = media_override
         .unwrap_or(automatic_media)
         .clamp(MEDIA_MIN_WIDTH, maximum_media);
 
-    let maximum_inspector = maximum_inspector_width(available_width, media);
-    let automatic_inspector = (available_width * 0.30)
-        .clamp(300.0, INSPECTOR_MAX_WIDTH)
+    let maximum_inspector = (available_width
+        - media
+        - splitters_width
+        - MONTAGE_PREVIEW_MIN_WIDTH)
+        .clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH);
+    let automatic_inspector = (available_width * 0.28)
+        .clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
         .min(maximum_inspector);
     let inspector = inspector_override
         .unwrap_or(automatic_inspector)
         .clamp(INSPECTOR_MIN_WIDTH, maximum_inspector);
 
-    MontagePanelWidths { media, inspector }
+    let preview = (available_width - media - inspector - splitters_width).max(MONTAGE_PREVIEW_MIN_WIDTH);
+
+    MontagePanelWidths {
+        media,
+        inspector,
+        preview,
+    }
 }
 
 pub(super) fn maximum_panel_width(
@@ -49,30 +77,117 @@ pub(super) fn maximum_panel_width(
         - other_panel_width
         - SPLITTER_WIDTH * splitter_count as f32
         - preview_min_width)
-        .min(panel_max_width)
-        .max(panel_min_width)
+        .clamp(panel_min_width, panel_max_width)
 }
 
 pub(super) fn maximum_media_width(available_width: f32, inspector_width: f32) -> f32 {
-    maximum_panel_width(
-        available_width,
-        inspector_width,
-        2,
-        MONTAGE_PREVIEW_MIN_WIDTH,
-        MEDIA_MIN_WIDTH,
-        MEDIA_MAX_WIDTH,
-    )
+    (available_width
+        - inspector_width
+        - SPLITTER_WIDTH * 2.0
+        - MONTAGE_PREVIEW_MIN_WIDTH)
+        .clamp(MEDIA_MIN_WIDTH, MEDIA_MAX_WIDTH)
 }
 
 pub(super) fn maximum_inspector_width(available_width: f32, media_width: f32) -> f32 {
-    maximum_panel_width(
+    (available_width
+        - media_width
+        - SPLITTER_WIDTH * 2.0
+        - MONTAGE_PREVIEW_MIN_WIDTH)
+        .clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
+}
+
+pub(super) const TEXT_AUDIO_SCRIPT_MIN_WIDTH: f32 = 240.0;
+pub(super) const TEXT_AUDIO_SCRIPT_MAX_WIDTH: f32 = 520.0;
+pub(super) const TEXT_AUDIO_SKILLS_MIN_WIDTH: f32 = 260.0;
+pub(super) const TEXT_AUDIO_SKILLS_MAX_WIDTH: f32 = 520.0;
+pub(super) const TEXT_AUDIO_INSPECTOR_MIN_WIDTH: f32 = 260.0;
+pub(super) const TEXT_AUDIO_INSPECTOR_MAX_WIDTH: f32 = 560.0;
+pub(super) const TEXT_AUDIO_PREVIEW_MIN_WIDTH: f32 = 220.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TextAudioPanelWidths {
+    pub script: f32,
+    pub inspector: f32,
+    pub preview: f32,
+    pub columns_fit: bool,
+}
+
+pub(super) fn resolve_text_audio_widths(
+    available_width: f32,
+    skills_open: bool,
+    script_min_override: Option<f32>,
+    script_override: Option<f32>,
+    inspector_override: Option<f32>,
+) -> TextAudioPanelWidths {
+    let script_min = script_min_override.unwrap_or(if skills_open {
+        TEXT_AUDIO_SKILLS_MIN_WIDTH
+    } else {
+        TEXT_AUDIO_SCRIPT_MIN_WIDTH
+    });
+    let script_max = if skills_open {
+        TEXT_AUDIO_SKILLS_MAX_WIDTH
+    } else {
+        TEXT_AUDIO_SCRIPT_MAX_WIDTH
+    };
+    let splitters_width = SPLITTER_WIDTH * 2.0;
+    let min_total_needed =
+        script_min + TEXT_AUDIO_INSPECTOR_MIN_WIDTH + TEXT_AUDIO_PREVIEW_MIN_WIDTH + splitters_width;
+    let columns_fit = available_width >= min_total_needed;
+
+    if !columns_fit {
+        return TextAudioPanelWidths {
+            script: available_width.min(script_max),
+            inspector: available_width.min(TEXT_AUDIO_INSPECTOR_MAX_WIDTH),
+            preview: available_width,
+            columns_fit: false,
+        };
+    }
+
+    let maximum_script = maximum_panel_width(
         available_width,
-        media_width,
+        TEXT_AUDIO_INSPECTOR_MIN_WIDTH,
         2,
-        MONTAGE_PREVIEW_MIN_WIDTH,
-        INSPECTOR_MIN_WIDTH,
-        INSPECTOR_MAX_WIDTH,
-    )
+        TEXT_AUDIO_PREVIEW_MIN_WIDTH,
+        script_min,
+        script_max,
+    );
+    let automatic_script = if skills_open {
+        (available_width * 0.32)
+            .clamp(script_min, script_max)
+            .min(maximum_script)
+    } else {
+        (available_width * 0.28)
+            .clamp(script_min, script_max)
+            .min(maximum_script)
+    };
+    let script = script_override
+        .unwrap_or(automatic_script)
+        .clamp(script_min, maximum_script);
+
+    let maximum_inspector = maximum_panel_width(
+        available_width,
+        script,
+        2,
+        TEXT_AUDIO_PREVIEW_MIN_WIDTH,
+        TEXT_AUDIO_INSPECTOR_MIN_WIDTH,
+        TEXT_AUDIO_INSPECTOR_MAX_WIDTH,
+    );
+    let automatic_inspector = (available_width * 0.28)
+        .clamp(TEXT_AUDIO_INSPECTOR_MIN_WIDTH, TEXT_AUDIO_INSPECTOR_MAX_WIDTH)
+        .min(maximum_inspector);
+    let inspector = inspector_override
+        .unwrap_or(automatic_inspector)
+        .clamp(TEXT_AUDIO_INSPECTOR_MIN_WIDTH, maximum_inspector);
+
+    let preview = (available_width - script - inspector - splitters_width)
+        .max(TEXT_AUDIO_PREVIEW_MIN_WIDTH);
+
+    TextAudioPanelWidths {
+        script,
+        inspector,
+        preview,
+        columns_fit: true,
+    }
 }
 
 pub(super) fn vertical_panel_resize_handle(
@@ -83,32 +198,134 @@ pub(super) fn vertical_panel_resize_handle(
     tooltip: &'static str,
 ) -> Option<f32> {
     let (_, rect) = ui.allocate_space(egui::vec2(SPLITTER_WIDTH, ui.available_height()));
+    let hit_rect = rect.expand2(egui::vec2(3.0, 0.0));
     let response = ui
-        .interact(rect, ui.id().with(id), egui::Sense::drag())
+        .interact(hit_rect, ui.id().with(id), egui::Sense::drag())
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessible_name));
     let response = response.on_hover_text(tooltip);
 
     let active = response.hovered() || response.dragged();
-    let grip_color = if active {
-        editing_studio_theme::ACCENT
+    if response.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+
+    let center_x = rect.center().x;
+    if active {
+        let grip_color = if response.dragged() {
+            editing_studio_theme::ACCENT_HOVER
+        } else {
+            editing_studio_theme::ACCENT
+        };
+        let line_rect = egui::Rect::from_x_y_ranges(
+            (center_x - 1.0)..=(center_x + 1.0),
+            (rect.top() + 4.0)..=(rect.bottom() - 4.0),
+        );
+        ui.painter()
+            .rect_filled(line_rect, egui::CornerRadius::same(1), grip_color);
     } else {
-        editing_studio_theme::TEXT_DISABLED
-    };
-    let center = response.rect.center();
-    let painter = ui.painter();
-    for offset in [-3.0, 3.0] {
-        painter.line_segment(
-            [
-                egui::pos2(center.x + offset, center.y - 10.0),
-                egui::pos2(center.x + offset, center.y + 10.0),
-            ],
-            egui::Stroke::new(1.5, grip_color),
+        ui.painter().line_segment(
+            [egui::pos2(center_x, rect.top()), egui::pos2(center_x, rect.bottom())],
+            egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR),
         );
     }
 
     response
         .dragged()
         .then(|| ctx.input(|input| input.pointer.delta().x))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_audio_widths_budget_and_containment() {
+        // Standard resolutions
+        for width in [800.0, 1024.0, 1280.0, 1600.0, 1920.0, 2560.0] {
+            let widths = resolve_text_audio_widths(width, true, None, None, None);
+            assert!(widths.columns_fit, "Should fit 3 columns on width {}", width);
+            assert!(
+                widths.preview >= TEXT_AUDIO_PREVIEW_MIN_WIDTH,
+                "Preview on width {} was {} < minimum {}",
+                width,
+                widths.preview,
+                TEXT_AUDIO_PREVIEW_MIN_WIDTH
+            );
+            assert!(
+                widths.script <= TEXT_AUDIO_SKILLS_MAX_WIDTH,
+                "Skills width on {} was {} > maximum {}",
+                width,
+                widths.script,
+                TEXT_AUDIO_SKILLS_MAX_WIDTH
+            );
+            let total = widths.script + widths.preview + widths.inspector + SPLITTER_WIDTH * 2.0;
+            assert!(
+                (total - width).abs() <= 0.01,
+                "Width sum mismatch on {}: sum={} vs available={}",
+                width,
+                total,
+                width
+            );
+        }
+    }
+
+    #[test]
+    fn text_audio_widths_narrow_viewport_disables_three_columns() {
+        let narrow = 700.0;
+        let widths = resolve_text_audio_widths(narrow, true, None, None, None);
+        assert!(!widths.columns_fit, "700px should trigger compact/stacked mode");
+    }
+
+    #[test]
+    fn text_audio_widths_with_large_overrides_protects_preview() {
+        let width = 1024.0;
+        // User attempts to drag script to 900px
+        let widths = resolve_text_audio_widths(width, true, None, Some(900.0), None);
+        assert!(widths.columns_fit);
+        assert!(widths.preview >= TEXT_AUDIO_PREVIEW_MIN_WIDTH);
+        assert!(widths.script <= TEXT_AUDIO_SKILLS_MAX_WIDTH);
+        let total = widths.script + widths.preview + widths.inspector + SPLITTER_WIDTH * 2.0;
+        assert!((total - width).abs() <= 0.01);
+    }
+
+    #[test]
+    fn montage_widths_budget_and_containment() {
+        for width in [800.0, 1024.0, 1280.0, 1600.0, 1920.0, 2560.0] {
+            let widths = resolve_montage_widths(width, None, None);
+            assert!(
+                widths.preview >= MONTAGE_PREVIEW_MIN_WIDTH,
+                "Preview on width {} was {} < minimum {}",
+                width,
+                widths.preview,
+                MONTAGE_PREVIEW_MIN_WIDTH
+            );
+            assert!(
+                widths.media <= MEDIA_MAX_WIDTH,
+                "Media on {} was {} > maximum {}",
+                width,
+                widths.media,
+                MEDIA_MAX_WIDTH
+            );
+            let total = widths.media + widths.preview + widths.inspector + SPLITTER_WIDTH * 2.0;
+            assert!(
+                (total - width).abs() <= 0.01,
+                "Width sum mismatch on {}: sum={} vs available={}",
+                width,
+                total,
+                width
+            );
+        }
+    }
+
+    #[test]
+    fn montage_widths_with_large_overrides_protects_preview() {
+        let width = 1024.0;
+        let widths = resolve_montage_widths(width, Some(900.0), None);
+        assert!(widths.preview >= MONTAGE_PREVIEW_MIN_WIDTH);
+        assert!(widths.media <= MEDIA_MAX_WIDTH);
+        let total = widths.media + widths.preview + widths.inspector + SPLITTER_WIDTH * 2.0;
+        assert!((total - width).abs() <= 0.01);
+    }
 }

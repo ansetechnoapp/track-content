@@ -164,7 +164,7 @@ pub const MODULES: &[ToolModule] = &[
             "Déclipping",
             "Audition courte ≤1 500 caractères: ouverture puis passage avec chiffre",
             "Narration complète ≤20 000 caractères après validation de l’audition",
-            "Voix male/female/henri, langue auto/fr/en/es/it/de/pt",
+            "Voix male/female/denise/ariane/charline, langue auto/fr/en/es/it/de/pt",
             "Profil TTS naturel/chaud/clair/dynamique et réglages rate/pitch/volume/bass/presence/brilliance",
             "Index des mots et décalage CapCut"
         ],
@@ -842,69 +842,8 @@ pub struct ReferencePage {
     pub native_status: &'static str,
 }
 
-pub const REFERENCE_PAGES: &[ReferencePage] = &[
-    ReferencePage {
-        id: "stickman-mocap",
-        title: "Stickman · test mouvement",
-        source_route: "/tools/stickman-mocap",
-        source_component: "app/tools/stickman-mocap/page.tsx",
-        summary: "Ressource de démonstration du mouvement, des poses, du manifeste et du clip de cinq secondes.",
-        assets: &[
-            "public/demos/stickman-mocap-5s.mp4",
-            "public/demos/stickman-mocap-5s.json",
-            "public/demos/stickman-mocap-5s-poses/",
-        ],
-        settings: &["Neuf repères de pose", "Prompt maître de continuité"],
-        actions: &[
-            "Lire la vidéo",
-            "Consulter/télécharger les poses",
-            "Copier les prompts",
-            "Télécharger le manifeste",
-        ],
-        outputs: &["MP4 cinq secondes", "JSON de pose", "Neuf PNG"],
-        source_reference: "CMU Graphics Lab Motion Capture Database · Subject 90 · Trial 17 « BannanaPeelSlip »",
-        source_url: "https://mocap.cs.cmu.edu/search.php?subjectnumber=90",
-        native_commands: &[
-            "stickman export bundle|manifest|mp4",
-            "stickman export pose <1-9>",
-        ],
-        native_status: "neuf poses, prompts, exports et lecteur vidéo natifs; export MP4 et décodage FFmpeg validés dans le paquet r33 hors dépôt; actions GUI et lecture interactive Release restent à valider",
-    },
-    ReferencePage {
-        id: "stickman-template",
-        title: "Stickman · modèle de scène",
-        source_route: "/tools/stickman-template",
-        source_component: "app/tools/stickman-template/page.tsx",
-        summary: "Modèle de scène réutilisable avec personnage, manifeste, aperçu et poses de référence.",
-        assets: &[
-            "public/demos/stickman-mocap-5s.mp4",
-            "public/demos/stickman-mocap-5s.json",
-            "public/demos/stickman-mocap-5s-poses/",
-        ],
-        settings: &[
-            "Trois presets graphiques",
-            "Prompt personnalisé",
-            "Pose et contraintes de continuité",
-        ],
-        actions: &[
-            "Prévisualiser la scène",
-            "Copier le prompt",
-            "Télécharger le MP4 et le manifeste",
-        ],
-        outputs: &[
-            "Prompt de scène",
-            "Manifeste réutilisable",
-            "MP4 et poses de référence",
-        ],
-        source_reference: "",
-        source_url: "",
-        native_commands: &[
-            "stickman export bundle|manifest|mp4",
-            "stickman export pose <1-9>",
-        ],
-        native_status: "trois presets, prompt adapté, exports et lecteur natifs; le MP4 de référence reste commun aux presets comme dans la page web; export/décodage installé r33 vérifiés, actions GUI et lecture interactive Release restent à valider",
-    },
-];
+pub const REFERENCE_PAGES: &[ReferencePage] = &[];
+
 
 static MODULE_SEARCH_INDEX: OnceLock<Vec<(&'static ToolModule, String)>> = OnceLock::new();
 static REFERENCE_SEARCH_INDEX: OnceLock<Vec<(&'static ReferencePage, String)>> = OnceLock::new();
@@ -993,7 +932,7 @@ pub fn search_modules(query: &str) -> Vec<&'static ToolModule> {
         .collect()
 }
 
-/// Search the two Stickman reference pages using the same case-insensitive
+/// Search reference pages using the same case-insensitive
 /// substring behavior as module search.
 pub fn search_reference_pages(query: &str) -> Vec<&'static ReferencePage> {
     let terms = query_terms(query);
@@ -1263,20 +1202,16 @@ mod tests {
     }
 
     #[test]
-    fn shared_search_includes_both_stickman_reference_pages() {
-        assert_eq!(search_reference_pages("").len(), REFERENCE_PAGES.len());
-        assert!(
-            search_reference_pages("TÉLÉCHARGER les poses")
-                .iter()
-                .any(|page| page.id == "stickman-mocap")
-        );
-        assert!(search_reference_pages("not-a-resource").is_empty());
+    fn shared_search_handles_empty_reference_pages() {
+        assert_eq!(search_reference_pages("").len(), 0);
+        assert!(search_reference_pages("reference").is_empty());
     }
 
     #[test]
-    fn catalog_covers_all_eighteen_tools_and_two_reference_pages() {
+    fn catalog_covers_all_eighteen_tools_and_reference_pages() {
+        assert_eq!(REFERENCE_PAGES.len(), 0);
         assert_eq!(MODULES.len(), 18);
-        assert_eq!(REFERENCE_PAGES.len(), 2);
+        
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
             ids.len(),
@@ -1342,43 +1277,8 @@ mod tests {
                 .contains("Un rendu réel depuis l’interface installée")
         );
         assert!(!available_script_ids("dossiers").contains(&"quiz-video.render"));
-        for page in REFERENCE_PAGES {
-            assert!(!page.source_component.is_empty());
-            assert!(!page.actions.is_empty());
-            assert!(!page.outputs.is_empty());
-            assert!(
-                page.native_commands
-                    .contains(&"stickman export bundle|manifest|mp4")
-            );
-            assert!(page.native_commands.contains(&"stickman export pose <1-9>"));
-            assert!(!page.native_status.is_empty());
-        }
     }
 
-    #[test]
-    fn stickman_catalog_copies_agent_commands_and_the_mocap_source_without_opening_a_browser() {
-        let mocap = REFERENCE_PAGES
-            .iter()
-            .find(|page| page.id == "stickman-mocap")
-            .unwrap();
-        assert!(
-            mocap
-                .source_reference
-                .contains("CMU Graphics Lab Motion Capture Database")
-        );
-        assert_eq!(
-            mocap.source_url,
-            "https://mocap.cs.cmu.edu/search.php?subjectnumber=90"
-        );
-        assert!(
-            REFERENCE_PAGES
-                .iter()
-                .find(|page| page.id == "stickman-template")
-                .unwrap()
-                .source_url
-                .is_empty()
-        );
-    }
 
     #[test]
     fn module_action_shortcuts_only_reference_registered_script_ids() {

@@ -262,17 +262,19 @@ impl TrackContentApp {
                     }
                 });
             ui.label("Voix");
-            let show_henri = matches!(self.voice.tts_language.as_str(), "auto" | "fr");
+            let show_french_only = matches!(self.voice.tts_language.as_str(), "auto" | "fr");
             egui::ComboBox::from_id_salt("voice-tts-voice")
                 .selected_text(self.voice.tts_voice.clone())
                 .show_ui(ui, |ui| {
                     for (value, label) in [
                         ("male", "Masculine"),
-                        ("female", "Féminine"),
-                        ("henri", "Henri · français"),
+                        ("female", "Feminine"),
+                        ("denise", "Denise · posee"),
+                        ("ariane", "Ariane · suisse"),
+                        ("charline", "Charline · belgique"),
                     ]
                     .into_iter()
-                    .filter(|(value, _)| *value != "henri" || show_henri)
+                    .filter(|(value, _)| !matches!(*value, "denise" | "ariane" | "charline") || show_french_only)
                     {
                         controls_changed |= ui
                             .selectable_value(&mut self.voice.tts_voice, value.to_owned(), label)
@@ -306,13 +308,13 @@ impl TrackContentApp {
         }
         controls_changed |= profile_changed;
         if !matches!(self.voice.tts_language.as_str(), "auto" | "fr")
-            && self.voice.tts_voice == "henri"
+            && matches!(self.voice.tts_voice.as_str(), "denise" | "ariane" | "charline")
         {
             self.voice.tts_voice = VOICE_TTS_DEFAULT_VOICE.to_owned();
             controls_changed = true;
         }
-        if self.voice.tts_voice == "henri" && self.voice.tts_language == "auto" {
-            ui.small("Henri n’est disponible que si la détection confirme le français.");
+        if matches!(self.voice.tts_voice.as_str(), "denise" | "ariane" | "charline") && self.voice.tts_language == "auto" {
+            ui.small("Cette voix n’est disponible que si la détection confirme le français.");
         }
         ui.label(
             egui::RichText::new(if self.voice.tts_batch_mode {

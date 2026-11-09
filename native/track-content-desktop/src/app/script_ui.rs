@@ -187,7 +187,7 @@ impl TrackContentApp {
         true
     }
 
-    pub(super) fn send_script_request(&mut self, id: &str, command: &str, payload: Value) {
+    pub(super) fn send_script_request(&mut self, id: &str, command: &str, payload: Value) -> bool {
         if matches!(command, "plan" | "approve" | "run")
             && matches!(
                 payload.get("script_id").and_then(Value::as_str),
@@ -195,12 +195,12 @@ impl TrackContentApp {
             )
         {
             self.start_motion_request_validation(id, command, payload);
-            return;
+            return true;
         }
-        self.send_script_request_inner(id, command, payload);
+        self.send_script_request_inner(id, command, payload)
     }
 
-    fn send_script_request_inner(&mut self, id: &str, command: &str, mut payload: Value) {
+    fn send_script_request_inner(&mut self, id: &str, command: &str, mut payload: Value) -> bool {
         let Some(bridge) = &self.scripts.bridge else {
             if command == "approve" {
                 self.clear_pending_script_approval();
@@ -209,7 +209,7 @@ impl TrackContentApp {
                 "Le moteur des scripts agents n’est pas disponible dans cette installation."
                     .to_owned(),
             );
-            return;
+            return false;
         };
         if !payload.is_object() {
             payload = json!({});
@@ -239,7 +239,7 @@ impl TrackContentApp {
                     self.clear_pending_script_approval();
                 }
                 self.shell.error = Some("Action bloquée : le draftId doit être celui de la liaison CapCut exacte du projet actif, avec des titres Studio et CapCut identiques.".to_owned());
-                return;
+                return false;
             }
         }
         if matches!(command, "plan" | "approve" | "run")
@@ -277,7 +277,7 @@ impl TrackContentApp {
                     self.clear_pending_script_approval();
                 }
                 self.visual_variation.error = Some("Action bloquée : choisis un projet natif lié au draftId CapCut exact, avec des titres Studio et CapCut identiques.".to_owned());
-                return;
+                return false;
             }
         }
         if matches!(command, "plan" | "approve" | "run")
@@ -315,7 +315,7 @@ impl TrackContentApp {
                     self.clear_pending_script_approval();
                 }
                 self.compilation.error = Some("Action bloquée : sélectionne le projectId natif actif et son draftId lié exact avec les titres Studio/CapCut identiques.".to_owned());
-                return;
+                return false;
             }
         }
         if matches!(command, "plan" | "approve" | "run")
@@ -332,8 +332,8 @@ impl TrackContentApp {
             if command == "approve" {
                 self.clear_pending_script_approval();
             }
-            self.dynamic_text.error = Some("Choisis un projet natif existant avant de précontrôler ou rendre un texte dynamique.".to_owned());
-            return;
+            self.shell.error = Some("Choisis un projet natif existant avant de précontrôler ou rendre un texte dynamique.".to_owned());
+            return false;
         }
         let project_registry_sync =
             payload.get("script_id").and_then(Value::as_str) == Some("project.registry-sync");
@@ -390,10 +390,13 @@ impl TrackContentApp {
                 self.project_catalog.next_registry_sync = Instant::now() + Duration::from_secs(30);
             }
             self.shell.error = Some(error);
+            false
+        } else {
+            true
         }
     }
 
-    fn clear_pending_script_approval(&mut self) {
+    pub(super) fn clear_pending_script_approval(&mut self) {
         self.scripts.pending_approval = None;
         self.scripts.pending_approval_request_id = None;
         self.scripts.write_confirmed = false;
@@ -1275,11 +1278,6 @@ impl TrackContentApp {
                     self.vectorize.error = Some(error.to_owned());
                     continue;
                 }
-                if id == "captures.sources" {
-                    self.capture.sources_loading = false;
-                    self.capture.result_error = Some(error.to_owned());
-                    continue;
-                }
                 if matches!(
                     id,
                     "scripts.approve"
@@ -1442,83 +1440,6 @@ impl TrackContentApp {
                     self.record_capcut_audit_operation(result, duration_ms);
                 }
                 "capcut.cut.preview" => self.record_capcut_preview_result(result),
-                "captures.sources" => {
-                    self.capture.sources_loading = false;
-                    let active = self
-                        .project_catalog
-                        .projects
-                        .iter()
-                        .find(|project| project.project_id == self.shell.project_id);
-                    let result_matches_active = active.is_some_and(|project| {
-                        project.capcut_title.as_deref() == Some(project.title.as_str())
-                            && project.draft_id.as_deref()
-                                == result.get("draftId").and_then(Value::as_str)
-                            && project.title
-                                == result
-                                    .get("name")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                            && project.project_id
-                                == result
-                                    .get("projectId")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                            && self.shell.draft_id
-                                == project.draft_id.as_deref().unwrap_or_default()
-                    });
-                    if !result_matches_active {
-                        self.capture.result_error = Some("Résultat ignoré : le projet ou sa liaison CapCut a changé pendant l’inspection.".to_owned());
-                        continue;
-                    }
-                    self.capture.sources_loaded_project_id = format!(
-                        "{}\u{1f}{}\u{1f}{}",
-                        self.shell.project_id,
-                        result
-                            .get("draftId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
-                        result
-                            .get("projectTitle")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                    );
-                    self.capture.sources_report = Some(result.clone());
-                    let first_available = result
-                        .get("media")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .find(|item| item.get("available").and_then(Value::as_bool) == Some(true))
-                        .and_then(|item| item.get("mediaId"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                    self.capture.sources_selected_media_id = first_available.unwrap_or_default();
-                    self.scripts
-                        .inputs
-                        .insert("projectId".to_owned(), self.shell.project_id.clone());
-                    self.scripts.inputs.insert(
-                        "mediaId".to_owned(),
-                        self.capture.sources_selected_media_id.clone(),
-                    );
-                    self.capture.preview = None;
-                    self.capture.result_error = None;
-                    self.capture.result_notice = Some(format!(
-                        "{} vidéo(s) CapCut trouvée(s), dont {} exploitable(s).",
-                        result
-                            .get("media")
-                            .and_then(Value::as_array)
-                            .map_or(0, Vec::len),
-                        result
-                            .get("media")
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter(
-                                |item| item.get("available").and_then(Value::as_bool) == Some(true)
-                            )
-                            .count()
-                    ));
-                }
                 "vectorize.sources" => {
                     self.vectorize.loading = false;
                     let request_started = self.vectorize.request_started_at.take();
@@ -1695,7 +1616,6 @@ impl TrackContentApp {
                     self.scripts.next_status_poll = Instant::now();
                     self.process_motion_template_script_result(result);
                     self.process_motion_sequence_script_result(result);
-                    self.process_dynamic_text_script_result(result);
                     self.process_visual_variation_script_result(result);
                     self.process_compilation_script_result(result);
                     self.process_frame_animation_script_result(result);
@@ -1722,7 +1642,6 @@ impl TrackContentApp {
                     {
                         self.process_motion_template_script_result(result);
                         self.process_motion_sequence_script_result(result);
-                        self.process_dynamic_text_script_result(result);
                         self.process_visual_variation_script_result(result);
                         self.process_compilation_script_result(result);
                         self.process_frame_animation_script_result(result);
@@ -2329,7 +2248,7 @@ impl TrackContentApp {
         });
     }
 
-    fn script_plan_matches_selection(&self) -> bool {
+    pub(super) fn script_plan_matches_selection(&self) -> bool {
         let current_inputs = json!(self.scripts.inputs);
         let Some(plan) = self.scripts.plan.as_ref() else {
             return false;
@@ -2390,7 +2309,7 @@ impl TrackContentApp {
             && plan.get("resolved_inputs") == Some(&current_inputs)
     }
 
-    fn script_requires_approval(&self) -> bool {
+    pub(super) fn script_requires_approval(&self) -> bool {
         self.scripts
             .plan
             .as_ref()
@@ -3073,14 +2992,6 @@ impl TrackContentApp {
             let linked_draft = (id == "draftId").then(|| self.shell.draft_id.clone());
             let locked_request_path = if id == "requestPath" {
                 if matches!(
-                    script_id.as_str(),
-                    "video.dynamic-text-preflight" | "video.dynamic-text-render"
-                ) {
-                    self.dynamic_text
-                        .request_path
-                        .as_ref()
-                        .map(|path| path.display().to_string())
-                } else if matches!(
                     script_id.as_str(),
                     "audio.tts-preflight" | "audio.tts-generate"
                 ) {
@@ -3958,7 +3869,6 @@ impl TrackContentApp {
         let inline_scripts: Vec<&str> = related_scripts
             .iter()
             .copied()
-            .filter(|script_id| !(module_id == "captures" && *script_id == "video.contact-sheets"))
             .filter(|script_id| !(module_id == "speech" && *script_id == "speech.separate-copy"))
             .filter(|script_id| {
                 !(module_id == "voice"

@@ -180,6 +180,13 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::text_audio_apply_proposal(set_id, proposal_id)
         }
+        [command, group, action, set_id, proposal_id]
+            if command == "editing-studio"
+                && group == "text-audio"
+                && action == "retain-proposal" =>
+        {
+            editing_studio::text_audio_retain_proposal(set_id, proposal_id)
+        }
         [command, group, action, set_id]
             if command == "editing-studio"
                 && group == "text-audio"
@@ -545,7 +552,6 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, source_path] if command == "import-d1-preview" => {
             imports::preview_d1_import(source_path)
         }
-        [command] if command == "stickman" => print_stickman_catalog(),
         [command, action] if command == "hyperframes" && action == "resources" => {
             print_json(&crate::hyperframes_resources::catalog())
         }
@@ -556,26 +562,6 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 resource,
                 std::path::Path::new(destination),
             )?)
-        }
-        [command, subcommand, kind]
-            if command == "stickman" && subcommand == "export" && kind == "bundle" =>
-        {
-            export_stickman("bundle", None)
-        }
-        [command, subcommand, kind]
-            if command == "stickman" && subcommand == "export" && kind == "manifest" =>
-        {
-            export_stickman("manifest", None)
-        }
-        [command, subcommand, kind]
-            if command == "stickman" && subcommand == "export" && kind == "mp4" =>
-        {
-            export_stickman("mp4", None)
-        }
-        [command, subcommand, kind, pose_id]
-            if command == "stickman" && subcommand == "export" && kind == "pose" =>
-        {
-            export_stickman("pose", Some(pose_id))
         }
         [command, source_path] if command == "d1-preview" => {
             imports::preview_d1_import(source_path)
@@ -796,65 +782,6 @@ fn print_tool(tool_id: &str) -> Result<(), String> {
     }))
 }
 
-fn print_stickman_catalog() -> Result<(), String> {
-    print_json(&serde_json::json!({
-        "schema_version": 1,
-        "master_prompt": crate::stickman::MASTER_PROMPT,
-        "presets": crate::stickman::PRESETS.iter().map(|preset| serde_json::json!({
-            "id": preset.id,
-            "label": preset.label,
-            "description": preset.description,
-            "accessory": preset.accessory,
-            "prompt": crate::stickman::reuse_prompt(crate::stickman::PRESETS.iter().position(|candidate| candidate.id == preset.id).unwrap_or(0))
-        })).collect::<Vec<_>>(),
-        "poses": crate::stickman::POSES.iter().map(|pose| serde_json::json!({
-            "index": pose.index,
-            "time": pose.time,
-            "name": pose.name,
-            "prompt": pose.prompt,
-            "asset": format!("stickman-mocap-5s-poses/pose-{:02}.png", pose.index)
-        })).collect::<Vec<_>>(),
-        "assets": ["stickman-mocap-5s.json", "stickman-mocap-5s.mp4", "stickman-mocap-5s-poses/pose-01.png", "… pose-09.png"],
-        "asset_status": {
-            "manifest": "available",
-            "video": if crate::demo_media::video_exists("stickman-mocap-5s.mp4") { "available" } else { "missing_optional" },
-            "poses": "available"
-        }
-    }))
-}
-
-fn export_stickman(kind: &str, pose_id: Option<&str>) -> Result<(), String> {
-    let local_app_data = crate::desktop_data::local_root_os()
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| {
-            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible de déterminer le dossier Desktop.".to_owned()
-        })?;
-    let root = local_app_data
-        .join("TrackContent")
-        .join("Desktop")
-        .join("resources");
-    let paths = match kind {
-        "bundle" => crate::stickman::export_bundle(&root)?,
-        "manifest" => vec![crate::stickman::export_manifest(&root)?],
-        "mp4" => vec![crate::stickman::export_video(&root)?],
-        "pose" => {
-            let pose_index = pose_id
-                .and_then(|value| value.parse::<u8>().ok())
-                .ok_or_else(|| {
-                    "Identifiant de pose invalide; utilise un nombre de 1 à 9.".to_owned()
-                })?;
-            vec![crate::stickman::export_pose(&root, pose_index)?]
-        }
-        _ => return Err("Type d’export stickman inconnu.".to_owned()),
-    };
-    print_json(&serde_json::json!({
-        "schema_version": 1,
-        "exported": true,
-        "kind": kind,
-        "paths": paths
-    }))
-}
-
 fn print_help() {
     println!(
         "Desktop live: desktop status | desktop capabilities | desktop command <request.json> | desktop result <request_id> | desktop events <session_id> <after_event_id> [wait_ms]"
@@ -948,9 +875,6 @@ fn print_help() {
          task-claim release <run-id> <task-id> <agent-id>\n\
          import-d1-preview <readonly-sqlite-file>\n\
          import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm\n\
-         stickman\n\
-         stickman export bundle|manifest|mp4\n\
-         stickman export pose <1-9>\n\
          d1-preview <source.sqlite>  (legacy alias for read-only D1 preview)\n\
          browser-export-preview <export.json>  (read-only; confirm imports in the desktop GUI)\n\
          recipes\n\

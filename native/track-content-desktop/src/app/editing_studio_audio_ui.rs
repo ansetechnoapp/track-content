@@ -1,0 +1,484 @@
+#[path = "editing_studio_audio_ui/widgets.rs"]
+mod widgets;
+#[path = "editing_studio_audio_ui/sources.rs"]
+mod sources;
+#[path = "editing_studio_audio_ui/inspector.rs"]
+mod inspector;
+#[path = "editing_studio_audio_ui/timeline.rs"]
+mod timeline;
+#[path = "editing_studio_audio_ui/tts_generation.rs"]
+mod tts_generation;
+
+use super::{
+    app_state::EditingStudioUiState,
+    editing_studio_composition_ui,
+    egui, panel_resize,
+};
+use crate::editing_studio::Workspace as StudioWorkspace;
+
+use super::editing_studio_theme::*;
+
+use sources::audio_sources_panel;
+use inspector::audio_inspector_panel;
+use timeline::audio_timeline_panel;
+use tts_generation::render_tts_generation_modal;
+
+pub(super) fn audio_workbench_ui(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    project_title: &str,
+) -> Option<egui::Rect> {
+    if editor_ui.text_audio_ui_project_id != workspace.project_id {
+        editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
+        editor_ui.text_audio_compact_panel = None;
+    }
+
+    #[cfg(windows)]
+    let inline_navigation =
+        super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
+    #[cfg(not(windows))]
+    let inline_navigation = false;
+    #[cfg(windows)]
+    let navigation_header_in_previous_row = !inline_navigation
+        && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(workspace, editor_ui);
+    #[cfg(not(windows))]
+    let navigation_header_in_previous_row = false;
+    #[cfg(windows)]
+    let separate_common_toolbar = ui.available_width() < 920.0;
+    let band_bounds = ui.available_rect_before_wrap();
+    let band_shape = ui.painter().add(egui::Shape::Noop);
+    let band = ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.horizontal_wrapped(|ui| {
+            #[cfg(windows)]
+            {
+                if !editor_ui.design_board_open && !navigation_header_in_previous_row {
+                    if inline_navigation {
+                        super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
+                    } else {
+                        super::editing_studio_ui::studio_project_heading(ui, project_title);
+                    }
+                    ui.separator();
+                }
+            }
+            #[cfg(windows)]
+            if inline_navigation {
+                super::editing_studio_editor_ui::render_studio_view_navigation_inline(
+                    ui, workspace, editor_ui,
+                );
+            }
+            if !inline_navigation && !navigation_header_in_previous_row {
+                ui.heading(egui::RichText::new("Audio").color(TEXT));
+            }
+            if inline_navigation || navigation_header_in_previous_row {
+                super::editing_studio_composition_ui::composition_selector(
+                    ui,
+                    &mut workspace.composition,
+                );
+            } else if let Some(composition) = &workspace.composition.active {
+                ui.label(
+                    egui::RichText::new(&composition.name)
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            }
+            if ui
+                .add_enabled(
+                    workspace.composition.can_undo(),
+                    egui::Button::new("Annuler"),
+                )
+                .clicked()
+            {
+                workspace.composition.undo();
+            }
+            if ui
+                .add_enabled(
+                    workspace.composition.can_redo(),
+                    egui::Button::new("Rétablir"),
+                )
+                .clicked()
+            {
+                workspace.composition.redo();
+            }
+            let (status_icon, status_text, status_color, can_click) =
+                if workspace.composition.loading {
+                    ("⏳", "Chargement…", TEXT_MUTED, false)
+                } else if workspace.composition.saving {
+                    ("⏳", "Sauvegarde…", TEXT_MUTED, false)
+                } else if workspace.composition.dirty {
+                    ("●", "Modifié", WARNING, true)
+                } else if workspace.composition.active.is_some() {
+                    ("✓", "Enregistré", COMMENT_RESOLVED, false)
+                } else {
+                    ("", "Aucune composition", TEXT_DISABLED, false)
+                };
+            let status_resp = ui.add_enabled(
+                can_click,
+                egui::Button::new(
+                    egui::RichText::new(format!("{status_icon} {status_text}"))
+                        .small()
+                        .color(status_color),
+                )
+                .frame(false),
+            );
+            if status_resp.clicked() {
+                workspace.composition.retry_save();
+            }
+            #[cfg(windows)]
+            if !editor_ui.design_board_open && !separate_common_toolbar {
+                ui.separator();
+                super::editing_studio_ui::studio_action_bar(
+                    ui, workspace, editor_ui, ctx, true, false,
+                );
+            }
+        });
+        #[cfg(windows)]
+        if !editor_ui.design_board_open && separate_common_toolbar {
+            ui.horizontal_wrapped(|ui| {
+                let action_row_width = ui.available_width();
+                ui.set_width(action_row_width);
+                super::editing_studio_ui::studio_action_bar(
+                    ui, workspace, editor_ui, ctx, true, true,
+                );
+            });
+        }
+    });
+    let band_rect = egui::Rect::from_min_max(
+        egui::pos2(band_bounds.left() - 10.0, band.response.rect.top() - 2.0),
+        egui::pos2(
+            band_bounds.right() + 10.0,
+            band.response.rect.bottom() + 4.0,
+        ),
+    );
+    ui.painter().set(
+        band_shape,
+        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
+    );
+    ui.painter().line_segment(
+        [band_rect.left_bottom(), band_rect.right_bottom()],
+        egui::Stroke::new(1.0, SEPARATOR),
+    );
+
+    if !editor_ui.design_board_open {
+        super::editing_studio_ui::composition_render_status_ui(ui, workspace);
+    }
+
+    let available_width = ui.available_width();
+    if available_width < 1000.0 {
+        audio_workbench_compact(ui, ctx, workspace, editor_ui, project_title)
+    } else {
+        audio_workbench_full(ui, ctx, workspace, editor_ui, project_title)
+    }
+}
+
+fn audio_workbench_full(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    project_title: &str,
+) -> Option<egui::Rect> {
+    let script_override = if editor_ui.audio_skills_open {
+        editor_ui.audio_skills_width_override
+    } else {
+        editor_ui.text_audio_script_width_override
+    };
+    let inspector_override = editor_ui.text_audio_inspector_width_override;
+    let available_height = ui.available_height().max(0.0);
+    let timeline_min_height = 180.0;
+    let body_min_height = 200.0;
+    let timeline_reserve = 16.0;
+    let timeline_max_height =
+        (available_height - body_min_height - timeline_reserve).max(timeline_min_height);
+    let timeline_height = editor_ui
+        .text_audio_timeline_height
+        .unwrap_or(220.0)
+        .clamp(timeline_min_height, timeline_max_height);
+    let body_height =
+        (available_height - timeline_height - timeline_reserve).max(body_min_height);
+
+    let body_size = egui::vec2(ui.available_width(), body_height);
+    let (body_rect, _) = ui.allocate_exact_size(body_size, egui::Sense::hover());
+    let mut body = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-workbench-body")
+            .max_rect(body_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+    );
+    body.spacing_mut().item_spacing.x = 0.0;
+    let body_width = body_rect.width();
+
+    let widths = panel_resize::resolve_text_audio_widths(
+        body_width,
+        false,
+        None,
+        script_override,
+        inspector_override,
+    );
+    let (script_width, center_width, inspector_width) =
+        (widths.script, widths.preview, widths.inspector);
+
+    let rect = egui::Rect::from_min_size(body.cursor().min, egui::vec2(script_width, body_height));
+    let mut child = body.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-sources-panel")
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    audio_sources_panel(&mut child, ctx, workspace, editor_ui, script_width);
+    body.advance_cursor_after_rect(rect);
+
+    let script_resize_delta = panel_resize::vertical_panel_resize_handle(
+        &mut body,
+        ctx,
+        "audio-script-width-resize-handle",
+        "Redimensionner la largeur des Sources Audio",
+        "Glisser vers la droite élargit Sources; vers la gauche, le réduit.",
+    );
+
+    let center_rect =
+        egui::Rect::from_min_size(body.cursor().min, egui::vec2(center_width, body_height));
+    let mut center = body.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-preview")
+            .max_rect(center_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let preview_panel_rect = super::editing_studio_composition_ui::preview_panel(
+        &mut center,
+        ctx,
+        workspace,
+        editor_ui,
+        project_title,
+        false,
+        body_height,
+    );
+    let preview_rect = preview_panel_rect
+        .map(|r| r.intersect(center_rect))
+        .filter(|r| r.is_positive() && r.width() >= 40.0 && r.height() >= 40.0);
+    body.advance_cursor_after_rect(center_rect);
+
+    let inspector_resize_delta = panel_resize::vertical_panel_resize_handle(
+        &mut body,
+        ctx,
+        "audio-inspector-width-resize-handle",
+        "Redimensionner la largeur de l'Inspecteur Audio",
+        "Glisser vers la droite réduit l'Inspecteur; vers la gauche, l'élargit.",
+    );
+
+    let rect = egui::Rect::from_min_size(
+        body.cursor().min,
+        egui::vec2(inspector_width, body_height),
+    );
+    let mut child = body.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-inspector")
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    audio_inspector_panel(&mut child, workspace, editor_ui, inspector_width);
+    body.advance_cursor_after_rect(rect);
+
+    if let Some(delta) = script_resize_delta {
+        let script_min = panel_resize::TEXT_AUDIO_SCRIPT_MIN_WIDTH;
+        let script_max = panel_resize::TEXT_AUDIO_SKILLS_MAX_WIDTH;
+        let max_w = panel_resize::maximum_panel_width(
+            body_width,
+            inspector_width,
+            2,
+            panel_resize::TEXT_AUDIO_PREVIEW_MIN_WIDTH,
+            script_min,
+            script_max,
+        );
+        let new_w = (script_width + delta).clamp(script_min, max_w);
+        if (new_w - script_width).abs() > f32::EPSILON {
+            if editor_ui.audio_skills_open {
+                editor_ui.audio_skills_width_override = Some(new_w);
+            } else {
+                editor_ui.text_audio_script_width_override = Some(new_w);
+            }
+            ctx.request_repaint();
+        }
+    }
+    if let Some(delta) = inspector_resize_delta {
+        let max_w = panel_resize::maximum_panel_width(
+            body_width,
+            script_width,
+            2,
+            panel_resize::TEXT_AUDIO_PREVIEW_MIN_WIDTH,
+            panel_resize::TEXT_AUDIO_INSPECTOR_MIN_WIDTH,
+            panel_resize::TEXT_AUDIO_INSPECTOR_MAX_WIDTH,
+        );
+        let new_w =
+            (inspector_width - delta).clamp(panel_resize::TEXT_AUDIO_INSPECTOR_MIN_WIDTH, max_w);
+        if (new_w - inspector_width).abs() > f32::EPSILON {
+            editor_ui.text_audio_inspector_width_override = Some(new_w);
+            ctx.request_repaint();
+        }
+    }
+
+    let (splitter_rect, splitter) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::drag());
+    let y = splitter_rect.center().y;
+    ui.painter().line_segment(
+        [egui::pos2(splitter_rect.left(), y), egui::pos2(splitter_rect.right(), y)],
+        egui::Stroke::new(1.0, SEPARATOR),
+    );
+    let grip_color = if splitter.dragged() {
+        ACCENT_HOVER
+    } else if splitter.hovered() {
+        ACCENT
+    } else {
+        TEXT_MUTED
+    };
+    ui.painter().rect_filled(
+        egui::Rect::from_center_size(splitter_rect.center(), egui::vec2(48.0, 3.0)),
+        egui::CornerRadius::same(RADIUS_PANEL),
+        grip_color,
+    );
+    if splitter.dragged() {
+        let current = editor_ui
+            .text_audio_timeline_height
+            .unwrap_or(timeline_height);
+        editor_ui.text_audio_timeline_height = Some(
+            (current - ctx.input(|input| input.pointer.delta().y))
+                .clamp(timeline_min_height, timeline_max_height.min(520.0)),
+        );
+        ctx.request_repaint();
+    }
+
+    audio_timeline_panel(ui, ctx, workspace, editor_ui, timeline_height);
+
+    if editor_ui.audio_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::audio_skill_guide_modal(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+    }
+    if editor_ui.video_montage_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::video_montage_skill_guide_modal(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+    }
+    if editor_ui.text_motion_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::text_audio_skill_guide_modal(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+    }
+
+    let modal_open = editor_ui.audio_skill_guide_open.is_some()
+        || editor_ui.video_montage_skill_guide_open.is_some()
+        || editor_ui.text_motion_skill_guide_open.is_some()
+        || editor_ui.audio_tts_modal_open;
+    if editor_ui.audio_tts_modal_open {
+        render_tts_generation_modal(ctx, workspace, editor_ui);
+    }
+    if modal_open {
+        None
+    } else {
+        preview_rect
+    }
+}
+
+fn audio_workbench_compact(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    project_title: &str,
+) -> Option<egui::Rect> {
+    let compact_panel = editor_ui
+        .text_audio_compact_panel
+        .unwrap_or(super::app_state::TextAudioCompactPanel::Inspector);
+    ui.horizontal(|ui| {
+        for (panel, label) in [
+            (super::app_state::TextAudioCompactPanel::Script, "Sources & Skills"),
+            (
+                super::app_state::TextAudioCompactPanel::Preview,
+                "Aper\u{00e7}u",
+            ),
+            (
+                super::app_state::TextAudioCompactPanel::Inspector,
+                "Mixage",
+            ),
+        ] {
+            let selected = compact_panel == panel;
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(label)
+                            .small()
+                            .color(if selected { ACCENT } else { TEXT_MUTED }),
+                    )
+                    .frame(false),
+                )
+                .clicked()
+            {
+                editor_ui.text_audio_compact_panel = Some(panel);
+            }
+        }
+    });
+    ui.add_space(4.0);
+    let mut preview_rect = None;
+    match compact_panel {
+        super::app_state::TextAudioCompactPanel::Script => {
+            audio_sources_panel(ui, ctx, workspace, editor_ui, ui.available_width());
+        }
+        super::app_state::TextAudioCompactPanel::Preview => {
+            preview_rect = editing_studio_composition_ui::preview_panel(
+                ui,
+                ctx,
+                workspace,
+                editor_ui,
+                project_title,
+                true,
+                ui.available_height(),
+            );
+        }
+        super::app_state::TextAudioCompactPanel::Inspector => {
+            audio_inspector_panel(ui, workspace, editor_ui, ui.available_width());
+        }
+    }
+    if editor_ui.audio_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
+    }
+    if editor_ui.video_montage_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::video_montage_skill_guide_modal(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+    }
+    if editor_ui.text_motion_skill_guide_open.is_some() {
+        super::editing_studio_skills_ui::text_audio_skill_guide_modal(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+        );
+    }
+    let modal_open = editor_ui.audio_skill_guide_open.is_some()
+        || editor_ui.video_montage_skill_guide_open.is_some()
+        || editor_ui.text_motion_skill_guide_open.is_some()
+        || editor_ui.audio_tts_modal_open;
+    if editor_ui.audio_tts_modal_open {
+        render_tts_generation_modal(ctx, workspace, editor_ui);
+    }
+    if modal_open {
+        None
+    } else {
+        preview_rect
+    }
+}
+

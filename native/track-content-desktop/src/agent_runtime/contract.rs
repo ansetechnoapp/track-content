@@ -44,13 +44,13 @@ pub enum Command {
     StudioTimeline {
         project_id: String,
         composition_id: String,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         clip_id: Option<String>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         playhead_us: Option<i64>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         zoom: Option<f32>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         start_seconds: Option<f64>,
     },
     StudioPreview {
@@ -281,9 +281,18 @@ impl Request {
                         | "timeline"
                         | "text_audio"
                         | "text_audio_workbench"
+                        | "audio"
+                        | "audio_workbench"
+                        | "audio_workshop"
+                        | "audio_tts"
+                        | "audio_tts_modal"
+                        | "audio_tts_generate"
+                        | "audio_tts_approve"
+                        | "audio_tts_insert"
+                        | "audio_tts_close"
                         | "script_visuals"
-                ) {
-                    return Err("Vue Studio inconnue : design, frame, video, montage_video, timeline, text_audio, text_audio_workbench ou script_visuals.".into());
+                ) && !view.starts_with("audio_tts_voice:") {
+                    return Err("Vue Studio inconnue : design, frame, video, montage_video, timeline, text_audio, text_audio_workbench, audio_workbench, audio_tts ou script_visuals.".into());
                 }
             }
             Command::StudioTimeline {
@@ -451,7 +460,7 @@ pub fn capabilities() -> Value {
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
         "actions":["navigate","select_project","studio_reveal","studio_timeline","studio_preview","studio_proposal_preview","canvas_renderer_acquire","canvas_renderer_release","canvas_renderer_authorize","canvas_renderer_quarantine","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
-        "studio":{"reveal":"project_id canonique; view design|frame|video|montage_video|timeline|text_audio_workbench|script_visuals","preview":"composition_id, expected_revision, start_us/end_us et jusqu’à 120 frame_times_us via la cible CEF CanvasRenderer; le preview PixiJS prend en charge motion_elements, l’export final motion reste bloqué","proposal_preview":"set_id/proposal_id du lot actif, fenêtre de 8 s maximum; variante appliquée en mémoire sans enregistrement","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
+        "studio":{"reveal":"project_id canonique; view design|frame|video|montage_video|timeline|text_audio_workbench|audio_workbench|script_visuals","preview":"composition_id, expected_revision, start_us/end_us et jusqu’à 120 frame_times_us via la cible CEF CanvasRenderer; le preview PixiJS prend en charge motion_elements, l’export final motion reste bloqué","proposal_preview":"set_id/proposal_id du lot actif, fenêtre de 8 s maximum; variante appliquée en mémoire sans enregistrement","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
         "canvas_renderer":{"acquire":"canvas_renderer_acquire(project_id, lease_id, owner_run_id) démarre/réutilise la surface OSR cachée; le rendu Studio est accepté seulement pour son run_id actif; répéter le même bail et owner_run_id le renouvelle","authorize":"canvas_renderer_authorize(project_id, lease_id, owner_run_id, url) autorise une URL loopback canonique unique pour le projet et le run exacts; Desktop attend l’accusé CEF avant de poursuivre","lease_ttl_ms":120000,"release":"canvas_renderer_release(project_id, lease_id, owner_run_id) efface l’autorisation après le retour au target vide caché; le worker CEF reste chaud","quarantine":"canvas_renderer_quarantine(project_id, lease_id, owner_run_id) ferme CEF si le slot ne peut pas être remis au repos"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],

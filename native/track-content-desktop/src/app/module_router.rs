@@ -69,10 +69,6 @@ impl TrackContentApp {
             self.vectorize_module_screen(ui);
             return;
         }
-        if self.shell.selected_tool_id == "comparison" {
-            self.comparison_module_screen(ui);
-            return;
-        }
         if self.shell.selected_tool_id == "compilation" {
             self.compilation_module_screen(ui);
             return;
@@ -82,16 +78,8 @@ impl TrackContentApp {
             self.render_module_action_shortcuts(ui, "dossiers");
             return;
         }
-        if self.shell.selected_tool_id == "captures" {
-            self.captures_module_screen(ui);
-            return;
-        }
         if self.shell.selected_tool_id == "scripts" {
             self.script_module_screen(ui);
-            return;
-        }
-        if self.shell.selected_tool_id == "dynamic-text" {
-            self.dynamic_text_module_screen(ui);
             return;
         }
         if self.shell.selected_tool_id == "quiz-video" {

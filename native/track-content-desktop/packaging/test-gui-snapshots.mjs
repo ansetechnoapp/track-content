@@ -59,6 +59,7 @@ const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roamin
   ...(studioFixture === "script-source" && scriptSourceWidth ? { TRACK_GUI_SCRIPT_SOURCE_WIDTH: scriptSourceWidth } : {}),
   ...(process.env.TRACK_GUI_SHARE_SELECTION_FIXTURE === "1" ? { TRACK_GUI_SHARE_SELECTION_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_STUDIO_SELECTED_KIND ? { TRACK_GUI_STUDIO_SELECTED_KIND: process.env.TRACK_GUI_STUDIO_SELECTED_KIND } : {}),
+  ...(process.env.TRACK_GUI_STUDIO_EFFECTS_FIXTURE === "1" ? { TRACK_GUI_STUDIO_EFFECTS_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
 const run = (args, overrides = {}) => runLocalCommand(executable, args, { cwd, additionalEnv,
   resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024,

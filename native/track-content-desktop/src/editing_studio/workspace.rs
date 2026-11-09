@@ -37,6 +37,7 @@ pub struct Workspace {
     pub composition_render: CompositionRenderState,
     pub composition_speech: CompositionSpeechState,
     pub composition_silence: CompositionSilenceState,
+    pub video_capture: super::video_capture::VideoCaptureState,
     pub project_id: String,
     project_generation: u64,
     inactive_project_cache: Option<ProjectReviewCache>,
@@ -273,6 +274,7 @@ impl Default for Workspace {
             composition_render: CompositionRenderState::default(),
             composition_speech: CompositionSpeechState::default(),
             composition_silence: CompositionSilenceState::default(),
+            video_capture: super::video_capture::VideoCaptureState::default(),
             project_id: String::new(),
             project_generation: 0,
             inactive_project_cache: None,
@@ -389,6 +391,10 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub fn reader_error(&self) -> Option<&str> {
+        self.player.error().or(self.player_error.as_deref())
+    }
+
     pub fn renders_loaded_for(&self, project_id: &str) -> bool {
         !project_id.trim().is_empty() && self.renders_loaded_project_id == project_id
     }
@@ -672,6 +678,22 @@ mod draft_save_tests {
         assert_eq!(workspace.player_dimensions, None);
         assert_eq!(workspace.player_error, None);
         assert_eq!(workspace.pending_seek_after_load, None);
+    }
+
+    #[test]
+    fn reader_error_reports_the_worker_error_and_disappears_once_cleared() {
+        let mut workspace = Workspace::default();
+        assert_eq!(workspace.reader_error(), None);
+
+        workspace.player_error =
+            Some("Le lecteur n’a pas pu décoder cette version (code 4).".into());
+        assert_eq!(
+            workspace.reader_error(),
+            Some("Le lecteur n’a pas pu décoder cette version (code 4).")
+        );
+
+        workspace.player_error = None;
+        assert_eq!(workspace.reader_error(), None);
     }
 
     #[test]

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "project_folder_id": "00000016",
+  "samples": [
+    {
+      "id": "ouverture",
+      "label": "Ouverture du récit d'enquête",
+      "textFile": "voice-audition/ouverture.txt"
+    },
+    {
+      "id": "chiffres",
+      "label": "Passage technique et balistique",
+      "textFile": "voice-audition/chiffres.txt"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-# Modèles de texte animé — guide créatif et opérationnel
+# Effects · effets de texte animé — guide créatif et opérationnel
 
-Ce catalogue sert à concevoir la **présentation animée des textes à l’écran** dans l’atelier **Texte & audio**. Les modèles ne transforment pas automatiquement le script en sous-titres et ne remplacent pas la direction artistique.
+Ce catalogue sert à choisir et appliquer un **effet de texte animé** dans l’atelier **Texte & audio**. Le choix n’altère pas le montage : l’utilisateur prévisualise l’effet dans le lecteur partagé puis décide de l’appliquer. Les effets ne transforment pas automatiquement le script en sous-titres et ne remplacent pas la direction artistique.
 
 Le fichier `text-motion-templates.json` est versionné et contient un `input_schema` JSON Schema Draft 2020-12 pour chaque modèle. Il décrit les types et prérequis afin qu’un agent puisse préparer une opération valide. Le résolveur Rust garde les validations métier finales : références de passage et de token, bornes temporelles du passage, longueur réelle des lignes et disponibilité de la piste.
 
@@ -15,7 +15,7 @@ Le fichier `text-motion-templates.json` est versionné et contient un `input_sch
 
 1. Lire le script et les passages déjà reliés à la timeline. Repérer le message, son destinataire, le ton du plan et ce qui doit rester visible.
 2. Choisir un passage existant si son texte et son minutage sont fiables. Pour un graphique indépendant, fournir le texte et un minutage explicite. Ne jamais inventer une synchronisation mot à mot.
-3. Choisir une seule mise en scène qui clarifie le propos. Fournir `items` uniquement lorsque le contenu est réellement une liste; ne pas découper une phrase en pseudo-puces.
+3. Choisir un effet qui clarifie le propos. Fournir `items` uniquement lorsque le contenu est réellement une liste; ne pas découper une phrase en pseudo-puces.
 4. Prévisualiser la composition temporaire dans le lecteur partagé. Regarder le début, l’accent, le temps de lecture, la sortie et la relation avec l’image.
 5. Ajuster le texte, la cible ou la durée si nécessaire, puis appliquer. L’application crée des clips texte, des traitements et des animations réversibles par l’historique du Studio.
 6. Relire le résultat dans la timeline et l’Inspecteur. Vérifier le rendu final avec le moteur et la chaîne d’export réellement sélectionnés avant de revendiquer une qualification d’export.
@@ -24,7 +24,7 @@ Le fichier `text-motion-templates.json` est versionné et contient un `input_sch
 
 | Matière | Action de l’agent |
 |---|---|
-| Audio seul | Comprendre le message à partir de l’audio/transcription disponible. Créer ou vérifier un passage et son timing; signaler les timings estimés. Proposer une mise en scène graphique du message. Ne pas prétendre que le modèle analyse l’audio ou crée une voix. |
+| Audio seul | Comprendre le message à partir de l’audio/transcription disponible. Créer ou vérifier un passage et son timing; signaler les timings estimés. Choisir un effet graphique qui sert le message. Ne pas prétendre que l’effet analyse l’audio ou crée une voix. |
 | Vidéo seule | Observer le plan, les sujets et les zones à préserver. Écrire un libellé utile et choisir un timing fourni ou confirmé. Les trois modèles v1 n’analysent pas l’image et n’y ancrent pas encore une annotation. |
 | Texte seul | Préserver les mots et leur sens. Choisir un temps de départ et une durée explicites; traiter une liste comme des lignes distinctes fournies par l’utilisateur ou l’agent. |
 | Audio + vidéo + texte | Utiliser les passages et repères confirmés, puis composer le texte pour accompagner l’image et le rythme sans répéter inutilement les sous-titres. |

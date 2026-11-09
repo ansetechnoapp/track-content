@@ -355,19 +355,34 @@ fn load_voice_tts(project_id: &str) -> Result<VoiceTtsLoaded, String> {
 
 impl TrackContentApp {
     fn current_voice_context(&self) -> (String, String, i64) {
-        let project = self
+        if let Some(project) = self
             .project_catalog
             .projects
             .iter()
-            .find(|project| project.project_id == self.shell.project_id);
+            .find(|project| project.project_id == self.shell.project_id)
+        {
+            return (
+                self.shell.project_id.clone(),
+                project.draft_id.clone().unwrap_or_default(),
+                project.current_revision,
+            );
+        }
+        if let Some(project) = self
+            .project_catalog
+            .registry_projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+        {
+            return (
+                self.shell.project_id.clone(),
+                project.draft_id.clone().unwrap_or_default(),
+                0,
+            );
+        }
         (
             self.shell.project_id.clone(),
-            project
-                .and_then(|project| project.draft_id.clone())
-                .unwrap_or_default(),
-            project
-                .map(|project| project.current_revision)
-                .unwrap_or_default(),
+            self.shell.draft_id.clone(),
+            0,
         )
     }
 
@@ -554,7 +569,7 @@ impl TrackContentApp {
         }
     }
 
-    fn poll_voice_io(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_voice_io(&mut self, ctx: &egui::Context) {
         let tasks = std::mem::take(&mut self.voice.io.tasks);
         let mut pending = Vec::new();
         let mut completed = Vec::new();
@@ -883,12 +898,17 @@ impl TrackContentApp {
         }
     }
 
-    fn ensure_voice_tts_loaded(&mut self) {
-        if self.voice.tts_loaded_project_id == self.shell.project_id
-            || self.voice.io.pending_project_id.as_deref() == Some(&self.shell.project_id)
-            || self.voice.io.failed_project_id.as_deref() == Some(&self.shell.project_id)
-        {
-            return;
+    pub(super) fn ensure_voice_tts_loaded(&mut self) -> Result<bool, String> {
+        if self.voice.tts_loaded_project_id == self.shell.project_id {
+            return Ok(true);
+        }
+        if self.voice.io.pending_project_id.as_deref() == Some(&self.shell.project_id) {
+            return Ok(false);
+        }
+        if self.voice.io.failed_project_id.as_deref() == Some(&self.shell.project_id) {
+            return Err(self.voice.tts_error.clone().unwrap_or_else(|| {
+                "Le chargement de l’historique TTS a échoué. Réessaie depuis l’onglet Voix.".to_owned()
+            }));
         }
         if !self.voice.tts_loaded_project_id.is_empty() {
             self.voice.io.drafts.insert(
@@ -920,6 +940,13 @@ impl TrackContentApp {
                 load_voice_tts(&worker_project_id).map(VoiceUiIoResult::LoadedTts)
             },
         );
+        if self.voice.io.failed_project_id.as_deref() == Some(&self.shell.project_id) {
+            Err(self.voice.tts_error.clone().unwrap_or_else(|| {
+                "Le chargement de l’historique TTS n’a pas pu démarrer.".to_owned()
+            }))
+        } else {
+            Ok(self.voice.tts_loaded_project_id == self.shell.project_id)
+        }
     }
 
     fn voice_audition_candidates(&self) -> Vec<(Value, ArtifactRecord)> {
@@ -945,7 +972,7 @@ impl TrackContentApp {
             .collect()
     }
 
-    fn approve_voice_tts_audition(&mut self, audition: &Value) {
+    pub(super) fn approve_voice_tts_audition(&mut self, audition: &Value) {
         let Some(signature) = voice_tts_signature(&self.shell.project_id, audition) else {
             self.voice.tts_error = Some(
                 "L’audition ne contient pas une signature voix/langue/profil vérifiable."
@@ -964,10 +991,10 @@ impl TrackContentApp {
         let voice = audition
             .get("voice")
             .and_then(Value::as_str)
-            .filter(|voice| matches!(*voice, "male" | "female" | "henri"))
+            .filter(|voice| crate::editing_studio::is_allowed_voice_key(voice))
             .or_else(|| {
                 if voice_id.ends_with("-HenriNeural") || voice_label.contains("Henri") {
-                    Some("henri")
+                    None
                 } else if voice_label.starts_with("Voix féminine") {
                     Some("female")
                 } else if voice_label.starts_with("Voix masculine") {
@@ -1789,13 +1816,21 @@ impl TrackContentApp {
             self.voice.tts_error = Some("Attends la fin ou l’annulation de l’action vocale en cours avant de préparer une autre demande.".to_owned());
             return;
         }
-        if self.shell.project_id.is_empty()
-            || self.shell.project_id == "desktop-global"
-            || !self
+        let project_found = self
+            .project_catalog
+            .projects
+            .iter()
+            .any(|project| project.project_id == self.shell.project_id)
+            || self
                 .project_catalog
-                .projects
+                .registry_projects
                 .iter()
                 .any(|project| project.project_id == self.shell.project_id)
+            || (!self.shell.project_id.is_empty()
+                && self.workspaces.editing_studio.project_id == self.shell.project_id);
+        if self.shell.project_id.is_empty()
+            || self.shell.project_id == "desktop-global"
+            || !project_found
         {
             self.voice.tts_error =
                 Some("Sélectionne un projet Desktop avant de préparer une narration.".to_owned());
@@ -3277,7 +3312,7 @@ impl TrackContentApp {
             self.close_voice_comparison();
             self.voice.comparison_selection.clear();
         }
-        self.ensure_voice_tts_loaded();
+        let _ = self.ensure_voice_tts_loaded();
         self.poll_voice_io(ui.ctx());
         self.poll_voice_result_io(ui.ctx());
         self.poll_voice_comparison(ui.ctx());
@@ -3324,7 +3359,7 @@ impl TrackContentApp {
                 {
                     self.voice.io.failed_project_id = None;
                     self.voice.tts_error = None;
-                    self.ensure_voice_tts_loaded();
+                    let _ = self.ensure_voice_tts_loaded();
                 }
             });
         }

@@ -69,7 +69,7 @@ test("tools snapshots are versioned and isolated by the verified owner", () => {
     assets: [],
     runs: [{
       operationId: "run-a",
-      toolId: "comparison",
+      toolId: "captures",
       projectId: "project-a",
       draftId: "draft-a",
       inputAssetIds: [],
@@ -107,7 +107,7 @@ test("tools snapshots retain every blocking run while bounding terminal history"
   const ownerKey = "retention-owner";
   const makeRun = (index: number, status: string) => ({
     operationId: `run-${index}`,
-    toolId: "comparison",
+    toolId: "captures",
     status,
   });
   const snapshot = {
@@ -132,7 +132,7 @@ test("late tool mutations are rejected after owner changes, including after retu
     operationId: "run-a",
     ownerKey: ownerA,
     ownerGeneration: 0,
-    toolId: "comparison" as const,
+    toolId: "captures" as const,
     projectId: "project-a",
     draftId: "draft-a",
     inputAssetIds: [],
@@ -200,7 +200,7 @@ test("late owner mutations do not write into the active owner's tools snapshot",
       operationId: "snapshot-run-a",
       ownerKey: ownerA,
       ownerGeneration: generationA,
-      toolId: "comparison",
+      toolId: "captures",
       projectId: "project-a",
       draftId: "draft-a",
       inputAssetIds: [],
@@ -253,7 +253,7 @@ test("a tools run created during a failed local read survives the owner's retry"
     operationId,
     ownerKey,
     ownerGeneration: 0,
-    toolId: "comparison",
+    toolId: "captures",
     projectId: "project-a",
     draftId: "draft-a",
     inputAssetIds: [],
@@ -495,7 +495,7 @@ test("acknowledging an orphan preserves unknown backend state and releases only 
     operationId,
     ownerKey,
     ownerGeneration: 0,
-    toolId: "comparison",
+    toolId: "captures",
     projectId: "missing-project",
     draftId: "draft-a",
     inputAssetIds: [],

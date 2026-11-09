@@ -64,6 +64,10 @@ yarn-error.log*
 /tests/__pycache__/
 *.tsbuildinfo
 /track-content-final.png
+# Recadrages produits à la racine pendant la lecture d'une capture de maquette :
+# aucune consigne ni README n'en dépend, ils se refont en deux secondes.
+/cropped-*.png
+/modal-crop.png
 
 # Cache générés dans le dépôt quand une session PowerShell ou un outil d'agent a HOME pointé vers la racine
 /Microsoft/
@@ -114,6 +118,10 @@ tools/.codex-temp-*
 # audio files (keep source code repositories lightweight)
 *.wav
 *.mp3
+*.m4a
+*.aac
+*.flac
+*.opus
 
 # Generated native desktop runtimes, packages, and rebuild stages
 /native/track-content-desktop/runtime/
@@ -174,6 +182,12 @@ tools/.codex-temp-*
 # les README.md et manifests JSON texte restent suivis car ils portent l'audit.
 /design/native-desktop-mockups/**/observations/build-*/*.png
 /design/native-desktop-mockups/**/observations/build-*/**/*.png
+
+# Rastérisations des maquettes : chaque PNG/SVG se régénère avec le render_mockup du dossier.
+# Les README.md, implementation-spec.md, snapshots.json et scripts restent suivis, eux portent
+# l'audit. Connu : les liens image des README pointent désormais des fichiers non commités.
+/design/native-desktop-mockups/**/*.png
+/design/native-desktop-mockups/**/*.svg
 
 # Exécutables copiés à côté d'une maquette après un build de diagnostic. Un binaire
 # de 80 Mo dépasse le délai d'upload du receive-pack et fait échouer le push en 408,

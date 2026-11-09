@@ -77,7 +77,7 @@ test("the tools home separates historical tools while preserving the complete ro
   const grouped = [...groupsBlock.matchAll(/keys:\s*\[([^\]]*)\]/g)]
     .flatMap((group) => [...group[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
 
-  assert.equal(declared.length, 19);
+  assert.equal(declared.length, 17);
   assert.equal(new Set(declared).size, declared.length, "tool identifiers are unique");
   assert.deepEqual(declared, catalogIds, "every catalog ID has exactly one UI label in catalog order");
   assert.match(configuration, /TOOL_OPTIONS: Array[\s\S]*?TOOL_IDS\.map\(\(key\)/);

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Comparison screen behavior, editors, and asynchronous media operations.
 //!
 //! The parent app retains global navigation, project selection, and shared artifact playback;
@@ -989,7 +990,7 @@ impl TrackContentApp {
             self.workspaces.comparison.error = Some(error);
             return;
         }
-        self.stop_stickman_player();
+        self.stop_artifact_video_player();
         self.workspaces.comparison_tasks.preview_ref = None;
         self.artifacts.video_preview_name = None;
         self.artifacts.video_preview_project_id.clear();
@@ -1072,7 +1073,7 @@ impl TrackContentApp {
                         && self.workspaces.comparison.draft.intro_motion.local_path != *storage_ref
             });
         if loaded_is_stale {
-            self.stop_stickman_player();
+            self.stop_artifact_video_player();
             self.workspaces.comparison_tasks.preview_ref = None;
             self.artifacts.video_preview_name = None;
             self.artifacts.video_preview_project_id.clear();

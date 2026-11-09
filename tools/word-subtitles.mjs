@@ -1,13 +1,49 @@
 /** Utilities shared by the TTS server and tests for exact word subtitles. */
+import { tokenizeTtsWords } from "./tts-text-audit.mjs";
 
 export function normalizeWordCues(value) {
   const cues = Array.isArray(value) ? value : Array.isArray(value?.cues) ? value.cues : [];
-  return cues.map((cue, index) => ({
-    index: Number.isInteger(cue?.index) ? cue.index : index,
-    text: String(cue?.text || "").trim(),
-    startUs: finiteMicroseconds(cue?.startUs),
-    durationUs: finiteMicroseconds(cue?.durationUs),
-  })).filter((cue) => cue.text && cue.durationUs > 0);
+  const normalized = [];
+  for (const cue of cues) {
+    const rawText = String(cue?.text || "").trim();
+    const startUs = finiteMicroseconds(cue?.startUs);
+    const durationUs = finiteMicroseconds(cue?.durationUs);
+    if (!rawText || durationUs <= 0) continue;
+    const tokens = tokenizeTtsWords(rawText);
+    const words = tokens.length ? tokens : [rawText];
+    if (words.length <= 1 || durationUs < words.length) {
+      normalized.push({
+        index: normalized.length,
+        text: words[0],
+        startUs,
+        durationUs,
+      });
+      continue;
+    }
+    const weights = words.map((word) => Math.max(1, [...word].length));
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    let consumedWeight = 0;
+    let cursorUs = startUs;
+    const endUs = startUs + durationUs;
+    for (let wordIndex = 0; wordIndex < words.length; wordIndex += 1) {
+      consumedWeight += weights[wordIndex];
+      const remainingWords = words.length - wordIndex - 1;
+      const targetEndUs = wordIndex === words.length - 1
+        ? endUs
+        : Math.min(
+            endUs - remainingWords,
+            Math.max(cursorUs + 1, startUs + Math.round((durationUs * consumedWeight) / totalWeight)),
+          );
+      normalized.push({
+        index: normalized.length,
+        text: words[wordIndex],
+        startUs: cursorUs,
+        durationUs: targetEndUs - cursorUs,
+      });
+      cursorUs = targetEndUs;
+    }
+  }
+  return normalized;
 }
 
 function finiteMicroseconds(value) {

@@ -10,6 +10,7 @@
 - Promesse : montrer comment un texte change de rôle quand on le découpe, le hiérarchise, l’anime et le fait dialoguer avec le son.
 - Méthode : montage directement dans le Studio natif, en conservant les textes éditables. Aucun média fourni par l’utilisateur; aucune image ni vidéo générée.
 - Dossier de production : [Info.md](./Info.md), [Prompts.md](./Prompts.md), [users.md](./users.md).
+- Texte de narration d’environ une minute : [texte-voix.md](./texte-voix.md) (à enregistrer et caler sur les clips avant de valider la synchronisation).
 
 ## Idées considérées et choix
 
@@ -98,15 +99,11 @@ Les changements de texte suivent les clips réellement placés. Les secondes int
 ## Composition réalisée dans le Studio
 
 - Composition : `8ffd169a-f026-4554-97c1-23212e52ac32`, intitulée « Les mots prennent le rythme — étude Texte & audio ».
-- Révision sauvegardée : 4; 1920 × 1080, 30 i/s, Pixi.
-- Clips graphiques posés sur la piste texte :
-  - 3–11 s : `kinetic_word_2d`, « UN MOT », 170 px, corail; mots répartis sur 3–5 s et 5–11 s.
-  - 12–25 s : `framed_card`, « LE RYTHME LUI DONNE UNE FORME. », 72 px, carte sombre et contour corail.
-  - 26–43 s : `sequenced_list`, trois clips « MOT », « RYTHME », « ÉMOTION », entrées décalées de 0,26 s; couleurs cyan, crème et ambre.
-  - 44–50 s : `kinetic_word_2d`, « LE SILENCE COMPTE. », 94 px, cyan.
-  - 51–60 s : `kinetic_word_2d`, « LES MOTS PRENNENT LE RYTHME. », 92 px, crème, contour et emphase finale sur « RYTHME ».
-- Traitements visibles dans les données de composition : ombres, panneau translucide, coins arrondis, cadres, contour typographique, couleurs et tailles distinctes. Des révélations par mot ou groupe sont prévues dans les clips de carte, de silence et de conclusion.
-- La composition contient aussi les rangées Voix, Musique et Effets sonores dans l’interface, mais elles sont vides.
+- Dernière révision sauvegardée : 149; 1920 × 1080, 30 i/s, Pixi.
+- **Piste 1** contient maintenant 14 clips typographiques générés depuis la source [texte-voix.md](./texte-voix.md), liés à 14 passages. Ils couvrent exactement 60 secondes; « Le silence compte. » reste affiché de 44 à 50 s, avec des respirations de 42 à 44 s et de 50 à 51 s. Les styles sont ceux par défaut du générateur (54 px, blanc, gras, centré).
+- Les timings des passages et des mots sont estimés, faute de voix enregistrée. Les pistes audio sont vides et aucun clip vidéo de fond n’est présent.
+- Capture du Studio **Montage vidéo** le 6 novembre : les clips sont visibles sur la timeline et l’inspecteur affiche le texte du clip sélectionné. L’aperçu central reste noir; le rendu visuel final n’est donc pas validé.
+- `editing-studio text-audio check` confirme une structure valide avec 0 erreur et 142 avertissements, notamment les timings estimés et des références d’animation à des clips absents.
 
 ## Potentiel de la section couvert et restant à montrer
 

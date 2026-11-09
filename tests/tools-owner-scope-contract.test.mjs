@@ -22,7 +22,7 @@ test("the authenticated tools owner gates project state and offers workspace rec
 
 test("the standalone dossiers tool receives no project context", async () => {
   const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
-  assert.match(shell, /const projectlessTool = route\.tool === "dossiers"/);
+  assert.match(shell, /const projectlessTool = (?:route\.tool === "dossiers"|toolRequirement === "none")/);
   assert.match(shell, /projectlessTool \? "" : activeProjectId/);
   assert.match(shell, /projectlessTool \? undefined : activeProject/);
   assert.match(shell, /projectlessTool \? NO_PROJECTS : projects/);

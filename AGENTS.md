@@ -14,6 +14,8 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Génération d’images avec Google Flow dans le logiciel | [Skill Google Flow images](.agents/skills/google-flow-images/SKILL.md), selon la règle propriétaire du fichier 03 |
 | Retouche contextuelle d’images et automatisation GIMP | [Skill GIMP image treatment](.agents/skills/gimp-image-treatment/SKILL.md), selon la règle propriétaire du fichier 03 |
 | Animation de personnages 2D découpés depuis des images générées | [Skill OpenToonz](.agents/skills/opentoonz-character-animation/SKILL.md), selon le parcours du fichier 03 |
+| Génération de voix off VoiceBooking dans le logiciel | [Skill VoiceBooking](.agents/skills/voicebooking-voiceover/SKILL.md), section Studio de montage / Skills / Sites |
+| Balises audio expressives et direction vocale | [Skill Audio Expressive Tags](.agents/skills/audio-expressive-tags/SKILL.md), section Studio de montage / Skills / Texte & Voix |
 | Identité des projets et liaison CapCut | [04-identite-projets-production.md](memory/agents/04-identite-projets-production.md) |
 | Mémoire opérationnelle et notes éditoriales | [05-memoire-et-notes.md](memory/agents/05-memoire-et-notes.md) |
 | Architecture React et Redux de l’application web | [06-application-web.md](memory/agents/06-application-web.md) |

@@ -1,7 +1,7 @@
-//! Propositions créatives comparables (A/B/C) pour l'atelier Texte & audio.
+//! Propositions créatives comparables sous forme de partitions pour l'atelier Texte & audio.
 //!
-//! Un agent produit un ensemble de trois propositions sur une révision
-//! précise d'une composition. Chaque proposition décrit des opérations
+//! Un agent produit entre une et seize partitions sur une révision
+//! précise d'une composition, selon la demande. Chaque partition décrit des opérations
 //! typées appliquées plus tard de façon atomique, après re-vérification
 //! de la révision et rejeu complet sur un clone.
 
@@ -13,7 +13,8 @@ use super::creative_system::{MotionElement, engine_supports_element};
 use super::text_audio::{TextAudioEdit, TextTreatment};
 
 pub const PROPOSALS_SCHEMA_VERSION: u32 = 1;
-pub const PROPOSALS_PER_SET: usize = 3;
+pub const MIN_PROPOSALS_PER_SET: usize = 1;
+pub const MAX_PROPOSALS_PER_SET: usize = 16;
 pub const MAX_PROPOSAL_OPERATIONS: usize = 500;
 pub const MAX_PROPOSAL_LABEL_CHARS: usize = 120;
 pub const MAX_PROPOSAL_INTENTION_CHARS: usize = 2_000;
@@ -227,9 +228,9 @@ pub fn validate_proposal_set(composition: &Composition, set: &ProposalSet) -> Re
             "L’ensemble de propositions vise une autre composition que celle fournie.".into(),
         );
     }
-    if set.proposals.len() != PROPOSALS_PER_SET {
+    if !(MIN_PROPOSALS_PER_SET..=MAX_PROPOSALS_PER_SET).contains(&set.proposals.len()) {
         return Err(format!(
-            "Un ensemble de propositions doit contenir exactement {PROPOSALS_PER_SET} propositions comparables (A/B/C)."
+            "Une demande doit contenir de {MIN_PROPOSALS_PER_SET} à {MAX_PROPOSALS_PER_SET} partitions comparables."
         ));
     }
     let mut proposal_ids = HashSet::new();
@@ -275,7 +276,7 @@ pub fn validate_proposal_set(composition: &Composition, set: &ProposalSet) -> Re
         let rendered_variant = proposal_render_signature(&candidate)?;
         if !rendered_variants.insert(rendered_variant) {
             return Err(
-                "Les trois propositions doivent produire des résultats visuels ou sonores distincts, pas seulement des explications ou des étiquettes différentes.".into(),
+                "Les partitions doivent produire des résultats visuels ou sonores distincts, pas seulement des explications ou des étiquettes différentes.".into(),
             );
         }
     }
@@ -422,8 +423,8 @@ mod tests {
     }
 
     #[test]
-    fn validate_proposal_set_accepts_three_comparable_proposals() {
-        let composition = Composition::blank("project", "Trois variantes");
+    fn validate_proposal_set_accepts_comparable_partitions() {
+        let composition = Composition::blank("project", "Partitions comparables");
         let set = sample_set(&composition);
         validate_proposal_set(&composition, &set).unwrap();
         ensure_revision_current(&composition, &set.proposals[0]).unwrap();
@@ -441,7 +442,7 @@ mod tests {
         assert!(validate_proposal_set(&composition, &set).is_err());
 
         let mut set = sample_set(&composition);
-        set.proposals.pop();
+        set.proposals.clear();
         assert!(validate_proposal_set(&composition, &set).is_err());
 
         let mut set = sample_set(&composition);

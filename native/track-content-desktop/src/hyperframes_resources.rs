@@ -1,6 +1,7 @@
 use crate::storage::ArtifactRecord;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::path::Path;
 
 struct Resource {
@@ -71,7 +72,7 @@ pub fn export(id: &str, root: &Path) -> Result<Value, String> {
     }
     let resource = resource(id)?;
     let bytes = resource_bytes(resource)?;
-    let output = crate::stickman::write_immutable(root, resource.name, &bytes)?;
+    let output = write_immutable(root, resource.name, &bytes)?;
     Ok(
         json!({"schema_version":1,"format":"track-content-hyperframes-reference-export-v1","resource_id":resource.id,
         "path":output,"mime_type":resource.mime,"size_bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(&bytes))}),
@@ -162,5 +163,72 @@ mod tests {
         assert_eq!(preview.mime_type, "video/mp4");
         assert_eq!(std::fs::read(&preview.storage_ref).unwrap(), expected_bytes);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+pub(crate) fn write_immutable(
+    root: &Path,
+    filename: &str,
+    contents: &[u8],
+) -> Result<String, String> {
+    std::fs::create_dir_all(root)
+        .map_err(|error| format!("Impossible de créer le dossier d’export : {error}"))?;
+    let preferred = root.join(filename);
+    if write_new_or_match(&preferred, contents)? {
+        return Ok(preferred.display().to_string());
+    }
+
+    let hash = format!("{:x}", Sha256::digest(contents));
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("resource");
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!(".{value}"))
+        .unwrap_or_default();
+    let versioned = root.join(format!("{stem}-{hash}{extension}"));
+    if write_new_or_match(&versioned, contents)? {
+        return Ok(versioned.display().to_string());
+    }
+    Err(format!(
+        "Le fichier versionné existe déjà avec un contenu différent : {}",
+        versioned.display()
+    ))
+}
+
+fn write_new_or_match(path: &Path, contents: &[u8]) -> Result<bool, String> {
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            if let Err(error) = file.write_all(contents).and_then(|_| file.sync_all()) {
+                drop(file);
+                let _ = std::fs::remove_file(path);
+                return Err(format!(
+                    "Impossible d’écrire l’export {} : {error}",
+                    path.display()
+                ));
+            }
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = std::fs::read(path).map_err(|read_error| {
+                format!(
+                    "Impossible de vérifier l’export existant {} : {read_error}",
+                    path.display()
+                )
+            })?;
+            Ok(existing == contents)
+        }
+        Err(error) => Err(format!(
+            "Impossible de créer l’export {} : {error}",
+            path.display()
+        )),
     }
 }

@@ -75,41 +75,48 @@ pub(super) fn pause_review_panel(ui: &mut egui::Ui, workspace: &mut Workspace) {
             let state = &mut workspace.composition_silence;
             ui.add_enabled_ui(!state.is_running(), |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Seuil").size(TEXT_SMALL).color(TEXT_MUTED));
-                    ui.add(
-                        egui::DragValue::new(&mut state.threshold_db)
-                            .speed(0.5)
-                            .range(-60.0..=-6.0)
-                            .min_decimals(0)
-                            .max_decimals(1)
-                            .suffix(" dB"),
-                    );
-                    ui.label(
-                        egui::RichText::new("Durée min.")
-                            .size(TEXT_SMALL)
-                            .color(TEXT_MUTED),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut state.minimum_silence_seconds)
-                            .speed(0.05)
-                            .range(0.20..=5.0)
-                            .min_decimals(2)
-                            .max_decimals(2)
-                            .suffix(" s"),
-                    );
-                    ui.label(
-                        egui::RichText::new("Garder au bord")
-                            .size(TEXT_SMALL)
-                            .color(TEXT_MUTED),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut state.edge_padding_seconds)
-                            .speed(0.01)
-                            .range(0.0..=0.50)
-                            .min_decimals(2)
-                            .max_decimals(2)
-                            .suffix(" s"),
-                    );
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Seuil").size(TEXT_SMALL).color(TEXT_MUTED));
+                        ui.add(
+                            egui::DragValue::new(&mut state.threshold_db)
+                                .speed(0.5)
+                                .range(-60.0..=-6.0)
+                                .min_decimals(0)
+                                .max_decimals(1)
+                                .suffix(" dB"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Durée min.")
+                                .size(TEXT_SMALL)
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut state.minimum_silence_seconds)
+                                .speed(0.05)
+                                .range(0.20..=5.0)
+                                .min_decimals(2)
+                                .max_decimals(2)
+                                .suffix(" s"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Garder au bord")
+                                .size(TEXT_SMALL)
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut state.edge_padding_seconds)
+                                .speed(0.01)
+                                .range(0.0..=0.50)
+                                .min_decimals(2)
+                                .max_decimals(2)
+                                .suffix(" s"),
+                        );
+                    });
                 });
             });
             ui.add_space(4.0);

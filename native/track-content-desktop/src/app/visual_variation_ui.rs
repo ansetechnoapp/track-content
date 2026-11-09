@@ -2620,6 +2620,7 @@ fn process_voice_tts_run(
             .map(|(start, end)| (end - start).max(0)),
     };
     let saved = Database::open().and_then(|mut database| {
+        let _ = database.ensure_project_record(&project_id);
         if artifacts.is_empty() {
             database.save_operation_record(&operation)?;
         } else {
@@ -2646,8 +2647,10 @@ fn process_voice_tts_run(
             let mut failed = operation;
             failed.status = "failed".to_owned();
             failed.error = Some(format!("Résultat vocal non inscrit dans SQLite : {error}"));
-            let fallback =
-                Database::open().and_then(|mut database| database.save_operation_record(&failed));
+            let fallback = Database::open().and_then(|mut database| {
+                let _ = database.ensure_project_record(&failed.project_id);
+                database.save_operation_record(&failed)
+            });
             match fallback {
                 Ok(()) => Err(format!(
                     "Le résultat n’a pas été inscrit dans SQLite : {error}"

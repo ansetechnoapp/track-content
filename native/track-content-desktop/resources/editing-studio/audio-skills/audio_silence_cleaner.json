@@ -1,0 +1,13 @@
+{
+  "id": "audio_silence_cleaner",
+  "name_fr": "Nettoyage des silences & Pauses de diction",
+  "category_fr": "Rythme & Voix",
+  "summary_fr": "Détecte et réduit les silences excessifs et hésitations dans les pistes de voix pour dynamiser le rythme éditorial.",
+  "intent_fr": "Resserrer les pauses entre phrases à une valeur cible (200 ms à 350 ms) sans couper les queues de résonance ni tronquer les consonnes finales.",
+  "use_when_fr": "Enregistrements vocaux bruts, interviews, narration documentaire dense, podcasts.",
+  "files": {
+    "json": "audio_silence_cleaner.json",
+    "md": "audio_silence_cleaner.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Nettoyage des silences & Pauses de diction' : analyse les plages silencieuses de la piste voix sous le seuil de -40 dB, resserre les pauses supérieures à 450 ms à une durée calibrée de 250 ms en appliquant des micro-fondus de 10 ms aux raccords."
+}

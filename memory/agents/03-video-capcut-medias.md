@@ -79,6 +79,19 @@ Le cas de reprise de la v3 vers la v4 est consigné dans [la mémoire du 18 octo
 
 - Edge TTS est le moteur par défaut pour toutes les auditions et narrations générées. En cas d’erreur réseau, vérifier le service, effectuer au plus une nouvelle tentative Edge TTS si aucune donnée audio n’a encore été reçue, puis signaler l’échec si Edge reste indisponible.
 - **Voix par défaut** : quand rien ne précise la voix, l’agent utilise la voix féminine française Edge TTS `fr-FR-VivienneMultilingualNeural`, c’est-à-dire la clé `female` du catalogue. Ordre de priorité, du plus fort au plus faible : voix demandée par l’utilisateur dans la conversation, voix de l’audition approuvée dans le registre (la narration complète reprend cette voix), voix consignée dans le dossier de production, puis Vivienne. Une voix marquée `rejected` ou `interdit` ne peut jamais devenir un défaut.
+- **Voix strictement interdites (projet actuel et projets futurs)** : suite à la décision explicite de l’utilisateur, les voix `02, 05, 07, 09` sont formellement bannies de toute production actuelle et future :
+  - `02` : Henri (`fr-FR-HenriNeural` / clé `henri`)
+  - `05` : Éloïse (`fr-FR-EloiseNeural`)
+  - `07` : Fabrice (`fr-CH-FabriceNeural`)
+  - `09` : Gérard (`fr-BE-GerardNeural`)
+  Ces quatre voix ne doivent jamais être sélectionnées, proposées en audition, ni synthétisées pour aucun projet.
+- **Voix autorisées et maintenues dans le logiciel** :
+  - `01` · Vivienne (`female` / `fr-FR-VivienneMultilingualNeural`) : voix par défaut (féminine, naturelle, immersive).
+  - `03` · Rémy (`male` / `fr-FR-RemyMultilingualNeural`) : voix masculine de référence (dynamique, claire).
+  - `04` · Denise (`denise` / `fr-FR-DeniseNeural`) : voix féminine posée et radiophonique.
+  - `06` · Ariane (`ariane` / `fr-CH-ArianeNeural`) : voix féminine suisse romande posée.
+  - `08` · Charline (`charline` / `fr-BE-CharlineNeural`) : voix féminine belge posée et fluide.
+  - Paires internationales natives selon la langue détectée ou déclarée.
 - Portée de ce défaut : il vaut pour le français. Pour un texte dont la langue est déclarée ou détectée comme non française, la clé `female` reste le défaut mais se résout à la voix féminine de cette langue; ne jamais forcer Vivienne sur un texte non français, une voix française prononce mal les autres langues. Le propriétaire technique du défaut est unique : `TTS_DEFAULT_VOICE_KEY` dans `tools/tts-voice-catalog.mjs`, repris par les valeurs initiales de l’outil Voix web et du Desktop natif. Aucun script, schéma ni interface ne re-déclare une autre voix par défaut.
 - **Aucune permission à demander pour générer un audio** : dès qu’une tâche a besoin d’un audio (audition ou narration), l’agent lance la synthèse lui-même avec la voix par défaut, sans demander quelle voix utiliser ni attendre une autorisation pour exécuter la génération. Il ne pose une question de voix que si l’utilisateur a exprimé une exigence contraire ou si le dossier documente une autre voix.
 - Cette exemption ne transfère aucune décision à l’agent : la confirmation du texte avant narration complète, la publication `pending` et le choix explicite dans « À écouter et valider » avant la narration complète et avant toute insertion CapCut (portes `status` = `approved` et `continue_allowed` = `true`), et l’autorisation explicite requise pour Kokoro restent dues. Générer sans permission ne veut pas dire approuver à la place de l’utilisateur.

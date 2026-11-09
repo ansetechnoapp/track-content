@@ -1,0 +1,13 @@
+{
+  "id": "framed_card",
+  "name_fr": "Carte encadrée",
+  "category_fr": "Cartouche graphique",
+  "summary_fr": "Isole et structure une citation, un concept ou une note dans un cadre animé élégant.",
+  "intent_fr": "Donner du relief et de l'autorité à une déclaration importante.",
+  "use_when_fr": "Définition, conseil clé, citation marquante ou synthèse d'une idée.",
+  "files": {
+    "json": "framed_card.json",
+    "md": "framed_card.md"
+  },
+  "prompt_template_fr": "Applique le skill motion design 'Carte encadrée' sur ce passage. Crée 2 propositions dans les partitions de la timeline (Partition A fond sombre translucide, Partition B contour accentué)."
+}

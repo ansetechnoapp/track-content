@@ -1,0 +1,13 @@
+{
+  "id": "audio_sfx_placement",
+  "name_fr": "Synchronisation d'effets sonores (SFX)",
+  "category_fr": "Effets & Ponctuation",
+  "summary_fr": "Positionne et aligne des bruitages (whoosh, hit, swoosh, click, pop) sur les apparitions graphiques, transitions et repères du script.",
+  "intent_fr": "Renforcer l'impact visuel et l'attention du spectateur par une ponctuation sonore discrète mais précise, calée à l'image près.",
+  "use_when_fr": "Animations de titrage, apparitions de cartes de données, transitions de plans, coupes franches, révélation d'éléments clés.",
+  "files": {
+    "json": "audio_sfx_placement.json",
+    "md": "audio_sfx_placement.md"
+  },
+  "prompt_template_fr": "Applique le skill 'Synchronisation d'effets sonores (SFX)' : sélectionne ou génère un effet sonore adapté (whoosh, impact doux ou clic graphique) et cale-le exactement au point d'entrée du passage ou de la transition sur la piste SFX, avec un gain calibré entre -16 dB et -22 dB FS."
+}

@@ -4,7 +4,7 @@ use super::{
     Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface, ComparisonTaskState,
     Database, DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
     ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
-    StickmanPlayer, TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer,
+    TrackContentApp, VideoPreviewPlayer, VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer,
     VoiceComparisonPreview, WorkspaceTab, audacity_comparison_ui, builtin_compilation_templates,
     catalog, egui, voice_tts_default_batch_settings, voice_tts_default_settings,
 };
@@ -185,15 +185,9 @@ pub(super) struct ProjectMediaGalleryEntry {
     pub thumbnail: Option<egui::ColorImage>,
 }
 
-pub(super) struct StickmanUiState {
-    pub(super) selected_pose_index: u8,
-    pub(super) selected_stickman_preset: usize,
-    pub(super) pose_texture: Option<(u8, egui::TextureHandle)>,
-    pub(super) stickman_player: StickmanPlayer,
-}
-
 pub(super) struct ArtifactUiState {
     pub(super) io: super::artifact_preview_ui::ArtifactIoState,
+    pub(super) player: VideoPreviewPlayer,
     pub(super) video_preview_name: Option<String>,
     pub(super) video_preview_project_id: String,
     pub(super) video_preview_loading: bool,
@@ -213,7 +207,6 @@ pub(super) struct ArtifactUiState {
     pub(super) audio_preview_error: Option<String>,
     pub(super) audio_preview_notice: Option<String>,
     pub(super) audio_player: crate::audio_preview::AudioPlayer,
-    pub(super) resource_path: Option<String>,
 }
 
 pub(super) struct MediaViewerUiState {
@@ -221,7 +214,7 @@ pub(super) struct MediaViewerUiState {
     pub(super) open: bool,
     pub(super) path: Option<PathBuf>,
     pub(super) image_texture: Option<(PathBuf, egui::TextureHandle)>,
-    pub(super) player: StickmanPlayer,
+    pub(super) player: VideoPreviewPlayer,
     pub(super) video_duration_ms: Option<u64>,
     pub(super) video_duration_rx: Option<Receiver<Result<u64, String>>>,
     pub(super) video_duration_error: Option<String>,
@@ -254,29 +247,6 @@ pub(super) struct ScriptUiState {
 }
 
 pub(super) struct CaptureUiState {
-    pub(super) sources_report: Option<Value>,
-    pub(super) sources_loaded_project_id: String,
-    pub(super) sources_selected_media_id: String,
-    pub(super) sources_loading: bool,
-    pub(super) report: Option<Value>,
-    pub(super) report_path: Option<PathBuf>,
-    pub(super) loaded_run_id: String,
-    pub(super) selected_sheet: usize,
-    pub(super) preview: Option<(usize, egui::TextureHandle)>,
-    pub(super) result_error: Option<String>,
-    pub(super) result_notice: Option<String>,
-    pub(super) report_generation: u64,
-    pub(super) report_context_project_id: String,
-    pub(super) report_context_run_id: String,
-    pub(super) report_context_run_project_id: String,
-    pub(super) report_loading: bool,
-    pub(super) report_load_failed: bool,
-    pub(super) report_registration_failed: bool,
-    pub(super) report_rx: Option<Receiver<super::capture_ui::CaptureReportWorkerMessage>>,
-    pub(super) preview_attempted: Option<(u64, usize, PathBuf)>,
-    pub(super) preview_rx: Option<Receiver<super::capture_ui::CapturePreviewWorkerMessage>>,
-    pub(super) preview_load_failed: bool,
-    pub(super) reveal_rx: Option<Receiver<super::capture_ui::CaptureRevealWorkerMessage>>,
     pub(super) caption_conversion_generation: u64,
     pub(super) caption_conversion_context_project_id: String,
     pub(super) caption_conversion_context_run_id: String,
@@ -321,19 +291,6 @@ pub(super) struct CapCutUiState {
     pub(super) preview_error: Option<String>,
 }
 
-pub(super) struct DynamicTextUiState {
-    pub(super) io: Option<super::dynamic_text_ui::DynamicTextIoState>,
-    pub(super) draft: crate::dynamic_text::Draft,
-    pub(super) loaded_project_id: String,
-    pub(super) error: Option<String>,
-    pub(super) notice: Option<String>,
-    pub(super) artifacts: Vec<ArtifactRecord>,
-    pub(super) quality: String,
-    pub(super) request_path: Option<PathBuf>,
-    pub(super) request_id: String,
-    pub(super) preflight: Option<Value>,
-    pub(super) registered_run_id: String,
-}
 
 pub(super) struct QuizVideoUiState {
     pub(super) io: Option<super::quiz_video_ui::QuizVideoIoState>,
@@ -569,11 +526,15 @@ pub(super) enum EditingStudioCompositionPanel {
     #[default]
     Sequences,
     Media,
+    Skills,
+    Effects,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum EditingStudioCompactCompositionPane {
     Media,
+    Skills,
+    Effects,
     #[default]
     Preview,
     Inspector,
@@ -593,6 +554,7 @@ pub(super) enum EditingStudioView {
     VideoReview,
     Timeline,
     TextAudioWorkshop,
+    AudioWorkshop,
     ScriptVisuals,
 }
 
@@ -855,24 +817,38 @@ pub(super) struct EditingStudioUiState {
     pub(super) library_search: String,
     pub(super) library_drawer_open: bool,
     pub(super) text_audio_compact_panel: Option<TextAudioCompactPanel>,
-    pub(super) text_motion_templates_open: bool,
-    pub(super) text_motion_template_target_touched: bool,
-    pub(super) text_motion_template_id: String,
-    pub(super) text_motion_template_passage_id: Option<String>,
-    pub(super) text_motion_template_token_id: Option<String>,
-    pub(super) text_motion_template_text: String,
-    pub(super) text_motion_template_items: String,
-    pub(super) text_motion_template_start_seconds: f64,
-    pub(super) text_motion_template_duration_seconds: f64,
-    pub(super) text_motion_template_message: Option<String>,
-    pub(super) text_motion_template_preview: Option<TextMotionTemplatePreviewSession>,
+    pub(super) text_motion_skills_open: bool,
+    pub(super) text_motion_skill_expanded: BTreeSet<String>,
+    pub(super) text_motion_skills_deleted: BTreeSet<String>,
+    pub(super) text_motion_skills_loaded: bool,
+    pub(super) text_motion_skill_last_deleted: Option<String>,
+    pub(super) text_motion_skill_guide_open: Option<String>,
+    pub(super) text_motion_skill_copied_notice: Option<String>,
+    pub(super) video_montage_skill_expanded: BTreeSet<String>,
+    pub(super) video_montage_skills_deleted: BTreeSet<String>,
+    pub(super) video_montage_skills_loaded: bool,
+    pub(super) video_montage_skill_last_deleted: Option<String>,
+    pub(super) video_montage_skill_guide_open: Option<String>,
+    pub(super) video_montage_skill_copied_notice: Option<String>,
+    pub(super) video_montage_skill_selected_category: Option<String>,
+    pub(super) audio_skills_open: bool,
+    pub(super) audio_skill_expanded: BTreeSet<String>,
+    pub(super) audio_skills_deleted: BTreeSet<String>,
+    pub(super) audio_skills_loaded: bool,
+    pub(super) audio_skill_last_deleted: Option<String>,
+    pub(super) audio_skill_guide_open: Option<String>,
+    pub(super) audio_skill_copied_notice: Option<String>,
+    pub(super) audio_skill_selected_category: Option<String>,
+    pub(super) audio_skills_width_override: Option<f32>,
     pub(super) text_audio_selected_passage: Option<String>,
     pub(super) text_audio_selected_token: Option<String>,
     pub(super) text_audio_selected_group: Option<String>,
     pub(super) text_audio_ui_project_id: String,
     pub(super) text_audio_timeline_zoom: Option<f32>,
     pub(super) text_audio_timeline_height: Option<f32>,
+    pub(super) text_audio_timeline_drag: Option<TextAudioTimelineDrag>,
     pub(super) text_audio_script_width_override: Option<f32>,
+    pub(super) text_audio_skills_width_override: Option<f32>,
     pub(super) text_audio_inspector_width_override: Option<f32>,
     pub(super) text_audio_recipe: Option<crate::editing_studio::TextRecipe>,
     pub(super) text_audio_recipe_duration_frames: Option<u32>,
@@ -891,7 +867,107 @@ pub(super) struct EditingStudioUiState {
     pub(super) creative_proposal_preview: Option<CreativeProposalPreviewSession>,
     pub(super) creative_proposal_selected: usize,
     pub(super) creative_proposal_discard_confirmation: Option<String>,
+    pub(super) creative_proposal_retain_confirmation: Option<(String, String)>,
     pub(super) creative_proposal_load_rx: Option<Receiver<CreativeProposalLoadMessage>>,
+    pub(super) audio_tts_modal_open: bool,
+    pub(super) audio_tts_text: String,
+    pub(super) audio_tts_language: String,
+    pub(super) audio_tts_voice: String,
+    pub(super) audio_tts_voice_query: String,
+    pub(super) audio_tts_profile: String,
+    pub(super) audio_tts_purpose: String,
+    pub(super) audio_tts_settings: BTreeMap<String, i32>,
+    pub(super) audio_tts_project_id: String,
+    pub(super) audio_tts_request_path: Option<String>,
+    pub(super) audio_tts_request_sha256: String,
+    pub(super) audio_tts_request_id: Option<String>,
+    pub(super) audio_tts_request_text: String,
+    pub(super) audio_tts_status: AudioTtsStatus,
+    pub(super) audio_tts_result_path: Option<String>,
+    pub(super) audio_tts_result_duration_us: Option<i64>,
+    pub(super) audio_tts_result_text: Option<String>,
+    pub(super) audio_tts_result_request_id: Option<String>,
+    pub(super) audio_tts_result_receipt: Option<serde_json::Value>,
+    pub(super) audio_tts_result_approved: bool,
+    pub(super) audio_tts_inserted_clip_id: Option<String>,
+    pub(super) audio_tts_approved_voice: Option<AudioTtsVoiceApproval>,
+    pub(super) audio_tts_approve_requested: bool,
+    pub(super) audio_tts_preview_player: crate::audio_preview::AudioPlayer,
+    pub(super) audio_tts_preview_receiver: Option<Receiver<Result<(PathBuf, crate::audio_preview::PreparedAudioPreview), String>>>,
+    pub(super) audio_tts_preview_source_path: Option<String>,
+    pub(super) audio_tts_preview_loading: bool,
+    pub(super) audio_tts_preview_completed: bool,
+    pub(super) audio_tts_preview_error: Option<String>,
+    pub(super) audio_tts_error: Option<String>,
+    pub(super) audio_tts_notice: Option<String>,
+    pub(super) audio_tts_prepare_requested: bool,
+    pub(super) audio_tts_insert_requested: bool,
+    pub(super) audio_tts_workflow: AudioTtsWorkflow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AudioTtsVoiceApproval {
+    pub(super) project_id: String,
+    pub(super) voice: String,
+    pub(super) language: String,
+    pub(super) profile: String,
+    pub(super) settings: BTreeMap<String, i32>,
+    pub(super) audition_request_id: String,
+}
+
+impl AudioTtsVoiceApproval {
+    pub(super) fn matches(
+        &self,
+        project_id: &str,
+        voice: &str,
+        language: &str,
+        profile: &str,
+        settings: &BTreeMap<String, i32>,
+    ) -> bool {
+        self.project_id == project_id
+            && self.voice == voice
+            && self.language == language
+            && self.profile == profile
+            && &self.settings == settings
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum AudioTtsStatus {
+    #[default]
+    Idle,
+    Preflight,
+    Generating,
+    Ready,
+    Error,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct AudioTtsWorkflow {
+    pub(super) preflight_plan_sent: bool,
+    pub(super) preflight_run_sent: bool,
+    pub(super) generate_plan_sent: bool,
+    pub(super) generate_approval_sent: bool,
+    pub(super) generate_run_sent: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TextAudioTimelineDrag {
+    pub(super) item_id: String,
+    pub(super) row: usize,
+    pub(super) mode: TextAudioTimelineDragMode,
+    pub(super) clip_id: Option<String>,
+    pub(super) passage_id: Option<String>,
+    pub(super) initial_start_us: i64,
+    pub(super) initial_end_us: i64,
+    pub(super) press_origin_x: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum TextAudioTimelineDragMode {
+    Move,
+    TrimStart,
+    TrimEnd,
 }
 
 #[derive(Default)]
@@ -943,17 +1019,6 @@ pub(super) struct CreativeProposalPreviewSession {
     pub(super) run_id: String,
     pub(super) start_us: i64,
     pub(super) end_us: i64,
-    pub(super) playback_composition: crate::editing_studio::Composition,
-}
-
-pub(super) struct TextMotionTemplatePreviewSession {
-    pub(super) project_id: String,
-    pub(super) composition_id: String,
-    pub(super) source_revision: u64,
-    pub(super) source_edit_revision: u64,
-    pub(super) start_us: i64,
-    pub(super) end_us: i64,
-    pub(super) operation: crate::editing_studio::TextAudioEdit,
     pub(super) playback_composition: crate::editing_studio::Composition,
 }
 
@@ -1100,7 +1165,7 @@ impl TrackContentApp {
                     ],
                     active_tab_index: 0,
                     selected_tool_id: "speech".to_owned(),
-                    selected_reference_id: "stickman-mocap".to_owned(),
+                    selected_reference_id: String::new(),
                     module_search: String::new(),
                     module_action_id: String::new(),
                     project_id: String::new(),
@@ -1198,14 +1263,9 @@ impl TrackContentApp {
                     gallery_details_entry: None,
                     gallery_textures: BTreeMap::new(),
                 },
-                stickman: StickmanUiState {
-                    selected_pose_index: 1,
-                    selected_stickman_preset: 0,
-                    pose_texture: None,
-                    stickman_player: StickmanPlayer::default(),
-                },
                 artifacts: ArtifactUiState {
                     io: super::artifact_preview_ui::ArtifactIoState::default(),
+                    player: VideoPreviewPlayer::default(),
                     video_preview_name: None,
                     video_preview_project_id: String::new(),
                     video_preview_loading: false,
@@ -1225,14 +1285,13 @@ impl TrackContentApp {
                     audio_preview_error: None,
                     audio_preview_notice: None,
                     audio_player: crate::audio_preview::AudioPlayer::default(),
-                    resource_path: None,
                 },
                 media_viewer: MediaViewerUiState {
                     io: super::media_viewer_ui::MediaViewerIoState::default(),
                     open: false,
                     path: None,
                     image_texture: None,
-                    player: StickmanPlayer::default(),
+                    player: VideoPreviewPlayer::default(),
                     video_duration_ms: None,
                     video_duration_rx: None,
                     video_duration_error: None,
@@ -1262,29 +1321,6 @@ impl TrackContentApp {
                     next_status_poll: Instant::now(),
                 },
                 capture: CaptureUiState {
-                    sources_report: None,
-                    sources_loaded_project_id: String::new(),
-                    sources_selected_media_id: String::new(),
-                    sources_loading: false,
-                    report: None,
-                    report_path: None,
-                    loaded_run_id: String::new(),
-                    selected_sheet: 0,
-                    preview: None,
-                    result_error: None,
-                    result_notice: None,
-                    report_generation: 0,
-                    report_context_project_id: String::new(),
-                    report_context_run_id: String::new(),
-                    report_context_run_project_id: String::new(),
-                    report_loading: false,
-                    report_load_failed: false,
-                    report_registration_failed: false,
-                    report_rx: None,
-                    preview_attempted: None,
-                    preview_rx: None,
-                    preview_load_failed: false,
-                    reveal_rx: None,
                     caption_conversion_generation: 0,
                     caption_conversion_context_project_id: String::new(),
                     caption_conversion_context_run_id: String::new(),
@@ -1325,19 +1361,6 @@ impl TrackContentApp {
                     preview_paths: None,
                     preview_textures: None,
                     preview_error: None,
-                },
-                dynamic_text: DynamicTextUiState {
-                    io: None,
-                    draft: crate::dynamic_text::Draft::default(),
-                    loaded_project_id: String::new(),
-                    error: None,
-                    notice: None,
-                    artifacts: Vec::new(),
-                    quality: "preview".to_owned(),
-                    request_path: None,
-                    request_id: String::new(),
-                    preflight: None,
-                    registered_run_id: String::new(),
                 },
                 quiz_video: QuizVideoUiState {
                     io: None,
@@ -1626,7 +1649,7 @@ impl TrackContentApp {
                     ],
                     active_tab_index: 0,
                     selected_tool_id: "speech".to_owned(),
-                    selected_reference_id: "stickman-mocap".to_owned(),
+                    selected_reference_id: String::new(),
                     module_search: String::new(),
                     module_action_id: String::new(),
                     project_id: String::new(),
@@ -1724,14 +1747,9 @@ impl TrackContentApp {
                     gallery_details_entry: None,
                     gallery_textures: BTreeMap::new(),
                 },
-                stickman: StickmanUiState {
-                    selected_pose_index: 1,
-                    selected_stickman_preset: 0,
-                    pose_texture: None,
-                    stickman_player: StickmanPlayer::default(),
-                },
                 artifacts: ArtifactUiState {
                     io: super::artifact_preview_ui::ArtifactIoState::default(),
+                    player: VideoPreviewPlayer::default(),
                     video_preview_name: None,
                     video_preview_project_id: String::new(),
                     video_preview_loading: false,
@@ -1751,14 +1769,13 @@ impl TrackContentApp {
                     audio_preview_error: None,
                     audio_preview_notice: None,
                     audio_player: crate::audio_preview::AudioPlayer::default(),
-                    resource_path: None,
                 },
                 media_viewer: MediaViewerUiState {
                     io: super::media_viewer_ui::MediaViewerIoState::default(),
                     open: false,
                     path: None,
                     image_texture: None,
-                    player: StickmanPlayer::default(),
+                    player: VideoPreviewPlayer::default(),
                     video_duration_ms: None,
                     video_duration_rx: None,
                     video_duration_error: None,
@@ -1788,29 +1805,6 @@ impl TrackContentApp {
                     next_status_poll: Instant::now(),
                 },
                 capture: CaptureUiState {
-                    sources_report: None,
-                    sources_loaded_project_id: String::new(),
-                    sources_selected_media_id: String::new(),
-                    sources_loading: false,
-                    report: None,
-                    report_path: None,
-                    loaded_run_id: String::new(),
-                    selected_sheet: 0,
-                    preview: None,
-                    result_error: None,
-                    result_notice: None,
-                    report_generation: 0,
-                    report_context_project_id: String::new(),
-                    report_context_run_id: String::new(),
-                    report_context_run_project_id: String::new(),
-                    report_loading: false,
-                    report_load_failed: false,
-                    report_registration_failed: false,
-                    report_rx: None,
-                    preview_attempted: None,
-                    preview_rx: None,
-                    preview_load_failed: false,
-                    reveal_rx: None,
                     caption_conversion_generation: 0,
                     caption_conversion_context_project_id: String::new(),
                     caption_conversion_context_run_id: String::new(),
@@ -1851,19 +1845,6 @@ impl TrackContentApp {
                     preview_paths: None,
                     preview_textures: None,
                     preview_error: None,
-                },
-                dynamic_text: DynamicTextUiState {
-                    io: None,
-                    draft: crate::dynamic_text::Draft::default(),
-                    loaded_project_id: String::new(),
-                    error: None,
-                    notice: None,
-                    artifacts: Vec::new(),
-                    quality: "preview".to_owned(),
-                    request_path: None,
-                    request_id: String::new(),
-                    preflight: None,
-                    registered_run_id: String::new(),
                 },
                 quiz_video: QuizVideoUiState {
                     io: None,
@@ -2199,6 +2180,54 @@ impl TrackContentApp {
                         )));
                     }
                 }
+                match database.setting_value(
+                    super::editing_studio_skills_ui::TEXT_MOTION_SKILLS_DELETED_KEY,
+                ) {
+                    Ok(Some(value)) => {
+                        if let Ok(deleted) = serde_json::from_value::<BTreeSet<String>>(value) {
+                            app.workspaces.editing_studio_ui.text_motion_skills_deleted = deleted;
+                            app.workspaces.editing_studio_ui.text_motion_skills_loaded = true;
+                        }
+                    }
+                    Ok(None) => {
+                        app.workspaces.editing_studio_ui.text_motion_skills_loaded = true;
+                    }
+                    Err(error) => {
+                        eprintln!("Impossible de lire les cartes motion supprimées : {error}");
+                    }
+                }
+                match database.setting_value(
+                    super::editing_studio_skills_ui::VIDEO_MONTAGE_SKILLS_DELETED_KEY,
+                ) {
+                    Ok(Some(value)) => {
+                        if let Ok(deleted) = serde_json::from_value::<BTreeSet<String>>(value) {
+                            app.workspaces.editing_studio_ui.video_montage_skills_deleted = deleted;
+                            app.workspaces.editing_studio_ui.video_montage_skills_loaded = true;
+                        }
+                    }
+                    Ok(None) => {
+                        app.workspaces.editing_studio_ui.video_montage_skills_loaded = true;
+                    }
+                    Err(error) => {
+                        eprintln!("Impossible de lire les cartes montage vidéo supprimées : {error}");
+                    }
+                }
+                match database.setting_value(
+                    super::editing_studio_skills_ui::AUDIO_SKILLS_DELETED_KEY,
+                ) {
+                    Ok(Some(value)) => {
+                        if let Ok(deleted) = serde_json::from_value::<BTreeSet<String>>(value) {
+                            app.workspaces.editing_studio_ui.audio_skills_deleted = deleted;
+                            app.workspaces.editing_studio_ui.audio_skills_loaded = true;
+                        }
+                    }
+                    Ok(None) => {
+                        app.workspaces.editing_studio_ui.audio_skills_loaded = true;
+                    }
+                    Err(error) => {
+                        eprintln!("Impossible de lire les cartes audio supprimées : {error}");
+                    }
+                }
             }
             Err(error) if app.shell.error.is_none() => app.shell.error = Some(error),
             Err(_) => {}
@@ -2304,6 +2333,8 @@ impl TrackContentApp {
                 | "editing-studio-script-visuals-research"
                 | "editing-studio-text-audio"
                 | "editing-studio-text-audio-compact"
+                | "editing-studio-audio"
+                | "editing-studio-audio-compact"
                 | "editing-studio-frame"
         );
         if matches!(
@@ -2319,6 +2350,8 @@ impl TrackContentApp {
                 | "editing-studio-script-visuals-research"
                 | "editing-studio-text-audio"
                 | "editing-studio-text-audio-compact"
+                | "editing-studio-audio"
+                | "editing-studio-audio-compact"
                 | "editing-studio-frame"
                 | "editing-studio-video"
                 | "editing-studio-timeline"
@@ -2357,6 +2390,8 @@ impl TrackContentApp {
                     | "editing-studio-script-visuals-research"
                     | "editing-studio-text-audio"
                     | "editing-studio-text-audio-compact"
+                    | "editing-studio-audio"
+                    | "editing-studio-audio-compact"
             ) {
                 let project = &app.project_catalog.registry_projects[0];
                 let database = Database::open()?;
@@ -2409,6 +2444,8 @@ impl TrackContentApp {
                 | "editing-studio-script-visuals-research"
                 | "editing-studio-text-audio"
                 | "editing-studio-text-audio-compact"
+                | "editing-studio-audio"
+                | "editing-studio-audio-compact"
                 | "editing-studio-frame"
                 | "editing-studio-video"
                 | "editing-studio-timeline"
@@ -2461,6 +2498,14 @@ impl TrackContentApp {
                 }
                 "editing-studio-text-audio-compact" => {
                     editor_ui.view = EditingStudioView::TextAudioWorkshop;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-audio" => {
+                    editor_ui.view = EditingStudioView::AudioWorkshop;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-audio-compact" => {
+                    editor_ui.view = EditingStudioView::AudioWorkshop;
                     editor_ui.design_board_open = false;
                 }
                 "editing-studio-script-visuals" => {
@@ -2730,10 +2775,75 @@ impl TrackContentApp {
                         workspace.composition.select_clip(Some(clip_id.to_owned()));
                     }
                 }
+                #[cfg(feature = "gui-diagnostics")]
+                if surface == "editing-studio-montage-video"
+                    && std::env::var("TRACK_GUI_STUDIO_SKILLS_FIXTURE").as_deref() == Ok("1")
+                {
+                    editor_ui.composition_panel = EditingStudioCompositionPanel::Skills;
+                    editor_ui.composition_compact_pane =
+                        EditingStudioCompactCompositionPane::Skills;
+                }
+                #[cfg(feature = "gui-diagnostics")]
+                if surface == "editing-studio-montage-video"
+                    && std::env::var("TRACK_GUI_STUDIO_EFFECTS_FIXTURE").as_deref() == Ok("1")
+                {
+                    editor_ui.composition_panel = EditingStudioCompositionPanel::Effects;
+                    editor_ui.composition_compact_pane =
+                        EditingStudioCompactCompositionPane::Effects;
+                    if let Some(composition) = workspace.composition.active.as_mut() {
+                        let video_path = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR")
+                            .map(std::path::PathBuf::from)
+                            .map(|data| {
+                                data.join(
+                                    "editing-studio/gui-fixture/compositions/c0000000-0000-4000-8000-000000000001/assets/video-synthetique.mp4",
+                                )
+                            });
+                        if let Some(path) = video_path.filter(|path| path.is_file())
+                            && let Ok(sha256) = crate::editing_studio::hash_file(&path)
+                        {
+                            if let Some(asset) = composition
+                                .assets
+                                .iter_mut()
+                                .find(|asset| asset.asset_id == "mixed-video")
+                            {
+                                asset.path = path.display().to_string();
+                                asset.sha256 = sha256;
+                            }
+                        }
+                        composition.image_clips.clear();
+                        composition.audio_clips.clear();
+                        for sequence in &mut composition.sequences {
+                            sequence
+                                .clip_ids
+                                .retain(|clip_id| clip_id != "mixed-image-clip");
+                        }
+                        composition
+                            .assets
+                            .retain(|asset| asset.asset_id == "mixed-video");
+                        composition.clip_effects.insert(
+                            "mixed-video-clip".to_owned(),
+                            vec![crate::editing_studio::CompositionClipEffect {
+                                effect_id: "diagnostic-grayscale".to_owned(),
+                                kind: crate::editing_studio::CompositionClipEffectKind::Grayscale,
+                                intensity: 0.85,
+                                enabled: true,
+                            }],
+                        );
+                    }
+                    workspace.composition.mark_changed();
+                    workspace
+                        .composition
+                        .select_clip(Some("mixed-video-clip".to_owned()));
+                    workspace.composition.playhead_us = 1_000_000;
+                    workspace.current_time_seconds = 1.0;
+                }
             }
             if matches!(
                 surface,
-                "editing-studio-text-audio" | "editing-studio-text-audio-compact"
+                "editing-studio-text-audio"
+                    | "editing-studio-text-audio-compact"
+                    | "editing-studio-audio"
+                    | "editing-studio-audio-compact"
             ) {
                 let mut composition = crate::editing_studio::Composition::blank(
                     "gui-fixture",
@@ -2816,6 +2926,7 @@ impl TrackContentApp {
                         placement_notes: "Zone centrale; garder le produit dégagé.".into(),
                         review_state: crate::editing_studio::PassageReviewState::NeedsReview,
                         linked_clip_ids: vec!["fixture-graphic".into()],
+                        source_clip_ids: Vec::new(),
                         tokens: vec![crate::editing_studio::TextToken {
                             token_id: "fixture-token-detail".into(),
                             text: "détail".into(),
@@ -2875,6 +2986,7 @@ impl TrackContentApp {
                                 placement_notes: String::new(),
                                 review_state,
                                 linked_clip_ids: vec!["fixture-graphic".to_owned()],
+                                source_clip_ids: Vec::new(),
                                 tokens,
                                 source_outdated: false,
                                 timeline_outdated: false,
@@ -2985,18 +3097,26 @@ impl TrackContentApp {
                                 crate::editing_studio::PassageReviewState::InProgress,
                                 make_tokens(
                                     "state-token",
-                                    &[("Un", 5_000_000, 7_000_000), ("passage", 7_000_000, 10_000_000)],
+                                    &[
+                                        ("Un", 5_000_000, 7_000_000),
+                                        ("passage", 7_000_000, 10_000_000),
+                                    ],
                                     false,
                                 ),
                             );
-                            in_progress.timing_source = crate::editing_studio::TimingSource::Estimated;
+                            in_progress.timing_source =
+                                crate::editing_studio::TimingSource::Estimated;
                             let mut source_changed = make_passage(
                                 "state-source-changed",
                                 "Une source modifiée.",
                                 10_000_000,
                                 15_000_000,
                                 crate::editing_studio::PassageReviewState::NeedsReview,
-                                make_tokens("source-token", &[("source", 10_000_000, 12_500_000)], false),
+                                make_tokens(
+                                    "source-token",
+                                    &[("source", 10_000_000, 12_500_000)],
+                                    false,
+                                ),
                             );
                             source_changed.source_outdated = true;
                             source_changed.linked_clip_ids = vec!["missing-clip".to_owned()];
@@ -3006,17 +3126,26 @@ impl TrackContentApp {
                                 15_000_000,
                                 20_000_000,
                                 crate::editing_studio::PassageReviewState::NeedsReview,
-                                make_tokens("timeline-token", &[("timeline", 15_000_000, 18_000_000)], false),
+                                make_tokens(
+                                    "timeline-token",
+                                    &[("timeline", 15_000_000, 18_000_000)],
+                                    false,
+                                ),
                             );
                             timeline_changed.timeline_outdated = true;
-                            timeline_changed.timeline_changed_clip_ids = vec!["fixture-graphic".to_owned()];
+                            timeline_changed.timeline_changed_clip_ids =
+                                vec!["fixture-graphic".to_owned()];
                             let mut reviewed = make_passage(
                                 "state-reviewed",
                                 "Un passage revu.",
                                 20_000_000,
                                 25_000_000,
                                 crate::editing_studio::PassageReviewState::Reviewed,
-                                make_tokens("reviewed-token", &[("revu", 20_000_000, 23_000_000)], false),
+                                make_tokens(
+                                    "reviewed-token",
+                                    &[("revu", 20_000_000, 23_000_000)],
+                                    false,
+                                ),
                             );
                             reviewed.timing_source = crate::editing_studio::TimingSource::Imported;
                             composition.text_audio.passages = vec![
@@ -3054,7 +3183,8 @@ impl TrackContentApp {
                             )];
                         }
                         Ok("stress") => {
-                            let long_word = "anticonstitutionnellementextraordinairementproportionnellement";
+                            let long_word =
+                                "anticonstitutionnellementextraordinairementproportionnellement";
                             let repeated = "Une phrase française suffisamment longue pour vérifier le retour à la ligne et la hauteur des passages. ";
                             let script = repeated.repeat(8);
                             composition.text_audio.script = script.clone();
@@ -3114,11 +3244,13 @@ impl TrackContentApp {
                     Some("fixture-graphic".into())
                 };
                 workspace.composition.select_clip(fixture_clip_id);
-                workspace.composition.set_playhead_us(match script_source_scenario.as_str() {
-                    "tiny" => 1_000,
-                    "endpoint" => 30_000_000,
-                    _ => 3_000_000,
-                });
+                workspace
+                    .composition
+                    .set_playhead_us(match script_source_scenario.as_str() {
+                        "tiny" => 1_000,
+                        "endpoint" => 30_000_000,
+                        _ => 3_000_000,
+                    });
                 editor_ui.text_audio_selected_passage = match script_source_scenario.as_str() {
                     "empty" => None,
                     "states" => Some("state-prepare".to_owned()),
@@ -3195,6 +3327,7 @@ impl TrackContentApp {
                         decision: crate::editing_studio::VisualDecision::Unresolved,
                         needs_review: false,
                         timing_needs_review: false,
+                        linked_text_passage_id: None,
                     });
                 document
                     .candidates
@@ -3302,6 +3435,8 @@ impl TrackContentApp {
             | "editing-studio-design"
             | "editing-studio-text-audio"
             | "editing-studio-text-audio-compact"
+            | "editing-studio-audio"
+            | "editing-studio-audio-compact"
             | "editing-studio-script-visuals"
             | "editing-studio-script-visuals-compact"
             | "editing-studio-script-visuals-research"
@@ -3316,10 +3451,6 @@ impl TrackContentApp {
                 app.shell.selected_tool_id = "motion".to_owned();
                 app.workspaces.motion_template_workspace.active = true;
                 Screen::Module
-            }
-            "stickman-mocap" | "stickman-template" => {
-                app.shell.selected_reference_id = surface.to_owned();
-                Screen::Reference
             }
             module if crate::tool_catalog::find_module(module).is_some() => {
                 app.shell.selected_tool_id = module.to_owned();
@@ -3601,7 +3732,7 @@ impl TrackContentApp {
         let workspace = &self.workspaces.editing_studio;
         workspace.frame_index.is_some()
             || workspace.refresh_error.is_some()
-            || workspace.player_error.is_some()
+            || workspace.reader_error().is_some()
             || (!workspace.project_id.is_empty() && workspace.renders.is_empty())
     }
 

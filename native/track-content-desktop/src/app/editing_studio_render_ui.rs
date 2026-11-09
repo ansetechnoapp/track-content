@@ -246,7 +246,7 @@ pub(super) fn reader_ui(
             egui::Color32::from_rgb(168, 183, 181),
         );
     }
-    if selected.is_some() && workspace.player_error.is_some() {
+    if selected.is_some() && workspace.reader_error().is_some() {
         ui.painter().text(
             video_rect.center(),
             egui::Align2::CENTER_CENTER,

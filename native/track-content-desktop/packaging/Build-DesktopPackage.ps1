@@ -30,12 +30,10 @@ if (-not [string]::IsNullOrWhiteSpace($SourceRoot)) {
         if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $sourceFile) -PathType Leaf)) { throw "Snapshot source incomplet : $sourceFile" }
     }
 }
-$requiredBuildAssets = @('public/demos/hyperframes-lab.vtt', 'public/demos/stickman-mocap-5s.json') +
-    @(1..9 | ForEach-Object { 'public/demos/stickman-mocap-5s-poses/pose-{0:d2}.png' -f $_ })
+$requiredBuildAssets = @('public/demos/hyperframes-lab.vtt')
 # Only explicitly declared demo resources belong in the distribution. Other
 # files in public/demos can be user previews or project outputs.
-$optionalVideoAssets = @('public/demos/hyperframes-lab.mp4', 'public/demos/hyperframes-lab.webm',
-    'public/demos/stickman-mocap-5s.mp4')
+$optionalVideoAssets = @('public/demos/hyperframes-lab.mp4', 'public/demos/hyperframes-lab.webm')
 $embeddedBuildAssets = @($requiredBuildAssets)
 foreach ($asset in $requiredBuildAssets) {
     if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $asset) -PathType Leaf)) { throw "Ressource intégrée Rust absente du snapshot source : $asset" }

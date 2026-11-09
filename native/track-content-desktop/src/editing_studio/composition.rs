@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 9;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 10;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
@@ -205,6 +205,54 @@ pub struct ImageClip {
     pub duration_us: i64,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum CompositionClipEffectKind {
+    Grayscale,
+    Sepia,
+    GaussianBlur,
+}
+
+impl CompositionClipEffectKind {
+    pub const ALL: [Self; 3] = [Self::Grayscale, Self::Sepia, Self::GaussianBlur];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grayscale => "Noir et blanc",
+            Self::Sepia => "Sépia",
+            Self::GaussianBlur => "Flou gaussien",
+        }
+    }
+
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::Grayscale | Self::Sepia => "Couleur",
+            Self::GaussianBlur => "Flou",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Grayscale => "Retire la couleur du plan.",
+            Self::Sepia => "Applique une teinte chaude au plan.",
+            Self::GaussianBlur => "Adoucit l’image avec un flou uniforme.",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CompositionClipEffect {
+    pub effect_id: String,
+    pub kind: CompositionClipEffectKind,
+    pub intensity: f32,
+    #[serde(default = "clip_effect_enabled_by_default")]
+    pub enabled: bool,
+}
+
+fn clip_effect_enabled_by_default() -> bool {
+    true
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TextAlignment {
@@ -296,6 +344,9 @@ pub struct Composition {
     /// Missing values preserve the legacy behavior (source audio enabled).
     #[serde(default)]
     pub source_audio_muted_clip_ids: BTreeSet<String>,
+    /// Non-destructive image effects attached to video and still-image clips.
+    #[serde(default)]
+    pub clip_effects: BTreeMap<String, Vec<CompositionClipEffect>>,
     pub video_clips: Vec<VideoClip>,
     #[serde(default)]
     pub image_clips: Vec<ImageClip>,
@@ -674,6 +725,7 @@ impl Composition {
             video_playback_rates: BTreeMap::new(),
             video_fit_modes: BTreeMap::new(),
             source_audio_muted_clip_ids: BTreeSet::new(),
+            clip_effects: BTreeMap::new(),
             video_clips: Vec::new(),
             image_clips: Vec::new(),
             text_clips: Vec::new(),
@@ -836,7 +888,7 @@ impl Composition {
                 // No narrative order is inferred from legacy timeline positions.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 | 5 | 6 | 7 | 8 => {
+            2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => {
                 // `sequences` defaults to empty during serde deserialization. Existing
                 // overlaps, linked groups, and passage references are not enough to
                 // infer a safe narrative ordering. Newer composition fields default
@@ -896,6 +948,7 @@ impl Composition {
             .is_some_and(|track| track.muted)
     }
 
+    #[allow(dead_code)]
     pub fn track_has_clips(&self, track_id: &str) -> bool {
         self.video_clips
             .iter()
@@ -1090,6 +1143,44 @@ impl Composition {
             .any(|clip_id| !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id))
         {
             return Err("Une sourdine audio pointe vers un clip vidéo absent.".into());
+        }
+        let visual_clip_ids = self
+            .video_clips
+            .iter()
+            .map(|clip| clip.clip_id.as_str())
+            .chain(self.image_clips.iter().map(|clip| clip.clip_id.as_str()))
+            .collect::<HashSet<_>>();
+        let mut effect_count = 0_usize;
+        for (clip_id, effects) in &self.clip_effects {
+            if !visual_clip_ids.contains(clip_id.as_str()) {
+                return Err("Un effet pointe vers un clip vidéo ou image absent.".into());
+            }
+            if effects.len() > 16 {
+                return Err("Un clip ne peut pas contenir plus de 16 effets.".into());
+            }
+            effect_count = effect_count.saturating_add(effects.len());
+            if effect_count > MAX_CLIPS {
+                return Err("La composition dépasse la limite de 10 000 effets vidéo.".into());
+            }
+            let mut effect_ids = HashSet::with_capacity(effects.len());
+            let mut effect_kinds = HashSet::with_capacity(effects.len());
+            for effect in effects {
+                if effect.effect_id.trim().is_empty()
+                    || !effect_ids.insert(effect.effect_id.as_str())
+                {
+                    return Err("Chaque effet d’un clip doit avoir un identifiant unique.".into());
+                }
+                if !effect_kinds.insert(effect.kind) {
+                    return Err(
+                        "Un clip ne peut pas contenir deux fois le même type d’effet.".into(),
+                    );
+                }
+                if !effect.intensity.is_finite() || !(0.0..=1.0).contains(&effect.intensity) {
+                    return Err(
+                        "L’intensité d’un effet doit être comprise entre 0 et 100 %.".into(),
+                    );
+                }
+            }
         }
         for clip in &self.video_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
@@ -1700,8 +1791,7 @@ pub fn parse_color(hex: &str) -> Option<[u8; 3]> {
 mod tests {
     use super::{
         AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-        CompositionAssetKind,
-        CompositionSequence, ImageClip, TextAlignment, TextClip, VideoClip,
+        CompositionAssetKind, CompositionSequence, ImageClip, TextAlignment, TextClip, VideoClip,
         composition_canvas_size, composition_frame_rate,
     };
 
@@ -1996,7 +2086,10 @@ mod tests {
 
         assert_eq!(restored.width, 1080);
         assert_eq!(restored.height, 1920);
-        assert_eq!(restored.aspect_ratio, Some(CompositionAspectRatio::Portrait9x16));
+        assert_eq!(
+            restored.aspect_ratio,
+            Some(CompositionAspectRatio::Portrait9x16)
+        );
         assert!(restored.video_fit_modes.is_empty());
         assert!(restored.validate().is_ok());
     }

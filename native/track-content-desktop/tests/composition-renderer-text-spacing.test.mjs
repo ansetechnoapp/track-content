@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const rendererSource = await readFile(
+  new URL('../src/editing_studio/composition-renderer.js', import.meta.url),
+  'utf8',
+);
+const window = {};
+vm.runInNewContext(rendererSource, { window });
+
+test('Pixi text spacing is measured with the following word', () => {
+  const measurements = [];
+  class FakeText {
+    constructor({ text }) {
+      this.text = text;
+      const characters = [...text];
+      this.width = characters.reduce((width, character, index) => {
+        if (!/\s/u.test(character)) return width + 20;
+        const hasTextAfter = characters.slice(index + 1).some((next) => !/\s/u.test(next));
+        return width + (hasTextAfter ? 10 : 0);
+      }, 0);
+      measurements.push(this);
+    }
+
+    destroy() {
+      this.destroyed = true;
+    }
+  }
+
+  const measure = window.TCCompositionRenderer.measureTokenPrefixWidth;
+  assert.equal(measure({ Text: FakeText }, ' ', 'mot.', {}, 80), 10);
+  assert.equal(measure({ Text: FakeText }, '   ', 'mot.', {}, 80), 30);
+  assert.equal(measure({ Text: FakeText }, '', 'mot.', {}, 80), 0);
+  assert.equal(measurements.length, 2);
+  assert.ok(measurements.every((measurement) => measurement.destroyed));
+  assert.match(
+    rendererSource,
+    /measureTokenPrefixWidth\(PIXI, prefixText, segment\.text, prefixStyle, node\.width\)/u,
+    'buildTextRuntime must use the measured separator width for token placement',
+  );
+});
+
+test('Overlapping text clips on the same track only display the latest started clip to avoid collisions', () => {
+  const resolve = window.TCCompositionRenderer.resolveVisibleTextClips;
+  const clipA = { id: 'a', trackIndex: 0, startUs: 1000000, durationUs: 5000000, text: 'Premier texte' };
+  const clipB = { id: 'b', trackIndex: 0, startUs: 2000000, durationUs: 3000000, text: 'Deuxieme texte superpose' };
+  const clipC = { id: 'c', trackIndex: 1, startUs: 1500000, durationUs: 2000000, text: 'Piste distincte' };
+
+  const visible = resolve([clipA, clipB, clipC]);
+  assert.equal(visible.size, 2);
+  assert.ok(!visible.has(clipA), 'Clip A on track 0 should be masked by later clip B');
+  assert.ok(visible.has(clipB), 'Clip B on track 0 should be visible as the latest started');
+  assert.ok(visible.has(clipC), 'Clip C on track 1 should be visible independently');
+});

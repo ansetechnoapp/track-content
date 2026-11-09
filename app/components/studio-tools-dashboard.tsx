@@ -31,7 +31,7 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
     const groups: Array<{ label: string; detail: string; keys: StudioTool[] }> = [
       { label: "Analyser", detail: "Comprendre un rush, classer les médias et préparer les éléments utiles.", keys: ["captures", "speech", "media"] },
       { label: "Préparer l’audio", detail: "Nettoyer la narration, gérer les prises Audacity et préparer des sous-titres exploitables.", keys: ["voice", "audio"] },
-      { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["comparison", "motion", "dynamic-text", "quiz-video", "frame-animation"] },
+      { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["motion", "quiz-video", "frame-animation"] },
       { label: "Différencier", detail: "Identifier les médias réutilisés et produire des variantes locales.", keys: ["visual-variation"] },
       { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation", "vectorize"] },
       { label: "Dossiers et automatisation", detail: "Suivre les projets, copier les prompts et lancer des tâches locales déclarées.", keys: ["dossiers", "scripts"] },

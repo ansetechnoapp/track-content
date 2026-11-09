@@ -1,0 +1,13 @@
+{
+  "id": "sequenced_list",
+  "name_fr": "Liste séquencée",
+  "category_fr": "Infographie & Énumération",
+  "summary_fr": "Révèle une liste de points ou étapes successives synchronisées avec le discours.",
+  "intent_fr": "Hiérarchiser et rythmer une explication pas à pas.",
+  "use_when_fr": "Énumération de 2 à 5 points, étapes d'un procédé, arguments clés.",
+  "files": {
+    "json": "sequenced_list.json",
+    "md": "sequenced_list.md"
+  },
+  "prompt_template_fr": "Applique le skill motion design 'Liste séquencée' sur le passage avec les points énoncés. Répartis l'apparition sur la durée du passage dans la timeline."
+}

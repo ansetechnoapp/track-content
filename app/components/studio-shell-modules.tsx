@@ -12,7 +12,6 @@ const loadContentProductionStudio = () => import("./content-production-studio");
 const loadDolaOperationsDeck = () => import("./dola-operations-deck");
 const loadMotionStudio = () => import("./motion-studio");
 const loadMotionHyperFramesWorkspace = () => import("./motion-hyperframes-workspace");
-const loadDynamicTextWorkspace = () => import("./dynamic-text-workspace");
 const loadQuizVideoWorkspace = () => import("./quiz-video-workspace");
 const loadContentAtlasV4 = () => import("../v4/content-atlas-v4");
 const loadVideoCapture = () => import("./video-capture");
@@ -38,7 +37,6 @@ export const ContentProductionStudio = dynamic(loadContentProductionStudio, { ss
 export const DolaOperationsDeck = dynamic(loadDolaOperationsDeck, { ssr: false, loading: StudioModuleLoading });
 export const MotionStudio = dynamic(loadMotionStudio, { ssr: false, loading: StudioModuleLoading });
 export const MotionHyperFramesWorkspace = dynamic(loadMotionHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });
-export const DynamicTextWorkspace = dynamic(loadDynamicTextWorkspace, { ssr: false, loading: StudioModuleLoading });
 export const QuizVideoWorkspace = dynamic(loadQuizVideoWorkspace, { ssr: false, loading: StudioModuleLoading });
 export const ContentAtlasV4 = dynamic(loadContentAtlasV4, { ssr: false, loading: StudioModuleLoading });
 export const VideoCapture = dynamic(loadVideoCapture, { ssr: false, loading: StudioModuleLoading });

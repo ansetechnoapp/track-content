@@ -381,7 +381,7 @@ impl TrackContentApp {
                             .find(|page| page.id == id)
                     })
                     .map(|page| page.title.to_owned())
-                    .unwrap_or_else(|| "Ressource Stickman".to_owned()),
+                    .unwrap_or_else(|| "Ressource de référence".to_owned()),
                 crate::shell_icons::Icon::Context,
             ),
             Screen::Import => (
@@ -811,8 +811,8 @@ impl TrackContentApp {
             && (self.artifacts.video_preview_loading
                 || self.artifacts.video_preview_error.is_some()
                 || self
-                    .stickman
-                    .stickman_player
+                    .artifacts
+                    .player
                     .external_video_path
                     .as_ref()
                     .is_some_and(|path| path.is_file()))
@@ -1626,10 +1626,27 @@ impl TrackContentApp {
                 ui.close();
             }
             ui.separator();
+            if ui.button("Studio de montage").clicked() {
+                self.navigate_to_primary(Screen::EditingStudio);
+                ui.close();
+            }
             if ui.button("Accueil agents").clicked() {
                 self.navigate_to_primary(Screen::Home);
                 ui.close();
             }
+            if ui.button("Navigateur").clicked() {
+                self.navigate_to_primary(Screen::Browser);
+                ui.close();
+            }
+            if ui.button("Outils web").clicked() {
+                self.navigate_to_primary(Screen::Tools);
+                ui.close();
+            }
+            if ui.button("HyperFrames Studio").clicked() {
+                self.navigate_to_primary(Screen::HyperframesStudio);
+                ui.close();
+            }
+            ui.separator();
             if ui.button("Projets").clicked() {
                 self.navigate_to_primary(Screen::Projects);
                 ui.close();
@@ -1641,6 +1658,10 @@ impl TrackContentApp {
             if ui.button("Opérations et résultats").clicked() {
                 self.shell.screen = Screen::History;
                 self.refresh_operations();
+                ui.close();
+            }
+            if ui.button("Sites et médias").clicked() {
+                self.navigate_to_primary(Screen::Sites);
                 ui.close();
             }
             if ui.button("Scripts agents").clicked() {
@@ -1958,6 +1979,7 @@ impl TrackContentApp {
         let tabs = self.shell.open_tabs.clone();
         let mut close_tab_index = None;
         let mut activate_tab_index = None;
+        let mut open_new_target = None;
         let enabled = self.workspaces.pending_screen_after_tools.is_none();
         ui.add_enabled_ui(enabled, |ui| {
             egui::ScrollArea::horizontal()
@@ -2127,10 +2149,72 @@ impl TrackContentApp {
                                 activate_tab_index = Some(index);
                             }
                         }
+
+                        let add_response = ui.menu_button("+", |ui| {
+                            ui.set_min_width(200.0);
+                            ui.label(
+                                egui::RichText::new("ESPACES PRINCIPAUX")
+                                    .small()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            if ui.button("Studio de montage").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::EditingStudio));
+                                ui.close();
+                            }
+                            if ui.button("Accueil agents").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::Home));
+                                ui.close();
+                            }
+                            if ui.button("Navigateur").clicked() {
+                                open_new_target = Some(WorkspaceTab::browser(BrowserSurface::Navigator));
+                                ui.close();
+                            }
+                            if ui.button("Outils web").clicked() {
+                                open_new_target = Some(WorkspaceTab::browser(BrowserSurface::Tools));
+                                ui.close();
+                            }
+                            if ui.button("HyperFrames Studio").clicked() {
+                                open_new_target = Some(WorkspaceTab::browser(BrowserSurface::HyperframesStudio));
+                                ui.close();
+                            }
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new("VUES DE PRODUCTION")
+                                    .small()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            if ui.button("Projets").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::Projects));
+                                ui.close();
+                            }
+                            if ui.button("Nouvelle production").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::Production));
+                                ui.close();
+                            }
+                            if ui.button("Opérations et résultats").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::History));
+                                ui.close();
+                            }
+                            if ui.button("Sites et médias").clicked() {
+                                open_new_target = Some(WorkspaceTab::for_screen(Screen::Sites));
+                                ui.close();
+                            }
+                            if ui.button("Scripts agents").clicked() {
+                                open_new_target = Some(WorkspaceTab::module("scripts"));
+                                ui.close();
+                            }
+                        });
+                        add_response
+                            .response
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Ouvrir une vue ou un espace de travail");
                     });
                 });
         });
         let mut tools_departure_authorized = false;
+        if let Some(target) = open_new_target {
+            tools_departure_authorized |= self.open_or_focus_tab(target);
+        }
         if let Some(index) = activate_tab_index {
             let surface = self.shell.open_tabs[index].browser_surface;
             tools_departure_authorized |= self.request_tab_activation(index, surface);
@@ -2353,7 +2437,7 @@ impl TrackContentApp {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(egui::RichText::new("Bibliothèque").size(19.0).strong());
-                                ui.small("Modules de production · ressources Stickman");
+                                ui.small("Modules de production · ressources de référence");
                             });
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -2439,7 +2523,7 @@ impl TrackContentApp {
                                 }
                                 if !reference_matches.is_empty() {
                                     ui.separator();
-                                    ui.small("RESSOURCES STICKMAN");
+                                    ui.small("RESSOURCES DE RÉFÉRENCE");
                                 }
                                 for page in &reference_matches {
                                     let selected = self.shell.screen == Screen::Reference
@@ -3003,7 +3087,7 @@ impl TrackContentApp {
             Screen::History => "Opérations et résultats",
             Screen::Projects => "Projets",
             Screen::Module => "Module de production",
-            Screen::Reference => "Ressource Stickman",
+            Screen::Reference => "Ressource de référence",
             Screen::Import => "Importer les projets",
         }
     }
@@ -3147,5 +3231,37 @@ mod layout_preferences_save_policy_tests {
         assert_eq!(layout_save_retry_delay(1), Duration::from_secs(2));
         assert_eq!(layout_save_retry_delay(2), Duration::from_secs(4));
         assert_eq!(layout_save_retry_delay(8), Duration::from_secs(60));
+    }
+}
+
+#[cfg(test)]
+mod navigation_workspace_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_destinations_produce_valid_tabs() {
+        let screens = [
+            Screen::EditingStudio,
+            Screen::Home,
+            Screen::Projects,
+            Screen::Production,
+            Screen::History,
+            Screen::Sites,
+            Screen::Tools,
+            Screen::HyperframesStudio,
+        ];
+        for screen in screens {
+            let tab = WorkspaceTab::for_screen(screen);
+            assert!(matches!(
+                tab.screen,
+                Screen::EditingStudio
+                    | Screen::Home
+                    | Screen::Projects
+                    | Screen::Production
+                    | Screen::History
+                    | Screen::Sites
+                    | Screen::Browser
+            ));
+        }
     }
 }

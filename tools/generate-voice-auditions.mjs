@@ -3,14 +3,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { countTtsWords } from "./tts-text-audit.mjs";
-import { TTS_DEFAULT_VOICE_KEY, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
+import { TTS_DEFAULT_VOICE_KEY, TTS_FORBIDDEN_VOICE_KEYS, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const SPEECH_SERVER = "http://127.0.0.1:8789";
 const ARTIFACT_SERVER = "http://127.0.0.1:8788/api/tools/artifacts";
 const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
 const MAX_SAMPLE_CHARACTERS = 20_000;
-const VOICES = [...TTS_VOICE_KEYS];
+const VOICES = [...TTS_VOICE_KEYS].filter((v) => !TTS_FORBIDDEN_VOICE_KEYS?.has(v));
 const PROFILES = {
   natural: { rate: 2, pitch: 0, volume: 0, bass: 0, presence: 0, brilliance: 0 },
   warm: { rate: 0, pitch: -4, volume: 0, bass: 3, presence: -1, brilliance: -2 },

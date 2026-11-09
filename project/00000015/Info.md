@@ -9,7 +9,7 @@
 - Titre CapCut vérifié : `Les mots prennent le rythme`
 - État de la liaison : Studio ↔ CapCut vérifiée; création locale par script
 - Date de liaison connue : 2026-11-05T13:01:38.081Z
-- Dernier contrôle : 2026-11-05
+- Dernier contrôle : 2026-11-06
 
 ## Production
 

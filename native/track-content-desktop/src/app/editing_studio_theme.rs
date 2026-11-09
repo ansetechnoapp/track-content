@@ -66,6 +66,7 @@ pub(super) const TEXT_TITLE: f32 = 15.0;
 pub(super) const TEXT_PANEL_TITLE: f32 = 12.5;
 pub(super) const TEXT_BODY: f32 = 13.0;
 pub(super) const TEXT_SMALL: f32 = 11.0;
+pub(super) const TEXT_TINY: f32 = 10.0;
 pub(super) const TEXT_MONO: f32 = 11.0;
 
 const UI_FAMILY_NAME: &str = "studio-ui";

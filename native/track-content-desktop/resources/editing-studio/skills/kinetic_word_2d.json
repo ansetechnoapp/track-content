@@ -1,0 +1,13 @@
+{
+  "id": "kinetic_word_2d",
+  "name_fr": "Mot cinétique 2D",
+  "category_fr": "Typographie cinétique",
+  "summary_fr": "Révèle une phrase et accentue un mot fort avec pulsation et contraste.",
+  "intent_fr": "Faire sentir une idée clé ou une émotion sans couvrir l’image principale.",
+  "use_when_fr": "Accroche narrative, mot de rupture ou punchline courte dont le rythme sert le message.",
+  "files": {
+    "json": "kinetic_word_2d.json",
+    "md": "kinetic_word_2d.md"
+  },
+  "prompt_template_fr": "Applique le skill motion design 'Mot cinétique 2D' sur le passage sélectionné. Propose 2 variations dans les partitions de la timeline (Partition A et Partition B)."
+}

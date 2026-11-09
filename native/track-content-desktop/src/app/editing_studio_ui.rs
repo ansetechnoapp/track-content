@@ -72,10 +72,10 @@ pub(super) fn studio_navigation_is_inline(
 ) -> bool {
     #[cfg(windows)]
     {
-        let threshold = if editor_ui.view == super::app_state::EditingStudioView::MontageVideo {
-            MONTAGE_VIDEO_SINGLE_ROW_MIN_WIDTH
-        } else {
-            MERGED_TOOLBAR_SINGLE_ROW_MIN_WIDTH
+        let threshold = match editor_ui.view {
+            super::app_state::EditingStudioView::MontageVideo => MONTAGE_VIDEO_SINGLE_ROW_MIN_WIDTH,
+            super::app_state::EditingStudioView::ScriptVisuals => 1060.0,
+            _ => MERGED_TOOLBAR_SINGLE_ROW_MIN_WIDTH,
         };
         ui.available_width() >= threshold
             && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(
@@ -125,6 +125,7 @@ impl TrackContentApp {
                 return (None, false);
             }
         }
+        self.process_audio_tts_requests(ctx);
         let studio_content_rect = ui.max_rect();
         install_fonts(ctx);
         let central_panel_rect =
@@ -151,6 +152,7 @@ impl TrackContentApp {
                 super::app_state::EditingStudioView::MontageVideo
                     | super::app_state::EditingStudioView::Timeline
                     | super::app_state::EditingStudioView::TextAudioWorkshop
+                    | super::app_state::EditingStudioView::AudioWorkshop
             );
         if workspace.composition_preview_active != composition_preview_active {
             workspace.player_error = None;
@@ -196,6 +198,7 @@ impl TrackContentApp {
             super::app_state::EditingStudioView::MontageVideo
                 | super::app_state::EditingStudioView::Timeline
                 | super::app_state::EditingStudioView::TextAudioWorkshop
+                | super::app_state::EditingStudioView::AudioWorkshop
         );
         #[cfg(not(windows))]
         let subtitle = match editor_ui.view {
@@ -204,7 +207,10 @@ impl TrackContentApp {
             }
             super::app_state::EditingStudioView::Timeline => "Montage vidéo · timeline",
             super::app_state::EditingStudioView::TextAudioWorkshop => {
-                "Texte & audio · atelier de narration, mouvement et son"
+                "Texte · atelier de narration et mouvement"
+            }
+            super::app_state::EditingStudioView::AudioWorkshop => {
+                "Audio · sources · mixage · ancres · pauses"
             }
             _ if workspace.current_version().is_some() => "Espace de travail · rendu sélectionné",
             _ => "Espace de travail · aucun rendu sélectionné",
@@ -423,8 +429,19 @@ impl TrackContentApp {
         super::editing_studio_render_ui::edit_history_window(ctx, workspace);
         workspace.refresh(false);
         workspace.poll_review_reads(ctx);
-        let popup_open =
-            project_picker_open || editor_ui.library_drawer_open || editor_ui.design_board_open;
+        let popup_open = project_picker_open
+            || editor_ui.library_drawer_open
+            || editor_ui.design_board_open
+            || editor_ui.text_motion_skill_guide_open.is_some()
+            || editor_ui.video_montage_skill_guide_open.is_some()
+            || editor_ui.audio_skill_guide_open.is_some()
+            || editor_ui.audio_tts_modal_open
+            || workspace.batch_dialog_open
+            || workspace.import_dialog_open
+            || workspace.info_dialog_version.is_some()
+            || workspace.history_comment_id.is_some()
+            || self.shell.primary_section_popup_open
+            || self.shell.active_project_selector_popup_open;
         self.flush_studio_draft();
         if self.shell.layout_preferences.panel_visible {
             let right_margin = egui::Rect::from_min_max(
@@ -494,6 +511,7 @@ impl TrackContentApp {
                         super::app_state::EditingStudioView::MontageVideo
                             | super::app_state::EditingStudioView::Timeline
                             | super::app_state::EditingStudioView::TextAudioWorkshop
+                            | super::app_state::EditingStudioView::AudioWorkshop
                     )
             };
             if composition_preview_active && matches!(action, StudioAction::PlayPause) {
@@ -503,6 +521,916 @@ impl TrackContentApp {
                 apply_studio_action(&mut self.workspaces.editing_studio, action);
             }
             ctx.request_repaint();
+        }
+    }
+
+    fn process_audio_tts_requests(&mut self, ctx: &egui::Context) {
+        use super::app_state::AudioTtsStatus;
+
+        self.poll_voice_io(ctx);
+        self.poll_voice_result_io(ctx);
+
+        if !self.scripts.catalog_requested {
+            self.scripts.catalog_requested = true;
+            self.send_script_request("scripts.catalog", "catalog", serde_json::json!({}));
+        }
+
+        if std::mem::take(&mut self.workspaces.editing_studio_ui.audio_tts_prepare_requested) {
+            let project_id = self.shell.project_id.clone();
+            let (request_project_id, purpose, text, language, voice, profile, settings) = {
+                let editor = &self.workspaces.editing_studio_ui;
+                (
+                    editor.audio_tts_project_id.clone(),
+                    editor.audio_tts_purpose.clone(),
+                    editor.audio_tts_request_text.clone(),
+                    editor.audio_tts_language.clone(),
+                    editor.audio_tts_voice.clone(),
+                    editor.audio_tts_profile.clone(),
+                    if editor.audio_tts_settings.is_empty() {
+                        super::voice_tts_profile_settings(&editor.audio_tts_profile)
+                    } else {
+                        editor.audio_tts_settings.clone()
+                    },
+                )
+            };
+            if project_id != request_project_id {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_prepare_requested = true;
+                editor.audio_tts_notice = Some(
+                    "Reviens au projet qui a lancé cette demande pour poursuivre la génération.".to_owned(),
+                );
+                return;
+            }
+            match self.ensure_voice_tts_loaded() {
+                Ok(true) => {}
+                Ok(false) => {
+                    let editor = &mut self.workspaces.editing_studio_ui;
+                    editor.audio_tts_prepare_requested = true;
+                    editor.audio_tts_status = AudioTtsStatus::Preflight;
+                    editor.audio_tts_notice = Some(
+                        "Chargement de l’historique et des validations vocales du projet…".to_owned(),
+                    );
+                    return;
+                }
+                Err(error) => {
+                    let editor = &mut self.workspaces.editing_studio_ui;
+                    editor.audio_tts_status = AudioTtsStatus::Error;
+                    editor.audio_tts_error = Some(error);
+                    return;
+                }
+            }
+
+            let approved_voice = self
+                .workspaces
+                .editing_studio_ui
+                .audio_tts_approved_voice
+                .as_ref();
+            if purpose == "narration"
+                && !approved_voice.is_some_and(|approval| {
+                    approval.matches(&project_id, &voice, &language, &profile, &settings)
+                        && self.voice.tts_approved_audition_request_id.as_deref()
+                            == Some(approval.audition_request_id.as_str())
+                        && self.voice.tts_approved_signature.is_some()
+                })
+            {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_status = AudioTtsStatus::Error;
+                editor.audio_tts_error = Some(
+                    "La narration complète exige l’audition validée de cette voix, de cette langue et de ce profil.".to_owned(),
+                );
+                return;
+            }
+
+            {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_error = None;
+                editor.audio_tts_notice = None;
+                editor.audio_tts_request_path = None;
+                editor.audio_tts_request_id = None;
+                editor.audio_tts_request_sha256.clear();
+                editor.audio_tts_result_path = None;
+                editor.audio_tts_result_duration_us = None;
+                editor.audio_tts_result_text = None;
+                editor.audio_tts_result_request_id = None;
+                editor.audio_tts_result_receipt = None;
+                editor.audio_tts_result_approved = false;
+                editor.audio_tts_inserted_clip_id = None;
+                editor.audio_tts_preview_source_path = None;
+                editor.audio_tts_workflow = Default::default();
+            }
+            self.voice.tts_text = text;
+            self.voice.tts_language = language;
+            self.voice.tts_voice = voice;
+            self.voice.tts_profile = profile;
+            self.voice.tts_purpose = purpose.clone();
+            self.voice.tts_batch_mode = false;
+            self.voice.tts_settings = settings;
+            self.voice.tts_request_path = None;
+            self.voice.tts_request_id.clear();
+            self.voice.tts_request_sha256.clear();
+            self.voice.tts_request_stale = true;
+            self.voice.tts_preflight = None;
+            self.voice.tts_result = None;
+            self.voice.tts_audition_result = None;
+            self.voice.tts_error = None;
+            if purpose == "audition" {
+                self.voice.tts_approved_signature = None;
+                self.voice.tts_approved_audition_request_id = None;
+                self.workspaces.editing_studio_ui.audio_tts_approved_voice = None;
+            }
+            self.prepare_voice_tts_request();
+            if let Some(err) = self.voice.tts_error.clone() {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_status = AudioTtsStatus::Error;
+                editor.audio_tts_error = Some(err);
+            } else {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_status = AudioTtsStatus::Preflight;
+                editor.audio_tts_error = None;
+            }
+        }
+
+        if std::mem::take(&mut self.workspaces.editing_studio_ui.audio_tts_approve_requested) {
+            let (project_id, request_id, purpose, voice, language, profile, text) = {
+                let editor = &self.workspaces.editing_studio_ui;
+                (
+                    editor.audio_tts_project_id.clone(),
+                    editor.audio_tts_result_request_id.clone(),
+                    editor.audio_tts_purpose.clone(),
+                    editor.audio_tts_voice.clone(),
+                    editor.audio_tts_language.clone(),
+                    editor.audio_tts_profile.clone(),
+                    editor.audio_tts_result_text.clone().unwrap_or_default(),
+                )
+            };
+            if self.workspaces.editing_studio_ui.audio_tts_status != AudioTtsStatus::Ready
+                || self.shell.project_id != project_id
+                || !self.workspaces.editing_studio_ui.audio_tts_preview_completed
+            {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_error = Some(
+                    "La validation exige la lecture complète du résultat dans son projet d’origine.".to_owned(),
+                );
+            } else if purpose == "audition" {
+                let audition = request_id.as_deref().and_then(|request_id| {
+                    self.voice
+                        .tts_audition_history
+                        .iter()
+                        .find(|audition| {
+                            audition.get("requestId").and_then(serde_json::Value::as_str)
+                                == Some(request_id)
+                        })
+                        .cloned()
+                        .or_else(|| {
+                            self.workspaces
+                                .editing_studio_ui
+                                .audio_tts_result_receipt
+                                .as_ref()
+                                .filter(|r| {
+                                    r.get("requestId").and_then(serde_json::Value::as_str)
+                                        == Some(request_id)
+                                })
+                                .cloned()
+                        })
+                });
+                if let Some(audition) = audition {
+                    self.approve_voice_tts_audition(&audition);
+                    if self.voice.tts_approved_audition_request_id.as_deref()
+                        == request_id.as_deref()
+                        && let Some(request_id) = request_id
+                    {
+                        let resolved_language = audition
+                            .get("language")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|language| matches!(*language, "fr" | "en" | "es" | "it" | "de" | "pt"))
+                            .unwrap_or(language.as_str())
+                            .to_owned();
+                        let editor = &mut self.workspaces.editing_studio_ui;
+                        if editor.audio_tts_language == "auto" {
+                            editor.audio_tts_language = resolved_language.clone();
+                        }
+                        editor.audio_tts_approved_voice = Some(
+                            super::app_state::AudioTtsVoiceApproval {
+                                project_id,
+                                voice,
+                                language: if language == "auto" { resolved_language } else { language },
+                                profile,
+                                settings: self.voice.tts_settings.clone(),
+                                audition_request_id: request_id,
+                            },
+                        );
+                        editor.audio_tts_result_approved = true;
+                        editor.audio_tts_error = None;
+                        editor.audio_tts_notice = Some(
+                            "Audition écoutée et validée. La narration complète est maintenant disponible.".to_owned(),
+                        );
+                    }
+                } else {
+                    let editor = &mut self.workspaces.editing_studio_ui;
+                    editor.audio_tts_error = Some(
+                        "L’audition n’est pas encore enregistrée et validée dans l’historique du projet. Réessaie dans un instant.".to_owned(),
+                    );
+                }
+            } else {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_result_approved = true;
+                editor.audio_tts_error = None;
+                editor.audio_tts_notice = Some(
+                    format!("Narration vérifiée et validée pour insertion · {} caractères.", text.chars().count()),
+                );
+            }
+        }
+
+        if std::mem::take(&mut self.workspaces.editing_studio_ui.audio_tts_insert_requested) {
+            self.insert_audio_tts_into_timeline();
+        }
+
+        let editor_status = self.workspaces.editing_studio_ui.audio_tts_status.clone();
+        let workflow = self.workspaces.editing_studio_ui.audio_tts_workflow.clone();
+
+        match editor_status {
+            AudioTtsStatus::Preflight => {
+                if self
+                    .workspaces
+                    .editing_studio_ui
+                    .audio_tts_request_path
+                    .is_none()
+                    && let Some(path) = self.voice.tts_request_path.as_ref()
+                {
+                    if !self.voice.tts_request_stale
+                        && !self.voice.tts_request_id.is_empty()
+                        && self.voice.tts_request_sha256.len() == 64
+                    {
+                        let editor = &mut self.workspaces.editing_studio_ui;
+                        editor.audio_tts_request_path = Some(path.display().to_string());
+                        editor.audio_tts_request_id = Some(self.voice.tts_request_id.clone());
+                        editor.audio_tts_request_sha256 = self.voice.tts_request_sha256.clone();
+                    } else if self.voice.tts_error.is_some() {
+                        let editor = &mut self.workspaces.editing_studio_ui;
+                        editor.audio_tts_status = AudioTtsStatus::Error;
+                        editor.audio_tts_error = self.voice.tts_error.clone();
+                    }
+                }
+                if !workflow.preflight_plan_sent
+                    && self.workspaces.editing_studio_ui.audio_tts_request_path.is_some()
+                    && self.voice.tts_preflight.is_none()
+                {
+                    self.launch_audio_tts_preflight_plan();
+                } else if workflow.preflight_plan_sent
+                    && !workflow.preflight_run_sent
+                    && self.audio_tts_preflight_plan_ready()
+                {
+                    self.launch_audio_tts_preflight_run();
+                } else if workflow.preflight_run_sent {
+                    self.consume_audio_tts_preflight_result();
+                }
+            }
+            AudioTtsStatus::Generating => {
+                if !workflow.generate_plan_sent {
+                    self.launch_audio_tts_generate_plan();
+                } else if workflow.generate_plan_sent
+                    && !workflow.generate_approval_sent
+                    && !workflow.generate_run_sent
+                    && self.audio_tts_generate_plan_ready()
+                {
+                    if self.script_requires_approval() {
+                        self.launch_audio_tts_generate_approval();
+                    } else {
+                        self.launch_audio_tts_generate_run();
+                    }
+                } else if workflow.generate_approval_sent
+                    && !workflow.generate_run_sent
+                    && self.audio_tts_generate_approval_ready()
+                {
+                    let editor = &mut self.workspaces.editing_studio_ui;
+                    editor.audio_tts_workflow.generate_run_sent = true;
+                    editor.audio_tts_workflow.generate_approval_sent = false;
+                } else if workflow.generate_run_sent {
+                    self.consume_audio_tts_generate_result();
+                }
+            }
+            _ => {}
+        }
+
+        let workflow = self.workspaces.editing_studio_ui.audio_tts_workflow.clone();
+        if workflow.generate_approval_sent
+            && !workflow.generate_run_sent
+            && self.scripts.pending_approval.is_none()
+            && !self.audio_tts_generate_approval_ready()
+        {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(
+                self.shell
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "La confirmation Desktop a été annulée.".to_owned()),
+            );
+        }
+
+        if matches!(
+            self.workspaces.editing_studio_ui.audio_tts_status,
+            AudioTtsStatus::Preflight | AudioTtsStatus::Generating
+        ) {
+            ctx.request_repaint_after(Duration::from_millis(80));
+        }
+    }
+
+    fn launch_audio_tts_preflight_plan(&mut self) {
+        let Some(request_path) = self
+            .workspaces
+            .editing_studio_ui
+            .audio_tts_request_path
+            .clone()
+        else {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some("Le chemin de la demande TTS est absent.".to_owned());
+            return;
+        };
+        let request_sha256 = self
+            .workspaces
+            .editing_studio_ui
+            .audio_tts_request_sha256
+            .clone();
+        if self.shell.project_id != self.workspaces.editing_studio_ui.audio_tts_project_id {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some("Le projet actif ne correspond plus à cette demande vocale.".to_owned());
+            return;
+        }
+        self.shell.module_action_id = "audio.tts-preflight".to_owned();
+        self.scripts.selected_id = "audio.tts-preflight".to_owned();
+        self.scripts.inputs.clear();
+        self.scripts
+            .inputs
+            .insert("requestPath".to_owned(), request_path.clone());
+        self.scripts
+            .inputs
+            .insert("requestSha256".to_owned(), request_sha256);
+        self.scripts.plan = None;
+        self.scripts.plan_pending = self.scripts.bridge.is_some();
+        self.scripts.plan_project_id = self.shell.project_id.clone();
+        self.clear_pending_script_approval();
+        self.scripts.stage = 1;
+        let inputs = self.scripts_inputs_json();
+        let project_id = if self.shell.project_id.is_empty() {
+            "desktop-global".to_owned()
+        } else {
+            self.shell.project_id.clone()
+        };
+        let sent = self.send_script_request(
+            "scripts.plan",
+            "plan",
+            serde_json::json!({
+                "script_id": "audio.tts-preflight",
+                "project_id": project_id,
+                "inputs": inputs,
+            }),
+        );
+        if sent {
+            self.workspaces.editing_studio_ui.audio_tts_workflow.preflight_plan_sent = true;
+        } else {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(
+                self.shell.error.clone().unwrap_or_else(|| "Le précontrôle n’a pas pu démarrer.".to_owned()),
+            );
+        }
+    }
+
+    fn audio_tts_preflight_plan_ready(&self) -> bool {
+        self.scripts
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.pointer("/script/id").and_then(|v| v.as_str()) == Some("audio.tts-preflight"))
+            && self.script_plan_matches_selection()
+    }
+
+    fn launch_audio_tts_preflight_run(&mut self) {
+        self.scripts.run = None;
+        self.scripts.stage = 3;
+        let inputs = self.scripts_inputs_json();
+        let project_id = if self.shell.project_id.is_empty() {
+            "desktop-global".to_owned()
+        } else {
+            self.shell.project_id.clone()
+        };
+        let sent = self.send_script_request(
+            "scripts.run",
+            "run",
+            serde_json::json!({
+                "script_id": "audio.tts-preflight",
+                "project_id": project_id,
+                "inputs": inputs,
+            }),
+        );
+        if sent {
+            self.workspaces.editing_studio_ui.audio_tts_workflow.preflight_run_sent = true;
+        } else {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(
+                self.shell.error.clone().unwrap_or_else(|| "Le précontrôle n’a pas été envoyé.".to_owned()),
+            );
+        }
+    }
+
+    fn consume_audio_tts_preflight_result(&mut self) {
+        use super::app_state::AudioTtsStatus;
+
+        let Some(run) = self.scripts.run.as_ref() else {
+            return;
+        };
+        let script_id = run
+            .get("scriptId")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let status = run
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let (project_id, request_path, request_sha256, request_id, purpose) = {
+            let editor = &self.workspaces.editing_studio_ui;
+            (
+                editor.audio_tts_project_id.clone(),
+                editor.audio_tts_request_path.clone(),
+                editor.audio_tts_request_sha256.clone(),
+                editor.audio_tts_request_id.clone(),
+                editor.audio_tts_purpose.clone(),
+            )
+        };
+        if script_id != "audio.tts-preflight"
+            || run.get("projectId").and_then(serde_json::Value::as_str)
+                != Some(project_id.as_str())
+            || run.pointer("/inputs/requestPath").and_then(serde_json::Value::as_str)
+                != request_path.as_deref()
+            || run.pointer("/inputs/requestSha256").and_then(serde_json::Value::as_str)
+                != Some(request_sha256.as_str())
+        {
+            return;
+        }
+        match status.as_str() {
+            "completed" | "succeeded" => {
+                let preflight = self.voice.tts_preflight.as_ref().filter(|preflight| {
+                    preflight.get("projectId").and_then(serde_json::Value::as_str)
+                        == Some(project_id.as_str())
+                        && preflight.get("requestId").and_then(serde_json::Value::as_str)
+                            == request_id.as_deref()
+                        && preflight.get("requestSha256").and_then(serde_json::Value::as_str)
+                            == Some(request_sha256.as_str())
+                        && preflight.get("purpose").and_then(serde_json::Value::as_str)
+                            == Some(purpose.as_str())
+                });
+                if preflight.is_none() && self.voice.tts_error.is_none() {
+                    self.workspaces.editing_studio_ui.audio_tts_notice = Some(
+                        "Validation du reçu de précontrôle en cours…".to_owned(),
+                    );
+                    return;
+                }
+                let ready = preflight
+                    .and_then(|p| p.get("ready").and_then(serde_json::Value::as_bool))
+                    .unwrap_or(false);
+                if ready {
+                    let editor = &mut self.workspaces.editing_studio_ui;
+                    editor.audio_tts_status = AudioTtsStatus::Generating;
+                    editor.audio_tts_notice = None;
+                    editor.audio_tts_workflow = Default::default();
+                } else {
+                    let editor = &mut self.workspaces.editing_studio_ui;
+                    editor.audio_tts_status = AudioTtsStatus::Error;
+                    editor.audio_tts_notice = None;
+                    editor.audio_tts_error = Some(self.voice.tts_error.clone().unwrap_or_else(|| {
+                        "Le précontrôle Edge TTS n’a pas validé cette demande.".to_owned()
+                    }));
+                }
+            }
+            "cancelled" => {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_status = AudioTtsStatus::Idle;
+                editor.audio_tts_notice = Some("Précontrôle annulé.".to_owned());
+            }
+            "failed" | "error" => {
+                let run_error = run
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_status = AudioTtsStatus::Error;
+                editor.audio_tts_notice = None;
+                editor.audio_tts_error = Some(
+                    self.voice
+                        .tts_error
+                        .clone()
+                        .or(run_error)
+                        .unwrap_or_else(|| "Le précontrôle a échoué.".to_owned()),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn launch_audio_tts_generate_plan(&mut self) {
+        let (project_id, request_path, request_sha256, request_id, purpose, text, language, voice, profile, settings) = {
+            let editor = &self.workspaces.editing_studio_ui;
+            (
+                editor.audio_tts_project_id.clone(),
+                editor.audio_tts_request_path.clone(),
+                editor.audio_tts_request_sha256.clone(),
+                editor.audio_tts_request_id.clone(),
+                editor.audio_tts_purpose.clone(),
+                editor.audio_tts_request_text.clone(),
+                editor.audio_tts_language.clone(),
+                editor.audio_tts_voice.clone(),
+                editor.audio_tts_profile.clone(),
+                if editor.audio_tts_settings.is_empty() {
+                    super::voice_tts_profile_settings(&editor.audio_tts_profile)
+                } else {
+                    editor.audio_tts_settings.clone()
+                },
+            )
+        };
+        let request_matches_voice_state = request_path.as_ref().is_some_and(|path| {
+            self.voice.tts_request_path.as_ref().is_some_and(|voice_path| {
+                voice_path.to_string_lossy().as_ref() == path
+            })
+        }) && self.voice.tts_request_id == request_id.clone().unwrap_or_default()
+            && self.voice.tts_request_sha256 == request_sha256
+            && self.voice.tts_text == text
+            && self.voice.tts_purpose == purpose
+            && self.voice.tts_language == language
+            && self.voice.tts_voice == voice
+            && self.voice.tts_profile == profile
+            && self.voice.tts_settings == settings;
+        if project_id != self.shell.project_id || !request_matches_voice_state {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(
+                "La demande TTS ou le projet a changé depuis le précontrôle. Recommence le précontrôle.".to_owned(),
+            );
+            return;
+        }
+        self.prepare_voice_tts_generation();
+        if let Some(err) = self.voice.tts_error.clone() {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(err);
+            return;
+        }
+        let Some(request_path) = request_path else {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error =
+                Some("Le chemin de la demande vocale est absent.".to_owned());
+            return;
+        };
+        self.shell.module_action_id = "audio.tts-generate".to_owned();
+        self.scripts.selected_id = "audio.tts-generate".to_owned();
+        self.scripts.inputs.clear();
+        self.scripts
+            .inputs
+            .insert("requestPath".to_owned(), request_path);
+        self.scripts
+            .inputs
+            .insert("requestSha256".to_owned(), request_sha256);
+        self.scripts.plan = None;
+        self.scripts.plan_pending = self.scripts.bridge.is_some();
+        self.scripts.plan_project_id = self.shell.project_id.clone();
+        self.clear_pending_script_approval();
+        self.scripts.stage = 1;
+        let inputs = self.scripts_inputs_json();
+        let project_id = if self.shell.project_id.is_empty() {
+            "desktop-global".to_owned()
+        } else {
+            self.shell.project_id.clone()
+        };
+        let sent = self.send_script_request(
+            "scripts.plan",
+            "plan",
+            serde_json::json!({
+                "script_id": "audio.tts-generate",
+                "project_id": project_id,
+                "inputs": inputs,
+            }),
+        );
+        if sent {
+            self.workspaces.editing_studio_ui.audio_tts_workflow.generate_plan_sent = true;
+        } else {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(
+                self.shell.error.clone().unwrap_or_else(|| "Le plan TTS n’a pas pu démarrer.".to_owned()),
+            );
+        }
+    }
+
+    fn audio_tts_generate_plan_ready(&self) -> bool {
+        self.scripts
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.pointer("/script/id").and_then(|v| v.as_str()) == Some("audio.tts-generate"))
+            && self.script_plan_matches_selection()
+    }
+
+    fn launch_audio_tts_generate_approval(&mut self) {
+        let inputs = self.scripts_inputs_json();
+        let project_id = if self.shell.project_id.is_empty() {
+            "desktop-global".to_owned()
+        } else {
+            self.shell.project_id.clone()
+        };
+        let payload = serde_json::json!({
+            "script_id": "audio.tts-generate",
+            "project_id": project_id,
+            "inputs": inputs,
+        });
+        self.scripts.pending_approval = Some(payload.clone());
+        let sent = self.send_script_request("scripts.approve", "approve", payload);
+        if sent {
+            self.workspaces.editing_studio_ui.audio_tts_workflow.generate_approval_sent = true;
+        } else {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(
+                self.shell.error.clone().unwrap_or_else(|| "La confirmation du rendu TTS n’a pas pu démarrer.".to_owned()),
+            );
+        }
+    }
+
+    fn audio_tts_generate_approval_ready(&self) -> bool {
+        // script_ui.rs injecte approval_id dans pending_approval après le
+        // round-trip "scripts.approve" et déclenche lui-même scripts.run.
+        // On attend donc que pending_approval soit rempli ET que le plan
+        // ait disparu pour considérer l'approbation finalisée.
+        let editor = &self.workspaces.editing_studio_ui;
+        self.scripts.pending_approval.is_none()
+            && self.scripts.run.as_ref().is_some_and(|run| {
+                run.get("scriptId").and_then(serde_json::Value::as_str)
+                    == Some("audio.tts-generate")
+                    && run.get("projectId").and_then(serde_json::Value::as_str)
+                        == Some(editor.audio_tts_project_id.as_str())
+                    && run.pointer("/inputs/requestPath").and_then(serde_json::Value::as_str)
+                        == editor.audio_tts_request_path.as_deref()
+                    && run.pointer("/inputs/requestSha256").and_then(serde_json::Value::as_str)
+                        == Some(editor.audio_tts_request_sha256.as_str())
+            })
+    }
+
+    fn launch_audio_tts_generate_run(&mut self) {
+        self.scripts.run = None;
+        self.scripts.stage = 3;
+        let inputs = self.scripts_inputs_json();
+        let sent = self.send_script_request(
+            "scripts.run",
+            "run",
+            serde_json::json!({
+                "script_id": "audio.tts-generate",
+                "project_id": self.shell.project_id,
+                "inputs": inputs,
+            }),
+        );
+        if sent {
+            self.workspaces.editing_studio_ui.audio_tts_workflow.generate_run_sent = true;
+            self.workspaces.editing_studio_ui.audio_tts_workflow.generate_approval_sent = false;
+        } else {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_status = super::app_state::AudioTtsStatus::Error;
+            editor.audio_tts_error = Some(
+                self.shell.error.clone().unwrap_or_else(|| "La génération TTS n’a pas été envoyée.".to_owned()),
+            );
+        }
+    }
+
+    fn consume_audio_tts_generate_result(&mut self) {
+        use super::app_state::AudioTtsStatus;
+
+        let Some(run) = self.scripts.run.as_ref() else {
+            return;
+        };
+        let script_id = run
+            .get("scriptId")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let status = run
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if script_id != "audio.tts-generate" {
+            return;
+        }
+        match status.as_str() {
+            "completed" | "succeeded" | "partial" => {
+                let receipt = super::script_stdout_json(run);
+                let (path, duration_us) = if let Some(receipt) = receipt.as_ref() {
+                    let format = receipt
+                        .get("format")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default();
+                    let (base_path, dur_secs) = match format {
+                        "track-content-voice-tts-result-v1" => (
+                            receipt
+                                .get("outputDir")
+                                .and_then(|v| v.as_str())
+                                .map(|dir| {
+                                    std::path::Path::new(dir)
+                                        .join("narration.mp3")
+                                        .to_string_lossy()
+                                        .into_owned()
+                                }),
+                            receipt.get("durationSeconds").and_then(|v| v.as_f64()),
+                        ),
+                        "track-content-voice-tts-batch-result-v1" => {
+                            let first = receipt
+                                .get("profiles")
+                                .and_then(|v| v.as_array())
+                                .and_then(|arr| arr.iter().find(|p| {
+                                    p.get("status").and_then(|v| v.as_str())
+                                        == Some("completed")
+                                }))
+                                .cloned();
+                            match first {
+                                Some(profile) => (
+                                    profile
+                                        .get("outputDir")
+                                        .and_then(|v| v.as_str())
+                                        .map(|dir| {
+                                            std::path::Path::new(dir)
+                                                .join("narration.mp3")
+                                                .to_string_lossy()
+                                                .into_owned()
+                                        }),
+                                    profile.get("durationSeconds").and_then(|v| v.as_f64()),
+                                ),
+                                None => (None, None),
+                            }
+                        }
+                        _ => (None, None),
+                    };
+                    let duration_us = dur_secs.map(|s| (s * 1_000_000.0) as i64);
+                    (base_path, duration_us)
+                } else {
+                    (None, None)
+                };
+                let result_request_id = receipt
+                    .as_ref()
+                    .and_then(|r| r.get("requestId").and_then(|v| v.as_str()).map(|s| s.to_owned()))
+                    .or_else(|| self.workspaces.editing_studio_ui.audio_tts_request_id.clone());
+                let result_text = self.workspaces.editing_studio_ui.audio_tts_request_text.clone();
+                let editor = &mut self.workspaces.editing_studio_ui;
+                if let Some(path) = path {
+                    editor.audio_tts_result_path = Some(path);
+                    editor.audio_tts_result_duration_us = duration_us;
+                    editor.audio_tts_result_request_id = result_request_id;
+                    editor.audio_tts_result_text = Some(result_text);
+                    editor.audio_tts_result_receipt = receipt;
+                    editor.audio_tts_status = AudioTtsStatus::Ready;
+                    editor.audio_tts_notice =
+                        Some("Audition générée. Écoute puis insère si utile.".to_owned());
+                } else if status == "partial" {
+                    editor.audio_tts_status = AudioTtsStatus::Error;
+                    editor.audio_tts_notice = None;
+                    editor.audio_tts_error = Some(
+                        "Génération partielle : aucun profil complet disponible.".to_owned(),
+                    );
+                } else {
+                    editor.audio_tts_status = AudioTtsStatus::Error;
+                    editor.audio_tts_notice = None;
+                    editor.audio_tts_error =
+                        Some("Le résultat TTS est indisponible ou mal formaté.".to_owned());
+                }
+            }
+            "cancelled" => {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_status = AudioTtsStatus::Idle;
+                editor.audio_tts_notice = Some("Génération annulée.".to_owned());
+            }
+            "failed" | "error" => {
+                let run_error = run
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_status = AudioTtsStatus::Error;
+                editor.audio_tts_notice = None;
+                editor.audio_tts_error = Some(
+                    self.voice
+                        .tts_error
+                        .clone()
+                        .or(run_error)
+                        .unwrap_or_else(|| "La génération TTS a échoué.".to_owned()),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn scripts_inputs_json(&self) -> serde_json::Value {
+        let map: serde_json::Map<String, serde_json::Value> = self
+            .scripts
+            .inputs
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::json!(v)))
+            .collect();
+        serde_json::Value::Object(map)
+    }
+
+    fn insert_audio_tts_into_timeline(&mut self) {
+        use crate::editing_studio::import_composition_asset;
+
+        let editor = &self.workspaces.editing_studio_ui;
+        let Some(ref mp3_path) = editor.audio_tts_result_path else {
+            return;
+        };
+        let mp3_path = mp3_path.clone();
+        let narration_text = editor.audio_tts_text.clone();
+
+        let workspace = &mut self.workspaces.editing_studio;
+        let project_id = workspace.composition.project_id.clone();
+        let playhead_us = workspace.composition.playhead_us;
+
+        let (composition_id, track_id) = match &workspace.composition.active {
+            Some(comp) => {
+                let track = comp
+                    .tracks
+                    .iter()
+                    .find(|t| {
+                        let lower = t.name.to_lowercase();
+                        lower.contains("voix") || lower.contains("voice")
+                    })
+                    .or_else(|| comp.tracks.first());
+                let track_id = match track {
+                    Some(t) if !t.locked => t.track_id.clone(),
+                    Some(_) => {
+                        let editor = &mut self.workspaces.editing_studio_ui;
+                        editor.audio_tts_error =
+                            Some("La piste cible est verrouillée. Déverrouille-la pour insérer.".to_owned());
+                        return;
+                    }
+                    None => {
+                        let editor = &mut self.workspaces.editing_studio_ui;
+                        editor.audio_tts_error =
+                            Some("La composition ne possède aucune piste.".to_owned());
+                        return;
+                    }
+                };
+                (comp.composition_id.clone(), track_id)
+            }
+            None => {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_error = Some("Aucune composition active.".to_owned());
+                return;
+            }
+        };
+
+        let source_path = std::path::Path::new(&mp3_path);
+        let asset = match import_composition_asset(
+            &project_id,
+            &composition_id,
+            source_path,
+            crate::editing_studio::CompositionAssetKind::Audio,
+        ) {
+            Ok(a) => a,
+            Err(msg) => {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_error =
+                    Some(format!("Échec d'import du fichier audio : {msg}"));
+                return;
+            }
+        };
+
+        workspace.composition.snapshot_undo_coalesced("tts-insert");
+        let comp = workspace.composition.active.as_mut().unwrap();
+        match comp.insert_tts_clip(asset, &track_id, playhead_us, &narration_text) {
+            Ok((clip_id, actual_start, adjusted)) => {
+                workspace.composition.selected_clip_id = Some(clip_id.clone());
+                workspace.composition.mark_changed();
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_inserted_clip_id = Some(clip_id);
+                editor.audio_tts_error = None;
+                if adjusted {
+                    editor.audio_tts_notice = Some(format!(
+                        "Clip Voix off inséré à {:.2} s (position ajustée pour éviter un chevauchement).",
+                        actual_start as f64 / 1_000_000.0
+                    ));
+                } else {
+                    editor.audio_tts_notice = Some(format!(
+                        "Clip Voix off inséré à {:.2} s sur la piste Voix.",
+                        actual_start as f64 / 1_000_000.0
+                    ));
+                }
+            }
+            Err(msg) => {
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_error = Some(msg);
+            }
         }
     }
 }

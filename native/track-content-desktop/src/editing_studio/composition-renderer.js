@@ -58,6 +58,30 @@
     const sourceAudioMutedClipIds = new Set(
       first(source, "sourceAudioMutedClipIds", "source_audio_muted_clip_ids", []) || [],
     );
+    const sourceClipEffects = first(source, "clipEffects", "clip_effects", {}) || {};
+    if (typeof sourceClipEffects !== "object" || Array.isArray(sourceClipEffects)) {
+      throw new Error("Les effets vidéo de la composition sont invalides.");
+    }
+    const clipEffects = {};
+    for (const [clipId, effects] of Object.entries(sourceClipEffects)) {
+      if (!Array.isArray(effects) || effects.length > 16) {
+        throw new Error("La pile d’effets d’un clip est invalide.");
+      }
+      clipEffects[clipId] = effects.map((effect) => {
+        const kind = first(effect, "kind", "kind", "");
+        const intensity = Number(effect.intensity);
+        if (!clipId || !["grayscale", "sepia", "gaussian_blur"].includes(kind)
+          || !Number.isFinite(intensity) || intensity < 0 || intensity > 1) {
+          throw new Error("Un effet vidéo contient une valeur invalide.");
+        }
+        return {
+          id: first(effect, "id", "effect_id", ""),
+          kind,
+          intensity,
+          enabled: first(effect, "enabled", "enabled", true) !== false,
+        };
+      });
+    }
     const tracks = (first(source, "tracks", "tracks", []) || []).map((track) => ({
       locked: Boolean(track.locked),
       visible: first(track, "visible", "visible", true) !== false,
@@ -85,6 +109,7 @@
       fpsNum: Number(first(source, "fpsNum", "fps_num", 30)),
       fpsDen: Number(first(source, "fpsDen", "fps_den", 1)),
       videoFitModes,
+      clipEffects,
       tracks,
       textAudio: normalizeTextAudio(first(source, "textAudio", "text_audio", {})),
       keyframes: (source.keyframes || []).map((key) => ({
@@ -258,9 +283,74 @@
       .sort((left, right) => left.trackIndex - right.trackIndex);
   }
 
+  function resolveVisibleTextClips(activeClips) {
+    const visibleRuntimes = new Set();
+    const trackOwner = new Map();
+    const sortedActive = [...activeClips].sort((a, b) => {
+      const startB = Number(b.clip ? b.clip.startUs : b.startUs) || 0;
+      const startA = Number(a.clip ? a.clip.startUs : a.startUs) || 0;
+      return startB - startA;
+    });
+    for (const item of sortedActive) {
+      const clip = item.clip || item;
+      const trackKey = clip.trackIndex ?? 0;
+      if (!trackOwner.has(trackKey)) {
+        trackOwner.set(trackKey, item);
+        visibleRuntimes.add(item);
+      }
+    }
+    return visibleRuntimes;
+  }
+
   function trackLayerZ(trackIndex, typeOrder) {
     return Math.max(0, Number(trackIndex) || 0) * 4 + typeOrder;
   }
+
+  function measureTokenPrefixWidth(PIXI, prefixText, tokenText, style, tokenWidth) {
+    if (!prefixText) return 0;
+    const measurement = new PIXI.Text({ text: `${prefixText}${tokenText}`, style });
+    try {
+      const width = measurement.width - tokenWidth;
+      return Number.isFinite(width) ? Math.max(0, width) : 0;
+    } finally {
+      measurement.destroy();
+    }
+  }
+
+    function applyClipEffects(sprite, clip) {
+      const effects = composition.clipEffects[clip.id] || [];
+      const signature = effects
+        .map((effect) => `${effect.id}:${effect.kind}:${effect.intensity}:${effect.enabled}`)
+        .join("|");
+      if (sprite.__tcEffectSignature === signature) return;
+      for (const oldFilter of sprite.filters || []) oldFilter.destroy?.();
+      const filters = [];
+      for (const effect of effects) {
+        if (!effect.enabled || effect.intensity <= 0) continue;
+        if (effect.kind === "grayscale") {
+          const filter = new PIXI.ColorMatrixFilter();
+          filter.grayscale(effect.intensity, false);
+          filters.push(filter);
+        } else if (effect.kind === "sepia") {
+          const filter = new PIXI.ColorMatrixFilter();
+          const identity = [...filter.matrix];
+          filter.sepia(false);
+          const sepia = [...filter.matrix];
+          filter.matrix = sepia.map((value, index) =>
+            identity[index] + (value - identity[index]) * effect.intensity,
+          );
+          filters.push(filter);
+        } else if (effect.kind === "gaussian_blur") {
+          filters.push(new PIXI.BlurFilter({
+            strength: effect.intensity * 12,
+            quality: 2,
+            kernelSize: 5,
+          }));
+        }
+      }
+      sprite.filters = filters.length ? filters : null;
+      sprite.__tcEffectSignature = signature;
+    }
 
   function mediaSourceDescription(target) {
     try {
@@ -643,7 +733,7 @@
             }
           }
 
-          const node = new PIXI.Text({ text: segment.text, style: new PIXI.TextStyle({ ...style, wordWrap: false }) });
+          const node = new PIXI.Text({ text: segment.text, style: prefixStyle });
           const tokenWrapper = new PIXI.Container();
           const tokenContent = new PIXI.Container();
           const mask = new PIXI.Graphics();
@@ -652,7 +742,11 @@
           const prefixNode = prefixText
             ? new PIXI.Text({ text: prefixText, style: prefixStyle })
             : null;
-          const prefixWidth = prefixNode?.width || 0;
+          // PixiJS reports a zero width for a Text object containing only spaces.
+          // Measure the separator with the following word so its advance is retained.
+          const prefixWidth = prefixNode
+            ? measureTokenPrefixWidth(PIXI, prefixText, segment.text, prefixStyle, node.width)
+            : 0;
           if (prefixNode) {
             prefixNode.position.set(-prefixWidth, 0);
             tokenContent.addChild(prefixNode);
@@ -825,6 +919,7 @@
         const { sprite } = loaded[index];
         const clip = clips[index];
         sprite.visible = true;
+        applyClipEffects(sprite, clip);
         const base = sprite.__tcBaseTransform || { scaleX: 1, scaleY: 1 };
         applyAnimatedTransform(
           sprite,
@@ -922,6 +1017,7 @@
 
     function updateVideoTransform(runtime, clip, timeUs) {
       if (!runtime?.sprite || !clip || !runtime.baseTransform) return;
+      applyClipEffects(runtime.sprite, clip);
       applyAnimatedTransform(
         runtime.sprite,
         clip,
@@ -959,11 +1055,19 @@
     }
 
     function updateText(timeUs) {
+      const activeClips = textSprites.filter((r) => {
+        const { clip } = r;
+        return clip.visible !== false && Boolean(clip.text)
+          && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
+      });
+
+      const visibleRuntimes = resolveVisibleTextClips(activeClips);
+
       for (const runtime of textSprites) {
         const { clip, wrapper, baseX, baseY, blockMask, blockBounds, tokenNodes } = runtime;
-        const visible = clip.visible !== false && Boolean(clip.text)
-          && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
+        const visible = visibleRuntimes.has(runtime);
         wrapper.visible = visible;
+        if (!visible) continue;
         applyAnimatedTransform(wrapper, clip, timeUs, baseX, baseY, 1, 1);
         const block = textAnimationValues(clip, timeUs, [{ kind: "block", id: null }]);
         wrapper.position.x += block.position_x;
@@ -1394,6 +1498,8 @@
     evaluateProperty,
     normalizeComposition,
     activeVideoClipsAt,
+    resolveVisibleTextClips,
     videoSourceAudioMuted,
+    measureTokenPrefixWidth,
   };
 })(window);

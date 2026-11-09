@@ -29,7 +29,7 @@ import { createVectorizeJob, createVectorizeSource, getVectorizeJob, getVectoriz
 import { cloneSpeechCapcutProject, createComparisonCapcutProject, createEmptyCapcutProject as createEmptyCapcutDraft, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
 import { detectTtsLanguage } from "./tts-language-detection.mjs";
-import { TTS_DEFAULT_VOICE_KEY, TTS_LANGUAGE_KEYS, TTS_LANGUAGE_PROFILES, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
+import { TTS_DEFAULT_VOICE_KEY, TTS_FORBIDDEN_VOICE_KEYS, TTS_LANGUAGE_KEYS, TTS_LANGUAGE_PROFILES, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 import { countTtsWords } from "./tts-text-audit.mjs";
@@ -721,7 +721,7 @@ function ttsVoice(value, language, text) {
   if (!TTS_VOICE_KEYS.has(voiceKey)) throw new HttpError("Voix invalide : choisissez une voix proposée.", 400);
   const requestedLanguage = ttsLanguage(language);
   const detection = requestedLanguage === "auto" ? detectTtsLanguage(text) : { language: requestedLanguage, confidence: "manual" };
-  if (voiceKey === "henri" && detection.language !== "fr") throw new HttpError("La voix Henri est disponible uniquement pour le français. Choisissez Français (France) ou Détection automatique.", 400);
+  if (["denise", "ariane", "charline"].includes(voiceKey) && detection.language !== "fr") throw new HttpError(`La voix ${voiceKey} est disponible uniquement pour le français. Choisissez Français (France) ou Détection automatique.`, 400);
   const profile = TTS_LANGUAGE_PROFILES[detection.language] || TTS_LANGUAGE_PROFILES.fr;
   const selectedVoice = profile.voices[voiceKey];
   if (!selectedVoice) throw new HttpError("Cette voix n’est pas disponible pour la langue choisie.", 400);
@@ -903,7 +903,9 @@ function ttsHealth() {
       key: profile.key,
       label: profile.label,
       locale: profile.locale,
-      voices: Object.entries(profile.voices).map(([key, voice]) => ({ key, label: voice.label })),
+      voices: Object.entries(profile.voices)
+        .filter(([key]) => !TTS_FORBIDDEN_VOICE_KEYS.has(key))
+        .map(([key, voice]) => ({ key, label: voice.label })),
     })),
     testedOn: "2026-09-13",
     ...(runner ? {} : { error: "Le moteur de synthèse vocale est indisponible." }),

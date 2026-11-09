@@ -1,5 +1,31 @@
 # Maquettes de Track Content Desktop
 
+## Multi-sélection Timeline, Lisibilité des actions de piste et Suppression de piste — 6 novembre 2026
+
+[Captures utilisateur, recherche standards industrie, maquette fidèle et spécification](studio-timeline-multi-selection-2026-11-06/README.md) : multi-sélection dans la timeline (Ctrl + Clic, Shift + Clic, déplacement groupé synchronisé, suppression/scission groupée), inspecteur en lot homogène pour clips texte (protection du contenu textuel individuel, harmonisation par lot de taille, couleur, alignement, gras et position avec annulation unifiée), lisibilité du menu « Actions de la piste » avec jetons de contraste Studio, et suppression directe de la piste avec tous ses clips en cascade (annulable via Ctrl + Z).
+
+
+
+## Captures vidéo du projet & Revue dans Frame sélectionnée — 6 novembre 2026
+
+
+
+[Maquette 1920 × 1028, script de rendu, spécification et règles de cache](studio-video-frame-captures-2026-11-06/README.md) : nouveau mode dans **Frame sélectionnée** permettant d’échantillonner une vidéo du projet à chaque seconde avec algorithme intelligent anti-flou ou 1 s fixe, affichage en grille, bouton de purge du cache éphémère et annotation précise par Point, Zone, Corriger, Refaire, Remarque.
+
+
+
+## Nettoyage visuel du Studio — 6 novembre 2026
+
+[Capture utilisateur, comparaison aux diagnostics du build courant, propositions et contrat d’implémentation](studio-workspace-strip-cleanup-2026-11-06/README.md) : masquer la rangée globale d’onglets sur les écrans du Studio Windows et le bouton de partage de l’Inspecteur de Montage vidéo; garder les autres routes et le partage dans l’en-tête de composition.
+
+## Correction : bibliothèque Effects dans Montage vidéo — 6 novembre 2026
+
+[Recherche officielle, comparaison code/capture, maquette et contrat d’implémentation](studio-video-effects-2026-11-06/README.md) : **Effects** est une bibliothèque de filtres vidéo dans **Montage vidéo**, ciblée sur le clip sélectionné et réglée dans l’Inspecteur. Dans **Texte & audio**, garder **Skills** sans aperçu ni application de modèles par clic.
+
+## Effects et partitions dynamiques — Texte & audio — 6 novembre 2026
+
+[Décision antérieure, maintenant corrigée pour Effects](studio-effects-partitions-2026-11-06/README.md) : le rôle des **Skills**, des partitions, du bouton de copie et des chemins JSON reste applicable. La décision qui plaçait **Effects** dans **Texte & audio** est remplacée par la bibliothèque d’effets vidéo dans **Montage vidéo**, documentée [ici](studio-video-effects-2026-11-06/README.md).
+
 ## Option OpenToonz dans Montage vidéo — 5 novembre 2026
 
 [Capture live, comparaison code/capture, maquette et contrat de navigation](studio-opentoonz-option-2026-11-05/README.md) : **OpenToonz…** dans **+ Importer** ouvre le précontrôle enregistré dans **Scripts agents**; le Studio reste ouvert. Le rendu PNG n’est pas converti ni ajouté automatiquement à la timeline.
@@ -829,3 +855,7 @@ La [fiche du format de sortie](studio-aspect-ratio-2026-11-05/README.md) regroup
 ## Montage vidéo — intégration d’OpenToonz — 5 novembre 2026
 
 La [maquette, le parcours implémenté et les limites de validation](opentoonz-studio-integration-2026-11-05/README.md) ajoutent une carte OpenToonz dans **Montage vidéo → Médias**. Le rendu conserve la séquence PNG et assemble un WebM VP9 avec canal alpha décodable; l’import le place comme clip unique sur une piste **Personnage** au-dessus du décor. La capture post-build de Médias est diagnostique et synthétique; le fond transparent n’a pas été testé visuellement.
+
+## Studio de montage — retrait de la rangée globale — 6 novembre 2026
+
+La [fiche, la proposition pré-code et les captures diagnostiques post-build](studio-workspace-strip-cleanup-2026-11-06/README.md) masquent la rangée d’onglets globale dans le Studio Windows. Elles consignent aussi le bouton de partage retiré de l’Inspecteur de **Montage vidéo**, les vérifications compactes, le retour des onglets sur l’Accueil et les limites liées à la capture utilisateur.

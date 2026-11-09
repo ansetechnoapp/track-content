@@ -90,7 +90,7 @@ export function approvedVoiceSelection(artifacts, batchId) {
     throw new Error("La décision validée ne correspond plus exactement aux fichiers de cette audition.");
   }
   const voiceKey = choice.choiceId;
-  if (!new Set(["male", "female", "henri"]).has(voiceKey)) throw new Error("La voix validée n’appartient pas au catalogue Edge TTS du projet.");
+  if (!new Set(["male", "female", "denise", "ariane", "charline"]).has(voiceKey)) throw new Error("La voix validée n’appartient pas au catalogue Edge TTS du projet.");
   const profiles = new Set(choice.artifacts.map((artifact) => artifact.metadata?.profile));
   const languages = new Set(choice.artifacts.map((artifact) => artifact.metadata?.language));
   const labels = new Set(choice.artifacts.map((artifact) => artifact.metadata?.voice));

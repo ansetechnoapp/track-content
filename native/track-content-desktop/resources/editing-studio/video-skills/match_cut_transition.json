@@ -1,0 +1,13 @@
+{
+  "id": "match_cut_transition",
+  "name_fr": "Raccord dans le mouvement (Match Cut)",
+  "category_fr": "Transitions & Continuité",
+  "summary_fr": "Enchaîne deux plans partageant une même direction de mouvement ou un même vecteur d'action pour une transition invisible.",
+  "intent_fr": "Projeter le spectateur dans la suite du récit avec une continuité cinétique parfaite sans artifice lourd.",
+  "use_when_fr": "Changement de lieu, ellipse temporelle, passage d'une idée à sa concrétisation, dynamisation d'enchaînement.",
+  "files": {
+    "json": "match_cut_transition.json",
+    "md": "match_cut_transition.md"
+  },
+  "prompt_template_fr": "Applique le skill de montage 'Raccord dans le mouvement (Match Cut)' entre les deux plans adjacents. Aligne les vecteurs de mouvement à la coupe et propose 2 raccords (Partition A coupe franche sur action, Partition B micro whip-pan)."
+}

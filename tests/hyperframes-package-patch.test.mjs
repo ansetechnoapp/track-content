@@ -22,6 +22,12 @@ const AUTO_CHECKS = `${AUTO_CHECK_START}
 }
 var commandStart = Date.now();`;
 
+const PREVIEW_SPAWN = `{
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+        env: process.env
+      }`;
+
 async function fixture(t, version = "0.8.41") {
   const root = await mkdtemp(path.join(os.tmpdir(), "track-hyperframes-offline-patch-"));
   t.after(async () => {
@@ -32,7 +38,7 @@ async function fixture(t, version = "0.8.41") {
   const packageRoot = path.join(root, "node_modules", "hyperframes");
   await mkdir(path.join(packageRoot, "dist"), { recursive: true });
   await writeFile(path.join(packageRoot, "package.json"), JSON.stringify({ name: "hyperframes", version }));
-  await writeFile(path.join(packageRoot, "dist", "cli.js"), `const GPU_PROBE_TIMEOUT_MS = 2e3;\nasync function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n  return [];\n}\n${AUTO_CHECKS}\n`);
+  await writeFile(path.join(packageRoot, "dist", "cli.js"), `const GPU_PROBE_TIMEOUT_MS = 2e3;\nasync function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n  return [];\n}\n${AUTO_CHECKS}\n${PREVIEW_SPAWN}\n`);
   return packageRoot;
 }
 

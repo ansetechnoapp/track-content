@@ -24,8 +24,6 @@ mod comparison_ui;
 mod compilation_ui;
 #[path = "app/dossier_ui.rs"]
 mod dossier_ui;
-#[path = "app/dynamic_text_ui.rs"]
-mod dynamic_text_ui;
 #[path = "app/editing_studio_ab_ui.rs"]
 mod editing_studio_ab_ui;
 #[path = "app/editing_studio_composition_ui.rs"]
@@ -46,14 +44,20 @@ mod editing_studio_pause_ui;
 mod editing_studio_rush_ui;
 #[path = "app/editing_studio_script_visuals_ui.rs"]
 mod editing_studio_script_visuals_ui;
+#[path = "app/editing_studio_skills_ui.rs"]
+mod editing_studio_skills_ui;
 #[path = "app/editing_studio_text_audio_ui.rs"]
 mod editing_studio_text_audio_ui;
+#[path = "app/editing_studio_audio_ui.rs"]
+mod editing_studio_audio_ui;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
 #[path = "app/panel_resize.rs"]
 mod panel_resize;
 #[path = "app/editing_studio_ui.rs"]
 mod editing_studio_ui;
+#[path = "app/editing_studio_video_capture_ui.rs"]
+mod editing_studio_video_capture_ui;
 #[path = "app/frame_animation_ui.rs"]
 mod frame_animation_ui;
 #[path = "app/history_screen_ui.rs"]
@@ -282,15 +286,15 @@ enum DossierImportMessage {
     Applied(Result<crate::dossiers::DossierImportReport, String>),
 }
 
-const STICKMAN_PREVIEW_WIDTH: u32 = 270;
-const STICKMAN_PREVIEW_HEIGHT: u32 = 480;
-const STICKMAN_PREVIEW_FPS: u64 = 15;
-const STICKMAN_PREVIEW_DURATION_MS: u64 = 5_000;
+const VIDEO_PREVIEW_WIDTH: u32 = 270;
+const VIDEO_PREVIEW_HEIGHT: u32 = 480;
+const VIDEO_PREVIEW_FPS: u64 = 15;
+const VIDEO_PREVIEW_DURATION_MS: u64 = 5_000;
 #[cfg(test)]
-const STICKMAN_PREVIEW_LAST_FRAME_MS: u64 =
-    STICKMAN_PREVIEW_DURATION_MS - (1_000 + STICKMAN_PREVIEW_FPS - 1) / STICKMAN_PREVIEW_FPS;
+const VIDEO_PREVIEW_LAST_FRAME_MS: u64 =
+    VIDEO_PREVIEW_DURATION_MS - (1_000 + VIDEO_PREVIEW_FPS - 1) / VIDEO_PREVIEW_FPS;
 
-fn read_stickman_rgba_frame(reader: &mut impl Read, frame: &mut [u8]) -> std::io::Result<bool> {
+fn read_video_rgba_frame(reader: &mut impl Read, frame: &mut [u8]) -> std::io::Result<bool> {
     let mut filled = 0;
     while filled < frame.len() {
         match reader.read(&mut frame[filled..]) {
@@ -309,19 +313,19 @@ fn read_stickman_rgba_frame(reader: &mut impl Read, frame: &mut [u8]) -> std::io
     Ok(true)
 }
 
-enum StickmanFrameMessage {
+enum VideoFrameMessage {
     Frame { index: usize, rgba: Vec<u8> },
     Finished(Result<(), String>),
 }
 
 #[derive(Default)]
-struct StickmanPlayer {
+struct VideoPreviewPlayer {
     source_path: Option<PathBuf>,
     external_video_path: Option<PathBuf>,
     external_duration_ms: Option<u64>,
     duration_limit_ms: Option<u64>,
     child: Option<Child>,
-    frame_rx: Option<Receiver<StickmanFrameMessage>>,
+    frame_rx: Option<Receiver<VideoFrameMessage>>,
     texture: Option<(usize, egui::TextureHandle)>,
     frame_index: usize,
     playhead_ms: u64,
@@ -336,21 +340,21 @@ struct VoiceComparisonPlayer {
     player: crate::audio_preview::AudioPlayer,
 }
 
-impl StickmanPlayer {
+impl VideoPreviewPlayer {
     fn active_duration_ms(&self) -> u64 {
         let maximum = self.duration_limit_ms.unwrap_or(300_000);
         self.external_duration_ms
-            .unwrap_or(STICKMAN_PREVIEW_DURATION_MS)
+            .unwrap_or(VIDEO_PREVIEW_DURATION_MS)
             .clamp(1_000, maximum)
     }
 
     fn last_seek_ms(&self) -> u64 {
         self.active_duration_ms()
-            .saturating_sub((1_000 + STICKMAN_PREVIEW_FPS - 1) / STICKMAN_PREVIEW_FPS)
+            .saturating_sub((1_000 + VIDEO_PREVIEW_FPS - 1) / VIDEO_PREVIEW_FPS)
     }
 }
 
-impl Drop for StickmanPlayer {
+impl Drop for VideoPreviewPlayer {
     fn drop(&mut self) {
         if let Some(child) = self.child.as_mut() {
             let _ = child.kill();
@@ -363,14 +367,14 @@ impl Drop for StickmanPlayer {
 }
 
 #[cfg(test)]
-mod stickman_frame_reader_tests {
+mod video_frame_reader_tests {
     use super::comparison_ui::{
         comparison_audio_preview_artifact_record, comparison_audio_preview_matches,
         comparison_preview_artifact_record,
     };
     use super::{
-        ComparisonProbeTarget, STICKMAN_PREVIEW_DURATION_MS, STICKMAN_PREVIEW_LAST_FRAME_MS,
-        StickmanPlayer, read_stickman_rgba_frame,
+        ComparisonProbeTarget, VIDEO_PREVIEW_DURATION_MS, VIDEO_PREVIEW_LAST_FRAME_MS,
+        VideoPreviewPlayer, read_video_rgba_frame,
     };
     use crate::comparison::Source;
     use std::io::{Cursor, ErrorKind};
@@ -379,11 +383,11 @@ mod stickman_frame_reader_tests {
     fn raw_frame_reader_accepts_complete_frames_and_clean_eof() {
         let mut reader = Cursor::new(b"abcdefgh");
         let mut frame = [0u8; 4];
-        assert!(read_stickman_rgba_frame(&mut reader, &mut frame).unwrap());
+        assert!(read_video_rgba_frame(&mut reader, &mut frame).unwrap());
         assert_eq!(&frame, b"abcd");
-        assert!(read_stickman_rgba_frame(&mut reader, &mut frame).unwrap());
+        assert!(read_video_rgba_frame(&mut reader, &mut frame).unwrap());
         assert_eq!(&frame, b"efgh");
-        assert!(!read_stickman_rgba_frame(&mut reader, &mut frame).unwrap());
+        assert!(!read_video_rgba_frame(&mut reader, &mut frame).unwrap());
     }
 
     #[test]
@@ -391,7 +395,7 @@ mod stickman_frame_reader_tests {
         let mut reader = Cursor::new(b"abc");
         let mut frame = [0u8; 4];
         assert_eq!(
-            read_stickman_rgba_frame(&mut reader, &mut frame)
+            read_video_rgba_frame(&mut reader, &mut frame)
                 .unwrap_err()
                 .kind(),
             ErrorKind::UnexpectedEof
@@ -400,14 +404,14 @@ mod stickman_frame_reader_tests {
 
     #[test]
     fn seek_limit_points_to_the_last_frame_before_video_end() {
-        assert_eq!(STICKMAN_PREVIEW_LAST_FRAME_MS, 4_933);
-        assert!(STICKMAN_PREVIEW_LAST_FRAME_MS < STICKMAN_PREVIEW_DURATION_MS);
+        assert_eq!(VIDEO_PREVIEW_LAST_FRAME_MS, 4_933);
+        assert!(VIDEO_PREVIEW_LAST_FRAME_MS < VIDEO_PREVIEW_DURATION_MS);
     }
 
     #[test]
     fn artifact_video_preview_uses_duration_metadata_with_a_five_minute_limit() {
-        let mut player = StickmanPlayer::default();
-        assert_eq!(player.active_duration_ms(), STICKMAN_PREVIEW_DURATION_MS);
+        let mut player = VideoPreviewPlayer::default();
+        assert_eq!(player.active_duration_ms(), VIDEO_PREVIEW_DURATION_MS);
         player.external_duration_ms = Some(500_000);
         assert_eq!(player.active_duration_ms(), 300_000);
         assert_eq!(player.last_seek_ms(), 299_933);
@@ -808,13 +812,11 @@ pub struct TrackContentApp {
     shell: app_state::ShellUiState,
     dossier: app_state::DossierUiState,
     project_catalog: app_state::ProjectCatalogUiState,
-    stickman: app_state::StickmanUiState,
     artifacts: app_state::ArtifactUiState,
     media_viewer: app_state::MediaViewerUiState,
     scripts: app_state::ScriptUiState,
     capture: app_state::CaptureUiState,
     capcut: app_state::CapCutUiState,
-    dynamic_text: app_state::DynamicTextUiState,
     quiz_video: app_state::QuizVideoUiState,
     visual_variation: app_state::VisualVariationUiState,
     frame_animation: app_state::FrameAnimationUiState,
@@ -1849,7 +1851,10 @@ fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsReque
     let voice = value.get("voice").and_then(Value::as_str)?.to_owned();
     let language = value.get("language").and_then(Value::as_str)?.to_owned();
     if project_id.trim().is_empty()
-        || !matches!(voice.as_str(), "male" | "female" | "henri")
+        || !matches!(
+            voice.as_str(),
+            "male" | "female" | "denise" | "ariane" | "charline"
+        )
         || !matches!(
             language.as_str(),
             "auto" | "fr" | "en" | "es" | "it" | "de" | "pt"
@@ -2528,13 +2533,15 @@ mod artifact_path_tests {
 
     #[test]
     fn artifact_image_preview_decodes_png_and_rejects_invalid_image_bytes() {
-        let pose = &crate::stickman::POSES[0];
-        let expected = image::load_from_memory(pose.png).unwrap();
-        let preview = decode_desktop_image_bytes(pose.png).unwrap();
-        assert_eq!(
-            preview.size,
-            [expected.width() as usize, expected.height() as usize]
-        );
+        let mut png_bytes = Vec::new();
+        image::RgbaImage::new(2, 2)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let preview = decode_desktop_image_bytes(&png_bytes).unwrap();
+        assert_eq!(preview.size, [2, 2]);
         assert!(decode_desktop_image_bytes(b"not an image").is_err());
     }
 
@@ -3651,6 +3658,8 @@ impl eframe::App for TrackContentApp {
         self.poll_settings_io(ctx);
         self.poll_project_media_gallery(ctx);
         self.poll_voice_comparison(ctx);
+        self.poll_voice_io(ctx);
+        self.poll_voice_result_io(ctx);
         self.poll_audacity_comparison(ctx);
         self.poll_comparison_load(ctx);
         self.poll_comparison_file_dialog(ctx);
@@ -3694,10 +3703,10 @@ impl eframe::App for TrackContentApp {
         {
             self.media.loaded_project_id.clear();
         }
-        if self.stickman.stickman_player.external_video_path.is_some()
-            && self.stickman.stickman_player.playing
+        if self.artifacts.player.external_video_path.is_some()
+            && self.artifacts.player.playing
         {
-            self.poll_stickman_player(ctx);
+            self.poll_artifact_video_player(ctx);
             ctx.request_repaint_after(Duration::from_millis(25));
         }
         if self.media_viewer.player.external_video_path.is_some()
@@ -4102,37 +4111,6 @@ impl eframe::App for TrackContentApp {
         let studio_active = self.shell.screen == Screen::EditingStudio;
         let workspace = &mut self.workspaces.editing_studio;
         let version = workspace.current_version().cloned();
-        let template_preview_is_stale = self
-            .workspaces
-            .editing_studio_ui
-            .text_motion_template_preview
-            .as_ref()
-            .is_some_and(|preview| {
-                !studio_active
-                    || self.workspaces.editing_studio_ui.view
-                        != app_state::EditingStudioView::TextAudioWorkshop
-                    || workspace.project_id != preview.project_id
-                    || workspace.composition.edit_revision() != preview.source_edit_revision
-                    || !workspace.composition.active.as_ref().is_some_and(|composition| {
-                        composition.project_id == preview.project_id
-                            && composition.composition_id == preview.composition_id
-                            && composition.revision == preview.source_revision
-                    })
-            });
-        if template_preview_is_stale {
-            self.workspaces
-                .editing_studio_ui
-                .text_motion_template_preview = None;
-            if self
-                .workspaces
-                .editing_studio_ui
-                .creative_proposal_preview
-                .is_none()
-            {
-                workspace.composition.proposal_preview_read_only = false;
-                workspace.is_playing = false;
-            }
-        }
         #[cfg(feature = "gui-diagnostics")]
         let diagnostic_skip_composition_player = self.diagnostic_skip_composition_player;
         #[cfg(not(feature = "gui-diagnostics"))]
@@ -4145,6 +4123,7 @@ impl eframe::App for TrackContentApp {
                 app_state::EditingStudioView::MontageVideo
                     | app_state::EditingStudioView::Timeline
                     | app_state::EditingStudioView::TextAudioWorkshop
+                    | app_state::EditingStudioView::AudioWorkshop
             );
         workspace.composition_preview_active = editing_composition;
         let proposal_preview_composition = self
@@ -4166,24 +4145,6 @@ impl eframe::App for TrackContentApp {
                         })
             })
             .map(|preview| &preview.playback_composition);
-        let text_motion_template_preview_composition = self
-            .workspaces
-            .editing_studio_ui
-            .text_motion_template_preview
-            .as_ref()
-            .filter(|preview| {
-                workspace.composition.proposal_preview_read_only
-                    && self.workspaces.editing_studio_ui.view
-                        == app_state::EditingStudioView::TextAudioWorkshop
-                    && workspace.project_id == preview.project_id
-                    && workspace.composition.edit_revision() == preview.source_edit_revision
-                    && workspace.composition.active.as_ref().is_some_and(|composition| {
-                        composition.project_id == preview.project_id
-                            && composition.composition_id == preview.composition_id
-                            && composition.revision == preview.source_revision
-                    })
-            })
-            .map(|preview| &preview.playback_composition);
         let media = if diagnostic_skip_composition_player
             || (studio_active
                 && self.workspaces.editing_studio_ui.view
@@ -4191,8 +4152,7 @@ impl eframe::App for TrackContentApp {
         {
             None
         } else if editing_composition {
-            text_motion_template_preview_composition
-                .or(proposal_preview_composition)
+            proposal_preview_composition
                 .or(workspace.composition.active.as_ref())
                 .map(
                     |composition| crate::editing_studio::PlayerMedia::Composition {
@@ -4215,9 +4175,6 @@ impl eframe::App for TrackContentApp {
             desktop_root.as_deref(),
             media,
         );
-        if let Some(error) = workspace.player.error() {
-            workspace.player_error = Some(error.to_owned());
-        }
         if !studio_active || media.is_none() {
             // Clearing the media source invalidates pending player events, including pause.
             workspace.is_playing = false;
@@ -4389,7 +4346,7 @@ impl eframe::App for TrackContentApp {
                 run.get("scriptId").and_then(Value::as_str) == Some("audacity.run-files")
             });
         let comparison_workspace_open =
-            self.shell.screen == Screen::Module && self.shell.selected_tool_id == "comparison";
+            false;
         if self.shell.screen != Screen::History
             && !audio_workspace_open
             && !comparison_workspace_open

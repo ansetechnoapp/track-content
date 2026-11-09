@@ -850,7 +850,7 @@ impl Database {
                      DROP TABLE studio_script_visual_transfers;
                      ALTER TABLE studio_script_visual_transfers_v9
                        RENAME TO studio_script_visual_transfers;
-                     CREATE INDEX studio_script_visual_transfers_project
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_transfers_project
                        ON studio_script_visual_transfers(project_id, committed_at_ms DESC);
                      PRAGMA user_version = 9;
                      COMMIT;",
@@ -878,7 +878,7 @@ impl Database {
                        updated_at_ms INTEGER NOT NULL,
                        UNIQUE(document_id, placement_id)
                      );
-                     CREATE INDEX studio_script_visual_operations_project
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_operations_project
                        ON studio_script_visual_transfer_operations(project_id, updated_at_ms DESC);
                      PRAGMA user_version = 10;
                      COMMIT;",
@@ -919,11 +919,11 @@ impl Database {
                      DROP TABLE studio_script_visual_transfer_operations;
                      ALTER TABLE studio_script_visual_transfer_operations_v11
                        RENAME TO studio_script_visual_transfer_operations;
-                     CREATE INDEX studio_script_visual_operations_project
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_operations_project
                        ON studio_script_visual_transfer_operations(project_id, updated_at_ms DESC);
-                     CREATE INDEX studio_script_visual_operations_placement
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_operations_placement
                        ON studio_script_visual_transfer_operations(project_id, document_id, placement_id, updated_at_ms DESC);
-                     CREATE UNIQUE INDEX studio_script_visual_one_prepared_operation
+                     CREATE UNIQUE INDEX IF NOT EXISTS studio_script_visual_one_prepared_operation
                        ON studio_script_visual_transfer_operations(project_id, document_id, placement_id)
                        WHERE status = 'prepared';
 
@@ -947,9 +947,9 @@ impl Database {
                      DROP TABLE studio_script_visual_transfers;
                      ALTER TABLE studio_script_visual_transfers_v11
                        RENAME TO studio_script_visual_transfers;
-                     CREATE INDEX studio_script_visual_transfers_project
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_transfers_project
                        ON studio_script_visual_transfers(project_id, committed_at_ms DESC);
-                     CREATE INDEX studio_script_visual_transfers_placement
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_transfers_placement
                        ON studio_script_visual_transfers(project_id, document_id, placement_id, committed_at_ms DESC);
                      PRAGMA user_version = 11;
                      COMMIT;",
@@ -2007,6 +2007,24 @@ impl Database {
         Ok(artifacts)
     }
 
+    pub fn ensure_project_record(&self, project_id: &str) -> Result<(), String> {
+        let now = unix_time_ms();
+        self.connection.execute(
+            "INSERT INTO projects(project_id, title, current_revision, source, created_at_ms, updated_at_ms)
+             SELECT project_id, title, 1, 'registry', updated_at_ms, updated_at_ms
+             FROM project_registry WHERE project_id = ?1
+             ON CONFLICT(project_id) DO NOTHING",
+            [project_id],
+        ).map_err(|error| format!("Impossible de propager le projet depuis le registre : {error}"))?;
+        self.connection.execute(
+            "INSERT INTO projects(project_id, title, current_revision, source, created_at_ms, updated_at_ms)
+             VALUES(?1, ?1, 1, 'registry', ?2, ?2)
+             ON CONFLICT(project_id) DO NOTHING",
+            params![project_id, now],
+        ).map_err(|error| format!("Impossible d'assurer le projet : {error}"))?;
+        Ok(())
+    }
+
     pub fn save_operation_record(&mut self, operation: &OperationRecord) -> Result<(), String> {
         self.save_operation_record_if_revision(operation, None)
     }
@@ -2025,6 +2043,9 @@ impl Database {
         operation: &OperationRecord,
         expected_revision: Option<i64>,
     ) -> Result<(), String> {
+        if expected_revision.is_none() {
+            let _ = self.ensure_project_record(&operation.project_id);
+        }
         let settings_json = serde_json::to_string(&operation.settings).map_err(|error| {
             format!("Impossible de sérialiser les réglages de l’opération : {error}")
         })?;
@@ -2383,6 +2404,9 @@ impl Database {
         artifacts: &[ArtifactRecord],
         expected_revision: Option<i64>,
     ) -> Result<(), String> {
+        if expected_revision.is_none() {
+            let _ = self.ensure_project_record(&operation.project_id);
+        }
         if artifacts.is_empty() {
             return Err(
                 "Au moins un artefact est nécessaire pour enregistrer l’opération.".to_owned(),

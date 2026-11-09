@@ -1,5 +1,9 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-06 — [Audit du navigateur intégré et de Google Flow](2026-11-06/flow-browser-availability-cef-audit.md) : le bundle courant valide CEF 154/Chromium 154; le site Flow charge à l’accueil et le code autorise `flow.google.com`. L’index upstream propose CEF 156, mais aucun SDK 156 avec codecs H.264/AAC n’est disponible localement; remplacement reporté pour préserver le runtime vidéo.
+
+- 2026-11-06 — [Texte de narration dans le Studio de montage](2026-11-06/studio-text-audio-script-source-delay.md) : après correction de la mauvaise cible (source seule au lieu de clips de montage), 14 clips et passages recalés remplissent une minute sur Piste 1; capture finale en Montage vidéo vérifiée. Le preview reste noir et les temps sont estimés; la note décrit le parcours direct et les limites.
+
 - 2026-11-05 — [Timeouts intermittents de synchronisation du registre Desktop](2026-11-05/project-registry-sync-timeouts.md) : sonde Tools/D1 portée à 10 s, appels API d’audit à 12 s avec reprise bornée, faux diagnostic CapCut éliminé et message d’échec Desktop dédoublonné. 25 tests passent; l’audit confirme 15 projets synchronisés (14 actifs, 1 archivé). La cause exacte des timeouts d’origine reste inconnue.
 
 - 2026-11-05 — [OpenToonz pour l’animation de personnages découpés](2026-11-05/opentoonz-character-animation.md) : OpenToonz 1.8.0 installé depuis la release officielle et ajouté au parcours agent pour le rigging 2D de personnages issus d’images générées; Vectorize reste adapté à ses plans courts prédéfinis. Les actions `opentoonz.preflight` et `opentoonz.render` sont enregistrées pour produire une séquence PNG à partir d’une scène `.tnz`, avec manifeste de projet, `preflightDigest`, approbation Desktop fraîche, verrous partagés, rapport et images hashées. Le rig et les poses se préparent dans OpenToonz. Le binaire natif n’a pas été rebâti et aucun rendu de scène n’est encore exécuté.
