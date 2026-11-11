@@ -84,9 +84,18 @@ enum ShareWorkerEvent {
     Finished(Result<ShareBundle, String>),
 }
 
+struct FolderOpenEvent {
+    generation: u64,
+    folder: PathBuf,
+    result: Result<(), String>,
+}
+
 #[derive(Default)]
 pub(super) struct ContextShareUiState {
     receiver: Option<Receiver<ShareWorkerEvent>>,
+    folder_open_receiver: Option<Receiver<FolderOpenEvent>>,
+    folder_open_generation: u64,
+    folder_open_target: Option<PathBuf>,
     busy: bool,
     feedback_surface: Option<ShareSurface>,
     feedback: Option<ShareFeedback>,
@@ -140,6 +149,9 @@ impl ContextShareUiState {
         if self.busy {
             return Err("Un partage de contexte est déjà en cours.".into());
         }
+        self.folder_open_generation = self.folder_open_generation.wrapping_add(1).max(1);
+        self.folder_open_receiver = None;
+        self.folder_open_target = None;
         let desktop_root = crate::desktop_data::root()?.join("agent-context-shares");
         let captured_at_unix_ms = now_unix_ms();
         let (sender, receiver) = mpsc::channel();
@@ -159,6 +171,7 @@ impl ContextShareUiState {
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_folder_open(ctx);
         let Some(receiver) = self.receiver.as_ref() else {
             return;
         };
@@ -185,6 +198,96 @@ impl ContextShareUiState {
             }
             Err(TryRecvError::Empty) => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            }
+        }
+    }
+
+    fn poll_folder_open(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.folder_open_receiver.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(event) => {
+                let is_current =
+                    self.folder_open_context_is_current(event.generation, &event.folder);
+                if is_current {
+                    self.folder_open_error = event.result.err().map(|error| {
+                        format!(
+                            "Impossible d’ouvrir le dossier de partage {} : {error}",
+                            event.folder.display()
+                        )
+                    });
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                self.folder_open_receiver = Some(receiver);
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
+            Err(TryRecvError::Disconnected) => {
+                if let Some(folder) = self.folder_open_target.as_ref() {
+                    if self.folder_open_context_is_current(self.folder_open_generation, folder) {
+                        self.folder_open_error = Some(format!(
+                            "Le worker d’ouverture du dossier de partage {} s’est arrêté sans résultat.",
+                            folder.display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    fn folder_open_context_is_current(&self, generation: u64, folder: &Path) -> bool {
+        self.folder_open_generation == generation
+            && self.folder_open_target.as_deref() == Some(folder)
+            && matches!(
+                self.feedback.as_ref(),
+                Some(ShareFeedback::Success(bundle)) if bundle.folder.as_path() == folder
+            )
+    }
+
+    fn start_folder_open(&mut self, ctx: &egui::Context, folder: PathBuf) {
+        self.start_folder_open_with(
+            ctx,
+            folder,
+            |folder| open_folder(&folder),
+            spawn_folder_open_worker,
+        );
+    }
+
+    fn start_folder_open_with(
+        &mut self,
+        ctx: &egui::Context,
+        folder: PathBuf,
+        launch: impl FnOnce(PathBuf) -> Result<(), String> + Send + 'static,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> Result<(), String>,
+    ) {
+        if self.folder_open_receiver.is_some() {
+            return;
+        }
+        self.folder_open_generation = self.folder_open_generation.wrapping_add(1).max(1);
+        let generation = self.folder_open_generation;
+        self.folder_open_target = Some(folder.clone());
+        self.folder_open_error = None;
+        let (sender, receiver) = mpsc::channel();
+        let worker_ctx = ctx.clone();
+        let worker_folder = folder.clone();
+        let task = Box::new(move || {
+            let result = launch(worker_folder.clone());
+            let _ = sender.send(FolderOpenEvent {
+                generation,
+                folder: worker_folder,
+                result,
+            });
+            worker_ctx.request_repaint();
+        });
+        match spawn(task) {
+            Ok(()) => self.folder_open_receiver = Some(receiver),
+            Err(error) => {
+                self.folder_open_error = Some(format!(
+                    "Impossible de démarrer l’ouverture du dossier de partage {} : {error}",
+                    folder.display()
+                ));
+                ctx.request_repaint();
             }
         }
     }
@@ -218,10 +321,10 @@ impl ContextShareUiState {
                         .color(egui::Color32::from_rgb(129, 205, 153))
                         .strong(),
                 );
-                if ui.small_button("Ouvrir le dossier").clicked() {
-                    if let Err(error) = open_folder(&folder) {
-                        self.folder_open_error = Some(error);
-                    }
+                if self.folder_open_receiver.is_some() {
+                    ui.label("Ouverture du dossier en cours…");
+                } else if ui.small_button("Ouvrir le dossier").clicked() {
+                    self.start_folder_open(ctx, folder.clone());
                 }
             });
             if let Some(error) = self.folder_open_error.as_deref() {
@@ -296,7 +399,13 @@ impl ContextShareUiState {
                                 .color(egui::Color32::from_rgb(129, 205, 153))
                                 .size(11.0),
                         );
-                        if ui
+                        if self.folder_open_receiver.is_some() {
+                            ui.label(
+                                egui::RichText::new("Ouverture du dossier…")
+                                    .color(super::editing_studio_theme::ACCENT)
+                                    .size(11.0),
+                            );
+                        } else if ui
                             .link(
                                 egui::RichText::new("Ouvrir le dossier ↗")
                                     .color(super::editing_studio_theme::ACCENT)
@@ -304,9 +413,7 @@ impl ContextShareUiState {
                             )
                             .clicked()
                         {
-                            if let Err(error) = open_folder(&folder) {
-                                self.folder_open_error = Some(error);
-                            }
+                            self.start_folder_open(ctx, folder.clone());
                         }
                     });
                     if let Some(error) = self.folder_open_error.as_deref() {
@@ -1152,7 +1259,15 @@ fn open_folder(folder: &Path) -> Result<(), String> {
         .arg(folder)
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("Impossible d’ouvrir le dossier de partage : {error}"))
+        .map_err(|error| error.to_string())
+}
+
+fn spawn_folder_open_worker(task: Box<dyn FnOnce() + Send + 'static>) -> Result<(), String> {
+    thread::Builder::new()
+        .name("agent-context-open-folder".into())
+        .spawn(task)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn now_unix_ms() -> u128 {
@@ -1203,11 +1318,13 @@ fn format_timestamp_us(timestamp_us: i64) -> String {
 mod tests {
     use std::{fs, path::PathBuf};
 
+    use eframe::egui;
     use serde_json::json;
 
     use super::{
-        ContextSharePayload, composition_instant_payload, export_bundle_to, format_timestamp_us,
-        format_utc, now_unix_ms, review_instant_payload, selection_payload,
+        ContextSharePayload, ContextShareUiState, ShareBundle, ShareFeedback,
+        composition_instant_payload, export_bundle_to, format_timestamp_us, format_utc,
+        now_unix_ms, review_instant_payload, selection_payload,
     };
     use crate::editing_studio::{
         Composition, CompositionAsset, CompositionAssetKind, FramePoint, TimelineShareContext,
@@ -1219,6 +1336,158 @@ mod tests {
             "track-context-share-{label}-{}",
             uuid::Uuid::new_v4()
         ))
+    }
+
+    #[test]
+    fn folder_open_spawn_refusal_is_visible_and_retryable() {
+        let context = egui::Context::default();
+        let mut state = ContextShareUiState::default();
+        let folder = PathBuf::from("C:/share/result");
+
+        state.start_folder_open_with(
+            &context,
+            folder.clone(),
+            |_| Ok(()),
+            |_| Err("thread creation refused".to_owned()),
+        );
+
+        assert!(state.folder_open_receiver.is_none());
+        assert_eq!(state.folder_open_target, Some(folder));
+        assert!(
+            state
+                .folder_open_error
+                .as_deref()
+                .is_some_and(|error| error.contains("thread creation refused"))
+        );
+
+        state.start_folder_open_with(
+            &context,
+            PathBuf::from("C:/share/result"),
+            |_| Ok(()),
+            |task| {
+                task();
+                Ok(())
+            },
+        );
+        assert!(state.folder_open_receiver.is_some());
+        assert_eq!(state.folder_open_error, None);
+    }
+
+    #[test]
+    fn disconnected_folder_open_worker_reports_recoverable_error() {
+        let context = egui::Context::default();
+        let mut state = ContextShareUiState::default();
+        let folder = PathBuf::from("C:/share/result");
+        state.feedback = Some(ShareFeedback::Success(ShareBundle {
+            folder: folder.clone(),
+            manifest_path: folder.join("manifest.json"),
+            summary_path: folder.join("summary.md"),
+            frame_path: None,
+            clipboard_text: String::new(),
+            clipboard_task_prompt: None,
+            target_label: "test".to_owned(),
+        }));
+
+        state.start_folder_open_with(
+            &context,
+            folder.clone(),
+            |_| Ok(()),
+            |task| {
+                drop(task);
+                Ok(())
+            },
+        );
+        assert!(state.folder_open_receiver.is_some());
+
+        state.poll_folder_open(&context);
+
+        assert!(state.folder_open_receiver.is_none());
+        assert!(
+            state
+                .folder_open_error
+                .as_deref()
+                .is_some_and(|error| error.contains("s’est arrêté sans résultat"))
+        );
+        assert_eq!(state.folder_open_target, Some(folder));
+    }
+
+    #[test]
+    fn disconnected_folder_open_from_old_share_is_ignored() {
+        let context = egui::Context::default();
+        let mut state = ContextShareUiState::default();
+        let folder = PathBuf::from("C:/share/result");
+        state.feedback = Some(ShareFeedback::Success(ShareBundle {
+            folder: folder.clone(),
+            manifest_path: folder.join("manifest.json"),
+            summary_path: folder.join("summary.md"),
+            frame_path: None,
+            clipboard_text: String::new(),
+            clipboard_task_prompt: None,
+            target_label: "test".to_owned(),
+        }));
+        state.start_folder_open_with(
+            &context,
+            folder.clone(),
+            |_| Ok(()),
+            |task| {
+                drop(task);
+                Ok(())
+            },
+        );
+        state.feedback = Some(ShareFeedback::Error("new context".to_owned()));
+
+        state.poll_folder_open(&context);
+
+        assert_eq!(state.folder_open_error, None);
+        assert!(state.folder_open_receiver.is_none());
+    }
+
+    #[test]
+    fn folder_open_error_is_reported_only_for_the_current_share_context() {
+        let context = egui::Context::default();
+        let folder = PathBuf::from("C:/share/result");
+        let mut state = ContextShareUiState::default();
+        state.feedback = Some(ShareFeedback::Success(ShareBundle {
+            folder: folder.clone(),
+            manifest_path: folder.join("manifest.json"),
+            summary_path: folder.join("summary.md"),
+            frame_path: None,
+            clipboard_text: String::new(),
+            clipboard_task_prompt: None,
+            target_label: "test".to_owned(),
+        }));
+        state.start_folder_open_with(
+            &context,
+            folder.clone(),
+            |_| Err("Explorer refused the directory".to_owned()),
+            |task| {
+                task();
+                Ok(())
+            },
+        );
+        state.poll_folder_open(&context);
+        assert!(
+            state
+                .folder_open_error
+                .as_deref()
+                .is_some_and(|error| error.contains("Explorer refused the directory"))
+        );
+
+        state.folder_open_error = None;
+        state.start_folder_open_with(
+            &context,
+            folder,
+            |_| Err("stale Explorer failure".to_owned()),
+            |task| {
+                task();
+                Ok(())
+            },
+        );
+        state.feedback = Some(ShareFeedback::Error(
+            "A newer share replaced this one".into(),
+        ));
+        state.poll_folder_open(&context);
+        assert_eq!(state.folder_open_error, None);
     }
 
     fn sample_payload() -> ContextSharePayload {

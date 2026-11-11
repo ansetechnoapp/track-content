@@ -35,7 +35,7 @@ Dans `visualFocus`, nommer un élément repéré dans l’image, pas seulement l
 
 ## 3. Rédiger et contrôler le manifeste
 
-Le modèle exécutable est [`gimp-image-treatment-manifest.example.json`](../../../tools/video-production/gimp-image-treatment-manifest.example.json). Le manifeste contient :
+Le modèle exécutable est [`gimp-image-treatment-manifest.example.json`](../../../../tools/video-production/gimp-image-treatment-manifest.example.json). Le manifeste contient :
 
 - les deux identifiants du projet, la direction artistique et les documents consultés;
 - un chemin d’original relatif au dossier du projet et un identifiant stable par image;

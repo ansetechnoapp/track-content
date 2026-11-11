@@ -835,6 +835,7 @@ impl Workspace {
     }
 
     pub fn invalidate_review_reads(&mut self) {
+        self.cancel_media_index();
         self.render_read_generation = self.render_read_generation.wrapping_add(1);
         self.render_read_rx = None;
         self.version_read_generation = self.version_read_generation.wrapping_add(1);
@@ -877,6 +878,7 @@ impl Workspace {
     }
 
     fn invalidate_version_selection_reads(&mut self) {
+        self.cancel_media_index();
         self.close_comment_history();
         self.comments_read_generation = self.comments_read_generation.wrapping_add(1);
         self.comments_read_rx = None;
@@ -1074,12 +1076,21 @@ impl Workspace {
         let Some(version) = self.current_version().cloned() else {
             return;
         };
+        self.cancel_media_index();
+        self.index_generation = self.index_generation.wrapping_add(1).max(1);
+        let generation = self.index_generation;
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancelled = std::sync::Arc::clone(&cancelled);
         let version_id = version.version_id.clone();
         self.loading_version_id = Some(version_id.clone());
+        self.index_cancel = Some(cancelled);
         let (tx, rx) = mpsc::channel();
         self.index_rx = Some(rx);
         std::thread::spawn(move || {
             let result = (|| {
+                if worker_cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err("L’indexation du média a été annulée.".into());
+                }
                 if !super::super::media::hash_file(PathBuf::from(&version.storage_path).as_path())?
                     .eq_ignore_ascii_case(&version.sha256)
                 {
@@ -1087,8 +1098,13 @@ impl Workspace {
                         "Le MP4 a changé depuis sa présentation; l’index précis est refusé.".into(),
                     );
                 }
-                let (info, index) =
-                    super::super::inspect_media(PathBuf::from(&version.storage_path).as_path())?;
+                if worker_cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err("L’indexation du média a été annulée.".into());
+                }
+                let (info, index) = super::super::media::inspect_media_cancellable(
+                    PathBuf::from(&version.storage_path).as_path(),
+                    &worker_cancelled,
+                )?;
                 if !super::super::media::hash_file(PathBuf::from(&version.storage_path).as_path())?
                     .eq_ignore_ascii_case(&version.sha256)
                 {
@@ -1106,8 +1122,21 @@ impl Workspace {
                 }
                 Ok((info, index))
             })();
-            let _ = tx.send(IndexResult { version_id, result });
+            let _ = tx.send(IndexResult {
+                version_id,
+                generation,
+                result,
+            });
         });
+    }
+
+    pub(super) fn cancel_media_index(&mut self) {
+        if let Some(cancelled) = self.index_cancel.take() {
+            cancelled.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.index_generation = self.index_generation.wrapping_add(1);
+        self.index_rx = None;
+        self.loading_version_id = None;
     }
     pub fn current_version(&self) -> Option<&Version> {
         self.versions

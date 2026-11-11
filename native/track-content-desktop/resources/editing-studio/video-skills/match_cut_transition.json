@@ -9,5 +9,5 @@
     "json": "match_cut_transition.json",
     "md": "match_cut_transition.md"
   },
-  "prompt_template_fr": "Applique le skill de montage 'Raccord dans le mouvement (Match Cut)' entre les deux plans adjacents. Aligne les vecteurs de mouvement à la coupe et propose 2 raccords (Partition A coupe franche sur action, Partition B micro whip-pan)."
+  "prompt_template_fr": "Applique le skill de montage 'Raccord dans le mouvement (Match Cut)' entre les deux plans adjacents. Observe leurs directions et vitesses de mouvement, puis propose un raccord compatible avec les médias présents. N'ajoute pas de whip-pan ni de modification audio sans nécessité ou demande explicite."
 }

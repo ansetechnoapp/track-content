@@ -1703,6 +1703,11 @@ impl TrackContentApp {
             self.shell.active_project_selector_popup_open = false;
             return self.tools_mode_bar(ctx);
         }
+        #[cfg(windows)]
+        if self.shell.screen == Screen::EditingStudio {
+            // The Windows title bar keeps navigation available while the Studio row is hidden.
+            return false;
+        }
         let browser_screen = self.shell.screen == Screen::Browser;
         if browser_screen {
             let mut primary_open = false;
@@ -2158,7 +2163,8 @@ impl TrackContentApp {
                                     .color(ui.visuals().weak_text_color()),
                             );
                             if ui.button("Studio de montage").clicked() {
-                                open_new_target = Some(WorkspaceTab::for_screen(Screen::EditingStudio));
+                                open_new_target =
+                                    Some(WorkspaceTab::for_screen(Screen::EditingStudio));
                                 ui.close();
                             }
                             if ui.button("Accueil agents").clicked() {
@@ -2166,15 +2172,18 @@ impl TrackContentApp {
                                 ui.close();
                             }
                             if ui.button("Navigateur").clicked() {
-                                open_new_target = Some(WorkspaceTab::browser(BrowserSurface::Navigator));
+                                open_new_target =
+                                    Some(WorkspaceTab::browser(BrowserSurface::Navigator));
                                 ui.close();
                             }
                             if ui.button("Outils web").clicked() {
-                                open_new_target = Some(WorkspaceTab::browser(BrowserSurface::Tools));
+                                open_new_target =
+                                    Some(WorkspaceTab::browser(BrowserSurface::Tools));
                                 ui.close();
                             }
                             if ui.button("HyperFrames Studio").clicked() {
-                                open_new_target = Some(WorkspaceTab::browser(BrowserSurface::HyperframesStudio));
+                                open_new_target =
+                                    Some(WorkspaceTab::browser(BrowserSurface::HyperframesStudio));
                                 ui.close();
                             }
                             ui.separator();
@@ -2188,7 +2197,8 @@ impl TrackContentApp {
                                 ui.close();
                             }
                             if ui.button("Nouvelle production").clicked() {
-                                open_new_target = Some(WorkspaceTab::for_screen(Screen::Production));
+                                open_new_target =
+                                    Some(WorkspaceTab::for_screen(Screen::Production));
                                 ui.close();
                             }
                             if ui.button("Opérations et résultats").clicked() {

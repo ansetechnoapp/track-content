@@ -9,5 +9,5 @@
     "json": "jump_cut_silence.json",
     "md": "jump_cut_silence.md"
   },
-  "prompt_template_fr": "Applique le skill de montage 'Jump Cut dynamique & Resserrement' sur la sélection. Découpe les respirations et hésitations, applique le ripple edit et propose 2 variantes de rythme (Partition A resserrée, Partition B naturelle)."
+  "prompt_template_fr": "Applique le skill de montage 'Jump Cut dynamique & Resserrement' sur la sélection. Analyse les silences avec les outils du Studio, propose les coupes pour revue, conserve les respirations expressives et protège les autres pistes. N'applique les coupes qu'après validation des plages ciblées; une variante de rythme n'est utile que si elle est demandée."
 }

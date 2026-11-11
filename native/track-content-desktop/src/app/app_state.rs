@@ -4,9 +4,9 @@ use super::{
     Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface, ComparisonTaskState,
     Database, DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
     ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
-    TrackContentApp, VideoPreviewPlayer, VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer,
-    VoiceComparisonPreview, WorkspaceTab, audacity_comparison_ui, builtin_compilation_templates,
-    catalog, egui, voice_tts_default_batch_settings, voice_tts_default_settings,
+    TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VideoPreviewPlayer, WorkspaceTab,
+    audacity_comparison_ui, builtin_compilation_templates, catalog, egui,
+    voice_tts_default_settings,
 };
 
 pub(super) struct ShellUiState {
@@ -140,8 +140,9 @@ pub(super) struct ProjectCatalogUiState {
     pub(super) gallery_rx: Option<Receiver<Result<ProjectMediaGalleryData, String>>>,
     pub(super) gallery_action_rx: Option<Receiver<super::project_media_ui::GalleryActionResponse>>,
     pub(super) gallery_action_error: Option<String>,
-    pub(super) gallery_loading_project: String,
-    pub(super) gallery_pending_project: Option<String>,
+    pub(super) gallery_generation: u64,
+    pub(super) gallery_active_request: Option<super::project_media_ui::GalleryLoadRequest>,
+    pub(super) gallery_pending_request: Option<super::project_media_ui::GalleryLoadRequest>,
     pub(super) gallery_error: Option<String>,
     pub(super) gallery_search: String,
     pub(super) gallery_type_filter: String,
@@ -261,6 +262,12 @@ pub(super) struct CaptureUiState {
     pub(super) caption_conversion_backup_path: Option<PathBuf>,
     pub(super) caption_conversion_loaded_run_id: String,
     pub(super) caption_conversion_result_error: Option<String>,
+    pub(super) caption_conversion_retry_context:
+        Option<super::capture_ui::CaptionConversionWorkerContext>,
+    pub(super) desktop_open_rx: Option<Receiver<super::capture_ui::DesktopExplorerOpenMessage>>,
+    pub(super) desktop_open_generation: u64,
+    pub(super) desktop_open_pending: bool,
+    pub(super) desktop_open_error: Option<String>,
 }
 
 pub(super) struct CapCutUiState {
@@ -290,7 +297,6 @@ pub(super) struct CapCutUiState {
     pub(super) preview_textures: Option<(u64, egui::TextureHandle, egui::TextureHandle)>,
     pub(super) preview_error: Option<String>,
 }
-
 
 pub(super) struct QuizVideoUiState {
     pub(super) io: Option<super::quiz_video_ui::QuizVideoIoState>,
@@ -373,9 +379,9 @@ pub(super) struct HyperFramesUiState {
     pub(super) progress_poll_at: Instant,
 }
 
-pub(super) struct VoiceUiState {
-    pub(super) io: super::voice_ui::VoiceUiIoState,
-    pub(super) voice_result_io: super::visual_variation_ui::VoiceResultIoState,
+pub(super) struct VoiceTtsState {
+    pub(super) io: super::voice_tts::VoiceTtsIoState,
+    pub(super) tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState,
     pub(super) tts_text: String,
     pub(super) tts_purpose: String,
     pub(super) tts_approved_audition_request_id: Option<String>,
@@ -383,54 +389,15 @@ pub(super) struct VoiceUiState {
     pub(super) tts_voice: String,
     pub(super) tts_profile: String,
     pub(super) tts_settings: BTreeMap<String, i32>,
-    pub(super) tts_batch_mode: bool,
-    pub(super) tts_batch_settings: BTreeMap<String, BTreeMap<String, i32>>,
     pub(super) tts_loaded_project_id: String,
     pub(super) tts_request_path: Option<PathBuf>,
     pub(super) tts_request_id: String,
     pub(super) tts_request_sha256: String,
     pub(super) tts_request_stale: bool,
     pub(super) tts_preflight: Option<Value>,
-    pub(super) tts_result: Option<Value>,
-    pub(super) tts_audition_result: Option<Value>,
     pub(super) tts_audition_history: Vec<Value>,
-    pub(super) tts_audition_opened_request_id: Option<String>,
     pub(super) tts_approved_signature: Option<String>,
-    pub(super) tts_artifacts: Vec<ArtifactRecord>,
     pub(super) tts_error: Option<String>,
-    pub(super) tts_notice: Option<String>,
-    pub(super) tts_export_path: String,
-    pub(super) review_choices: Vec<crate::voice_review::ReviewChoice>,
-    pub(super) review_loaded_project_id: String,
-    pub(super) review_poll: Option<(
-        String,
-        Receiver<Result<Vec<crate::voice_review::ReviewChoice>, String>>,
-    )>,
-    pub(super) review_decision: Option<(String, String, Receiver<Result<(), String>>)>,
-    pub(super) review_deciding: Option<(String, String)>,
-    pub(super) review_error: Option<String>,
-    pub(super) review_notice: Option<String>,
-    pub(super) review_next_poll: Instant,
-    pub(super) polish_input_path: String,
-    pub(super) polish_output_directory: String,
-    pub(super) polish_output_path: String,
-    pub(super) polish_report_path: String,
-    pub(super) polish_error: Option<String>,
-    pub(super) profile_grave_selected: bool,
-    pub(super) profile_claire_selected: bool,
-    pub(super) profile_grave_output_path: String,
-    pub(super) profile_claire_output_path: String,
-    pub(super) profile_report_path: String,
-    pub(super) profile_error: Option<String>,
-    pub(super) sync_offset_seconds: f64,
-    pub(super) sync_request_path: Option<PathBuf>,
-    pub(super) sync_request_sha256: String,
-    pub(super) sync_preflight: Option<Value>,
-    pub(super) comparison_selection: BTreeSet<String>,
-    pub(super) comparison_players: Vec<VoiceComparisonPlayer>,
-    pub(super) comparison_receiver: Option<Receiver<Result<Vec<VoiceComparisonPreview>, String>>>,
-    pub(super) comparison_loading: bool,
-    pub(super) comparison_error: Option<String>,
 }
 
 pub(super) struct AudacityUiState {
@@ -604,6 +571,7 @@ pub(super) struct ScriptVisualTransferTargetKey {
 
 pub(super) struct ScriptVisualCandidateImportMessage {
     pub(super) project_id: String,
+    pub(super) generation: u64,
     pub(super) replace_candidate_id: Option<String>,
     pub(super) result: Result<crate::editing_studio::ScriptVisualCandidate, String>,
 }
@@ -649,6 +617,8 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) save_rx:
         Option<Receiver<Result<crate::editing_studio::ScriptVisualDocument, String>>>,
     pub(super) candidate_import_rx: Option<Receiver<ScriptVisualCandidateImportMessage>>,
+    pub(super) candidate_import_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) candidate_import_generation: u64,
     pub(super) transfer_rx: Option<Receiver<ScriptVisualTransferMessage>>,
     pub(super) transfer_action_rx: Option<Receiver<ScriptVisualTransferActionMessage>>,
     pub(super) transfer_journal_refresh_required: bool,
@@ -714,6 +684,8 @@ impl Default for ScriptVisualsUiState {
             load_rx: None,
             save_rx: None,
             candidate_import_rx: None,
+            candidate_import_cancel: None,
+            candidate_import_generation: 0,
             transfer_rx: None,
             transfer_action_rx: None,
             transfer_journal_refresh_required: false,
@@ -776,6 +748,51 @@ pub(super) struct CreativeProposalLoadMessage {
     pub(super) result: Result<Option<crate::editing_studio::ProposalSet>, String>,
 }
 
+#[derive(Clone)]
+pub(super) enum SkillManagerModal {
+    Edit {
+        section: crate::editing_studio::SkillSection,
+        original_id: Option<String>,
+        draft: SkillEditorDraft,
+        error: Option<String>,
+    },
+    Delete {
+        section: crate::editing_studio::SkillSection,
+        skill_id: String,
+        skill_name: String,
+        error: Option<String>,
+    },
+}
+
+#[derive(Clone, Default)]
+pub(super) struct SkillEditorDraft {
+    pub(super) name_fr: String,
+    pub(super) category_fr: String,
+    pub(super) summary_fr: String,
+    pub(super) intent_fr: String,
+    pub(super) use_when_fr: String,
+    pub(super) prompt_template_fr: String,
+    pub(super) markdown_guide: String,
+    pub(super) json_filename: String,
+    pub(super) md_filename: String,
+}
+
+impl From<&crate::editing_studio::MotionSkillItem> for SkillEditorDraft {
+    fn from(skill: &crate::editing_studio::MotionSkillItem) -> Self {
+        Self {
+            name_fr: skill.name_fr.clone(),
+            category_fr: skill.category_fr.clone(),
+            summary_fr: skill.summary_fr.clone(),
+            intent_fr: skill.intent_fr.clone(),
+            use_when_fr: skill.use_when_fr.clone(),
+            prompt_template_fr: skill.prompt_template_fr.clone(),
+            markdown_guide: skill.markdown_guide.clone(),
+            json_filename: skill.json_filename.clone(),
+            md_filename: skill.md_filename.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum DesignBoardColumns {
     One,
@@ -821,6 +838,11 @@ pub(super) struct EditingStudioUiState {
     pub(super) text_motion_skill_expanded: BTreeSet<String>,
     pub(super) text_motion_skills_deleted: BTreeSet<String>,
     pub(super) text_motion_skills_loaded: bool,
+    pub(super) skill_catalogs: crate::editing_studio::SkillCatalogsState,
+    pub(super) skill_catalogs_loaded: bool,
+    pub(super) skill_catalogs_load_error: Option<String>,
+    pub(super) skill_soft_delete_error: Option<(crate::editing_studio::SkillSection, String)>,
+    pub(super) skill_manager_modal: Option<SkillManagerModal>,
     pub(super) text_motion_skill_last_deleted: Option<String>,
     pub(super) text_motion_skill_guide_open: Option<String>,
     pub(super) text_motion_skill_copied_notice: Option<String>,
@@ -871,6 +893,7 @@ pub(super) struct EditingStudioUiState {
     pub(super) creative_proposal_load_rx: Option<Receiver<CreativeProposalLoadMessage>>,
     pub(super) audio_tts_modal_open: bool,
     pub(super) audio_tts_text: String,
+    pub(super) audio_tts_test_excerpt: Option<String>,
     pub(super) audio_tts_language: String,
     pub(super) audio_tts_voice: String,
     pub(super) audio_tts_voice_query: String,
@@ -887,15 +910,21 @@ pub(super) struct EditingStudioUiState {
     pub(super) audio_tts_result_duration_us: Option<i64>,
     pub(super) audio_tts_result_text: Option<String>,
     pub(super) audio_tts_result_request_id: Option<String>,
+    pub(super) audio_tts_variants: Vec<AudioTtsVariant>,
+    pub(super) audio_tts_result_purpose: String,
     pub(super) audio_tts_result_receipt: Option<serde_json::Value>,
     pub(super) audio_tts_result_approved: bool,
     pub(super) audio_tts_inserted_clip_id: Option<String>,
     pub(super) audio_tts_approved_voice: Option<AudioTtsVoiceApproval>,
     pub(super) audio_tts_approve_requested: bool,
     pub(super) audio_tts_preview_player: crate::audio_preview::AudioPlayer,
-    pub(super) audio_tts_preview_receiver: Option<Receiver<Result<(PathBuf, crate::audio_preview::PreparedAudioPreview), String>>>,
+    pub(super) audio_tts_preview_receiver:
+        Option<Receiver<Result<(PathBuf, crate::audio_preview::PreparedAudioPreview), String>>>,
+    pub(super) audio_tts_preview_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(super) audio_tts_preview_source_path: Option<String>,
+    pub(super) audio_tts_preview_autoplay: bool,
     pub(super) audio_tts_preview_loading: bool,
+    pub(super) audio_tts_preview_started: bool,
     pub(super) audio_tts_preview_completed: bool,
     pub(super) audio_tts_preview_error: Option<String>,
     pub(super) audio_tts_error: Option<String>,
@@ -903,6 +932,17 @@ pub(super) struct EditingStudioUiState {
     pub(super) audio_tts_prepare_requested: bool,
     pub(super) audio_tts_insert_requested: bool,
     pub(super) audio_tts_workflow: AudioTtsWorkflow,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct AudioTtsVariant {
+    pub(super) profile: String,
+    pub(super) request_id: String,
+    pub(super) path: String,
+    pub(super) duration_us: Option<i64>,
+    pub(super) receipt: serde_json::Value,
+    pub(super) settings: BTreeMap<String, i32>,
+    pub(super) listened: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -932,6 +972,41 @@ impl AudioTtsVoiceApproval {
     }
 }
 
+impl EditingStudioUiState {
+    pub(super) fn audio_tts_all_variants_listened(&self) -> bool {
+        self.audio_tts_variants.len() == 4
+            && self
+                .audio_tts_variants
+                .iter()
+                .all(|variant| variant.listened)
+    }
+
+    pub(super) fn audio_tts_can_be_approved(&self) -> bool {
+        if self.audio_tts_result_purpose == "audition" && !self.audio_tts_variants.is_empty() {
+            self.audio_tts_all_variants_listened()
+        } else {
+            self.audio_tts_preview_completed
+        }
+    }
+
+    pub(super) fn selected_audio_tts_variant(&self) -> Option<&AudioTtsVariant> {
+        self.audio_tts_variants
+            .iter()
+            .find(|variant| variant.profile == self.audio_tts_profile)
+    }
+
+    pub(super) fn audio_tts_result_matches_request(&self) -> bool {
+        if self.audio_tts_result_purpose == "audition" && !self.audio_tts_variants.is_empty() {
+            return self.selected_audio_tts_variant().is_some_and(|variant| {
+                self.audio_tts_result_request_id.as_deref() == Some(variant.request_id.as_str())
+                    && self.audio_tts_result_path.as_deref() == Some(variant.path.as_str())
+                    && self.audio_tts_request_id.is_some()
+            });
+        }
+        self.audio_tts_result_request_id == self.audio_tts_request_id
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) enum AudioTtsStatus {
     #[default]
@@ -949,6 +1024,55 @@ pub(super) struct AudioTtsWorkflow {
     pub(super) generate_plan_sent: bool,
     pub(super) generate_approval_sent: bool,
     pub(super) generate_run_sent: bool,
+}
+
+#[cfg(test)]
+mod tts_audition_approval_tests {
+    use super::{AudioTtsVariant, EditingStudioUiState};
+
+    fn variant(profile: &str, listened: bool) -> AudioTtsVariant {
+        AudioTtsVariant {
+            profile: profile.to_owned(),
+            request_id: format!("request-{profile}"),
+            path: format!("{profile}.mp3"),
+            duration_us: Some(1_000_000),
+            receipt: serde_json::Value::Null,
+            settings: std::collections::BTreeMap::new(),
+            listened,
+        }
+    }
+
+    #[test]
+    fn batch_approval_requires_each_of_the_four_auditions_to_finish() {
+        let mut state = EditingStudioUiState {
+            audio_tts_result_purpose: "audition".to_owned(),
+            audio_tts_preview_completed: true,
+            audio_tts_variants: vec![
+                variant("natural", true),
+                variant("warm", true),
+                variant("clear", true),
+                variant("dynamic", false),
+            ],
+            ..Default::default()
+        };
+
+        assert!(!state.audio_tts_can_be_approved());
+        state.audio_tts_variants[3].listened = true;
+        state.audio_tts_preview_completed = false;
+        assert!(state.audio_tts_all_variants_listened());
+        assert!(state.audio_tts_can_be_approved());
+    }
+
+    #[test]
+    fn single_legacy_audition_still_requires_a_complete_preview() {
+        let mut state = EditingStudioUiState {
+            audio_tts_result_purpose: "audition".to_owned(),
+            ..Default::default()
+        };
+        assert!(!state.audio_tts_can_be_approved());
+        state.audio_tts_preview_completed = true;
+        assert!(state.audio_tts_can_be_approved());
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1023,6 +1147,12 @@ pub(super) struct CreativeProposalPreviewSession {
 }
 
 impl EditingStudioUiState {
+    pub(super) fn resolved_audio_tts_test_excerpt(&self) -> String {
+        self.audio_tts_test_excerpt
+            .clone()
+            .unwrap_or_else(|| self.audio_tts_text.chars().take(1_500).collect())
+    }
+
     pub(super) fn studio_view_visibility_override(
         &self,
         project_id: &str,
@@ -1119,6 +1249,9 @@ pub(super) struct ProposalPreviewRestore {
 
 impl TrackContentApp {
     pub fn new() -> Self {
+        // Resolve the process-stable FFmpeg location before any frame can ask
+        // for it; later failures are still returned by ffmpeg_executable().
+        let _ = Self::ffmpeg_executable();
         let mut app = match catalog::load_recipes() {
             Ok(recipes) => Self {
                 shell: ShellUiState {
@@ -1254,8 +1387,9 @@ impl TrackContentApp {
                     gallery_rx: None,
                     gallery_action_rx: None,
                     gallery_action_error: None,
-                    gallery_loading_project: String::new(),
-                    gallery_pending_project: None,
+                    gallery_generation: 0,
+                    gallery_active_request: None,
+                    gallery_pending_request: None,
                     gallery_error: None,
                     gallery_search: String::new(),
                     gallery_type_filter: "Tout".to_owned(),
@@ -1334,6 +1468,11 @@ impl TrackContentApp {
                     caption_conversion_backup_path: None,
                     caption_conversion_loaded_run_id: String::new(),
                     caption_conversion_result_error: None,
+                    caption_conversion_retry_context: None,
+                    desktop_open_rx: None,
+                    desktop_open_generation: 0,
+                    desktop_open_pending: false,
+                    desktop_open_error: None,
                 },
                 capcut: CapCutUiState {
                     io: super::capcut_ui::CapCutIoState::default(),
@@ -1438,9 +1577,9 @@ impl TrackContentApp {
                     progress: None,
                     progress_poll_at: Instant::now(),
                 },
-                voice: VoiceUiState {
-                    io: super::voice_ui::VoiceUiIoState::default(),
-                    voice_result_io: super::visual_variation_ui::VoiceResultIoState::default(),
+                voice: VoiceTtsState {
+                    io: super::voice_tts::VoiceTtsIoState::default(),
+                    tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState::default(),
                     tts_text: String::new(),
                     tts_purpose: "audition".to_owned(),
                     tts_approved_audition_request_id: None,
@@ -1448,51 +1587,15 @@ impl TrackContentApp {
                     tts_voice: VOICE_TTS_DEFAULT_VOICE.to_owned(),
                     tts_profile: "natural".to_owned(),
                     tts_settings: voice_tts_default_settings(),
-                    tts_batch_mode: false,
-                    tts_batch_settings: voice_tts_default_batch_settings(),
                     tts_loaded_project_id: String::new(),
                     tts_request_path: None,
                     tts_request_id: String::new(),
                     tts_request_sha256: String::new(),
                     tts_request_stale: false,
                     tts_preflight: None,
-                    tts_result: None,
-                    tts_audition_result: None,
                     tts_audition_history: Vec::new(),
-                    tts_audition_opened_request_id: None,
                     tts_approved_signature: None,
-                    tts_artifacts: Vec::new(),
                     tts_error: None,
-                    tts_notice: None,
-                    tts_export_path: String::new(),
-                    review_choices: Vec::new(),
-                    review_loaded_project_id: String::new(),
-                    review_poll: None,
-                    review_decision: None,
-                    review_deciding: None,
-                    review_error: None,
-                    review_notice: None,
-                    review_next_poll: Instant::now(),
-                    polish_input_path: String::new(),
-                    polish_output_directory: String::new(),
-                    polish_output_path: String::new(),
-                    polish_report_path: String::new(),
-                    polish_error: None,
-                    profile_grave_selected: true,
-                    profile_claire_selected: true,
-                    profile_grave_output_path: String::new(),
-                    profile_claire_output_path: String::new(),
-                    profile_report_path: String::new(),
-                    profile_error: None,
-                    sync_offset_seconds: 0.0,
-                    sync_request_path: None,
-                    sync_request_sha256: String::new(),
-                    sync_preflight: None,
-                    comparison_selection: BTreeSet::new(),
-                    comparison_players: Vec::new(),
-                    comparison_receiver: None,
-                    comparison_loading: false,
-                    comparison_error: None,
                 },
                 audacity: AudacityUiState {
                     io: super::audacity_ui::AudacityUiIoState::default(),
@@ -1738,8 +1841,9 @@ impl TrackContentApp {
                     gallery_rx: None,
                     gallery_action_rx: None,
                     gallery_action_error: None,
-                    gallery_loading_project: String::new(),
-                    gallery_pending_project: None,
+                    gallery_generation: 0,
+                    gallery_active_request: None,
+                    gallery_pending_request: None,
                     gallery_error: None,
                     gallery_search: String::new(),
                     gallery_type_filter: "Tout".to_owned(),
@@ -1818,6 +1922,11 @@ impl TrackContentApp {
                     caption_conversion_backup_path: None,
                     caption_conversion_loaded_run_id: String::new(),
                     caption_conversion_result_error: None,
+                    caption_conversion_retry_context: None,
+                    desktop_open_rx: None,
+                    desktop_open_generation: 0,
+                    desktop_open_pending: false,
+                    desktop_open_error: None,
                 },
                 capcut: CapCutUiState {
                     io: super::capcut_ui::CapCutIoState::default(),
@@ -1922,9 +2031,9 @@ impl TrackContentApp {
                     progress: None,
                     progress_poll_at: Instant::now(),
                 },
-                voice: VoiceUiState {
-                    io: super::voice_ui::VoiceUiIoState::default(),
-                    voice_result_io: super::visual_variation_ui::VoiceResultIoState::default(),
+                voice: VoiceTtsState {
+                    io: super::voice_tts::VoiceTtsIoState::default(),
+                    tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState::default(),
                     tts_text: String::new(),
                     tts_purpose: "audition".to_owned(),
                     tts_approved_audition_request_id: None,
@@ -1932,51 +2041,15 @@ impl TrackContentApp {
                     tts_voice: VOICE_TTS_DEFAULT_VOICE.to_owned(),
                     tts_profile: "natural".to_owned(),
                     tts_settings: voice_tts_default_settings(),
-                    tts_batch_mode: false,
-                    tts_batch_settings: voice_tts_default_batch_settings(),
                     tts_loaded_project_id: String::new(),
                     tts_request_path: None,
                     tts_request_id: String::new(),
                     tts_request_sha256: String::new(),
                     tts_request_stale: false,
                     tts_preflight: None,
-                    tts_result: None,
-                    tts_audition_result: None,
                     tts_audition_history: Vec::new(),
-                    tts_audition_opened_request_id: None,
                     tts_approved_signature: None,
-                    tts_artifacts: Vec::new(),
                     tts_error: None,
-                    tts_notice: None,
-                    tts_export_path: String::new(),
-                    review_choices: Vec::new(),
-                    review_loaded_project_id: String::new(),
-                    review_poll: None,
-                    review_decision: None,
-                    review_deciding: None,
-                    review_error: None,
-                    review_notice: None,
-                    review_next_poll: Instant::now(),
-                    polish_input_path: String::new(),
-                    polish_output_directory: String::new(),
-                    polish_output_path: String::new(),
-                    polish_report_path: String::new(),
-                    polish_error: None,
-                    profile_grave_selected: true,
-                    profile_claire_selected: true,
-                    profile_grave_output_path: String::new(),
-                    profile_claire_output_path: String::new(),
-                    profile_report_path: String::new(),
-                    profile_error: None,
-                    sync_offset_seconds: 0.0,
-                    sync_request_path: None,
-                    sync_request_sha256: String::new(),
-                    sync_preflight: None,
-                    comparison_selection: BTreeSet::new(),
-                    comparison_players: Vec::new(),
-                    comparison_receiver: None,
-                    comparison_loading: false,
-                    comparison_error: None,
                 },
                 audacity: AudacityUiState {
                     io: super::audacity_ui::AudacityUiIoState::default(),
@@ -2180,9 +2253,9 @@ impl TrackContentApp {
                         )));
                     }
                 }
-                match database.setting_value(
-                    super::editing_studio_skills_ui::TEXT_MOTION_SKILLS_DELETED_KEY,
-                ) {
+                match database
+                    .setting_value(super::editing_studio_skills_ui::TEXT_MOTION_SKILLS_DELETED_KEY)
+                {
                     Ok(Some(value)) => {
                         if let Ok(deleted) = serde_json::from_value::<BTreeSet<String>>(value) {
                             app.workspaces.editing_studio_ui.text_motion_skills_deleted = deleted;
@@ -2201,7 +2274,9 @@ impl TrackContentApp {
                 ) {
                     Ok(Some(value)) => {
                         if let Ok(deleted) = serde_json::from_value::<BTreeSet<String>>(value) {
-                            app.workspaces.editing_studio_ui.video_montage_skills_deleted = deleted;
+                            app.workspaces
+                                .editing_studio_ui
+                                .video_montage_skills_deleted = deleted;
                             app.workspaces.editing_studio_ui.video_montage_skills_loaded = true;
                         }
                     }
@@ -2209,12 +2284,14 @@ impl TrackContentApp {
                         app.workspaces.editing_studio_ui.video_montage_skills_loaded = true;
                     }
                     Err(error) => {
-                        eprintln!("Impossible de lire les cartes montage vidéo supprimées : {error}");
+                        eprintln!(
+                            "Impossible de lire les cartes montage vidéo supprimées : {error}"
+                        );
                     }
                 }
-                match database.setting_value(
-                    super::editing_studio_skills_ui::AUDIO_SKILLS_DELETED_KEY,
-                ) {
+                match database
+                    .setting_value(super::editing_studio_skills_ui::AUDIO_SKILLS_DELETED_KEY)
+                {
                     Ok(Some(value)) => {
                         if let Ok(deleted) = serde_json::from_value::<BTreeSet<String>>(value) {
                             app.workspaces.editing_studio_ui.audio_skills_deleted = deleted;

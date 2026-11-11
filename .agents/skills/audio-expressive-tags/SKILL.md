@@ -3,9 +3,9 @@ name: audio-expressive-tags
 description: Enrichir, formater et adapter les textes de narration avec des balises audio expressives ([rires], [soupir], [chuchotement], [pause], etc.) selon la demande utilisateur pour rendre les voix off vivantes et incarnées dans Track Content.
 ---
 
-# Skill Audio & Texte : Balises Audio Expressives (Audio Tags)
+# Skill Texte & Voix : Balises Audio Expressives (Audio Tags)
 
-Skill de direction d'acteur et d'expressivité vocale pour le logiciel Track Content, accessible dans la section **Studio de montage**, partie **Skills** (onglets **Texte** et **Audio**), sous la catégorie **Texte & Voix**.
+Skill de direction d'acteur et d'expressivité vocale pour le logiciel Track Content, accessible dans **Studio de montage → Texte → Skills → Texte & Voix**. Ce skill appartient au panneau **Texte**.
 
 ## Rôle et intention artistique
 
@@ -53,4 +53,4 @@ L'agent adapte les balises et leur dosage **en fonction stricte de la demande fo
    * Insérer les balises aux articulations naturelles du discours (respirations avant une révélation, pauses après un chiffre clé).
 3. **Livraison et intégration** :
    * Proposer le texte balisé à l'utilisateur ou l'injecter dans la composition active selon la consigne.
-   * Router vers le générateur audio choisi (`voicebooking-voiceover` ou moteur configuré).
+   * Si l'utilisateur demande aussi une génération vocale, poursuivre dans la fenêtre propriétaire du moteur choisi et suivre son skill dédié.

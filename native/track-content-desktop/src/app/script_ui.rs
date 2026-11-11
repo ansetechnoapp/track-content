@@ -28,6 +28,51 @@ pub(super) struct ScriptArtifactIoState {
     audacity_validation_rx: Option<Receiver<AudacityFileValidationReply>>,
     audacity_validation_active: Option<AudacityFileValidationContext>,
     audacity_validation_result: Option<(AudacityFileValidationContext, Result<(), String>)>,
+    capcut_context: Option<CapCutScriptContext>,
+    capcut_context_generation: u64,
+    capcut_audit_request: Option<PendingCapCutScriptRequest>,
+    capcut_preview_request: Option<PendingCapCutScriptRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CapCutScriptContext {
+    project_id: String,
+    draft_id: String,
+    project_title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingCapCutScriptRequest {
+    response_id: String,
+    context: CapCutScriptContext,
+    generation: u64,
+    cut: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+enum CapCutScriptRequestKind {
+    Audit,
+    Preview,
+}
+
+impl CapCutScriptRequestKind {
+    fn request_id(self) -> &'static str {
+        match self {
+            Self::Audit => "capcut.audit",
+            Self::Preview => "capcut.cut.preview",
+        }
+    }
+}
+
+fn capcut_script_response_is_current(
+    request: &PendingCapCutScriptRequest,
+    response_id: &str,
+    active_context: Option<&CapCutScriptContext>,
+    active_generation: u64,
+) -> bool {
+    request.response_id == response_id
+        && Some(&request.context) == active_context
+        && request.generation == active_generation
 }
 
 #[derive(Clone)]
@@ -108,6 +153,200 @@ struct AudacityFileValidationReply {
 }
 
 impl TrackContentApp {
+    fn active_capcut_script_context(&self) -> Option<CapCutScriptContext> {
+        let project_id = self.shell.project_id.trim();
+        let draft_id = self.shell.draft_id.trim();
+        if project_id.is_empty() || draft_id.is_empty() {
+            return None;
+        }
+        let project = self.project_catalog.projects.iter().find(|project| {
+            project.project_id == project_id
+                && project.draft_id.as_deref() == Some(draft_id)
+                && project.capcut_title.as_deref() == Some(project.title.as_str())
+        })?;
+        Some(CapCutScriptContext {
+            project_id: project.project_id.clone(),
+            draft_id: draft_id.to_owned(),
+            project_title: project.title.clone(),
+        })
+    }
+
+    fn sync_capcut_script_context(&mut self) {
+        let active = self.active_capcut_script_context();
+        let changed = self.scripts.artifact_io.capcut_context != active;
+        if !changed {
+            return;
+        }
+        let had_context = self.scripts.artifact_io.capcut_context.is_some();
+        {
+            let state = &mut self.scripts.artifact_io;
+            state.capcut_context_generation =
+                state.capcut_context_generation.wrapping_add(1).max(1);
+            state.capcut_context = active.clone();
+            state.capcut_audit_request = None;
+            state.capcut_preview_request = None;
+        }
+        if !had_context {
+            return;
+        }
+
+        let audit_matches_active = active.as_ref().is_some_and(|active| {
+            self.capcut.audit_requested_context.as_ref().is_some_and(
+                |(project_id, draft_id, project_title)| {
+                    project_id == &active.project_id
+                        && draft_id == &active.draft_id
+                        && project_title == &active.project_title
+                },
+            )
+        });
+        if !audit_matches_active {
+            self.capcut.audit_loading = false;
+            self.capcut.audit_started_at = None;
+            self.capcut.audit_requested_context = None;
+        }
+        let preview_matches_active = active.as_ref().is_some_and(|active| {
+            self.capcut.preview_context.as_ref().is_some_and(
+                |(project_id, draft_id, project_title, _)| {
+                    project_id == &active.project_id
+                        && draft_id == &active.draft_id
+                        && project_title == &active.project_title
+                },
+            )
+        });
+        if !preview_matches_active {
+            self.capcut.preview_loading = false;
+            self.capcut.preview_started_at = None;
+            self.capcut.preview_context = None;
+        }
+
+        self.capcut.audit_report = None;
+        self.capcut.audit_report_path = None;
+        self.capcut.audit_error = None;
+        self.capcut.audit_notice = None;
+        self.capcut.preview_paths = None;
+        self.capcut.preview_textures = None;
+        self.capcut.preview_error = None;
+    }
+
+    fn start_capcut_script_request(
+        &mut self,
+        kind: CapCutScriptRequestKind,
+        payload: &Value,
+    ) -> Result<String, String> {
+        self.sync_capcut_script_context();
+        let context = self
+            .scripts
+            .artifact_io
+            .capcut_context
+            .clone()
+            .ok_or_else(|| {
+                "La demande CapCut n’est plus liée au projet et au brouillon actifs.".to_owned()
+            })?;
+        let payload_matches = payload.get("project_id").and_then(Value::as_str)
+            == Some(context.project_id.as_str())
+            && payload.get("draft_id").and_then(Value::as_str) == Some(context.draft_id.as_str())
+            && payload.get("project_title").and_then(Value::as_str)
+                == Some(context.project_title.as_str());
+        if !payload_matches {
+            return Err(
+                "La demande CapCut ne correspond pas au projectId, draftId et titre actifs."
+                    .to_owned(),
+            );
+        }
+        let cut = match kind {
+            CapCutScriptRequestKind::Audit => None,
+            CapCutScriptRequestKind::Preview => Some(
+                payload
+                    .get("cut")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| "Le raccord demandé pour l’aperçu est invalide.".to_owned())?,
+            ),
+        };
+        let response_id = format!("{}:{}", kind.request_id(), uuid::Uuid::new_v4().simple());
+        let request = PendingCapCutScriptRequest {
+            response_id: response_id.clone(),
+            context,
+            generation: self.scripts.artifact_io.capcut_context_generation,
+            cut,
+        };
+        match kind {
+            CapCutScriptRequestKind::Audit => {
+                self.scripts.artifact_io.capcut_audit_request = Some(request);
+            }
+            CapCutScriptRequestKind::Preview => {
+                self.scripts.artifact_io.capcut_preview_request = Some(request);
+            }
+        }
+        Ok(response_id)
+    }
+
+    fn consume_capcut_script_response(
+        &mut self,
+        kind: CapCutScriptRequestKind,
+        response_id: &str,
+    ) -> bool {
+        let request = match kind {
+            CapCutScriptRequestKind::Audit => {
+                self.scripts.artifact_io.capcut_audit_request.as_ref()
+            }
+            CapCutScriptRequestKind::Preview => {
+                self.scripts.artifact_io.capcut_preview_request.as_ref()
+            }
+        };
+        let Some(request) = request.filter(|request| request.response_id == response_id) else {
+            return false;
+        };
+        let ui_context_matches = match kind {
+            CapCutScriptRequestKind::Audit => {
+                self.capcut.audit_loading
+                    && self.capcut.audit_requested_context.as_ref().is_some_and(
+                        |(project_id, draft_id, project_title)| {
+                            project_id == &request.context.project_id
+                                && draft_id == &request.context.draft_id
+                                && project_title == &request.context.project_title
+                        },
+                    )
+            }
+            CapCutScriptRequestKind::Preview => {
+                self.capcut.preview_loading
+                    && self.capcut.preview_context.as_ref().is_some_and(
+                        |(project_id, draft_id, project_title, cut)| {
+                            project_id == &request.context.project_id
+                                && draft_id == &request.context.draft_id
+                                && project_title == &request.context.project_title
+                                && Some(*cut) == request.cut
+                        },
+                    )
+            }
+        };
+        let current = ui_context_matches
+            && capcut_script_response_is_current(
+                request,
+                response_id,
+                self.scripts.artifact_io.capcut_context.as_ref(),
+                self.scripts.artifact_io.capcut_context_generation,
+            );
+        match kind {
+            CapCutScriptRequestKind::Audit => {
+                self.scripts.artifact_io.capcut_audit_request = None;
+                if !current {
+                    self.capcut.audit_loading = false;
+                    self.capcut.audit_started_at = None;
+                    self.capcut.audit_requested_context = None;
+                }
+            }
+            CapCutScriptRequestKind::Preview => {
+                self.scripts.artifact_io.capcut_preview_request = None;
+                if !current {
+                    self.capcut.preview_loading = false;
+                    self.capcut.preview_started_at = None;
+                    self.capcut.preview_context = None;
+                }
+            }
+        }
+        current
+    }
+
     pub(super) fn opentoonz_script_action_busy(&self) -> bool {
         self.scripts.pending_approval.is_some()
             || self.scripts.plan_pending
@@ -201,9 +440,37 @@ impl TrackContentApp {
     }
 
     fn send_script_request_inner(&mut self, id: &str, command: &str, mut payload: Value) -> bool {
-        let Some(bridge) = &self.scripts.bridge else {
+        self.sync_capcut_script_context();
+        let capcut_kind = match (id, command) {
+            ("capcut.audit", "capcut.audit") => Some(CapCutScriptRequestKind::Audit),
+            ("capcut.cut.preview", "capcut.cut.preview") => Some(CapCutScriptRequestKind::Preview),
+            _ => None,
+        };
+        if self.scripts.bridge.is_none() {
             if command == "approve" {
                 self.clear_pending_script_approval();
+            }
+            if let Some(kind) = capcut_kind {
+                match kind {
+                    CapCutScriptRequestKind::Audit => {
+                        self.capcut.audit_loading = false;
+                        self.capcut.audit_started_at = None;
+                        self.capcut.audit_requested_context = None;
+                        self.capcut.audit_error = Some(
+                            "Le moteur des scripts agents n’est pas disponible dans cette installation."
+                                .to_owned(),
+                        );
+                    }
+                    CapCutScriptRequestKind::Preview => {
+                        self.capcut.preview_loading = false;
+                        self.capcut.preview_started_at = None;
+                        self.capcut.preview_context = None;
+                        self.capcut.preview_error = Some(
+                            "Le moteur des scripts agents n’est pas disponible dans cette installation."
+                                .to_owned(),
+                        );
+                    }
+                }
             }
             self.shell.error = Some(
                 "Le moteur des scripts agents n’est pas disponible dans cette installation."
@@ -337,11 +604,37 @@ impl TrackContentApp {
         }
         let project_registry_sync =
             payload.get("script_id").and_then(Value::as_str) == Some("project.registry-sync");
+        let capcut_request_id = if let Some(kind) = capcut_kind {
+            match self.start_capcut_script_request(kind, &payload) {
+                Ok(response_id) => Some(response_id),
+                Err(error) => {
+                    match kind {
+                        CapCutScriptRequestKind::Audit => {
+                            self.capcut.audit_loading = false;
+                            self.capcut.audit_started_at = None;
+                            self.capcut.audit_requested_context = None;
+                            self.capcut.audit_error = Some(error);
+                        }
+                        CapCutScriptRequestKind::Preview => {
+                            self.capcut.preview_loading = false;
+                            self.capcut.preview_started_at = None;
+                            self.capcut.preview_context = None;
+                            self.capcut.preview_error = Some(error);
+                        }
+                    }
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
         let request_id = if command == "approve" {
             self.scripts.approval_sequence = self.scripts.approval_sequence.wrapping_add(1);
             let request_id = format!("{id}:{}", self.scripts.approval_sequence);
             self.scripts.pending_approval_request_id = Some(request_id.clone());
             request_id
+        } else if let Some(request_id) = capcut_request_id.as_ref() {
+            request_id.clone()
         } else {
             id.to_owned()
         };
@@ -370,9 +663,49 @@ impl TrackContentApp {
                 }),
             );
         }
-        if let Err(error) = bridge.send(payload) {
+        let send_result = self
+            .scripts
+            .bridge
+            .as_ref()
+            .expect("pont vérifié avant la préparation de la requête")
+            .send(payload);
+        if let Err(error) = send_result {
             if command == "approve" {
                 self.clear_pending_script_approval();
+            }
+            if let (Some(kind), Some(request_id)) = (capcut_kind, capcut_request_id.as_deref()) {
+                match kind {
+                    CapCutScriptRequestKind::Audit => {
+                        if self
+                            .scripts
+                            .artifact_io
+                            .capcut_audit_request
+                            .as_ref()
+                            .is_some_and(|request| request.response_id == request_id)
+                        {
+                            self.scripts.artifact_io.capcut_audit_request = None;
+                        }
+                        self.capcut.audit_loading = false;
+                        self.capcut.audit_started_at = None;
+                        self.capcut.audit_requested_context = None;
+                        self.capcut.audit_error = Some(error.clone());
+                    }
+                    CapCutScriptRequestKind::Preview => {
+                        if self
+                            .scripts
+                            .artifact_io
+                            .capcut_preview_request
+                            .as_ref()
+                            .is_some_and(|request| request.response_id == request_id)
+                        {
+                            self.scripts.artifact_io.capcut_preview_request = None;
+                        }
+                        self.capcut.preview_loading = false;
+                        self.capcut.preview_started_at = None;
+                        self.capcut.preview_context = None;
+                        self.capcut.preview_error = Some(error.clone());
+                    }
+                }
             }
             if id == "project.registry-sync.run" {
                 self.project_catalog.registry_sync_starting = false;
@@ -1176,6 +1509,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn poll_script_bridge(&mut self) {
+        self.sync_capcut_script_context();
         if let Some(ctx) = self.artifacts.io.context.clone() {
             self.scripts.artifact_io.ui_context = Some(ctx.clone());
             self.poll_script_artifact_io(&ctx);
@@ -1211,7 +1545,24 @@ impl TrackContentApp {
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let id = if response_id.starts_with("scripts.approve:") {
+            let id = if response_id.starts_with("capcut.audit:") {
+                if !self.consume_capcut_script_response(CapCutScriptRequestKind::Audit, response_id)
+                {
+                    continue;
+                }
+                "capcut.audit"
+            } else if response_id.starts_with("capcut.cut.preview:") {
+                if !self
+                    .consume_capcut_script_response(CapCutScriptRequestKind::Preview, response_id)
+                {
+                    continue;
+                }
+                "capcut.cut.preview"
+            } else if matches!(response_id, "capcut.audit" | "capcut.cut.preview") {
+                // CapCut requests carry a per-request token; legacy constant IDs cannot
+                // distinguish an old response from a newer request for another project.
+                continue;
+            } else if response_id.starts_with("scripts.approve:") {
                 if self.scripts.pending_approval_request_id.as_deref() != Some(response_id) {
                     continue;
                 }
@@ -1620,7 +1971,6 @@ impl TrackContentApp {
                     self.process_compilation_script_result(result);
                     self.process_frame_animation_script_result(result);
                     self.process_voice_tts_script_result(result);
-                    self.process_voice_sync_script_result(result);
                     self.process_hyperframes_script_result(result);
                     self.process_speech_script_result(result);
                     self.process_vectorize_script_result(result);
@@ -1646,7 +1996,6 @@ impl TrackContentApp {
                         self.process_compilation_script_result(result);
                         self.process_frame_animation_script_result(result);
                         self.process_voice_tts_script_result(result);
-                        self.process_voice_sync_script_result(result);
                         self.process_hyperframes_script_result(result);
                         self.process_speech_script_result(result);
                         self.process_vectorize_script_result(result);
@@ -2825,9 +3174,6 @@ impl TrackContentApp {
         self.poll_script_artifact_io(ui.ctx());
         self.script_artifact_io_status_ui(ui);
         let mut available = crate::tool_catalog::available_script_ids(module_id).to_vec();
-        if module_id == "voice" && !self.voice_tts_generation_allowed() {
-            available.retain(|script_id| *script_id != "audio.tts-generate");
-        }
         if available.is_empty() {
             return;
         }
@@ -2857,50 +3203,6 @@ impl TrackContentApp {
             self.audacity_file_validation_status_ui(ui);
         }
         let previous_inputs = self.scripts.inputs.clone();
-        let voice_tts_request_ready =
-            self.voice.tts_request_path.is_some() && !self.voice.tts_request_stale;
-        if module_id == "voice"
-            && !voice_tts_request_ready
-            && !matches!(
-                script_id.as_str(),
-                "audio.voice-polish" | "audio.voice-transform"
-            )
-        {
-            ui.small("Les actions TTS attendent une demande native versionnée. Les profils locaux restent disponibles dans le parcours guidé ci-dessus.");
-            return;
-        }
-        if matches!(
-            script_id.as_str(),
-            "audio.tts-preflight" | "audio.tts-generate"
-        ) && !self.voice.tts_request_sha256.is_empty()
-        {
-            self.scripts.inputs.insert(
-                "requestSha256".to_owned(),
-                self.voice.tts_request_sha256.clone(),
-            );
-        }
-        if matches!(
-            script_id.as_str(),
-            "audio.capcut-sync-preflight" | "audio.capcut-sync-apply"
-        ) {
-            self.scripts.inputs.insert(
-                "requestSha256".to_owned(),
-                self.voice.sync_request_sha256.clone(),
-            );
-            if script_id == "audio.capcut-sync-apply" {
-                if let Some(fingerprint) = self
-                    .voice
-                    .sync_preflight
-                    .as_ref()
-                    .and_then(|plan| plan.get("fingerprint"))
-                    .and_then(Value::as_str)
-                {
-                    self.scripts
-                        .inputs
-                        .insert("preflightFingerprint".to_owned(), fingerprint.to_owned());
-                }
-            }
-        }
         let Some(script) = self
             .scripts
             .catalog
@@ -2990,64 +3292,28 @@ impl TrackContentApp {
                 .and_then(Value::as_str)
                 .unwrap_or("text");
             let linked_draft = (id == "draftId").then(|| self.shell.draft_id.clone());
-            let locked_request_path = if id == "requestPath" {
-                if matches!(
-                    script_id.as_str(),
-                    "audio.tts-preflight" | "audio.tts-generate"
-                ) {
-                    self.voice
-                        .tts_request_path
-                        .as_ref()
-                        .map(|path| path.display().to_string())
-                } else if matches!(
-                    script_id.as_str(),
-                    "audio.capcut-sync-preflight" | "audio.capcut-sync-apply"
-                ) {
-                    self.voice
-                        .sync_request_path
-                        .as_ref()
-                        .map(|path| path.display().to_string())
-                } else if matches!(
+            let locked_request_path = if id == "requestPath"
+                && matches!(
                     script_id.as_str(),
                     "capcut.comparison-append-preflight" | "capcut.comparison-append"
                 ) {
-                    self.workspaces
-                        .comparison
-                        .artifacts
-                        .iter()
-                        .find(|artifact| {
-                            artifact.name == "manifest.json"
-                                && self.workspaces.comparison.loaded_project_id
-                                    == self.shell.project_id
-                                && !self.workspaces.comparison.dirty
-                                && artifact
-                                    .metadata
-                                    .get("expectedRevision")
-                                    .and_then(Value::as_i64)
-                                    == Some(self.workspaces.comparison.loaded_revision)
-                        })
-                        .map(|artifact| artifact.storage_ref.clone())
-                } else {
-                    None
-                }
+                self.workspaces
+                    .comparison
+                    .artifacts
+                    .iter()
+                    .find(|artifact| {
+                        artifact.name == "manifest.json"
+                            && self.workspaces.comparison.loaded_project_id == self.shell.project_id
+                            && !self.workspaces.comparison.dirty
+                            && artifact
+                                .metadata
+                                .get("expectedRevision")
+                                .and_then(Value::as_i64)
+                                == Some(self.workspaces.comparison.loaded_revision)
+                    })
+                    .map(|artifact| artifact.storage_ref.clone())
             } else {
                 None
-            };
-            let locked_voice_path = match script_id.as_str() {
-                "audio.voice-polish" => match id.as_str() {
-                    "inputAudio" => Some(self.voice.polish_input_path.clone()),
-                    "outputAudio" => Some(self.voice.polish_output_path.clone()),
-                    "reportPath" => Some(self.voice.polish_report_path.clone()),
-                    _ => None,
-                },
-                "audio.voice-transform" => match id.as_str() {
-                    "inputAudio" => Some(self.voice.polish_input_path.clone()),
-                    "graveOutput" => Some(self.voice.profile_grave_output_path.clone()),
-                    "claireOutput" => Some(self.voice.profile_claire_output_path.clone()),
-                    "reportPath" => Some(self.voice.profile_report_path.clone()),
-                    _ => None,
-                },
-                _ => None,
             };
             let locked_audacity_value = if module_id == "audio" {
                 match id.as_str() {
@@ -3148,26 +3414,6 @@ impl TrackContentApp {
                     }
                 });
                 ui.small("La demande provient du brouillon natif et du projet actif; ce chemin est verrouillé dans cette action.");
-            } else if let Some(path) = locked_voice_path {
-                *value = path.clone();
-                let empty_path_label = match (script_id.as_str(), id.as_str()) {
-                    ("audio.voice-transform", "graveOutput" | "claireOutput") => {
-                        "Ce profil n’est pas sélectionné."
-                    }
-                    _ => "Choisis d’abord un fichier et une destination dans le panneau Voix.",
-                };
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                    ui.monospace(if path.is_empty() {
-                        empty_path_label.to_owned()
-                    } else {
-                        path
-                    });
-                    if !value.is_empty() && ui.small_button("Copier").clicked() {
-                        ui.ctx().copy_text(value.clone());
-                    }
-                });
-                ui.small("La source et les destinations viennent du panneau Voix; elles sont verrouillées et protégées contre le remplacement.");
             } else if id == "requestPath"
                 && matches!(
                     script_id.as_str(),
@@ -3285,11 +3531,6 @@ impl TrackContentApp {
         };
         let vectorize_preflight_valid =
             script_id != "vectorize.run" || self.vectorize_preflight_matches_current();
-        let voice_paths_valid = match script_id.as_str() {
-            "audio.voice-polish" => self.voice_polish_paths_ready(),
-            "audio.voice-transform" => self.voice_profile_paths_ready(),
-            _ => true,
-        };
         let audacity_status_poll_busy =
             module_id == "audio" && self.audacity.watch_poll_plan_pending.is_some();
         let audio_active_project = self
@@ -3378,7 +3619,7 @@ impl TrackContentApp {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    voice_paths_valid && audacity_context_valid && !audacity_status_poll_busy,
+                    audacity_context_valid && !audacity_status_poll_busy,
                     egui::Button::new("Précontrôler cette action"),
                 )
                 .clicked()
@@ -3397,7 +3638,6 @@ impl TrackContentApp {
                 && speech_preflight_valid
                 && vectorize_context_valid
                 && vectorize_preflight_valid
-                && voice_paths_valid
                 && audacity_context_valid
                 && !audacity_status_poll_busy
                 && (!requires_approval || self.scripts.write_confirmed);
@@ -3441,16 +3681,6 @@ impl TrackContentApp {
         }
         if !vectorize_preflight_valid {
             ui.colored_label(crate::ui_theme::warning(ui), "Le précontrôle Vectorize doit être prêt et correspondre au projet, à la photo, au profil et au prompt actuels.");
-        }
-        if !voice_paths_valid {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                if script_id == "audio.voice-transform" {
-                    "Choisis une source, garde au moins un profil sélectionné et vérifie que ses MP3 et le rapport sont encore libres."
-                } else {
-                    "Choisis une source audio existante et vérifie que le WAV et le rapport proposés sont encore libres avant le précontrôle."
-                },
-            );
         }
         if !audacity_context_valid {
             ui.colored_label(crate::ui_theme::warning(ui), match script_id.as_str() {
@@ -3864,27 +4094,10 @@ impl TrackContentApp {
                 "project_id": if self.shell.project_id.is_empty() { "desktop-global" } else { self.shell.project_id.as_str() }
             }));
         }
-        let voice_tts_request_ready =
-            self.voice.tts_request_path.is_some() && !self.voice.tts_request_stale;
         let inline_scripts: Vec<&str> = related_scripts
             .iter()
             .copied()
             .filter(|script_id| !(module_id == "speech" && *script_id == "speech.separate-copy"))
-            .filter(|script_id| {
-                !(module_id == "voice"
-                    && !voice_tts_request_ready
-                    && *script_id != "audio.voice-polish")
-            })
-            .filter(|script_id| {
-                !(module_id == "voice"
-                    && *script_id == "audio.tts-generate"
-                    && !self.voice_tts_generation_allowed())
-            })
-            .filter(|script_id| {
-                !(module_id == "voice"
-                    && *script_id == "audio.capcut-sync-apply"
-                    && self.voice.sync_preflight.is_none())
-            })
             .collect();
         let shortcut_actions: Vec<(String, String)> = inline_scripts
             .iter()
@@ -3950,26 +4163,7 @@ impl TrackContentApp {
                             .clicked();
                         if clicked {
                             if self.shell.module_action_id != *script_id {
-                                let saved_voice_sync_inputs = if module_id == "voice"
-                                    && script_id.starts_with("audio.capcut-sync-")
-                                {
-                                    ["requestPath", "requestSha256", "preflightFingerprint"]
-                                        .into_iter()
-                                        .filter_map(|key| {
-                                            self.scripts
-                                                .inputs
-                                                .get(key)
-                                                .cloned()
-                                                .map(|value| (key.to_owned(), value))
-                                        })
-                                        .collect::<Vec<_>>()
-                                } else {
-                                    Vec::new()
-                                };
                                 self.scripts.inputs.clear();
-                                for (key, value) in saved_voice_sync_inputs {
-                                    self.scripts.inputs.insert(key, value);
-                                }
                                 self.scripts.plan = None;
                                 self.scripts.plan_project_id.clear();
                                 self.clear_pending_script_approval();
@@ -4004,54 +4198,6 @@ impl TrackContentApp {
         }
         if module_id == "vectorize" {
             self.sync_vectorize_script_inputs();
-        }
-        if module_id == "voice" && self.shell.module_action_id == "audio.voice-polish" {
-            self.scripts.inputs.insert(
-                "inputAudio".to_owned(),
-                self.voice.polish_input_path.clone(),
-            );
-            self.scripts.inputs.insert(
-                "outputAudio".to_owned(),
-                self.voice.polish_output_path.clone(),
-            );
-            self.scripts.inputs.insert(
-                "reportPath".to_owned(),
-                self.voice.polish_report_path.clone(),
-            );
-            self.scripts
-                .inputs
-                .entry("voiceSource".to_owned())
-                .or_insert_with(|| "recorded".to_owned());
-            self.scripts
-                .inputs
-                .entry("voicePace".to_owned())
-                .or_insert_with(|| "normal".to_owned());
-            self.scripts
-                .inputs
-                .entry("hum".to_owned())
-                .or_insert_with(|| "auto".to_owned());
-            self.scripts
-                .inputs
-                .entry("declip".to_owned())
-                .or_insert_with(|| "off".to_owned());
-        }
-        if module_id == "voice" && self.shell.module_action_id == "audio.voice-transform" {
-            self.scripts.inputs.insert(
-                "inputAudio".to_owned(),
-                self.voice.polish_input_path.clone(),
-            );
-            self.scripts.inputs.insert(
-                "graveOutput".to_owned(),
-                self.voice.profile_grave_output_path.clone(),
-            );
-            self.scripts.inputs.insert(
-                "claireOutput".to_owned(),
-                self.voice.profile_claire_output_path.clone(),
-            );
-            self.scripts.inputs.insert(
-                "reportPath".to_owned(),
-                self.voice.profile_report_path.clone(),
-            );
         }
         if module_id == "audio" {
             let title = self
@@ -4303,5 +4449,72 @@ fn execute_script_artifact_io(
         ScriptArtifactIoAction::Export(None) => {
             Err("La destination de copie n’a pas été sélectionnée.".to_owned())
         }
+    }
+}
+
+#[cfg(test)]
+mod capcut_script_request_tests {
+    use super::{
+        CapCutScriptContext, PendingCapCutScriptRequest, capcut_script_response_is_current,
+    };
+
+    fn request(
+        response_id: &str,
+        project_id: &str,
+        draft_id: &str,
+        generation: u64,
+    ) -> PendingCapCutScriptRequest {
+        PendingCapCutScriptRequest {
+            response_id: response_id.to_owned(),
+            context: CapCutScriptContext {
+                project_id: project_id.to_owned(),
+                draft_id: draft_id.to_owned(),
+                project_title: format!("title-{project_id}"),
+            },
+            generation,
+            cut: None,
+        }
+    }
+
+    #[test]
+    fn late_audit_success_and_error_from_a_are_rejected_after_switch_to_b() {
+        let request = request("capcut.audit:request-a", "project-a", "draft-a", 4);
+        let active_b = CapCutScriptContext {
+            project_id: "project-b".to_owned(),
+            draft_id: "draft-b".to_owned(),
+            project_title: "title-project-b".to_owned(),
+        };
+
+        // Success and error replies use this gate before changing UI state or writing
+        // an operation record, so neither outcome can leak from A into B.
+        for reply_kind in ["success", "error"] {
+            assert!(
+                !capcut_script_response_is_current(
+                    &request,
+                    "capcut.audit:request-a",
+                    Some(&active_b),
+                    5,
+                ),
+                "late {reply_kind} for A must be dropped while B is active"
+            );
+        }
+    }
+
+    #[test]
+    fn capcut_response_requires_exact_request_id_and_generation() {
+        let request = request("capcut.cut.preview:request-a", "project-a", "draft-a", 8);
+        let active_a = request.context.clone();
+        assert!(!capcut_script_response_is_current(
+            &request,
+            "capcut.cut.preview:request-b",
+            Some(&active_a),
+            8,
+        ));
+        assert!(!capcut_script_response_is_current(
+            &request,
+            "capcut.cut.preview:request-a",
+            Some(&active_a),
+            9,
+        ));
     }
 }

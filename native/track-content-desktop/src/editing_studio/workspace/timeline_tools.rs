@@ -2,7 +2,11 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -324,6 +328,7 @@ struct ActiveRecording {
     start_us: i64,
     output_path: PathBuf,
     stop_tx: Sender<()>,
+    cancelled: Arc<AtomicBool>,
     receiver: Receiver<RecorderMessage>,
     state: RecorderUiState,
 }
@@ -421,12 +426,20 @@ impl TimelineToolsState {
         ));
         let (stop_tx, stop_rx) = mpsc::channel();
         let (tx, receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
         let worker_output_path = output_path.clone();
         let worker_ctx = ctx.clone();
         thread::Builder::new()
             .name("studio-voiceover-recording".into())
             .spawn(move || {
-                let result = capture_microphone(&ffmpeg, &worker_output_path, stop_rx, &tx);
+                let result = capture_microphone(
+                    &ffmpeg,
+                    &worker_output_path,
+                    stop_rx,
+                    &tx,
+                    &worker_cancelled,
+                );
                 let message = match result {
                     Ok(CaptureResult::Complete(path)) => RecorderMessage::Finished(Ok(path)),
                     Ok(CaptureResult::Cancelled) => {
@@ -447,6 +460,7 @@ impl TimelineToolsState {
             start_us,
             output_path,
             stop_tx,
+            cancelled,
             receiver,
             state: RecorderUiState::Starting,
         });
@@ -459,6 +473,7 @@ impl TimelineToolsState {
         };
         if recording.state != RecorderUiState::Finishing {
             recording.state = RecorderUiState::Finishing;
+            recording.cancelled.store(true, Ordering::Release);
             let _ = recording.stop_tx.send(());
         }
         Ok(())
@@ -511,6 +526,7 @@ impl TimelineToolsState {
 impl Drop for TimelineToolsState {
     fn drop(&mut self) {
         if let Some(recording) = &self.recording {
+            recording.cancelled.store(true, Ordering::Release);
             let _ = recording.stop_tx.send(());
         }
     }
@@ -521,10 +537,11 @@ fn capture_microphone(
     output_path: &std::path::Path,
     stop_rx: Receiver<()>,
     tx: &Sender<RecorderMessage>,
+    cancelled: &AtomicBool,
 ) -> Result<CaptureResult, String> {
     #[cfg(not(windows))]
     {
-        let _ = (ffmpeg, output_path, stop_rx, tx);
+        let _ = (ffmpeg, output_path, stop_rx, tx, cancelled);
         return Err(
             "L’enregistrement direct nécessite FFmpeg avec l’entrée DirectShow de Windows.".into(),
         );
@@ -532,10 +549,10 @@ fn capture_microphone(
 
     #[cfg(windows)]
     {
-        if stop_rx.try_recv().is_ok() {
+        if cancellation_requested(&stop_rx, cancelled) {
             return Ok(CaptureResult::Cancelled);
         }
-        let listing = run_hidden_command(
+        let listing = match run_hidden_command_cancellable(
             ffmpeg,
             [
                 "-hide_banner",
@@ -546,8 +563,22 @@ fn capture_microphone(
                 "-i",
                 "dummy",
             ],
-        )
-        .map_err(|error| format!("Impossible de détecter les micros avec FFmpeg : {error}"))?;
+            cancelled,
+        ) {
+            Ok(output) => output,
+            Err(error) if cancelled.load(Ordering::Acquire) => {
+                let _ = error;
+                return Ok(CaptureResult::Cancelled);
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Impossible de détecter les micros avec FFmpeg : {error}"
+                ));
+            }
+        };
+        if cancellation_requested(&stop_rx, cancelled) {
+            return Ok(CaptureResult::Cancelled);
+        }
         let stderr = String::from_utf8_lossy(&listing.stderr);
         let devices = audio_device_names(&stderr);
         let device = preferred_microphone(&devices).ok_or_else(|| {
@@ -679,17 +710,30 @@ fn capture_audio_input(
 }
 
 #[cfg(windows)]
-fn run_hidden_command<const N: usize>(
+fn run_hidden_command_cancellable<const N: usize>(
     executable: &std::path::Path,
     args: [&str; N],
-) -> std::io::Result<std::process::Output> {
+    cancelled: &AtomicBool,
+) -> Result<std::process::Output, String> {
     let mut command = Command::new(executable);
     command
         .args(args)
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     hide_console(&mut command);
-    command.output()
+    crate::worker::run_media_command_cancellable(
+        &mut command,
+        8 * 1024,
+        256 * 1024,
+        Duration::from_secs(12),
+        Some(cancelled),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn cancellation_requested(stop_rx: &Receiver<()>, cancelled: &AtomicBool) -> bool {
+    cancelled.load(Ordering::Acquire)
+        || matches!(stop_rx.try_recv(), Ok(()) | Err(TryRecvError::Disconnected))
 }
 
 fn read_child_stderr(child: &mut Child) -> String {
@@ -738,6 +782,21 @@ fn preferred_microphone(devices: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn microphone_enumeration_observes_shared_cancel_token_before_start() {
+        let (_stop_tx, stop_rx) = mpsc::channel();
+        let cancelled = AtomicBool::new(true);
+        assert!(cancellation_requested(&stop_rx, &cancelled));
+    }
+
+    #[test]
+    fn microphone_enumeration_observes_stop_request_before_start() {
+        let (stop_tx, stop_rx) = mpsc::channel();
+        let cancelled = AtomicBool::new(false);
+        stop_tx.send(()).unwrap();
+        assert!(cancellation_requested(&stop_rx, &cancelled));
+    }
 
     fn selection_with_context() -> TimelineShareSelection {
         let mut selection = TimelineShareSelection::default();

@@ -148,54 +148,6 @@ pub const MODULES: &[ToolModule] = &[
         "Portage natif partiel : sélection explicite des vidéos CapCut liées, décodage des stocks, rendu, consultation, opération et artefact projet; lecture réelle d’un brouillon et installateur restent à valider"
     ),
     module!(
-        "voice",
-        "Nettoyage voix off",
-        "Audio",
-        "Générer ou importer une voix, la nettoyer et préparer ses variantes.",
-        "/tools?tool=voice",
-        "app/components/voice-polish-panel.tsx",
-        true,
-        [
-            "Nettoyage autonome d’un enregistrement importé, sans demande TTS",
-            "WAV de sortie et rapport JSON choisis dans un dossier local sans remplacement",
-            "Source voix générée/enregistrée",
-            "Cadence normale/calme/rapide",
-            "Hum auto/off/50/60 Hz",
-            "Déclipping",
-            "Audition courte ≤1 500 caractères: ouverture puis passage avec chiffre",
-            "Narration complète ≤20 000 caractères après validation de l’audition",
-            "Voix male/female/denise/ariane/charline, langue auto/fr/en/es/it/de/pt",
-            "Profil TTS naturel/chaud/clair/dynamique et réglages rate/pitch/volume/bass/presence/brilliance",
-            "Index des mots et décalage CapCut"
-        ],
-        [
-            "Service Edge TTS prêt et version compatible",
-            "Fichier audio décodable si importé",
-            "Projet/draft explicite avant synchronisation CapCut"
-        ],
-        [
-            "Précontrôler Edge TTS sans transmettre le texte",
-            "Générer une audition, l’ouvrir et confirmer l’écoute",
-            "Après validation, générer une narration complète",
-            "Importer une prise locale, précontrôler le nettoyage puis ouvrir/copier WAV et rapport",
-            "Nettoyer/pré-écouter",
-            "Comparer, lire et télécharger l’audio et les sous-titres",
-            "Précontrôler la synchronisation puis ajouter voix et mots au brouillon CapCut lié après confirmation Desktop"
-        ],
-        [
-            "Fichiers audio et sous-titres",
-            "Cues/timeline mot à mot",
-            "Rapport de traitement",
-            "Rapport d’écriture append-only et sauvegarde vérifiée du brouillon courant"
-        ],
-        [
-            "État Edge TTS, erreurs de traitement, génération et export affichés",
-            "Statut du pipeline audio consultable"
-        ],
-        "Edge TTS, Python, FFmpeg et pipeline audio local",
-        "Adaptateur natif partiel : nettoyage d’un enregistrement importé accessible sans demande TTS, WAV et rapport proposés dans Desktop avec chemins libres et résultats ouvrables/copiables; moteur à publication sans remplacement même en cas de collision tardive; audition courte requise puis validation liée au projet/voix/réglages; narration Edge TTS confirmée par Desktop avec bail partagé, MP3/SRT/rapport inscrit dans SQLite; synchronisation mot à mot append-only dans le brouillon courant avec titre exact, miroirs, sauvegarde/restauration et approbation Desktop; traitements et interface installée restent à valider"
-    ),
-    module!(
         "audio",
         "Pipeline audio Audacity",
         "Audio",
@@ -964,16 +916,6 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "video.tools-check",
             "video.preflight",
         ],
-        "voice" => &[
-            "audio.tts-preflight",
-            "audio.tts-generate",
-            "audio.capcut-sync-preflight",
-            "audio.capcut-sync-apply",
-            "audio.voice-audition",
-            "audio.voice-polish",
-            "audio.voice-transform",
-            "audio.kokoro-fr",
-        ],
         "capcut" => &[
             "capcut.adapters",
             "capcut.inspect",
@@ -1165,7 +1107,7 @@ pub fn execution_status(id: &str) -> &'static str {
         }
         "reuse" | "capcut" | "motion" => "native_adapter_partial",
         "dynamic-text" | "quiz-video" | "visual-variation" | "media" | "comparison"
-        | "vectorize" | "speech" | "audio" | "voice" => "native_adapter_partial",
+        | "vectorize" | "speech" | "audio" => "native_adapter_partial",
         _ => "catalogued_native_adapter_pending",
     }
 }
@@ -1208,14 +1150,18 @@ mod tests {
     }
 
     #[test]
-    fn catalog_covers_all_eighteen_tools_and_reference_pages() {
+    fn catalog_covers_all_seventeen_tools_and_reference_pages() {
         assert_eq!(REFERENCE_PAGES.len(), 0);
-        assert_eq!(MODULES.len(), 18);
-        
+        assert_eq!(MODULES.len(), 17);
+        assert!(
+            find_module("voice").is_none(),
+            "l’ancien écran voix doit rester absent du catalogue natif"
+        );
+
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
             ids.len(),
-            18,
+            17,
             "les identifiants de modules doivent être uniques"
         );
         for module in MODULES {
@@ -1236,13 +1182,6 @@ mod tests {
             } else if module.id == "captures" {
                 assert!(module.native_status.contains("Portage natif partiel"));
             } else if module.id == "dynamic-text" {
-                assert!(
-                    module
-                        .native_status
-                        .to_lowercase()
-                        .contains("adaptateur natif partiel")
-                );
-            } else if module.id == "voice" {
                 assert!(
                     module
                         .native_status
@@ -1295,14 +1234,6 @@ mod tests {
             "capcut.frame-animation-insert",
             "capcut.comparison-append-preflight",
             "capcut.comparison-append",
-            "audio.voice-audition",
-            "audio.voice-polish",
-            "audio.voice-transform",
-            "audio.kokoro-fr",
-            "audio.tts-preflight",
-            "audio.tts-generate",
-            "audio.capcut-sync-preflight",
-            "audio.capcut-sync-apply",
             "capcut.adapters",
             "capcut.inspect",
             "capcut.split-preflight",
@@ -1455,9 +1386,6 @@ mod tests {
                 "speech.separate-copy"
             ]
         );
-        assert!(available_script_ids("voice").contains(&"audio.capcut-sync-preflight"));
-        assert!(available_script_ids("voice").contains(&"audio.capcut-sync-apply"));
-        assert!(available_script_ids("voice").contains(&"audio.voice-transform"));
     }
 
     #[test]
@@ -1495,7 +1423,6 @@ mod tests {
         assert!(compilation_status.contains("actions de consultation/copie/export partagées"));
         assert_eq!(execution_status("speech"), "native_adapter_partial");
         assert_eq!(execution_status("audio"), "native_adapter_partial");
-        assert_eq!(execution_status("voice"), "native_adapter_partial");
         let dynamic_text_status = find_module("dynamic-text").unwrap().native_status;
         assert!(dynamic_text_status.contains("lecteur vidéo partagé"));
         assert!(dynamic_text_status.contains("rendu installé reste à valider"));

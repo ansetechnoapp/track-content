@@ -1,6 +1,6 @@
 use std::{
     path::PathBuf,
-    sync::mpsc::Receiver,
+    sync::{Arc, atomic::AtomicBool, mpsc::Receiver},
     time::{Duration, Instant},
 };
 
@@ -10,8 +10,8 @@ use eframe::egui;
 mod comment_composer;
 mod composition_editor;
 mod composition_render;
-mod composition_speech;
 mod composition_silence;
+mod composition_speech;
 mod creative_proposals;
 mod design_review;
 mod playback;
@@ -20,10 +20,8 @@ mod timeline_tools;
 mod workers;
 pub use composition_editor::{CompositionEditorState, TimelineDragMode};
 pub use composition_render::CompositionRenderState;
-pub use composition_speech::{
-    CompositionSpeechJobState, CompositionSpeechState,
-};
 pub use composition_silence::CompositionSilenceState;
+pub use composition_speech::{CompositionSpeechJobState, CompositionSpeechState};
 pub use creative_proposals::AppliedProposal;
 pub use design_review::{DesignAnchorTool, DesignUiState};
 pub use timeline_tools::{
@@ -103,9 +101,14 @@ pub struct Workspace {
     comment_preview_attempted: std::collections::HashSet<String>,
     comment_preview_rx: Option<Receiver<CommentPreviewResult>>,
     index_rx: Option<Receiver<IndexResult>>,
+    index_cancel: Option<Arc<AtomicBool>>,
+    index_generation: u64,
     proof_rx: Option<Receiver<ProofResult>>,
     thumbnail_rx: Option<Receiver<ThumbnailResult>>,
-    pub import_rx: Option<Receiver<Result<Version, String>>>,
+    pub import_rx: Option<Receiver<(String, u64, Result<Version, String>)>>,
+    pub import_cancel: Option<Arc<AtomicBool>>,
+    pub import_generation: u64,
+    pub import_context: Option<(String, u64)>,
     export_rx: Option<Receiver<render_review::VersionExportMessage>>,
     export_generation: u64,
     export_retry_version: Option<(String, u64, Version)>,
@@ -187,6 +190,7 @@ pub struct CorrectionReview {
 
 struct IndexResult {
     version_id: String,
+    generation: u64,
     result: Result<(MediaInfo, FrameIndex), String>,
 }
 struct ProofResult {
@@ -340,9 +344,14 @@ impl Default for Workspace {
             comment_preview_attempted: std::collections::HashSet::new(),
             comment_preview_rx: None,
             index_rx: None,
+            index_cancel: None,
+            index_generation: 0,
             proof_rx: None,
             thumbnail_rx: None,
             import_rx: None,
+            import_cancel: None,
+            import_generation: 0,
+            import_context: None,
             export_rx: None,
             export_generation: 0,
             export_retry_version: None,
@@ -552,6 +561,12 @@ impl Workspace {
         if self.project_id == project_id {
             return;
         }
+        if let Some(cancelled) = &self.import_cancel {
+            cancelled.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.import_generation = self.import_generation.saturating_add(1);
+        self.import_context = None;
+        self.import_dialog_open = false;
         self.invalidate_review_reads();
         let outgoing_review_cache = self.take_project_review_cache();
         let previous_review_cache = self.inactive_project_cache.take();
@@ -655,6 +670,13 @@ mod draft_save_tests {
 
         assert!(workspace.draft_dirty);
         assert!(workspace.draft_save_at.is_some());
+    }
+
+    #[test]
+    fn import_result_requires_exact_project_and_generation() {
+        assert!(import_result_is_current("project-a", 8, "project-a", 8));
+        assert!(!import_result_is_current("project-a", 9, "project-a", 8));
+        assert!(!import_result_is_current("project-a", 8, "project-b", 8));
     }
 
     #[test]
@@ -904,7 +926,26 @@ pub fn import_request(
     expected_previous_version_id: Option<String>,
     path: PathBuf,
 ) -> Result<Version, String> {
-    let sha = super::media::hash_file(&path)?;
+    let cancelled = AtomicBool::new(false);
+    import_request_cancellable(
+        project_id,
+        render_id,
+        name,
+        expected_previous_version_id,
+        path,
+        &cancelled,
+    )
+}
+
+pub fn import_request_cancellable(
+    project_id: String,
+    render_id: Option<String>,
+    name: Option<String>,
+    expected_previous_version_id: Option<String>,
+    path: PathBuf,
+    cancelled: &AtomicBool,
+) -> Result<Version, String> {
+    let sha = super::media::hash_file_cancellable(&path, cancelled)?;
     let request = super::PresentRequest {
         schema_version: super::SCHEMA_VERSION,
         request_id: uuid::Uuid::new_v4().to_string(),
@@ -920,5 +961,14 @@ pub fn import_request(
         correction_batch_id: None,
     };
     let mut store = StudioStore::open()?;
-    super::present_media(&mut store, &request, "user")
+    super::media::present_media_cancellable(&mut store, &request, "user", cancelled)
+}
+
+pub fn import_result_is_current(
+    current_project_id: &str,
+    current_generation: u64,
+    reply_project_id: &str,
+    reply_generation: u64,
+) -> bool {
+    current_project_id == reply_project_id && current_generation == reply_generation
 }

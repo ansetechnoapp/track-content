@@ -13,7 +13,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct CaptionConversionWorkerContext {
+pub(super) struct CaptionConversionWorkerContext {
     generation: u64,
     active_project_id: String,
     run_id: String,
@@ -22,9 +22,21 @@ struct CaptionConversionWorkerContext {
     draft_id: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CaptionConversionRetryAction {
+    RereadRunResult,
+    RetryRegistration,
+}
+
 pub(super) struct CaptionConversionWorkerMessage {
     context: CaptionConversionWorkerContext,
     output: CaptionConversionWorkerOutput,
+}
+
+pub(super) struct DesktopExplorerOpenMessage {
+    generation: u64,
+    path: PathBuf,
+    result: Result<(), String>,
 }
 
 struct CaptionConversionWorkerOutput {
@@ -50,6 +62,89 @@ fn caption_conversion_context_matches(
     current: &CaptionConversionWorkerContext,
 ) -> bool {
     expected == current
+}
+
+fn caption_conversion_retry_context_for_failure(
+    failed: &CaptionConversionWorkerContext,
+    current: &CaptionConversionWorkerContext,
+) -> Option<CaptionConversionWorkerContext> {
+    caption_conversion_context_matches(failed, current).then(|| failed.clone())
+}
+
+fn caption_conversion_retry_action_for_state(
+    has_result: bool,
+    has_error: bool,
+    is_loading: bool,
+    retry_context_is_current: bool,
+) -> Option<CaptionConversionRetryAction> {
+    if !has_error || is_loading || !retry_context_is_current {
+        return None;
+    }
+    Some(if has_result {
+        CaptionConversionRetryAction::RetryRegistration
+    } else {
+        CaptionConversionRetryAction::RereadRunResult
+    })
+}
+
+fn start_desktop_explorer_worker(
+    ctx: &egui::Context,
+    generation: u64,
+    path: PathBuf,
+    select_file: bool,
+    launch: impl FnOnce(PathBuf, bool) -> Result<(), String> + Send + 'static,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> Result<(), String>,
+) -> Result<mpsc::Receiver<DesktopExplorerOpenMessage>, String> {
+    let (sender, receiver) = mpsc::channel();
+    let worker_ctx = ctx.clone();
+    let worker_path = path.clone();
+    let task = Box::new(move || {
+        let result = launch(worker_path.clone(), select_file);
+        let _ = sender.send(DesktopExplorerOpenMessage {
+            generation,
+            path: worker_path,
+            result,
+        });
+        worker_ctx.request_repaint();
+    });
+    spawn(task)?;
+    Ok(receiver)
+}
+
+fn desktop_explorer_open_error(
+    message: DesktopExplorerOpenMessage,
+    current_generation: u64,
+) -> Option<String> {
+    (message.generation == current_generation)
+        .then(|| {
+            message.result.err().map(|error| {
+                format!(
+                    "Impossible d’ouvrir l’Explorateur sur {} : {error}",
+                    message.path.display()
+                )
+            })
+        })
+        .flatten()
+}
+
+fn launch_desktop_explorer(path: PathBuf, select_file: bool) -> Result<(), String> {
+    let mut command = Command::new("explorer.exe");
+    if select_file {
+        command.arg("/select,");
+    }
+    command
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+fn spawn_desktop_explorer_worker(task: Box<dyn FnOnce() + Send + 'static>) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("capture-reveal-desktop-path".to_owned())
+        .spawn(task)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn project_lists_belong_to_active_project(active_project_id: &str, project_id: &str) -> bool {
@@ -594,6 +689,7 @@ impl TrackContentApp {
             self.capture.caption_conversion_report_path = None;
             self.capture.caption_conversion_backup_path = None;
             self.capture.caption_conversion_result_error = None;
+            self.capture.caption_conversion_retry_context = None;
         }
         self.poll_caption_conversion_worker(ctx);
         let status = run
@@ -642,6 +738,7 @@ impl TrackContentApp {
         self.capture.caption_conversion_report_path = None;
         self.capture.caption_conversion_backup_path = None;
         self.capture.caption_conversion_result_error = None;
+        self.capture.caption_conversion_retry_context = None;
     }
 
     fn current_caption_conversion_context(&self) -> CaptionConversionWorkerContext {
@@ -681,6 +778,35 @@ impl TrackContentApp {
                 == expected.draft_id
     }
 
+    pub(super) fn caption_conversion_retry_action(
+        &self,
+        has_result: bool,
+    ) -> Option<CaptionConversionRetryAction> {
+        let retry_context_is_current = self
+            .capture
+            .caption_conversion_retry_context
+            .as_ref()
+            .is_some_and(|expected| self.caption_conversion_context_is_current(expected));
+        caption_conversion_retry_action_for_state(
+            has_result,
+            self.capture.caption_conversion_result_error.is_some(),
+            self.capture.caption_conversion_loading,
+            retry_context_is_current,
+        )
+    }
+
+    pub(super) fn retry_caption_conversion_result(&mut self, ctx: &egui::Context) {
+        let has_result = self.capture.caption_conversion_result.is_some();
+        if self.caption_conversion_retry_action(has_result).is_none() {
+            self.capture.caption_conversion_retry_context = None;
+            return;
+        }
+        self.capture.caption_conversion_retry_context = None;
+        self.capture.caption_conversion_loaded_run_id.clear();
+        self.capture.caption_conversion_result_error = None;
+        self.ensure_caption_conversion_result_loaded(ctx);
+    }
+
     fn start_caption_conversion_worker(&mut self, ctx: &egui::Context, run: Value) {
         self.capture.caption_conversion_generation =
             self.capture.caption_conversion_generation.wrapping_add(1);
@@ -705,16 +831,23 @@ impl TrackContentApp {
         let (sender, receiver) = mpsc::channel();
         self.capture.caption_conversion_rx = Some(receiver);
         self.capture.caption_conversion_loading = true;
+        let worker_context = context.clone();
         let spawn = std::thread::Builder::new()
             .name("caption-conversion-result-loader".to_owned())
             .spawn(move || {
                 let output = load_caption_conversion_output(&run, &active_project_id, project_link);
-                let _ = sender.send(CaptionConversionWorkerMessage { context, output });
+                let _ = sender.send(CaptionConversionWorkerMessage {
+                    context: worker_context,
+                    output,
+                });
                 worker_ctx.request_repaint();
             });
         if let Err(error) = spawn {
             self.capture.caption_conversion_rx = None;
             self.capture.caption_conversion_loading = false;
+            let current = self.current_caption_conversion_context();
+            self.capture.caption_conversion_retry_context =
+                caption_conversion_retry_context_for_failure(&context, &current);
             self.capture.caption_conversion_result_error = Some(format!(
                 "Le worker de lecture du résultat de conversion CapCut n’a pas pu démarrer : {error}"
             ));
@@ -731,6 +864,11 @@ impl TrackContentApp {
                 if !self.caption_conversion_context_is_current(&message.context) {
                     return;
                 }
+                self.capture.caption_conversion_retry_context =
+                    message.output.result_error.as_ref().and_then(|_| {
+                        let current = self.current_caption_conversion_context();
+                        caption_conversion_retry_context_for_failure(&message.context, &current)
+                    });
                 if let Some(result) = message.output.result {
                     self.capture.caption_conversion_result = Some(result);
                 }
@@ -757,29 +895,82 @@ impl TrackContentApp {
             }
             Err(TryRecvError::Disconnected) => {
                 self.capture.caption_conversion_loading = false;
-                if self.caption_conversion_context_is_current(
-                    &self.current_caption_conversion_context(),
-                ) {
+                let current = self.current_caption_conversion_context();
+                if self.caption_conversion_context_is_current(&current) {
+                    self.capture.caption_conversion_retry_context =
+                        caption_conversion_retry_context_for_failure(&current, &current);
                     self.capture.caption_conversion_result_error = Some(
                         "Le worker du résultat de conversion CapCut s’est arrêté sans transmettre son résultat."
                             .to_owned(),
                     );
+                } else {
+                    self.capture.caption_conversion_retry_context = None;
                 }
             }
         }
     }
 
-    pub(super) fn reveal_desktop_path(&mut self, path: &std::path::Path, select_file: bool) {
-        let mut command = Command::new("explorer.exe");
-        if select_file {
-            command.arg("/select,");
+    pub(super) fn reveal_desktop_path(
+        &mut self,
+        ctx: &egui::Context,
+        path: &std::path::Path,
+        select_file: bool,
+    ) {
+        if self.capture.desktop_open_pending {
+            return;
         }
-        match command.arg(path).spawn() {
-            Ok(_) => {}
+        self.capture.desktop_open_generation =
+            self.capture.desktop_open_generation.wrapping_add(1).max(1);
+        let generation = self.capture.desktop_open_generation;
+        self.capture.desktop_open_error = None;
+        match start_desktop_explorer_worker(
+            ctx,
+            generation,
+            path.to_path_buf(),
+            select_file,
+            launch_desktop_explorer,
+            spawn_desktop_explorer_worker,
+        ) {
+            Ok(receiver) => {
+                self.capture.desktop_open_rx = Some(receiver);
+                self.capture.desktop_open_pending = true;
+            }
             Err(error) => {
-                self.capture.caption_conversion_result_error = Some(format!(
-                    "Impossible d’ouvrir l’Explorateur sur le résultat Desktop : {error}"
-                ))
+                let message = format!(
+                    "Impossible de démarrer l’ouverture de {} : {error}",
+                    path.display()
+                );
+                self.capture.desktop_open_error = Some(message.clone());
+                self.shell.notice = Some(message);
+            }
+        }
+    }
+
+    pub(super) fn poll_desktop_path_open(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.capture.desktop_open_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(message) => {
+                if message.generation == self.capture.desktop_open_generation {
+                    self.capture.desktop_open_pending = false;
+                    self.capture.desktop_open_error =
+                        desktop_explorer_open_error(message, self.capture.desktop_open_generation);
+                    if let Some(error) = self.capture.desktop_open_error.as_ref() {
+                        self.shell.notice = Some(error.clone());
+                    }
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                self.capture.desktop_open_rx = Some(receiver);
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.capture.desktop_open_pending = false;
+                let error =
+                    "Le worker d’ouverture de l’Explorateur s’est arrêté sans résultat.".to_owned();
+                self.capture.desktop_open_error = Some(error.clone());
+                self.shell.notice = Some(error);
             }
         }
     }
@@ -788,6 +979,110 @@ impl TrackContentApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_explorer_spawn_refusal_is_returned_to_the_caller() {
+        let context = egui::Context::default();
+        let result = start_desktop_explorer_worker(
+            &context,
+            3,
+            PathBuf::from("C:/result/report.json"),
+            true,
+            |_, _| Ok(()),
+            |_| Err("thread creation refused".to_owned()),
+        );
+        assert!(
+            result
+                .err()
+                .is_some_and(|error| error.contains("thread creation refused"))
+        );
+    }
+
+    #[test]
+    fn desktop_explorer_worker_returns_visible_failure_and_rejects_stale_reply() {
+        let context = egui::Context::default();
+        let receiver = start_desktop_explorer_worker(
+            &context,
+            3,
+            PathBuf::from("C:/result/report.json"),
+            true,
+            |_, _| Err("Explorer refused to start".to_owned()),
+            |task| {
+                task();
+                Ok(())
+            },
+        )
+        .expect("worker launch");
+        let message = receiver.try_recv().expect("worker response");
+        assert!(
+            desktop_explorer_open_error(message, 3)
+                .is_some_and(|error| error.contains("Explorer refused to start"))
+        );
+
+        let stale = DesktopExplorerOpenMessage {
+            generation: 2,
+            path: PathBuf::from("C:/old/result.json"),
+            result: Err("late failure".to_owned()),
+        };
+        assert_eq!(desktop_explorer_open_error(stale, 3), None);
+    }
+
+    #[test]
+    fn desktop_explorer_worker_disconnect_is_detectable() {
+        let context = egui::Context::default();
+        let receiver = start_desktop_explorer_worker(
+            &context,
+            3,
+            PathBuf::from("C:/result/report.json"),
+            false,
+            |_, _| Ok(()),
+            |task| {
+                drop(task);
+                Ok(())
+            },
+        )
+        .expect("worker launch");
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn desktop_explorer_worker_keeps_slow_process_start_off_the_calling_thread() {
+        let context = egui::Context::default();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let receiver = start_desktop_explorer_worker(
+            &context,
+            3,
+            PathBuf::from("C:/result/report.json"),
+            false,
+            move |_, _| {
+                started_tx.send(()).expect("signal launcher start");
+                release_rx.recv().expect("release launcher");
+                Ok(())
+            },
+            |task| {
+                std::thread::spawn(task);
+                Ok(())
+            },
+        )
+        .expect("worker launch");
+        started_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("launcher starts asynchronously");
+        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+        release_tx.send(()).expect("release launcher");
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            if receiver.try_recv().is_ok() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "worker did not reply");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn project_lists_are_only_returned_for_the_active_project() {
@@ -831,6 +1126,72 @@ mod tests {
         stale = expected.clone();
         stale.draft_id = "draft-2".to_owned();
         assert!(!caption_conversion_context_matches(&expected, &stale));
+    }
+
+    #[test]
+    fn caption_conversion_failure_without_result_can_be_retried_for_current_run() {
+        let context = CaptionConversionWorkerContext {
+            generation: 4,
+            active_project_id: "active-project".to_owned(),
+            run_id: "run-a".to_owned(),
+            run_project_id: "project-a".to_owned(),
+            script_id: "capcut.caption-conversion-apply".to_owned(),
+            draft_id: "draft-a".to_owned(),
+        };
+        let retry_context = caption_conversion_retry_context_for_failure(&context, &context);
+
+        assert_eq!(retry_context, Some(context.clone()));
+        assert_eq!(
+            caption_conversion_retry_action_for_state(
+                false,
+                true,
+                false,
+                retry_context
+                    .as_ref()
+                    .is_some_and(|retry| caption_conversion_context_matches(retry, &context)),
+            ),
+            Some(CaptionConversionRetryAction::RereadRunResult)
+        );
+    }
+
+    #[test]
+    fn caption_conversion_retry_requires_the_failed_run_context_and_an_idle_loader() {
+        let failed = CaptionConversionWorkerContext {
+            generation: 4,
+            active_project_id: "active-project".to_owned(),
+            run_id: "run-a".to_owned(),
+            run_project_id: "project-a".to_owned(),
+            script_id: "capcut.caption-conversion-apply".to_owned(),
+            draft_id: "draft-a".to_owned(),
+        };
+        let retry_context = caption_conversion_retry_context_for_failure(&failed, &failed);
+
+        assert_eq!(
+            caption_conversion_retry_action_for_state(
+                true,
+                true,
+                false,
+                retry_context
+                    .as_ref()
+                    .is_some_and(|retry| caption_conversion_context_matches(retry, &failed)),
+            ),
+            Some(CaptionConversionRetryAction::RetryRegistration)
+        );
+        assert_eq!(
+            caption_conversion_retry_action_for_state(true, true, true, true),
+            None
+        );
+
+        let mut current = failed.clone();
+        current.generation = current.generation.wrapping_add(1);
+        assert_eq!(
+            caption_conversion_retry_context_for_failure(&failed, &current),
+            None
+        );
+        assert_eq!(
+            caption_conversion_retry_action_for_state(true, true, false, false),
+            None
+        );
     }
 
     fn caption_conversion_project_link() -> CaptionConversionProjectLink {

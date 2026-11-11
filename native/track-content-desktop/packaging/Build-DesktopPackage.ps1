@@ -430,7 +430,6 @@ try {
         'native/track-content-desktop/schemas/agent-task-accepted.v1.schema.json',
         'native/track-content-desktop/schemas/agent-cli-error.v1.schema.json',
         'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json',
-        'native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json',
         'tools/agent-script-registry.mjs',
         'tools/studio-composition-render.mjs',
         'tools/studio-hyperframes-composition-render.mjs',

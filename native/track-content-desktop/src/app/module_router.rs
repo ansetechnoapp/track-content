@@ -103,8 +103,8 @@ impl TrackContentApp {
             return;
         }
         if self.shell.selected_tool_id == "voice" {
-            self.voice_module_screen(ui);
-            return;
+            self.shell.selected_tool_id = "audio".to_owned();
+            self.shell.module_action_id.clear();
         }
         if self.shell.selected_tool_id == "motion" {
             self.motion_module_screen(ui);
@@ -330,6 +330,8 @@ impl TrackContentApp {
         let report_path = self.capture.caption_conversion_report_path.clone();
         let backup_path = self.capture.caption_conversion_backup_path.clone();
         let result_error = self.capture.caption_conversion_result_error.clone();
+        let desktop_open_error = self.capture.desktop_open_error.clone();
+        let retry_action = self.caption_conversion_retry_action(result.is_some());
         let mut result_text = result
             .as_ref()
             .map(|value| serde_json::to_string_pretty(value).unwrap_or_default())
@@ -337,7 +339,7 @@ impl TrackContentApp {
         let mut copied = false;
         let mut open_report = false;
         let mut open_backup = false;
-        let mut retry_registration = false;
+        let mut retry = false;
         ui.label(egui::RichText::new("Résultat natif · précontrôle et conversion").strong());
         if let Some(result) = &result {
             ui.label(format!(
@@ -371,15 +373,27 @@ impl TrackContentApp {
                     open_backup = ui.button("Ouvrir la sauvegarde CapCut").clicked();
                 }
             });
-            if result_error.is_some() {
-                retry_registration = ui
-                    .button("Réessayer l’enregistrement du résultat")
-                    .clicked();
-            }
         } else {
             ui.label("Lance d’abord le précontrôle ou la conversion depuis les commandes ci-dessus. Le run sélectionné restera consultable ici après son retour.");
         }
+        if let Some(action) = retry_action {
+            let label = match action {
+                super::capture_ui::CaptionConversionRetryAction::RereadRunResult => {
+                    "Réessayer la lecture du résultat"
+                }
+                super::capture_ui::CaptionConversionRetryAction::RetryRegistration => {
+                    "Réessayer l’enregistrement du résultat"
+                }
+            };
+            retry = ui.button(label).clicked();
+        }
         if let Some(error) = result_error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if self.capture.desktop_open_pending {
+            ui.label("Ouverture de l’Explorateur en cours…");
+        }
+        if let Some(error) = desktop_open_error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
         if copied {
@@ -387,17 +401,16 @@ impl TrackContentApp {
         }
         if open_report {
             if let Some(path) = report_path {
-                self.reveal_desktop_path(&path, true);
+                self.reveal_desktop_path(ui.ctx(), &path, true);
             }
         }
         if open_backup {
             if let Some(path) = backup_path {
-                self.reveal_desktop_path(&path, false);
+                self.reveal_desktop_path(ui.ctx(), &path, false);
             }
         }
-        if retry_registration {
-            self.capture.caption_conversion_loaded_run_id.clear();
-            self.ensure_caption_conversion_result_loaded(ui.ctx());
+        if retry {
+            self.retry_caption_conversion_result(ui.ctx());
         }
     }
 }

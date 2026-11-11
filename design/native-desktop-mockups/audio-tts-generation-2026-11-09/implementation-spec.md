@@ -3,6 +3,8 @@
 **Date** : 2026-11-09
 **Maquette** : `design/native-desktop-mockups/audio-tts-generation-2026-11-09/mockup-audio-tts-workshop.html`
 
+> Décision du 10 novembre 2026 : le module natif distinct « Voix · Nettoyage et narration » a été supprimé avec ses fichiers d’écran et son audition batch. Cette fiche concerne uniquement le TTS de **Montage vidéo**; ses anciennes références au module Voix ne doivent pas être réimplémentées.
+
 ---
 
 ## 1. Perimetre
@@ -12,7 +14,7 @@ Ajouter la generation de voix TTS directement dans l'atelier Audio natif (Rust/e
 ### Hors perimetre
 - Nouveau moteur TTS (reutilisation d'Edge TTS via `audio.tts-preflight` et `audio.tts-generate`)
 - Nouveau schema de persistance (les artefacts TTS restent dans leur stockage existant)
-- Modification du module Voix existant (`voice_tts_editor_ui.rs`)
+- Réintroduction du module natif historique « Voix · Nettoyage et narration », supprimé le 10 novembre 2026
 
 ---
 
@@ -33,11 +35,12 @@ Le catalogue existe deja avec 16 voix (Henri inclus mais interdit). Il doit deve
 2. Ajouter une fonction `getVoicesByLanguageRegion()` pour le classement UI
 3. S'assurer que `TTS_FORBIDDEN_VOICE_KEYS` et `TTS_FORBIDDEN_VOICE_IDS` sont respectes cote Rust
 
-### 2.2 Mise a jour des schemas JSON
+### 2.2 Schéma JSON individuel
 
-**Fichiers** :
+**Fichier utilisé** :
 - `native/track-content-desktop/schemas/voice-tts-request.v1.schema.json`
-- `native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json`
+
+Le schéma batch v2 a été supprimé avec l’ancien écran Voix le 10 novembre 2026.
 
 **Changement** : Etendre l'enum `voice` de `["male", "female", "henri"]` a :
 ```json
@@ -101,10 +104,7 @@ pub audio_tts_result_duration_us: Option<i64>,
 6. Rust valide les artefacts et les enregistre dans SQLite
 7. L'UI affiche le lecteur de preview avec le resultat
 
-**Reutilisation** : Le flux existe deja dans `voice_ui.rs` et `app.rs`. Il suffit de :
-- Copier la logique de `prepare_voice_tts_request()` et `prepare_voice_tts_generation()`
-- L'adapter au contexte Audio Workshop (etat dans `EditingStudioUiState`)
-- Conserver les memes validations (signature, audition approuvee avant narration)
+**Réutilisation actuelle** : les fonctions de préparation TTS individuel sont isolées dans `native/track-content-desktop/src/app/voice_tts.rs` et restent appelées par **Montage vidéo**. Elles partagent l’empreinte de demande et la validation d’audition sans conserver l’ancienne page Voix.
 
 ### 2.7 Insertion dans la timeline
 
@@ -205,7 +205,7 @@ Les profils sont **separés des voix** et s'appliquent a toutes les voix.
 
 **UI** : Selecteur segmente (4 options) au-dessus des reglages.
 
-**Batch mode** : Checkbox "Comparer les quatre profils en une seule audition batch" (existante dans `voice_tts_editor_ui.rs`).
+**Audition individuelle uniquement** : le comparatif batch à quatre profils et son schéma v2 ont été retirés avec l’ancien écran Voix.
 
 ---
 
@@ -429,20 +429,21 @@ fn test_full_tts_workflow() {
 |---------|------------|
 | `tools/tts-voice-catalog.mjs` | Exporter `TTS_ALLOWED_VOICES` et `getVoicesByLanguageRegion()` |
 | `native/track-content-desktop/schemas/voice-tts-request.v1.schema.json` | Etendre enum `voice` |
-| `native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json` | Etendre enum `voice` |
 | `native/track-content-desktop/src/app/app_state.rs` | Ajouter etat TTS dans `EditingStudioUiState` |
 | `native/track-content-desktop/src/app/editing_studio_audio_ui.rs` | Declarer module `tts_generation` |
 | `native/track-content-desktop/src/app/editing_studio_audio_ui/sources.rs` | Ajouter bouton "+ Generer une voix TTS" |
 | `native/track-content-desktop/src/editing_studio/composition.rs` | Methode `insert_tts_clip()` |
 | `native/track-content-desktop/src/app.rs` | Reutiliser logique TTS existante |
+| `tools/native-tts-runner.mjs` | Limiter le runner natif au schéma individuel v1 |
 
-### 8.3 Non modifie
+### 8.3 État après la décision du 10 novembre 2026
 
 | Fichier | Raison |
 |---------|--------|
-| `native/track-content-desktop/src/app/voice_tts_editor_ui.rs` | Module Voix existant, non concerne |
-| `native/track-content-desktop/src/app/voice_ui.rs` | Module Voix existant, non concerne |
-| `tools/native-tts-runner.mjs` | Runner existant, reutilise tel quel |
+| `native/track-content-desktop/src/app/voice_tts_editor_ui.rs` | Écran supprimé; le fichier n’existe plus |
+| `native/track-content-desktop/src/app/voice_ui.rs` | Écran supprimé; le fichier n’existe plus |
+| `native/track-content-desktop/src/app/voice_tts.rs` | Fonctions TTS individuelles conservées pour **Montage vidéo** |
+| `tools/native-tts-runner.mjs` | Contrat v1 individuel conservé; traitement batch v2 supprimé |
 | `app/components/voice-polish-panel.tsx` | UI React, non concernee par l'atelier Audio natif |
 
 ---
@@ -546,7 +547,7 @@ Le catalogue Rust (`tts_catalog.rs`) doit etre **parfaitement synchronise** avec
 
 ### 13.2 Reutilisation du code existant
 
-Le module `voice_tts_editor_ui.rs` contient deja toute la logique TTS. Plutot que de dupliquer, extraire les fonctions communes dans un module partage (`tts_core.rs`) et les utiliser depuis les deux UI (Voix et Audio).
+Le code TTS individuel réutilisé par **Montage vidéo** est regroupé dans `native/track-content-desktop/src/app/voice_tts.rs`. Ne pas créer une seconde page Voix ni restaurer le comparatif batch supprimé.
 
 ### 13.3 Performance
 
@@ -561,3 +562,19 @@ La generation TTS est asynchrone (via le systeme de scripts). L'UI ne doit pas b
 ---
 
 **Fin de la fiche d'implementation**
+
+## Addendum — réglages vocaux dans la modale Audio (10 novembre 2026)
+
+La modale **Générer une voix TTS** reprend les six ajustements Edge TTS sous un groupe `Réglages vocaux`, inséré après `Profil de rendu`. Le groupe est fermé par défaut; le chevron affiche/masque les champs. Les valeurs initiales de cette modale sont toutes zéro. Champs numériques et bornes : cadence `−30…30 %`, tonalité `−40…40 Hz`, volume `−20…20 %`, graves, présence et brillance `−6…6 dB`.
+
+Les valeurs sont transmises à l’audition et à la narration par les clés déjà consommées par `audio.tts-preflight` et `audio.tts-generate`. Elles appartiennent à l’empreinte d’approbation : toute modification invalide le résultat précédent et impose une nouvelle audition validée avant une narration complète. Les valeurs par défaut s’appliquent à l’atelier **Audio / Montage vidéo**; aucun défaut n’est maintenu pour l’écran natif supprimé.
+
+Maquette déterministe des deux états : `mockup/mockup-tts-vocal-settings-2026-11-10.png`. Elle illustre la disposition; elle ne prouve pas le rendu post-build.
+
+## Addendum — parcours TTS unifié (10 novembre 2026)
+
+La fenêtre Audio présente maintenant une seule page et une progression non cliquable : test de voix → narration complète → timeline. **Texte de narration** reste le texte complet (20 000 caractères maximum) dans tous les états. L’extrait de test est un état facultatif séparé; tant qu’il n’est pas personnalisé, il est calculé à partir des 1 500 premiers caractères du texte complet. Le sélecteur de voix ne lance plus une génération depuis chaque ligne; le bouton principal lance le test du choix courant.
+
+Le premier résultat doit être lu en entier puis validé comme audition. Le curseur de position reste bloqué jusqu’à une fin de lecture naturelle; une commande agent peut demander la validation, sans forcer l’état d’écoute terminée. Cette validation approuve le projet et la signature voix/langue/profil/réglages, et déverrouille la génération du texte complet. La narration complète doit ensuite être lue en entier et validée à son tour. Seul un résultat dont le but est `narration`, dont le texte correspond au champ complet et dont le projet, l’identifiant, l’empreinte et le but du reçu correspondent à la demande courante peut être inséré. Cette garde est présente dans l’éligibilité UI et dans le gestionnaire d’insertion, y compris pour les commandes agent. Les étapes n’ajoutent ni moteur ni schéma de génération.
+
+Maquettes déterministes pré-code : `mockup/mockup-unified-flow-2026-11-10-{test,voice-approved,narration-review,narration-ready}.png`; source : `render-unified-flow.mjs`. Comparaison et preuves sont consignées dans la [fiche de conception, section 9](README.md#9-unification-du-parcours-tts--demande-du-10-novembre-2026). La capture utilisateur de départ documente le rendu antérieur; faute de session live, elle ne peut pas confirmer le build courant.

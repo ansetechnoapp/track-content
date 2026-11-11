@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\e1b9e0c8affe52dfd761b99fbd18594407ea4bf4af924bc0ebe709eb5478b61e\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 780
+  },
+  "projectState": "active",
+  "projectTitle": "Studio Audio compact — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "852b35257d4e034764fd81937c93cf176065059871a54b5bcf535e6184214caa",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-JlPQgE",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-audio-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\work\\agent-capture-audio-compact-880a9193fcf24ee6a105d03a504ea1d8\\editing-studio-audio-compact.png",
+      "sha256": "d43baacd748b790dfca1b7871c1fe3184bbda3bd62ff60e098a3a16683e29d00",
+      "width": 980,
+      "height": 780
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

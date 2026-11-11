@@ -220,12 +220,16 @@ const svgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="10
       <text x="442" y="18" fill="#96969e" font-size="11">Dynamique</text>
     </g>
 
+    <!-- Réglages vocaux: disclosure secondaire, repliée par défaut -->
+    <polygon points="24,543 30,549 24,555" fill="#96969e"/>
+    <text x="38" y="554" fill="#96969e" font-size="11">Réglages vocaux</text>
+
     <!-- SECTION 5: État & Lecteur audio de résultat -->
-    <rect x="20" y="550" width="540" height="96" rx="4" fill="#16161a" stroke="#2c2c34" stroke-width="1"/>
-    <text x="32" y="570" fill="#5ba47e" font-size="11" font-weight="600">✓ Audio généré et résultat vérifié · Durée : 8.4 s</text>
+    <rect x="20" y="566" width="540" height="96" rx="4" fill="#16161a" stroke="#2c2c34" stroke-width="1"/>
+    <text x="32" y="586" fill="#5ba47e" font-size="11" font-weight="600">✓ Audio généré et résultat vérifié · Durée : 8.4 s</text>
     
     <!-- Player transport controls -->
-    <g transform="translate(32, 582)">
+    <g transform="translate(32, 598)">
       <rect x="0" y="0" width="60" height="24" rx="3" fill="#24242a" stroke="#2c2c34" stroke-width="1"/>
       <text x="18" y="16" fill="#e4e8e8" font-size="11">Lire</text>
 
@@ -240,8 +244,8 @@ const svgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="10
       <text x="395" y="16" fill="#96969e" font-size="10">8.40 s / 8.40 s</text>
     </g>
     <!-- Listen and validate button -->
-    <rect x="32" y="614" width="240" height="24" rx="3" fill="#24242a" stroke="#5ba47e" stroke-width="1"/>
-    <text x="44" y="630" fill="#5ba47e" font-size="10" font-weight="600">✓ J'ai écouté et je valide cet audio</text>
+    <rect x="32" y="630" width="240" height="24" rx="3" fill="#24242a" stroke="#5ba47e" stroke-width="1"/>
+    <text x="44" y="646" fill="#5ba47e" font-size="10" font-weight="600">✓ J'ai écouté et je valide cet audio</text>
 
     <!-- FOOTER ACTIONS -->
     <line x1="0" y1="662" x2="580" y2="662" stroke="#2c2c34" stroke-width="1"/>
@@ -347,20 +351,24 @@ const svgCompact = `<svg xmlns="http://www.w3.org/2000/svg" width="980" height="
       <text x="416" y="16" fill="#96969e" font-size="10">Dynamique</text>
     </g>
 
+    <!-- Réglages vocaux: disclosure secondaire, repliée par défaut -->
+    <polygon points="20,410 26,416 20,422" fill="#96969e"/>
+    <text x="34" y="421" fill="#96969e" font-size="10">Réglages vocaux</text>
+
     <!-- État & Lecteur audio -->
-    <rect x="16" y="416" width="508" height="90" rx="4" fill="#16161a" stroke="#2c2c34" stroke-width="1"/>
-    <text x="26" y="434" fill="#5ba47e" font-size="10" font-weight="600">✓ Audio généré et vérifié · Durée : 8.4 s</text>
-    <rect x="26" y="444" width="50" height="22" rx="3" fill="#24242a" stroke="#2c2c34" stroke-width="1"/>
-    <text x="40" y="458" fill="#e4e8e8" font-size="10">Lire</text>
-    <line x1="88" y1="455" x2="360" y2="455" stroke="#00c1cd" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="360" cy="455" r="4" fill="#00c1cd"/>
-    <text x="375" y="458" fill="#96969e" font-size="9">8.4 s / 8.4 s</text>
-    <rect x="26" y="474" width="220" height="22" rx="3" fill="#24242a" stroke="#5ba47e" stroke-width="1"/>
-    <text x="36" y="488" fill="#5ba47e" font-size="9" font-weight="600">✓ J'ai écouté et je valide cet audio</text>
+    <rect x="16" y="432" width="508" height="90" rx="4" fill="#16161a" stroke="#2c2c34" stroke-width="1"/>
+    <text x="26" y="450" fill="#5ba47e" font-size="10" font-weight="600">✓ Audio généré et résultat vérifié · Durée : 8.4 s</text>
+    <rect x="26" y="460" width="50" height="22" rx="3" fill="#24242a" stroke="#2c2c34" stroke-width="1"/>
+    <text x="40" y="474" fill="#e4e8e8" font-size="10">Lire</text>
+    <line x1="88" y1="471" x2="360" y2="471" stroke="#00c1cd" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="360" cy="471" r="4" fill="#00c1cd"/>
+    <text x="375" y="474" fill="#96969e" font-size="9">8.4 s / 8.4 s</text>
+    <rect x="26" y="490" width="220" height="22" rx="3" fill="#24242a" stroke="#5ba47e" stroke-width="1"/>
+    <text x="36" y="504" fill="#5ba47e" font-size="9" font-weight="600">✓ J'ai écouté et je valide cet audio</text>
 
     <!-- Footer actions -->
-    <line x1="0" y1="520" x2="540" y2="520" stroke="#2c2c34" stroke-width="1"/>
-    <g transform="translate(16, 532)">
+    <line x1="0" y1="536" x2="540" y2="536" stroke="#2c2c34" stroke-width="1"/>
+    <g transform="translate(16, 548)">
       <rect x="0" y="0" width="70" height="30" rx="4" fill="#24242a" stroke="#2c2c34" stroke-width="1"/>
       <text x="16" y="19" fill="#e4e8e8" font-size="11">Fermer</text>
       <rect x="190" y="0" width="130" height="30" rx="4" fill="#24242a" stroke="#00c1cd" stroke-width="1"/>
@@ -371,11 +379,73 @@ const svgCompact = `<svg xmlns="http://www.w3.org/2000/svg" width="980" height="
   </g>
 </svg>`;
 
+// Focused detail mockup: the same six numeric settings in both disclosure states.
+const svgVocalSettings = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="430" viewBox="0 0 1280 430" style="background:#131316;font-family:'Segoe UI',system-ui,sans-serif">
+  <rect width="1280" height="430" fill="#131316"/>
+  <text x="28" y="34" fill="#e4e8e8" font-size="18" font-weight="600">Réglages vocaux dans « Générer une voix TTS »</text>
+  <text x="28" y="57" fill="#96969e" font-size="12">État initial replié; le chevron révèle six champs numériques. Toutes les valeurs initiales sont neutres.</text>
+
+  <g transform="translate(28,78)">
+    <text x="0" y="0" fill="#96969e" font-size="12" font-weight="600">FERMÉ AU PREMIER AFFICHAGE</text>
+    <rect x="0" y="14" width="590" height="300" rx="8" fill="#1b1b1f" stroke="#2c2c34"/>
+    <text x="20" y="52" fill="#e4e8e8" font-size="13" font-weight="600">Profil de rendu</text>
+    <g transform="translate(20,64)">
+      <rect x="0" y="0" width="128" height="28" rx="4" fill="#222228" stroke="#00c1cd"/>
+      <text x="35" y="18" fill="#00c1cd" font-size="11" font-weight="600">Naturelle</text>
+      <rect x="136" y="0" width="128" height="28" rx="4" fill="#24242a" stroke="#2c2c34"/>
+      <text x="163" y="18" fill="#96969e" font-size="11">Chaleureuse</text>
+      <rect x="272" y="0" width="128" height="28" rx="4" fill="#24242a" stroke="#2c2c34"/>
+      <text x="315" y="18" fill="#96969e" font-size="11">Claire</text>
+      <rect x="408" y="0" width="142" height="28" rx="4" fill="#24242a" stroke="#2c2c34"/>
+      <text x="450" y="18" fill="#96969e" font-size="11">Dynamique</text>
+    </g>
+    <line x1="20" y1="115" x2="570" y2="115" stroke="#2c2c34"/>
+    <polygon points="24,136 30,142 24,148" fill="#96969e"/>
+    <text x="40" y="146" fill="#96969e" font-size="12">Réglages vocaux</text>
+    <text x="20" y="188" fill="#96969e" font-size="11">Les valeurs restent cachées jusqu’au clic sur la flèche.</text>
+  </g>
+
+  <g transform="translate(662,78)">
+    <text x="0" y="0" fill="#96969e" font-size="12" font-weight="600">APRÈS CLIC SUR LE CHEVRON</text>
+    <rect x="0" y="14" width="590" height="300" rx="8" fill="#1b1b1f" stroke="#2c2c34"/>
+    <text x="20" y="52" fill="#e4e8e8" font-size="13" font-weight="600">Profil de rendu</text>
+    <g transform="translate(20,64)">
+      <rect x="0" y="0" width="128" height="28" rx="4" fill="#222228" stroke="#00c1cd"/>
+      <text x="35" y="18" fill="#00c1cd" font-size="11" font-weight="600">Naturelle</text>
+      <rect x="136" y="0" width="128" height="28" rx="4" fill="#24242a" stroke="#2c2c34"/>
+      <text x="163" y="18" fill="#96969e" font-size="11">Chaleureuse</text>
+      <rect x="272" y="0" width="128" height="28" rx="4" fill="#24242a" stroke="#2c2c34"/>
+      <text x="315" y="18" fill="#96969e" font-size="11">Claire</text>
+      <rect x="408" y="0" width="142" height="28" rx="4" fill="#24242a" stroke="#2c2c34"/>
+      <text x="450" y="18" fill="#96969e" font-size="11">Dynamique</text>
+    </g>
+    <line x1="20" y1="115" x2="570" y2="115" stroke="#2c2c34"/>
+    <polygon points="22,140 34,140 28,147" fill="#96969e"/>
+    <text x="40" y="146" fill="#e4e8e8" font-size="12" font-weight="600">Réglages vocaux</text>
+    <g font-size="11" fill="#96969e">
+      <text x="20" y="184">Cadence · 0 %</text><text x="302" y="184">Tonalité · 0 Hz</text>
+      <text x="20" y="222">Volume · 0 %</text><text x="302" y="222">Graves · 0 dB</text>
+      <text x="20" y="260">Présence · 0 dB</text><text x="302" y="260">Brillance · 0 dB</text>
+    </g>
+    <g fill="#24242a" stroke="#2c2c34">
+      <rect x="224" y="165" width="44" height="26" rx="3"/><rect x="508" y="165" width="44" height="26" rx="3"/>
+      <rect x="224" y="203" width="44" height="26" rx="3"/><rect x="508" y="203" width="44" height="26" rx="3"/>
+      <rect x="224" y="241" width="44" height="26" rx="3"/><rect x="508" y="241" width="44" height="26" rx="3"/>
+    </g>
+    <g fill="#e4e8e8" font-size="11" text-anchor="middle">
+      <text x="246" y="183">0</text><text x="530" y="183">0</text>
+      <text x="246" y="221">0</text><text x="530" y="221">0</text>
+      <text x="246" y="259">0</text><text x="530" y="259">0</text>
+    </g>
+  </g>
+</svg>`;
+
 const mockupDir = path.join(dir, 'mockup');
 fs.mkdirSync(mockupDir, { recursive: true });
 
 fs.writeFileSync(path.join(mockupDir, 'mockup-audio-tts-modal-1920x1028.svg'), svgFull, 'utf-8');
 fs.writeFileSync(path.join(mockupDir, 'mockup-audio-tts-compact-980x780.svg'), svgCompact, 'utf-8');
+fs.writeFileSync(path.join(mockupDir, 'mockup-tts-vocal-settings-2026-11-10.svg'), svgVocalSettings, 'utf-8');
 
 await sharp(Buffer.from(svgFull))
   .png()
@@ -385,4 +455,8 @@ await sharp(Buffer.from(svgCompact))
   .png()
   .toFile(path.join(mockupDir, 'mockup-audio-tts-compact-980x780.png'));
 
-console.log('Deterministic mockups rendered successfully: 1920x1028 and 980x780.');
+await sharp(Buffer.from(svgVocalSettings))
+  .png()
+  .toFile(path.join(mockupDir, 'mockup-tts-vocal-settings-2026-11-10.png'));
+
+console.log('Deterministic mockups rendered successfully: 1920x1028, 980x780, and vocal settings states.');

@@ -20,9 +20,9 @@ const MAX_TTS_CHARACTERS = 20_000;
 const MIN_FREE_SPACE_MIB = 96;
 const LOCKS = ["voice-tts"];
 const PROFILE_IDS = new Set(["natural", "warm", "clear", "dynamic"]);
+const PROFILE_ORDER = ["natural", "warm", "clear", "dynamic"];
 const LANGUAGE_IDS = new Set(["auto", "fr", "en", "es", "it", "de", "pt"]);
 const VOICE_IDS = TTS_VOICE_KEYS;
-const PROFILE_ORDER = ["natural", "warm", "clear", "dynamic"];
 const PROFILE_DEFAULTS = Object.freeze({
   natural: { rate: 2, pitch: 0, volume: 0, bass: 0, presence: 0, brilliance: 0 },
   warm: { rate: 0, pitch: -4, volume: 0, bass: 3, presence: -1, brilliance: -2 },
@@ -66,12 +66,8 @@ export function normalizeTtsRequest(value, expectedProjectId = "") {
     throw new Error(`Le texte doit contenir de 1 à ${MAX_TTS_CHARACTERS.toLocaleString("fr-FR")} caractères.`);
   }
   const text = value.text.replace(/\r\n/g, "\n").trim();
-  if (purpose === "audition") {
-    const paragraphs = text.split(/\n+/u).map((paragraph) => paragraph.trim()).filter(Boolean);
-    if ([...text].length > 1_500) throw new Error("Une audition est limitée à 1 500 caractères; elle doit rester un extrait court.");
-    if (paragraphs.length < 2 || ![...paragraphs[1]].some((character) => /\p{N}/u.test(character))) {
-      throw new Error("L’audition doit contenir une ouverture, puis un second paragraphe avec un nombre écrit en chiffres.");
-    }
+  if (purpose === "audition" && [...text].length > 1_500) {
+    throw new Error("Une audition est limitée à 1 500 caractères; elle doit rester un extrait court.");
   }
   if (!LANGUAGE_IDS.has(value.language)) throw new Error("Langue invalide : choisissez auto, fr, en, es, it, de ou pt.");
   if (!VOICE_IDS.has(value.voice)) throw new Error("Voix invalide : choisissez une voix du catalogue autorise.");
@@ -84,6 +80,12 @@ export function normalizeTtsRequest(value, expectedProjectId = "") {
   return { ...value, purpose, approved_audition_request_id: approvedAuditionRequestId || null, text, settings, selectedVoice };
 }
 
+export function normalizeTtsPayload(value, expectedProjectId = "") {
+  if (value?.schema_version === 1) return normalizeTtsRequest(value, expectedProjectId);
+  if (value?.schema_version === 2) return normalizeTtsBatchRequest(value, expectedProjectId);
+  throw new Error("schema_version doit être égal à 1 ou 2.");
+}
+
 export function normalizeTtsBatchRequest(value, expectedProjectId = "") {
   strictKeys(value, ["schema_version", "batch_id", "project_id", "purpose", "text", "language", "voice", "profiles"], "Demande groupée de narration");
   if (value.schema_version !== 2) throw new Error("schema_version doit être égal à 2 pour une génération groupée.");
@@ -92,28 +94,20 @@ export function normalizeTtsBatchRequest(value, expectedProjectId = "") {
   }
   validId(value.project_id, "project_id");
   if (expectedProjectId && value.project_id !== expectedProjectId) throw new Error("project_id ne correspond pas au projet approuvé par le pont Desktop.");
-  if (value.purpose !== "audition") {
-    throw new Error("La génération groupée est réservée aux auditions courtes; une narration complète exige la validation d’un seul profil dans Desktop.");
-  }
+  if (value.purpose !== "audition") throw new Error("La génération groupée est réservée aux auditions courtes; la narration exige la validation d’un profil unique.");
   if (!Array.isArray(value.profiles) || value.profiles.length !== PROFILE_ORDER.length) {
     throw new Error("La demande groupée doit contenir exactement les quatre profils vocaux.");
   }
-  const requestIds = new Set([value.batch_id.toLowerCase()]);
+  const requestIds = new Set();
   const requests = value.profiles.map((entry, index) => {
-    strictKeys(entry, ["request_id", "profile", "settings"], `Profil ${index + 1} de la demande groupée`);
+    strictKeys(entry, ["profile", "request_id", "settings"], `Profil ${index + 1}`);
     const expectedProfile = PROFILE_ORDER[index];
-    if (entry.profile !== expectedProfile) {
-      throw new Error(`Les quatre profils doivent suivre l’ordre fixe : ${PROFILE_ORDER.join(", ")}.`);
+    if (entry.profile !== expectedProfile) throw new Error(`Les profils doivent respecter l’ordre ${PROFILE_ORDER.join(", ")}.`);
+    if (typeof entry.request_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(entry.request_id)) {
+      throw new Error(`L’identifiant de demande du profil ${expectedProfile} doit être un UUID v4.`);
     }
-    if (typeof entry.request_id !== "string" || requestIds.has(entry.request_id.toLowerCase())) {
-      throw new Error("Chaque profil doit posséder un request_id UUID v4 unique, distinct du batch_id.");
-    }
-    requestIds.add(entry.request_id.toLowerCase());
-    const settingKeys = ["rate", "pitch", "volume", "bass", "presence", "brilliance"];
-    if (!entry.settings || typeof entry.settings !== "object" || Array.isArray(entry.settings) ||
-        settingKeys.some((key) => !Object.hasOwn(entry.settings, key))) {
-      throw new Error(`Le profil ${expectedProfile} doit déclarer ses six réglages vocaux.`);
-    }
+    if (entry.request_id === value.batch_id || requestIds.has(entry.request_id)) throw new Error("Chaque profil doit avoir un identifiant unique distinct de batch_id.");
+    requestIds.add(entry.request_id);
     return normalizeTtsRequest({
       schema_version: 1,
       request_id: entry.request_id,
@@ -136,12 +130,6 @@ export function normalizeTtsBatchRequest(value, expectedProjectId = "") {
     voice: value.voice,
     requests,
   };
-}
-
-export function normalizeTtsPayload(value, expectedProjectId = "") {
-  if (value?.schema_version === 2) return normalizeTtsBatchRequest(value, expectedProjectId);
-  if (value?.schema_version === 1) return normalizeTtsRequest(value, expectedProjectId);
-  throw new Error("schema_version doit être égal à 1 ou 2.");
 }
 
 async function safeDirectory(root, segments, { create = false } = {}) {
@@ -210,12 +198,29 @@ function resolvePython() {
   return null;
 }
 
+const EDGE_VOICE_CATALOG_TIMEOUT_MS = 45_000;
+
+function describeCatalogFailure(result) {
+  if (result.error?.code === "ETIMEDOUT") {
+    return `commande interrompue après ${EDGE_VOICE_CATALOG_TIMEOUT_MS / 1000} s sans réponse du service`;
+  }
+  if (result.error) return `Python n’a pas pu être lancé (${result.error.code || result.error.message})`;
+  const tail = String(result.stderr || result.stdout || "")
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .slice(-3)
+    .join(" · ")
+    .slice(0, 300);
+  return `code de sortie ${result.status}${tail ? ` — ${tail}` : ""}`;
+}
+
 function queryEdgeTtsVoiceCatalog(python, voiceId) {
   const result = spawnSync(python.command, [...python.prefix, "-m", "edge_tts", "--list-voices"], {
-    cwd: PROJECT_ROOT, encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 8 * 1024 * 1024,
+    cwd: PROJECT_ROOT, encoding: "utf8", windowsHide: true, timeout: EDGE_VOICE_CATALOG_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024,
   });
   if (result.error || result.status !== 0) {
-    throw new Error("Le service Edge TTS n’a pas répondu au précontrôle. Aucun texte n’a été transmis et aucun moteur de remplacement ne sera lancé.");
+    throw new Error(`Le service Edge TTS n’a pas répondu au précontrôle (${describeCatalogFailure(result)}). Aucun texte n’a été transmis et aucun moteur de remplacement ne sera lancé.`);
   }
   const catalog = `${result.stdout || ""}\n${result.stderr || ""}`;
   if (!catalog.includes(voiceId)) throw new Error(`Le service Edge TTS ne propose pas la voix demandée (${voiceId}). Aucun audio n’a été généré.`);
@@ -274,38 +279,6 @@ async function makePreflight(request, root, requestHash, dependencies = null) {
     disk: { availableMiB, requiredFreeMiB: MIN_FREE_SPACE_MIB, estimate: true },
     resources: verified.lease.resources,
     note: "Le précontrôle n’envoie pas le texte à Edge TTS et ne génère aucun fichier audio.",
-  };
-}
-
-async function makeBatchPreflight(batch, root, requestHash) {
-  const verified = await verifyTtsDependencies(batch.requests[0]);
-  const profiles = [];
-  for (const request of batch.requests) {
-    const preflight = await makePreflight(request, root, requestHash, verified);
-    profiles.push({ profile: request.profile, requestId: request.request_id, preflight });
-  }
-  const canonicalRoot = await realpath(root);
-  const filesystem = await statfs(canonicalRoot);
-  const availableMiB = Math.floor((Number(filesystem.bavail) * Number(filesystem.bsize)) / (1024 * 1024));
-  const requiredFreeMiB = MIN_FREE_SPACE_MIB * batch.requests.length;
-  if (availableMiB < requiredFreeMiB) {
-    throw new Error(`Espace libre insuffisant pour les quatre auditions : ${availableMiB} Mio disponibles, ${requiredFreeMiB} Mio réservés par l’estimation d’admission.`);
-  }
-  return {
-    format: "track-content-voice-tts-batch-preflight-v1",
-    schemaVersion: 1,
-    ready: true,
-    projectId: batch.project_id,
-    batchId: batch.batch_id,
-    requestSha256: requestHash,
-    engine: "edge-tts",
-    voiceId: batch.requests[0].selectedVoice.id,
-    language: batch.requests[0].selectedVoice.language,
-    purpose: "audition",
-    profiles,
-    disk: { availableMiB, requiredFreeMiB, estimate: true },
-    resources: verified.lease.resources,
-    note: "Les quatre profils courts et le moteur sont précontrôlés sans transmettre le texte ni générer d’audio.",
   };
 }
 
@@ -462,62 +435,68 @@ async function generate(request, preflight, root, requestHash) {
       ],
     });
   } catch (error) {
-    await rm(outputDir, { recursive: true, force: true }).catch(() => undefined);
+    try {
+      await rm(outputDir, { recursive: true, force: true });
+    } catch (cleanupError) {
+      throw new Error(`La génération Edge TTS a échoué et le dossier partiel n’a pas pu être nettoyé (${outputDir}): ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`, { cause: error });
+    }
     throw error;
   } finally {
     await rm(tempRoot, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
-export function createTtsBatchReceipt({ batch, requestHash, results, failures, startedAt, completedAt }) {
-  if (!batch || batch.schema_version !== 2 || !Array.isArray(batch.requests) || batch.requests.length !== PROFILE_ORDER.length ||
-      !Array.isArray(results) || !Array.isArray(failures)) {
-    throw new Error("Le reçu de narration groupée est incomplet.");
+async function makeBatchPreflight(batch, root, requestHash) {
+  const verified = await verifyTtsDependencies(batch.requests[0]);
+  const profiles = [];
+  for (const request of batch.requests) {
+    const preflight = await makePreflight(request, root, requestHash, verified);
+    profiles.push({ profile: request.profile, requestId: request.request_id, preflight });
   }
-  if (typeof requestHash !== "string" || !/^[a-f0-9]{64}$/i.test(requestHash)) {
-    throw new Error("L’empreinte de la demande groupée est invalide.");
+  const canonicalRoot = await realpath(root);
+  const filesystem = await statfs(canonicalRoot);
+  const availableMiB = Math.floor((Number(filesystem.bavail) * Number(filesystem.bsize)) / (1024 * 1024));
+  const requiredFreeMiB = MIN_FREE_SPACE_MIB * PROFILE_ORDER.length;
+  if (availableMiB < requiredFreeMiB) {
+    throw new Error(`Espace libre insuffisant pour les quatre auditions : ${availableMiB} Mio disponibles, ${requiredFreeMiB} Mio réservés par l’estimation d’admission.`);
   }
-  if (typeof startedAt !== "string" || typeof completedAt !== "string") throw new Error("Les horodatages de la demande groupée sont obligatoires.");
-  const seenProfiles = new Set();
-  const resultByProfile = new Map();
-  const failureByProfile = new Map();
-  for (const [items, target, label] of [[results, resultByProfile, "résultat"], [failures, failureByProfile, "échec"]]) {
-    for (const item of items) {
-      const approvedRequest = batch.requests.find((request) => request.profile === item?.profile);
-      if (!approvedRequest || approvedRequest.request_id !== item.requestId || seenProfiles.has(item.profile)) {
-        throw new Error(`Le reçu groupé contient un ${label} qui ne correspond pas à un profil approuvé unique.`);
-      }
-      seenProfiles.add(item.profile);
-      target.set(item.profile, item);
+  return {
+    format: "track-content-voice-tts-batch-preflight-v1",
+    schemaVersion: 1,
+    ready: true,
+    projectId: batch.project_id,
+    batchId: batch.batch_id,
+    requestSha256: requestHash,
+    engine: "edge-tts",
+    voiceId: batch.requests[0].selectedVoice.id,
+    language: batch.requests[0].selectedVoice.language,
+    purpose: "audition",
+    profiles,
+    disk: { availableMiB, requiredFreeMiB, estimate: true },
+    resources: verified.lease.resources,
+    note: "Les quatre auditions et le moteur sont précontrôlés sans transmettre le texte ni générer d’audio.",
+  };
+}
+
+export function createTtsBatchReceipt({ batch, requestHash, results, startedAt, completedAt }) {
+  if (!batch || batch.schema_version !== 2 || !Array.isArray(batch.requests) ||
+      batch.requests.length !== PROFILE_ORDER.length || !Array.isArray(results) ||
+      results.length !== PROFILE_ORDER.length) {
+    throw new Error("Le reçu groupé doit contenir les quatre auditions complètes.");
+  }
+  const byProfile = new Map(results.map((result) => [result.profile, result]));
+  const orderedResults = batch.requests.map((request) => {
+    const result = byProfile.get(request.profile);
+    if (!result || result.requestId !== request.request_id || result.format !== "track-content-voice-tts-result-v1" ||
+        result.projectId !== batch.project_id || result.purpose !== "audition") {
+      throw new Error("Le reçu groupé contient une audition qui ne correspond pas à la demande.");
     }
-  }
-  const profiles = batch.requests.map((request) => {
-    const result = resultByProfile.get(request.profile);
-    if (result) return {
-      profile: request.profile,
-      requestId: request.request_id,
-      status: "completed",
-      durationSeconds: result.durationSeconds,
-    };
-    if (failureByProfile.has(request.profile)) return {
-      profile: request.profile,
-      requestId: request.request_id,
-      status: "failed",
-      error: `La génération Edge TTS du profil ${request.profile} a échoué. Aucun profil suivant n’a été lancé; le détail brut est omis pour protéger le texte de l’audition.`,
-    };
-    return {
-      profile: request.profile,
-      requestId: request.request_id,
-      status: "not_run",
-      reason: "Un profil précédent a échoué; ce profil n’a pas été lancé.",
-    };
+    return result;
   });
-  const complete = results.length === PROFILE_ORDER.length && failures.length === 0;
-  const partial = results.length > 0 && !complete;
   return {
     format: "track-content-voice-tts-batch-result-v1",
     schemaVersion: 1,
-    status: complete ? "completed" : partial ? "partial" : "failed",
+    status: "completed",
     projectId: batch.project_id,
     batchId: batch.batch_id,
     requestSha256: requestHash.toLowerCase(),
@@ -526,67 +505,62 @@ export function createTtsBatchReceipt({ batch, requestHash, results, failures, s
     voiceId: batch.requests[0].selectedVoice.id,
     language: batch.requests[0].selectedVoice.language,
     profileCount: PROFILE_ORDER.length,
-    completedProfileCount: results.length,
-    failedProfileCount: failures.length,
-    notRunProfileCount: profiles.filter((profile) => profile.status === "not_run").length,
     startedAt,
     completedAt,
-    profiles,
-    results,
-    failures: failures.map((failure) => ({
-      profile: failure.profile,
-      requestId: failure.requestId,
-      error: profiles.find((profile) => profile.profile === failure.profile)?.error,
-    })),
-    artifacts: results.flatMap((result) => result.artifacts || []),
+    results: orderedResults,
+    artifacts: orderedResults.flatMap((result) => result.artifacts),
   };
 }
 
 export async function generateTtsBatch(batch, preflight, root, requestHash, generateProfile = generate) {
-  if (preflight.format !== "track-content-voice-tts-batch-preflight-v1" || !preflight.ready ||
+  if (preflight?.format !== "track-content-voice-tts-batch-preflight-v1" || preflight.ready !== true ||
       preflight.requestSha256 !== requestHash.toLowerCase() || preflight.batchId !== batch.batch_id ||
-      preflight.profiles.length !== batch.requests.length) {
-    throw new Error("Le précontrôle groupé ne correspond pas aux quatre profils approuvés.");
+      !Array.isArray(preflight.profiles) || preflight.profiles.length !== batch.requests.length) {
+    throw new Error("Le précontrôle groupé ne correspond pas aux quatre auditions approuvées.");
   }
-  const profileRuns = batch.requests.map((request, index) => {
+  const runs = batch.requests.map((request, index) => {
     const item = preflight.profiles[index];
     const profilePreflight = item?.preflight;
     if (!item || item.profile !== request.profile || item.requestId !== request.request_id ||
         profilePreflight?.format !== "track-content-voice-tts-preflight-v1" ||
-        profilePreflight.schemaVersion !== 1 || profilePreflight.ready !== true ||
-        profilePreflight.projectId !== batch.project_id || profilePreflight.requestId !== request.request_id ||
-        profilePreflight.requestSha256 !== requestHash.toLowerCase() || profilePreflight.profile !== request.profile ||
-        profilePreflight.purpose !== "audition") {
-      throw new Error("Le précontrôle groupé contient un profil ou un reçu individuel qui ne correspond pas à la demande approuvée.");
+        profilePreflight.ready !== true || profilePreflight.projectId !== batch.project_id ||
+        profilePreflight.requestId !== request.request_id ||
+        profilePreflight.requestSha256 !== requestHash.toLowerCase() ||
+        profilePreflight.profile !== request.profile || profilePreflight.purpose !== "audition") {
+      throw new Error("Le précontrôle groupé contient un profil qui ne correspond pas à la demande approuvée.");
     }
     return { request, preflight: profilePreflight };
   });
   const startedAt = new Date().toISOString();
   const results = [];
-  const failures = [];
-  for (const { request, preflight: profilePreflight } of profileRuns) {
-    try {
+  try {
+    for (const { request, preflight: profilePreflight } of runs) {
       const result = await generateProfile(request, profilePreflight, root, requestHash);
       results.push({ profile: request.profile, requestId: request.request_id, ...result });
-    } catch (error) {
-      failures.push({
-        profile: request.profile,
-        requestId: request.request_id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      break;
     }
+  } catch (error) {
+    const cleanupErrors = [];
+    for (const result of results) {
+      const outputDir = result.outputDir;
+      if (typeof outputDir !== "string" || !path.isAbsolute(outputDir)) continue;
+      try {
+        await rm(outputDir, { recursive: true, force: true });
+      } catch (cleanupError) {
+        cleanupErrors.push(`${outputDir}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+      }
+    }
+    const cleanupNotice = cleanupErrors.length
+      ? ` Échec du nettoyage des sorties déjà créées : ${cleanupErrors.join("; ")}.`
+      : " Les sorties déjà créées ont été retirées.";
+    throw new Error(`Une audition du lot a échoué; aucune variante n’est sélectionnable.${cleanupNotice}`, { cause: error });
   }
-  const receipt = createTtsBatchReceipt({
+  return createTtsBatchReceipt({
     batch,
     requestHash,
     results,
-    failures,
     startedAt,
     completedAt: new Date().toISOString(),
   });
-  if (receipt.status === "failed") throw new Error(receipt.failures[0]?.error || "Aucun profil Edge TTS n’a pu être généré.");
-  return receipt;
 }
 
 export async function runCli(argv = process.argv.slice(2)) {

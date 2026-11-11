@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/voice-tts-audition-batch-request.v1.schema.json",
+  "title": "Track Content Desktop Edge TTS audition batch request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "batch_id", "project_id", "purpose", "text", "language", "voice", "profiles"],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "batch_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+    "purpose": { "const": "audition" },
+    "text": { "type": "string", "minLength": 1, "maxLength": 1500 },
+    "language": { "enum": ["auto", "fr", "en", "es", "it", "de", "pt"] },
+    "voice": { "enum": ["male", "female", "denise", "ariane", "charline"] },
+    "profiles": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "prefixItems": [
+        { "$ref": "#/$defs/natural" },
+        { "$ref": "#/$defs/warm" },
+        { "$ref": "#/$defs/clear" },
+        { "$ref": "#/$defs/dynamic" }
+      ],
+      "items": false
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "request_id", "settings"],
+      "properties": {
+        "profile": { "type": "string" },
+        "request_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rate", "pitch", "volume", "bass", "presence", "brilliance"],
+          "properties": {
+            "rate": { "type": "integer", "minimum": -30, "maximum": 30 },
+            "pitch": { "type": "integer", "minimum": -40, "maximum": 40 },
+            "volume": { "type": "integer", "minimum": -20, "maximum": 20 },
+            "bass": { "type": "integer", "minimum": -6, "maximum": 6 },
+            "presence": { "type": "integer", "minimum": -6, "maximum": 6 },
+            "brilliance": { "type": "integer", "minimum": -6, "maximum": 6 }
+          }
+        }
+      }
+    },
+    "natural": { "allOf": [{ "$ref": "#/$defs/profile" }], "properties": { "profile": { "const": "natural" } } },
+    "warm": { "allOf": [{ "$ref": "#/$defs/profile" }], "properties": { "profile": { "const": "warm" } } },
+    "clear": { "allOf": [{ "$ref": "#/$defs/profile" }], "properties": { "profile": { "const": "clear" } } },
+    "dynamic": { "allOf": [{ "$ref": "#/$defs/profile" }], "properties": { "profile": { "const": "dynamic" } } }
+  }
+}

@@ -9,5 +9,5 @@
     "json": "punch_in_zoom.json",
     "md": "punch_in_zoom.md"
   },
-  "prompt_template_fr": "Applique le skill de montage 'Zoom punch-in cinématique' sur le clip ciblé. Effectue un punch-in de 118% centré sur le regard et propose 2 options d'animation (cut franc en Partition A, push fluide en Partition B)."
+  "prompt_template_fr": "Applique le skill de montage 'Zoom punch-in cinématique' sur le clip ciblé. Choisis le sujet et l'échelle après inspection de la source et de sa résolution, puis crée un recadrage éditable sans couper les détails importants. Une autre option n'est utile que si elle est demandée."
 }

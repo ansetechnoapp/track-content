@@ -522,7 +522,10 @@ pub(super) fn comments_panel_ui(ui: &mut egui::Ui, workspace: &mut StudioWorkspa
     } else if workspace.video_capture.active {
         if let Some(idx) = workspace.video_capture.selected_frame_index {
             if let Some(frame) = workspace.video_capture.frames.get(idx) {
-                ui.small(format!("{} · Frame #{}", frame.timecode_str, frame.frame_number));
+                ui.small(format!(
+                    "{} · Frame #{}",
+                    frame.timecode_str, frame.frame_number
+                ));
             }
         }
     }

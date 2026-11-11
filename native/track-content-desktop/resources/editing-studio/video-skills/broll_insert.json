@@ -9,5 +9,5 @@
     "json": "broll_insert.json",
     "md": "broll_insert.md"
   },
-  "prompt_template_fr": "Applique le skill de montage 'Incrustation B-roll contextuel' sur ce segment. Sélectionne des médias B-roll pertinents de la bibliothèque ou du projet, ajuste le cadrage et propose 2 choix d'illustrations en Partition A et B."
+  "prompt_template_fr": "Applique le skill de montage 'Incrustation B-roll contextuel' sur ce segment. Cherche des médias pertinents dans les sources autorisées et disponibles, ajuste le cadrage et préserve les pistes existantes. Propose un choix principal; une alternative est facultative si elle apporte une comparaison utile."
 }

@@ -1,5 +1,15 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-11 — [Accès Google TTS et parcours audio](2026-11-11/google-tts-access-audit.md) : Cloud TTS Gemini exige la facturation ; accès Gemini Developer distinct avec free tier documenté. Clé absente de ce terminal, 13/13 tests simulés réussis ; accès réel non qualifié. Parcours de connexion, essai et import recommandé, sans modification de l'interface.
+
+- 2026-11-11 — [L15c/C6 — Reprise Capture, commandes système et cache FFmpeg](2026-11-11/capture-result-recovery-system-commands.md) : retries liés au contexte après refus/déconnexion, Explorer hors callbacks et erreurs visibles, résolution FFmpeg préchauffée puis mise en cache. Suite Rust finale 960/0/4; filtres C6 et `cargo check` passent. L’échec CDP intermédiaire passe isolément puis ne se reproduit pas. Contrôle rustfmt limité par une expression TTS hors lot non formatée dans `app_state.rs`. Sources Rust/egui et recommandations d’expérience référencées; une réponse de run jamais reçue nécessite encore un rechargement d’historique hors C6.
+
+- 2026-11-11 — [L15c/C5 — File CapCut, fraîcheur et export sous Windows](2026-11-11/capcut-queue-freshness-atomic-export.md) : file bornée à 64, invalidation des lectures périmées, ID/génération exacts pour audit/aperçu et publication d’export après write/sync. Tests C5 12/12 et `cargo check` passent; la suite complète a un échec Skills/Studio hors C5 (937/1/4). Sources Rust, Microsoft et Tokio et limites du contrat Windows documentées.
+
+- 2026-11-11 — [Audit des skills Track Content](2026-11-11/skills-audit-track-content.md) : 17 cartes intégrées uniques et 9 skills locaux examinés; un preset HUD redondant retiré, les prompts et workflows audio/voix corrigés. Validation des manifests, liens et skills locaux; suite Rust ciblée 24/24 réussie.
+
+- 2026-11-10 — [Ouverture immédiate du modal TTS](2026-11-10/studio-audio-tts-modal-same-frame-dismiss.md) : le relâchement du clic d’ouverture était relu comme un clic extérieur et fermait la fenêtre dans la même frame. Transition centralisée et marqueur de frame ajoutés; test de non-régression écrit mais non exécuté, car le bail Cargo partagé est occupé et aucune session Desktop live n’est ouverte.
+
 - 2026-11-06 — [Audit du navigateur intégré et de Google Flow](2026-11-06/flow-browser-availability-cef-audit.md) : le bundle courant valide CEF 154/Chromium 154; le site Flow charge à l’accueil et le code autorise `flow.google.com`. L’index upstream propose CEF 156, mais aucun SDK 156 avec codecs H.264/AAC n’est disponible localement; remplacement reporté pour préserver le runtime vidéo.
 
 - 2026-11-06 — [Texte de narration dans le Studio de montage](2026-11-06/studio-text-audio-script-source-delay.md) : après correction de la mauvaise cible (source seule au lieu de clips de montage), 14 clips et passages recalés remplissent une minute sur Piste 1; capture finale en Montage vidéo vérifiée. Le preview reste noir et les temps sont estimés; la note décrit le parcours direct et les limites.
@@ -711,3 +721,4 @@ Chaque compte rendu doit rester factuel et suivre cette structure :
 - Ne pas effacer un incident résolu : corriger ou compléter son compte rendu pour conserver l’historique.
 - Ne pas marquer une solution comme validée sans preuve reproductible.
 - Les nouvelles notes doivent utiliser un nom descriptif en minuscules avec des tirets.
+- 2026-11-11 — [L15c/C7 — Audit et plan de réforme des workers Studio/Voix](2026-11-11/rust-quality-c7-plan.md) : risques de reprise TTS, tailles de données, quotas UI, annulation et historique recensés; sous-lots C7.a à C7.d ordonnés. Audit seulement, aucune sous-étape C7 validée.

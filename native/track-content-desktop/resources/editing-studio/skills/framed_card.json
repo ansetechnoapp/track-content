@@ -9,5 +9,5 @@
     "json": "framed_card.json",
     "md": "framed_card.md"
   },
-  "prompt_template_fr": "Applique le skill motion design 'Carte encadrée' sur ce passage. Crée 2 propositions dans les partitions de la timeline (Partition A fond sombre translucide, Partition B contour accentué)."
+  "prompt_template_fr": "Applique le skill motion design 'Carte encadrée' sur ce passage et crée une proposition éditable. Préserve les textes approuvés; ne remplace un clip que si demandé ou si un doublon est confirmé. Ajoute une variante seulement si elle est demandée ou utile à une comparaison."
 }

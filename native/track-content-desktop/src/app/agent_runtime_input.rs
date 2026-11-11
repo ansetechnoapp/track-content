@@ -1,8 +1,7 @@
 //! Input is scoped to this egui window. Embedded browser documents use CDP.
 use super::{TrackContentApp, egui};
 use crate::agent_runtime::{
-    Session, SnapshotControl, SnapshotSaveWorker, SnapshotWorkerOutcome, SnapshotWorkerResult,
-    Workspace,
+    SnapshotControl, SnapshotSaveWorker, SnapshotWorkerOutcome, SnapshotWorkerResult, Workspace,
     contract::{InputEvent, Request},
 };
 use serde_json::json;
@@ -102,23 +101,30 @@ impl TrackContentApp {
         deliver_input_frame(&mut self.workspaces.panel.agents, &destination, ctx, raw);
     }
 
-    pub(super) fn finish_agent_input(&mut self, session: &mut Session) -> Result<(), String> {
-        let agents = &mut self.workspaces.panel.agents;
-        let ready = agents
-            .pending_input
-            .as_ref()
-            .is_some_and(|(_, frame)| *frame < agents.frame_serial);
-        if !ready {
-            return Ok(());
-        }
-        let (request, _) = agents.pending_input.take().expect("checked pending input");
-        let result =
-            Ok(json!({"disposition":"delivered_to_native_ui","state":self.agent_window_state()}));
-        if let Err(error) = session.store.complete(&request, result.clone()) {
-            self.workspaces.panel.agents.pending_completion = Some((request, result));
-            return Err(error);
-        }
-        Ok(())
+    pub(super) fn finish_agent_input(&mut self) {
+        let request = {
+            let agents = &mut self.workspaces.panel.agents;
+            let ready = agents
+                .pending_input
+                .as_ref()
+                .is_some_and(|(_, frame)| *frame < agents.frame_serial);
+            if !ready {
+                return;
+            }
+            agents
+                .pending_input
+                .take()
+                .expect("checked pending input")
+                .0
+        };
+        let result = Ok(json!({
+            "disposition":"delivered_to_native_ui",
+            "state":self.agent_window_state()
+        }));
+        self.workspaces
+            .panel
+            .agents
+            .queue_completion(request, result);
     }
 
     pub(super) fn receive_agent_snapshot(&mut self, ctx: &egui::Context) {
@@ -150,10 +156,10 @@ fn deliver_input_frame(
             if expected_destination != destination {
                 let (request, _) = agents.pending_input.take().expect("checked pending input");
                 agents.input_frames.clear();
-                agents.pending_completion = Some((
+                agents.queue_completion(
                     request,
                     Err("La destination a changé avant l’entrée native.".into()),
-                ));
+                );
                 return;
             }
         }
@@ -360,7 +366,7 @@ fn finish_snapshot(agents: &mut Workspace, worker_result: Result<SnapshotWorkerR
         Ok(_) => Err("La réponse de capture ne correspond plus à la requête en attente.".into()),
         Err(error) => Err(error),
     };
-    agents.pending_completion = Some((request, result));
+    agents.queue_completion(request, result);
 }
 
 fn snapshot_deadline_passed(agents: &Workspace) -> bool {
@@ -378,14 +384,10 @@ fn mark_snapshot_timed_out(agents: &mut Workspace) {
     {
         return;
     }
-    debug_assert!(agents.pending_completion.is_none());
-    if agents.pending_completion.is_some() {
-        return;
-    }
     let Some((request, _)) = agents.pending_snapshot.take() else {
         return;
     };
-    agents.pending_completion = Some((request, Err(SNAPSHOT_TIMEOUT_MESSAGE.into())));
+    agents.queue_completion(request, Err(SNAPSHOT_TIMEOUT_MESSAGE.into()));
     if let Some(worker) = &mut agents.snapshot_worker {
         worker.timed_out = true;
     }

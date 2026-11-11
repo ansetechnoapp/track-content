@@ -109,32 +109,15 @@ test("le runner natif accepte les 15 clés valides et refuse Henri ou une voix i
   assert.throws(() => normalizeTtsRequest({ ...base, voice: "fabrice" }), /Voix invalide/);
 });
 
-test("les schémas v1 et v2 listent uniquement les clés autorisées par le catalogue", async () => {
+test("le schéma v1 liste uniquement les clés autorisées par le catalogue", async () => {
   const v1Url = new URL(
     "../native/track-content-desktop/schemas/voice-tts-request.v1.schema.json",
     import.meta.url,
   );
-  const v2Url = new URL(
-    "../native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json",
-    import.meta.url,
-  );
   const v1 = JSON.parse(await readFile(v1Url, "utf8"));
-  const v2 = JSON.parse(await readFile(v2Url, "utf8"));
   const expected = Array.from(TTS_VOICE_KEYS).sort();
   const v1Voices = [...v1.properties.voice.enum].sort();
   assert.deepEqual(v1Voices, expected);
-  const v2VoiceSection = v2.definitions?.voice ?? v2.allOf?.[0]?.then?.properties?.voice;
-  const collect = (schema) => {
-    if (!schema) return null;
-    if (Array.isArray(schema.enum)) return [...schema.enum].sort();
-    if (schema.properties?.voice?.enum) return [...schema.properties.voice.enum].sort();
-    if (schema.items?.properties?.voice?.enum)
-      return [...schema.items.properties.voice.enum].sort();
-    return null;
-  };
-  const v2Voices = collect(v2) ?? collect(v2VoiceSection);
-  assert.ok(v2Voices, "le schéma v2 doit exposer la liste des voix autorisées");
-  assert.deepEqual(v2Voices, expected);
 });
 
 test("l'interface native egui propose les 15 clés et omet Henri", async () => {

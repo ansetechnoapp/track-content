@@ -10,7 +10,6 @@ Le match cut exploite la mémoire visuelle immédiate du spectateur. En reliant 
 4. **Conservation de l'échelle perçue :** Veiller à ce que la taille relative des deux sujets ou masses en mouvement soit compatible pour tromper agréablement l'œil.
 
 ## Règles de mise en œuvre pour l'agent
-- **Alternatives A/B :**
-  - **Partition A (Match cut direct sur l'action) :** Raccord cut net synchronisé au pixel près sur la vitesse de déplacement.
-  - **Partition B (Whip-pan directionnel de liaison) :** Ajout d'un micro-mouvement de balayage rapide (4 frames de flou directionnel) accentuant la transition.
-- **Raccord audio :** Un léger chevauchement audio (J-cut ou L-cut de 6 à 12 frames) renforce l'illusion d'une continuité d'espace et de temps.
+- Aligner les mouvements observés avec un raccord réalisable par les outils présents. Ne pas inventer de flou directionnel, de transition ou de média.
+- Préserver les clips audio; ne faire un J-cut ou L-cut que si le montage le demande et si la composition permet de l'éditer.
+- Produire un raccord principal. Ajouter une variante seulement sur demande ou pour une comparaison utile.

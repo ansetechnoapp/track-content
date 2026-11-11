@@ -10,8 +10,8 @@ Le mot cinétique 2D permet d'ancrer une idée percutante à l'écran. Il ne s'a
 4. **Sortie douce (0.2s) :** Fondu descendant ou dissipation fluide avant la transition du plan.
 
 ## Règles de mise en œuvre pour l'agent
-- **Substitution au sous-titre brut :** Retirer (`remove_text_clip`) ou transformer (`update_text_clip`) le clip texte brut existant lié au passage (`y = 85 %`) pour que le mot cinétique remplace le sous-titre brut sans doublon ni superposition à l'écran.
+- **Texte existant :** Préserver les sous-titres et textes approuvés. Ne retirer ou transformer un clip que si son remplacement est demandé ou si un doublon du même contenu est confirmé.
 - Placer le texte avec le rôle `graphic` (`Texte graphique`).
 - Utiliser un contraste élevé avec le fond vidéo (ombres portées douces ou lettrage épais).
 - Ne pas déformer la typographie. Conserver une hiérarchie nette.
-- Si demandé dans les partitions temporelles, générer la partition A (mise en valeur directe) et la partition B (mise en valeur avec zoom d'emphase).
+- Produire une proposition principale; ajouter une variante uniquement si elle est demandée ou si elle permet une comparaison utile.

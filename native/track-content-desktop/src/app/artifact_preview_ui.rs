@@ -1,15 +1,85 @@
 //! Artifact jobs, playback, and previews.
 
 use super::{
-    ArtifactAction, ArtifactOutput, ArtifactRecord, Command, ComparisonProbeTarget, Duration,
-    PathBuf, Read, RightPanelTab, Stdio, TrackContentApp, TryRecvError,
-    VIDEO_PREVIEW_FPS, VIDEO_PREVIEW_HEIGHT, VIDEO_PREVIEW_WIDTH, VideoFrameMessage,
-    VideoPreviewPlayer, artifact_preview_duration_ms, egui, local_desktop_artifact_path,
-    mpsc, read_video_rgba_frame,
+    ArtifactAction, ArtifactOutput, ArtifactRecord, Command, ComparisonProbeTarget, PathBuf, Read,
+    RightPanelTab, Stdio, TrackContentApp, TryRecvError, VIDEO_PREVIEW_FPS, VIDEO_PREVIEW_HEIGHT,
+    VIDEO_PREVIEW_WIDTH, VideoFrameMessage, VideoPreviewPlayer, artifact_preview_duration_ms, egui,
+    local_desktop_artifact_path, mpsc, read_video_rgba_frame,
 };
-use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::thread;
+use std::time::Duration;
+use std::{
+    ops::{Deref, DerefMut},
+    process::Child,
+};
 
 const VIDEO_MAX_STDERR_BYTES: usize = 64 * 1024;
+static FFMPEG_EXECUTABLE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+
+fn resolve_ffmpeg_executable(
+    executable: Result<PathBuf, std::io::Error>,
+    debug_build: bool,
+) -> Result<PathBuf, String> {
+    let executable = executable
+        .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
+    for directory in executable.ancestors() {
+        let bundled = directory.join("runtime").join("ffmpeg.exe");
+        if bundled.is_file() {
+            return Ok(bundled);
+        }
+    }
+    if debug_build {
+        return Ok(PathBuf::from("ffmpeg"));
+    }
+    Err("FFmpeg embarqué absent de runtime/ffmpeg.exe; le lecteur vidéo de l’installation est incomplet.".to_owned())
+}
+
+fn cached_ffmpeg_executable(
+    cache: &OnceLock<Result<PathBuf, String>>,
+    resolve: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    cache.get_or_init(resolve).clone()
+}
+
+struct VideoPlaybackChild {
+    child: Child,
+    reaped: bool,
+}
+
+impl VideoPlaybackChild {
+    fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let status = self.child.wait()?;
+        self.reaped = true;
+        Ok(status)
+    }
+}
+
+impl Deref for VideoPlaybackChild {
+    type Target = Child;
+
+    fn deref(&self) -> &Self::Target {
+        &self.child
+    }
+}
+
+impl DerefMut for VideoPlaybackChild {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.child
+    }
+}
+
+impl Drop for VideoPlaybackChild {
+    fn drop(&mut self) {
+        if !self.reaped {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct ArtifactIoState {
@@ -26,11 +96,13 @@ pub(super) struct ArtifactIoState {
     retry_artifact_job: Option<ArtifactJobContext>,
     cleanup_rx: Vec<Receiver<Result<PathBuf, String>>>,
     video_generation: u64,
+    video_shutdown_requested: bool,
     video_artifact_id: Option<String>,
     audio_generation: u64,
     audio_context: Option<(String, String, String, u64)>,
     audio_prepared_rx:
         Option<Receiver<Result<(PathBuf, crate::audio_preview::PreparedAudioPreview), String>>>,
+    audio_preview_cancel: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Clone)]
@@ -818,56 +890,6 @@ impl TrackContentApp {
         self.video_preview_controls(ui, &format!("Aperçu intégré · {name}"), duration_ms);
     }
 
-    pub(super) fn start_audio_preview_preparation<F>(
-        &mut self,
-        name: String,
-        context_key: String,
-        ctx: &egui::Context,
-        prepare: F,
-    ) -> Result<(), String>
-    where
-        F: FnOnce() -> Result<(PathBuf, crate::audio_preview::PreparedAudioPreview), String>
-            + Send
-            + 'static,
-    {
-        self.artifacts.io.audio_generation =
-            self.artifacts.io.audio_generation.wrapping_add(1).max(1);
-        let audio_generation = self.artifacts.io.audio_generation;
-        self.artifacts.io.audio_context = Some((
-            self.shell.project_id.clone(),
-            context_key,
-            String::new(),
-            audio_generation,
-        ));
-        self.artifacts.audio_preview_name = Some(name);
-        self.artifacts.audio_preview_error = None;
-        self.artifacts.audio_preview_notice = None;
-        self.artifacts.audio_preview_loading = true;
-        self.artifacts.audio_preview_receiver = None;
-        let (sender, receiver) = mpsc::channel();
-        self.artifacts.io.audio_prepared_rx = Some(receiver);
-        let repaint = ctx.clone();
-        let spawn = std::thread::Builder::new()
-            .name("desktop-audio-preview-preparation".to_owned())
-            .spawn(move || {
-                let result = prepare();
-                if let Err(std::sync::mpsc::SendError(Ok((path, _)))) = sender.send(result) {
-                    let _ = std::fs::remove_file(path);
-                }
-                repaint.request_repaint();
-            });
-        if let Err(error) = spawn {
-            self.artifacts.io.audio_prepared_rx = None;
-            self.artifacts.io.audio_context = None;
-            self.artifacts.audio_preview_loading = false;
-            return Err(format!(
-                "Impossible de démarrer la préparation de l’écoute intégrée : {error}"
-            ));
-        }
-        ctx.request_repaint();
-        Ok(())
-    }
-
     pub(super) fn start_artifact_audio_preview(
         &mut self,
         name: String,
@@ -894,6 +916,9 @@ impl TrackContentApp {
             audio_generation,
         ));
         let (sender, receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        self.artifacts.io.audio_preview_cancel = Some(cancelled);
         self.artifacts.audio_preview_receiver = None;
         self.artifacts.io.audio_prepared_rx = Some(receiver);
         self.artifacts.audio_preview_loading = true;
@@ -904,8 +929,12 @@ impl TrackContentApp {
                 let result = (|| {
                     let source = local_desktop_artifact_path(&storage_ref)?;
                     let ffmpeg = TrackContentApp::ffmpeg_executable()?;
-                    let path =
-                        crate::audio_preview::prepare_preview(&source, &expected_sha256, &ffmpeg)?;
+                    let path = crate::audio_preview::prepare_preview_cancellable(
+                        &source,
+                        &expected_sha256,
+                        &ffmpeg,
+                        Some(&worker_cancelled),
+                    )?;
                     match crate::audio_preview::prepare_audio_preview_wave(&path) {
                         Ok(prepared) => Ok((path, prepared)),
                         Err(error) => {
@@ -923,6 +952,7 @@ impl TrackContentApp {
             });
         if let Err(error) = spawn {
             self.artifacts.io.audio_prepared_rx = None;
+            self.artifacts.io.audio_preview_cancel = None;
             self.artifacts.audio_preview_loading = false;
             self.artifacts.audio_preview_error = Some(format!(
                 "Impossible de démarrer la préparation de l’aperçu audio : {error}"
@@ -930,7 +960,26 @@ impl TrackContentApp {
         }
     }
 
+    pub(super) fn close_audio_previews(&mut self) -> Result<(), String> {
+        self.close_audacity_comparison();
+        let mut close_errors = self
+            .audacity_comparison_error()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if let Err(error) = self.close_artifact_audio_preview() {
+            close_errors.push(error);
+        }
+        if close_errors.is_empty() {
+            Ok(())
+        } else {
+            Err(close_errors.join(" · "))
+        }
+    }
+
     pub(super) fn close_artifact_audio_preview(&mut self) -> Result<(), String> {
+        if let Some(cancelled) = self.artifacts.io.audio_preview_cancel.take() {
+            cancelled.store(true, std::sync::atomic::Ordering::Release);
+        }
         let close_result = self.artifacts.audio_player.close();
         if let Some(path) = self.artifacts.audio_preview_wav_path.take() {
             self.schedule_artifact_file_cleanup(path);
@@ -968,6 +1017,7 @@ impl TrackContentApp {
             match received {
                 Some(Ok(Ok((path, prepared)))) => {
                     self.artifacts.io.audio_prepared_rx = None;
+                    self.artifacts.io.audio_preview_cancel = None;
                     self.artifacts.audio_preview_loading = false;
                     let current_request = self.artifacts.io.audio_context.as_ref().is_some_and(
                         |(project_id, _, _, generation)| {
@@ -1003,11 +1053,13 @@ impl TrackContentApp {
                 }
                 Some(Ok(Err(error))) => {
                     self.artifacts.io.audio_prepared_rx = None;
+                    self.artifacts.io.audio_preview_cancel = None;
                     self.artifacts.audio_preview_loading = false;
                     self.artifacts.audio_preview_error = Some(error);
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
                     self.artifacts.io.audio_prepared_rx = None;
+                    self.artifacts.io.audio_preview_cancel = None;
                     self.artifacts.audio_preview_loading = false;
                     self.artifacts.audio_preview_error = Some(
                         "La préparation de l’aperçu audio s’est arrêtée sans résultat.".to_owned(),
@@ -1161,7 +1213,12 @@ impl TrackContentApp {
         title: &str,
         duration_ms: u64,
     ) {
-        self.video_preview_controls_for(ui, title, duration_ms, PreviewPlayerTarget::ArtifactPreview);
+        self.video_preview_controls_for(
+            ui,
+            title,
+            duration_ms,
+            PreviewPlayerTarget::ArtifactPreview,
+        );
     }
 
     pub(super) fn media_video_preview_controls(
@@ -1189,8 +1246,7 @@ impl TrackContentApp {
             .available_width()
             .max(1.0)
             .min(VIDEO_PREVIEW_WIDTH as f32);
-        let image_height =
-            image_width * VIDEO_PREVIEW_HEIGHT as f32 / VIDEO_PREVIEW_WIDTH as f32;
+        let image_height = image_width * VIDEO_PREVIEW_HEIGHT as f32 / VIDEO_PREVIEW_WIDTH as f32;
         let details_side_by_side = ui.available_width() >= 430.0;
         let texture = player.texture.as_ref().map(|(_, texture)| texture.clone());
         let error = player.error.clone();
@@ -1420,88 +1476,12 @@ impl TrackContentApp {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("Le décodeur FFmpeg n’a pas démarré : {error}"))?;
-        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Les sorties du décodeur FFmpeg sont indisponibles.".to_owned());
-        };
-        let (frame_tx, frame_rx) = mpsc::sync_channel(2);
-        let reader_thread = std::thread::Builder::new()
-            .name("desktop-video-frame-reader".to_owned())
-            .spawn(move || {
-                let mut output = stdout;
-                let frame_bytes = (VIDEO_PREVIEW_WIDTH * VIDEO_PREVIEW_HEIGHT * 4) as usize;
-                let mut frame_index = 0usize;
-                let decode_result = loop {
-                    let mut rgba = vec![0u8; frame_bytes];
-                    match read_video_rgba_frame(&mut output, &mut rgba) {
-                        Ok(true) => {
-                            if frame_tx
-                                .send(VideoFrameMessage::Frame {
-                                    index: base_frame + frame_index,
-                                    rgba,
-                                })
-                                .is_err()
-                            {
-                                return;
-                            }
-                            frame_index += 1;
-                        }
-                        Ok(false) => break Ok(()),
-                        Err(error) => {
-                            break Err(format!("Lecture de l’image décodée impossible : {error}"));
-                        }
-                    }
-                };
-                let mut stderr_bytes = Vec::with_capacity(VIDEO_MAX_STDERR_BYTES);
-                let mut stderr_buffer = [0_u8; 8192];
-                let mut stderr_truncated = false;
-                let mut stderr_read_error = None;
-                let mut stderr = stderr;
-                loop {
-                    match stderr.read(&mut stderr_buffer) {
-                        Ok(0) => break,
-                        Ok(read) => {
-                            let remaining =
-                                VIDEO_MAX_STDERR_BYTES.saturating_sub(stderr_bytes.len());
-                            let kept = read.min(remaining);
-                            stderr_bytes.extend_from_slice(&stderr_buffer[..kept]);
-                            stderr_truncated |= kept < read;
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(error) => {
-                            stderr_read_error = Some(error);
-                            break;
-                        }
-                    }
-                }
-                let mut stderr_text = String::from_utf8_lossy(&stderr_bytes).into_owned();
-                if stderr_truncated {
-                    stderr_text.push_str("\n[diagnostic FFmpeg tronqué après 64 Kio]");
-                }
-                let result = decode_result.map_err(|error| error.to_owned());
-                let result = match (result, stderr_read_error) {
-                    (Ok(()), Some(error)) => {
-                        Err(format!("Lecture de stderr FFmpeg impossible : {error}"))
-                    }
-                    (Ok(()), None) if !stderr_text.trim().is_empty() => {
-                        Err(stderr_text.trim().to_owned())
-                    }
-                    (result, _) => result,
-                };
-                let _ = frame_tx.send(VideoFrameMessage::Finished(result));
-            });
-        if let Err(error) = reader_thread {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("Le lecteur vidéo ne démarre pas : {error}"));
-        }
         let player = self.preview_player_mut(target);
-        player.frame_rx = Some(frame_rx);
-        player.child = Some(child);
+        player.generation = player.generation.wrapping_add(1).max(1);
+        let generation = player.generation;
+        let worker = spawn_video_playback_worker(command, generation, base_frame)?;
+        let player = self.preview_player_mut(target);
+        player.worker = Some(worker);
         player.playing = true;
         Ok(())
     }
@@ -1516,22 +1496,35 @@ impl TrackContentApp {
 
     fn poll_video_player(&mut self, target: PreviewPlayerTarget, ctx: &egui::Context) {
         let duration_ms = self.preview_player(target).active_duration_ms();
+        let current_generation = self.preview_player(target).generation;
         let mut messages = Vec::new();
-        if let Some(receiver) = &self.preview_player(target).frame_rx {
+        let mut completion = None;
+        if let Some(worker) = &self.preview_player(target).worker {
             loop {
-                match receiver.try_recv() {
+                match worker.frame_rx.try_recv() {
                     Ok(message) => messages.push(message),
                     Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                 }
             }
+            match worker.completion_rx.try_recv() {
+                Ok(result) => completion = Some(result),
+                Err(TryRecvError::Disconnected) => {
+                    completion = Some(super::VideoPlaybackCompletion {
+                        generation: current_generation,
+                        result: Err("Le worker du lecteur vidéo s’est arrêté sans résultat.".into()),
+                    });
+                }
+                Err(TryRecvError::Empty) => {}
+            }
         }
         for message in messages {
             match message {
-                VideoFrameMessage::Frame { index, rgba } => {
-                    let size = [
-                        VIDEO_PREVIEW_WIDTH as usize,
-                        VIDEO_PREVIEW_HEIGHT as usize,
-                    ];
+                VideoFrameMessage::Frame {
+                    generation,
+                    index,
+                    rgba,
+                } if is_current_video_generation(current_generation, generation) => {
+                    let size = [VIDEO_PREVIEW_WIDTH as usize, VIDEO_PREVIEW_HEIGHT as usize];
                     let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
                     let texture_name = match target {
                         PreviewPlayerTarget::ArtifactPreview => "artifact-video-frame",
@@ -1549,35 +1542,88 @@ impl TrackContentApp {
                         as u64)
                         .min(duration_ms);
                 }
-                VideoFrameMessage::Finished(result) => {
-                    let player = self.preview_player_mut(target);
-                    if let Some(mut child) = player.child.take() {
-                        match child.wait() {
-                            Ok(status) if !status.success() && result.is_ok() => {
-                                player.error =
-                                    Some(format!("FFmpeg a terminé avec le code {status}."));
-                            }
-                            Err(error) => {
-                                player.error = Some(format!(
-                                    "La lecture vidéo s’est arrêtée avec une erreur : {error}"
-                                ))
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Err(error) = result {
-                        player.error = Some(error);
-                    }
-                    player.playing = false;
-                    player.frame_rx = None;
-                    let final_frame =
-                        (duration_ms * VIDEO_PREVIEW_FPS / 1000).saturating_sub(1) as usize;
-                    if player.error.is_none() && player.frame_index >= final_frame {
-                        player.playhead_ms = duration_ms;
-                    }
-                }
+                VideoFrameMessage::Frame { .. } => {}
             }
         }
+        if let Some(completion) = completion {
+            let player = self.preview_player_mut(target);
+            if completion.generation == player.generation {
+                if let Err(error) = completion.result {
+                    player.error = Some(error);
+                }
+                player.playing = false;
+                let final_frame =
+                    (duration_ms * VIDEO_PREVIEW_FPS / 1000).saturating_sub(1) as usize;
+                if player.error.is_none() && player.frame_index >= final_frame {
+                    player.playhead_ms = duration_ms;
+                }
+            }
+            if let Some(worker) = player.worker.take() {
+                player
+                    .reapers
+                    .push(super::VideoPlaybackReaper { join: worker.join });
+            }
+        }
+        self.reap_video_player(target);
+        if self.video_player_has_workers(target) {
+            ctx.request_repaint_after(Duration::from_millis(20));
+        }
+    }
+
+    fn reap_video_player(&mut self, target: PreviewPlayerTarget) {
+        let player = self.preview_player_mut(target);
+        let mut remaining = Vec::with_capacity(player.reapers.len());
+        for reaper in std::mem::take(&mut player.reapers) {
+            if reaper.join.is_finished() {
+                let _ = reaper.join.join();
+            } else {
+                remaining.push(reaper);
+            }
+        }
+        player.reapers = remaining;
+    }
+
+    fn video_player_has_workers(&self, target: PreviewPlayerTarget) -> bool {
+        let player = self.preview_player(target);
+        player.worker.is_some() || !player.reapers.is_empty()
+    }
+
+    pub(super) fn begin_video_shutdown(&mut self) {
+        self.artifacts.io.video_shutdown_requested = true;
+        self.stop_video_player(PreviewPlayerTarget::ArtifactPreview);
+        self.stop_video_player(PreviewPlayerTarget::MediaViewer);
+    }
+
+    pub(super) fn video_shutdown_complete(&self) -> bool {
+        !self.video_player_has_workers(PreviewPlayerTarget::ArtifactPreview)
+            && !self.video_player_has_workers(PreviewPlayerTarget::MediaViewer)
+    }
+
+    pub(super) fn poll_pending_video_shutdown(&mut self, ctx: &egui::Context) {
+        if !self.artifacts.io.video_shutdown_requested {
+            return;
+        }
+        self.reap_video_player(PreviewPlayerTarget::ArtifactPreview);
+        self.reap_video_player(PreviewPlayerTarget::MediaViewer);
+        if self.video_shutdown_complete() {
+            self.artifacts.io.video_shutdown_requested = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(20));
+        }
+    }
+
+    fn stop_video_player(&mut self, target: PreviewPlayerTarget) {
+        self.artifacts.io.video_generation = self.artifacts.io.video_generation.wrapping_add(1);
+        let player = self.preview_player_mut(target);
+        player.generation = player.generation.wrapping_add(1).max(1);
+        if let Some(worker) = player.worker.take() {
+            let _ = worker.stop_tx.send(());
+            player
+                .reapers
+                .push(super::VideoPlaybackReaper { join: worker.join });
+        }
+        player.playing = false;
     }
 
     pub(super) fn stop_artifact_video_player(&mut self) {
@@ -1588,31 +1634,178 @@ impl TrackContentApp {
         self.stop_video_player(PreviewPlayerTarget::MediaViewer);
     }
 
-    fn stop_video_player(&mut self, target: PreviewPlayerTarget) {
-        self.artifacts.io.video_generation = self.artifacts.io.video_generation.wrapping_add(1);
-        let player = self.preview_player_mut(target);
-        if let Some(mut child) = player.child.take() {
+    pub(super) fn ffmpeg_executable() -> Result<PathBuf, String> {
+        cached_ffmpeg_executable(&FFMPEG_EXECUTABLE, || {
+            resolve_ffmpeg_executable(std::env::current_exe(), cfg!(debug_assertions))
+        })
+    }
+}
+
+fn spawn_video_playback_worker(
+    mut command: Command,
+    generation: u64,
+    base_frame: usize,
+) -> Result<super::VideoPlaybackWorker, String> {
+    let (frame_tx, frame_rx) = mpsc::sync_channel(2);
+    let (completion_tx, completion_rx) = mpsc::channel();
+    let (stop_tx, stop_rx) = mpsc::channel();
+    let join = thread::Builder::new()
+        .name("desktop-video-playback".to_owned())
+        .spawn(move || {
+            let result =
+                run_video_playback(&mut command, generation, base_frame, frame_tx, stop_rx);
+            let _ = completion_tx.send(super::VideoPlaybackCompletion { generation, result });
+        })
+        .map_err(|error| format!("Le lecteur vidéo ne démarre pas : {error}"))?;
+    Ok(super::VideoPlaybackWorker {
+        stop_tx,
+        frame_rx,
+        completion_rx,
+        join,
+    })
+}
+
+fn run_video_playback(
+    command: &mut Command,
+    generation: u64,
+    base_frame: usize,
+    frame_tx: SyncSender<VideoFrameMessage>,
+    stop_rx: Receiver<()>,
+) -> Result<(), String> {
+    if stop_rx.try_recv().is_ok() {
+        return Ok(());
+    }
+    let mut child = VideoPlaybackChild {
+        child: command
+            .spawn()
+            .map_err(|error| format!("Le décodeur FFmpeg n’a pas démarré : {error}"))?,
+        reaped: false,
+    };
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("Les sorties du décodeur FFmpeg sont indisponibles.".to_owned());
+    };
+    let frame_reader = thread::Builder::new()
+        .name("desktop-video-frame-reader".to_owned())
+        .spawn(move || {
+            let mut output = stdout;
+            let frame_bytes = (VIDEO_PREVIEW_WIDTH * VIDEO_PREVIEW_HEIGHT * 4) as usize;
+            let mut frame_index = 0usize;
+            loop {
+                let mut rgba = vec![0u8; frame_bytes];
+                match read_video_rgba_frame(&mut output, &mut rgba) {
+                    Ok(true) => {
+                        match frame_tx.try_send(VideoFrameMessage::Frame {
+                            generation,
+                            index: base_frame + frame_index,
+                            rgba,
+                        }) {
+                            Ok(()) | Err(TrySendError::Full(_)) => frame_index += 1,
+                            Err(TrySendError::Disconnected(_)) => return Ok(()),
+                        }
+                    }
+                    Ok(false) => return Ok(()),
+                    Err(error) => {
+                        return Err(format!("Lecture de l’image décodée impossible : {error}"));
+                    }
+                }
+            }
+        })
+        .map_err(|error| {
             let _ = child.kill();
             let _ = child.wait();
+            format!("Le lecteur vidéo ne démarre pas : {error}")
+        })?;
+    let stderr_reader = match thread::Builder::new()
+        .name("desktop-video-stderr-reader".to_owned())
+        .spawn(move || read_video_stderr(stderr))
+    {
+        Ok(reader) => reader,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = frame_reader.join();
+            return Err(format!("Le lecteur vidéo ne démarre pas : {error}"));
         }
-        player.frame_rx = None;
-        player.playing = false;
-    }
+    };
 
-    pub(super) fn ffmpeg_executable() -> Result<PathBuf, String> {
-        let executable = std::env::current_exe()
-            .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
-        for directory in executable.ancestors() {
-            let bundled = directory.join("runtime").join("ffmpeg.exe");
-            if bundled.is_file() {
-                return Ok(bundled);
+    let mut stop_requested = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(_status)) => {
+                break child.wait().map_err(|error| {
+                    format!("Attente de la fermeture de FFmpeg impossible : {error}")
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                break child.wait().map_err(|wait_error| {
+                    format!("Attente de la fermeture de FFmpeg impossible : {error}; {wait_error}")
+                });
             }
         }
-        if cfg!(debug_assertions) {
-            return Ok(PathBuf::from("ffmpeg"));
+        match stop_rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                stop_requested = true;
+                let _ = child.kill();
+                break child.wait().map_err(|error| {
+                    format!("Attente de la fermeture de FFmpeg impossible : {error}")
+                });
+            }
+            Err(RecvTimeoutError::Timeout) => {}
         }
-        Err("FFmpeg embarqué absent de runtime/ffmpeg.exe; le lecteur vidéo de l’installation est incomplet.".to_owned())
+    };
+    let frame_result = frame_reader.join().unwrap_or_else(|_| {
+        Err("Le lecteur d’images FFmpeg s’est arrêté anormalement.".to_owned())
+    });
+    let stderr_result = stderr_reader
+        .join()
+        .unwrap_or_else(|_| Err("Le lecteur stderr FFmpeg s’est arrêté anormalement.".to_owned()));
+    if stop_requested {
+        return Ok(());
     }
+    let status = status
+        .map_err(|error| format!("Attente de la fermeture de FFmpeg impossible : {error}"))?;
+    if !status.success() {
+        return Err(format!("FFmpeg a terminé avec le code {status}."));
+    }
+    frame_result?;
+    let stderr_text =
+        stderr_result.map_err(|error| format!("Lecture de stderr FFmpeg impossible : {error}"))?;
+    if !stderr_text.trim().is_empty() {
+        return Err(stderr_text.trim().to_owned());
+    }
+    Ok(())
+}
+
+fn read_video_stderr(mut stderr: impl Read) -> Result<String, String> {
+    let mut stderr_bytes = Vec::with_capacity(VIDEO_MAX_STDERR_BYTES);
+    let mut stderr_buffer = [0_u8; 8192];
+    let mut truncated = false;
+    loop {
+        match stderr.read(&mut stderr_buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                let remaining = VIDEO_MAX_STDERR_BYTES.saturating_sub(stderr_bytes.len());
+                let kept = read.min(remaining);
+                stderr_bytes.extend_from_slice(&stderr_buffer[..kept]);
+                truncated |= kept < read;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let mut text = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    if truncated {
+        text.push_str("\n[diagnostic FFmpeg tronqué après 64 Kio]");
+    }
+    Ok(text)
+}
+
+fn is_current_video_generation(current: u64, message: u64) -> bool {
+    current == message
 }
 
 fn execute_artifact_io(request: &ArtifactIoRequest) -> Result<ArtifactIoOutput, String> {
@@ -1670,5 +1863,185 @@ fn execute_artifact_io(request: &ArtifactIoRequest) -> Result<ArtifactIoOutput, 
                 artifact_id: artifact_id.clone(),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod video_playback_lifecycle_tests {
+    use super::{
+        cached_ffmpeg_executable, is_current_video_generation, resolve_ffmpeg_executable,
+        spawn_video_playback_worker,
+    };
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    fn fake_decoder_command(delay_ms: u64, marker: &std::path::Path) -> Command {
+        let mut command = Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .arg("fake_decoder_child_entry")
+            .arg("--nocapture")
+            .env("TRACK_CONTENT_FAKE_DECODER_DELAY_MS", delay_ms.to_string())
+            .env("TRACK_CONTENT_FAKE_DECODER_MARKER", marker)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        command
+    }
+
+    fn wait_for_marker(marker: &std::path::Path, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if marker.exists() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("fake decoder did not start within {timeout:?}");
+    }
+
+    fn wait_for_completion(
+        worker: &super::super::VideoPlaybackWorker,
+        timeout: Duration,
+    ) -> super::super::VideoPlaybackCompletion {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if let Ok(completion) = worker.completion_rx.try_recv() {
+                return completion;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("video playback worker did not complete within {timeout:?}");
+    }
+
+    fn wait_for_worker_finish(worker: &super::super::VideoPlaybackWorker, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while !worker.join.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            worker.join.is_finished(),
+            "worker did not finish within {timeout:?}"
+        );
+    }
+
+    fn unique_marker() -> std::path::PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        std::env::temp_dir().join(format!("track-content-fake-decoder-{nonce}.marker"))
+    }
+
+    #[test]
+    fn ffmpeg_resolution_prefers_runtime_bundle_and_preserves_build_fallback() {
+        let marker = unique_marker();
+        let root = marker.with_extension("bundle");
+        let executable = root.join("bin").join("track-content.exe");
+        let bundled = root.join("runtime").join("ffmpeg.exe");
+        std::fs::create_dir_all(executable.parent().expect("executable parent"))
+            .expect("create executable directory");
+        std::fs::create_dir_all(bundled.parent().expect("bundle parent"))
+            .expect("create runtime directory");
+        std::fs::write(&bundled, b"test").expect("create bundled decoder");
+
+        assert_eq!(
+            resolve_ffmpeg_executable(Ok(executable), false).expect("bundled decoder"),
+            bundled
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ffmpeg_resolution_uses_debug_fallback_and_reports_missing_packaged_runtime() {
+        let marker = unique_marker();
+        let executable = marker.with_extension("missing").join("track-content.exe");
+        assert_eq!(
+            resolve_ffmpeg_executable(Ok(executable.clone()), true).expect("debug PATH fallback"),
+            PathBuf::from("ffmpeg")
+        );
+        let error = resolve_ffmpeg_executable(Ok(executable), false).expect_err("missing runtime");
+        assert!(error.contains("runtime/ffmpeg.exe"));
+    }
+
+    #[test]
+    fn ffmpeg_resolution_cache_runs_discovery_once_and_caches_errors() {
+        let cache = OnceLock::new();
+        let resolutions = AtomicUsize::new(0);
+        for _ in 0..3 {
+            let result = cached_ffmpeg_executable(&cache, || {
+                resolutions.fetch_add(1, Ordering::SeqCst);
+                Ok(PathBuf::from("ffmpeg"))
+            });
+            assert_eq!(result.expect("cached path"), PathBuf::from("ffmpeg"));
+        }
+        assert_eq!(resolutions.load(Ordering::SeqCst), 1);
+
+        let error_cache = OnceLock::new();
+        let failures = AtomicUsize::new(0);
+        for _ in 0..2 {
+            assert_eq!(
+                cached_ffmpeg_executable(&error_cache, || {
+                    failures.fetch_add(1, Ordering::SeqCst);
+                    Err("missing runtime".to_owned())
+                }),
+                Err("missing runtime".to_owned())
+            );
+        }
+        assert_eq!(failures.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn fake_decoder_child_entry() {
+        let (Some(delay), Some(marker)) = (
+            std::env::var_os("TRACK_CONTENT_FAKE_DECODER_DELAY_MS"),
+            std::env::var_os("TRACK_CONTENT_FAKE_DECODER_MARKER"),
+        ) else {
+            return;
+        };
+        std::fs::write(marker, std::process::id().to_string()).expect("write startup marker");
+        thread::sleep(Duration::from_millis(
+            delay.to_string_lossy().parse().expect("delay milliseconds"),
+        ));
+    }
+
+    #[test]
+    fn stopping_slow_decoder_finishes_worker_and_reaps_child() {
+        let marker = unique_marker();
+        let worker = spawn_video_playback_worker(fake_decoder_command(5_000, &marker), 7, 0)
+            .expect("playback worker");
+        wait_for_marker(&marker, Duration::from_secs(5));
+        let stop_started = Instant::now();
+        worker.stop_tx.send(()).expect("signal stop");
+        assert!(
+            stop_started.elapsed() < Duration::from_millis(50),
+            "stop request blocked instead of handing shutdown to the worker",
+        );
+        let completion = wait_for_completion(&worker, Duration::from_secs(5));
+        assert_eq!(completion.generation, 7);
+        wait_for_worker_finish(&worker, Duration::from_secs(2));
+        worker.join.join().expect("join completed worker");
+        let _ = std::fs::remove_file(marker);
+    }
+
+    #[test]
+    fn naturally_completed_decoder_reports_completion_and_is_joinable() {
+        let marker = unique_marker();
+        let worker = spawn_video_playback_worker(fake_decoder_command(10, &marker), 11, 0)
+            .expect("playback worker");
+        wait_for_marker(&marker, Duration::from_secs(10));
+        let completion = wait_for_completion(&worker, Duration::from_secs(5));
+        assert_eq!(completion.generation, 11);
+        wait_for_worker_finish(&worker, Duration::from_secs(2));
+        worker.join.join().expect("join completed worker");
+        let _ = std::fs::remove_file(marker);
+    }
+
+    #[test]
+    fn stale_playback_frames_are_rejected_by_generation() {
+        assert!(is_current_video_generation(12, 12));
+        assert!(!is_current_video_generation(13, 12));
     }
 }

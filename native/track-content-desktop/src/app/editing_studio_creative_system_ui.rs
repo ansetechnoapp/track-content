@@ -922,14 +922,17 @@ pub(super) fn format_partition_display_title(
 
     let full_expected = format!("Partition {partition_number} · Partition {letter}");
     if trimmed.eq_ignore_ascii_case(&full_expected)
-        || trimmed
-            .to_ascii_lowercase()
-            .starts_with(&format!("partition {partition_number} · partition {letter}"))
+        || trimmed.to_ascii_lowercase().starts_with(&format!(
+            "partition {partition_number} · partition {letter}"
+        ))
     {
         return full_expected;
     }
 
-    let prefix = if let Some((before, _)) = trimmed.split_once('—').or_else(|| trimmed.split_once(" - ")) {
+    let prefix = if let Some((before, _)) = trimmed
+        .split_once('—')
+        .or_else(|| trimmed.split_once(" - "))
+    {
         before.trim()
     } else {
         trimmed
@@ -1047,11 +1050,7 @@ fn proposal_card(
         .fill(PANEL_RAISED)
         .stroke(egui::Stroke::new(
             1.0,
-            if selected {
-                ACCENT
-            } else {
-                SEPARATOR
-            },
+            if selected { ACCENT } else { SEPARATOR },
         ))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(8, 4))
@@ -1062,10 +1061,7 @@ fn proposal_card(
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
 
                 let select_response = ui
-                    .selectable_label(
-                        selected,
-                        egui::RichText::new(&display_title).strong(),
-                    )
+                    .selectable_label(selected, egui::RichText::new(&display_title).strong())
                     .on_hover_text("Cliquer pour sélectionner cette partition");
                 if select_response.clicked() && !selected {
                     state.creative_proposal_selected = index;
@@ -1176,10 +1172,8 @@ fn proposal_card(
                         if confirming_retain {
                             retain_selected = true;
                         } else {
-                            state.creative_proposal_retain_confirmation = Some((
-                                set.set_id.clone(),
-                                proposal.proposal_id.clone(),
-                            ));
+                            state.creative_proposal_retain_confirmation =
+                                Some((set.set_id.clone(), proposal.proposal_id.clone()));
                         }
                     }
 
@@ -1258,10 +1252,8 @@ fn proposal_card(
                     )
                     .inner;
 
-                let popup_open = egui::Popup::is_id_open(
-                    ctx,
-                    egui::Popup::default_response_id(&info_response),
-                );
+                let popup_open =
+                    egui::Popup::is_id_open(ctx, egui::Popup::default_response_id(&info_response));
                 if popup_open {
                     ui.painter().rect_stroke(
                         info_response.rect,
@@ -1296,12 +1288,15 @@ fn proposal_card(
                                 .strong()
                                 .color(TEXT),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.small(
-                                    egui::RichText::new(proposal.engine.label())
-                                        .color(TEXT_MUTED),
-                                );
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.small(
+                                        egui::RichText::new(proposal.engine.label())
+                                            .color(TEXT_MUTED),
+                                    );
+                                },
+                            );
                         });
                         menu.separator();
 
@@ -1312,10 +1307,7 @@ fn proposal_card(
                                     .strong()
                                     .color(TEXT),
                             );
-                            menu.label(
-                                egui::RichText::new(&proposal.intention)
-                                    .color(TEXT),
-                            );
+                            menu.label(egui::RichText::new(&proposal.intention).color(TEXT));
                         }
 
                         if !proposal.explanation.trim().is_empty() {
@@ -1326,10 +1318,8 @@ fn proposal_card(
                             );
                         }
 
-                        let scope = proposal_scope_summary(
-                            proposal,
-                            workspace.composition.active.as_ref(),
-                        );
+                        let scope =
+                            proposal_scope_summary(proposal, workspace.composition.active.as_ref());
                         if !scope.trim().is_empty() {
                             menu.horizontal(|ui| {
                                 ui.small(egui::RichText::new("Portée :").strong().color(TEXT));
@@ -1339,18 +1329,18 @@ fn proposal_card(
 
                         menu.horizontal(|ui| {
                             ui.small(
-                                egui::RichText::new(format!("Base rév. {}", proposal.base_revision))
-                                    .color(TEXT_MUTED),
+                                egui::RichText::new(format!(
+                                    "Base rév. {}",
+                                    proposal.base_revision
+                                ))
+                                .color(TEXT_MUTED),
                             );
                             ui.small(egui::RichText::new("·").color(TEXT_MUTED));
                             ui.small(egui::RichText::new(freshness).color(color));
                             ui.small(egui::RichText::new("·").color(TEXT_MUTED));
                             ui.small(
-                                egui::RichText::new(format!(
-                                    "{} op.",
-                                    proposal.operations.len()
-                                ))
-                                .color(TEXT_MUTED),
+                                egui::RichText::new(format!("{} op.", proposal.operations.len()))
+                                    .color(TEXT_MUTED),
                             );
                         });
 
@@ -1360,7 +1350,9 @@ fn proposal_card(
                                 ProposalPreviewStatus::Rendering => ("Rendu en cours", ACCENT),
                                 ProposalPreviewStatus::Completed => ("MP4 vérifié", ACCENT),
                                 ProposalPreviewStatus::Failed => ("Échec", ERROR),
-                                ProposalPreviewStatus::EngineUnavailable => ("Moteur indisponible", WARNING),
+                                ProposalPreviewStatus::EngineUnavailable => {
+                                    ("Moteur indisponible", WARNING)
+                                }
                             };
                             menu.horizontal(|ui| {
                                 ui.small(egui::RichText::new("Aperçu :").strong().color(TEXT));

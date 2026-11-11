@@ -47,18 +47,30 @@ impl Store {
 
     pub fn register(&self, id: &str) -> Result<(), String> {
         let now = now_ms();
-        self.database
+        let tx = self
+            .database
             .connection
-            .execute(
-                "INSERT INTO desktop_agent_sessions VALUES(?1,?2,?3,?3,1,'{}')",
-                params![id, std::process::id(), now],
-            )
-            .map_err(|e| e.to_string())?;
-        self.event(
+            .unchecked_transaction()
+            .map_err(|error| {
+                format!("Impossible de préparer l’ouverture de la session Agent {id} : {error}")
+            })?;
+        tx.execute(
+            "INSERT INTO desktop_agent_sessions VALUES(?1,?2,?3,?3,1,'{}')",
+            params![id, std::process::id(), now],
+        )
+        .map_err(|error| format!("Impossible d’enregistrer la session Agent {id} : {error}"))?;
+        Self::insert_event(
+            &tx,
             id,
             "session.opened",
             &json!({"process_id":std::process::id()}),
-        )?;
+        )
+        .map_err(|error| {
+            format!("Impossible d’enregistrer l’ouverture de la session Agent {id} : {error}")
+        })?;
+        tx.commit().map_err(|error| {
+            format!("Impossible de valider l’ouverture de la session Agent {id} : {error}")
+        })?;
         Ok(())
     }
 
@@ -68,14 +80,24 @@ impl Store {
     }
 
     pub fn close(&self, id: &str) -> Result<(), String> {
-        self.database
+        let tx = self
+            .database
             .connection
-            .execute(
-                "UPDATE desktop_agent_sessions SET active=0 WHERE session_id=?1",
-                [id],
-            )
-            .map_err(|e| e.to_string())?;
-        self.event(id, "session.closed", &json!({}))?;
+            .unchecked_transaction()
+            .map_err(|error| {
+                format!("Impossible de préparer la fermeture de la session Agent {id} : {error}")
+            })?;
+        tx.execute(
+            "UPDATE desktop_agent_sessions SET active=0 WHERE session_id=?1",
+            [id],
+        )
+        .map_err(|error| format!("Impossible de désactiver la session Agent {id} : {error}"))?;
+        Self::insert_event(&tx, id, "session.closed", &json!({})).map_err(|error| {
+            format!("Impossible d’enregistrer l’événement session.closed pour la session Agent {id} : {error}")
+        })?;
+        tx.commit().map_err(|error| {
+            format!("Impossible de valider la fermeture de la session Agent {id} : {error}")
+        })?;
         Ok(())
     }
 
@@ -251,8 +273,22 @@ impl Store {
     }
 
     pub fn event(&self, id: &str, kind: &str, payload: &Value) -> Result<i64, String> {
-        self.database.connection.execute("INSERT INTO desktop_agent_events(session_id,kind,payload_json,created_at_ms) VALUES(?1,?2,?3,?4)",params![id,kind,payload.to_string(),now_ms()]).map_err(|e|e.to_string())?;
-        Ok(self.database.connection.last_insert_rowid())
+        Self::insert_event(&self.database.connection, id, kind, payload)
+    }
+
+    fn insert_event(
+        connection: &rusqlite::Connection,
+        id: &str,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<i64, String> {
+        connection
+            .execute(
+                "INSERT INTO desktop_agent_events(session_id,kind,payload_json,created_at_ms) VALUES(?1,?2,?3,?4)",
+                params![id, kind, payload.to_string(), now_ms()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(connection.last_insert_rowid())
     }
 
     pub fn events(&self, id: &str, after: i64) -> Result<Value, String> {

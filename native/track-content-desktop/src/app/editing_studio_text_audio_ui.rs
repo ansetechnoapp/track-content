@@ -5,8 +5,7 @@ use super::{
     egui, panel_resize,
 };
 use crate::editing_studio::{
-    ALL_TEXT_TRACKS_SOURCE, BackgroundStyle,
-    FrameStyle, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle,
+    ALL_TEXT_TRACKS_SOURCE, BackgroundStyle, FrameStyle, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle,
     PassageReviewState, ReviewIssue, ReviewRecord, ShadowStyle, TextAccent, TextAnimation,
     TextAnimationKey, TextAnimationProperty, TextAnimationTarget, TextAudioEdit, TextDecoration,
     TextDecorationKind, TextPassage, TextRecipe, TextRole, TextToken, TextTreatment, TimingSource,
@@ -84,9 +83,9 @@ fn text_audio_timeline_tick_step(pixels_per_second: f64) -> usize {
 
 #[cfg(test)]
 mod text_audio_timeline_scale_tests {
-    use super::*;
     use super::super::editing_studio_skills_ui::parse_numbered_markdown_line;
     use super::super::panel_resize::TEXT_AUDIO_SCRIPT_MAX_WIDTH;
+    use super::*;
 
     #[test]
     fn minimum_zoom_fits_the_duration_and_extends_the_ruler() {
@@ -147,7 +146,9 @@ mod text_audio_timeline_scale_tests {
         state.text_audio_skills_width_override = Some(980.0);
         assert_eq!(state.text_audio_skills_width_override, Some(980.0));
         assert!(state.text_motion_skills_deleted.is_empty());
-        state.text_motion_skills_deleted.insert("framed_card".into());
+        state
+            .text_motion_skills_deleted
+            .insert("framed_card".into());
         assert!(state.text_motion_skills_deleted.contains("framed_card"));
         assert!(state.text_motion_skill_last_deleted.is_none());
         assert!(state.video_montage_skill_last_deleted.is_none());
@@ -161,11 +162,11 @@ mod text_audio_timeline_scale_tests {
 
     #[test]
     fn skills_deleted_persistence_and_restore_round_trip() {
-        use std::collections::BTreeSet;
         use super::super::editing_studio_skills_ui::{
-            TEXT_MOTION_SKILLS_DELETED_KEY, VIDEO_MONTAGE_SKILLS_DELETED_KEY,
-            AUDIO_SKILLS_DELETED_KEY,
+            AUDIO_SKILLS_DELETED_KEY, TEXT_MOTION_SKILLS_DELETED_KEY,
+            VIDEO_MONTAGE_SKILLS_DELETED_KEY,
         };
+        use std::collections::BTreeSet;
 
         let root = std::env::temp_dir().join(format!(
             "track-content-skills-test-{}",
@@ -177,17 +178,23 @@ mod text_audio_timeline_scale_tests {
         deleted_text.insert("framed_card".into());
         deleted_text.insert("cinematic_title".into());
         let val_text = serde_json::to_value(&deleted_text).unwrap();
-        database.set_setting_value(TEXT_MOTION_SKILLS_DELETED_KEY, &val_text).unwrap();
+        database
+            .set_setting_value(TEXT_MOTION_SKILLS_DELETED_KEY, &val_text)
+            .unwrap();
 
         let mut deleted_video: BTreeSet<String> = BTreeSet::new();
         deleted_video.insert("jump_cut_silence".into());
         let val_video = serde_json::to_value(&deleted_video).unwrap();
-        database.set_setting_value(VIDEO_MONTAGE_SKILLS_DELETED_KEY, &val_video).unwrap();
+        database
+            .set_setting_value(VIDEO_MONTAGE_SKILLS_DELETED_KEY, &val_video)
+            .unwrap();
 
         let mut deleted_audio: BTreeSet<String> = BTreeSet::new();
-        deleted_audio.insert("voicebooking_voiceover".into());
+        deleted_audio.insert("gemini_tts_voice".into());
         let val_audio = serde_json::to_value(&deleted_audio).unwrap();
-        database.set_setting_value(AUDIO_SKILLS_DELETED_KEY, &val_audio).unwrap();
+        database
+            .set_setting_value(AUDIO_SKILLS_DELETED_KEY, &val_audio)
+            .unwrap();
 
         let restored_text: Option<BTreeSet<String>> = database
             .setting_value(TEXT_MOTION_SKILLS_DELETED_KEY)
@@ -210,9 +217,15 @@ mod text_audio_timeline_scale_tests {
         // Test restoring (clearing)
         let empty_set: BTreeSet<String> = BTreeSet::new();
         let val_empty = serde_json::to_value(&empty_set).unwrap();
-        database.set_setting_value(TEXT_MOTION_SKILLS_DELETED_KEY, &val_empty).unwrap();
-        database.set_setting_value(VIDEO_MONTAGE_SKILLS_DELETED_KEY, &val_empty).unwrap();
-        database.set_setting_value(AUDIO_SKILLS_DELETED_KEY, &val_empty).unwrap();
+        database
+            .set_setting_value(TEXT_MOTION_SKILLS_DELETED_KEY, &val_empty)
+            .unwrap();
+        database
+            .set_setting_value(VIDEO_MONTAGE_SKILLS_DELETED_KEY, &val_empty)
+            .unwrap();
+        database
+            .set_setting_value(AUDIO_SKILLS_DELETED_KEY, &val_empty)
+            .unwrap();
 
         let cleared_text: Option<BTreeSet<String>> = database
             .setting_value(TEXT_MOTION_SKILLS_DELETED_KEY)
@@ -314,18 +327,18 @@ mod text_audio_timeline_scale_tests {
         let cols_for_width = |w: f32| -> usize {
             super::super::editing_studio_skills_ui::motion_skills_columns_for_width(w)
         };
-        assert_eq!(cols_for_width(1200.0), 3);
-        assert_eq!(cols_for_width(960.0), 3);
-        assert_eq!(cols_for_width(860.0), 3);
-        assert_eq!(cols_for_width(760.0), 3);
-        assert_eq!(cols_for_width(720.0), 2);
-        assert_eq!(cols_for_width(640.0), 2);
-        assert_eq!(cols_for_width(550.0), 2);
-        assert_eq!(cols_for_width(480.0), 2);
-        assert_eq!(cols_for_width(420.0), 1);
-        assert_eq!(cols_for_width(360.0), 1);
-        assert_eq!(cols_for_width(340.0), 1);
-        assert_eq!(cols_for_width(240.0), 1);
+        assert_eq!(cols_for_width(1200.0), 4);
+        assert_eq!(cols_for_width(960.0), 4);
+        assert_eq!(cols_for_width(860.0), 4);
+        assert_eq!(cols_for_width(760.0), 4);
+        assert_eq!(cols_for_width(720.0), 4);
+        assert_eq!(cols_for_width(640.0), 4);
+        assert_eq!(cols_for_width(550.0), 4);
+        assert_eq!(cols_for_width(480.0), 4);
+        assert_eq!(cols_for_width(420.0), 2);
+        assert_eq!(cols_for_width(360.0), 2);
+        assert_eq!(cols_for_width(340.0), 2);
+        assert_eq!(cols_for_width(240.0), 2);
     }
 
     #[test]
@@ -346,10 +359,16 @@ mod text_audio_timeline_scale_tests {
             press_origin_x: 100.0,
         });
 
-        assert_eq!(state.text_audio_selected_passage.as_deref(), Some("passage-1"));
+        assert_eq!(
+            state.text_audio_selected_passage.as_deref(),
+            Some("passage-1")
+        );
         let drag = state.text_audio_timeline_drag.as_ref().unwrap();
         assert_eq!(drag.item_id, "clip-text-1");
-        assert_eq!(drag.mode, super::super::app_state::TextAudioTimelineDragMode::Move);
+        assert_eq!(
+            drag.mode,
+            super::super::app_state::TextAudioTimelineDragMode::Move
+        );
         assert_eq!(drag.initial_start_us, 1_000_000);
         assert_eq!(drag.initial_end_us, 3_500_000);
     }
@@ -487,15 +506,30 @@ mod text_audio_timeline_scale_tests {
 
         // Selecting the passage should update selected ID and jump playhead
         select_passage(&mut workspace, &mut editor_ui, &passage);
-        assert_eq!(editor_ui.text_audio_selected_passage.as_deref(), Some("passage-alpha"));
+        assert_eq!(
+            editor_ui.text_audio_selected_passage.as_deref(),
+            Some("passage-alpha")
+        );
         assert_eq!(workspace.composition.playhead_us, 2_500_000);
         assert_eq!(workspace.current_time_seconds, 2.5);
 
         // Review state cycle
-        assert_eq!(next_review_state(PassageReviewState::ToPrepare), PassageReviewState::InProgress);
-        assert_eq!(next_review_state(PassageReviewState::InProgress), PassageReviewState::NeedsReview);
-        assert_eq!(next_review_state(PassageReviewState::NeedsReview), PassageReviewState::Reviewed);
-        assert_eq!(next_review_state(PassageReviewState::Reviewed), PassageReviewState::ToPrepare);
+        assert_eq!(
+            next_review_state(PassageReviewState::ToPrepare),
+            PassageReviewState::InProgress
+        );
+        assert_eq!(
+            next_review_state(PassageReviewState::InProgress),
+            PassageReviewState::NeedsReview
+        );
+        assert_eq!(
+            next_review_state(PassageReviewState::NeedsReview),
+            PassageReviewState::Reviewed
+        );
+        assert_eq!(
+            next_review_state(PassageReviewState::Reviewed),
+            PassageReviewState::ToPrepare
+        );
     }
 
     #[test]
@@ -617,8 +651,18 @@ mod text_audio_timeline_scale_tests {
         ];
 
         // Collision detection
-        assert!(timeline_has_collision(650_000, 8_650_000, &items, "clip-dragged"));
-        assert!(!timeline_has_collision(7_000_000, 15_000_000, &items, "clip-dragged"));
+        assert!(timeline_has_collision(
+            650_000,
+            8_650_000,
+            &items,
+            "clip-dragged"
+        ));
+        assert!(!timeline_has_collision(
+            7_000_000,
+            15_000_000,
+            &items,
+            "clip-dragged"
+        ));
         // Self collision is ignored
         assert!(!timeline_has_collision(0, 7_000_000, &items, "item-1"));
 
@@ -651,7 +695,8 @@ mod text_audio_timeline_scale_tests {
             },
         ];
         // Gap is 2s (5s to 7s), but dragged clip is 4s (starts in [3s, 7s])
-        let clamped_none = timeline_clamp_to_nearest_edge(3_000_000, 7_000_000, &tight_items, "clip-dragged");
+        let clamped_none =
+            timeline_clamp_to_nearest_edge(3_000_000, 7_000_000, &tight_items, "clip-dragged");
         assert_eq!(clamped_none, None);
     }
 }
@@ -682,10 +727,12 @@ pub(super) fn text_audio_workbench_ui(
             let deleted_passage = delete_selected_passage(workspace, editor_ui);
             if !deleted_passage {
                 if let Some(clip_id) = workspace.composition.selected_clip_id.clone() {
-                    workspace.composition.apply_edit(crate::editing_studio::TimelineEdit::Delete {
-                        clip_id,
-                        ripple: false,
-                    });
+                    workspace
+                        .composition
+                        .apply_edit(crate::editing_studio::TimelineEdit::Delete {
+                            clip_id,
+                            ripple: false,
+                        });
                     workspace.composition.select_clip(None);
                 }
             }
@@ -943,8 +990,16 @@ pub(super) fn text_audio_workbench_ui(
         script_override,
         inspector_override,
     );
-    let script_width = if compact { compact_side_width } else { widths.script };
-    let inspector_width = if compact { compact_side_width } else { widths.inspector };
+    let script_width = if compact {
+        compact_side_width
+    } else {
+        widths.script
+    };
+    let inspector_width = if compact {
+        compact_side_width
+    } else {
+        widths.inspector
+    };
     let center_width = if compact { body_width } else { widths.preview };
     let columns_fit = widths.columns_fit && !compact;
     let mut script_resize_delta = None;
@@ -1030,10 +1085,8 @@ pub(super) fn text_audio_workbench_ui(
             "Redimensionner la largeur de l’Inspecteur",
             "Glisser vers la droite réduit l’Inspecteur; vers la gauche, l’élargit.",
         );
-        let rect = egui::Rect::from_min_size(
-            body.cursor().min,
-            egui::vec2(inspector_width, body_height),
-        );
+        let rect =
+            egui::Rect::from_min_size(body.cursor().min, egui::vec2(inspector_width, body_height));
         let mut child = body.new_child(
             egui::UiBuilder::new()
                 .id_salt("text-audio-inspector")
@@ -1179,22 +1232,10 @@ pub(super) fn text_audio_workbench_ui(
     }
     if editor_ui.text_motion_skill_guide_open.is_some() {
         super::editing_studio_skills_ui::text_audio_skill_guide_modal(
-            ui,
-            ctx,
-            workspace,
-            editor_ui,
+            ui, ctx, workspace, editor_ui,
         );
     }
-    if editor_ui.video_montage_skill_guide_open.is_some() {
-        super::editing_studio_skills_ui::video_montage_skill_guide_modal(
-            ui,
-            ctx,
-            workspace,
-            editor_ui,
-        );
-    }
-    let modal_open = editor_ui.text_motion_skill_guide_open.is_some()
-        || editor_ui.video_montage_skill_guide_open.is_some();
+    let modal_open = editor_ui.text_motion_skill_guide_open.is_some();
     if modal_open {
         None
     } else {
@@ -1301,10 +1342,7 @@ fn script_panel(
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         super::editing_studio_skills_ui::text_audio_skills_panel_contents(
-                            ui,
-                            ctx,
-                            workspace,
-                            editor_ui,
+                            ui, ctx, workspace, editor_ui,
                         );
                     });
             } else {
@@ -1312,9 +1350,18 @@ fn script_panel(
                     .id_salt("text-audio-script-panel-scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add_enabled_ui(!workspace.composition.proposal_preview_read_only, |ui| {
-                            script_panel_contents(ui, ctx, workspace, editor_ui, script_viewport_height);
-                        });
+                        ui.add_enabled_ui(
+                            !workspace.composition.proposal_preview_read_only,
+                            |ui| {
+                                script_panel_contents(
+                                    ui,
+                                    ctx,
+                                    workspace,
+                                    editor_ui,
+                                    script_viewport_height,
+                                );
+                            },
+                        );
                     });
             }
         });
@@ -1753,16 +1800,16 @@ fn script_panel_contents(
     });
 
     // --- TRANSCRIPT INTERACTIF ET PASSAGES ---
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new("💡 Clic sur un passage = saut direct du curseur et sélection.")
-                    .size(11.0)
-                    .color(TEXT_MUTED),
-            )
-            .wrap(),
-        );
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new("💡 Clic sur un passage = saut direct du curseur et sélection.")
+                .size(11.0)
+                .color(TEXT_MUTED),
+        )
+        .wrap(),
+    );
 
-        egui::CollapsingHeader::new(egui::RichText::new("Raccourcis timeline").size(11.0).color(TEXT_MUTED))
+    egui::CollapsingHeader::new(egui::RichText::new("Raccourcis timeline").size(11.0).color(TEXT_MUTED))
             .id_salt("timeline-shortcuts-collapsing")
             .show(ui, |ui| {
                 ui.add(
@@ -1775,20 +1822,20 @@ fn script_panel_contents(
                 );
             });
 
-        ui.add_space(4.0);
+    ui.add_space(4.0);
 
-        let passages: Vec<TextPassage> = workspace
-            .composition
-            .active
-            .as_ref()
-            .map(|c| c.text_audio.passages.clone())
-            .unwrap_or_default();
-        let playhead = workspace.composition.playhead_us;
-        let selected_id = editor_ui.text_audio_selected_passage.clone();
-        let is_playing = workspace.is_playing;
+    let passages: Vec<TextPassage> = workspace
+        .composition
+        .active
+        .as_ref()
+        .map(|c| c.text_audio.passages.clone())
+        .unwrap_or_default();
+    let playhead = workspace.composition.playhead_us;
+    let selected_id = editor_ui.text_audio_selected_passage.clone();
+    let is_playing = workspace.is_playing;
 
-        if passages.is_empty() {
-            egui::Frame::new()
+    if passages.is_empty() {
+        egui::Frame::new()
                 .fill(PANEL_RAISED)
                 .stroke(egui::Stroke::new(1.0, SEPARATOR))
                 .corner_radius(egui::CornerRadius::same(6))
@@ -1804,41 +1851,41 @@ fn script_panel_contents(
                         .wrap(),
                     );
                 });
-        } else {
-            let mut clicked_passage = None;
-            let mut jump_start_clicked = None;
-            let mut split_clicked = false;
-            let mut delete_clicked = false;
-            let mut cycle_status_passage_id = None;
-            let mut next_status = None;
+    } else {
+        let mut clicked_passage = None;
+        let mut jump_start_clicked = None;
+        let mut split_clicked = false;
+        let mut delete_clicked = false;
+        let mut cycle_status_passage_id = None;
+        let mut next_status = None;
 
-            for passage in &passages {
-                let is_selected = selected_id.as_deref() == Some(&passage.passage_id);
-                let is_active_playback = passage.start_us <= playhead && playhead < passage.end_us;
+        for passage in &passages {
+            let is_selected = selected_id.as_deref() == Some(&passage.passage_id);
+            let is_active_playback = passage.start_us <= playhead && playhead < passage.end_us;
 
-                let (border_color, stroke_width, fill_color) = if is_selected {
-                    (ACCENT, 1.5, PANEL_HEADER)
-                } else if is_active_playback {
-                    (egui::Color32::from_rgb(255, 190, 60), 1.5, PANEL_RAISED)
-                } else {
-                    (SEPARATOR, 1.0, PANEL_RAISED)
-                };
+            let (border_color, stroke_width, fill_color) = if is_selected {
+                (ACCENT, 1.5, PANEL_HEADER)
+            } else if is_active_playback {
+                (egui::Color32::from_rgb(255, 190, 60), 1.5, PANEL_RAISED)
+            } else {
+                (SEPARATOR, 1.0, PANEL_RAISED)
+            };
 
-                let card_frame = egui::Frame::new()
-                    .fill(fill_color)
-                    .stroke(egui::Stroke::new(stroke_width, border_color))
-                    .corner_radius(egui::CornerRadius::same(6))
-                    .inner_margin(egui::Margin::symmetric(8, 6));
+            let card_frame = egui::Frame::new()
+                .fill(fill_color)
+                .stroke(egui::Stroke::new(stroke_width, border_color))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 6));
 
-                let card_id = egui::Id::new(("text-audio-passage-card", passage.passage_id.as_str()));
-                // Zone de clic réservée avant les enfants : egui donne le click au dernier widget enregistré sur la même zone.
-                ui.interact(
-                    egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO),
-                    card_id,
-                    egui::Sense::click(),
-                );
+            let card_id = egui::Id::new(("text-audio-passage-card", passage.passage_id.as_str()));
+            // Zone de clic réservée avant les enfants : egui donne le click au dernier widget enregistré sur la même zone.
+            ui.interact(
+                egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO),
+                card_id,
+                egui::Sense::click(),
+            );
 
-                let card_response = card_frame.show(ui, |ui| {
+            let card_response = card_frame.show(ui, |ui| {
                     ui.set_width(ui.available_width());
 
                     // Ligne supérieure : indicateur play + timecode + statut
@@ -1988,49 +2035,59 @@ fn script_panel_contents(
                     }
                 }).response;
 
-                // Clic sur la carte : sélectionner et sauter au timecode (uniquement si non sélectionné pour préserver le scrubber)
-                let interact = ui.interact(card_response.rect, card_id, egui::Sense::click());
-                if interact.clicked() && !is_selected && !split_clicked && !delete_clicked && cycle_status_passage_id.is_none() && jump_start_clicked.is_none() {
-                    clicked_passage = Some(passage.clone());
-                }
-                if interact.hovered() && !is_selected {
-                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-                }
-
-                // Défilement automatique fluide : uniquement lors d'une transition de passage en cours de lecture
-                if is_playing && is_active_playback {
-                    let last_active = ui.data_mut(|d| d.get_temp::<String>(egui::Id::new("transcript_last_active_passage")));
-                    if last_active.as_deref() != Some(&passage.passage_id) {
-                        card_response.scroll_to_me(Some(egui::Align::Center));
-                        ui.data_mut(|d| d.insert_temp(egui::Id::new("transcript_last_active_passage"), passage.passage_id.clone()));
-                    }
-                }
-
-                ui.add_space(4.0);
+            // Clic sur la carte : sélectionner et sauter au timecode (uniquement si non sélectionné pour préserver le scrubber)
+            let interact = ui.interact(card_response.rect, card_id, egui::Sense::click());
+            if interact.clicked()
+                && !is_selected
+                && !split_clicked
+                && !delete_clicked
+                && cycle_status_passage_id.is_none()
+                && jump_start_clicked.is_none()
+            {
+                clicked_passage = Some(passage.clone());
+            }
+            if interact.hovered() && !is_selected {
+                ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
             }
 
-            if let Some(passage) = clicked_passage {
-                select_passage(workspace, editor_ui, &passage);
+            // Défilement automatique fluide : uniquement lors d'une transition de passage en cours de lecture
+            if is_playing && is_active_playback {
+                let last_active = ui.data_mut(|d| {
+                    d.get_temp::<String>(egui::Id::new("transcript_last_active_passage"))
+                });
+                if last_active.as_deref() != Some(&passage.passage_id) {
+                    card_response.scroll_to_me(Some(egui::Align::Center));
+                    ui.data_mut(|d| {
+                        d.insert_temp(
+                            egui::Id::new("transcript_last_active_passage"),
+                            passage.passage_id.clone(),
+                        )
+                    });
+                }
             }
-            if let Some(start_us) = jump_start_clicked {
-                set_playhead(workspace, start_us);
-            }
-            if split_clicked {
-                split_selected_passage(workspace, editor_ui);
-            }
-            if delete_clicked {
-                delete_selected_passage(workspace, editor_ui);
-            }
-            if let (Some(passage_id), Some(state)) = (cycle_status_passage_id, next_status) {
-                apply_edit(
-                    workspace,
-                    TextAudioEdit::SetReviewState {
-                        passage_id,
-                        state,
-                    },
-                );
-            }
+
+            ui.add_space(4.0);
         }
+
+        if let Some(passage) = clicked_passage {
+            select_passage(workspace, editor_ui, &passage);
+        }
+        if let Some(start_us) = jump_start_clicked {
+            set_playhead(workspace, start_us);
+        }
+        if split_clicked {
+            split_selected_passage(workspace, editor_ui);
+        }
+        if delete_clicked {
+            delete_selected_passage(workspace, editor_ui);
+        }
+        if let (Some(passage_id), Some(state)) = (cycle_status_passage_id, next_status) {
+            apply_edit(
+                workspace,
+                TextAudioEdit::SetReviewState { passage_id, state },
+            );
+        }
+    }
 
     let diagnostics = workspace
         .composition
@@ -3131,7 +3188,6 @@ fn text_motion_section(
     }
 }
 
-
 fn review_section(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
@@ -3278,7 +3334,10 @@ fn calculate_timeline_snap(
                 let s = (e - duration).max(0);
                 (s, s + duration)
             } else {
-                (requested_start_us.max(0), requested_start_us.max(0) + duration)
+                (
+                    requested_start_us.max(0),
+                    requested_start_us.max(0) + duration,
+                )
             }
         }
         super::app_state::TextAudioTimelineDragMode::TrimStart => {
@@ -3400,7 +3459,8 @@ fn timeline_panel(
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(&mut child, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let timeline_viewport_width = ui.available_width();
+            let timeline_viewport_width =
+                (ui.available_width() - TIMELINE_HEADER_WIDTH).max(1.0);
             let duration = workspace
                 .composition
                 .active
@@ -3587,7 +3647,7 @@ fn timeline_panel(
                 "Texte graphique".to_owned(),
                 "Voix (repère)".to_owned(),
             ];
-            let canvas_viewport_width = (timeline_viewport_width - TIMELINE_HEADER_WIDTH).max(1.0);
+            let canvas_viewport_width = timeline_viewport_width;
             let estimated_scrollbar_height = if canvas_width > canvas_viewport_width {
                 ui.spacing().scroll.bar_width
             } else {
@@ -3596,47 +3656,63 @@ fn timeline_panel(
             let row_height = ((ui.available_height() - 22.0 - estimated_scrollbar_height)
                 / rows.len() as f32)
                 .max(13.0);
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(TIMELINE_HEADER_WIDTH, ui.available_height()),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                        let (header_ruler_rect, _) = ui.allocate_exact_size(
-                            egui::vec2(TIMELINE_HEADER_WIDTH, 22.0),
-                            egui::Sense::hover(),
-                        );
-                        let header_painter = ui.painter_at(header_ruler_rect);
-                        header_painter.rect_filled(header_ruler_rect, egui::CornerRadius::ZERO, PANEL_HEADER);
-                        header_painter.text(
-                            egui::pos2(header_ruler_rect.left() + 8.0, header_ruler_rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            "Pistes",
-                            egui::FontId::proportional(11.0),
-                            TEXT_MUTED,
-                        );
-                        for (index, name) in rows.iter().enumerate() {
-                            let (header_row_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(TIMELINE_HEADER_WIDTH, row_height),
-                                egui::Sense::hover(),
-                            );
-                            let row_painter = ui.painter_at(header_row_rect);
-                            let row_fill = if index % 2 == 0 { CANVAS } else { GUTTER };
-                            row_painter.rect_filled(header_row_rect, egui::CornerRadius::ZERO, row_fill);
-                            row_painter.text(
-                                egui::pos2(header_row_rect.left() + 8.0, header_row_rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                name,
-                                ui_font(ctx, TEXT_SMALL),
-                                TEXT_MUTED,
-                            );
-                        }
-                    },
+            let timeline_split_size = ui.available_size();
+            let (timeline_split_rect, _) =
+                ui.allocate_exact_size(timeline_split_size, egui::Sense::hover());
+            let header_rect = egui::Rect::from_min_size(
+                timeline_split_rect.min,
+                egui::vec2(TIMELINE_HEADER_WIDTH, timeline_split_rect.height()),
+            );
+            let canvas_rect = egui::Rect::from_min_max(
+                egui::pos2(header_rect.right(), timeline_split_rect.top()),
+                timeline_split_rect.right_bottom(),
+            );
+            let mut header_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("text-audio-timeline-headers")
+                    .max_rect(header_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            header_ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let (header_ruler_rect, _) = header_ui.allocate_exact_size(
+                egui::vec2(TIMELINE_HEADER_WIDTH, 22.0),
+                egui::Sense::hover(),
+            );
+            let header_painter = header_ui.painter_at(header_ruler_rect);
+            header_painter.rect_filled(header_ruler_rect, egui::CornerRadius::ZERO, PANEL_HEADER);
+            header_painter.text(
+                egui::pos2(header_ruler_rect.left() + 8.0, header_ruler_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Pistes",
+                egui::FontId::proportional(11.0),
+                TEXT_MUTED,
+            );
+            for (index, name) in rows.iter().enumerate() {
+                let (header_row_rect, _) = header_ui.allocate_exact_size(
+                    egui::vec2(TIMELINE_HEADER_WIDTH, row_height),
+                    egui::Sense::hover(),
                 );
+                let row_painter = header_ui.painter_at(header_row_rect);
+                let row_fill = if index % 2 == 0 { CANVAS } else { GUTTER };
+                row_painter.rect_filled(header_row_rect, egui::CornerRadius::ZERO, row_fill);
+                row_painter.text(
+                    egui::pos2(header_row_rect.left() + 8.0, header_row_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    name,
+                    ui_font(ctx, TEXT_SMALL),
+                    TEXT_MUTED,
+                );
+            }
+            let mut canvas_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("text-audio-timeline-canvas")
+                    .max_rect(canvas_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
             egui::ScrollArea::horizontal()
                 .id_salt("text-audio-timeline-horizontal")
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
+                .show(&mut canvas_ui, |ui| {
                     let _viewport_width = ui.available_width();
                     ui.set_min_width(canvas_width);
                     let (ruler_rect, ruler_response) = ui.allocate_exact_size(
@@ -4119,7 +4195,6 @@ fn timeline_panel(
                             ctx.request_repaint();
                         }
                     }
-                });
             });
         });
 }
@@ -4216,10 +4291,8 @@ fn timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<TimelineItem> 
                         .asset(&clip.asset_id)
                         .map(|asset| asset.name.chars().take(22).collect())
                         .unwrap_or_else(|| clip.kind.label().into()),
-                    start: composition
-                        .effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
-                    end: composition
-                        .effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
+                    start: composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
+                    end: composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
                         + clip.duration_us,
                     color: PARTITION_VOICE_BODY,
                     passage_id: composition
@@ -4266,9 +4339,7 @@ pub(super) fn apply_edits(workspace: &mut StudioWorkspace, operations: Vec<TextA
                     None => return,
                     Some(operation) => match operation {
                         TextAudioEdit::SetScript { .. } => "text-audio-script",
-                        TextAudioEdit::ReconcileScriptLive { .. } => {
-                            "text-audio-reconcile-script"
-                        }
+                        TextAudioEdit::ReconcileScriptLive { .. } => "text-audio-reconcile-script",
                         TextAudioEdit::SetPassageSourceTrack { .. } => "text-audio-source-track",
                         TextAudioEdit::GenerateClipsFromManualScript { .. } => {
                             "text-audio-generate-clips"
@@ -4433,12 +4504,12 @@ fn split_selected_passage(
         if let Some((start, duration)) = clip_range {
             let end = start + duration;
             if playhead > start && playhead < end {
-                if let Ok(Some(new_clip_id)) = composition.apply_timeline_edit(
-                    &crate::editing_studio::TimelineEdit::Split {
+                if let Ok(Some(new_clip_id)) =
+                    composition.apply_timeline_edit(&crate::editing_studio::TimelineEdit::Split {
                         clip_id: clip_id.clone(),
                         at_us: playhead,
-                    },
-                ) {
+                    })
+                {
                     first_linked_clips.push(clip_id);
                     second_linked_clips.push(new_clip_id);
                 } else {
@@ -4469,8 +4540,10 @@ fn split_selected_passage(
     }
 
     if !passage.tokens.is_empty() {
-        let (tokens_1, tokens_2): (Vec<_>, Vec<_>) =
-            passage.tokens.into_iter().partition(|t| t.start_us < playhead);
+        let (tokens_1, tokens_2): (Vec<_>, Vec<_>) = passage
+            .tokens
+            .into_iter()
+            .partition(|t| t.start_us < playhead);
         first.tokens = tokens_1;
         second.tokens = tokens_2;
         if !first.tokens.is_empty() {

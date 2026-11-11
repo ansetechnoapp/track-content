@@ -3,8 +3,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 
 use crate::editing_studio::{
-    DesignAnchor, DesignAnchorTool, VideoCaptureMode,
-    Workspace as StudioWorkspace,
+    DesignAnchor, DesignAnchorTool, VideoCaptureMode, Workspace as StudioWorkspace,
     video_capture::{
         calculate_cache_size, capture_cache_dir, extract_video_frames, load_cached_frames,
         purge_cache,
@@ -91,7 +90,12 @@ pub(super) fn video_capture_board_ui(
 
     // Barre de configuration de la vidéo et du mode
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new("VIDÉO :").small().strong().color(TEXT_MUTED));
+        ui.label(
+            egui::RichText::new("VIDÉO :")
+                .small()
+                .strong()
+                .color(TEXT_MUTED),
+        );
         let selected_name = workspace
             .video_capture
             .selected_video_name
@@ -128,12 +132,20 @@ pub(super) fn video_capture_board_ui(
             });
 
         ui.separator();
-        ui.label(egui::RichText::new("ALGO :").small().strong().color(TEXT_MUTED));
+        ui.label(
+            egui::RichText::new("ALGO :")
+                .small()
+                .strong()
+                .color(TEXT_MUTED),
+        );
         for (m, lbl) in [
             (VideoCaptureMode::Intelligent, "Intelligent (anti-flou)"),
             (VideoCaptureMode::EverySecond, "1 s fixe"),
         ] {
-            if ui.selectable_label(workspace.video_capture.mode == m, lbl).clicked() {
+            if ui
+                .selectable_label(workspace.video_capture.mode == m, lbl)
+                .clicked()
+            {
                 workspace.video_capture.mode = m;
             }
         }
@@ -162,10 +174,8 @@ pub(super) fn video_capture_board_ui(
                         if let Ok(dir) = capture_cache_dir(&workspace.project_id, &video_path) {
                             workspace.video_capture.total_cache_bytes = calculate_cache_size(&dir);
                         }
-                        workspace.video_capture.status = Some(format!(
-                            "{} captures extraites avec succès.",
-                            frames.len()
-                        ));
+                        workspace.video_capture.status =
+                            Some(format!("{} captures extraites avec succès.", frames.len()));
                         workspace.video_capture.frames = frames;
                         if !workspace.video_capture.frames.is_empty() {
                             workspace.video_capture.selected_frame_index = Some(0);
@@ -280,7 +290,11 @@ pub(super) fn video_capture_board_ui(
                     let is_selected = selected_idx == Some(i);
 
                     egui::Frame::new()
-                        .fill(if is_selected { alpha(ACCENT, 45) } else { PANEL })
+                        .fill(if is_selected {
+                            alpha(ACCENT, 45)
+                        } else {
+                            PANEL
+                        })
                         .stroke(egui::Stroke::new(
                             if is_selected { 2.0 } else { 1.0 },
                             if is_selected { ACCENT } else { SEPARATOR },
@@ -290,8 +304,10 @@ pub(super) fn video_capture_board_ui(
                         .show(ui, |ui| {
                             ui.set_width(card_w);
                             // Miniature
-                            let (rect, response) =
-                                ui.allocate_exact_size(egui::vec2(card_w, thumb_h), egui::Sense::click());
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(card_w, thumb_h),
+                                egui::Sense::click(),
+                            );
                             if response.clicked() {
                                 clicked_idx = Some(i);
                             }
@@ -304,11 +320,15 @@ pub(super) fn video_capture_board_ui(
                                 ui.painter().image(
                                     texture.id(),
                                     rect,
-                                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                    egui::Rect::from_min_max(
+                                        egui::Pos2::ZERO,
+                                        egui::pos2(1.0, 1.0),
+                                    ),
                                     egui::Color32::WHITE,
                                 );
                             } else {
-                                ui.painter().rect_filled(rect, egui::CornerRadius::same(3), APP_BG);
+                                ui.painter()
+                                    .rect_filled(rect, egui::CornerRadius::same(3), APP_BG);
                                 ui.painter().text(
                                     rect.center(),
                                     egui::Align2::CENTER_CENTER,
@@ -320,9 +340,13 @@ pub(super) fn video_capture_board_ui(
 
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
-                                let label = format!("{} · #{}", frame.timecode_str, frame.frame_number);
+                                let label =
+                                    format!("{} · #{}", frame.timecode_str, frame.frame_number);
                                 if ui
-                                    .selectable_label(is_selected, egui::RichText::new(label).small())
+                                    .selectable_label(
+                                        is_selected,
+                                        egui::RichText::new(label).small(),
+                                    )
                                     .clicked()
                                 {
                                     clicked_idx = Some(i);
@@ -365,8 +389,10 @@ pub(super) fn video_capture_preview_ui(
                         egui::RichText::new("Sélectionnez une frame de capture").color(TEXT),
                     );
                     ui.label(
-                        egui::RichText::new("Choisissez une capture vidéo dans la liste au centre.")
-                            .color(TEXT_MUTED),
+                        egui::RichText::new(
+                            "Choisissez une capture vidéo dans la liste au centre.",
+                        )
+                        .color(TEXT_MUTED),
                     );
                 });
             });
@@ -383,9 +409,12 @@ pub(super) fn video_capture_preview_ui(
                 .strong(),
         );
         ui.label(
-            egui::RichText::new(format!("{} · Frame #{}", frame.timecode_str, frame.frame_number))
-                .small()
-                .color(ACCENT),
+            egui::RichText::new(format!(
+                "{} · Frame #{}",
+                frame.timecode_str, frame.frame_number
+            ))
+            .small()
+            .color(ACCENT),
         );
     });
 
@@ -422,7 +451,10 @@ pub(super) fn video_capture_preview_ui(
             workspace.design.zoom = 1.0;
             workspace.design.pan = egui::Vec2::ZERO;
         }
-        ui.label(format!("{} %", (workspace.design.zoom * 100.0).round() as u32));
+        ui.label(format!(
+            "{} %",
+            (workspace.design.zoom * 100.0).round() as u32
+        ));
     });
 
     ui.add_space(4.0);
@@ -434,7 +466,8 @@ pub(super) fn video_capture_preview_ui(
         egui::Sense::click_and_drag(),
     );
 
-    ui.painter().rect_filled(viewport, egui::CornerRadius::same(6), APP_BG);
+    ui.painter()
+        .rect_filled(viewport, egui::CornerRadius::same(6), APP_BG);
     ui.painter().rect_stroke(
         viewport,
         egui::CornerRadius::same(6),
@@ -444,7 +477,8 @@ pub(super) fn video_capture_preview_ui(
 
     let mut image_rect = None;
 
-    if let Some(texture) = ensure_frame_texture(ctx, &frame.file_path, &mut workspace.preview_textures)
+    if let Some(texture) =
+        ensure_frame_texture(ctx, &frame.file_path, &mut workspace.preview_textures)
     {
         let size = texture.size_vec2();
         let fit = super::editing_studio_design_ui::fit_rect(viewport.shrink(12.0), size);
@@ -469,14 +503,33 @@ pub(super) fn video_capture_preview_ui(
                 );
                 painter.circle_filled(point, 8.0, alpha(INPUT_BG, 170));
                 painter.circle_stroke(point, 8.0, egui::Stroke::new(2.0, ACCENT));
-                painter.text(point, egui::Align2::CENTER_CENTER, "•", egui::FontId::proportional(17.0), ACCENT);
+                painter.text(
+                    point,
+                    egui::Align2::CENTER_CENTER,
+                    "•",
+                    egui::FontId::proportional(17.0),
+                    ACCENT,
+                );
             }
-            DesignAnchor::Region { x, y, width, height } => {
+            DesignAnchor::Region {
+                x,
+                y,
+                width,
+                height,
+            } => {
                 let r = egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + rect.width() * *x as f32, rect.top() + rect.height() * *y as f32),
+                    egui::pos2(
+                        rect.left() + rect.width() * *x as f32,
+                        rect.top() + rect.height() * *y as f32,
+                    ),
                     egui::vec2(rect.width() * *width as f32, rect.height() * *height as f32),
                 );
-                painter.rect_stroke(r, egui::CornerRadius::same(2), egui::Stroke::new(2.0, ACCENT), egui::StrokeKind::Inside);
+                painter.rect_stroke(
+                    r,
+                    egui::CornerRadius::same(2),
+                    egui::Stroke::new(2.0, ACCENT),
+                    egui::StrokeKind::Inside,
+                );
             }
             DesignAnchor::General => {}
         }
@@ -496,7 +549,10 @@ pub(super) fn video_capture_preview_ui(
     if let Some(rect) = image_rect {
         match workspace.design.anchor_tool {
             DesignAnchorTool::Point if response.clicked() => {
-                if let Some(pos) = response.interact_pointer_pos().filter(|pos| rect.contains(*pos)) {
+                if let Some(pos) = response
+                    .interact_pointer_pos()
+                    .filter(|pos| rect.contains(*pos))
+                {
                     workspace.design.anchor = DesignAnchor::Point {
                         x: ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64,
                         y: ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0) as f64,
@@ -509,9 +565,18 @@ pub(super) fn video_capture_preview_ui(
                 workspace.design.region_drag_start = response.interact_pointer_pos();
             }
             DesignAnchorTool::Region if response.drag_stopped() => {
-                if let (Some(start), Some(end)) = (workspace.design.region_drag_start.take(), response.interact_pointer_pos()) {
-                    let a = egui::pos2(start.x.clamp(rect.left(), rect.right()), start.y.clamp(rect.top(), rect.bottom()));
-                    let b = egui::pos2(end.x.clamp(rect.left(), rect.right()), end.y.clamp(rect.top(), rect.bottom()));
+                if let (Some(start), Some(end)) = (
+                    workspace.design.region_drag_start.take(),
+                    response.interact_pointer_pos(),
+                ) {
+                    let a = egui::pos2(
+                        start.x.clamp(rect.left(), rect.right()),
+                        start.y.clamp(rect.top(), rect.bottom()),
+                    );
+                    let b = egui::pos2(
+                        end.x.clamp(rect.left(), rect.right()),
+                        end.y.clamp(rect.top(), rect.bottom()),
+                    );
                     let min = a.min(b);
                     let max = a.max(b);
                     if max.x - min.x >= 4.0 && max.y - min.y >= 4.0 {
@@ -535,9 +600,19 @@ pub(super) fn video_capture_preview_ui(
 
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
-        ui.small(format!("Source : {}", workspace.video_capture.selected_video_name.as_deref().unwrap_or("vidéo")));
+        ui.small(format!(
+            "Source : {}",
+            workspace
+                .video_capture
+                .selected_video_name
+                .as_deref()
+                .unwrap_or("vidéo")
+        ));
         ui.separator();
-        ui.small(format!("Taille fichier : {:.1} Ko", frame.file_size_bytes as f64 / 1024.0));
+        ui.small(format!(
+            "Taille fichier : {:.1} Ko",
+            frame.file_size_bytes as f64 / 1024.0
+        ));
         ui.separator();
         ui.small("Capture éphémère · Purgeable sans perte de commentaire");
     });

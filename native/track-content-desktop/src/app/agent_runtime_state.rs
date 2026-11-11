@@ -5,7 +5,7 @@ use super::app_state::{
 };
 use super::{BrowserSurface, RightPanelTab, Screen, TrackContentApp, WorkspaceTab, egui};
 use crate::agent_runtime::{
-    Session,
+    RuntimeActor, RuntimeActorReply, RuntimeActorShutdownState, UiDecision,
     contract::{Command, Request},
     store::now_ms,
 };
@@ -14,6 +14,14 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 const CANVAS_RENDERER_LEASE_TTL: Duration = Duration::from_secs(120);
+
+fn next_agent_actor_generation(current: u64) -> u64 {
+    current.wrapping_add(1).max(1)
+}
+
+fn is_current_agent_actor_generation(current: u64, reply: u64) -> bool {
+    current == reply
+}
 
 pub(super) fn screen_key(screen: Screen) -> &'static str {
     match screen {
@@ -70,6 +78,28 @@ enum LegacyRenderGate {
     WaitForTransition,
     WaitForFrame,
     Abort,
+}
+
+fn agent_message_event(request: &Request) -> Option<(String, Value)> {
+    let Command::Message {
+        text,
+        project_id,
+        links,
+        ..
+    } = &request.command
+    else {
+        return None;
+    };
+    Some((
+        "agent.message".to_owned(),
+        json!({
+            "message_id": request.request_id,
+            "agent_id": request.agent_id,
+            "text": text,
+            "project_id": project_id,
+            "links": links,
+        }),
+    ))
 }
 
 fn legacy_render_gate(
@@ -361,7 +391,7 @@ impl TrackContentApp {
             "browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog(),
             "viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
             "script_visuals":{"document_id":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| &document.document_id),"revision":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| document.revision),"dirty":self.workspaces.editing_studio_ui.script_visuals.dirty,"loading":self.workspaces.editing_studio_ui.script_visuals.loading,"placement_count":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map_or(0,|document|document.placements.len()),"transfer_receipt_count":self.workspaces.editing_studio_ui.script_visuals.transfer_receipts.len()},
-            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"audio_tts_modal_open":self.workspaces.editing_studio_ui.audio_tts_modal_open,"audio_tts_status":match self.workspaces.editing_studio_ui.audio_tts_status {super::app_state::AudioTtsStatus::Idle => "idle",super::app_state::AudioTtsStatus::Preflight => "preflight",super::app_state::AudioTtsStatus::Generating => "generating",super::app_state::AudioTtsStatus::Ready => "ready",super::app_state::AudioTtsStatus::Error => "error"},"audio_tts_purpose":&self.workspaces.editing_studio_ui.audio_tts_purpose,"audio_tts_voice":&self.workspaces.editing_studio_ui.audio_tts_voice,"audio_tts_language":&self.workspaces.editing_studio_ui.audio_tts_language,"audio_tts_profile":&self.workspaces.editing_studio_ui.audio_tts_profile,"audio_tts_request_path":self.workspaces.editing_studio_ui.audio_tts_request_path.as_deref(),"audio_tts_request_id":self.workspaces.editing_studio_ui.audio_tts_request_id.as_deref(),"audio_tts_result_path":self.workspaces.editing_studio_ui.audio_tts_result_path.as_deref(),"audio_tts_result_request_id":self.workspaces.editing_studio_ui.audio_tts_result_request_id.as_deref(),"audio_tts_preview_completed":self.workspaces.editing_studio_ui.audio_tts_preview_completed,"audio_tts_result_approved":self.workspaces.editing_studio_ui.audio_tts_result_approved,"audio_tts_inserted_clip_id":self.workspaces.editing_studio_ui.audio_tts_inserted_clip_id.as_deref(),"audio_tts_notice":self.workspaces.editing_studio_ui.audio_tts_notice.as_deref(),"audio_tts_error":self.workspaces.editing_studio_ui.audio_tts_error.as_deref(),"render_status":render_status},
+            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"audio_tts_modal_open":self.workspaces.editing_studio_ui.audio_tts_modal_open,"audio_tts_status":match self.workspaces.editing_studio_ui.audio_tts_status {super::app_state::AudioTtsStatus::Idle => "idle",super::app_state::AudioTtsStatus::Preflight => "preflight",super::app_state::AudioTtsStatus::Generating => "generating",super::app_state::AudioTtsStatus::Ready => "ready",super::app_state::AudioTtsStatus::Error => "error"},"audio_tts_purpose":&self.workspaces.editing_studio_ui.audio_tts_purpose,"audio_tts_voice":&self.workspaces.editing_studio_ui.audio_tts_voice,"audio_tts_language":&self.workspaces.editing_studio_ui.audio_tts_language,"audio_tts_profile":&self.workspaces.editing_studio_ui.audio_tts_profile,"audio_tts_request_path":self.workspaces.editing_studio_ui.audio_tts_request_path.as_deref(),"audio_tts_request_id":self.workspaces.editing_studio_ui.audio_tts_request_id.as_deref(),"audio_tts_result_path":self.workspaces.editing_studio_ui.audio_tts_result_path.as_deref(),"audio_tts_result_request_id":self.workspaces.editing_studio_ui.audio_tts_result_request_id.as_deref(),"audio_tts_result_purpose":&self.workspaces.editing_studio_ui.audio_tts_result_purpose,"audio_tts_preview_completed":self.workspaces.editing_studio_ui.audio_tts_preview_completed,"audio_tts_result_approved":self.workspaces.editing_studio_ui.audio_tts_result_approved,"audio_tts_inserted_clip_id":self.workspaces.editing_studio_ui.audio_tts_inserted_clip_id.as_deref(),"audio_tts_notice":self.workspaces.editing_studio_ui.audio_tts_notice.as_deref(),"audio_tts_error":self.workspaces.editing_studio_ui.audio_tts_error.as_deref(),"render_status":render_status},
             "timeline_share_selection":timeline_share_selection_state(self)
         })
     }
@@ -371,106 +401,328 @@ impl TrackContentApp {
         self.workspaces.panel.agents.viewport =
             [rect.width(), rect.height(), ctx.pixels_per_point()];
         ctx.request_repaint_after(Duration::from_millis(250));
-        let agents = &mut self.workspaces.panel.agents;
-        if agents
-            .last_poll
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(250))
-        {
-            return;
-        }
-        agents.last_poll = Some(Instant::now());
-        if agents.session.is_none() {
-            match Session::open() {
-                Ok(session) => {
-                    match session.store.recent_messages() {
-                        Ok(messages) => agents.messages = messages,
-                        Err(error) => agents.error = Some(error),
-                    }
-                    agents.session = Some(session);
+        self.finish_agent_input();
+
+        let now = Instant::now();
+        let should_start = {
+            let agents = &self.workspaces.panel.agents;
+            agents.actor_shutdown_state == RuntimeActorShutdownState::Running
+                && agents.actor.is_none()
+                && agents.actor_retry_at.is_none_or(|retry_at| now >= retry_at)
+        };
+        if should_start {
+            let agents = &mut self.workspaces.panel.agents;
+            agents.actor_generation = next_agent_actor_generation(agents.actor_generation);
+            match RuntimeActor::spawn(agents.actor_generation) {
+                Ok(actor) => {
+                    agents.actor = Some(actor);
+                    agents.actor_retry_at = None;
                 }
                 Err(error) => {
                     agents.error = Some(error);
-                    return;
+                    agents.actor_retry_at = Some(now + Duration::from_secs(1));
                 }
             }
         }
-        let Some(mut session) = self.workspaces.panel.agents.session.take() else {
+
+        let shutdown_send = {
+            let agents = &self.workspaces.panel.agents;
+            if agents.actor_shutdown_state == RuntimeActorShutdownState::Requested
+                && !agents.actor_shutdown_command_sent
+            {
+                agents.actor.as_ref().map(RuntimeActor::try_shutdown)
+            } else {
+                None
+            }
+        };
+        match shutdown_send {
+            Some(Ok(())) => {
+                self.workspaces.panel.agents.actor_shutdown_command_sent = true;
+            }
+            Some(Err(std::sync::mpsc::TrySendError::Full(_))) => {
+                ctx.request_repaint_after(Duration::from_millis(25));
+            }
+            Some(Err(std::sync::mpsc::TrySendError::Disconnected(_))) => {
+                let agents = &mut self.workspaces.panel.agents;
+                agents.actor_shutdown_state = RuntimeActorShutdownState::Failed(
+                    "Le worker Agent s’est déconnecté avant de confirmer la fermeture SQLite. Consultez les journaux Desktop.".into(),
+                );
+                agents.actor = None;
+                agents.actor_retry_at = None;
+                ctx.request_repaint();
+            }
+            None => {}
+        }
+
+        let poll_due = self
+            .workspaces
+            .panel
+            .agents
+            .last_poll
+            .is_none_or(|last| last.elapsed() >= Duration::from_millis(250));
+        if poll_due
+            && self.workspaces.panel.agents.actor_shutdown_state
+                == RuntimeActorShutdownState::Running
+        {
+            let snapshot = self.agent_window_state();
+            let agents = &mut self.workspaces.panel.agents;
+            agents.last_poll = Some(now);
+            if let Some(actor) = &agents.actor {
+                let _ = actor.poll(
+                    snapshot,
+                    agents.blocks_agent_queue(),
+                    agents.pending_completion.clone(),
+                );
+            }
+        }
+
+        if self.workspaces.panel.agents.actor_shutdown_state == RuntimeActorShutdownState::Running
+            && let Some((generation, decision)) =
+                self.workspaces.panel.agents.pending_actor_decision.take()
+        {
+            let agents = &mut self.workspaces.panel.agents;
+            if is_current_agent_actor_generation(agents.actor_generation, generation) {
+                if let Some(actor) = &agents.actor {
+                    if let Err(decision) = actor.decide(decision) {
+                        agents.pending_actor_decision = Some((generation, decision));
+                    }
+                }
+            }
+        }
+
+        let mut replies = Vec::new();
+        if let Some(actor) = &self.workspaces.panel.agents.actor {
+            loop {
+                match actor.try_recv() {
+                    Ok(reply) => replies.push(reply),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        }
+        let mut actor_disconnected = false;
+        for reply in replies {
+            match reply {
+                RuntimeActorReply::Ready {
+                    generation,
+                    messages,
+                    warning,
+                } if is_current_agent_actor_generation(
+                    self.workspaces.panel.agents.actor_generation,
+                    generation,
+                ) =>
+                {
+                    let agents = &mut self.workspaces.panel.agents;
+                    agents.messages = messages;
+                    agents.error = warning.or_else(|| agents.snapshot_warning.clone());
+                }
+                RuntimeActorReply::Request {
+                    generation,
+                    request,
+                    expires_at_ms,
+                } if is_current_agent_actor_generation(
+                    self.workspaces.panel.agents.actor_generation,
+                    generation,
+                ) =>
+                {
+                    let event = agent_message_event(&request);
+                    let remaining_timeout_ms = expires_at_ms.saturating_sub(now_ms());
+                    let outcome = if remaining_timeout_ms <= 0 {
+                        Err("Commande expirée avant traitement; aucune action effectuée.".into())
+                    } else if request
+                        .expected_project_id
+                        .as_ref()
+                        .is_some_and(|id| id != &self.shell.project_id)
+                    {
+                        Err(
+                            "Le contexte projet a changé depuis la demande; aucune action effectuée."
+                                .into(),
+                        )
+                    } else {
+                        self.handle_agent_command(&request, ctx, remaining_timeout_ms)
+                    };
+                    let decision = match outcome {
+                        Ok(Some(value)) => UiDecision::Completed {
+                            request_id: request.request_id.clone(),
+                            outcome: Ok(value),
+                            event,
+                        },
+                        Ok(None) => UiDecision::Deferred {
+                            request_id: request.request_id.clone(),
+                            blocks_queue: self.workspaces.panel.agents.blocks_agent_queue(),
+                        },
+                        Err(error) => UiDecision::Completed {
+                            request_id: request.request_id.clone(),
+                            outcome: Err(error),
+                            event: None,
+                        },
+                    };
+                    let agents = &mut self.workspaces.panel.agents;
+                    if let Some(actor) = &agents.actor {
+                        if let Err(decision) = actor.decide(decision) {
+                            agents.pending_actor_decision = Some((generation, decision));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                RuntimeActorReply::Updated {
+                    generation,
+                    cursor,
+                    messages,
+                } if is_current_agent_actor_generation(
+                    self.workspaces.panel.agents.actor_generation,
+                    generation,
+                ) =>
+                {
+                    let agents = &mut self.workspaces.panel.agents;
+                    agents.cursor = agents.cursor.max(cursor);
+                    if let Some(messages) = messages {
+                        agents.messages = messages;
+                    }
+                    agents.error = agents.snapshot_warning.clone();
+                }
+                RuntimeActorReply::CompletionPersisted {
+                    generation,
+                    request_id,
+                } if is_current_agent_actor_generation(
+                    self.workspaces.panel.agents.actor_generation,
+                    generation,
+                ) =>
+                {
+                    self.workspaces
+                        .panel
+                        .agents
+                        .acknowledge_completion(&request_id);
+                }
+                RuntimeActorReply::CompletionRetrying {
+                    generation,
+                    request_id,
+                    error,
+                } if generation == self.workspaces.panel.agents.actor_generation => {
+                    self.workspaces.panel.agents.error = Some(format!(
+                        "La commande {request_id} attend son enregistrement : {error}"
+                    ));
+                }
+                RuntimeActorReply::Error { generation, error }
+                    if is_current_agent_actor_generation(
+                        self.workspaces.panel.agents.actor_generation,
+                        generation,
+                    ) =>
+                {
+                    self.workspaces.panel.agents.error = Some(error);
+                }
+                RuntimeActorReply::StartupFailed { generation, error }
+                    if is_current_agent_actor_generation(
+                        self.workspaces.panel.agents.actor_generation,
+                        generation,
+                    ) =>
+                {
+                    let agents = &mut self.workspaces.panel.agents;
+                    if agents.actor_shutdown_state == RuntimeActorShutdownState::Requested {
+                        agents.actor_shutdown_state =
+                            RuntimeActorShutdownState::Failed(error.clone());
+                        agents.actor_retry_at = None;
+                    } else {
+                        agents.error = Some(error);
+                        agents.actor_retry_at = Some(Instant::now() + Duration::from_secs(1));
+                    }
+                    agents.actor = None;
+                    actor_disconnected = true;
+                }
+                RuntimeActorReply::Stopped {
+                    generation,
+                    close_result,
+                } if is_current_agent_actor_generation(
+                    self.workspaces.panel.agents.actor_generation,
+                    generation,
+                ) =>
+                {
+                    let agents = &mut self.workspaces.panel.agents;
+                    agents.actor = None;
+                    agents.actor_retry_at = None;
+                    agents.actor_shutdown_command_sent = false;
+                    match close_result {
+                        Ok(()) => {
+                            agents.actor_shutdown_state = RuntimeActorShutdownState::Complete;
+                            self.request_application_close(ctx, false);
+                        }
+                        Err(error) => {
+                            agents.actor_shutdown_state =
+                                RuntimeActorShutdownState::Failed(error.clone());
+                            agents.error = Some(format!(
+                                "La session SQLite Agent n’a pas été fermée : {error}"
+                            ));
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if actor_disconnected {
+            return;
+        }
+        let agents = &mut self.workspaces.panel.agents;
+        if agents.actor.as_ref().is_some_and(|actor| {
+            actor
+                .try_recv()
+                .is_err_and(|error| error == std::sync::mpsc::TryRecvError::Disconnected)
+        }) {
+            agents.actor = None;
+            if agents.actor_shutdown_state == RuntimeActorShutdownState::Requested {
+                agents.actor_shutdown_state = RuntimeActorShutdownState::Failed(
+                    "Le worker Agent s’est arrêté sans confirmer la fermeture SQLite.".into(),
+                );
+                agents.actor_retry_at = None;
+                ctx.request_repaint();
+            } else {
+                agents.actor_retry_at = Some(Instant::now() + Duration::from_secs(1));
+            }
+        }
+        self.show_agent_runtime_shutdown_error(ctx);
+    }
+
+    fn show_agent_runtime_shutdown_error(&mut self, ctx: &egui::Context) {
+        let RuntimeActorShutdownState::Failed(error) =
+            &self.workspaces.panel.agents.actor_shutdown_state
+        else {
             return;
         };
-        let result = (|| -> Result<(), String> {
-            self.finish_agent_input(&mut session)?;
-            if let Some((request, outcome)) = self.workspaces.panel.agents.pending_completion.take()
-            {
-                if let Err(error) = session.store.complete(&request, outcome.clone()) {
-                    self.workspaces.panel.agents.pending_completion = Some((request, outcome));
-                    return Err(error);
-                }
-            }
-            for _ in 0..8 {
-                if self.workspaces.panel.agents.blocks_agent_queue() {
-                    break;
-                }
-                let Some((request, expires)) = session.store.take_next(&session.id)? else {
-                    break;
-                };
-                let remaining_timeout_ms = expires.saturating_sub(now_ms());
-                let outcome = if remaining_timeout_ms <= 0 {
-                    Err("Commande expirée avant traitement; aucune action effectuée.".into())
-                } else if request
-                    .expected_project_id
-                    .as_ref()
-                    .is_some_and(|id| id != &self.shell.project_id)
-                {
-                    Err(
-                        "Le contexte projet a changé depuis la demande; aucune action effectuée."
-                            .into(),
-                    )
-                } else {
-                    self.handle_agent_command(&session, &request, ctx, remaining_timeout_ms)
-                };
-                let outcome = match outcome {
-                    Ok(None) => continue,
-                    Ok(Some(value)) => Ok(value),
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = session.store.complete(&request, outcome.clone()) {
-                    self.workspaces.panel.agents.pending_completion = Some((request, outcome));
-                    return Err(error);
-                }
-            }
-            let state = self.agent_window_state();
-            if state != self.workspaces.panel.agents.last_state {
-                session.store.event(&session.id, "state.changed", &state)?;
-                self.workspaces.panel.agents.last_state = state.clone();
-            }
-            session.store.heartbeat(&session.id, &state)?;
-            let page = session
-                .store
-                .events(&session.id, self.workspaces.panel.agents.cursor)?;
-            if let Some(events) = page["events"].as_array() {
-                if events.iter().any(|event| {
-                    matches!(
-                        event["kind"].as_str(),
-                        Some("user.message" | "agent.message")
-                    )
-                }) {
-                    self.workspaces.panel.agents.messages = session.store.recent_messages()?;
-                }
-            }
-            self.workspaces.panel.agents.cursor = page["next_event_id"]
-                .as_i64()
-                .unwrap_or(self.workspaces.panel.agents.cursor);
-            Ok(())
-        })();
+        let error = error.clone();
+        let mut keep_open = false;
+        let mut close_anyway = false;
+        egui::Window::new("Fermeture du runtime Agent")
+            .id(egui::Id::new("agent-runtime-shutdown-error"))
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.heading("La session Agent n’a pas été fermée correctement");
+                ui.label("La cause est conservée ci-dessous. Vous pouvez rester dans l’application ou poursuivre la fermeture.");
+                ui.add_space(6.0);
+                ui.label(error);
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    keep_open = ui.button("Rester dans l’application").clicked();
+                    close_anyway = ui.button("Fermer quand même").clicked();
+                });
+            });
         let agents = &mut self.workspaces.panel.agents;
-        let runtime_error = result.err();
-        agents.error = runtime_error.or_else(|| agents.snapshot_warning.clone());
-        self.workspaces.panel.agents.session = Some(session);
+        if keep_open {
+            agents.actor_shutdown_state.stay_open();
+            agents.actor_shutdown_command_sent = false;
+            agents.actor_retry_at = None;
+            ctx.request_repaint();
+        } else if close_anyway {
+            agents.actor_shutdown_state.close_anyway();
+            self.request_application_close(ctx, false);
+        }
     }
 
     fn handle_agent_command(
         &mut self,
-        session: &Session,
         request: &Request,
         ctx: &egui::Context,
         remaining_timeout_ms: i64,
@@ -567,36 +819,69 @@ impl TrackContentApp {
                     "audio_tts" | "audio_tts_modal" => {
                         self.workspaces.editing_studio_ui.text_audio_compact_panel =
                             Some(super::app_state::TextAudioCompactPanel::Script);
-                        self.workspaces.editing_studio_ui.audio_tts_modal_open = true;
-                        if self.workspaces.editing_studio_ui.audio_tts_purpose.is_empty() {
-                            self.workspaces.editing_studio_ui.audio_tts_purpose = "audition".to_owned();
+                        super::editing_studio_audio_ui::open_tts_generation_modal(
+                            ctx,
+                            &mut self.workspaces.editing_studio_ui,
+                        );
+                        if self
+                            .workspaces
+                            .editing_studio_ui
+                            .audio_tts_purpose
+                            .is_empty()
+                        {
+                            self.workspaces.editing_studio_ui.audio_tts_purpose =
+                                "audition".to_owned();
                         }
                         if self.workspaces.editing_studio_ui.audio_tts_voice.is_empty() {
                             self.workspaces.editing_studio_ui.audio_tts_voice = "female".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_language = "auto".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_profile = "natural".to_owned();
+                            self.workspaces.editing_studio_ui.audio_tts_language = "fr".to_owned();
+                            self.workspaces.editing_studio_ui.audio_tts_profile =
+                                "natural".to_owned();
                         }
                         EditingStudioView::AudioWorkshop
                     }
                     "audio_tts_generate" => {
                         self.workspaces.editing_studio_ui.text_audio_compact_panel =
                             Some(super::app_state::TextAudioCompactPanel::Script);
-                        self.workspaces.editing_studio_ui.audio_tts_modal_open = true;
-                        if self.workspaces.editing_studio_ui.audio_tts_purpose.is_empty() {
-                            self.workspaces.editing_studio_ui.audio_tts_purpose = "audition".to_owned();
+                        super::editing_studio_audio_ui::open_tts_generation_modal(
+                            ctx,
+                            &mut self.workspaces.editing_studio_ui,
+                        );
+                        if self
+                            .workspaces
+                            .editing_studio_ui
+                            .audio_tts_purpose
+                            .is_empty()
+                        {
+                            self.workspaces.editing_studio_ui.audio_tts_purpose =
+                                "audition".to_owned();
                         }
                         if self.workspaces.editing_studio_ui.audio_tts_voice.is_empty() {
                             self.workspaces.editing_studio_ui.audio_tts_voice = "female".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_language = "auto".to_owned();
-                            self.workspaces.editing_studio_ui.audio_tts_profile = "natural".to_owned();
+                            self.workspaces.editing_studio_ui.audio_tts_language = "fr".to_owned();
+                            self.workspaces.editing_studio_ui.audio_tts_profile =
+                                "natural".to_owned();
                         }
-                        if self.workspaces.editing_studio_ui.audio_tts_text.trim().is_empty() {
+                        if self
+                            .workspaces
+                            .editing_studio_ui
+                            .audio_tts_text
+                            .trim()
+                            .is_empty()
+                        {
                             self.workspaces.editing_studio_ui.audio_tts_text =
-                                "Bonjour, ceci est un test d’audition.\nVoici le second paragraphe avec 123 pour vérifier la diction.".to_owned();
+                                "Bonjour, ceci est une audition. Elle sert à vérifier le timbre et la diction de la voix avant la narration complète.".to_owned();
                         }
                         let editor = &mut self.workspaces.editing_studio_ui;
+                        editor.audio_tts_purpose = "audition".to_owned();
                         editor.audio_tts_project_id = project.project_id.clone();
-                        editor.audio_tts_request_text = editor.audio_tts_text.clone();
+                        editor.audio_tts_request_text = editor.resolved_audio_tts_test_excerpt();
+                        editor.audio_tts_result_purpose = "audition".to_owned();
+                        if let Err(error) = editor.audio_tts_preview_player.close() {
+                            editor.audio_tts_preview_error = Some(error);
+                        }
+                        editor.audio_tts_preview_receiver = None;
+                        editor.audio_tts_preview_loading = false;
                         editor.audio_tts_request_path = None;
                         editor.audio_tts_request_id = None;
                         editor.audio_tts_request_sha256.clear();
@@ -610,12 +895,15 @@ impl TrackContentApp {
                         editor.audio_tts_result_approved = false;
                         editor.audio_tts_inserted_clip_id = None;
                         editor.audio_tts_preview_source_path = None;
+                        editor.audio_tts_preview_started = false;
+                        // Un nouveau résultat n'a pas encore été écouté : le contrôle
+                        // de validation ne doit pas apparaître armé.
+                        editor.audio_tts_preview_completed = false;
                         editor.audio_tts_prepare_requested = true;
                         EditingStudioView::AudioWorkshop
                     }
                     "audio_tts_approve" => {
                         let editor = &mut self.workspaces.editing_studio_ui;
-                        editor.audio_tts_preview_completed = true;
                         editor.audio_tts_approve_requested = true;
                         EditingStudioView::AudioWorkshop
                     }
@@ -636,11 +924,15 @@ impl TrackContentApp {
                         EditingStudioView::AudioWorkshop
                     }
                     "audio_tts_size_full" => {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1920.0, 1028.0)));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                            1920.0, 1028.0,
+                        )));
                         EditingStudioView::AudioWorkshop
                     }
                     "audio_tts_size_compact" => {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(980.0, 780.0)));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                            980.0, 780.0,
+                        )));
                         EditingStudioView::AudioWorkshop
                     }
                     voice_view if voice_view.starts_with("audio_tts_voice:") => {
@@ -648,10 +940,31 @@ impl TrackContentApp {
                         if crate::editing_studio::is_forbidden_voice(voice_name, "") {
                             return Err("Cette voix est interdite dans Track Content.".into());
                         }
+                        let editor = &mut self.workspaces.editing_studio_ui;
+                        if editor.audio_tts_voice != voice_name {
+                            if matches!(
+                                editor.audio_tts_status,
+                                super::app_state::AudioTtsStatus::Preflight
+                                    | super::app_state::AudioTtsStatus::Generating
+                            ) {
+                                return Err(
+                                    "Une demande TTS est en cours; attends sa fin avant de changer de voix.".into(),
+                                );
+                            }
+                            let had_result = editor.audio_tts_status
+                                == super::app_state::AudioTtsStatus::Ready
+                                || editor.audio_tts_result_path.is_some();
+                            editor.audio_tts_voice = voice_name.to_owned();
+                            if had_result {
+                                super::editing_studio_audio_ui::invalidate_tts_result(editor, true);
+                            }
+                        }
                         self.workspaces.editing_studio_ui.text_audio_compact_panel =
                             Some(super::app_state::TextAudioCompactPanel::Script);
-                        self.workspaces.editing_studio_ui.audio_tts_modal_open = true;
-                        self.workspaces.editing_studio_ui.audio_tts_voice = voice_name.to_owned();
+                        super::editing_studio_audio_ui::open_tts_generation_modal(
+                            ctx,
+                            &mut self.workspaces.editing_studio_ui,
+                        );
                         EditingStudioView::AudioWorkshop
                     }
                     "script_visuals" => EditingStudioView::ScriptVisuals,
@@ -1277,12 +1590,8 @@ impl TrackContentApp {
                 "deferred"
             }
             Command::Message {
-                text,
-                project_id,
-                links,
-                reveal: _,
+                text, reveal: _, ..
             } => {
-                session.store.event(&session.id,"agent.message",&json!({"message_id":request.request_id,"agent_id":request.agent_id,"text":text,"project_id":project_id,"links":links}))?;
                 self.shell.notice = Some(format!(
                     "{} : {}",
                     request.agent_id,
@@ -1402,15 +1711,20 @@ impl TrackContentApp {
         request: Request,
         outcome: Result<Value, String>,
     ) {
-        let Some(session) = self.workspaces.panel.agents.session.as_mut() else {
-            self.workspaces.panel.agents.pending_completion = Some((request, outcome));
-            return;
-        };
-        if let Err(error) = session.store.complete(&request, outcome.clone()) {
-            if self.workspaces.panel.agents.pending_completion.is_none() {
-                self.workspaces.panel.agents.pending_completion = Some((request, outcome));
-            }
-            self.workspaces.panel.agents.error = Some(error);
+        self.workspaces
+            .panel
+            .agents
+            .queue_completion(request, outcome);
+        if let Some(actor) = &self.workspaces.panel.agents.actor
+            && let Some((request, outcome)) =
+                self.workspaces.panel.agents.pending_completion.as_ref()
+        {
+            let state = self.agent_window_state();
+            let _ = actor.poll(
+                state,
+                self.workspaces.panel.agents.blocks_agent_queue(),
+                Some((request.clone(), outcome.clone())),
+            );
         }
     }
 
@@ -1821,10 +2135,10 @@ impl TrackContentApp {
             frame_times_us,
         } = request.command.clone()
         else {
-            self.workspaces.panel.agents.pending_completion = Some((
+            self.workspaces.panel.agents.queue_completion(
                 request,
                 Err("La demande différée n’est pas un preview Studio.".into()),
-            ));
+            );
             return;
         };
         let workspace = &mut self.workspaces.editing_studio;
@@ -1840,10 +2154,10 @@ impl TrackContentApp {
             || workspace.composition.saving
             || workspace.composition.loading
         {
-            self.workspaces.panel.agents.pending_completion = Some((
+            self.workspaces.panel.agents.queue_completion(
                 request,
                 Err("Le projet ou la révision a changé avant le preview; relis la composition puis réessaie.".into()),
-            ));
+            );
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
             return;
         }
@@ -1863,21 +2177,25 @@ impl TrackContentApp {
                     self.workspaces.pending_studio_return_after_render =
                         Some((project_id.clone(), composition_id.clone(), run_id.clone()));
                 }
-                self.workspaces.panel.agents.pending_completion = Some((
-                    request,
-                    Ok(json!({
-                        "disposition":"preview_started",
-                        "run_id":run_id,
-                        "project_id":project_id,
-                        "composition_id":composition_id,
-                        "revision":expected_revision,
-                        "report_path":report_path,
-                        "state":self.agent_window_state()
-                    })),
-                ));
+                let completion = Ok(json!({
+                    "disposition":"preview_started",
+                    "run_id":run_id,
+                    "project_id":project_id,
+                    "composition_id":composition_id,
+                    "revision":expected_revision,
+                    "report_path":report_path,
+                    "state":self.agent_window_state()
+                }));
+                self.workspaces
+                    .panel
+                    .agents
+                    .queue_completion(request, completion);
             }
             Err(error) => {
-                self.workspaces.panel.agents.pending_completion = Some((request, Err(error)));
+                self.workspaces
+                    .panel
+                    .agents
+                    .queue_completion(request, Err(error));
                 self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
             }
         }
@@ -1907,10 +2225,10 @@ impl TrackContentApp {
             frame_times_us,
         } = request.command.clone()
         else {
-            self.workspaces.panel.agents.pending_completion = Some((
+            self.workspaces.panel.agents.queue_completion(
                 request,
                 Err("La demande différée n’est pas un preview de proposition.".into()),
-            ));
+            );
             return;
         };
         let workspace = &mut self.workspaces.editing_studio;
@@ -1927,10 +2245,10 @@ impl TrackContentApp {
             || workspace.composition.loading
             || workspace.composition.media_import_pending()
         {
-            self.workspaces.panel.agents.pending_completion = Some((
+            self.workspaces.panel.agents.queue_completion(
                 request,
                 Err("Le projet ou la révision a changé avant le preview; relis la composition puis réessaie.".into()),
-            ));
+            );
             self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
             ctx.request_repaint();
             return;
@@ -1962,7 +2280,10 @@ impl TrackContentApp {
         let variant = match prepared {
             Ok(variant) => variant,
             Err(error) => {
-                self.workspaces.panel.agents.pending_completion = Some((request, Err(error)));
+                self.workspaces
+                    .panel
+                    .agents
+                    .queue_completion(request, Err(error));
                 self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
                 ctx.request_repaint();
                 return;
@@ -1976,23 +2297,23 @@ impl TrackContentApp {
         workspace.composition.proposal_preview_read_only = true;
         let Some(original) = workspace.composition.active.replace(variant) else {
             workspace.composition.proposal_preview_read_only = false;
-            self.workspaces.panel.agents.pending_completion = Some((
+            self.workspaces.panel.agents.queue_completion(
                 request,
                 Err("Montage absent avant le preview de la variante.".into()),
-            ));
+            );
             ctx.request_repaint();
             return;
         };
         if Instant::now() >= deadline {
             workspace.composition.active = Some(original);
             workspace.composition.proposal_preview_read_only = false;
-            self.workspaces.panel.agents.pending_completion = Some((
+            self.workspaces.panel.agents.queue_completion(
                 request,
                 Err(
                     "La demande de preview a expiré avant le démarrage; aucun rendu n’a été lancé."
                         .into(),
                 ),
-            ));
+            );
             ctx.request_repaint();
             return;
         }
@@ -2012,26 +2333,30 @@ impl TrackContentApp {
                     run_id: run_id.clone(),
                     original,
                 });
-                self.workspaces.panel.agents.pending_completion = Some((
-                    request,
-                    Ok(json!({
-                        "disposition": "preview_started",
-                        "run_id": run_id,
-                        "project_id": project_id,
-                        "composition_id": composition_id,
-                        "revision": expected_revision,
-                        "set_id": set_id,
-                        "proposal_id": proposal_id,
-                        "engine": engine_label,
-                        "report_path": report_path,
-                        "state": self.agent_window_state()
-                    })),
-                ));
+                let completion = Ok(json!({
+                    "disposition": "preview_started",
+                    "run_id": run_id,
+                    "project_id": project_id,
+                    "composition_id": composition_id,
+                    "revision": expected_revision,
+                    "set_id": set_id,
+                    "proposal_id": proposal_id,
+                    "engine": engine_label,
+                    "report_path": report_path,
+                    "state": self.agent_window_state()
+                }));
+                self.workspaces
+                    .panel
+                    .agents
+                    .queue_completion(request, completion);
             }
             Err(error) => {
                 workspace.composition.active = Some(original);
                 workspace.composition.proposal_preview_read_only = false;
-                self.workspaces.panel.agents.pending_completion = Some((request, Err(error)));
+                self.workspaces
+                    .panel
+                    .agents
+                    .queue_completion(request, Err(error));
                 self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
             }
         }
@@ -2067,15 +2392,9 @@ impl TrackContentApp {
             {
                 *stored = restored;
             }
-            self.workspaces
-                .editing_studio_ui
-                .creative_proposal_load_rx = None;
-            self.workspaces
-                .editing_studio_ui
-                .creative_proposal_loading = false;
-            self.workspaces
-                .editing_studio_ui
-                .creative_proposal_loaded = false;
+            self.workspaces.editing_studio_ui.creative_proposal_load_rx = None;
+            self.workspaces.editing_studio_ui.creative_proposal_loading = false;
+            self.workspaces.editing_studio_ui.creative_proposal_loaded = false;
             self.workspaces
                 .editing_studio_ui
                 .creative_proposal_load_attempted = false;
@@ -2092,8 +2411,10 @@ impl TrackContentApp {
 
     pub(super) fn cancel_deferred_studio_render(&mut self, error: String, ctx: &egui::Context) {
         if let Some(pending) = self.workspaces.pending_studio_preview.take() {
-            self.workspaces.panel.agents.pending_completion =
-                Some((pending.request, Err(error.clone())));
+            self.workspaces
+                .panel
+                .agents
+                .queue_completion(pending.request, Err(error.clone()));
         }
         if let Some(record) = self.workspaces.proposal_preview_restore.take() {
             self.restore_proposal_preview(record);
@@ -2129,13 +2450,13 @@ impl TrackContentApp {
     }
 
     fn fail_expired_deferred_studio_preview(&mut self, request: Request, ctx: &egui::Context) {
-        self.workspaces.panel.agents.pending_completion = Some((
+        self.workspaces.panel.agents.queue_completion(
             request,
             Err(
                 "La demande de preview a expiré avant le démarrage; aucun rendu n’a été lancé."
                     .into(),
             ),
-        ));
+        );
         let another_render_pending = self.workspaces.editing_studio.composition_render.running()
             || self
                 .workspaces
@@ -2187,13 +2508,35 @@ mod tests {
     use super::PendingStudioPreview;
     use super::{
         LegacyRenderGate, Screen, StudioRenderMode, acquire_canvas_renderer_lease,
-        authorize_canvas_renderer_lease, canvas_renderer_needed, legacy_render_gate,
-        legacy_render_should_return_to_studio, panel_is_visible, release_canvas_renderer_lease,
-        should_prepare_legacy_tools, studio_render_mode, take_expired_canvas_renderer_lease,
+        authorize_canvas_renderer_lease, canvas_renderer_needed, is_current_agent_actor_generation,
+        legacy_render_gate, legacy_render_should_return_to_studio, next_agent_actor_generation,
+        panel_is_visible, release_canvas_renderer_lease, should_prepare_legacy_tools,
+        studio_render_mode, take_expired_canvas_renderer_lease,
         take_expired_pending_studio_preview,
     };
     use crate::agent_runtime::contract::{Command, Request};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn restarted_agent_actor_rejects_replies_from_the_stopped_generation() {
+        let stopped_generation = 41;
+        let restarted_generation = next_agent_actor_generation(stopped_generation);
+
+        assert_eq!(restarted_generation, 42);
+        assert!(is_current_agent_actor_generation(
+            restarted_generation,
+            restarted_generation
+        ));
+        assert!(!is_current_agent_actor_generation(
+            restarted_generation,
+            stopped_generation
+        ));
+    }
+
+    #[test]
+    fn agent_actor_generation_wraps_without_reusing_the_zero_sentinel() {
+        assert_eq!(next_agent_actor_generation(u64::MAX), 1);
+    }
 
     #[test]
     fn panel_visibility_matches_screens_that_render_the_shared_panel() {

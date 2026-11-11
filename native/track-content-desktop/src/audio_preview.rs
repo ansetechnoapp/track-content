@@ -2,10 +2,16 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 const MAX_SOURCE_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: u64 = 320 * 1024 * 1024;
 const MAX_PREVIEW_DURATION_SECONDS: &str = "1800";
+const MAX_PREVIEW_PROCESS_DURATION: Duration = Duration::from_secs(300);
+const MAX_PREVIEW_DIAGNOSTIC_BYTES: usize = 64 * 1024;
+// WinMM truncates the playhead to whole milliseconds; allow only that final 1 ms.
+const PLAY_END_TOLERANCE_MS: u64 = 1;
 
 struct PcmWave {
     bytes: Vec<u8>,
@@ -106,6 +112,17 @@ fn read_pcm_wave(path: &Path) -> Result<PcmWave, String> {
     })
 }
 
+fn remove_preview_after_failure(path: &Path, error: String) -> String {
+    match std::fs::remove_file(path) {
+        Ok(()) => error,
+        Err(cleanup_error) if cleanup_error.kind() == std::io::ErrorKind::NotFound => error,
+        Err(cleanup_error) => format!(
+            "{error} Le fichier WAV temporaire {} n’a pas pu être supprimé : {cleanup_error}",
+            path.display()
+        ),
+    }
+}
+
 pub fn prepare_audio_preview_wave(path: &Path) -> Result<PreparedAudioPreview, String> {
     let canonical = path
         .canonicalize()
@@ -113,10 +130,11 @@ pub fn prepare_audio_preview_wave(path: &Path) -> Result<PreparedAudioPreview, S
     read_pcm_wave(&canonical).map(PreparedAudioPreview)
 }
 
-pub fn prepare_preview(
+pub fn prepare_preview_cancellable(
     source: &Path,
     expected_sha256: &str,
     ffmpeg: &Path,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<PathBuf, String> {
     let metadata = std::fs::metadata(source)
         .map_err(|error| format!("Impossible de lire les métadonnées audio : {error}"))?;
@@ -134,6 +152,9 @@ pub fn prepare_preview(
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
+        if cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Acquire)) {
+            return Err("La préparation de l’écoute audio a été annulée.".to_owned());
+        }
         let read = source_file
             .read(&mut buffer)
             .map_err(|error| format!("Impossible de vérifier l’audio Desktop : {error}"))?;
@@ -155,7 +176,7 @@ pub fn prepare_preview(
     let destination = cache_directory.join(format!("{}.wav", uuid::Uuid::new_v4()));
     let mut command = Command::new(ffmpeg);
     crate::worker::hide_background_console(&mut command);
-    let output = command
+    command
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-i"])
         .arg(source)
         .args([
@@ -172,26 +193,35 @@ pub fn prepare_preview(
             "wav",
         ])
         .arg(&destination)
-        .output()
-        .map_err(|error| {
-            format!("Impossible de lancer FFmpeg pour préparer l’écoute audio : {error}")
-        })?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = match crate::worker::run_media_command_cancellable(
+        &mut command,
+        MAX_PREVIEW_DIAGNOSTIC_BYTES,
+        MAX_PREVIEW_DIAGNOSTIC_BYTES,
+        MAX_PREVIEW_PROCESS_DURATION,
+        cancelled,
+    ) {
+        Ok(output) => output,
+        Err(error) => {
+            return Err(remove_preview_after_failure(&destination, error));
+        }
+    };
     if !output.status.success() {
-        let _ = std::fs::remove_file(&destination);
         let detail = String::from_utf8_lossy(&output.stderr);
         let detail = detail.trim();
-        return Err(if detail.is_empty() {
+        let error = if detail.is_empty() {
             "FFmpeg n’a pas pu convertir cet audio en aperçu lisible.".to_owned()
         } else {
             format!(
                 "FFmpeg n’a pas pu préparer l’écoute audio : {}",
                 detail.chars().take(800).collect::<String>()
             )
-        });
+        };
+        return Err(remove_preview_after_failure(&destination, error));
     }
     if let Err(error) = validate_wave_preview(&destination) {
-        let _ = std::fs::remove_file(&destination);
-        return Err(error);
+        return Err(remove_preview_after_failure(&destination, error));
     }
     Ok(destination)
 }
@@ -346,7 +376,10 @@ impl AudioPlayer {
         if self.opened {
             let session = self.session.as_mut().expect("open session");
             self.position_ms = wave_out::position_ms(session)?.min(self.duration_ms);
-            if self.playing && self.position_ms >= self.duration_ms {
+            if self.playing
+                && self.duration_ms > 0
+                && self.position_ms + PLAY_END_TOLERANCE_MS >= self.duration_ms
+            {
                 self.position_ms = self.duration_ms;
                 self.playing = false;
                 self.paused = false;

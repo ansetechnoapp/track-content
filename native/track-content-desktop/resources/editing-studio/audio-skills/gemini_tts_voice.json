@@ -1,0 +1,52 @@
+{
+  "id": "gemini_tts_voice",
+  "name_fr": "Voix Google Gemini (API ou page pilotée)",
+  "category_fr": "Sites & Voix",
+  "summary_fr": "Génère une voix off française avec les voix Gemini de Google, soit par l'API Gemini (clé AI Studio, free tier, sans moyen de paiement), soit en pilotant la page de démonstration Google Text-to-Speech dans le navigateur CEF embarqué, qui restitue le WAV produit par la page.",
+  "intent_fr": "Mettre à disposition les trente voix étoilées de Gemini et les consignes de style (Style instructions) quand l'utilisateur les demande explicitement, sans abonnement, sans carte bancaire et sans remplacer Edge TTS.",
+  "use_when_fr": "Demande explicite d'une voix Google/Gemini, besoin d'une consigne de style (calme, chuchotée, théâtrale) ou d'un timbre précis (Kore, Puck, Achernar…). Jamais comme repli après une panne Edge TTS.",
+  "files": {
+    "json": "gemini_tts_voice.json",
+    "md": "gemini_tts_voice.md"
+  },
+  "url": "https://cloud.google.com/text-to-speech",
+  "voices": {
+    "fr": {
+      "female": [
+        { "id": "Kore", "label": "Kore", "preferred": true },
+        { "id": "Leda", "label": "Leda", "preferred": false },
+        { "id": "Zephyr", "label": "Zephyr", "preferred": false },
+        { "id": "Aoede", "label": "Aoede", "preferred": false },
+        { "id": "Achernar", "label": "Achernar", "preferred": false },
+        { "id": "Callirrhoe", "label": "Callirrhoe", "preferred": false },
+        { "id": "Despina", "label": "Despina", "preferred": false },
+        { "id": "Erinome", "label": "Erinome", "preferred": false },
+        { "id": "Laomedeia", "label": "Laomedeia", "preferred": false },
+        { "id": "Pulcherrima", "label": "Pulcherrima", "preferred": false },
+        { "id": "Schedar", "label": "Schedar", "preferred": false },
+        { "id": "Sulafat", "label": "Sulafat", "preferred": false },
+        { "id": "Vindemiatrix", "label": "Vindemiatrix", "preferred": false }
+      ],
+      "male": [
+        { "id": "Puck", "label": "Puck", "preferred": true },
+        { "id": "Charon", "label": "Charon", "preferred": false },
+        { "id": "Fenrir", "label": "Fenrir", "preferred": false },
+        { "id": "Algieba", "label": "Algieba", "preferred": false },
+        { "id": "Alnilam", "label": "Alnilam", "preferred": false },
+        { "id": "Enceladus", "label": "Enceladus", "preferred": false },
+        { "id": "Iapetus", "label": "Iapetus", "preferred": false },
+        { "id": "Orus", "label": "Orus", "preferred": false },
+        { "id": "Rasalgethi", "label": "Rasalgethi", "preferred": false },
+        { "id": "Sadachbia", "label": "Sadachbia", "preferred": false },
+        { "id": "Sadaltager", "label": "Sadaltager", "preferred": false },
+        { "id": "Umbriel", "label": "Umbriel", "preferred": false },
+        { "id": "Zubenelgenubi", "label": "Zubenelgenubi", "preferred": false },
+        { "id": "Achird", "label": "Achird", "preferred": false },
+        { "id": "Algenib", "label": "Algenib", "preferred": false },
+        { "id": "Autonoe", "label": "Autonoe", "preferred": false },
+        { "id": "Gacrux", "label": "Gacrux", "preferred": false }
+      ]
+    }
+  },
+  "prompt_template_fr": "Applique le skill 'Voix Google Gemini (API ou page pilotée)' : lis d'abord .agents/skills/google-gemini-tts/SKILL.md et memory/agents/03-video-capcut-medias.md § Voix de synthèse. N'utilise Gemini que sur demande explicite de l'utilisateur pour une voix Google ou une consigne de style ; une panne Edge TTS n'est pas une autorisation et Edge reste le moteur par défaut. Vérifie que GEMINI_API_KEY existe dans l'environnement (clé AI Studio free tier, sans carte bancaire ; si le service réclame un paiement, arrêter et signaler, ne jamais contourner) et ne l'écris jamais dans un fichier, un journal ou un reçu. Signale avant l'envoi que le free tier autorise Google à réutiliser les entrées et sorties, avec relecture humaine possible, et recueille l'accord de l'utilisateur pour un script client non publié. Lance d'abord le précontrôle sans quota : audio.gemini-tts avec dryRun=true (en terminal, node tools/gemini-tts-runner.mjs --input <narration.txt> --output <voix-off.wav> --voice Kore --style \"calm and documentary\" --max-chars-per-chunk 600 --user-authorization demande-explicite --dry-run), relis le nombre de morceaux, puis relance sans --dry-run. La consigne de style s'écrit en anglais même pour un texte français. Contrôle le rapport (durationSeconds, bytes, sha256, wordCues: false attendu) et réécoute les coutures entre morceaux. Ce moteur ne fournit aucun repère mot par mot : ne le fais jamais passer par audio.tts-generate ni par l'audit des sous-titres Edge TTS, et annonce l'absence de SRT avant de générer. Importe ensuite le WAV par l'import officiel du Studio (onglet Médias / import_composition_asset, copie en assets\\{uuid}.wav avec SHA-256 et chemin absolu, jamais un chemin project/... ni relatif) sur la piste voix off de la composition. Seconde option, pour choisir une voix à l'oreille ou quand aucune clé n'est configurée : le pilote tools/gemini-tts-demo.mjs règle texte, style, modèle, langue et voix dans la page de démonstration Google (https://cloud.google.com/text-to-speech, dont la démo est l'iframe gstatic ouverte directement), clique SPEAK IT, attend l'état finished et écrit le WAV exposé par la page (ts-app.__data.audio.content.src, un data:audio/wav;base64) après vérification RIFF/WAVE ; lance-le d'abord avec --dry-run puis sans. La page plafonne à 4 000 octets de texte et 4 000 octets de consigne par requête. Un reCAPTCHA (shouldShowCaptcha) ou BROWSER_MANUAL_HANDOFF arrête le pilotage : laisse l'humain terminer dans la fenêtre Track Content, reprends browser-mode controlled, redécouvre les cibles et relance, sans jamais automatiser le défi. La démo est une page publique d'évaluation : ne pas y envoyer de script client non publié, et ne jamais employer l'endpoint texttospeech.googleapis.com qu'elle affiche (facturation requise, voix Gemini facturées)."
+}

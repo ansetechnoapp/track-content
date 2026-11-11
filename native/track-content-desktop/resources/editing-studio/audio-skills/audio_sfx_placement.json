@@ -9,5 +9,5 @@
     "json": "audio_sfx_placement.json",
     "md": "audio_sfx_placement.md"
   },
-  "prompt_template_fr": "Applique le skill 'Synchronisation d'effets sonores (SFX)' : sélectionne ou génère un effet sonore adapté (whoosh, impact doux ou clic graphique) et cale-le exactement au point d'entrée du passage ou de la transition sur la piste SFX, avec un gain calibré entre -16 dB et -22 dB FS."
+  "prompt_template_fr": "Applique le skill 'Synchronisation d'effets sonores (SFX)' : choisis un effet autorisé déjà disponible ou demandé, cale-le sur l'événement visuel observé et ajuste son niveau à l'écoute pour qu'il soutienne la voix. N'invente pas de média, de licence ou de valeur de gain; préserve le mix et les clips existants."
 }

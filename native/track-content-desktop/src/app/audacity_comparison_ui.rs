@@ -5,7 +5,7 @@ use eframe::egui;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
@@ -54,6 +54,7 @@ pub(super) struct AudacityComparisonState {
     selection: BTreeSet<String>,
     players: Vec<AudacityComparisonPlayer>,
     receiver: Option<Receiver<AudacityComparisonWorkerMessage>>,
+    cancel: Option<Arc<AtomicBool>>,
     loading: bool,
     error: Option<String>,
     cleanup_sender: Option<Sender<AudacityWavCleanupResult>>,
@@ -340,8 +341,11 @@ impl TrackContentApp {
         selected_refs.sort();
         let cleanup_sender = self.ensure_audacity_wav_cleanup_channel();
         let cleanup_pending = self.audacity.comparison.cleanup_pending.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
         let (sender, receiver) = mpsc::channel();
         self.audacity.comparison.receiver = Some(receiver);
+        self.audacity.comparison.cancel = Some(cancelled);
         self.audacity.comparison.loading = true;
         let spawn_result = std::thread::Builder::new()
             .name("audacity-comparison-preview".to_owned())
@@ -351,6 +355,9 @@ impl TrackContentApp {
                     let mut prepared: Vec<AudacityComparisonPreview> = Vec::new();
                     let mut total_preview_bytes = 0u64;
                     for (name, storage_ref, expected_sha256) in inputs {
+                        if worker_cancelled.load(Ordering::Acquire) {
+                            return Err("La préparation de la comparaison Audacity a été annulée.".to_owned());
+                        }
                         let source = local_desktop_artifact_path(&storage_ref)
                             .map_err(|error| format!("{name} : {error}"))?;
                         let metadata = std::fs::metadata(&source).map_err(|error| {
@@ -364,10 +371,11 @@ impl TrackContentApp {
                                 "Le fichier {name} doit être non vide et faire 32 Mio maximum."
                             ));
                         }
-                        let wav_path = crate::audio_preview::prepare_preview(
+                        let wav_path = crate::audio_preview::prepare_preview_cancellable(
                             &source,
                             &expected_sha256,
                             &ffmpeg,
+                            Some(&worker_cancelled),
                         )
                         .map_err(|error| format!("{name} : {error}"))?;
                         let mut preview = AudacityComparisonPreview {
@@ -403,6 +411,7 @@ impl TrackContentApp {
             });
         if let Err(error) = spawn_result {
             self.audacity.comparison.receiver = None;
+            self.audacity.comparison.cancel = None;
             self.audacity.comparison.loading = false;
             self.audacity.comparison.error = Some(format!(
                 "Impossible de démarrer la préparation de la comparaison Audacity : {error}"
@@ -461,6 +470,7 @@ impl TrackContentApp {
             match received {
                 Some(Ok(message)) => {
                     self.audacity.comparison.receiver = None;
+                    self.audacity.comparison.cancel = None;
                     self.audacity.comparison.loading = false;
                     let mut current_selection = self
                         .audacity
@@ -553,6 +563,7 @@ impl TrackContentApp {
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
                     self.audacity.comparison.receiver = None;
+                    self.audacity.comparison.cancel = None;
                     self.audacity.comparison.loading = false;
                     self.audacity.comparison.error = Some(
                         "La préparation de la comparaison Audacity s’est arrêtée sans résultat."
@@ -618,6 +629,9 @@ impl TrackContentApp {
     }
 
     pub(super) fn close_audacity_comparison(&mut self) {
+        if let Some(cancel) = self.audacity.comparison.cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
         self.audacity.comparison.generation = self.audacity.comparison.generation.wrapping_add(1);
         self.audacity.comparison.receiver = None;
         self.audacity.comparison.loading = false;

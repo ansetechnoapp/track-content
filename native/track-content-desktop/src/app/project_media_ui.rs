@@ -60,17 +60,63 @@ fn gallery_request_context_changed(
     current_project != requested_project || current_operation != requested_operation
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct GalleryLoadRequest {
+    generation: u64,
+    project_id: String,
+    operation_id: Option<String>,
+}
+
+fn next_gallery_generation(previous: u64) -> Option<u64> {
+    previous.checked_add(1)
+}
+
 fn defer_gallery_load_if_active(
     worker_active: bool,
-    pending_project: &mut Option<String>,
-    requested_project: String,
+    pending_request: &mut Option<GalleryLoadRequest>,
+    requested: GalleryLoadRequest,
 ) -> bool {
     if worker_active {
-        *pending_project = Some(requested_project);
+        *pending_request = Some(requested);
         true
     } else {
         false
     }
+}
+
+fn gallery_request_is_current(
+    request: &GalleryLoadRequest,
+    current_generation: u64,
+    pending: Option<&GalleryLoadRequest>,
+    current_project: &str,
+    current_operation: Option<&str>,
+) -> bool {
+    request.generation == current_generation
+        && pending.is_none()
+        && !gallery_request_context_changed(
+            current_project,
+            current_operation,
+            &request.project_id,
+            request.operation_id.as_deref(),
+        )
+}
+
+fn gallery_reply_is_current(
+    reply: &GalleryLoadRequest,
+    active: Option<&GalleryLoadRequest>,
+    pending: Option<&GalleryLoadRequest>,
+    current_generation: u64,
+    current_project: &str,
+    current_operation: Option<&str>,
+) -> bool {
+    active == Some(reply)
+        && gallery_request_is_current(
+            reply,
+            current_generation,
+            pending,
+            current_project,
+            current_operation,
+        )
 }
 
 impl TrackContentApp {
@@ -106,23 +152,52 @@ impl TrackContentApp {
     }
 
     fn start_project_media_gallery_load(&mut self, project_id: String) {
+        let Some(generation) = next_gallery_generation(self.project_catalog.gallery_generation)
+        else {
+            self.project_catalog.gallery_active_request = None;
+            self.project_catalog.gallery_pending_request = None;
+            self.project_catalog.gallery_error = Some(
+                "Le compteur de requêtes de la galerie a atteint sa limite. Redémarre l’application pour continuer."
+                    .to_owned(),
+            );
+            return;
+        };
+        self.project_catalog.gallery_generation = generation;
+        let request = GalleryLoadRequest {
+            generation,
+            project_id,
+            operation_id: self.project_catalog.gallery_operation_id.clone(),
+        };
         if defer_gallery_load_if_active(
             self.project_catalog.gallery_rx.is_some(),
-            &mut self.project_catalog.gallery_pending_project,
-            project_id.clone(),
+            &mut self.project_catalog.gallery_pending_request,
+            request.clone(),
         ) {
             return;
         }
-        self.project_catalog.gallery_pending_project = None;
-        if project_id.trim().is_empty() {
-            self.project_catalog.gallery_error =
-                Some("Choisis un projet pour ouvrir ses médias.".to_owned());
+        self.project_catalog.gallery_pending_request = None;
+        self.launch_project_media_gallery_load(request);
+    }
+
+    fn launch_project_media_gallery_load(&mut self, request: GalleryLoadRequest) {
+        if request.project_id.trim().is_empty() {
+            if gallery_request_is_current(
+                &request,
+                self.project_catalog.gallery_generation,
+                self.project_catalog.gallery_pending_request.as_ref(),
+                &self.project_catalog.gallery_project_id,
+                self.project_catalog.gallery_operation_id.as_deref(),
+            ) {
+                self.project_catalog.gallery_error =
+                    Some("Choisis un projet pour ouvrir ses médias.".to_owned());
+            }
             return;
         }
         let (sender, receiver) = mpsc::channel();
-        self.project_catalog.gallery_loading_project = project_id.clone();
+        self.project_catalog.gallery_active_request = Some(request.clone());
         self.project_catalog.gallery_rx = Some(receiver);
         self.project_catalog.gallery_error = None;
+        let project_id = request.project_id.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("project-media-gallery".to_owned())
             .spawn(move || {
@@ -130,9 +205,20 @@ impl TrackContentApp {
             })
         {
             self.project_catalog.gallery_rx = None;
-            self.project_catalog.gallery_error = Some(format!(
-                "Le worker de la galerie n’a pas pu démarrer : {error}"
-            ));
+            let request_is_current = gallery_reply_is_current(
+                &request,
+                self.project_catalog.gallery_active_request.as_ref(),
+                self.project_catalog.gallery_pending_request.as_ref(),
+                self.project_catalog.gallery_generation,
+                &self.project_catalog.gallery_project_id,
+                self.project_catalog.gallery_operation_id.as_deref(),
+            );
+            self.project_catalog.gallery_active_request = None;
+            if request_is_current {
+                self.project_catalog.gallery_error = Some(format!(
+                    "Le worker de la galerie n’a pas pu démarrer : {error}"
+                ));
+            }
         }
     }
 
@@ -141,11 +227,21 @@ impl TrackContentApp {
         let Some(receiver) = self.project_catalog.gallery_rx.take() else {
             return;
         };
+        let active_request = self.project_catalog.gallery_active_request.clone();
+        let pending_request = self.project_catalog.gallery_pending_request.clone();
+        let reply_is_current = active_request.as_ref().is_some_and(|request| {
+            gallery_reply_is_current(
+                request,
+                active_request.as_ref(),
+                pending_request.as_ref(),
+                self.project_catalog.gallery_generation,
+                &self.project_catalog.gallery_project_id,
+                self.project_catalog.gallery_operation_id.as_deref(),
+            )
+        });
         match receiver.try_recv() {
             Ok(Ok(data)) => {
-                if self.project_catalog.gallery_project_id
-                    == self.project_catalog.gallery_loading_project
-                {
+                if reply_is_current {
                     self.project_catalog.gallery_entries = data.entries;
                     self.project_catalog.gallery_operations = data.operations;
                     self.project_catalog.gallery_textures.clear();
@@ -153,25 +249,27 @@ impl TrackContentApp {
                 }
             }
             Ok(Err(error)) => {
-                if self.project_catalog.gallery_project_id
-                    == self.project_catalog.gallery_loading_project
-                {
+                if reply_is_current {
                     self.project_catalog.gallery_error = Some(error);
                 }
             }
             Err(mpsc::TryRecvError::Empty) => {
                 self.project_catalog.gallery_rx = Some(receiver);
                 ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                return;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.project_catalog.gallery_error = Some(
-                    "Le worker de la galerie s’est arrêté avant d’avoir fourni son résultat."
-                        .to_owned(),
-                );
+                if reply_is_current {
+                    self.project_catalog.gallery_error = Some(
+                        "Le worker de la galerie s’est arrêté avant d’avoir fourni son résultat."
+                            .to_owned(),
+                    );
+                }
             }
         }
-        if let Some(project_id) = self.project_catalog.gallery_pending_project.take() {
-            self.start_project_media_gallery_load(project_id);
+        self.project_catalog.gallery_active_request = None;
+        if let Some(request) = self.project_catalog.gallery_pending_request.take() {
+            self.launch_project_media_gallery_load(request);
         }
     }
 
@@ -308,7 +406,7 @@ impl TrackContentApp {
                 if ui.button("Fermer la galerie").clicked() {
                     self.project_catalog.gallery_project_id.clear();
                     self.project_catalog.gallery_operation_id = None;
-                    self.project_catalog.gallery_pending_project = None;
+                    self.project_catalog.gallery_pending_request = None;
                     self.project_catalog.gallery_action_error = None;
                 }
             });
@@ -317,6 +415,9 @@ impl TrackContentApp {
                 if ui.small_button("Voir tous les médias du projet").clicked() {
                     self.project_catalog.gallery_operation_id = None;
                     self.project_catalog.gallery_action_error = None;
+                    if self.project_catalog.gallery_rx.is_some() {
+                        self.start_project_media_gallery_load(project_id.clone());
+                    }
                 }
             }
             ui.add_space(6.0);
@@ -351,7 +452,7 @@ impl TrackContentApp {
                     });
             });
 
-            if !self.project_catalog.gallery_loading_project.is_empty()
+            if self.project_catalog.gallery_active_request.is_some()
                 && self.project_catalog.gallery_rx.is_some()
             {
                 ui.horizontal(|ui| {
@@ -513,6 +614,11 @@ impl TrackContentApp {
                 GalleryAction::Operation(operation_id) => {
                     self.project_catalog.gallery_operation_id = Some(operation_id);
                     self.project_catalog.gallery_action_error = None;
+                    if self.project_catalog.gallery_rx.is_some() {
+                        self.start_project_media_gallery_load(
+                            self.project_catalog.gallery_project_id.clone(),
+                        );
+                    }
                 }
             }
         }
@@ -951,23 +1057,39 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{defer_gallery_load_if_active, gallery_request_context_changed};
+    use super::{
+        GalleryLoadRequest, defer_gallery_load_if_active, gallery_reply_is_current,
+        gallery_request_context_changed, next_gallery_generation,
+    };
+
+    fn request(
+        generation: u64,
+        project_id: &str,
+        operation_id: Option<&str>,
+    ) -> GalleryLoadRequest {
+        GalleryLoadRequest {
+            generation,
+            project_id: project_id.to_owned(),
+            operation_id: operation_id.map(str::to_owned),
+        }
+    }
 
     #[test]
     fn overlapping_gallery_requests_keep_only_the_latest_project_queued() {
-        let mut pending = Some("project-before".to_owned());
+        let mut pending = Some(request(7, "project-before", None));
+        let latest = request(8, "project-latest", Some("operation-latest"));
         assert!(defer_gallery_load_if_active(
             true,
             &mut pending,
-            "project-latest".to_owned()
+            latest.clone()
         ));
-        assert_eq!(pending.as_deref(), Some("project-latest"));
+        assert_eq!(pending, Some(latest.clone()));
         assert!(!defer_gallery_load_if_active(
             false,
             &mut pending,
-            "project-now".to_owned()
+            request(9, "project-now", None)
         ));
-        assert_eq!(pending.as_deref(), Some("project-latest"));
+        assert_eq!(pending, Some(latest));
     }
 
     #[test]
@@ -990,5 +1112,83 @@ mod tests {
             "project-b",
             None
         ));
+    }
+
+    #[test]
+    fn gallery_generation_rejects_the_first_a_reply_after_a_to_b_to_a() {
+        let first_a = request(41, "project-a", Some("import-a"));
+        let mut pending = None;
+        assert!(defer_gallery_load_if_active(
+            true,
+            &mut pending,
+            request(42, "project-b", Some("import-b"))
+        ));
+        assert!(defer_gallery_load_if_active(
+            true,
+            &mut pending,
+            request(43, "project-a", Some("import-a"))
+        ));
+        let latest_a = pending.clone().unwrap();
+
+        assert!(!gallery_reply_is_current(
+            &first_a,
+            Some(&first_a),
+            Some(&latest_a),
+            latest_a.generation,
+            "project-a",
+            Some("import-a")
+        ));
+        assert!(gallery_reply_is_current(
+            &latest_a,
+            Some(&latest_a),
+            None,
+            latest_a.generation,
+            "project-a",
+            Some("import-a")
+        ));
+    }
+
+    #[test]
+    fn gallery_reply_requires_exact_project_and_import_context() {
+        let request = request(12, "project-a", Some("import-a"));
+        assert!(!gallery_reply_is_current(
+            &request,
+            Some(&request),
+            None,
+            request.generation + 1,
+            "project-a",
+            Some("import-a")
+        ));
+        assert!(!gallery_reply_is_current(
+            &request,
+            Some(&request),
+            None,
+            request.generation,
+            "project-a",
+            Some("import-b")
+        ));
+        assert!(!gallery_reply_is_current(
+            &request,
+            Some(&request),
+            None,
+            request.generation,
+            "project-b",
+            Some("import-a")
+        ));
+        assert!(!gallery_reply_is_current(
+            &request,
+            None,
+            None,
+            request.generation,
+            "project-a",
+            Some("import-a")
+        ));
+    }
+
+    #[test]
+    fn gallery_generation_increment_is_checked_and_monotonic() {
+        assert_eq!(next_gallery_generation(0), Some(1));
+        assert_eq!(next_gallery_generation(41), Some(42));
+        assert_eq!(next_gallery_generation(u64::MAX), None);
     }
 }

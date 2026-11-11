@@ -20,8 +20,8 @@ use crate::editing_studio::{
     AudioClipKind, Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage,
     ScriptVisualPlacement, ScriptVisualSource, ScriptVisualToken, ScriptVisualTransferProvenance,
     ScriptVisualTransferReconciliation, ScriptVisualTransferRequest, ScriptVisualVoiceReference,
-    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis, Workspace as StudioWorkspace,
-    cancel_script_visual_transfer_operation, char_slice, hash_file, inspect_media,
+    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis,
+    Workspace as StudioWorkspace, cancel_script_visual_transfer_operation, char_slice, hash_file,
     reconcile_script_visual_transfer_operation, resume_script_visual_transfer_operation,
     script_sha256, snap_script_visual_time_to_frame, sync_script_visual_document_with_composition,
     tokenize_script, transfer_script_visual_placement, undo_script_visual_transfer,
@@ -171,6 +171,41 @@ mod independent_timeline_zoom_tests {
         });
         assert_eq!(independent_timeline_end_seconds(&document, &[]), 600.0);
     }
+
+    #[test]
+    fn candidate_import_result_requires_the_current_project_and_generation() {
+        assert!(candidate_import_result_is_current(
+            "project-a",
+            9,
+            "project-a",
+            9
+        ));
+        assert!(!candidate_import_result_is_current(
+            "project-a",
+            11,
+            "project-a",
+            9
+        ));
+        assert!(!candidate_import_result_is_current(
+            "project-a",
+            9,
+            "project-b",
+            9
+        ));
+    }
+
+    #[test]
+    fn candidate_import_checks_cancellation_before_touching_the_path() {
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let error = build_local_candidate_cancellable(
+            Path::new("missing-media.mp4"),
+            Vec::new(),
+            &cancelled,
+        )
+        .err()
+        .expect("cancellation should stop candidate inspection");
+        assert!(error.contains("annulée"));
+    }
 }
 
 pub(super) fn script_visuals_ui(
@@ -189,6 +224,12 @@ pub(super) fn script_visuals_ui(
     {
         let state = &mut editor_ui.script_visuals;
         if state.project_id != project_id {
+            if let Some(cancelled) = &state.candidate_import_cancel {
+                if !cancelled.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    state.candidate_import_generation =
+                        state.candidate_import_generation.saturating_add(1);
+                }
+            }
             if !state.project_id.is_empty() && (state.dirty || busy_state(state)) {
                 let previous_project_id = state.project_id.clone();
                 if busy_state(state) {
@@ -226,7 +267,8 @@ pub(super) fn script_visuals_ui(
                         }
                         if let Some(doc) = state.document.as_mut() {
                             crate::editing_studio::sync_script_visual_document_with_composition(
-                                doc, composition,
+                                doc,
+                                composition,
                             );
                             state.dirty = true;
                             start_save(&project_id, state, ctx);
@@ -261,8 +303,7 @@ pub(super) fn script_visuals_ui(
 
     let state = &mut editor_ui.script_visuals;
     let view = &mut editor_ui.view;
-    let pending_open_composition_id =
-        &mut editor_ui.script_visuals_pending_open_composition_id;
+    let pending_open_composition_id = &mut editor_ui.script_visuals_pending_open_composition_id;
 
     if let Some(error) = state.error.as_deref() {
         ui.colored_label(ERROR, error);
@@ -391,18 +432,32 @@ fn render_empty_independent_timeline(ui: &mut egui::Ui) {
                         .color(TEXT),
                 );
                 ui.label(
-                    egui::RichText::new("· Indépendante : aucun impact sur le montage officiel avant validation")
-                        .small()
-                        .color(TEXT_MUTED),
+                    egui::RichText::new(
+                        "· Indépendante : aucun impact sur le montage officiel avant validation",
+                    )
+                    .small()
+                    .color(TEXT_MUTED),
                 );
             });
             ui.add_space(8.0);
 
             let tracks = [
-                ("1 · Passages", "Sera actif dès la création de votre premier passage de texte"),
-                ("2 · Voix repère", "Calé sur la piste voix importée ou temps personnalisés"),
-                ("3 · Visuels", "Affiche vos médias associés et leur plage temporelle"),
-                ("4 · À explorer", "Conserve vos idées conceptuelles et références en attente"),
+                (
+                    "1 · Passages",
+                    "Sera actif dès la création de votre premier passage de texte",
+                ),
+                (
+                    "2 · Voix repère",
+                    "Calé sur la piste voix importée ou temps personnalisés",
+                ),
+                (
+                    "3 · Visuels",
+                    "Affiche vos médias associés et leur plage temporelle",
+                ),
+                (
+                    "4 · À explorer",
+                    "Conserve vos idées conceptuelles et références en attente",
+                ),
             ];
 
             for (index, (label, desc)) in tracks.iter().enumerate() {
@@ -417,12 +472,7 @@ fn render_empty_independent_timeline(ui: &mut egui::Ui) {
                     .corner_radius(egui::CornerRadius::same(4))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(*label)
-                                    .color(TEXT)
-                                    .strong()
-                                    .small(),
-                            );
+                            ui.label(egui::RichText::new(*label).color(TEXT).strong().small());
                             ui.label(
                                 egui::RichText::new(format!("— {desc}"))
                                     .small()
@@ -1382,7 +1432,10 @@ fn render_passage_inspector(
         });
 
         // Cross-navigation button to edit in Texte workshop
-        if ui.button("✍ Éditer le titre / cinétique dans Texte").clicked() {
+        if ui
+            .button("✍ Éditer le titre / cinétique dans Texte")
+            .clicked()
+        {
             *view = EditingStudioView::TextAudioWorkshop;
         }
 
@@ -2504,10 +2557,7 @@ fn render_timeline_and_transfer(
     ui.add_space(6.0);
     let end_seconds = independent_timeline_end_seconds(&document, &state.compositions);
     let visible_plot_width = (ui.available_width() - 122.0 - 28.0).max(1.0);
-    let minimum_scale = independent_timeline_min_scale(
-        end_seconds,
-        visible_plot_width,
-    );
+    let minimum_scale = independent_timeline_min_scale(end_seconds, visible_plot_width);
     state.timeline_pixels_per_second = state
         .timeline_pixels_per_second
         .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
@@ -2570,21 +2620,24 @@ fn render_workbench_3columns(
         return;
     };
 
-    let total_w = ui.available_width();
     let total_h = ui.available_height();
     let needed_timeline_h = 272.0_f32;
     let workbench_h = (total_h - needed_timeline_h - 14.0).max(250.0);
 
     let col_spacing = 6.0;
-    let total_spacing = col_spacing * 2.0;
-    let col1_w = (total_w * 0.28).clamp(280.0, 420.0);
-    let col3_w = (total_w * 0.28).clamp(280.0, 420.0);
-    let col2_w = (total_w - col1_w - col3_w - total_spacing).max(280.0);
 
     egui::ScrollArea::vertical()
         .id_salt("workbench-3col-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            // A vertical ScrollArea can reserve width for its scrollbar. Measure
+            // the viewport here so the last column and timeline frame stay inside it.
+            let total_w = ui.available_width();
+            let total_spacing = col_spacing * 2.0;
+            let col1_w = (total_w * 0.28).clamp(280.0, 420.0);
+            let col3_w = (total_w * 0.28).clamp(280.0, 420.0);
+            let col2_w = (total_w - col1_w - col3_w - total_spacing).max(280.0);
+
             ui.allocate_ui_with_layout(
                 egui::vec2(total_w, workbench_h),
                 egui::Layout::left_to_right(egui::Align::Min),
@@ -2593,7 +2646,14 @@ fn render_workbench_3columns(
                         egui::vec2(col1_w, workbench_h),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            render_col1_script_passages(ui, state, &mut document, view, col1_w, workbench_h);
+                            render_col1_script_passages(
+                                ui,
+                                state,
+                                &mut document,
+                                view,
+                                col1_w,
+                                workbench_h,
+                            );
                         },
                     );
                     ui.add_space(col_spacing);
@@ -2601,7 +2661,15 @@ fn render_workbench_3columns(
                         egui::vec2(col2_w, workbench_h),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            render_col2_research_preview(ui, state, &mut document, sites_workspace, col2_w, workbench_h, ctx);
+                            render_col2_research_preview(
+                                ui,
+                                state,
+                                &mut document,
+                                sites_workspace,
+                                col2_w,
+                                workbench_h,
+                                ctx,
+                            );
                         },
                     );
                     ui.add_space(col_spacing);
@@ -2609,7 +2677,16 @@ fn render_workbench_3columns(
                         egui::vec2(col3_w, workbench_h),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            render_col3_inspector_transfer(ui, state, &mut document, col3_w, workbench_h, view, pending_open_composition_id, ctx);
+                            render_col3_inspector_transfer(
+                                ui,
+                                state,
+                                &mut document,
+                                col3_w,
+                                workbench_h,
+                                view,
+                                pending_open_composition_id,
+                                ctx,
+                            );
                         },
                     );
                 },
@@ -2652,10 +2729,8 @@ fn render_workbench_bottom_timeline(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let visible_plot_width = (ui.available_width() - 170.0).max(1.0);
-                    let minimum_scale = independent_timeline_min_scale(
-                        end_seconds,
-                        visible_plot_width,
-                    );
+                    let minimum_scale =
+                        independent_timeline_min_scale(end_seconds, visible_plot_width);
                     state.timeline_pixels_per_second = state
                         .timeline_pixels_per_second
                         .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
@@ -5429,6 +5504,14 @@ fn start_candidate_import(
     state: &mut ScriptVisualsUiState,
     ctx: &egui::Context,
 ) {
+    let Some(generation) = state.candidate_import_generation.checked_add(1) else {
+        state.error = Some(
+            "Le compteur de vérifications médias a atteint sa limite; redémarre l’application pour continuer."
+                .to_owned(),
+        );
+        return;
+    };
+    state.candidate_import_generation = generation;
     let project_id = project_id.to_owned();
     let expected_kind = replace_candidate_id.as_deref().and_then(|candidate_id| {
         state
@@ -5438,24 +5521,32 @@ fn start_candidate_import(
             .map(|candidate| candidate.kind)
     });
     let (tx, rx) = mpsc::channel();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_cancelled = std::sync::Arc::clone(&cancelled);
     state.candidate_import_rx = Some(rx);
+    state.candidate_import_cancel = Some(cancelled);
     let spawn = thread::Builder::new()
         .name("studio-script-visuals-candidate".into())
         .spawn(move || {
-            let result = build_local_candidate(&path, passage_ids).and_then(|candidate| {
-                if expected_kind.is_some_and(|expected| expected != candidate.kind) {
-                    return Err("Choisis un média du même type que le fichier à remplacer.".into());
-                }
-                Ok(candidate)
-            });
+            let result = build_local_candidate_cancellable(&path, passage_ids, &worker_cancelled)
+                .and_then(|candidate| {
+                    if expected_kind.is_some_and(|expected| expected != candidate.kind) {
+                        return Err(
+                            "Choisis un média du même type que le fichier à remplacer.".into()
+                        );
+                    }
+                    Ok(candidate)
+                });
             let _ = tx.send(ScriptVisualCandidateImportMessage {
                 project_id,
+                generation,
                 replace_candidate_id,
                 result,
             });
         });
     if let Err(error) = spawn {
         state.candidate_import_rx = None;
+        state.candidate_import_cancel = None;
         state.error = Some(format!(
             "Impossible de vérifier le fichier candidat : {error}"
         ));
@@ -5463,10 +5554,14 @@ fn start_candidate_import(
     ctx.request_repaint_after(Duration::from_millis(100));
 }
 
-fn build_local_candidate(
+fn build_local_candidate_cancellable(
     path: &Path,
     passage_ids: Vec<String>,
+    cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<ScriptVisualCandidate, String> {
+    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("La vérification du média a été annulée.".to_owned());
+    }
     let path = path
         .canonicalize()
         .map_err(|error| format!("Le fichier sélectionné est inaccessible : {error}"))?;
@@ -5483,14 +5578,14 @@ fn build_local_candidate(
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let media_sha256 = crate::editing_studio::hash_file(&path)?;
+    let media_sha256 = crate::editing_studio::hash_file_cancellable(&path, cancelled)?;
     let (kind, duration_us, width, height, fps_num, fps_den, description) = match extension.as_str()
     {
         "jpg" | "jpeg" | "png" | "webp" => {
             (VisualCandidateKind::Image, 0, 0, 0, 0, 1, String::new())
         }
         "mp4" => {
-            let (info, _) = inspect_media(&path)?;
+            let (info, _) = crate::editing_studio::inspect_media_cancellable(&path, cancelled)?;
             (
                 VisualCandidateKind::Video,
                 (info.duration_seconds * 1_000_000.0)
@@ -5551,6 +5646,15 @@ fn build_local_candidate(
         media_fps_den: fps_den,
         passage_ids,
     })
+}
+
+fn candidate_import_result_is_current(
+    active_project_id: &str,
+    active_generation: u64,
+    reply_project_id: &str,
+    reply_generation: u64,
+) -> bool {
+    active_project_id == reply_project_id && active_generation == reply_generation
 }
 
 fn start_transfer(
@@ -5819,57 +5923,67 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
     }
     if let Some(result) = poll_receiver(&state.candidate_import_rx) {
         state.candidate_import_rx = None;
+        state.candidate_import_cancel = None;
         match result {
-            Ok(message) if message.project_id == project_id => match message.result {
-                Ok(mut candidate) => {
-                    if let Some(document) = state.document.as_mut() {
-                        if let Some(replace_candidate_id) = message.replace_candidate_id {
-                            if let Some(index) = document
-                                .candidates
-                                .iter()
-                                .position(|existing| existing.candidate_id == replace_candidate_id)
-                            {
-                                let previous = document.candidates[index].clone();
-                                let unchanged_content = previous
-                                    .media_sha256
-                                    .eq_ignore_ascii_case(&candidate.media_sha256);
-                                candidate.candidate_id = previous.candidate_id.clone();
-                                candidate.passage_ids = previous.passage_ids.clone();
-                                candidate.query = previous.query.clone();
-                                candidate.title = previous.title.clone();
-                                candidate.description = previous.description.clone();
-                                if unchanged_content {
-                                    candidate.source_url = previous.source_url;
-                                    candidate.provider = previous.provider;
-                                    candidate.creator = previous.creator;
-                                    candidate.license = previous.license;
-                                    candidate.credit = previous.credit;
-                                    candidate.declared_use = previous.declared_use;
-                                }
-                                document.candidates[index] = candidate.clone();
-                                state.notice = Some(if unchanged_content {
-                                    "Le fichier a été retrouvé; son empreinte et son aperçu ont été revérifiés.".into()
+            Ok(message)
+                if candidate_import_result_is_current(
+                    &project_id,
+                    state.candidate_import_generation,
+                    &message.project_id,
+                    message.generation,
+                ) =>
+            {
+                match message.result {
+                    Ok(mut candidate) => {
+                        if let Some(document) = state.document.as_mut() {
+                            if let Some(replace_candidate_id) = message.replace_candidate_id {
+                                if let Some(index) =
+                                    document.candidates.iter().position(|existing| {
+                                        existing.candidate_id == replace_candidate_id
+                                    })
+                                {
+                                    let previous = document.candidates[index].clone();
+                                    let unchanged_content = previous
+                                        .media_sha256
+                                        .eq_ignore_ascii_case(&candidate.media_sha256);
+                                    candidate.candidate_id = previous.candidate_id.clone();
+                                    candidate.passage_ids = previous.passage_ids.clone();
+                                    candidate.query = previous.query.clone();
+                                    candidate.title = previous.title.clone();
+                                    candidate.description = previous.description.clone();
+                                    if unchanged_content {
+                                        candidate.source_url = previous.source_url;
+                                        candidate.provider = previous.provider;
+                                        candidate.creator = previous.creator;
+                                        candidate.license = previous.license;
+                                        candidate.credit = previous.credit;
+                                        candidate.declared_use = previous.declared_use;
+                                    }
+                                    document.candidates[index] = candidate.clone();
+                                    state.notice = Some(if unchanged_content {
+                                        "Le fichier a été retrouvé; son empreinte et son aperçu ont été revérifiés.".into()
+                                    } else {
+                                        "Le média a été remplacé. Le titre et les notes sont conservés; vérifie la correspondance et redéclare les droits avant transfert.".into()
+                                    });
                                 } else {
-                                    "Le média a été remplacé. Le titre et les notes sont conservés; vérifie la correspondance et redéclare les droits avant transfert.".into()
-                                });
+                                    state.error = Some(
+                                        "Le candidat à remplacer n’existe plus dans ce document."
+                                            .into(),
+                                    );
+                                    return;
+                                }
                             } else {
-                                state.error = Some(
-                                    "Le candidat à remplacer n’existe plus dans ce document."
-                                        .into(),
-                                );
-                                return;
+                                document.candidates.push(candidate.clone());
+                                state.notice = Some("Le média local a été fingerprinté. Complète sa licence et son usage avant le transfert.".into());
                             }
-                        } else {
-                            document.candidates.push(candidate.clone());
-                            state.notice = Some("Le média local a été fingerprinté. Complète sa licence et son usage avant le transfert.".into());
+                            state.selected_candidate_id = Some(candidate.candidate_id.clone());
+                            mark_dirty(state);
+                            state.error = None;
                         }
-                        state.selected_candidate_id = Some(candidate.candidate_id.clone());
-                        mark_dirty(state);
-                        state.error = None;
                     }
+                    Err(error) => state.error = Some(error),
                 }
-                Err(error) => state.error = Some(error),
-            },
+            }
             Ok(_) => {}
             Err(error) => {
                 state.error = Some(format!(

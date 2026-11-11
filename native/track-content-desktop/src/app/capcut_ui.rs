@@ -19,6 +19,7 @@ const CAPCUT_PREVIEW_IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const CAPCUT_PREVIEW_IMAGE_MAX_PIXELS: u64 = 24_000_000;
 const CAPCUT_TEMPLATE_JSON_MAX_BYTES: u64 = 1024 * 1024;
 const CAPCUT_CUT_NOTES_JSON_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const CAPCUT_IO_QUEUE_MAX_JOBS: usize = 64;
 
 pub(super) type CapCutIoPayload = Box<dyn Any + Send>;
 type CapCutIoWork = Arc<dyn Fn() -> Result<CapCutIoPayload, String> + Send + Sync>;
@@ -131,6 +132,7 @@ pub(super) struct CapCutIoState {
     queued: VecDeque<PendingCapCutIo>,
     dialog: Option<PendingCapCutDialog>,
     dialog_error: Option<String>,
+    queue_error: Option<String>,
 }
 
 impl Default for CapCutIoState {
@@ -144,6 +146,7 @@ impl Default for CapCutIoState {
             queued: VecDeque::new(),
             dialog: None,
             dialog_error: None,
+            queue_error: None,
         }
     }
 }
@@ -154,6 +157,18 @@ impl CapCutIoState {
             self.project_id = project_id.to_owned();
             self.draft_id = draft_id.to_owned();
             self.generation = self.generation.wrapping_add(1).max(1);
+            self.queue_error = None;
+            let generation = self.generation;
+            if self.pending.as_ref().is_some_and(|pending| {
+                pending.generation != generation
+                    && capcut_operation_is_read_only(&pending.operation)
+            }) {
+                self.pending.take();
+            }
+            self.queued.retain(|pending| {
+                pending.generation == generation
+                    || !capcut_operation_is_read_only(&pending.operation)
+            });
         }
     }
 
@@ -161,6 +176,22 @@ impl CapCutIoState {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         id
+    }
+
+    fn release_stale_read_failure(&mut self, id: u64, current: bool, operation: &str) -> bool {
+        if current || !capcut_operation_is_read_only(operation) {
+            return false;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.id == id)
+        {
+            self.pending.take();
+            true
+        } else {
+            false
+        }
     }
 
     fn retain_failure(&mut self, id: u64, error: String) {
@@ -176,6 +207,7 @@ impl TrackContentApp {
         self.capcut
             .io
             .bind_context(&self.shell.project_id, &self.shell.draft_id);
+        self.start_next_capcut_io_attempt();
     }
 
     pub(super) fn queue_capcut_io<F>(
@@ -192,6 +224,7 @@ impl TrackContentApp {
         self.capcut
             .io
             .bind_context(&self.shell.project_id, &self.shell.draft_id);
+        self.start_next_capcut_io_attempt();
         let generation = self.capcut.io.generation;
         let coalesce = matches!(
             operation.as_str(),
@@ -219,6 +252,16 @@ impl TrackContentApp {
             return true;
         }
         let id = self.capcut.io.next_job();
+        if !capcut_io_queue_can_accept(
+            self.capcut.io.pending.is_some(),
+            self.capcut.io.queued.len(),
+        ) {
+            self.capcut.io.queue_error = Some(format!(
+                "La file CapCut est pleine (maximum {CAPCUT_IO_QUEUE_MAX_JOBS} opérations). Attends la fin des opérations en cours, puis relance l’action."
+            ));
+            return false;
+        }
+        self.capcut.io.queue_error = None;
         let job = PendingCapCutIo {
             id,
             project_id,
@@ -463,7 +506,15 @@ impl TrackContentApp {
                     .is_some_and(|pending| pending.generation == reply.generation);
                 match reply.result {
                     Err(error) => {
-                        self.capcut.io.retain_failure(reply.id, error);
+                        if self.capcut.io.release_stale_read_failure(
+                            reply.id,
+                            current,
+                            &reply.operation,
+                        ) {
+                            self.start_next_capcut_io_attempt();
+                        } else {
+                            self.capcut.io.retain_failure(reply.id, error);
+                        }
                     }
                     Ok(payload) => {
                         self.capcut.io.pending.take().expect("pending vérifié");
@@ -755,7 +806,13 @@ impl TrackContentApp {
             .as_ref()
             .map(|dialog| (dialog.intent.label(), dialog.project_id.clone()));
         let dialog_error = self.capcut.io.dialog_error.clone();
-        if pending.is_none() && dialog.is_none() && dialog_error.is_none() && queued_count == 0 {
+        let queue_error = self.capcut.io.queue_error.clone();
+        if pending.is_none()
+            && dialog.is_none()
+            && dialog_error.is_none()
+            && queue_error.is_none()
+            && queued_count == 0
+        {
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -787,6 +844,9 @@ impl TrackContentApp {
                 ));
             }
             if let Some(error) = dialog_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if let Some(error) = queue_error {
                 ui.colored_label(crate::ui_theme::error(ui), error);
             }
             if queued_count > 0 {
@@ -825,7 +885,7 @@ impl TrackContentApp {
             self.capcut.audit_error = Some("Audit bloqué : le draftId lié et les titres Studio/CapCut doivent correspondre exactement.".to_owned());
             return;
         }
-        let Some(bridge) = &self.scripts.bridge else {
+        let Some(_bridge) = &self.scripts.bridge else {
             self.capcut.audit_error =
                 Some("Le moteur local des adaptateurs CapCut n’est pas disponible.".to_owned());
             return;
@@ -839,26 +899,32 @@ impl TrackContentApp {
         self.capcut.audit_notice = None;
         self.capcut.audit_loading = true;
         self.capcut.audit_started_at = Some(Instant::now());
-        self.capcut.audit_requested_context = Some(context);
-        if let Err(error) = bridge.send(json!({
-            "id": "capcut.audit",
-            "command": "capcut.audit",
-            "project_id": project.project_id,
-            "draft_id": draft_id,
-            "project_title": project.title,
-        })) {
+        self.capcut.audit_requested_context = Some(context.clone());
+        if !self.send_script_request(
+            "capcut.audit",
+            "capcut.audit",
+            json!({
+                "project_id": project.project_id,
+                "draft_id": draft_id,
+                "project_title": project.title,
+            }),
+        ) {
             let duration_ms = self
                 .capcut
                 .audit_started_at
                 .take()
                 .map(|started| started.elapsed().as_millis().min(i64::MAX as u128) as i64)
                 .unwrap_or_default();
-            let context = self.capcut.audit_requested_context.take();
             self.capcut.audit_loading = false;
+            self.capcut.audit_requested_context = None;
+            let error = self
+                .capcut
+                .audit_error
+                .clone()
+                .or_else(|| self.shell.error.clone())
+                .unwrap_or_else(|| "Impossible d’envoyer la demande d’audit CapCut.".to_owned());
             self.capcut.audit_error = Some(error.clone());
-            if let Some(context) = context {
-                self.record_capcut_audit_failure(&context, &error, duration_ms);
-            }
+            self.record_capcut_audit_failure(&context, &error, duration_ms);
         }
     }
 
@@ -2598,6 +2664,24 @@ fn capcut_io_reply_is_current(
         && reply.generation == generation
 }
 
+fn capcut_operation_is_read_only(operation: &str) -> bool {
+    matches!(
+        operation,
+        "capcut.templates.loaded"
+            | "capcut.preview.textures"
+            | "motion.draft.loaded"
+            | "motion.manifest.read"
+    )
+}
+
+fn capcut_io_queue_can_accept(has_pending: bool, queued: usize) -> bool {
+    if has_pending {
+        queued + 1 < CAPCUT_IO_QUEUE_MAX_JOBS
+    } else {
+        true
+    }
+}
+
 fn read_capcut_setting_text_bounded(
     database: &Database,
     key: &str,
@@ -2793,21 +2877,141 @@ pub(super) fn write_capcut_file_idempotent(
 }
 
 fn write_capcut_export_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file = std::fs::File::create(path)
-        .map_err(|error| format!("Impossible de créer le fichier d’export CapCut : {error}"))?;
-    file.write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|error| format!("Écriture durable du fichier d’export CapCut échouée : {error}"))
+    write_capcut_export_file_with(path, bytes, |file, bytes| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })
+}
+
+fn write_capcut_export_file_with(
+    path: &std::path::Path,
+    bytes: &[u8],
+    write_and_sync: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let parent = path.parent().ok_or_else(|| {
+        format!(
+            "Le dossier parent du fichier d’export CapCut est absent : {}",
+            path.display()
+        )
+    })?;
+    let filename = path.file_name().ok_or_else(|| {
+        format!(
+            "Le nom du fichier d’export CapCut est absent : {}",
+            path.display()
+        )
+    })?;
+    let temporary = parent.join(format!(
+        ".{}.{}.tmp",
+        filename.to_string_lossy(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| format!("Impossible de préparer l’export CapCut : {error}"))?;
+    if let Err(error) = write_and_sync(&mut file, bytes) {
+        drop(file);
+        let cleanup = std::fs::remove_file(&temporary);
+        return Err(match cleanup {
+            Ok(()) => format!("Écriture durable du fichier d’export CapCut échouée : {error}"),
+            Err(cleanup_error) => format!(
+                "Écriture durable du fichier d’export CapCut échouée : {error}; le fichier temporaire n’a pas pu être supprimé : {cleanup_error}"
+            ),
+        });
+    }
+    drop(file);
+    replace_capcut_export_file(&temporary, path).map_err(|error| {
+        let cleanup = std::fs::remove_file(&temporary);
+        match cleanup {
+            Ok(()) => format!("Publication atomique de l’export CapCut échouée : {error}"),
+            Err(cleanup_error) => format!(
+                "Publication atomique de l’export CapCut échouée : {error}; le fichier temporaire n’a pas pu être supprimé : {cleanup_error}"
+            ),
+        }
+    })
+}
+
+#[cfg(windows)]
+fn replace_capcut_export_file(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    unsafe extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+
+    fn encode_path(path: &std::path::Path) -> std::io::Result<Vec<u16>> {
+        let parent = path.parent().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "Dossier parent absent.")
+        })?;
+        let filename = path.file_name().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "Nom de fichier absent.")
+        })?;
+        let resolved = parent.canonicalize()?.join(filename);
+        let mut encoded: Vec<u16> = resolved.as_os_str().encode_wide().collect();
+        if encoded.contains(&0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Chemin de fichier contenant un caractère NUL.",
+            ));
+        }
+        encoded.push(0);
+        Ok(encoded)
+    }
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    let source = encode_path(source)?;
+    let destination = encode_path(destination)?;
+    // SAFETY: Both paths are NUL-terminated UTF-16 buffers kept alive for this call.
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_capcut_export_file(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::rename(source, destination)
 }
 
 #[cfg(test)]
 mod capcut_io_tests {
     use super::{
-        CapCutDialogReply, CapCutIoReply, CapCutIoState, PendingCapCutDialog, PendingCapCutIo,
-        capcut_dialog_reply_is_current, capcut_dialog_reply_matches, capcut_io_reply_is_current,
-        capcut_io_reply_matches, write_capcut_export_file, write_capcut_file_idempotent,
+        CAPCUT_IO_QUEUE_MAX_JOBS, CapCutDialogReply, CapCutIoReply, CapCutIoState,
+        PendingCapCutDialog, PendingCapCutIo, capcut_dialog_reply_is_current,
+        capcut_dialog_reply_matches, capcut_io_queue_can_accept, capcut_io_reply_is_current,
+        capcut_io_reply_matches, write_capcut_export_file, write_capcut_export_file_with,
+        write_capcut_file_idempotent,
     };
+    use std::io::Write;
     use std::sync::Arc;
+
+    fn job(id: u64, generation: u64, operation: &str) -> PendingCapCutIo {
+        PendingCapCutIo {
+            id,
+            project_id: "project-a".to_owned(),
+            generation,
+            operation: operation.to_owned(),
+            work: Arc::new(|| -> Result<super::CapCutIoPayload, String> { Ok(Box::new(())) }),
+            receiver: None,
+            error: None,
+        }
+    }
 
     #[test]
     fn project_binding_advances_generation_only_when_project_changes() {
@@ -2919,6 +3123,61 @@ mod capcut_io_tests {
     }
 
     #[test]
+    fn changing_context_releases_queued_reads_and_keeps_mutations() {
+        let mut state = CapCutIoState::default();
+        state.bind_context("project-a", "draft-a");
+        state.pending = Some(job(1, state.generation, "capcut.audit.saved"));
+        state
+            .queued
+            .push_back(job(2, state.generation, "capcut.preview.textures"));
+        state
+            .queued
+            .push_back(job(3, state.generation, "capcut.notes.saved"));
+
+        state.bind_context("project-b", "draft-b");
+
+        assert_eq!(state.queued.len(), 1);
+        assert_eq!(state.queued.front().unwrap().id, 3);
+    }
+
+    #[test]
+    fn switching_projects_releases_stale_read_and_accepts_the_new_read() {
+        let mut state = CapCutIoState::default();
+        state.bind_context("project-a", "draft-a");
+        let old_generation = state.generation;
+        state.pending = Some(job(1, old_generation, "capcut.preview.textures"));
+        state.bind_context("project-b", "draft-b");
+
+        assert!(state.pending.is_none());
+        state.pending = Some(job(2, state.generation, "capcut.preview.textures"));
+        let late_error = CapCutIoReply {
+            id: 1,
+            project_id: "project-a".to_owned(),
+            generation: old_generation,
+            operation: "capcut.preview.textures".to_owned(),
+            result: Err("old read failed".to_owned()),
+        };
+        assert!(!super::capcut_io_reply_matches(
+            state.pending.as_ref().unwrap(),
+            &late_error
+        ));
+        assert!(!state.release_stale_read_failure(99, false, "capcut.preview.textures"));
+    }
+
+    #[test]
+    fn capcut_io_queue_has_a_fixed_total_capacity() {
+        assert!(capcut_io_queue_can_accept(false, 0));
+        assert!(capcut_io_queue_can_accept(
+            true,
+            CAPCUT_IO_QUEUE_MAX_JOBS - 2
+        ));
+        assert!(!capcut_io_queue_can_accept(
+            true,
+            CAPCUT_IO_QUEUE_MAX_JOBS - 1
+        ));
+    }
+
+    #[test]
     fn durable_file_write_accepts_same_bytes_on_retry_and_rejects_conflicts() {
         let directory =
             std::env::temp_dir().join(format!("track-content-capcut-{}", uuid::Uuid::new_v4()));
@@ -2941,6 +3200,32 @@ mod capcut_io_tests {
         std::fs::write(&path, b"previous content").unwrap();
         write_capcut_export_file(&path, b"new report").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new report");
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn failed_export_write_or_sync_preserves_previous_destination() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-capcut-export-failure-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("report.json");
+        let previous = b"previous report";
+        std::fs::write(&path, previous).unwrap();
+
+        let write_failure = write_capcut_export_file_with(&path, b"replacement", |_, _| {
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert!(write_failure.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), previous);
+
+        let sync_failure = write_capcut_export_file_with(&path, b"replacement", |file, bytes| {
+            file.write_all(bytes)?;
+            Err(std::io::Error::other("injected sync failure"))
+        });
+        assert!(sync_failure.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), previous);
         let _ = std::fs::remove_dir_all(directory);
     }
 }

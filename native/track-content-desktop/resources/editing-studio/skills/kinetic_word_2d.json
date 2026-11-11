@@ -9,5 +9,5 @@
     "json": "kinetic_word_2d.json",
     "md": "kinetic_word_2d.md"
   },
-  "prompt_template_fr": "Applique le skill motion design 'Mot cinétique 2D' sur le passage sélectionné. Propose 2 variations dans les partitions de la timeline (Partition A et Partition B)."
+  "prompt_template_fr": "Applique le skill motion design 'Mot cinétique 2D' sur le passage sélectionné et crée une proposition éditable. Préserve les textes approuvés; ne remplace un clip que si demandé ou si un doublon est confirmé. Ajoute une variante seulement si elle est demandée ou utile à une comparaison."
 }

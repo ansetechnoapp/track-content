@@ -31,8 +31,11 @@ const WORKER_TICK: Duration = Duration::from_millis(75);
 const MAX_COMMANDS_PER_TICK: usize = 32;
 const MAX_IMPORT_RETRIES: u8 = 3;
 const MAX_IMPORT_ATTEMPTS: u8 = MAX_IMPORT_RETRIES + 1;
+// Audio extensions must stay a subset of what `media_import::media_format`
+// can verify from a file header, or the download lands but never imports.
 const MEDIA_EXTENSIONS: &[&str] = &[
-    "avif", "bmp", "gif", "jpeg", "jpg", "m4v", "mkv", "mov", "mp4", "png", "webm", "webp", "zip",
+    "avif", "bmp", "gif", "jpeg", "jpg", "m4v", "mkv", "mov", "mp3", "mp4", "ogg", "png", "wav",
+    "webm", "webp", "zip",
 ];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1400,9 +1403,9 @@ mod tests {
     }
 
     #[test]
-    fn manual_filename_accepts_supported_image_and_video_downloads() {
+    fn manual_filename_accepts_supported_media_downloads() {
         let id = uuid::Uuid::new_v4();
-        for extension in ["png", "webp", "mp4", "webm", "zip"] {
+        for extension in ["png", "webp", "mp4", "webm", "zip", "wav", "mp3", "ogg"] {
             let filename = format!("flow-{}-fixture.{extension}", id.simple());
             assert!(parse_download_filename(&filename).is_some(), "{filename}");
         }

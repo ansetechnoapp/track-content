@@ -9,5 +9,5 @@
     "json": "split_screen_title.json",
     "md": "split_screen_title.md"
   },
-  "prompt_template_fr": "Applique le skill motion design 'Titre cinématique' pour le titre de cette section. Réalise 2 propositions de style en Partition A et B."
+  "prompt_template_fr": "Applique le skill motion design 'Titre cinématique' pour le titre de cette section et crée une proposition éditable. Préserve les textes approuvés; ne remplace un clip que si demandé ou si un doublon est confirmé. Ajoute une variante seulement si elle est demandée ou utile à une comparaison."
 }

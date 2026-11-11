@@ -1,5 +1,31 @@
 # Maquettes de Track Content Desktop
 
+## Filtre discret des catégories Skills — 11 novembre 2026
+
+[Capture utilisateur, état courant compilé, trois maquettes et spécification](montage-video-skill-category-filter-2026-11-11/README.md) : remplacer les filtres multi-lignes de **Montage vidéo → Skills** par un seul filtre **Catégorie**, et atténuer les catégories sur les cartes de ce catalogue.
+
+## Parcours commun du Studio — 11 novembre 2026
+
+[Diagnostic et proposition fonctionnelle provisoire](studio-shared-workflow-2026-11-11/README.md) : points d'entrée script, audio et rushes; distinction des textes; ateliers sur une même composition; limites actuelles du bac à sable Visuels. Analyse documentaire, sans maquette approuvée ni modification UI. Capture live demandée mais échouée par timeout; captures utilisateur sans build identifié.
+
+> Décision du 10 novembre 2026 : l’écran natif **Voix · Nettoyage et narration** est supprimé définitivement. Les maquettes Voix antérieures sont des archives et ne doivent pas être reprises. La génération TTS décrite dans l’atelier **Audio / Montage vidéo** est un parcours distinct.
+
+## Menu d’actions des cartes Skills — 10 novembre 2026
+
+[Capture utilisateur, comparaison au renderer commun, maquette ouverte et implémentation](skills-card-overflow-2026-11-10/README.md) : **Copier** reste direct; la fiche, les informations, la modification et la suppression passent dans une liste nommée derrière **⋮** sur chaque carte.
+
+## Atelier Audio compact — aperçu initial et timeline toujours visible — 10–11 novembre 2026
+
+[Capture live, comparaison Montage vidéo, maquette déterministe et contrat d’implémentation](studio-audio-compact-timeline-2026-11-10/README.md) : conserver les panneaux compacts Audio au-dessus d’une timeline à quatre pistes toujours visible; ouvrir **Aperçu** si aucun panneau n’a déjà été choisi.
+
+## Correction du bord droit de la timeline Audio — 10 novembre 2026
+
+[Captures utilisateur, maquette et contrat de correction](studio-audio-timeline-right-edge-2026-11-10/README.md) : le viewport Audio commence après les libellés fixes, occupe toute la largeur disponible et défile jusqu'à la fin du contenu.
+
+## Studio Audio — cartes de sources et séparation des panneaux — 10 novembre 2026
+
+[Capture utilisateur, proposition pré-code et implémentation](studio-audio-panel-spacing-2026-11-10/README.md) : cartes audio plus aérées et panneaux du mode bureau séparés par des marges visibles. Le code est modifié; l’identité du build de la capture n’a pas pu être confirmée et le build post-changement reste à faire.
+
 ## Multi-sélection Timeline, Lisibilité des actions de piste et Suppression de piste — 6 novembre 2026
 
 [Captures utilisateur, recherche standards industrie, maquette fidèle et spécification](studio-timeline-multi-selection-2026-11-06/README.md) : multi-sélection dans la timeline (Ctrl + Clic, Shift + Clic, déplacement groupé synchronisé, suppression/scission groupée), inspecteur en lot homogène pour clips texte (protection du contenu textuel individuel, harmonisation par lot de taille, couleur, alignement, gras et position avec annulation unifiée), lisibilité du menu « Actions de la piste » avec jetons de contraste Studio, et suppression directe de la piste avec tous ses clips en cascade (annulable via Ctrl + Z).
@@ -859,3 +885,11 @@ La [maquette, le parcours implémenté et les limites de validation](opentoonz-s
 ## Studio de montage — retrait de la rangée globale — 6 novembre 2026
 
 La [fiche, la proposition pré-code et les captures diagnostiques post-build](studio-workspace-strip-cleanup-2026-11-06/README.md) masquent la rangée d’onglets globale dans le Studio Windows. Elles consignent aussi le bouton de partage retiré de l’Inspecteur de **Montage vidéo**, les vérifications compactes, le retour des onglets sur l’Accueil et les limites liées à la capture utilisateur.
+
+## Studio Audio — unification du parcours TTS — 10 novembre 2026
+
+La [fiche d’analyse, les quatre états de maquette et les limites de vérification](audio-tts-generation-2026-11-09/README.md#9-unification-du-parcours-tts--demande-du-10-novembre-2026) remplacent les deux étapes visibles par un formulaire unique : texte complet, extrait de test facultatif, choix de voix et réglages partagés. Les validations distinctes sont conservées; une audition approuvée débloque la narration complète, qui doit être écoutée et approuvée avant insertion. Le résultat d’un test vocal est explicitement exclu de l’insertion timeline.
+
+## Studio de montage — retrait confirmé de la rangée globale — 11 novembre 2026
+
+La demande actuelle remplace le rétablissement de navigation du 8 novembre : masquer seulement la rangée **Studio de montage / Accueil agents / Navigateur / +** sur Windows quand le Studio est actif. La barre de titre et son menu **Affichage**, les panneaux locaux et la rangée globale hors Studio restent. La décision, la comparaison avec la capture live, la maquette ciblée et les contrôles attendus sont consignés dans [la fiche de suivi](studio-workspace-strip-cleanup-2026-11-06/README.md#suivi--demande-confirmée-du-11-novembre-2026).

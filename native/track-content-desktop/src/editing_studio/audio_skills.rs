@@ -2,11 +2,6 @@ use serde::Deserialize;
 
 use super::text_motion_templates::MotionSkillItem;
 
-const SKILL_VOICEBOOKING_VOICEOVER_JSON: &str =
-    include_str!("../../resources/editing-studio/audio-skills/voicebooking_voiceover.json");
-const SKILL_VOICEBOOKING_VOICEOVER_MD: &str =
-    include_str!("../../resources/editing-studio/audio-skills/voicebooking_voiceover.md");
-
 const SKILL_AUDIO_DUCKING_AUTO_JSON: &str =
     include_str!("../../resources/editing-studio/audio-skills/audio_ducking_auto.json");
 const SKILL_AUDIO_DUCKING_AUTO_MD: &str =
@@ -27,10 +22,10 @@ const SKILL_AUDIO_NORMALIZATION_LUFS_JSON: &str =
 const SKILL_AUDIO_NORMALIZATION_LUFS_MD: &str =
     include_str!("../../resources/editing-studio/audio-skills/audio_normalization_lufs.md");
 
-const SKILL_AUDIO_EXPRESSIVE_TAGS_JSON: &str =
-    include_str!("../../resources/editing-studio/audio-skills/audio_expressive_tags.json");
-const SKILL_AUDIO_EXPRESSIVE_TAGS_MD: &str =
-    include_str!("../../resources/editing-studio/audio-skills/audio_expressive_tags.md");
+const SKILL_GEMINI_TTS_VOICE_JSON: &str =
+    include_str!("../../resources/editing-studio/audio-skills/gemini_tts_voice.json");
+const SKILL_GEMINI_TTS_VOICE_MD: &str =
+    include_str!("../../resources/editing-studio/audio-skills/gemini_tts_voice.md");
 
 #[derive(Deserialize)]
 struct RawSkillJson {
@@ -46,10 +41,10 @@ struct RawSkillJson {
 pub(crate) fn audio_skills_catalog() -> Vec<MotionSkillItem> {
     let embedded = [
         (
-            SKILL_VOICEBOOKING_VOICEOVER_JSON,
-            SKILL_VOICEBOOKING_VOICEOVER_MD,
-            "voicebooking_voiceover.json",
-            "voicebooking_voiceover.md",
+            SKILL_GEMINI_TTS_VOICE_JSON,
+            SKILL_GEMINI_TTS_VOICE_MD,
+            "gemini_tts_voice.json",
+            "gemini_tts_voice.md",
         ),
         (
             SKILL_AUDIO_DUCKING_AUTO_JSON,
@@ -75,12 +70,6 @@ pub(crate) fn audio_skills_catalog() -> Vec<MotionSkillItem> {
             "audio_normalization_lufs.json",
             "audio_normalization_lufs.md",
         ),
-        (
-            SKILL_AUDIO_EXPRESSIVE_TAGS_JSON,
-            SKILL_AUDIO_EXPRESSIVE_TAGS_MD,
-            "audio_expressive_tags.json",
-            "audio_expressive_tags.md",
-        ),
     ];
     let mut skills = Vec::new();
     for (json_str, md_str, json_name, md_name) in embedded {
@@ -96,6 +85,7 @@ pub(crate) fn audio_skills_catalog() -> Vec<MotionSkillItem> {
                 markdown_guide: md_str.to_string(),
                 json_filename: json_name.to_string(),
                 md_filename: md_name.to_string(),
+                is_user_managed: false,
             });
         }
     }
@@ -124,6 +114,7 @@ pub(crate) fn audio_skills_catalog() -> Vec<MotionSkillItem> {
                             markdown_guide: md_content,
                             json_filename: format!("{stem}.json"),
                             md_filename: format!("{stem}.md"),
+                            is_user_managed: false,
                         });
                     }
                 }
@@ -140,15 +131,16 @@ mod audio_skills_tests {
     #[test]
     fn audio_skills_catalog_loads_all_skills() {
         let skills = audio_skills_catalog();
-        assert_eq!(skills.len(), 6);
+        assert_eq!(skills.len(), 5);
 
         let ids: Vec<&str> = skills.iter().map(|s| s.id.as_str()).collect();
-        assert!(ids.contains(&"voicebooking_voiceover"));
+        assert!(ids.contains(&"gemini_tts_voice"));
         assert!(ids.contains(&"audio_ducking_auto"));
         assert!(ids.contains(&"audio_silence_cleaner"));
         assert!(ids.contains(&"audio_sfx_placement"));
         assert!(ids.contains(&"audio_normalization_lufs"));
-        assert!(ids.contains(&"audio_expressive_tags"));
+        assert!(!ids.contains(&"voicebooking_voiceover"));
+        assert!(!ids.contains(&"audio_expressive_tags"));
 
         for s in &skills {
             assert!(!s.name_fr.is_empty());
@@ -157,13 +149,5 @@ mod audio_skills_tests {
             assert!(!s.prompt_template_fr.is_empty());
             assert!(!s.markdown_guide.is_empty());
         }
-
-        let voicebooking = skills
-            .iter()
-            .find(|s| s.id == "voicebooking_voiceover")
-            .unwrap();
-        assert!(voicebooking.markdown_guide.contains("VoiceBooking"));
-        assert!(voicebooking.markdown_guide.to_lowercase().contains("guy"));
-        assert!(voicebooking.markdown_guide.to_lowercase().contains("lucile"));
     }
 }

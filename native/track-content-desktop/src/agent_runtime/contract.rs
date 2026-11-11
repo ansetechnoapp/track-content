@@ -291,7 +291,8 @@ impl Request {
                         | "audio_tts_insert"
                         | "audio_tts_close"
                         | "script_visuals"
-                ) && !view.starts_with("audio_tts_voice:") {
+                ) && !view.starts_with("audio_tts_voice:")
+                {
                     return Err("Vue Studio inconnue : design, frame, video, montage_video, timeline, text_audio, text_audio_workbench, audio_workbench, audio_tts ou script_visuals.".into());
                 }
             }

@@ -39,6 +39,7 @@ pub(super) fn audio_sources_panel(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     width: f32,
+    roomier_cards: bool,
 ) {
     let active_tab: AudioLeftTab = if editor_ui.audio_skills_open {
         AudioLeftTab::Skills
@@ -81,9 +82,16 @@ pub(super) fn audio_sources_panel(
                         .frame(false),
                     );
                     let y = resp.rect.bottom() + 1.0;
-                    let color = if selected { ACCENT } else { egui::Color32::TRANSPARENT };
+                    let color = if selected {
+                        ACCENT
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
                     ui.painter().line_segment(
-                        [egui::pos2(resp.rect.left(), y), egui::pos2(resp.rect.right(), y)],
+                        [
+                            egui::pos2(resp.rect.left(), y),
+                            egui::pos2(resp.rect.right(), y),
+                        ],
                         egui::Stroke::new(2.0, color),
                     );
                     if resp.clicked() && active_tab != tab {
@@ -106,7 +114,7 @@ pub(super) fn audio_sources_panel(
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             render_tts_button(ui, editor_ui);
-                            audio_sources_list(ui, ctx, workspace);
+                            audio_sources_list(ui, ctx, workspace, roomier_cards);
                         });
                 }
                 AudioLeftTab::ScriptCues => {
@@ -142,10 +150,10 @@ fn render_tts_button(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
         .stroke(egui::Stroke::new(1.0, ACCENT)),
     );
     if tts_resp.clicked() {
-        editor_ui.audio_tts_modal_open = true;
+        super::open_tts_generation_modal(ui.ctx(), editor_ui);
         if editor_ui.audio_tts_voice.is_empty() {
             editor_ui.audio_tts_voice = "female".to_owned();
-            editor_ui.audio_tts_language = "auto".to_owned();
+            editor_ui.audio_tts_language = "fr".to_owned();
             editor_ui.audio_tts_profile = "natural".to_owned();
         }
     }
@@ -158,6 +166,7 @@ fn audio_sources_list(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    roomier_cards: bool,
 ) {
     let clips = workspace
         .composition
@@ -236,8 +245,10 @@ fn audio_sources_list(
         .count();
 
     let filter_id = egui::Id::new("audio-source-filter");
-    let mut filter: SourceFilter =
-        ui.data_mut(|d| d.get_temp::<SourceFilter>(filter_id).unwrap_or(SourceFilter::All));
+    let mut filter: SourceFilter = ui.data_mut(|d| {
+        d.get_temp::<SourceFilter>(filter_id)
+            .unwrap_or(SourceFilter::All)
+    });
 
     // Build filter labels with live counters (owned Strings, no leak).
     let filter_labels = [
@@ -309,13 +320,21 @@ fn audio_sources_list(
     }
 
     // ── Sort ─────────────────────────────────────────────────────────────
-    let sort: SortOption = ui
-        .data_mut(|d| d.get_temp::<SortOption>(egui::Id::new("audio-sort")).unwrap_or(SortOption::Name));
+    let sort: SortOption = ui.data_mut(|d| {
+        d.get_temp::<SortOption>(egui::Id::new("audio-sort"))
+            .unwrap_or(SortOption::Name)
+    });
     match sort {
         SortOption::Name => {
             filtered.sort_by(|a, b| {
-                let na = asset_names.get(&a.asset_id).map(|s| s.as_str()).unwrap_or("");
-                let nb = asset_names.get(&b.asset_id).map(|s| s.as_str()).unwrap_or("");
+                let na = asset_names
+                    .get(&a.asset_id)
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+                let nb = asset_names
+                    .get(&b.asset_id)
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
                 na.cmp(nb)
             });
         }
@@ -323,16 +342,21 @@ fn audio_sources_list(
             filtered.sort_by_key(|c| c.duration_us);
         }
         SortOption::Type => {
-            filtered.sort_by(|a, b| {
-                a.kind.label().cmp(b.kind.label())
-            });
+            filtered.sort_by(|a, b| a.kind.label().cmp(b.kind.label()));
         }
     }
 
     // ── Render clip cards ────────────────────────────────────────────────
     for clip in &filtered {
-        clip_card(ui, workspace, clip, &asset_names, &ducking_clip_ids);
-        ui.add_space(3.0);
+        clip_card(
+            ui,
+            workspace,
+            clip,
+            &asset_names,
+            &ducking_clip_ids,
+            roomier_cards,
+        );
+        ui.add_space(if roomier_cards { 6.0 } else { 3.0 });
     }
 }
 
@@ -344,6 +368,7 @@ fn clip_card(
     clip: &crate::editing_studio::AudioClip,
     asset_names: &std::collections::BTreeMap<String, String>,
     ducking_clip_ids: &std::collections::BTreeSet<String>,
+    roomier_cards: bool,
 ) {
     let is_selected = workspace.composition.selected_clip_id.as_deref() == Some(&clip.clip_id);
     let kind_label = clip.kind.label();
@@ -354,7 +379,11 @@ fn clip_card(
     };
     let duration_s = clip.duration_us as f64 / 1_000_000.0;
     let has_ducking = ducking_clip_ids.contains(&clip.clip_id);
-    let card_color = if is_selected { PANEL_HEADER } else { PANEL_RAISED };
+    let card_color = if is_selected {
+        PANEL_HEADER
+    } else {
+        PANEL_RAISED
+    };
     let border = if is_selected { ACCENT } else { SEPARATOR };
     let card_id = egui::Id::new(("audio-clip-card", clip.clip_id.as_str()));
     // Zone de clic réservée avant les boutons : egui donne le click au dernier widget enregistré sur la même zone.
@@ -368,7 +397,11 @@ fn clip_card(
         .fill(card_color)
         .stroke(egui::Stroke::new(1.0, border))
         .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(6, 4))
+        .inner_margin(if roomier_cards {
+            egui::Margin::symmetric(10, 6)
+        } else {
+            egui::Margin::symmetric(6, 4)
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
 
@@ -525,9 +558,7 @@ fn clip_actions_menu(
 
         // Supprimer
         if ui.button("Supprimer").clicked() {
-            workspace
-                .composition
-                .snapshot_undo_coalesced("clip-delete");
+            workspace.composition.snapshot_undo_coalesced("clip-delete");
             let id = clip_id.clone();
             if let Some(comp) = workspace.composition.active.as_mut() {
                 comp.audio_clips.retain(|c| c.clip_id != id);
@@ -543,8 +574,10 @@ fn clip_actions_menu(
 
 fn sort_dropdown(ui: &mut egui::Ui) {
     let sort_id = egui::Id::new("audio-sort");
-    let mut sort: SortOption =
-        ui.data_mut(|d| d.get_temp::<SortOption>(sort_id).unwrap_or(SortOption::Name));
+    let mut sort: SortOption = ui.data_mut(|d| {
+        d.get_temp::<SortOption>(sort_id)
+            .unwrap_or(SortOption::Name)
+    });
 
     let label = match sort {
         SortOption::Name => "Nom",
@@ -586,10 +619,14 @@ fn audio_script_cues(
     );
     ui.add_space(4.0);
     for passage in &passages {
-        let is_selected = editor_ui.text_audio_selected_passage.as_deref()
-            == Some(&passage.passage_id);
+        let is_selected =
+            editor_ui.text_audio_selected_passage.as_deref() == Some(&passage.passage_id);
         let border = if is_selected { ACCENT } else { SEPARATOR };
-        let fill = if is_selected { PANEL_HEADER } else { PANEL_RAISED };
+        let fill = if is_selected {
+            PANEL_HEADER
+        } else {
+            PANEL_RAISED
+        };
         let card_id = egui::Id::new(("audio-cue-card", passage.passage_id.as_str()));
         // Zone de clic réservée avant le bouton « Ancrer un SFX » : egui donne le click au dernier widget enregistré.
         ui.interact(
@@ -617,17 +654,14 @@ fn audio_script_cues(
                             .color(TEXT_MUTED),
                     );
                     ui.label(
-                        egui::RichText::new(
-                            passage.text.chars().take(40).collect::<String>(),
-                        )
-                        .small()
-                        .color(TEXT),
+                        egui::RichText::new(passage.text.chars().take(40).collect::<String>())
+                            .small()
+                            .color(TEXT),
                     );
                 });
                 if is_selected {
                     if ui.small_button("+ Ancrer un SFX ici").clicked() {
-                        editor_ui.view =
-                            super::super::app_state::EditingStudioView::AudioWorkshop;
+                        editor_ui.view = super::super::app_state::EditingStudioView::AudioWorkshop;
                     }
                 }
             });

@@ -1,4 +1,5 @@
 use super::{
+    RuntimeActorShutdownState,
     contract::{Command, Request, validate_url},
     store::Store,
 };
@@ -24,6 +25,25 @@ fn request(id: &str, session: &str) -> Request {
             destination: "home".into(),
         },
     }
+}
+
+#[test]
+fn application_close_waits_for_the_actor_and_requires_a_choice_after_failure() {
+    let mut state = RuntimeActorShutdownState::Running;
+    assert!(!state.prepare_close(true));
+    assert_eq!(state, RuntimeActorShutdownState::Requested);
+    assert!(!state.prepare_close(true));
+
+    state = RuntimeActorShutdownState::Failed("close failed".into());
+    assert!(!state.prepare_close(false));
+    state.stay_open();
+    assert_eq!(state, RuntimeActorShutdownState::Running);
+
+    assert!(!state.prepare_close(true));
+    state = RuntimeActorShutdownState::Failed("close failed".into());
+    state.close_anyway();
+    assert_eq!(state, RuntimeActorShutdownState::AllowClose);
+    assert!(state.prepare_close(true));
 }
 
 #[test]

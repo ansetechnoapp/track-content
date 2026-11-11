@@ -44,10 +44,7 @@ pub(super) fn labeled_slider(
         let available = ui.available_width();
         let slider_w = (available - 110.0).max(60.0);
         ui.spacing_mut().slider_width = slider_w;
-        let response = ui.add(
-            egui::Slider::new(value, range)
-                .show_value(false),
-        );
+        let response = ui.add(egui::Slider::new(value, range).show_value(false));
         if response.changed() {
             changed = true;
         }
@@ -63,11 +60,7 @@ pub(super) fn labeled_slider(
     changed
 }
 
-pub(super) fn db_slider(
-    ui: &mut egui::Ui,
-    label: &str,
-    linear_gain: &mut f32,
-) -> bool {
+pub(super) fn db_slider(ui: &mut egui::Ui, label: &str, linear_gain: &mut f32) -> bool {
     let mut db = if *linear_gain > 0.0001 {
         20.0 * linear_gain.log10()
     } else {
@@ -80,10 +73,7 @@ pub(super) fn db_slider(
         let slider_w = (available - 110.0).max(60.0);
         ui.spacing_mut().slider_width = slider_w;
         if ui
-            .add(
-                egui::Slider::new(&mut db, -60.0..=6.0)
-                    .show_value(false),
-            )
+            .add(egui::Slider::new(&mut db, -60.0..=6.0).show_value(false))
             .changed()
         {
             *linear_gain = 10.0_f32.powf(db / 20.0);

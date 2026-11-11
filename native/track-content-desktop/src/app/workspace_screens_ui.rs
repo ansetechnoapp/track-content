@@ -1,9 +1,6 @@
 //! Settings, projects, imports, and references.
 
-use super::{
-    Database, ProjectRegistrySyncUiState, Screen, TrackContentApp,
-    egui, mpsc,
-};
+use super::{Database, ProjectRegistrySyncUiState, Screen, TrackContentApp, egui, mpsc};
 use std::sync::mpsc::Receiver;
 
 #[derive(Default)]

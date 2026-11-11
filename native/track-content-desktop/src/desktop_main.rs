@@ -43,7 +43,6 @@ mod terminal;
 mod tool_catalog;
 mod tools_web_workspace;
 mod ui_theme;
-mod voice_review;
 mod webview_host;
 mod work_panel;
 mod worker;

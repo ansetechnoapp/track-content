@@ -6,15 +6,15 @@ Ce skill traite du placement intentionnel d'effets sonores courts (bruitages d'i
 ## Typologie des effets sonores
 1. **Whoosh / Swoosh** :
    - Usage : Accompagne les entrées/sorties rapides d'éléments textuels, transitions latérales, zooms punch-in.
-   - Calage : Le pic sonore du whoosh doit arriver exactement 2 images (33 ms à 60 i/s) *avant* l'arrêt complet de l'animation graphique.
+   - Calage : Synchroniser le pic sonore avec le geste visuel observé et la cadence de la composition.
 2. **Impact / Thud doux** :
    - Usage : Arrivée d'un chiffre clé, pose d'une carte encadrée, fin d'un compte à rebours.
-   - Calage : Exactement sur la première frame d'impact visuel (`scale: 1.0` ou rebond).
+   - Calage : Placer l'impact sur le repère visuel observé.
 3. **Clics / Taps UI** :
    - Usage : Défilement d'éléments de liste, sélection d'options, surlignage de mots.
-   - Calage : Aligné sur l'horodatage (`word_cues`) de chaque mot ciblé.
+   - Calage : Utiliser un repère mot uniquement s'il est présent et fiable; sinon caler l'effet sur l'événement visuel ou le beat vérifié.
 
 ## Niveaux et mixage recommandés
-- Niveau de crête maximal : **-16 dB à -20 dB FS**.
+- Régler le niveau à l'écoute selon la voix, la musique et le bruitage; ne pas appliquer un niveau fixe à tous les effets.
 - Ne jamais laisser un SFX masquer la consonne d'attaque d'une voix off simultanée.
-- Ajuster les égalisations pour retirer les infra-basses inutiles (< 80 Hz) sur les bruitages graphiques.
+- Ne modifier l'égalisation que si l'outil est disponible et si l'écoute révèle un besoin.

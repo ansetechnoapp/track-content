@@ -111,17 +111,25 @@ pub(super) fn audio_timeline_panel(
     draw_zoom_controls(ui, ctx, controls_rect, &mut zoom, fit_zoom, editor_ui);
 
     let pixels_per_second = 80.0 * zoom;
-    // Les 4 rangées doivent tenir dans la hauteur allouée (évite tout débordement).
+    let canvas_left = timeline_rect.left() + HEADER_WIDTH;
+    let canvas_width = (timeline_rect.width() - HEADER_WIDTH).max(0.0);
+    let content_width = (duration_seconds * pixels_per_second as f64) as f32;
+    let wide = content_width.max(canvas_width);
+    let estimated_scrollbar_height = if content_width > canvas_width {
+        ui.spacing().scroll.allocated_width()
+    } else {
+        0.0
+    };
+
+    // Les 4 rangées doivent tenir dans la hauteur visible, scrollbar comprise.
     let row_height = get_row_height(ui)
-        .min(((timeline_height - RULER_HEIGHT) / 4.0).max(16.0));
+        .min(((timeline_height - RULER_HEIGHT - estimated_scrollbar_height) / 4.0).max(16.0));
 
     let canvas_top = timeline_rect.top() + RULER_HEIGHT;
 
     // ── Coin supérieur gauche (PANEL_HEADER) ────────────────────────────
-    let corner_rect = egui::Rect::from_min_size(
-        timeline_rect.min,
-        egui::vec2(HEADER_WIDTH, RULER_HEIGHT),
-    );
+    let corner_rect =
+        egui::Rect::from_min_size(timeline_rect.min, egui::vec2(HEADER_WIDTH, RULER_HEIGHT));
     ui.painter_at(corner_rect)
         .rect_filled(corner_rect, egui::CornerRadius::ZERO, PANEL_HEADER);
 
@@ -179,30 +187,57 @@ pub(super) fn audio_timeline_panel(
     }
 
     // ── Zone canvas avec scroll horizontal ──────────────────────────────
-    let canvas_left = timeline_rect.left() + HEADER_WIDTH;
-    let canvas_width = (timeline_rect.width() - HEADER_WIDTH).max(0.0);
-    let content_width = (duration_seconds * pixels_per_second as f64) as f32;
+    // Le viewport commence après les libellés fixes et occupe tout l'espace restant.
+    let canvas_viewport_rect = egui::Rect::from_min_size(
+        egui::pos2(canvas_left, timeline_rect.top()),
+        egui::vec2(canvas_width, timeline_rect.height()),
+    );
+    let mut canvas_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-timeline-canvas-viewport")
+            .max_rect(canvas_viewport_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    canvas_ui.set_clip_rect(ui.clip_rect().intersect(canvas_viewport_rect));
 
     let scroll_area = egui::ScrollArea::horizontal()
+        .id_salt("audio-timeline-horizontal")
         .min_scrolled_width(0.0)
-        .max_width(canvas_width);
-
-    scroll_area.show(ui, |ui| {
-        let wide = content_width.max(canvas_width);
+        .auto_shrink([false, false]);
+    scroll_area.show_viewport(&mut canvas_ui, |ui, viewport| {
+        // Custom-painted content must declare its width so ScrollArea can reach
+        // the composition end. Its origin moves with the horizontal offset.
+        ui.set_min_width(wide);
+        let canvas_left = canvas_viewport_rect.left() - viewport.min.x;
 
         // ── Règle (ruler) ───────────────────────────────────────────────
         let ruler_rect = egui::Rect::from_min_size(
             egui::pos2(canvas_left, timeline_rect.top()),
             egui::vec2(wide, RULER_HEIGHT),
         );
-        draw_ruler(ui, ctx, ruler_rect, timeline_rect, pixels_per_second, duration_seconds, wide);
+        draw_ruler(
+            ui,
+            ctx,
+            ruler_rect,
+            timeline_rect,
+            pixels_per_second,
+            duration_seconds,
+            wide,
+        );
 
         // ── Poignée de playhead dans la règle ───────────────────────────
         let playhead_x = ruler_rect.left()
             + (workspace.composition.playhead_us as f64 / 1_000_000.0 * pixels_per_second as f64)
                 as f32;
 
-        draw_playhead_handle(ui, ctx, ruler_rect, playhead_x, workspace, pixels_per_second);
+        draw_playhead_handle(
+            ui,
+            ctx,
+            ruler_rect,
+            playhead_x,
+            workspace,
+            pixels_per_second,
+        );
 
         // ── Ligne de playhead verticale ─────────────────────────────────
         if playhead_x >= ruler_rect.left() && playhead_x <= ruler_rect.right() {
@@ -222,10 +257,9 @@ pub(super) fn audio_timeline_panel(
 
         for (index, _name) in ROW_LABELS.iter().enumerate() {
             let row_top = canvas_top + index as f32 * row_height;
-            let row_width = wide.max(timeline_rect.right() - canvas_left);
             let row_rect = egui::Rect::from_min_size(
                 egui::pos2(canvas_left, row_top),
-                egui::vec2(row_width, row_height),
+                egui::vec2(wide, row_height),
             );
 
             let is_muted = row_states[index].muted;
@@ -276,21 +310,16 @@ pub(super) fn audio_timeline_panel(
                         .and_then(|a| a.waveform_path.clone());
 
                     if let Some(ref path) = waveform_path {
-                        workspace.composition.request_waveform_preview(
-                            &item.asset_id, path, ctx,
-                        );
+                        workspace
+                            .composition
+                            .request_waveform_preview(&item.asset_id, path, ctx);
                     }
 
-                    if let Some(texture) =
-                        workspace.composition.waveform_texture(&item.asset_id)
-                    {
+                    if let Some(texture) = workspace.composition.waveform_texture(&item.asset_id) {
                         ui.painter_at(item_rect).image(
                             texture.id(),
                             item_rect,
-                            egui::Rect::from_min_max(
-                                egui::pos2(0.0, 0.0),
-                                egui::pos2(1.0, 1.0),
-                            ),
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                             egui::Color32::from_rgba_unmultiplied(255, 255, 255, 153),
                         );
                         waveform_drawn = true;
@@ -308,7 +337,10 @@ pub(super) fn audio_timeline_panel(
                     ui.painter_at(item_rect).rect_stroke(
                         item_rect,
                         egui::CornerRadius::same(RADIUS_CLIP),
-                        egui::Stroke::new(0.5, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
+                        egui::Stroke::new(
+                            0.5,
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 40),
+                        ),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -320,7 +352,14 @@ pub(super) fn audio_timeline_panel(
 
                 // ── Enveloppe ───────────────────────────────────────────
                 if index >= 1 {
-                    draw_envelope(ui, workspace, item_rect, item, pixels_per_second, row_height);
+                    draw_envelope(
+                        ui,
+                        workspace,
+                        item_rect,
+                        item,
+                        pixels_per_second,
+                        row_height,
+                    );
                 }
 
                 // ── Label du clip ───────────────────────────────────────
@@ -393,8 +432,8 @@ pub(super) fn audio_timeline_panel(
                         ui.data_mut(|d| d.insert_temp(raw_id, item.start_us as f64));
                     }
                     if interact.dragged() {
-                        let delta_us = interact.drag_delta().x as f64 / pixels_per_second as f64
-                            * 1_000_000.0;
+                        let delta_us =
+                            interact.drag_delta().x as f64 / pixels_per_second as f64 * 1_000_000.0;
                         let raw = ui
                             .data(|d| d.get_temp::<f64>(raw_id))
                             .unwrap_or(item.start_us as f64)
@@ -430,11 +469,10 @@ pub(super) fn audio_timeline_panel(
                             workspace
                                 .composition
                                 .snapshot_undo_coalesced("audio-clip-drag");
-                            if let Some(clip) = workspace
-                                .composition
-                                .active
-                                .as_mut()
-                                .and_then(|c| c.audio_clips.iter_mut().find(|c| c.clip_id == item.id))
+                            if let Some(clip) =
+                                workspace.composition.active.as_mut().and_then(|c| {
+                                    c.audio_clips.iter_mut().find(|c| c.clip_id == item.id)
+                                })
                             {
                                 clip.start_us = snapped;
                             }
@@ -497,8 +535,7 @@ fn audio_timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<AudioTim
                     AudioClipKind::Music => PARTITION_MUSIC_BODY,
                     AudioClipKind::Effect => PARTITION_EFFECT_BODY,
                 };
-                let start =
-                    composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+                let start = composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
                 items.push(AudioTimelineItem {
                     id: clip.clip_id.clone(),
                     label: composition
@@ -548,7 +585,11 @@ fn draw_zoom_controls(
     let minus_rect = egui::Rect::from_min_size(egui::pos2(x, y_center - 9.0), btn_size);
     x += btn_size.x + 4.0;
     let minus_resp = ui.allocate_rect(minus_rect, egui::Sense::click());
-    let minus_fill = if minus_resp.hovered() { HOVER } else { PANEL_RAISED };
+    let minus_fill = if minus_resp.hovered() {
+        HOVER
+    } else {
+        PANEL_RAISED
+    };
     painter.rect_filled(minus_rect, egui::CornerRadius::same(4), minus_fill);
     painter.rect_stroke(
         minus_rect,
@@ -573,7 +614,11 @@ fn draw_zoom_controls(
     let plus_rect = egui::Rect::from_min_size(egui::pos2(x, y_center - 9.0), btn_size);
     x += btn_size.x + 4.0;
     let plus_resp = ui.allocate_rect(plus_rect, egui::Sense::click());
-    let plus_fill = if plus_resp.hovered() { HOVER } else { PANEL_RAISED };
+    let plus_fill = if plus_resp.hovered() {
+        HOVER
+    } else {
+        PANEL_RAISED
+    };
     painter.rect_filled(plus_rect, egui::CornerRadius::same(4), plus_fill);
     painter.rect_stroke(
         plus_rect,
@@ -596,9 +641,14 @@ fn draw_zoom_controls(
 
     // Bouton Ajuster
     let fit_width = 52.0;
-    let fit_rect = egui::Rect::from_min_size(egui::pos2(x, y_center - 9.0), egui::vec2(fit_width, 18.0));
+    let fit_rect =
+        egui::Rect::from_min_size(egui::pos2(x, y_center - 9.0), egui::vec2(fit_width, 18.0));
     let fit_resp = ui.allocate_rect(fit_rect, egui::Sense::click());
-    let fit_fill = if fit_resp.hovered() { HOVER } else { PANEL_RAISED };
+    let fit_fill = if fit_resp.hovered() {
+        HOVER
+    } else {
+        PANEL_RAISED
+    };
     painter.rect_filled(fit_rect, egui::CornerRadius::same(4), fit_fill);
     painter.rect_stroke(
         fit_rect,
@@ -686,7 +736,10 @@ fn draw_ruler(
                 egui::pos2(x, ruler_rect.top()),
                 egui::pos2(x, timeline_rect.bottom()),
             ],
-            egui::Stroke::new(0.5, egui::Color32::from_rgba_unmultiplied(GRID.r(), GRID.g(), GRID.b(), 60)),
+            egui::Stroke::new(
+                0.5,
+                egui::Color32::from_rgba_unmultiplied(GRID.r(), GRID.g(), GRID.b(), 60),
+            ),
         );
 
         // Label au format mm:ss
@@ -778,8 +831,7 @@ fn draw_fades(
 
     // Fade-in : triangle gauche
     if item.fade_in_us > 0 {
-        let fade_w =
-            (item.fade_in_us as f64 / 1_000_000.0 * pixels_per_second as f64) as f32;
+        let fade_w = (item.fade_in_us as f64 / 1_000_000.0 * pixels_per_second as f64) as f32;
         let fade_w = fade_w.min(item_rect.width() * 0.4);
         if fade_w > 1.0 {
             let points = vec![
@@ -797,8 +849,7 @@ fn draw_fades(
 
     // Fade-out : triangle droit
     if item.fade_out_us > 0 {
-        let fade_w =
-            (item.fade_out_us as f64 / 1_000_000.0 * pixels_per_second as f64) as f32;
+        let fade_w = (item.fade_out_us as f64 / 1_000_000.0 * pixels_per_second as f64) as f32;
         let fade_w = fade_w.min(item_rect.width() * 0.4);
         if fade_w > 1.0 {
             let points = vec![
@@ -849,8 +900,8 @@ fn draw_envelope(
         if relative_us < 0 {
             continue;
         }
-        let x = item_rect.left()
-            + (relative_us as f64 / 1_000_000.0 * pixels_per_second as f64) as f32;
+        let x =
+            item_rect.left() + (relative_us as f64 / 1_000_000.0 * pixels_per_second as f64) as f32;
         // Gain 0.0 → bas du clip, 1.0+ → haut
         let normalized_gain = gp.gain.clamp(0.0, 2.0) / 2.0;
         let y = item_rect.bottom() - inset - normalized_gain * (row_height - inset * 2.0);
@@ -1017,9 +1068,7 @@ fn draw_track_controls(
                 }
                 apply_edit(
                     workspace,
-                    TextAudioEdit::SetAudioTreatment {
-                        treatment: updated,
-                    },
+                    TextAudioEdit::SetAudioTreatment { treatment: updated },
                 );
             }
             ctx.request_repaint();
@@ -1039,8 +1088,14 @@ fn get_row_height(ui: &mut egui::Ui) -> f32 {
 fn draw_row_height_control(ui: &mut egui::Ui, ctx: &egui::Context, corner_rect: egui::Rect) {
     let btn_size = 14.0;
     let btn_rect = egui::Rect::from_min_max(
-        egui::pos2(corner_rect.right() - btn_size - 4.0, corner_rect.center().y - btn_size * 0.5),
-        egui::pos2(corner_rect.right() - 4.0, corner_rect.center().y + btn_size * 0.5),
+        egui::pos2(
+            corner_rect.right() - btn_size - 4.0,
+            corner_rect.center().y - btn_size * 0.5,
+        ),
+        egui::pos2(
+            corner_rect.right() - 4.0,
+            corner_rect.center().y + btn_size * 0.5,
+        ),
     );
     let btn_id = egui::Id::new("audio-row-height-cycle");
     let resp = ui.interact(btn_rect, btn_id, egui::Sense::click());
@@ -1055,7 +1110,10 @@ fn draw_row_height_control(ui: &mut egui::Ui, ctx: &egui::Context, corner_rect: 
     let cy = btn_rect.center().y;
     let line_color = if resp.hovered() { TEXT } else { TEXT_MUTED };
     painter.line_segment(
-        [egui::pos2(cx - 4.0, cy - 3.0), egui::pos2(cx + 4.0, cy - 3.0)],
+        [
+            egui::pos2(cx - 4.0, cy - 3.0),
+            egui::pos2(cx + 4.0, cy - 3.0),
+        ],
         egui::Stroke::new(1.0, line_color),
     );
     painter.line_segment(
@@ -1063,7 +1121,10 @@ fn draw_row_height_control(ui: &mut egui::Ui, ctx: &egui::Context, corner_rect: 
         egui::Stroke::new(1.5, line_color),
     );
     painter.line_segment(
-        [egui::pos2(cx - 4.0, cy + 3.0), egui::pos2(cx + 4.0, cy + 3.0)],
+        [
+            egui::pos2(cx - 4.0, cy + 3.0),
+            egui::pos2(cx + 4.0, cy + 3.0),
+        ],
         egui::Stroke::new(2.0, line_color),
     );
 
@@ -1159,7 +1220,6 @@ fn darken_color(color: egui::Color32, factor: f32) -> egui::Color32 {
     )
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1168,13 +1228,19 @@ mod tests {
     fn snap_prefers_nearest_target_within_threshold() {
         // 80 px/s : 6 px = 75 ms
         let targets = [1_000_000, 1_050_000];
-        assert_eq!(snap_clip_edge(1_040_000, 80.0, &targets, -10_000_000), 1_050_000);
+        assert_eq!(
+            snap_clip_edge(1_040_000, 80.0, &targets, -10_000_000),
+            1_050_000
+        );
     }
 
     #[test]
     fn snap_ignores_far_targets() {
         let targets = [5_000_000];
-        assert_eq!(snap_clip_edge(1_000_000, 80.0, &targets, -10_000_000), 1_000_000);
+        assert_eq!(
+            snap_clip_edge(1_000_000, 80.0, &targets, -10_000_000),
+            1_000_000
+        );
     }
 
     #[test]

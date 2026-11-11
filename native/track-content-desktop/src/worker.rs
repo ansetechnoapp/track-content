@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,7 +40,7 @@ pub fn run_scheduled_media_command(
     args: &[String],
     max_output_bytes: usize,
 ) -> Result<ScheduledMediaOutput, String> {
-    run_scheduled_media_command_inner(program, args, max_output_bytes, None)
+    run_scheduled_media_command_inner(program, args, max_output_bytes, None, None)
 }
 
 /// Run a scheduled FFmpeg/FFprobe command that can be stopped by its caller.
@@ -51,7 +52,27 @@ pub fn run_scheduled_media_command_cancellable(
     max_output_bytes: usize,
     cancelled: &AtomicBool,
 ) -> Result<ScheduledMediaOutput, String> {
-    run_scheduled_media_command_inner(program, args, max_output_bytes, Some(cancelled))
+    run_scheduled_media_command_inner(program, args, max_output_bytes, Some(cancelled), None)
+}
+
+/// Run a scheduled media command with cancellation and a maximum process time.
+pub fn run_scheduled_media_command_cancellable_with_timeout(
+    program: &str,
+    args: &[String],
+    max_output_bytes: usize,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+) -> Result<ScheduledMediaOutput, String> {
+    if timeout.is_zero() {
+        return Err("Le délai maximal de la commande média doit être positif.".into());
+    }
+    run_scheduled_media_command_inner(
+        program,
+        args,
+        max_output_bytes,
+        Some(cancelled),
+        Some(timeout),
+    )
 }
 
 fn run_scheduled_media_command_inner(
@@ -59,6 +80,7 @@ fn run_scheduled_media_command_inner(
     args: &[String],
     max_output_bytes: usize,
     cancelled: Option<&AtomicBool>,
+    timeout: Option<Duration>,
 ) -> Result<ScheduledMediaOutput, String> {
     if !matches!(program, "ffmpeg" | "ffprobe") {
         return Err("Le scheduler du Studio n’accepte que FFmpeg et FFprobe.".into());
@@ -115,7 +137,7 @@ fn run_scheduled_media_command_inner(
             command.env("PATH", path);
         }
     }
-    let output = run_scheduled_command(&mut command, max_output_bytes, cancelled)?;
+    let output = run_scheduled_command(&mut command, max_output_bytes, cancelled, timeout)?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr)
             .trim()
@@ -169,6 +191,7 @@ fn run_scheduled_command(
     command: &mut Command,
     max_output_bytes: usize,
     cancelled: Option<&AtomicBool>,
+    timeout: Option<Duration>,
 ) -> Result<std::process::Output, String> {
     #[cfg(unix)]
     {
@@ -192,20 +215,71 @@ fn run_scheduled_command(
         return Err("Le journal du scheduler média n’a pas pu être capturé.".into());
     };
     let response_limit = max_output_bytes.saturating_mul(2).saturating_add(64 * 1024);
-    let stdout_reader = thread::spawn(move || read_bounded(stdout, response_limit));
-    let stderr_reader = thread::spawn(move || read_bounded(stderr, 64 * 1024));
+    let stdout_reader = match thread::Builder::new()
+        .name("media-supervisor-stdout".into())
+        .spawn(move || read_bounded(stdout, response_limit))
+    {
+        Ok(reader) => reader,
+        Err(error) => {
+            terminate_scheduled_process(&mut child, None, None);
+            return Err(format!(
+                "Impossible de démarrer le lecteur stdout du superviseur média : {error}"
+            ));
+        }
+    };
+    let stderr_reader = match thread::Builder::new()
+        .name("media-supervisor-stderr".into())
+        .spawn(move || read_bounded(stderr, 64 * 1024))
+    {
+        Ok(reader) => reader,
+        Err(error) => {
+            terminate_scheduled_process(&mut child, Some(stdout_reader), None);
+            return Err(format!(
+                "Impossible de démarrer le lecteur stderr du superviseur média : {error}"
+            ));
+        }
+    };
 
+    let started = Instant::now();
     let status = loop {
         if cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Acquire)) {
-            terminate_scheduled_process(&mut child, Some(stdout_reader), Some(stderr_reader));
-            return Err("La commande média a été annulée.".into());
+            let diagnostics = terminate_scheduled_process_with_diagnostics(
+                &mut child,
+                Some(stdout_reader),
+                Some(stderr_reader),
+            );
+            return Err(include_cleanup_diagnostics(
+                "La commande média a été annulée.".into(),
+                diagnostics,
+            ));
+        }
+        if timeout.is_some_and(|timeout| started.elapsed() >= timeout) {
+            let diagnostics = terminate_scheduled_process_with_diagnostics(
+                &mut child,
+                Some(stdout_reader),
+                Some(stderr_reader),
+            );
+            return Err(include_cleanup_diagnostics(
+                format!(
+                    "La commande média a dépassé son délai de {} seconde(s); le processus a été arrêté.",
+                    timeout.unwrap_or_default().as_secs_f64()
+                ),
+                diagnostics,
+            ));
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                terminate_scheduled_process(&mut child, Some(stdout_reader), Some(stderr_reader));
-                return Err(format!("Impossible de suivre le scheduler média : {error}"));
+                let diagnostics = terminate_scheduled_process_with_diagnostics(
+                    &mut child,
+                    Some(stdout_reader),
+                    Some(stderr_reader),
+                );
+                return Err(include_cleanup_diagnostics(
+                    format!("Impossible de suivre le scheduler média : {error}"),
+                    diagnostics,
+                ));
             }
         }
         thread::sleep(Duration::from_millis(50));
@@ -233,12 +307,197 @@ fn run_scheduled_command(
     })
 }
 
+/// Run a media child off the UI thread with cooperative cancellation, a hard
+/// deadline, and independent byte caps for stdout and stderr.
+///
+/// Readers continue draining both pipes while the supervisor polls the child,
+/// so reaching a byte cap can terminate the process without leaving a full pipe
+/// blocked. On Windows, cancellation targets the child tree before waiting.
+pub fn run_media_command_cancellable(
+    command: &mut Command,
+    max_stdout_bytes: usize,
+    max_stderr_bytes: usize,
+    timeout: Duration,
+    cancelled: Option<&AtomicBool>,
+) -> Result<std::process::Output, String> {
+    if max_stdout_bytes == 0 || max_stderr_bytes == 0 {
+        return Err("Les limites de sortie média doivent être positives.".into());
+    }
+    if timeout.is_zero() {
+        return Err("Le délai maximal de la commande média doit être positif.".into());
+    }
+    if cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Acquire)) {
+        return Err("La commande média a été annulée.".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn().map_err(|error| {
+        format!("Impossible de démarrer la commande média supervisée : {error}")
+    })?;
+    let Some(stdout) = child.stdout.take() else {
+        terminate_scheduled_process(&mut child, None, None);
+        return Err("La sortie de la commande média n’a pas pu être capturée.".into());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        terminate_scheduled_process(&mut child, None, None);
+        return Err("Le journal de la commande média n’a pas pu être capturé.".into());
+    };
+    let stdout_exceeded = Arc::new(AtomicBool::new(false));
+    let stderr_exceeded = Arc::new(AtomicBool::new(false));
+    let stdout_reader = {
+        let exceeded = Arc::clone(&stdout_exceeded);
+        match thread::Builder::new()
+            .name("media-stdout-reader".into())
+            .spawn(move || read_bounded_and_signal(stdout, max_stdout_bytes, exceeded))
+        {
+            Ok(reader) => reader,
+            Err(error) => {
+                terminate_scheduled_process(&mut child, None, None);
+                return Err(format!(
+                    "Impossible de démarrer le lecteur stdout média : {error}"
+                ));
+            }
+        }
+    };
+    let stderr_reader = {
+        let exceeded = Arc::clone(&stderr_exceeded);
+        match thread::Builder::new()
+            .name("media-stderr-reader".into())
+            .spawn(move || read_bounded_and_signal(stderr, max_stderr_bytes, exceeded))
+        {
+            Ok(reader) => reader,
+            Err(error) => {
+                terminate_scheduled_process(&mut child, Some(stdout_reader), None);
+                return Err(format!(
+                    "Impossible de démarrer le lecteur stderr média : {error}"
+                ));
+            }
+        }
+    };
+    let started = Instant::now();
+    let status = loop {
+        if cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Acquire)) {
+            let diagnostics = terminate_scheduled_process_with_diagnostics(
+                &mut child,
+                Some(stdout_reader),
+                Some(stderr_reader),
+            );
+            return Err(include_cleanup_diagnostics(
+                "La commande média a été annulée; le processus a été arrêté.".into(),
+                diagnostics,
+            ));
+        }
+        if stdout_exceeded.load(Ordering::Acquire) || stderr_exceeded.load(Ordering::Acquire) {
+            let diagnostics = terminate_scheduled_process_with_diagnostics(
+                &mut child,
+                Some(stdout_reader),
+                Some(stderr_reader),
+            );
+            return Err(include_cleanup_diagnostics(
+                "La commande média a dépassé sa limite de sortie; le processus a été arrêté."
+                    .into(),
+                diagnostics,
+            ));
+        }
+        if started.elapsed() >= timeout {
+            let diagnostics = terminate_scheduled_process_with_diagnostics(
+                &mut child,
+                Some(stdout_reader),
+                Some(stderr_reader),
+            );
+            return Err(include_cleanup_diagnostics(
+                format!(
+                    "La commande média a dépassé son délai de {} seconde(s); le processus a été arrêté.",
+                    timeout.as_secs_f64()
+                ),
+                diagnostics,
+            ));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(error) => {
+                let diagnostics = terminate_scheduled_process_with_diagnostics(
+                    &mut child,
+                    Some(stdout_reader),
+                    Some(stderr_reader),
+                );
+                return Err(include_cleanup_diagnostics(
+                    format!("Impossible de suivre la commande média : {error}"),
+                    diagnostics,
+                ));
+            }
+        }
+    };
+
+    let stdout = stdout_reader
+        .join()
+        .map_err(|_| "La lecture de stdout média a été interrompue.".to_owned())?
+        .map_err(|error| format!("Impossible de lire stdout média : {error}"))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| "La lecture de stderr média a été interrompue.".to_owned())?
+        .map_err(|error| format!("Impossible de lire stderr média : {error}"))?;
+    if stdout.1 || stderr.1 {
+        return Err("La commande média a dépassé sa limite de sortie.".into());
+    }
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.0,
+        stderr: stderr.0,
+    })
+}
+
+fn read_bounded_and_signal<R: Read>(
+    mut reader: R,
+    limit: usize,
+    exceeded: Arc<AtomicBool>,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut kept = Vec::with_capacity(limit.min(16 * 1024));
+    let mut scratch = [0_u8; 8192];
+    let mut truncated = false;
+    loop {
+        let count = reader.read(&mut scratch)?;
+        if count == 0 {
+            break;
+        }
+        let available = limit.saturating_sub(kept.len());
+        let to_keep = available.min(count);
+        kept.extend_from_slice(&scratch[..to_keep]);
+        if to_keep < count {
+            truncated = true;
+            exceeded.store(true, Ordering::Release);
+        }
+    }
+    Ok((kept, truncated))
+}
+
 fn terminate_scheduled_process(
     child: &mut std::process::Child,
     stdout_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
     stderr_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
 ) {
-    if child.try_wait().ok().flatten().is_none() {
+    let _ = terminate_scheduled_process_with_diagnostics(child, stdout_reader, stderr_reader);
+}
+
+fn terminate_scheduled_process_with_diagnostics(
+    child: &mut std::process::Child,
+    stdout_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
+    stderr_reader: Option<thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>>,
+) -> Vec<String> {
+    let mut diagnostics = Vec::new();
+    let already_exited = match child.try_wait() {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(error) => {
+            diagnostics.push(format!("consultation du processus avant arrêt : {error}"));
+            false
+        }
+    };
+    if !already_exited {
         #[cfg(windows)]
         {
             let mut command = Command::new("taskkill.exe");
@@ -250,10 +509,24 @@ fn terminate_scheduled_process(
                 .args(["/T", "/F"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success());
+                .status();
+            let stopped_tree = match stopped_tree {
+                Ok(status) if status.success() => true,
+                Ok(status) => {
+                    diagnostics.push(format!("taskkill a renvoyé {status}"));
+                    false
+                }
+                Err(error) => {
+                    diagnostics.push(format!("taskkill n’a pas démarré : {error}"));
+                    false
+                }
+            };
             if !stopped_tree {
-                let _ = child.kill();
+                if let Err(error) = child.kill() {
+                    if child.try_wait().ok().flatten().is_none() {
+                        diagnostics.push(format!("arrêt direct du processus impossible : {error}"));
+                    }
+                }
             }
         }
         #[cfg(not(windows))]
@@ -266,17 +539,43 @@ fn terminate_scheduled_process(
                     unsafe { libc::kill(-process_id, libc::SIGKILL) == 0 }
                 });
                 if !stopped_tree {
-                    let _ = child.kill();
+                    let error = std::io::Error::last_os_error();
+                    if let Err(kill_error) = child.kill() {
+                        if child.try_wait().ok().flatten().is_none() {
+                            diagnostics.push(format!(
+                                "arrêt du groupe média impossible : {error}; arrêt du processus impossible : {kill_error}"
+                            ));
+                        }
+                    }
                 }
             }
             #[cfg(not(unix))]
-            let _ = child.kill();
+            if let Err(error) = child.kill() {
+                if child.try_wait().ok().flatten().is_none() {
+                    diagnostics.push(format!("arrêt du processus impossible : {error}"));
+                }
+            }
         }
-        let _ = child.wait();
+    }
+    if let Err(error) = child.wait() {
+        diagnostics.push(format!("attente du processus impossible : {error}"));
     }
     for reader in [stdout_reader, stderr_reader].into_iter().flatten() {
-        let _ = reader.join();
+        match reader.join() {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => diagnostics.push(format!("lecture d’un flux impossible : {error}")),
+            Err(_) => diagnostics.push("un lecteur de flux s’est interrompu anormalement".into()),
+        }
     }
+    diagnostics
+}
+
+fn include_cleanup_diagnostics(mut primary: String, diagnostics: Vec<String>) -> String {
+    if !diagnostics.is_empty() {
+        primary.push_str(" Nettoyage incomplet : ");
+        primary.push_str(&diagnostics.join("; "));
+    }
+    primary
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,7 +583,7 @@ pub enum MediaInspectionErrorKind {
     InvalidInput,
     Io,
     ToolUnavailable,
-    ProcessStartFailed,
+    Cancelled,
     TimedOut,
     OutputLimit,
     ProcessFailed,
@@ -297,7 +596,7 @@ impl MediaInspectionErrorKind {
             Self::InvalidInput => "Entrée invalide",
             Self::Io => "Erreur d’E/S",
             Self::ToolUnavailable => "FFprobe indisponible",
-            Self::ProcessStartFailed => "Lancement de FFprobe impossible",
+            Self::Cancelled => "Inspection FFprobe annulée",
             Self::TimedOut => "Délai FFprobe dépassé",
             Self::OutputLimit => "Limite de sortie FFprobe dépassée",
             Self::ProcessFailed => "Échec du processus FFprobe",
@@ -342,6 +641,7 @@ impl MediaInspectionError {
         self
     }
 
+    #[cfg(test)]
     fn with_cleanup_diagnostics(self, diagnostics: &[String]) -> Self {
         if diagnostics.is_empty() {
             self
@@ -860,6 +1160,13 @@ pub struct MediaProbe {
 
 /// Bounded, read-only media inspection shared by the local worker and native modules.
 pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, MediaInspectionError> {
+    inspect_media_file_cancellable(path, &AtomicBool::new(false))
+}
+
+pub fn inspect_media_file_cancellable(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<MediaProbe, MediaInspectionError> {
     let metadata = fs::metadata(path).map_err(|error| {
         let kind = if error.kind() == std::io::ErrorKind::NotFound {
             MediaInspectionErrorKind::InvalidInput
@@ -879,99 +1186,35 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, MediaInspectionErro
     }
     let mut command = Command::new("ffprobe");
     hide_background_console(&mut command);
-    let mut child = command
+    command
         .args(["-v", "error", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate", "-of", "json"])
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            let kind = if error.kind() == std::io::ErrorKind::NotFound {
-                MediaInspectionErrorKind::ToolUnavailable
-            } else {
-                MediaInspectionErrorKind::ProcessStartFailed
-            };
-            MediaInspectionError::new(
-                kind,
-                format!("Impossible de lancer FFprobe (vérifie qu’il est installé et accessible) : {error}"),
-            )
-        })?;
-
-    let stdout = child.stdout.take().ok_or_else(|| {
-        MediaInspectionError::new(
-            MediaInspectionErrorKind::ProcessFailed,
-            "FFprobe n’a pas fourni sa sortie JSON.",
-        )
+        .stderr(Stdio::piped());
+    let output = run_media_command_cancellable(
+        &mut command,
+        MAX_FFPROBE_OUTPUT,
+        32 * 1024,
+        Duration::from_secs(30),
+        Some(cancelled),
+    )
+    .map_err(|error| {
+        let kind = if cancelled.load(Ordering::Acquire) || error.contains("annulée") {
+            MediaInspectionErrorKind::Cancelled
+        } else if error.contains("dépassé son délai") {
+            MediaInspectionErrorKind::TimedOut
+        } else if error.contains("dépassé sa limite de sortie") {
+            MediaInspectionErrorKind::OutputLimit
+        } else if error.starts_with("Impossible de démarrer") {
+            MediaInspectionErrorKind::ToolUnavailable
+        } else {
+            MediaInspectionErrorKind::Io
+        };
+        MediaInspectionError::new(kind, error)
     })?;
-    let stderr = child.stderr.take().ok_or_else(|| {
-        MediaInspectionError::new(
-            MediaInspectionErrorKind::ProcessFailed,
-            "FFprobe n’a pas fourni son journal d’erreur.",
-        )
-    })?;
-    let stdout_reader = thread::spawn(move || read_bounded(stdout, MAX_FFPROBE_OUTPUT));
-    let stderr_reader = thread::spawn(move || read_bounded(stderr, 32 * 1024));
-
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) => {
-                let cleanup =
-                    stop_ffprobe_and_join_readers(&mut child, stdout_reader, stderr_reader);
-                return Err(MediaInspectionError::new(
-                    MediaInspectionErrorKind::Io,
-                    format!("Impossible de suivre FFprobe : {error}"),
-                )
-                .with_cleanup_diagnostics(&cleanup));
-            }
-        }
-        if started.elapsed() > Duration::from_secs(30) {
-            let cleanup = stop_ffprobe_and_join_readers(&mut child, stdout_reader, stderr_reader);
-            return Err(MediaInspectionError::new(
-                MediaInspectionErrorKind::TimedOut,
-                "FFprobe a dépassé la limite de 30 secondes; le processus a été arrêté.",
-            )
-            .with_cleanup_diagnostics(&cleanup));
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
-    let stdout_join_result = stdout_reader.join();
-    let stderr_join_result = stderr_reader.join();
-    let stdout_result = stdout_join_result.map_err(|_| {
-        MediaInspectionError::new(
-            MediaInspectionErrorKind::Io,
-            "Lecture de la sortie FFprobe interrompue.",
-        )
-    })?;
-    let (stdout, stdout_truncated) = stdout_result.map_err(|error| {
-        MediaInspectionError::new(
-            MediaInspectionErrorKind::Io,
-            format!("Impossible de lire la sortie FFprobe : {error}"),
-        )
-    })?;
-    let stderr_result = stderr_join_result.map_err(|_| {
-        MediaInspectionError::new(
-            MediaInspectionErrorKind::Io,
-            "Lecture du journal FFprobe interrompue.",
-        )
-    })?;
-    let (stderr, _) = stderr_result.map_err(|error| {
-        MediaInspectionError::new(
-            MediaInspectionErrorKind::Io,
-            format!("Impossible de lire le journal FFprobe : {error}"),
-        )
-    })?;
-    if stdout_truncated {
-        return Err(MediaInspectionError::new(
-            MediaInspectionErrorKind::OutputLimit,
-            "La sortie FFprobe dépasse la limite de sécurité de 1 Mio.",
-        ));
-    }
-    if !status.success() {
-        let detail = String::from_utf8_lossy(&stderr)
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr)
             .trim()
             .chars()
             .take(500)
@@ -979,14 +1222,14 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, MediaInspectionErro
         return Err(MediaInspectionError::new(
             MediaInspectionErrorKind::ProcessFailed,
             if detail.is_empty() {
-                format!("FFprobe s’est terminé avec le code {status}.")
+                format!("FFprobe s’est terminé avec le code {}.", output.status)
             } else {
                 format!("FFprobe : {detail}")
             },
         ));
     }
 
-    let value: Value = serde_json::from_slice(&stdout).map_err(|error| {
+    let value: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
         MediaInspectionError::invalid_output(format!(
             "La sortie JSON FFprobe est invalide : {error}"
         ))
@@ -1054,28 +1297,6 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, MediaInspectionErro
         has_audio: !audio_codecs.is_empty(),
         audio_codecs,
     })
-}
-
-fn stop_ffprobe_and_join_readers(
-    child: &mut std::process::Child,
-    stdout_reader: thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>,
-    stderr_reader: thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>,
-) -> Vec<String> {
-    let mut diagnostics = Vec::new();
-    if let Err(error) = child.kill() {
-        diagnostics.push(format!("arrêt du processus : {error}"));
-    }
-    if let Err(error) = child.wait() {
-        diagnostics.push(format!("attente de fin du processus : {error}"));
-    }
-    for (stream, reader) in [("stdout", stdout_reader), ("stderr", stderr_reader)] {
-        match reader.join() {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => diagnostics.push(format!("lecture {stream} : {error}")),
-            Err(_) => diagnostics.push(format!("thread de lecture {stream} interrompu")),
-        }
-    }
-    diagnostics
 }
 
 fn parse_frame_rate(value: &str) -> Option<f64> {
@@ -1444,6 +1665,95 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::collections::VecDeque;
+    use std::io::Write;
+
+    const MEDIA_CHILD_MODE: &str = "TRACK_CONTENT_MEDIA_COMMAND_TEST_CHILD";
+
+    fn media_test_child(mode: &str) -> Command {
+        let executable = std::env::current_exe().expect("the test executable must be available");
+        let mut command = Command::new(executable);
+        command
+            .args([
+                "--exact",
+                "worker::tests::media_command_test_child",
+                "--nocapture",
+            ])
+            .env(MEDIA_CHILD_MODE, mode)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    #[test]
+    fn media_command_test_child() {
+        match std::env::var(MEDIA_CHILD_MODE).as_deref() {
+            Ok("sleep") => thread::sleep(Duration::from_secs(15)),
+            Ok("noisy") => {
+                let mut stdout = std::io::stdout().lock();
+                let chunk = [b'x'; 8192];
+                loop {
+                    stdout
+                        .write_all(&chunk)
+                        .expect("the parent keeps draining output");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn media_command_timeout_kills_and_reaps_the_child() {
+        let started = Instant::now();
+        let error = run_media_command_cancellable(
+            &mut media_test_child("sleep"),
+            1024,
+            1024,
+            Duration::from_millis(750),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("dépassé son délai"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn media_command_cancellation_kills_and_reaps_the_child() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&cancelled);
+        let cancel_thread = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            signal.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let error = run_media_command_cancellable(
+            &mut media_test_child("sleep"),
+            1024,
+            1024,
+            Duration::from_secs(5),
+            Some(&cancelled),
+        )
+        .unwrap_err();
+        cancel_thread
+            .join()
+            .expect("the cancellation signal completes");
+        assert!(error.contains("annulée"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn media_command_output_cap_stops_a_noisy_child() {
+        let started = Instant::now();
+        let error = run_media_command_cancellable(
+            &mut media_test_child("noisy"),
+            4096,
+            4096,
+            Duration::from_secs(5),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("limite de sortie"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 
     const TEST_LEASE_ID: &str = "11111111-1111-4111-8111-111111111111";
     const TEST_WORKER_PID: u32 = 4242;

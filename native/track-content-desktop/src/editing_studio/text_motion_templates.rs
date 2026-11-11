@@ -35,11 +35,6 @@ const SKILL_SPLIT_SCREEN_TITLE_JSON: &str =
 const SKILL_SPLIT_SCREEN_TITLE_MD: &str =
     include_str!("../../resources/editing-studio/skills/split_screen_title.md");
 
-const SKILL_TECHNICAL_KINETIC_REEL_JSON: &str =
-    include_str!("../../resources/editing-studio/skills/technical_kinetic_reel.json");
-const SKILL_TECHNICAL_KINETIC_REEL_MD: &str =
-    include_str!("../../resources/editing-studio/skills/technical_kinetic_reel.md");
-
 const SKILL_AUDIO_EXPRESSIVE_TAGS_JSON: &str =
     include_str!("../../resources/editing-studio/skills/audio_expressive_tags.json");
 const SKILL_AUDIO_EXPRESSIVE_TAGS_MD: &str =
@@ -57,6 +52,8 @@ pub(crate) struct MotionSkillItem {
     pub markdown_guide: String,
     pub json_filename: String,
     pub md_filename: String,
+    #[serde(default)]
+    pub is_user_managed: bool,
 }
 
 #[derive(Deserialize)]
@@ -97,12 +94,6 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
             "split_screen_title.md",
         ),
         (
-            SKILL_TECHNICAL_KINETIC_REEL_JSON,
-            SKILL_TECHNICAL_KINETIC_REEL_MD,
-            "technical_kinetic_reel.json",
-            "technical_kinetic_reel.md",
-        ),
-        (
             SKILL_AUDIO_EXPRESSIVE_TAGS_JSON,
             SKILL_AUDIO_EXPRESSIVE_TAGS_MD,
             "audio_expressive_tags.json",
@@ -123,6 +114,7 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
                 markdown_guide: md_str.to_string(),
                 json_filename: json_name.to_string(),
                 md_filename: md_name.to_string(),
+                is_user_managed: false,
             });
         }
     }
@@ -151,6 +143,7 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
                             markdown_guide: md_content,
                             json_filename: format!("{stem}.json"),
                             md_filename: format!("{stem}.md"),
+                            is_user_managed: false,
                         });
                     }
                 }
@@ -1024,11 +1017,7 @@ mod motion_skills_catalog_tests {
     #[test]
     fn motion_skills_catalog_loads_all_skills_with_md_and_json() {
         let skills = motion_skills_catalog();
-        assert!(
-            skills.len() >= 4,
-            "Should have at least 4 skills, found {}",
-            skills.len()
-        );
+        assert_eq!(skills.len(), 5);
 
         let kinetic = skills
             .iter()
@@ -1067,11 +1056,6 @@ mod motion_skills_catalog_tests {
             .find(|s| s.id == "split_screen_title")
             .expect("split_screen_title skill missing");
         assert_eq!(split.name_fr, "Titre cinématique");
-
-        let technical_reel = skills
-            .iter()
-            .find(|s| s.id == "technical_kinetic_reel")
-            .expect("technical_kinetic_reel skill missing");
-        assert_eq!(technical_reel.name_fr, "Reel cinétique HUD & Typographie technique");
+        assert!(!skills.iter().any(|s| s.id == "technical_kinetic_reel"));
     }
 }

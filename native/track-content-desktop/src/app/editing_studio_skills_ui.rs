@@ -3,34 +3,22 @@ use std::collections::BTreeSet;
 use eframe::egui;
 
 use super::app_state::EditingStudioUiState;
+use super::editing_studio_skill_manager_ui::{
+    ensure_skill_catalogs_loaded, open_skill_create, open_skill_delete, open_skill_edit,
+    persist_soft_delete_set, render_skill_manager_modal, render_skill_soft_delete_error,
+    retry_skill_catalogs_load, set_last_deleted, set_notice, set_soft_deleted,
+};
 use super::editing_studio_theme::*;
 use crate::editing_studio::{
-    audio_skills_catalog, motion_skills_catalog, video_montage_skills_catalog, Composition, MotionSkillItem,
-    TextPassage, Workspace as StudioWorkspace,
+    Composition, MotionSkillItem, SkillSection, TextPassage, Workspace as StudioWorkspace,
+    audio_skills_catalog, motion_skills_catalog, video_montage_skills_catalog,
 };
 
-pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str = "editing_studio_text_motion_skills_deleted";
+pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str =
+    crate::editing_studio::TEXT_MOTION_SKILLS_DELETED_KEY;
 pub(crate) const VIDEO_MONTAGE_SKILLS_DELETED_KEY: &str =
-    "editing_studio_video_montage_skills_deleted";
-pub(crate) const AUDIO_SKILLS_DELETED_KEY: &str = "editing_studio_audio_skills_deleted";
-
-pub(crate) fn persist_text_motion_skills_deleted(deleted: &BTreeSet<String>) {
-    match crate::storage::Database::open() {
-        Ok(mut database) => match serde_json::to_value(deleted) {
-            Ok(val) => {
-                if let Err(e) = database.set_setting_value(TEXT_MOTION_SKILLS_DELETED_KEY, &val) {
-                    eprintln!("Erreur lors de l'enregistrement des cartes motion supprimées : {e}");
-                }
-            }
-            Err(e) => {
-                eprintln!("Erreur de sérialisation des cartes motion supprimées : {e}");
-            }
-        },
-        Err(e) => {
-            eprintln!("Impossible d'ouvrir la base locale pour enregistrer les cartes motion supprimées : {e}");
-        }
-    }
-}
+    crate::editing_studio::VIDEO_MONTAGE_SKILLS_DELETED_KEY;
+pub(crate) const AUDIO_SKILLS_DELETED_KEY: &str = crate::editing_studio::AUDIO_SKILLS_DELETED_KEY;
 
 pub(crate) fn load_text_motion_skills_deleted() -> BTreeSet<String> {
     if let Ok(database) = crate::storage::Database::open() {
@@ -41,24 +29,6 @@ pub(crate) fn load_text_motion_skills_deleted() -> BTreeSet<String> {
         }
     }
     BTreeSet::new()
-}
-
-pub(crate) fn persist_video_montage_skills_deleted(deleted: &BTreeSet<String>) {
-    match crate::storage::Database::open() {
-        Ok(mut database) => match serde_json::to_value(deleted) {
-            Ok(val) => {
-                if let Err(e) = database.set_setting_value(VIDEO_MONTAGE_SKILLS_DELETED_KEY, &val) {
-                    eprintln!("Erreur lors de l'enregistrement des cartes montage vidéo supprimées : {e}");
-                }
-            }
-            Err(e) => {
-                eprintln!("Erreur de sérialisation des cartes montage vidéo supprimées : {e}");
-            }
-        },
-        Err(e) => {
-            eprintln!("Impossible d'ouvrir la base locale pour enregistrer les cartes montage vidéo supprimées : {e}");
-        }
-    }
 }
 
 pub(crate) fn load_video_montage_skills_deleted() -> BTreeSet<String> {
@@ -72,24 +42,6 @@ pub(crate) fn load_video_montage_skills_deleted() -> BTreeSet<String> {
     BTreeSet::new()
 }
 
-pub(crate) fn persist_audio_skills_deleted(deleted: &BTreeSet<String>) {
-    match crate::storage::Database::open() {
-        Ok(mut database) => match serde_json::to_value(deleted) {
-            Ok(val) => {
-                if let Err(e) = database.set_setting_value(AUDIO_SKILLS_DELETED_KEY, &val) {
-                    eprintln!("Erreur lors de l'enregistrement des cartes audio supprimées : {e}");
-                }
-            }
-            Err(e) => {
-                eprintln!("Erreur de sérialisation des cartes audio supprimées : {e}");
-            }
-        },
-        Err(e) => {
-            eprintln!("Impossible d'ouvrir la base locale pour enregistrer les cartes audio supprimées : {e}");
-        }
-    }
-}
-
 pub(crate) fn load_audio_skills_deleted() -> BTreeSet<String> {
     if let Ok(database) = crate::storage::Database::open() {
         if let Ok(Some(val)) = database.setting_value(AUDIO_SKILLS_DELETED_KEY) {
@@ -99,6 +51,35 @@ pub(crate) fn load_audio_skills_deleted() -> BTreeSet<String> {
         }
     }
     BTreeSet::new()
+}
+
+fn last_deleted_id(editor_ui: &EditingStudioUiState, section: SkillSection) -> Option<&str> {
+    match section {
+        SkillSection::TextMotion => editor_ui.text_motion_skill_last_deleted.as_deref(),
+        SkillSection::VideoMontage => editor_ui.video_montage_skill_last_deleted.as_deref(),
+        SkillSection::Audio => editor_ui.audio_skill_last_deleted.as_deref(),
+    }
+}
+
+fn persist_soft_deleted_update(
+    editor_ui: &mut EditingStudioUiState,
+    section: SkillSection,
+    deleted: BTreeSet<String>,
+    success_notice: String,
+) -> bool {
+    if let Err(error) = persist_soft_delete_set(section, &deleted) {
+        editor_ui.skill_soft_delete_error = Some((section, error));
+        return false;
+    }
+
+    let last_deleted = last_deleted_id(editor_ui, section)
+        .map(str::to_owned)
+        .filter(|id| deleted.contains(id));
+    set_soft_deleted(editor_ui, section, deleted);
+    set_last_deleted(editor_ui, section, last_deleted);
+    set_notice(editor_ui, section, success_notice);
+    editor_ui.skill_soft_delete_error = None;
+    true
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,11 +165,7 @@ pub(super) fn resolve_video_montage_skill_target_context<'a>(
             };
         }
 
-        if let Some(clip) = composition
-            .text_clips
-            .iter()
-            .find(|c| c.clip_id == clip_id)
-        {
+        if let Some(clip) = composition.text_clips.iter().find(|c| c.clip_id == clip_id) {
             return SkillTargetContext::Clip {
                 clip_id: clip.clip_id.clone(),
                 name: clip.text.clone(),
@@ -221,16 +198,32 @@ pub(super) fn resolve_video_montage_skill_target_context<'a>(
         let mut min_start = i64::MAX;
         let mut max_end = i64::MIN;
         for clip_id in &workspace.composition.selected_clip_ids {
-            if let Some(c) = composition.video_clips.iter().find(|c| &c.clip_id == clip_id) {
+            if let Some(c) = composition
+                .video_clips
+                .iter()
+                .find(|c| &c.clip_id == clip_id)
+            {
                 min_start = min_start.min(c.start_us);
                 max_end = max_end.max(c.start_us + c.duration_us);
-            } else if let Some(c) = composition.image_clips.iter().find(|c| &c.clip_id == clip_id) {
+            } else if let Some(c) = composition
+                .image_clips
+                .iter()
+                .find(|c| &c.clip_id == clip_id)
+            {
                 min_start = min_start.min(c.start_us);
                 max_end = max_end.max(c.start_us + c.duration_us);
-            } else if let Some(c) = composition.text_clips.iter().find(|c| &c.clip_id == clip_id) {
+            } else if let Some(c) = composition
+                .text_clips
+                .iter()
+                .find(|c| &c.clip_id == clip_id)
+            {
                 min_start = min_start.min(c.start_us);
                 max_end = max_end.max(c.start_us + c.duration_us);
-            } else if let Some(c) = composition.audio_clips.iter().find(|c| &c.clip_id == clip_id) {
+            } else if let Some(c) = composition
+                .audio_clips
+                .iter()
+                .find(|c| &c.clip_id == clip_id)
+            {
                 min_start = min_start.min(c.start_us);
                 max_end = max_end.max(c.start_us + c.duration_us);
             }
@@ -277,7 +270,11 @@ pub(super) fn resolve_audio_skill_target_context<'a>(
         let mut max_end = i64::MIN;
         let mut audio_count = 0;
         for clip_id in &workspace.composition.selected_clip_ids {
-            if let Some(c) = composition.audio_clips.iter().find(|c| &c.clip_id == clip_id) {
+            if let Some(c) = composition
+                .audio_clips
+                .iter()
+                .find(|c| &c.clip_id == clip_id)
+            {
                 min_start = min_start.min(c.start_us);
                 max_end = max_end.max(c.start_us + c.duration_us);
                 audio_count += 1;
@@ -312,7 +309,7 @@ pub(super) fn build_text_motion_skill_copy_prompt(
     workspace: &StudioWorkspace,
     composition: &Composition,
 ) -> String {
-    match target {
+    let mut prompt = match target {
         SkillTargetContext::Passage(passage) => {
             let start_s = passage.start_us as f64 / 1_000_000.0;
             let end_s = passage.end_us as f64 / 1_000_000.0;
@@ -347,9 +344,8 @@ pub(super) fn build_text_motion_skill_copy_prompt(
                  - **Minutage du passage** : {:.2} s → {:.2} s (durée : {:.2} s)\n\n\
                  **Instructions pour l'agent** :\n\
                  1. Consulter la fiche `native/track-content-desktop/resources/editing-studio/skills/{}` pour respecter la chorégraphie et l'intention visuelle.\n\
-                 2. **Règle anti-doublon obligatoire** : retirer (`remove_text_clip`) ou remplacer (`update_text_clip`) le clip texte brut d'origine du passage ({}) situé en bas d'écran (`y = 85 %`), afin que la typographie cinétique prenne le relais sans sous-titre brut redondant ni collision visuelle.\n\
-                 3. Réaliser 2 variations créatives (Partition A et Partition B) dans la timeline pour ce passage.\n\
-                 4. Enregistrer les propositions dans la composition afin qu'elles soient immédiatement prévisualisables via les boutons Partition A / Partition B dans la barre temporelle.",
+                 2. Préserver les sous-titres et textes déjà approuvés. Examiner les clips du passage ({}) et retirer ou transformer un clip seulement si l'utilisateur a demandé son remplacement ou si un doublon du même contenu est confirmé.\n\
+                 3. Produire une proposition principale éditable. Ajouter une seconde variante uniquement si l'utilisateur la demande ou si deux options apportent une comparaison utile et peu coûteuse.",
                 workspace.project_id,
                 composition.composition_id,
                 composition.revision,
@@ -383,8 +379,8 @@ pub(super) fn build_text_motion_skill_copy_prompt(
                  **Instructions pour l'agent** :\n\
                  1. Consulter la fiche `native/track-content-desktop/resources/editing-studio/skills/{}` pour la chorégraphie.\n\
                  2. Choisir le passage ou segment adéquat autour du curseur ({:.2} s) et appliquer le skill.\n\
-                 3. **Règle anti-doublon obligatoire** : retirer (`remove_text_clip`) ou remplacer (`update_text_clip`) le clip texte brut d'origine lié au passage ciblé (`y = 85 %`) pour que le motion design remplace intégralement le sous-titre brut sans doublon ni collision en bas d'écran.\n\
-                 4. Réaliser 2 variations (Partition A et Partition B) dans la timeline pour permettre la prévisualisation et comparaison dans le Studio.",
+                 3. Préserver les sous-titres et textes déjà approuvés. Retirer ou transformer un clip seulement si l'utilisateur a demandé son remplacement ou si un doublon du même contenu est confirmé.\n\
+                 4. Produire une proposition principale éditable; ajouter une seconde variante seulement si elle est demandée ou utile à une comparaison concrète.",
                 workspace.project_id,
                 composition.composition_id,
                 composition.revision,
@@ -399,7 +395,9 @@ pub(super) fn build_text_motion_skill_copy_prompt(
                 playhead_s,
             )
         }
-    }
+    };
+    append_user_managed_skill_definition(&mut prompt, skill);
+    prompt
 }
 
 pub(super) fn build_video_montage_skill_copy_prompt(
@@ -408,7 +406,7 @@ pub(super) fn build_video_montage_skill_copy_prompt(
     workspace: &StudioWorkspace,
     composition: &Composition,
 ) -> String {
-    match target {
+    let mut prompt = match target {
         SkillTargetContext::Clip {
             clip_id,
             name,
@@ -433,8 +431,8 @@ pub(super) fn build_video_montage_skill_copy_prompt(
                  1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour appliquer précisément la méthode de montage.\n\
                  2. {}\n\
                  3. **Respect des pistes existantes** : préserver l'intégrité des autres pistes et ne pas modifier les éléments verrouillés.\n\
-                 4. Réaliser 2 propositions de montage distinctes (Partition A et Partition B) pour permettre la comparaison immédiate dans la timeline.\n\
-                 5. Contrôler le rendu et la cadence native (60 i/s) dans le lecteur du Studio.",
+                 4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
+                 5. Contrôler le rendu à la cadence déclarée par la composition.",
                 workspace.project_id,
                 composition.composition_id,
                 composition.revision,
@@ -474,8 +472,8 @@ pub(super) fn build_video_montage_skill_copy_prompt(
                  1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
                  2. {}\n\
                  3. **Respect des pistes existantes** : préserver l'intégrité des autres pistes et ne pas modifier les éléments verrouillés.\n\
-                 4. Réaliser 2 propositions de montage distinctes (Partition A et Partition B) pour permettre la comparaison immédiate dans la timeline.\n\
-                 5. Contrôler le rendu et la cadence native (60 i/s) dans le lecteur du Studio.",
+                 4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
+                 5. Contrôler le rendu à la cadence déclarée par la composition.",
                 workspace.project_id,
                 composition.composition_id,
                 composition.revision,
@@ -508,8 +506,8 @@ pub(super) fn build_video_montage_skill_copy_prompt(
                  1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
                  2. Identifier les plans utiles autour du curseur ({:.2} s) et appliquer le skill.\n\
                  3. {}\n\
-                 4. Réaliser 2 propositions de montage distinctes (Partition A et Partition B) pour permettre la comparaison immédiate dans la timeline.\n\
-                 5. Contrôler le rendu et la cadence native (60 i/s) dans le lecteur du Studio.",
+                 4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
+                 5. Contrôler le rendu à la cadence déclarée par la composition.",
                 workspace.project_id,
                 composition.composition_id,
                 composition.revision,
@@ -525,7 +523,9 @@ pub(super) fn build_video_montage_skill_copy_prompt(
                 skill.prompt_template_fr,
             )
         }
-    }
+    };
+    append_user_managed_skill_definition(&mut prompt, skill);
+    prompt
 }
 
 pub(super) fn build_audio_skill_copy_prompt(
@@ -534,7 +534,7 @@ pub(super) fn build_audio_skill_copy_prompt(
     workspace: &StudioWorkspace,
     composition: &Composition,
 ) -> String {
-    match target {
+    let mut prompt = match target {
         SkillTargetContext::Clip {
             clip_id,
             name,
@@ -558,8 +558,7 @@ pub(super) fn build_audio_skill_copy_prompt(
                  **Directives pour l'agent** :\n\
                  1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}` pour la méthode audio.\n\
                  2. {}\n\
-                 3. **Intégrité sonore** : préserver la dynamique et les niveaux sans saturation numérique (True Peak < -1.0 dBTP).\n\
-                 4. Synchroniser avec précision le résultat audio dans les pistes de la composition et vérifier au lecteur vidéo du Studio.",
+                 3. Synchroniser avec précision le résultat audio dans les pistes de la composition et vérifier au lecteur vidéo du Studio.",
                 workspace.project_id,
                 composition.composition_id,
                 composition.revision,
@@ -684,17 +683,70 @@ pub(super) fn build_audio_skill_copy_prompt(
                 skill.prompt_template_fr,
             )
         }
-    }
+    };
+    prompt.push_str(
+        "\n\n**Intégrité sonore** : préserver la dynamique; ne pas imposer un niveau de loudness ou de True Peak pour une modification de clip. Pour un mix complet, mesurer et suivre la cible de livraison si elle est connue.",
+    );
+    append_user_managed_skill_definition(&mut prompt, skill);
+    prompt
 }
 
-pub(super) fn motion_skills_columns_for_width(available_width: f32) -> usize {
-    if available_width >= 760.0 {
-        3
-    } else if available_width >= 480.0 {
-        2
-    } else {
-        1
+fn append_user_managed_skill_definition(prompt: &mut String, skill: &MotionSkillItem) {
+    if !skill.is_user_managed {
+        return;
     }
+
+    for directory in ["skills", "video-skills", "audio-skills"] {
+        let guide_path = format!(
+            "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
+            skill.md_filename
+        );
+        let parameters_path = format!(
+            "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
+            skill.json_filename
+        );
+        *prompt = prompt.replace(&guide_path, "contenu ci-dessous");
+        *prompt = prompt.replace(&parameters_path, "paramètres ci-dessous");
+    }
+    *prompt = prompt.replace(
+        "Consulter la fiche contenu ci-dessous",
+        "Consulter le contenu ci-dessous",
+    );
+    *prompt = prompt.replace(
+        "Consulter la fiche technique contenu ci-dessous",
+        "Consulter la fiche technique ci-dessous",
+    );
+
+    prompt.push_str("\n\n### Définition enregistrée dans Track Content\n");
+    prompt.push_str("La définition affichée ci-dessous est la version enregistrée pour ce profil local. Utilise-la pour cette demande.\n\n");
+    prompt.push_str("**Résumé**\n");
+    prompt.push_str(&skill.summary_fr);
+    prompt.push_str("\n\n**Quand l'utiliser**\n");
+    prompt.push_str(&skill.use_when_fr);
+    prompt.push_str("\n\n");
+    prompt.push_str("**Intention**\n");
+    prompt.push_str(&skill.intent_fr);
+    prompt.push_str("\n\n**Consigne**\n");
+    prompt.push_str(&skill.prompt_template_fr);
+    prompt.push_str("\n\n**Guide technique**\n");
+    prompt.push_str(&skill.markdown_guide);
+}
+
+const SKILL_TITLE_MAX_CHARS: usize = 16;
+
+fn truncate_skill_title(name: &str, max_chars: usize) -> String {
+    if name.chars().count() <= max_chars {
+        return name.to_owned();
+    }
+    let kept: String = name.chars().take(max_chars).collect();
+    format!("{}...", kept.trim_end())
+}
+
+/// Nombre de colonnes de la grille de cartes de skills selon la largeur utile.
+/// Quatre colonnes sur ordinateur et tablette, deux au minimum sur téléphone :
+/// la grille ne descend jamais sous deux colonnes pour garder la liste compacte.
+pub(super) fn motion_skills_columns_for_width(available_width: f32) -> usize {
+    if available_width >= 480.0 { 4 } else { 2 }
 }
 
 pub(super) fn text_audio_skills_panel_contents(
@@ -712,13 +764,18 @@ pub(super) fn text_audio_skills_panel_contents(
         editor_ui.text_motion_skills_deleted = load_text_motion_skills_deleted();
         editor_ui.text_motion_skills_loaded = true;
     }
+    ensure_skill_catalogs_loaded(editor_ui);
+    render_skill_soft_delete_error(ui, editor_ui, SkillSection::TextMotion);
 
     let target = resolve_text_audio_skill_target_context(
         workspace,
         editor_ui.text_audio_selected_passage.as_deref(),
         composition,
     );
-    let all_skills = motion_skills_catalog();
+    let base_skills = motion_skills_catalog();
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::TextMotion, base_skills.clone());
     let skills: Vec<_> = all_skills
         .iter()
         .filter(|s| !editor_ui.text_motion_skills_deleted.contains(&s.id))
@@ -729,13 +786,23 @@ pub(super) fn text_audio_skills_panel_contents(
     let num_columns = motion_skills_columns_for_width(available_width);
 
     ui.add_space(2.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(
-            egui::RichText::new(format!("CATALOGUE DES SKILLS · {}", skills.len()))
+            egui::RichText::new(format!("SKILLS TEXTE & MOTION DESIGN · {}", skills.len()))
                 .small()
                 .strong()
                 .color(ACCENT),
         );
+        if ui
+            .add_enabled(
+                editor_ui.skill_catalogs_load_error.is_none(),
+                egui::Button::new("＋ Ajouter"),
+            )
+            .on_hover_text("Créer un skill dans ce catalogue")
+            .clicked()
+        {
+            open_skill_create(editor_ui, SkillSection::TextMotion);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.small(
                 egui::RichText::new(format!(
@@ -754,21 +821,24 @@ pub(super) fn text_audio_skills_panel_contents(
                     )
                     .on_hover_text("Restaurer toutes les cartes supprimées (clic droit pour restaurer à l’unité)");
                 if restore_btn.clicked() {
-                    editor_ui.text_motion_skills_deleted.clear();
-                    editor_ui.text_motion_skill_last_deleted = None;
-                    persist_text_motion_skills_deleted(&editor_ui.text_motion_skills_deleted);
-                    editor_ui.text_motion_skill_copied_notice =
-                        Some("Toutes les cartes supprimées ont été restaurées.".into());
+                    persist_soft_deleted_update(
+                        editor_ui,
+                        SkillSection::TextMotion,
+                        BTreeSet::new(),
+                        "Toutes les cartes supprimées ont été restaurées.".into(),
+                    );
                 }
                 let mut restore_single_id = None;
                 restore_btn.context_menu(|ui| {
                     if ui.button("Tout restaurer").clicked() {
-                        editor_ui.text_motion_skills_deleted.clear();
-                        editor_ui.text_motion_skill_last_deleted = None;
-                        persist_text_motion_skills_deleted(&editor_ui.text_motion_skills_deleted);
-                        editor_ui.text_motion_skill_copied_notice =
-                            Some("Toutes les cartes supprimées ont été restaurées.".into());
-                        ui.close();
+                        if persist_soft_deleted_update(
+                            editor_ui,
+                            SkillSection::TextMotion,
+                            BTreeSet::new(),
+                            "Toutes les cartes supprimées ont été restaurées.".into(),
+                        ) {
+                            ui.close();
+                        }
                     }
                     ui.separator();
                     for del_id in &editor_ui.text_motion_skills_deleted {
@@ -783,21 +853,33 @@ pub(super) fn text_audio_skills_panel_contents(
                     }
                 });
                 if let Some(id) = restore_single_id {
-                    editor_ui.text_motion_skills_deleted.remove(&id);
-                    if editor_ui.text_motion_skill_last_deleted.as_deref() == Some(&id) {
-                        editor_ui.text_motion_skill_last_deleted = None;
-                    }
-                    persist_text_motion_skills_deleted(&editor_ui.text_motion_skills_deleted);
+                    let mut updated = editor_ui.text_motion_skills_deleted.clone();
+                    updated.remove(&id);
                     let name = all_skills
                         .iter()
                         .find(|s| s.id == id)
                         .map_or_else(|| id.clone(), |s| s.name_fr.clone());
-                    editor_ui.text_motion_skill_copied_notice =
-                        Some(format!("Carte \"{name}\" restaurée."));
+                    persist_soft_deleted_update(
+                        editor_ui,
+                        SkillSection::TextMotion,
+                        updated,
+                        format!("Carte \"{name}\" restaurée."),
+                    );
                 }
             }
         });
     });
+    if let Some(error) = editor_ui.skill_catalogs_load_error.clone() {
+        ui.horizontal(|ui| {
+            ui.colored_label(
+                egui::Color32::LIGHT_RED,
+                format!("Gestion des skills indisponible : {error}"),
+            );
+            if ui.small_button("Réessayer").clicked() {
+                retry_skill_catalogs_load(editor_ui);
+            }
+        });
+    }
     ui.small("Parcours les propositions, choisis celle qui convient, puis demande à l'agent de l'appliquer.");
     ui.add_space(6.0);
 
@@ -844,22 +926,27 @@ pub(super) fn text_audio_skills_panel_contents(
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(format!("✓ {notice}")).small().color(ACCENT));
+                    ui.label(
+                        egui::RichText::new(format!("✓ {notice}"))
+                            .small()
+                            .color(ACCENT),
+                    );
                     if let Some(last_del) = &editor_ui.text_motion_skill_last_deleted {
                         if editor_ui.text_motion_skills_deleted.contains(last_del) {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .button(
-                                        egui::RichText::new("Annuler")
-                                            .small()
-                                            .color(ACCENT),
-                                    )
-                                    .on_hover_text("Annuler la suppression de cette carte")
-                                    .clicked()
-                                {
-                                    undo_delete_id = Some(last_del.clone());
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .button(
+                                            egui::RichText::new("Annuler").small().color(ACCENT),
+                                        )
+                                        .on_hover_text("Annuler la suppression de cette carte")
+                                        .clicked()
+                                    {
+                                        undo_delete_id = Some(last_del.clone());
+                                    }
+                                },
+                            );
                         }
                     }
                 });
@@ -867,15 +954,18 @@ pub(super) fn text_audio_skills_panel_contents(
         ui.add_space(6.0);
     }
     if let Some(id) = undo_delete_id {
-        editor_ui.text_motion_skills_deleted.remove(&id);
-        editor_ui.text_motion_skill_last_deleted = None;
-        persist_text_motion_skills_deleted(&editor_ui.text_motion_skills_deleted);
+        let mut updated = editor_ui.text_motion_skills_deleted.clone();
+        updated.remove(&id);
         let name = all_skills
             .iter()
             .find(|s| s.id == id)
             .map_or_else(|| id.clone(), |s| s.name_fr.clone());
-        editor_ui.text_motion_skill_copied_notice =
-            Some(format!("Suppression annulée, \"{name}\" est réapparue."));
+        persist_soft_deleted_update(
+            editor_ui,
+            SkillSection::TextMotion,
+            updated,
+            format!("Suppression annulée, \"{name}\" est réapparue."),
+        );
     }
 
     let gap = 8.0;
@@ -904,6 +994,7 @@ pub(super) fn text_audio_skills_panel_contents(
         });
         ui.add_space(gap);
     }
+    render_skill_manager_modal(ui, ctx, editor_ui, SkillSection::TextMotion, &base_skills);
 }
 
 pub(super) fn video_montage_skills_panel_contents(
@@ -921,9 +1012,14 @@ pub(super) fn video_montage_skills_panel_contents(
         editor_ui.video_montage_skills_deleted = load_video_montage_skills_deleted();
         editor_ui.video_montage_skills_loaded = true;
     }
+    ensure_skill_catalogs_loaded(editor_ui);
+    render_skill_soft_delete_error(ui, editor_ui, SkillSection::VideoMontage);
 
     let target = resolve_video_montage_skill_target_context(workspace, composition);
-    let all_skills = video_montage_skills_catalog();
+    let base_skills = video_montage_skills_catalog();
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::VideoMontage, base_skills.clone());
     let skills: Vec<_> = all_skills
         .iter()
         .filter(|s| !editor_ui.video_montage_skills_deleted.contains(&s.id))
@@ -938,13 +1034,23 @@ pub(super) fn video_montage_skills_panel_contents(
             let num_columns = motion_skills_columns_for_width(available_width);
 
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(format!("SKILLS MONTAGE VIDÉO · {}", skills.len()))
                         .small()
                         .strong()
                         .color(ACCENT),
                 );
+                if ui
+                    .add_enabled(
+                        editor_ui.skill_catalogs_load_error.is_none(),
+                        egui::Button::new("＋ Ajouter"),
+                    )
+                    .on_hover_text("Créer un skill dans ce catalogue")
+                    .clicked()
+                {
+                    open_skill_create(editor_ui, SkillSection::VideoMontage);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.small(
                         egui::RichText::new(format!(
@@ -963,21 +1069,24 @@ pub(super) fn video_montage_skills_panel_contents(
                             )
                             .on_hover_text("Restaurer toutes les cartes supprimées (clic droit pour restaurer à l’unité)");
                         if restore_btn.clicked() {
-                            editor_ui.video_montage_skills_deleted.clear();
-                            editor_ui.video_montage_skill_last_deleted = None;
-                            persist_video_montage_skills_deleted(&editor_ui.video_montage_skills_deleted);
-                            editor_ui.video_montage_skill_copied_notice =
-                                Some("Toutes les cartes supprimées ont été restaurées.".into());
+                            persist_soft_deleted_update(
+                                editor_ui,
+                                SkillSection::VideoMontage,
+                                BTreeSet::new(),
+                                "Toutes les cartes supprimées ont été restaurées.".into(),
+                            );
                         }
                         let mut restore_single_id = None;
                         restore_btn.context_menu(|ui| {
                             if ui.button("Tout restaurer").clicked() {
-                                editor_ui.video_montage_skills_deleted.clear();
-                                editor_ui.video_montage_skill_last_deleted = None;
-                                persist_video_montage_skills_deleted(&editor_ui.video_montage_skills_deleted);
-                                editor_ui.video_montage_skill_copied_notice =
-                                    Some("Toutes les cartes supprimées ont été restaurées.".into());
-                                ui.close();
+                                if persist_soft_deleted_update(
+                                    editor_ui,
+                                    SkillSection::VideoMontage,
+                                    BTreeSet::new(),
+                                    "Toutes les cartes supprimées ont été restaurées.".into(),
+                                ) {
+                                    ui.close();
+                                }
                             }
                             ui.separator();
                             for del_id in &editor_ui.video_montage_skills_deleted {
@@ -992,21 +1101,33 @@ pub(super) fn video_montage_skills_panel_contents(
                             }
                         });
                         if let Some(id) = restore_single_id {
-                            editor_ui.video_montage_skills_deleted.remove(&id);
-                            if editor_ui.video_montage_skill_last_deleted.as_deref() == Some(&id) {
-                                editor_ui.video_montage_skill_last_deleted = None;
-                            }
-                            persist_video_montage_skills_deleted(&editor_ui.video_montage_skills_deleted);
+                            let mut updated = editor_ui.video_montage_skills_deleted.clone();
+                            updated.remove(&id);
                             let name = all_skills
                                 .iter()
                                 .find(|s| s.id == id)
                                 .map_or_else(|| id.clone(), |s| s.name_fr.clone());
-                            editor_ui.video_montage_skill_copied_notice =
-                                Some(format!("Carte \"{name}\" restaurée."));
+                            persist_soft_deleted_update(
+                                editor_ui,
+                                SkillSection::VideoMontage,
+                                updated,
+                                format!("Carte \"{name}\" restaurée."),
+                            );
                         }
                     }
                 });
             });
+            if let Some(error) = editor_ui.skill_catalogs_load_error.clone() {
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        format!("Gestion des skills indisponible : {error}"),
+                    );
+                    if ui.small_button("Réessayer").clicked() {
+                        retry_skill_catalogs_load(editor_ui);
+                    }
+                });
+            }
             ui.small("Choisis une technique de découpage, B-roll, cadrage ou raccord, puis demande à l'agent de l'appliquer sur la sélection.");
             ui.add_space(6.0);
 
@@ -1082,41 +1203,62 @@ pub(super) fn video_montage_skills_panel_contents(
                 }
             }
 
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                let all_active = editor_ui.video_montage_skill_selected_category.is_none();
-                let all_resp = ui.selectable_label(
-                    all_active,
-                    egui::RichText::new(format!("Tous ({})", skills.len())).small(),
-                );
-                if all_resp.clicked() {
-                    editor_ui.video_montage_skill_selected_category = None;
-                }
-
-                for cat in &categories {
-                    let count = skills.iter().filter(|s| &s.category_fr == cat).count();
-                    let is_active = editor_ui
-                        .video_montage_skill_selected_category
-                        .as_deref()
-                        == Some(cat.as_str());
-                    let label = if cat.contains("Sites") {
-                        format!("🌐 {cat} ({count})")
+            let selected_category_label =
+                if let Some(selected_cat) = &editor_ui.video_montage_skill_selected_category {
+                    let count = skills.iter().filter(|skill| &skill.category_fr == selected_cat).count();
+                    let display_name = if selected_cat.contains("Sites") {
+                        format!("🌐 {selected_cat}")
                     } else {
-                        format!("{cat} ({count})")
+                        selected_cat.clone()
                     };
-                    let resp = ui.selectable_label(
-                        is_active,
-                        egui::RichText::new(label).small(),
-                    );
-                    if resp.clicked() {
-                        if is_active {
-                            editor_ui.video_montage_skill_selected_category = None;
+                    format!("Catégorie · {display_name} ({count})")
+                } else {
+                    format!("Catégorie · Toutes ({})", skills.len())
+                };
+
+            egui::ComboBox::from_id_salt("video-montage-skill-category-filter")
+                .selected_text(
+                    egui::RichText::new(selected_category_label)
+                        .small()
+                        .color(TEXT_MUTED),
+                )
+                .show_ui(ui, |menu_ui| {
+                    menu_ui.set_min_width(230.0);
+                    let all_active = editor_ui.video_montage_skill_selected_category.is_none();
+                    if menu_ui
+                        .selectable_label(
+                            all_active,
+                            egui::RichText::new(format!("Toutes ({})", skills.len())).small(),
+                        )
+                        .clicked()
+                    {
+                        editor_ui.video_montage_skill_selected_category = None;
+                        menu_ui.close();
+                    }
+
+                    for cat in &categories {
+                        let count = skills.iter().filter(|skill| &skill.category_fr == cat).count();
+                        let is_active = editor_ui
+                            .video_montage_skill_selected_category
+                            .as_deref()
+                            == Some(cat.as_str());
+                        let label = if cat.contains("Sites") {
+                            format!("🌐 {cat} ({count})")
                         } else {
-                            editor_ui.video_montage_skill_selected_category = Some(cat.clone());
+                            format!("{cat} ({count})")
+                        };
+                        if menu_ui
+                            .selectable_label(is_active, egui::RichText::new(label).small())
+                            .clicked()
+                        {
+                            editor_ui.video_montage_skill_selected_category =
+                                if is_active { None } else { Some(cat.clone()) };
+                            menu_ui.close();
                         }
                     }
-                }
-            });
+                })
+                .response
+                .on_hover_text("Filtrer les skills par catégorie");
             ui.add_space(6.0);
 
             let mut undo_delete_id = None;
@@ -1151,15 +1293,18 @@ pub(super) fn video_montage_skills_panel_contents(
                 ui.add_space(6.0);
             }
             if let Some(id) = undo_delete_id {
-                editor_ui.video_montage_skills_deleted.remove(&id);
-                editor_ui.video_montage_skill_last_deleted = None;
-                persist_video_montage_skills_deleted(&editor_ui.video_montage_skills_deleted);
+                let mut updated = editor_ui.video_montage_skills_deleted.clone();
+                updated.remove(&id);
                 let name = all_skills
                     .iter()
                     .find(|s| s.id == id)
                     .map_or_else(|| id.clone(), |s| s.name_fr.clone());
-                editor_ui.video_montage_skill_copied_notice =
-                    Some(format!("Suppression annulée, \"{name}\" est réapparue."));
+                persist_soft_deleted_update(
+                    editor_ui,
+                    SkillSection::VideoMontage,
+                    updated,
+                    format!("Suppression annulée, \"{name}\" est réapparue."),
+                );
             }
 
             let gap = 8.0;
@@ -1206,6 +1351,7 @@ pub(super) fn video_montage_skills_panel_contents(
                 }
             }
         });
+    render_skill_manager_modal(ui, ctx, editor_ui, SkillSection::VideoMontage, &base_skills);
 }
 
 pub(super) fn audio_skills_panel_contents(
@@ -1223,13 +1369,24 @@ pub(super) fn audio_skills_panel_contents(
         editor_ui.audio_skills_deleted = load_audio_skills_deleted();
         editor_ui.audio_skills_loaded = true;
     }
+    ensure_skill_catalogs_loaded(editor_ui);
+    render_skill_soft_delete_error(ui, editor_ui, SkillSection::Audio);
 
     let target = resolve_audio_skill_target_context(
         workspace,
         composition,
         editor_ui.text_audio_selected_passage.as_deref(),
     );
-    let all_skills = audio_skills_catalog();
+    let base_skills = audio_skills_catalog();
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::Audio, base_skills.clone());
+    let restorable_deleted_ids: Vec<String> = editor_ui
+        .audio_skills_deleted
+        .iter()
+        .filter(|deleted_id| all_skills.iter().any(|skill| &skill.id == *deleted_id))
+        .cloned()
+        .collect();
     let skills: Vec<_> = all_skills
         .iter()
         .filter(|s| !editor_ui.audio_skills_deleted.contains(&s.id))
@@ -1244,13 +1401,23 @@ pub(super) fn audio_skills_panel_contents(
             let num_columns = motion_skills_columns_for_width(available_width);
 
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(format!("SKILLS AUDIO & VOIX · {}", skills.len()))
                         .small()
                         .strong()
                         .color(ACCENT),
                 );
+                if ui
+                    .add_enabled(
+                        editor_ui.skill_catalogs_load_error.is_none(),
+                        egui::Button::new("＋ Ajouter"),
+                    )
+                    .on_hover_text("Créer un skill dans ce catalogue")
+                    .clicked()
+                {
+                    open_skill_create(editor_ui, SkillSection::Audio);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.small(
                         egui::RichText::new(format!(
@@ -1259,8 +1426,8 @@ pub(super) fn audio_skills_panel_contents(
                         ))
                         .color(TEXT_MUTED),
                     );
-                    if !editor_ui.audio_skills_deleted.is_empty() {
-                        let deleted_count = editor_ui.audio_skills_deleted.len();
+                    if !restorable_deleted_ids.is_empty() {
+                        let deleted_count = restorable_deleted_ids.len();
                         let restore_btn = ui
                             .button(
                                 egui::RichText::new(format!("↺ Restaurer ({deleted_count})"))
@@ -1269,24 +1436,27 @@ pub(super) fn audio_skills_panel_contents(
                             )
                             .on_hover_text("Restaurer toutes les cartes supprimées (clic droit pour restaurer à l’unité)");
                         if restore_btn.clicked() {
-                            editor_ui.audio_skills_deleted.clear();
-                            editor_ui.audio_skill_last_deleted = None;
-                            persist_audio_skills_deleted(&editor_ui.audio_skills_deleted);
-                            editor_ui.audio_skill_copied_notice =
-                                Some("Toutes les cartes supprimées ont été restaurées.".into());
+                            persist_soft_deleted_update(
+                                editor_ui,
+                                SkillSection::Audio,
+                                BTreeSet::new(),
+                                "Toutes les cartes supprimées ont été restaurées.".into(),
+                            );
                         }
                         let mut restore_single_id = None;
                         restore_btn.context_menu(|ui| {
                             if ui.button("Tout restaurer").clicked() {
-                                editor_ui.audio_skills_deleted.clear();
-                                editor_ui.audio_skill_last_deleted = None;
-                                persist_audio_skills_deleted(&editor_ui.audio_skills_deleted);
-                                editor_ui.audio_skill_copied_notice =
-                                    Some("Toutes les cartes supprimées ont été restaurées.".into());
-                                ui.close();
+                                if persist_soft_deleted_update(
+                                    editor_ui,
+                                    SkillSection::Audio,
+                                    BTreeSet::new(),
+                                    "Toutes les cartes supprimées ont été restaurées.".into(),
+                                ) {
+                                    ui.close();
+                                }
                             }
                             ui.separator();
-                            for del_id in &editor_ui.audio_skills_deleted {
+                            for del_id in &restorable_deleted_ids {
                                 let name = all_skills
                                     .iter()
                                     .find(|s| &s.id == del_id)
@@ -1298,21 +1468,33 @@ pub(super) fn audio_skills_panel_contents(
                             }
                         });
                         if let Some(id) = restore_single_id {
-                            editor_ui.audio_skills_deleted.remove(&id);
-                            if editor_ui.audio_skill_last_deleted.as_deref() == Some(&id) {
-                                editor_ui.audio_skill_last_deleted = None;
-                            }
-                            persist_audio_skills_deleted(&editor_ui.audio_skills_deleted);
+                            let mut updated = editor_ui.audio_skills_deleted.clone();
+                            updated.remove(&id);
                             let name = all_skills
                                 .iter()
                                 .find(|s| s.id == id)
                                 .map_or_else(|| id.clone(), |s| s.name_fr.clone());
-                            editor_ui.audio_skill_copied_notice =
-                                Some(format!("Carte \"{name}\" restaurée."));
+                            persist_soft_deleted_update(
+                                editor_ui,
+                                SkillSection::Audio,
+                                updated,
+                                format!("Carte \"{name}\" restaurée."),
+                            );
                         }
                     }
                 });
             });
+            if let Some(error) = editor_ui.skill_catalogs_load_error.clone() {
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        format!("Gestion des skills indisponible : {error}"),
+                    );
+                    if ui.small_button("Réessayer").clicked() {
+                        retry_skill_catalogs_load(editor_ui);
+                    }
+                });
+            }
             ui.small("Choisis une technique audio, un mixage ou un outil de voix off, puis demande à l'agent de l'appliquer sur la sélection.");
             ui.add_space(6.0);
 
@@ -1404,15 +1586,18 @@ pub(super) fn audio_skills_panel_contents(
                 editor_ui.audio_skill_copied_notice = None;
             }
             if let Some(id) = undo_delete_id {
-                editor_ui.audio_skills_deleted.remove(&id);
-                editor_ui.audio_skill_last_deleted = None;
-                persist_audio_skills_deleted(&editor_ui.audio_skills_deleted);
+                let mut updated = editor_ui.audio_skills_deleted.clone();
+                updated.remove(&id);
                 let name = all_skills
                     .iter()
                     .find(|s| s.id == id)
                     .map_or_else(|| id.clone(), |s| s.name_fr.clone());
-                editor_ui.audio_skill_copied_notice =
-                    Some(format!("Suppression annulée, \"{name}\" est réapparue."));
+                persist_soft_deleted_update(
+                    editor_ui,
+                    SkillSection::Audio,
+                    updated,
+                    format!("Suppression annulée, \"{name}\" est réapparue."),
+                );
             }
 
             let gap = 8.0;
@@ -1459,6 +1644,241 @@ pub(super) fn audio_skills_panel_contents(
                 }
             }
         });
+    render_skill_manager_modal(ui, ctx, editor_ui, SkillSection::Audio, &base_skills);
+}
+
+pub(super) struct SkillCardLabels<'a> {
+    pub copy_tip: &'a str,
+    pub guide_tip: &'a str,
+    pub guide_tip_open: &'a str,
+    pub edit_tip: &'a str,
+    pub delete_tip: &'a str,
+    pub json_dir: &'a str,
+    pub can_edit: bool,
+}
+
+#[derive(Default)]
+pub(super) struct SkillCardActions {
+    pub copy: bool,
+    pub guide: bool,
+    pub edit: bool,
+    pub delete: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SkillCategoryPresentation {
+    Badge,
+    QuietMetadata,
+}
+
+fn render_skill_category_label(
+    ui: &mut egui::Ui,
+    skill: &MotionSkillItem,
+    max_width: f32,
+    presentation: SkillCategoryPresentation,
+) {
+    if matches!(presentation, SkillCategoryPresentation::QuietMetadata) {
+        ui.set_max_width(max_width);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(&skill.category_fr)
+                    .small()
+                    .color(TEXT_MUTED),
+            )
+            .truncate(),
+        );
+        return;
+    }
+
+    egui::Frame::new()
+        .fill(PANEL_RAISED)
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.set_max_width((max_width - 12.0).max(28.0));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&skill.category_fr)
+                        .strong()
+                        .small()
+                        .color(ACCENT),
+                )
+                .truncate(),
+            );
+        });
+}
+
+fn render_skill_title(ui: &mut egui::Ui, skill: &MotionSkillItem) {
+    let title = truncate_skill_title(&skill.name_fr, SKILL_TITLE_MAX_CHARS);
+    let title_resp =
+        ui.add(egui::Label::new(egui::RichText::new(&title).strong().color(TEXT)).truncate());
+    if title != skill.name_fr {
+        title_resp.on_hover_text(&skill.name_fr);
+    }
+}
+
+fn render_skill_card_actions_menu(
+    ui: &mut egui::Ui,
+    skill: &MotionSkillItem,
+    is_guide_open: bool,
+    labels: &SkillCardLabels<'_>,
+    actions: &mut SkillCardActions,
+) {
+    let menu_response = ui.push_id(("skill-card-actions", &skill.id), |ui| {
+        let (response, _) = egui::containers::menu::MenuButton::from_button(
+            egui::Button::new("").min_size(egui::vec2(18.0, 22.0)),
+        )
+        .config(egui::containers::menu::MenuConfig::new().close_behavior(
+            egui::PopupCloseBehavior::CloseOnClickOutside,
+        ))
+        .ui(ui, |menu_ui| {
+                menu_ui.set_min_width(248.0);
+                menu_ui.set_max_width(340.0);
+                menu_ui.label(egui::RichText::new(&skill.name_fr).strong().color(TEXT));
+                menu_ui.small(egui::RichText::new(&skill.category_fr).color(ACCENT));
+                menu_ui.separator();
+
+                let guide_tip = if is_guide_open {
+                    labels.guide_tip_open
+                } else {
+                    labels.guide_tip
+                };
+                let guide_color = if is_guide_open { ACCENT } else { TEXT };
+                if menu_ui
+                    .button(egui::RichText::new(format!("📄  {guide_tip}")).color(guide_color))
+                    .clicked()
+                {
+                    actions.guide = true;
+                    menu_ui.close();
+                }
+
+                menu_ui.push_id(("skill-card-info", &skill.id), |menu_ui| {
+                    menu_ui.collapsing(
+                        egui::RichText::new("ℹ  Informations").color(TEXT),
+                        |details_ui| {
+                            details_ui.set_max_width(320.0);
+                            details_ui.label(
+                                egui::RichText::new(&skill.summary_fr)
+                                    .small()
+                                    .color(TEXT),
+                            );
+                            details_ui.add_space(4.0);
+                            details_ui.label(
+                                egui::RichText::new(format!(
+                                    "Quand l'utiliser : {}",
+                                    skill.use_when_fr
+                                ))
+                                .small()
+                                .color(TEXT_MUTED),
+                            );
+                            details_ui.add_space(3.0);
+                            if skill.is_user_managed {
+                                details_ui.small(
+                                    egui::RichText::new(
+                                        "Définition enregistrée dans les préférences locales",
+                                    )
+                                    .color(TEXT_MUTED),
+                                );
+                            } else {
+                                details_ui.small(
+                                    egui::RichText::new(format!(
+                                        "Fichiers : {} · {}",
+                                        skill.json_filename, skill.md_filename
+                                    ))
+                                    .color(TEXT_DISABLED),
+                                );
+                                details_ui.small(
+                                    egui::RichText::new(format!(
+                                        "JSON : native/track-content-desktop/resources/editing-studio/{}/{}",
+                                        labels.json_dir, skill.json_filename
+                                    ))
+                                    .color(TEXT_MUTED),
+                                );
+                            }
+                        },
+                    );
+                });
+
+                let edit_label = format!("✎  {}", labels.edit_tip);
+                if labels.can_edit {
+                    if menu_ui.button(edit_label).clicked() {
+                        actions.edit = true;
+                        menu_ui.close();
+                    }
+                } else {
+                    menu_ui
+                        .add_enabled(false, egui::Button::new(edit_label))
+                        .on_disabled_hover_text("Le catalogue des skills n'a pas pu être chargé.");
+                }
+
+                menu_ui.separator();
+                if menu_ui
+                    .button(format!("🗑  {}", labels.delete_tip))
+                    .clicked()
+                {
+                    actions.delete = true;
+                    menu_ui.close();
+                }
+        });
+        // Dessiner les points évite le glyphe ⋮ absent de la police diagnostique native.
+        let dot_color = if response.hovered() {
+            ui.visuals().widgets.hovered.fg_stroke.color
+        } else {
+            TEXT_MUTED
+        };
+        let dots_center = response.rect.center();
+        for y_offset in [-4.0_f32, 0.0, 4.0] {
+            ui.painter().circle_filled(
+                dots_center + egui::vec2(0.0, y_offset),
+                1.25,
+                dot_color,
+            );
+        }
+        response
+    });
+    let menu_response = menu_response.inner;
+    let accessible_name = format!("Actions du skill « {} »", skill.name_fr);
+    menu_response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessible_name.clone())
+    });
+    menu_response.on_hover_text(accessible_name);
+}
+
+/// Contenu commun d'une carte de skill, identique dans toutes les sections
+/// (Texte & Voix, Montage vidéo, Audio & Voix) : catégorie sur sa propre ligne,
+/// titre sur toute la largeur, puis actions resserrées alignées en bas.
+fn render_skill_card_content(
+    ui: &mut egui::Ui,
+    skill: &MotionSkillItem,
+    content_width: f32,
+    is_guide_open: bool,
+    category_presentation: SkillCategoryPresentation,
+    labels: &SkillCardLabels<'_>,
+) -> SkillCardActions {
+    let mut actions = SkillCardActions::default();
+
+    render_skill_category_label(ui, skill, content_width, category_presentation);
+    render_skill_title(ui, skill);
+
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.spacing_mut().button_padding = egui::vec2(3.0, 2.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            render_skill_card_actions_menu(ui, skill, is_guide_open, labels, &mut actions);
+
+            let copy_response =
+                ui.button(egui::RichText::new("📋").size(12.0).strong().color(TEXT));
+            copy_response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, labels.copy_tip)
+            });
+            if copy_response.on_hover_text(labels.copy_tip).clicked() {
+                actions.copy = true;
+            }
+        });
+    });
+
+    actions
 }
 
 pub(super) fn render_text_audio_skill_card(
@@ -1473,139 +1893,46 @@ pub(super) fn render_text_audio_skill_card(
 ) {
     let is_guide_open = editor_ui.text_motion_skill_guide_open.as_deref() == Some(&skill.id);
     let copy_prompt = build_text_motion_skill_copy_prompt(skill, target, workspace, composition);
+    // Mêmes marges que les autres sections skills : cartes compactes et homogènes.
+    let inner_margin: i8 = 6;
+    let content_width = (card_width - f32::from(inner_margin) * 2.0).max(60.0);
 
-    let mut trigger_copy = false;
-    let mut trigger_guide_toggle = false;
-    let mut trigger_delete = false;
-
-    egui::Frame::new()
+    let SkillCardActions {
+        copy: trigger_copy,
+        guide: trigger_guide_toggle,
+        edit: trigger_edit,
+        delete: trigger_delete,
+    } = egui::Frame::new()
         .fill(PANEL)
         .stroke(egui::Stroke::new(
             1.0,
             if is_guide_open { ACCENT } else { SEPARATOR },
         ))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .inner_margin(egui::Margin::same(8))
+        .inner_margin(egui::Margin::same(inner_margin))
         .show(ui, |ui| {
-            ui.set_width((card_width - 16.0).max(60.0));
-            ui.set_max_width((card_width - 16.0).max(60.0));
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            ui.set_width(content_width);
+            ui.set_max_width(content_width);
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
 
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(egui::RichText::new("🗑").size(12.0).color(TEXT_MUTED))
-                        .on_hover_text("Supprimer cette carte")
-                        .clicked()
-                    {
-                        trigger_delete = true;
-                    }
-
-                    let info_btn =
-                        ui.button(egui::RichText::new("ℹ").size(12.0).strong().color(ACCENT));
-                    info_btn.on_hover_ui(|ui| {
-                        ui.set_max_width(340.0);
-                        ui.label(egui::RichText::new(&skill.name_fr).strong().color(TEXT));
-                        ui.small(egui::RichText::new(&skill.category_fr).color(ACCENT));
-                        ui.separator();
-                        ui.label(egui::RichText::new(&skill.summary_fr).small().color(TEXT));
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(format!("Quand l'utiliser : {}", skill.use_when_fr))
-                                .small()
-                                .color(TEXT_MUTED),
-                        );
-                        ui.add_space(3.0);
-                        ui.small(
-                            egui::RichText::new(format!(
-                                "Fichiers : {} · {}",
-                                skill.json_filename, skill.md_filename
-                            ))
-                            .color(TEXT_DISABLED),
-                        );
-                        ui.small(
-                            egui::RichText::new(format!(
-                                "JSON : native/track-content-desktop/resources/editing-studio/skills/{}",
-                                skill.json_filename
-                            ))
-                            .color(TEXT_MUTED),
-                        );
-                    });
-
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        egui::Frame::new()
-                            .fill(PANEL_RAISED)
-                            .corner_radius(egui::CornerRadius::same(3))
-                            .inner_margin(egui::Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&skill.category_fr)
-                                            .strong()
-                                            .small()
-                                            .color(ACCENT),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                    });
-                });
-            });
-
-            ui.add_space(2.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 32.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&skill.name_fr).strong().color(TEXT),
-                        )
-                        .wrap(),
-                    );
+            render_skill_card_content(
+                ui,
+                skill,
+                content_width,
+                is_guide_open,
+                SkillCategoryPresentation::Badge,
+                &SkillCardLabels {
+                    copy_tip: "Copier la consigne complète pour l'agent",
+                    guide_tip: "Consulter la fiche technique (.md)",
+                    guide_tip_open: "Masquer la fiche technique (.md)",
+                    edit_tip: "Modifier ce skill",
+                    delete_tip: "Gérer la suppression de ce skill",
+                    json_dir: "skills",
+                    can_edit: editor_ui.skill_catalogs_load_error.is_none(),
                 },
-            );
-
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let avail = ui.available_width();
-                let spacing = ui.spacing().item_spacing.x;
-                let btn_w = ((avail - spacing) * 0.5).max(50.0);
-
-                if ui
-                    .add_sized(
-                        egui::vec2(btn_w, 24.0),
-                        egui::Button::new(
-                            egui::RichText::new("📋 Copier")
-                                .small()
-                                .strong()
-                                .color(TEXT),
-                        ),
-                    )
-                    .on_hover_text("Copier la consigne complète pour l'agent")
-                    .clicked()
-                {
-                    trigger_copy = true;
-                }
-
-                let guide_label = if is_guide_open {
-                    "📄 Masquer"
-                } else {
-                    "📄 Guide"
-                };
-                let guide_color = if is_guide_open { ACCENT } else { TEXT_MUTED };
-                if ui
-                    .add_sized(
-                        egui::vec2(btn_w, 24.0),
-                        egui::Button::new(egui::RichText::new(guide_label).small().color(guide_color)),
-                    )
-                    .on_hover_text("Consulter la fiche technique (.md)")
-                    .clicked()
-                {
-                    trigger_guide_toggle = true;
-                }
-            });
-        });
+            )
+        })
+        .inner;
 
     if trigger_copy {
         ctx.copy_text(copy_prompt);
@@ -1624,18 +1951,11 @@ pub(super) fn render_text_audio_skill_card(
             editor_ui.text_motion_skill_guide_open = Some(skill.id.clone());
         }
     }
+    if trigger_edit {
+        open_skill_edit(editor_ui, SkillSection::TextMotion, skill);
+    }
     if trigger_delete {
-        editor_ui.text_motion_skills_deleted.insert(skill.id.clone());
-        editor_ui.text_motion_skill_last_deleted = Some(skill.id.clone());
-        editor_ui.text_motion_skill_expanded.remove(&skill.id);
-        if editor_ui.text_motion_skill_guide_open.as_deref() == Some(&skill.id) {
-            editor_ui.text_motion_skill_guide_open = None;
-        }
-        editor_ui.text_motion_skill_copied_notice = Some(format!(
-            "Carte \"{}\" supprimée de la liste.",
-            skill.name_fr
-        ));
-        persist_text_motion_skills_deleted(&editor_ui.text_motion_skills_deleted);
+        open_skill_delete(editor_ui, SkillSection::TextMotion, skill);
     }
 }
 
@@ -1651,139 +1971,46 @@ pub(super) fn render_video_montage_skill_card(
 ) {
     let is_guide_open = editor_ui.video_montage_skill_guide_open.as_deref() == Some(&skill.id);
     let copy_prompt = build_video_montage_skill_copy_prompt(skill, target, workspace, composition);
+    // Mêmes marges que les autres sections skills : cartes compactes et homogènes.
+    let inner_margin: i8 = 6;
+    let content_width = (card_width - f32::from(inner_margin) * 2.0).max(60.0);
 
-    let mut trigger_copy = false;
-    let mut trigger_guide_toggle = false;
-    let mut trigger_delete = false;
-
-    egui::Frame::new()
+    let SkillCardActions {
+        copy: trigger_copy,
+        guide: trigger_guide_toggle,
+        edit: trigger_edit,
+        delete: trigger_delete,
+    } = egui::Frame::new()
         .fill(PANEL)
         .stroke(egui::Stroke::new(
             1.0,
             if is_guide_open { ACCENT } else { SEPARATOR },
         ))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .inner_margin(egui::Margin::same(8))
+        .inner_margin(egui::Margin::same(inner_margin))
         .show(ui, |ui| {
-            ui.set_width((card_width - 16.0).max(60.0));
-            ui.set_max_width((card_width - 16.0).max(60.0));
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            ui.set_width(content_width);
+            ui.set_max_width(content_width);
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
 
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(egui::RichText::new("🗑").size(12.0).color(TEXT_MUTED))
-                        .on_hover_text("Supprimer cette carte de montage")
-                        .clicked()
-                    {
-                        trigger_delete = true;
-                    }
-
-                    let info_btn =
-                        ui.button(egui::RichText::new("ℹ").size(12.0).strong().color(ACCENT));
-                    info_btn.on_hover_ui(|ui| {
-                        ui.set_max_width(340.0);
-                        ui.label(egui::RichText::new(&skill.name_fr).strong().color(TEXT));
-                        ui.small(egui::RichText::new(&skill.category_fr).color(ACCENT));
-                        ui.separator();
-                        ui.label(egui::RichText::new(&skill.summary_fr).small().color(TEXT));
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(format!("Quand l'utiliser : {}", skill.use_when_fr))
-                                .small()
-                                .color(TEXT_MUTED),
-                        );
-                        ui.add_space(3.0);
-                        ui.small(
-                            egui::RichText::new(format!(
-                                "Fichiers : {} · {}",
-                                skill.json_filename, skill.md_filename
-                            ))
-                            .color(TEXT_DISABLED),
-                        );
-                        ui.small(
-                            egui::RichText::new(format!(
-                                "JSON : native/track-content-desktop/resources/editing-studio/video-skills/{}",
-                                skill.json_filename
-                            ))
-                            .color(TEXT_MUTED),
-                        );
-                    });
-
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        egui::Frame::new()
-                            .fill(PANEL_RAISED)
-                            .corner_radius(egui::CornerRadius::same(3))
-                            .inner_margin(egui::Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&skill.category_fr)
-                                            .strong()
-                                            .small()
-                                            .color(ACCENT),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                    });
-                });
-            });
-
-            ui.add_space(2.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 32.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&skill.name_fr).strong().color(TEXT),
-                        )
-                        .wrap(),
-                    );
+            render_skill_card_content(
+                ui,
+                skill,
+                content_width,
+                is_guide_open,
+                SkillCategoryPresentation::QuietMetadata,
+                &SkillCardLabels {
+                    copy_tip: "Copier la consigne complète de montage pour l'agent",
+                    guide_tip: "Consulter le guide technique de montage (.md)",
+                    guide_tip_open: "Masquer le guide technique de montage (.md)",
+                    edit_tip: "Modifier ce skill de montage",
+                    delete_tip: "Gérer la suppression de ce skill de montage",
+                    json_dir: "video-skills",
+                    can_edit: editor_ui.skill_catalogs_load_error.is_none(),
                 },
-            );
-
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let avail = ui.available_width();
-                let spacing = ui.spacing().item_spacing.x;
-                let btn_w = ((avail - spacing) * 0.5).max(50.0);
-
-                if ui
-                    .add_sized(
-                        egui::vec2(btn_w, 24.0),
-                        egui::Button::new(
-                            egui::RichText::new("📋 Copier")
-                                .small()
-                                .strong()
-                                .color(TEXT),
-                        ),
-                    )
-                    .on_hover_text("Copier la consigne complète de montage pour l'agent")
-                    .clicked()
-                {
-                    trigger_copy = true;
-                }
-
-                let guide_label = if is_guide_open {
-                    "📄 Masquer"
-                } else {
-                    "📄 Guide"
-                };
-                let guide_color = if is_guide_open { ACCENT } else { TEXT_MUTED };
-                if ui
-                    .add_sized(
-                        egui::vec2(btn_w, 24.0),
-                        egui::Button::new(egui::RichText::new(guide_label).small().color(guide_color)),
-                    )
-                    .on_hover_text("Consulter le guide technique de montage (.md)")
-                    .clicked()
-                {
-                    trigger_guide_toggle = true;
-                }
-            });
-        });
+            )
+        })
+        .inner;
 
     if trigger_copy {
         ctx.copy_text(copy_prompt);
@@ -1802,18 +2029,11 @@ pub(super) fn render_video_montage_skill_card(
             editor_ui.video_montage_skill_guide_open = Some(skill.id.clone());
         }
     }
+    if trigger_edit {
+        open_skill_edit(editor_ui, SkillSection::VideoMontage, skill);
+    }
     if trigger_delete {
-        editor_ui.video_montage_skills_deleted.insert(skill.id.clone());
-        editor_ui.video_montage_skill_last_deleted = Some(skill.id.clone());
-        editor_ui.video_montage_skill_expanded.remove(&skill.id);
-        if editor_ui.video_montage_skill_guide_open.as_deref() == Some(&skill.id) {
-            editor_ui.video_montage_skill_guide_open = None;
-        }
-        editor_ui.video_montage_skill_copied_notice = Some(format!(
-            "Carte \"{}\" supprimée de la liste.",
-            skill.name_fr
-        ));
-        persist_video_montage_skills_deleted(&editor_ui.video_montage_skills_deleted);
+        open_skill_delete(editor_ui, SkillSection::VideoMontage, skill);
     }
 }
 
@@ -1829,161 +2049,46 @@ pub(super) fn render_audio_skill_card(
 ) {
     let is_guide_open = editor_ui.audio_skill_guide_open.as_deref() == Some(&skill.id);
     let copy_prompt = build_audio_skill_copy_prompt(skill, target, workspace, composition);
+    // Mêmes marges que les autres sections skills : cartes compactes et homogènes.
+    let inner_margin: i8 = 6;
+    let content_width = (card_width - f32::from(inner_margin) * 2.0).max(60.0);
 
-    let mut trigger_copy = false;
-    let mut trigger_guide_toggle = false;
-    let mut trigger_delete = false;
-
-    egui::Frame::new()
+    let SkillCardActions {
+        copy: trigger_copy,
+        guide: trigger_guide_toggle,
+        edit: trigger_edit,
+        delete: trigger_delete,
+    } = egui::Frame::new()
         .fill(PANEL)
         .stroke(egui::Stroke::new(
             1.0,
             if is_guide_open { ACCENT } else { SEPARATOR },
         ))
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .inner_margin(egui::Margin::symmetric(8, 6))
+        .inner_margin(egui::Margin::same(inner_margin))
         .show(ui, |ui| {
-            ui.set_width((card_width - 16.0).max(60.0));
-            ui.set_max_width((card_width - 16.0).max(60.0));
+            ui.set_width(content_width);
+            ui.set_max_width(content_width);
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
 
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(egui::RichText::new("🗑").size(12.0).color(TEXT_MUTED))
-                        .on_hover_text("Supprimer cette carte audio")
-                        .clicked()
-                    {
-                        trigger_delete = true;
-                    }
-
-                    let info_btn =
-                        ui.button(egui::RichText::new("ℹ").size(12.0).strong().color(ACCENT));
-                    info_btn.on_hover_ui(|ui| {
-                        ui.set_max_width(340.0);
-                        ui.label(egui::RichText::new(&skill.name_fr).strong().color(TEXT));
-                        ui.small(egui::RichText::new(&skill.category_fr).color(ACCENT));
-                        ui.separator();
-                        ui.label(egui::RichText::new(&skill.summary_fr).small().color(TEXT));
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(format!("Quand l'utiliser : {}", skill.use_when_fr))
-                                .small()
-                                .color(TEXT_MUTED),
-                        );
-                        ui.add_space(3.0);
-                        ui.small(
-                            egui::RichText::new(format!(
-                                "Fichiers : {} · {}",
-                                skill.json_filename, skill.md_filename
-                            ))
-                            .color(TEXT_DISABLED),
-                        );
-                        ui.small(
-                            egui::RichText::new(format!(
-                                "JSON : native/track-content-desktop/resources/editing-studio/audio-skills/{}",
-                                skill.json_filename
-                            ))
-                            .color(TEXT_MUTED),
-                        );
-                    });
-
-                    let guide_color = if is_guide_open { ACCENT } else { TEXT_MUTED };
-                    let guide_tip = if is_guide_open {
-                        "Masquer le guide technique audio (.md)"
-                    } else {
-                        "Consulter le guide technique audio (.md)"
-                    };
-                    if ui
-                        .button(egui::RichText::new("📄").size(12.0).color(guide_color))
-                        .on_hover_text(guide_tip)
-                        .clicked()
-                    {
-                        trigger_guide_toggle = true;
-                    }
-
-                    if ui
-                        .button(egui::RichText::new("📋").size(12.0).strong().color(TEXT))
-                        .on_hover_text("Copier la consigne complète audio pour l'agent")
-                        .clicked()
-                    {
-                        trigger_copy = true;
-                    }
-
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        egui::Frame::new()
-                            .fill(PANEL_RAISED)
-                            .corner_radius(egui::CornerRadius::same(3))
-                            .inner_margin(egui::Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&skill.category_fr)
-                                            .strong()
-                                            .small()
-                                            .color(ACCENT),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                    });
-                });
-            });
-
-            ui.add_space(2.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 32.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&skill.name_fr).strong().color(TEXT),
-                        )
-                        .wrap(),
-                    );
+            render_skill_card_content(
+                ui,
+                skill,
+                content_width,
+                is_guide_open,
+                SkillCategoryPresentation::Badge,
+                &SkillCardLabels {
+                    copy_tip: "Copier la consigne complète audio pour l'agent",
+                    guide_tip: "Consulter le guide technique audio (.md)",
+                    guide_tip_open: "Masquer le guide technique audio (.md)",
+                    edit_tip: "Modifier ce skill audio",
+                    delete_tip: "Gérer la suppression de ce skill audio",
+                    json_dir: "audio-skills",
+                    can_edit: editor_ui.skill_catalogs_load_error.is_none(),
                 },
-            );
-
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let avail = ui.available_width();
-                let spacing = ui.spacing().item_spacing.x;
-                let btn_w = ((avail - spacing) * 0.5).max(50.0);
-
-                if ui
-                    .add_sized(
-                        egui::vec2(btn_w, 24.0),
-                        egui::Button::new(
-                            egui::RichText::new("📋 Copier")
-                                .small()
-                                .strong()
-                                .color(TEXT),
-                        ),
-                    )
-                    .on_hover_text("Copier la consigne complète audio pour l'agent")
-                    .clicked()
-                {
-                    trigger_copy = true;
-                }
-
-                let guide_label = if is_guide_open {
-                    "📄 Masquer"
-                } else {
-                    "📄 Guide"
-                };
-                let guide_color = if is_guide_open { ACCENT } else { TEXT_MUTED };
-                if ui
-                    .add_sized(
-                        egui::vec2(btn_w, 24.0),
-                        egui::Button::new(egui::RichText::new(guide_label).small().color(guide_color)),
-                    )
-                    .on_hover_text("Consulter le guide technique audio (.md)")
-                    .clicked()
-                {
-                    trigger_guide_toggle = true;
-                }
-            });
-        });
+            )
+        })
+        .inner;
 
     if trigger_copy {
         ctx.copy_text(copy_prompt);
@@ -1996,24 +2101,15 @@ pub(super) fn render_audio_skill_card(
         if is_guide_open {
             editor_ui.audio_skill_guide_open = None;
         } else {
-            editor_ui
-                .audio_skill_expanded
-                .insert(skill.id.clone());
+            editor_ui.audio_skill_expanded.insert(skill.id.clone());
             editor_ui.audio_skill_guide_open = Some(skill.id.clone());
         }
     }
+    if trigger_edit {
+        open_skill_edit(editor_ui, SkillSection::Audio, skill);
+    }
     if trigger_delete {
-        editor_ui.audio_skills_deleted.insert(skill.id.clone());
-        editor_ui.audio_skill_last_deleted = Some(skill.id.clone());
-        editor_ui.audio_skill_expanded.remove(&skill.id);
-        if editor_ui.audio_skill_guide_open.as_deref() == Some(&skill.id) {
-            editor_ui.audio_skill_guide_open = None;
-        }
-        editor_ui.audio_skill_copied_notice = Some(format!(
-            "Carte \"{}\" supprimée de la liste.",
-            skill.name_fr
-        ));
-        persist_audio_skills_deleted(&editor_ui.audio_skills_deleted);
+        open_skill_delete(editor_ui, SkillSection::Audio, skill);
     }
 }
 
@@ -2053,12 +2149,10 @@ pub(super) fn render_motion_skill_markdown(ui: &mut egui::Ui, markdown: &str) {
             );
         } else if let Some(heading3) = trimmed.strip_prefix("### ") {
             ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(heading3.trim())
-                    .strong()
-                    .color(TEXT),
-            );
-        } else if let Some(bullet) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* "))
+            ui.label(egui::RichText::new(heading3.trim()).strong().color(TEXT));
+        } else if let Some(bullet) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
         {
             ui.horizontal_top(|ui| {
                 ui.label(egui::RichText::new("•").strong().color(ACCENT));
@@ -2066,7 +2160,11 @@ pub(super) fn render_motion_skill_markdown(ui: &mut egui::Ui, markdown: &str) {
             });
         } else if let Some((num_str, rest)) = parse_numbered_markdown_line(trimmed) {
             ui.horizontal_top(|ui| {
-                ui.label(egui::RichText::new(format!("{num_str}.")).strong().color(ACCENT));
+                ui.label(
+                    egui::RichText::new(format!("{num_str}."))
+                        .strong()
+                        .color(ACCENT),
+                );
                 ui.small(rest);
             });
         } else {
@@ -2084,7 +2182,10 @@ pub(super) fn text_audio_skill_guide_modal(
     let Some(guide_skill_id) = editor_ui.text_motion_skill_guide_open.clone() else {
         return;
     };
-    let all_skills = motion_skills_catalog();
+    ensure_skill_catalogs_loaded(editor_ui);
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::TextMotion, motion_skills_catalog());
     let Some(skill) = all_skills.into_iter().find(|s| s.id == guide_skill_id) else {
         editor_ui.text_motion_skill_guide_open = None;
         return;
@@ -2118,7 +2219,10 @@ pub(super) fn video_montage_skill_guide_modal(
     let Some(guide_skill_id) = editor_ui.video_montage_skill_guide_open.clone() else {
         return;
     };
-    let all_skills = video_montage_skills_catalog();
+    ensure_skill_catalogs_loaded(editor_ui);
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::VideoMontage, video_montage_skills_catalog());
     let Some(skill) = all_skills.into_iter().find(|s| s.id == guide_skill_id) else {
         editor_ui.video_montage_skill_guide_open = None;
         return;
@@ -2148,7 +2252,10 @@ pub(super) fn audio_skill_guide_modal(
     let Some(guide_skill_id) = editor_ui.audio_skill_guide_open.clone() else {
         return;
     };
-    let all_skills = audio_skills_catalog();
+    ensure_skill_catalogs_loaded(editor_ui);
+    let all_skills = editor_ui
+        .skill_catalogs
+        .merge(SkillSection::Audio, audio_skills_catalog());
     let Some(skill) = all_skills.into_iter().find(|s| s.id == guide_skill_id) else {
         editor_ui.audio_skill_guide_open = None;
         return;
@@ -2346,6 +2453,33 @@ mod tests {
     }
 
     #[test]
+    fn user_managed_skill_prompt_contains_the_saved_definition() {
+        let mut skill = audio_skills_catalog().remove(0);
+        skill.is_user_managed = true;
+        skill.summary_fr = "Résumé édité".into();
+        skill.use_when_fr = "Usage édité".into();
+        skill.intent_fr = "Intention modifiée".into();
+        skill.prompt_template_fr = "Consigne enregistrée".into();
+        skill.markdown_guide = "# Guide enregistré".into();
+
+        let mut prompt = format!(
+            "Fiche : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\nParamètres : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`",
+            skill.md_filename, skill.json_filename
+        );
+        append_user_managed_skill_definition(&mut prompt, &skill);
+
+        assert!(prompt.contains("Intention modifiée"));
+        assert!(prompt.contains("Résumé édité"));
+        assert!(prompt.contains("Usage édité"));
+        assert!(prompt.contains("Consigne enregistrée"));
+        assert!(prompt.contains("# Guide enregistré"));
+        assert!(prompt.contains("contenu ci-dessous"));
+        assert!(
+            !prompt.contains("native/track-content-desktop/resources/editing-studio/audio-skills")
+        );
+    }
+
+    #[test]
     fn build_video_montage_prompt_with_clip_target() {
         let skills = video_montage_skills_catalog();
         assert!(!skills.is_empty());
@@ -2362,7 +2496,8 @@ mod tests {
         let workspace = StudioWorkspace::default();
         let composition = Composition::blank("proj", "comp");
 
-        let prompt = build_video_montage_skill_copy_prompt(skill, &target, &workspace, &composition);
+        let prompt =
+            build_video_montage_skill_copy_prompt(skill, &target, &workspace, &composition);
         assert!(prompt.contains("Plan séquence 1"));
         assert!(prompt.contains("clip-video-01"));
         assert!(prompt.contains("Vidéo"));
@@ -2381,7 +2516,8 @@ mod tests {
         let workspace = StudioWorkspace::default();
         let composition = Composition::blank("proj", "comp");
 
-        let prompt = build_video_montage_skill_copy_prompt(skill, &target, &workspace, &composition);
+        let prompt =
+            build_video_montage_skill_copy_prompt(skill, &target, &workspace, &composition);
         assert!(prompt.contains("Position curseur"));
         assert!(prompt.contains(&skill.name_fr));
         assert!(prompt.contains("video-skills"));
@@ -2400,7 +2536,8 @@ mod tests {
         let workspace = StudioWorkspace::default();
         let composition = Composition::blank("proj", "comp");
 
-        let prompt = build_video_montage_skill_copy_prompt(skill, &target, &workspace, &composition);
+        let prompt =
+            build_video_montage_skill_copy_prompt(skill, &target, &workspace, &composition);
         assert!(prompt.contains("3 clips"));
         assert!(prompt.contains("1.00 s → 8.00 s"));
         assert!(prompt.contains("video-skills"));
@@ -2411,7 +2548,7 @@ mod tests {
         let text_skills = motion_skills_catalog();
         let video_skills = video_montage_skills_catalog();
 
-        assert_eq!(text_skills.len(), 6);
+        assert_eq!(text_skills.len(), 5);
         assert_eq!(video_skills.len(), 7);
 
         let text_ids: std::collections::BTreeSet<_> = text_skills.iter().map(|s| &s.id).collect();
@@ -2424,27 +2561,30 @@ mod tests {
 
     #[test]
     fn motion_skills_columns_responsive_breakpoints() {
-        assert_eq!(motion_skills_columns_for_width(1200.0), 3);
-        assert_eq!(motion_skills_columns_for_width(800.0), 3);
-        assert_eq!(motion_skills_columns_for_width(760.0), 3);
-        assert_eq!(motion_skills_columns_for_width(759.0), 2);
-        assert_eq!(motion_skills_columns_for_width(600.0), 2);
-        assert_eq!(motion_skills_columns_for_width(480.0), 2);
-        assert_eq!(motion_skills_columns_for_width(479.0), 1);
-        assert_eq!(motion_skills_columns_for_width(380.0), 1);
-        assert_eq!(motion_skills_columns_for_width(260.0), 1);
+        assert_eq!(motion_skills_columns_for_width(1200.0), 4);
+        assert_eq!(motion_skills_columns_for_width(800.0), 4);
+        assert_eq!(motion_skills_columns_for_width(520.0), 4);
+        assert_eq!(motion_skills_columns_for_width(480.0), 4);
+        assert_eq!(motion_skills_columns_for_width(479.0), 2);
+        assert_eq!(motion_skills_columns_for_width(380.0), 2);
+        assert_eq!(motion_skills_columns_for_width(260.0), 2);
     }
 
     #[test]
     fn audio_skills_catalog_and_prompt_generation() {
         let skills = audio_skills_catalog();
-        assert_eq!(skills.len(), 6);
+        assert_eq!(skills.len(), 5);
+        assert!(!skills.iter().any(|s| s.id == "voicebooking_voiceover"));
+        assert!(!skills.iter().any(|s| s.id == "audio_expressive_tags"));
 
-        let vb = skills
+        let gemini = skills
             .iter()
-            .find(|s| s.id == "voicebooking_voiceover")
-            .expect("voicebooking_voiceover missing");
-        assert_eq!(vb.category_fr, "Sites & Voix");
+            .find(|s| s.id == "gemini_tts_voice")
+            .expect("gemini_tts_voice missing");
+        assert_eq!(gemini.category_fr, "Sites & Voix");
+        assert!(gemini.prompt_template_fr.contains("audio.gemini-tts"));
+        assert!(gemini.prompt_template_fr.contains("--user-authorization"));
+        assert!(gemini.prompt_template_fr.contains("wordCues"));
 
         let target = SkillTargetContext::Clip {
             clip_id: "audio-clip-01".into(),
@@ -2456,10 +2596,51 @@ mod tests {
         let workspace = StudioWorkspace::default();
         let composition = Composition::blank("proj", "comp");
 
-        let prompt = build_audio_skill_copy_prompt(vb, &target, &workspace, &composition);
+        let prompt = build_audio_skill_copy_prompt(gemini, &target, &workspace, &composition);
         assert!(prompt.contains("Voix off chapitre 1"));
         assert!(prompt.contains("audio-clip-01"));
         assert!(prompt.contains("audio-skills"));
         assert!(prompt.contains("1.00 s → 4.50 s"));
+    }
+
+    #[test]
+    fn built_in_skill_prompts_preserve_content_and_avoid_forced_variants() {
+        let target = SkillTargetContext::None;
+        let workspace = StudioWorkspace::default();
+        let composition = Composition::blank("proj", "comp");
+
+        for skill in motion_skills_catalog() {
+            let prompt =
+                build_text_motion_skill_copy_prompt(&skill, &target, &workspace, &composition);
+            assert!(prompt.contains("Préserver les sous-titres"), "{}", skill.id);
+            assert!(prompt.contains("proposition principale"), "{}", skill.id);
+            assert!(!prompt.contains("Réaliser 2 variations"), "{}", skill.id);
+        }
+
+        for skill in video_montage_skills_catalog() {
+            let prompt =
+                build_video_montage_skill_copy_prompt(&skill, &target, &workspace, &composition);
+            assert!(
+                prompt.contains("proposition de montage principale"),
+                "{}",
+                skill.id
+            );
+            assert!(
+                prompt.contains("cadence déclarée par la composition"),
+                "{}",
+                skill.id
+            );
+            assert!(!prompt.contains("60 i/s"), "{}", skill.id);
+        }
+
+        for skill in audio_skills_catalog() {
+            let prompt = build_audio_skill_copy_prompt(&skill, &target, &workspace, &composition);
+            assert!(prompt.contains("préserver la dynamique"), "{}", skill.id);
+            assert!(
+                prompt.contains("ne pas imposer un niveau de loudness ou de True Peak"),
+                "{}",
+                skill.id
+            );
+        }
     }
 }

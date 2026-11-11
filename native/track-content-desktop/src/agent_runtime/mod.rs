@@ -1,5 +1,7 @@
+mod actor;
 pub mod contract;
 pub mod store;
+pub use actor::{RuntimeActor, RuntimeActorReply, UiDecision};
 #[cfg(test)]
 mod tests;
 
@@ -188,32 +190,94 @@ impl SnapshotControl {
 pub struct Session {
     pub id: String,
     pub store: store::Store,
+    close_result: Option<Result<(), String>>,
 }
 impl Session {
     pub fn open() -> Result<Self, String> {
         let store = store::Store::open()?;
         let id = uuid::Uuid::new_v4().to_string();
         store.register(&id)?;
-        Ok(Self { id, store })
+        Ok(Self {
+            id,
+            store,
+            close_result: None,
+        })
+    }
+
+    pub fn close(&mut self) -> Result<(), String> {
+        if let Some(result) = &self.close_result {
+            return result.clone();
+        }
+        let result = self.store.close(&self.id);
+        if let Err(error) = &result {
+            eprintln!("Fermeture du canal agents : {error}");
+        }
+        self.close_result = Some(result.clone());
+        result
     }
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Err(error) = self.store.close(&self.id) {
-            eprintln!("Fermeture du canal agents : {error}");
+        if self.close_result.is_none() {
+            let _ = self.close();
+        }
+    }
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeActorShutdownState {
+    #[default]
+    Running,
+    Requested,
+    Complete,
+    Failed(String),
+    AllowClose,
+}
+
+impl RuntimeActorShutdownState {
+    pub fn prepare_close(&mut self, actor_running: bool) -> bool {
+        match self {
+            Self::Running if actor_running => {
+                *self = Self::Requested;
+                false
+            }
+            Self::Running => {
+                *self = Self::Complete;
+                true
+            }
+            Self::Requested | Self::Failed(_) => false,
+            Self::Complete | Self::AllowClose => true,
+        }
+    }
+
+    pub fn stay_open(&mut self) {
+        if matches!(self, Self::Failed(_)) {
+            *self = Self::Running;
+        }
+    }
+
+    pub fn close_anyway(&mut self) {
+        if matches!(self, Self::Failed(_)) {
+            *self = Self::AllowClose;
         }
     }
 }
 
 #[derive(Default)]
 pub struct Workspace {
-    pub session: Option<Session>,
     pub last_poll: Option<Instant>,
-    pub last_state: Value,
     pub messages: Vec<Value>,
     pub cursor: i64,
     pub error: Option<String>,
+    pub actor: Option<RuntimeActor>,
+    pub actor_generation: u64,
+    pub actor_shutdown_state: RuntimeActorShutdownState,
+    pub actor_shutdown_command_sent: bool,
+    pub actor_retry_at: Option<Instant>,
+    pub pending_actor_decision: Option<(u64, UiDecision)>,
     pub pending_completion: Option<(contract::Request, Result<Value, String>)>,
+    pub pending_completion_queue:
+        std::collections::VecDeque<(contract::Request, Result<Value, String>)>,
     pub pending_input: Option<(contract::Request, u64)>,
     /// The monotonic deadline includes time spent waiting in the SQLite queue.
     pub pending_snapshot: Option<(contract::Request, Instant)>,
@@ -229,6 +293,24 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    pub fn queue_completion(&mut self, request: contract::Request, outcome: Result<Value, String>) {
+        if self.pending_completion.is_none() {
+            self.pending_completion = Some((request, outcome));
+        } else {
+            self.pending_completion_queue.push_back((request, outcome));
+        }
+    }
+
+    pub fn acknowledge_completion(&mut self, request_id: &str) {
+        if self
+            .pending_completion
+            .as_ref()
+            .is_some_and(|(request, _)| request.request_id == request_id)
+        {
+            self.pending_completion = self.pending_completion_queue.pop_front();
+        }
+    }
+
     pub fn blocks_agent_queue(&self) -> bool {
         self.pending_input.is_some() || self.pending_snapshot.is_some()
     }

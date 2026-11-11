@@ -3,7 +3,8 @@
 use super::{Duration, Path, PathBuf, RightPanelTab, TrackContentApp, TryRecvError, egui};
 use std::future::Future;
 use std::io::Read;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
@@ -19,6 +20,7 @@ pub(super) struct MediaViewerIoState {
     image_context: Option<(MediaViewerIoContext, PathBuf)>,
     retry_image: Option<(MediaViewerIoContext, PathBuf)>,
     video_context: Option<MediaViewerIoContext>,
+    duration_cancel: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +101,9 @@ const MEDIA_VIEWER_IMAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MEDIA_VIEWER_IMAGE_MAX_PIXELS: u64 = 24_000_000;
 const MEDIA_VIEWER_MAX_DURATION_MS: u64 = 86_400_000;
 const MEDIA_VIEWER_FALLBACK_DURATION_MS: u64 = 300_000;
+const MEDIA_VIEWER_FFPROBE_MAX_STDOUT_BYTES: usize = 1024 * 1024;
+const MEDIA_VIEWER_FFPROBE_MAX_STDERR_BYTES: usize = 32 * 1024;
+const MEDIA_VIEWER_FFPROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl TrackContentApp {
     pub(super) fn open_media_viewer(&mut self, ctx: &egui::Context) {
@@ -245,6 +250,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn close_media_viewer(&mut self, ctx: &egui::Context) {
+        self.cancel_media_viewer_duration_probe();
         self.media_viewer.io.generation = self.media_viewer.io.generation.wrapping_add(1);
         self.media_viewer.io.dialog_rx = None;
         self.media_viewer.io.dialog_context = None;
@@ -307,6 +313,7 @@ impl TrackContentApp {
     }
 
     fn load_media_viewer_file(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.cancel_media_viewer_duration_probe();
         let io_context = self.begin_media_viewer_io_request();
         self.stop_media_viewer_player();
         self.media_viewer.open = true;
@@ -347,17 +354,21 @@ impl TrackContentApp {
         ctx: &egui::Context,
     ) {
         let probe_path = path.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
         let result = spawn_ui_worker(ctx.clone(), "desktop-media-duration-probe", move || {
             let executable = ffprobe_executable();
-            probe_video_duration(&executable, &probe_path)
+            probe_video_duration(&executable, &probe_path, &worker_cancelled)
         });
         match result {
             Ok(receiver) => {
                 self.media_viewer.io.video_context = Some(io_context);
+                self.media_viewer.io.duration_cancel = Some(cancelled);
                 self.media_viewer.video_duration_rx = Some(receiver);
             }
             Err(error) => {
                 self.media_viewer.io.video_context = None;
+                self.media_viewer.io.duration_cancel = None;
                 self.media_viewer.video_duration_rx = None;
                 self.media_viewer.video_duration_error = Some(format!(
                     "Impossible de démarrer la lecture des informations vidéo : {error}."
@@ -378,9 +389,20 @@ impl TrackContentApp {
     }
 
     fn media_viewer_io_context_is_current(&self, context: &MediaViewerIoContext) -> bool {
-        context.project_id == self.shell.project_id
-            && context.project_id == self.media_viewer.io.project_id
-            && context.generation == self.media_viewer.io.generation
+        media_viewer_context_is_current(
+            context,
+            &self.shell.project_id,
+            &self.media_viewer.io.project_id,
+            self.media_viewer.io.generation,
+        )
+    }
+
+    fn cancel_media_viewer_duration_probe(&mut self) {
+        if let Some(cancelled) = self.media_viewer.io.duration_cancel.take() {
+            cancelled.store(true, Ordering::Release);
+        }
+        self.media_viewer.io.video_context = None;
+        self.media_viewer.video_duration_rx = None;
     }
 
     fn start_media_viewer_image_load(
@@ -420,6 +442,7 @@ impl TrackContentApp {
             let had_pending = self.media_viewer.io.dialog_rx.is_some()
                 || self.media_viewer.io.image_rx.is_some()
                 || self.media_viewer.io.video_context.is_some();
+            self.cancel_media_viewer_duration_probe();
             self.media_viewer.io.project_id = self.shell.project_id.clone();
             self.media_viewer.io.generation = self.media_viewer.io.generation.wrapping_add(1);
             self.media_viewer.io.dialog_rx = None;
@@ -427,8 +450,6 @@ impl TrackContentApp {
             self.media_viewer.io.image_rx = None;
             self.media_viewer.io.image_context = None;
             self.media_viewer.io.retry_image = None;
-            self.media_viewer.io.video_context = None;
-            self.media_viewer.video_duration_rx = None;
             if had_pending {
                 self.media_viewer.error =
                     Some("La lecture a été écartée parce que le projet actif a changé.".to_owned());
@@ -518,6 +539,7 @@ impl TrackContentApp {
             return;
         };
         self.media_viewer.video_duration_rx = None;
+        self.media_viewer.io.duration_cancel = None;
         let context = self.media_viewer.io.video_context.take();
         if !context
             .as_ref()
@@ -549,6 +571,17 @@ fn is_image_path(path: &Path) -> bool {
             .as_deref(),
         Some("png" | "jpg" | "jpeg" | "webp" | "bmp")
     )
+}
+
+fn media_viewer_context_is_current(
+    context: &MediaViewerIoContext,
+    active_project_id: &str,
+    io_project_id: &str,
+    generation: u64,
+) -> bool {
+    context.project_id == active_project_id
+        && context.project_id == io_project_id
+        && context.generation == generation
 }
 
 fn is_video_path(path: &Path) -> bool {
@@ -618,7 +651,11 @@ fn ffprobe_executable() -> PathBuf {
     })
 }
 
-fn probe_video_duration(executable: &Path, path: &Path) -> Result<u64, String> {
+fn probe_video_duration(
+    executable: &Path,
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<u64, String> {
     let mut command = Command::new(executable);
     command
         .args([
@@ -630,14 +667,20 @@ fn probe_video_duration(executable: &Path, path: &Path) -> Result<u64, String> {
             "default=noprint_wrappers=1:nokey=1",
         ])
         .arg(path);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let output = command
-        .output()
-        .map_err(|error| format!("La durée de la vidéo n’a pas pu être lue : {error}."))?;
+    let output = crate::worker::run_media_command_cancellable(
+        &mut command,
+        MEDIA_VIEWER_FFPROBE_MAX_STDOUT_BYTES,
+        MEDIA_VIEWER_FFPROBE_MAX_STDERR_BYTES,
+        MEDIA_VIEWER_FFPROBE_TIMEOUT,
+        Some(cancelled),
+    )
+    .map_err(|error| format!("La durée de la vidéo n’a pas pu être lue : {error}."))?;
     if !output.status.success() {
         let details = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if details.is_empty() {
@@ -654,4 +697,23 @@ fn probe_video_duration(executable: &Path, path: &Path) -> Result<u64, String> {
         return Err("La durée de la vidéo est absente ou invalide.".to_owned());
     }
     Ok((seconds * 1000.0).round() as u64)
+}
+
+#[cfg(test)]
+mod media_viewer_context_tests {
+    use super::{MediaViewerIoContext, media_viewer_context_is_current};
+
+    #[test]
+    fn old_request_stays_stale_when_the_same_project_becomes_active_again() {
+        let first = MediaViewerIoContext {
+            project_id: "project-a".into(),
+            generation: 1,
+        };
+        assert!(!media_viewer_context_is_current(
+            &first,
+            "project-a",
+            "project-a",
+            3,
+        ));
+    }
 }

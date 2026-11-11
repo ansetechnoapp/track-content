@@ -5,6 +5,119 @@ use super::BROWSER_HOME_URL;
 use super::media_import;
 use super::{FlowBrowser, controller};
 use eframe::egui;
+use std::{
+    path::Path,
+    process::Command,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+    time::Duration,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ExplorerOpenSource {
+    PendingImport {
+        project_id: String,
+        operation_id: String,
+    },
+    ImportReport {
+        project_id: String,
+        operation_id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ExplorerOpenRequest {
+    generation: u64,
+    source: ExplorerOpenSource,
+    directory: String,
+}
+
+pub(super) struct ExplorerOpenReply {
+    request: ExplorerOpenRequest,
+    result: Result<(), String>,
+}
+
+type ExplorerOpenTask = Box<dyn FnOnce() + Send + 'static>;
+
+enum ExplorerOpenPoll {
+    Waiting,
+    Reply(ExplorerOpenReply),
+    Disconnected,
+}
+
+fn poll_explorer_open_receiver(receiver: &Receiver<ExplorerOpenReply>) -> ExplorerOpenPoll {
+    match receiver.try_recv() {
+        Ok(reply) => ExplorerOpenPoll::Reply(reply),
+        Err(TryRecvError::Empty) => ExplorerOpenPoll::Waiting,
+        Err(TryRecvError::Disconnected) => ExplorerOpenPoll::Disconnected,
+    }
+}
+
+fn flow_explorer_error(request: &ExplorerOpenRequest, detail: &str) -> String {
+    format!(
+        "Impossible d’afficher le dossier d’import {} : {detail}",
+        request.directory
+    )
+}
+
+fn flow_explorer_completion_feedback(
+    request: &ExplorerOpenRequest,
+    context_is_current: bool,
+    result: Result<(), String>,
+) -> Option<String> {
+    if !context_is_current {
+        return None;
+    }
+    result
+        .err()
+        .map(|error| flow_explorer_error(request, &error))
+}
+
+fn flow_explorer_disconnect_error(request: &ExplorerOpenRequest) -> String {
+    format!(
+        "Le worker d’ouverture du dossier d’import {} s’est arrêté sans résultat.",
+        request.directory
+    )
+}
+
+fn flow_explorer_disconnect_feedback(
+    request: &ExplorerOpenRequest,
+    context_is_current: bool,
+) -> Option<String> {
+    context_is_current.then(|| flow_explorer_disconnect_error(request))
+}
+
+fn flow_explorer_thread_error(request: &ExplorerOpenRequest, detail: &str) -> String {
+    format!(
+        "Impossible de démarrer l’ouverture du dossier d’import {} : {detail}",
+        request.directory
+    )
+}
+
+fn is_flow_explorer_feedback(message: &str) -> bool {
+    message.starts_with("Impossible d’afficher le dossier d’import ")
+        || message.starts_with("Le worker d’ouverture du dossier d’import ")
+        || message.starts_with("Impossible de démarrer l’ouverture du dossier d’import ")
+}
+
+fn open_import_folder(directory: &Path) -> Result<(), String> {
+    if !directory.is_dir() {
+        return Err("le dossier est absent ou inaccessible".to_owned());
+    }
+    Command::new("explorer.exe")
+        .arg(directory)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+fn spawn_flow_explorer_worker(task: ExplorerOpenTask) -> Result<(), String> {
+    thread::Builder::new()
+        .name("flow-import-open-folder".to_owned())
+        .spawn(task)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
 
 fn select_media_button(
     ui: &mut egui::Ui,
@@ -590,7 +703,148 @@ impl FlowBrowser {
         }
     }
 
+    fn start_explorer_open(
+        &mut self,
+        ctx: &egui::Context,
+        source: ExplorerOpenSource,
+        directory: String,
+    ) {
+        self.start_explorer_open_with(
+            ctx,
+            source,
+            directory,
+            open_import_folder,
+            spawn_flow_explorer_worker,
+        );
+    }
+
+    fn start_explorer_open_with(
+        &mut self,
+        ctx: &egui::Context,
+        source: ExplorerOpenSource,
+        directory: String,
+        launch: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+        spawn: impl FnOnce(ExplorerOpenTask) -> Result<(), String>,
+    ) {
+        if self.explorer_open_receiver.is_some() {
+            return;
+        }
+        if self
+            .error_feedback
+            .as_deref()
+            .is_some_and(is_flow_explorer_feedback)
+        {
+            self.error_feedback = None;
+        }
+        self.explorer_open_generation = self.explorer_open_generation.wrapping_add(1).max(1);
+        let request = ExplorerOpenRequest {
+            generation: self.explorer_open_generation,
+            source,
+            directory,
+        };
+        let (sender, receiver) = mpsc::channel();
+        let worker_request = request.clone();
+        let worker_ctx = ctx.clone();
+        let task = Box::new(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                launch(Path::new(&worker_request.directory))
+            }))
+            .unwrap_or_else(|_| Err("Le lancement de l’Explorateur a échoué.".to_owned()));
+            let _ = sender.send(ExplorerOpenReply {
+                request: worker_request,
+                result,
+            });
+            worker_ctx.request_repaint();
+        });
+        if let Err(error) = spawn(task) {
+            self.set_error_feedback(flow_explorer_thread_error(&request, &error));
+            ctx.request_repaint();
+            return;
+        }
+        self.explorer_open_request = Some(request);
+        self.explorer_open_receiver = Some(receiver);
+        ctx.request_repaint_after(Duration::from_millis(80));
+    }
+
+    fn poll_explorer_open(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.explorer_open_request.clone() else {
+            self.explorer_open_receiver = None;
+            return;
+        };
+        if !self.explorer_open_request_is_current(&request) {
+            self.explorer_open_request = None;
+            self.explorer_open_receiver = None;
+            return;
+        }
+        let Some(receiver) = self.explorer_open_receiver.take() else {
+            self.set_error_feedback(flow_explorer_disconnect_error(&request));
+            self.explorer_open_request = None;
+            return;
+        };
+        match poll_explorer_open_receiver(&receiver) {
+            ExplorerOpenPoll::Waiting => {
+                self.explorer_open_receiver = Some(receiver);
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
+            ExplorerOpenPoll::Reply(reply) => {
+                self.explorer_open_request = None;
+                let current_context =
+                    reply.request == request && self.explorer_open_request_is_current(&request);
+                if let Some(error) =
+                    flow_explorer_completion_feedback(&request, current_context, reply.result)
+                {
+                    self.set_error_feedback(error);
+                }
+            }
+            ExplorerOpenPoll::Disconnected => {
+                self.explorer_open_request = None;
+                if let Some(error) = flow_explorer_disconnect_feedback(
+                    &request,
+                    self.explorer_open_request_is_current(&request),
+                ) {
+                    self.set_error_feedback(error);
+                }
+            }
+        }
+    }
+
+    fn explorer_open_request_is_current(&self, request: &ExplorerOpenRequest) -> bool {
+        if request.generation != self.explorer_open_generation {
+            return false;
+        }
+        let Some(controller) = self.controller.as_ref() else {
+            return false;
+        };
+        match &request.source {
+            ExplorerOpenSource::PendingImport {
+                project_id,
+                operation_id,
+            } => controller
+                .state
+                .pending_import
+                .as_ref()
+                .is_some_and(|pending| {
+                    pending.project_id == *project_id
+                        && pending.operation_id == *operation_id
+                        && pending.directory == request.directory
+                }),
+            ExplorerOpenSource::ImportReport {
+                project_id,
+                operation_id,
+            } => controller
+                .state
+                .import_report
+                .as_ref()
+                .is_some_and(|report| {
+                    report.project_id == *project_id
+                        && report.operation_id == *operation_id
+                        && report.directory == request.directory
+                }),
+        }
+    }
+
     fn status_ui(&mut self, ui: &mut egui::Ui, show_project: bool) {
+        self.poll_explorer_open(ui.ctx());
         let compact = self.native_navigation_ready();
         if self
             .closing_started
@@ -678,6 +932,7 @@ impl FlowBrowser {
     }
 
     fn pending_import_ui(&mut self, ui: &mut egui::Ui, move_errors_to_footer: bool) {
+        self.poll_explorer_open(ui.ctx());
         let Some(controller) = self.controller.as_ref() else {
             return;
         };
@@ -706,19 +961,26 @@ impl FlowBrowser {
                 {
                     self.set_error_feedback(error);
                 }
+                let open_pending = self.explorer_open_receiver.is_some();
                 if ui
                     .add_enabled(
-                        std::path::Path::new(&pending.directory).is_dir(),
-                        egui::Button::new("Afficher le dossier conservé"),
+                        !open_pending,
+                        egui::Button::new(if open_pending {
+                            "Ouverture du dossier…"
+                        } else {
+                            "Afficher le dossier conservé"
+                        }),
                     )
                     .clicked()
-                    && let Err(error) = std::process::Command::new("explorer.exe")
-                        .arg(&pending.directory)
-                        .spawn()
                 {
-                    self.set_error_feedback(format!(
-                        "Impossible d’afficher le dossier d’import : {error}"
-                    ));
+                    self.start_explorer_open(
+                        ui.ctx(),
+                        ExplorerOpenSource::PendingImport {
+                            project_id: pending.project_id.clone(),
+                            operation_id: pending.operation_id.clone(),
+                        },
+                        pending.directory.clone(),
+                    );
                 }
                 if can_release_project && ui.button("Libérer le projet").clicked() {
                     if let Some(controller) = self.controller.as_mut() {
@@ -741,6 +1003,7 @@ impl FlowBrowser {
     }
 
     fn import_report_ui(&mut self, ui: &mut egui::Ui, move_errors_to_footer: bool) {
+        self.poll_explorer_open(ui.ctx());
         let Some(report) = self
             .controller
             .as_ref()
@@ -805,15 +1068,26 @@ impl FlowBrowser {
                     self.project_media_request =
                         Some((report.project_id.clone(), Some(report.operation_id.clone())));
                 }
-                if std::path::PathBuf::from(&report.directory).is_dir()
-                    && ui.button("Afficher le dossier").clicked()
-                    && let Err(error) = std::process::Command::new("explorer.exe")
-                        .arg(&report.directory)
-                        .spawn()
+                let open_pending = self.explorer_open_receiver.is_some();
+                if ui
+                    .add_enabled(
+                        !open_pending,
+                        egui::Button::new(if open_pending {
+                            "Ouverture du dossier…"
+                        } else {
+                            "Afficher le dossier"
+                        }),
+                    )
+                    .clicked()
                 {
-                    self.set_error_feedback(format!(
-                        "Impossible d’afficher le dossier d’import : {error}"
-                    ));
+                    self.start_explorer_open(
+                        ui.ctx(),
+                        ExplorerOpenSource::ImportReport {
+                            project_id: report.project_id.clone(),
+                            operation_id: report.operation_id.clone(),
+                        },
+                        report.directory.clone(),
+                    );
                 }
                 if ui.button("Voir les détails").clicked() {
                     self.show_report_details = !self.show_report_details;
@@ -1093,5 +1367,104 @@ impl FlowBrowser {
         if let Err(error) = result {
             self.set_error_feedback(error);
         }
+    }
+}
+
+#[cfg(test)]
+mod explorer_open_tests {
+    use std::sync::mpsc;
+
+    use super::{
+        ExplorerOpenPoll, ExplorerOpenRequest, ExplorerOpenSource, FlowBrowser,
+        flow_explorer_completion_feedback, flow_explorer_disconnect_feedback,
+        poll_explorer_open_receiver,
+    };
+    use eframe::egui;
+
+    fn request() -> ExplorerOpenRequest {
+        ExplorerOpenRequest {
+            generation: 7,
+            source: ExplorerOpenSource::ImportReport {
+                project_id: "project-a".to_owned(),
+                operation_id: "operation-a".to_owned(),
+            },
+            directory: "C:/imports/operation-a".to_owned(),
+        }
+    }
+
+    #[test]
+    fn explorer_worker_spawn_refusal_is_visible_and_can_be_retried() {
+        let context = egui::Context::default();
+        let mut browser = FlowBrowser::default();
+        let target = request();
+
+        browser.start_explorer_open_with(
+            &context,
+            target.source.clone(),
+            target.directory.clone(),
+            |_| Ok(()),
+            |_| Err("thread creation refused".to_owned()),
+        );
+
+        assert!(browser.explorer_open_receiver.is_none());
+        assert!(browser.explorer_open_request.is_none());
+        assert!(
+            browser
+                .error_feedback
+                .as_deref()
+                .is_some_and(|error| error.contains("thread creation refused"))
+        );
+
+        browser.start_explorer_open_with(
+            &context,
+            target.source,
+            target.directory,
+            |_| Ok(()),
+            |task| {
+                task();
+                Ok(())
+            },
+        );
+        assert!(browser.explorer_open_receiver.is_some());
+        assert_eq!(browser.error_feedback, None);
+    }
+
+    #[test]
+    fn explorer_worker_error_is_visible_only_for_its_current_context() {
+        let request = request();
+        let current = flow_explorer_completion_feedback(
+            &request,
+            true,
+            Err("Explorer refused the directory".to_owned()),
+        );
+        assert!(
+            current
+                .as_deref()
+                .is_some_and(|error| error.contains("Explorer refused the directory"))
+        );
+
+        let stale = flow_explorer_completion_feedback(
+            &request,
+            false,
+            Err("Explorer refused the directory".to_owned()),
+        );
+        assert_eq!(stale, None);
+    }
+
+    #[test]
+    fn explorer_worker_disconnect_is_visible_only_for_its_current_context() {
+        let request = request();
+        let (sender, receiver) = mpsc::channel();
+        drop(sender);
+        assert!(matches!(
+            poll_explorer_open_receiver(&receiver),
+            ExplorerOpenPoll::Disconnected
+        ));
+        assert!(
+            flow_explorer_disconnect_feedback(&request, true)
+                .as_deref()
+                .is_some_and(|error| error.contains("s’est arrêté sans résultat"))
+        );
+        assert_eq!(flow_explorer_disconnect_feedback(&request, false), None);
     }
 }

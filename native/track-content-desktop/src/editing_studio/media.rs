@@ -4,6 +4,8 @@ use std::{
     fs::File,
     io::{BufRead, BufReader, Cursor, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 use super::store::{PresentRequest, StudioStore, Version};
@@ -12,6 +14,8 @@ const MAX_INDEXED_FRAMES: u64 = 2_000_000;
 const MAX_PROOF_BYTES: usize = 48 * 1024 * 1024;
 const MAX_FFPROBE_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FFPROBE_INDEX_BYTES: usize = 128 * 1024 * 1024;
+const FFPROBE_METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+const FFPROBE_FRAME_INDEX_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MediaInfo {
@@ -90,6 +94,17 @@ struct ProbeFormat {
 }
 
 pub fn inspect_media(path: &Path) -> Result<(MediaInfo, FrameIndex), String> {
+    let not_cancelled = AtomicBool::new(false);
+    inspect_media_cancellable(path, &not_cancelled)
+}
+
+pub fn inspect_media_cancellable(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(MediaInfo, FrameIndex), String> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err("L’inspection du média a été annulée.".into());
+    }
     if !path.is_file() {
         return Err("Le fichier du rendu n’existe pas.".into());
     }
@@ -110,8 +125,13 @@ pub fn inspect_media(path: &Path) -> Result<(MediaInfo, FrameIndex), String> {
     .map(str::to_owned)
     .to_vec();
     args.push(path.to_string_lossy().into_owned());
-    let output =
-        crate::worker::run_scheduled_media_command("ffprobe", &args, MAX_FFPROBE_JSON_BYTES)?;
+    let output = crate::worker::run_scheduled_media_command_cancellable_with_timeout(
+        "ffprobe",
+        &args,
+        MAX_FFPROBE_JSON_BYTES,
+        FFPROBE_METADATA_TIMEOUT,
+        cancelled,
+    )?;
     if output.status != 0 {
         return Err(format!(
             "FFprobe n’a pas pu lire le MP4 : {}",
@@ -164,7 +184,10 @@ pub fn inspect_media(path: &Path) -> Result<(MediaInfo, FrameIndex), String> {
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value > 0.0)
         .ok_or("La durée du MP4 est absente ou invalide.")?;
-    let (points, stream_duration) = probe_frame_pts(path, time_base_num, time_base_den)?;
+    if cancelled.load(Ordering::Acquire) {
+        return Err("L’inspection du média a été annulée.".into());
+    }
+    let (points, stream_duration) = probe_frame_pts(path, time_base_num, time_base_den, cancelled)?;
     let duration_us = (duration_seconds * 1_000_000.0).round() as i64;
     let duration_us = duration_us.max(stream_duration);
     let info = MediaInfo {
@@ -188,6 +211,7 @@ fn probe_frame_pts(
     path: &Path,
     time_base_num: u32,
     time_base_den: u32,
+    cancelled: &AtomicBool,
 ) -> Result<(Vec<FramePoint>, i64), String> {
     let mut args = [
         "-v",
@@ -203,19 +227,36 @@ fn probe_frame_pts(
     .map(str::to_owned)
     .to_vec();
     args.push(path.to_string_lossy().into_owned());
-    let output =
-        crate::worker::run_scheduled_media_command("ffprobe", &args, MAX_FFPROBE_INDEX_BYTES)?;
+    let output = crate::worker::run_scheduled_media_command_cancellable_with_timeout(
+        "ffprobe",
+        &args,
+        MAX_FFPROBE_INDEX_BYTES,
+        FFPROBE_FRAME_INDEX_TIMEOUT,
+        cancelled,
+    )?;
     if output.status != 0 {
         return Err(format!(
             "Indexation FFprobe interrompue : {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let mut reader = BufReader::new(Cursor::new(output.stdout));
+    parse_frame_pts(&output.stdout, time_base_num, time_base_den, cancelled)
+}
+
+fn parse_frame_pts(
+    csv: &[u8],
+    time_base_num: u32,
+    time_base_den: u32,
+    cancelled: &AtomicBool,
+) -> Result<(Vec<FramePoint>, i64), String> {
+    let mut reader = BufReader::new(Cursor::new(csv));
     let mut points = Vec::new();
     let mut line = String::new();
     let mut elapsed_max = 0_i64;
     loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err("L’indexation des images a été annulée.".into());
+        }
         line.clear();
         let count = reader
             .read_line(&mut line)
@@ -298,6 +339,16 @@ pub fn present_media(
     request: &PresentRequest,
     origin: &str,
 ) -> Result<Version, String> {
+    let not_cancelled = AtomicBool::new(false);
+    present_media_cancellable(store, request, origin, &not_cancelled)
+}
+
+pub fn present_media_cancellable(
+    store: &mut StudioStore,
+    request: &PresentRequest,
+    origin: &str,
+    cancelled: &AtomicBool,
+) -> Result<Version, String> {
     if request.schema_version != super::SCHEMA_VERSION {
         return Err("schema_version doit être égal à 1.".into());
     }
@@ -355,13 +406,16 @@ pub fn present_media(
     if !source.is_file() {
         return Err("La source doit être un fichier vidéo.".into());
     }
-    let source_hash = hash_file(&source)?;
+    let source_hash = hash_file_cancellable(&source, cancelled)?;
     if !source_hash.eq_ignore_ascii_case(&request.sha256) {
         return Err("L’empreinte SHA-256 de la source ne correspond pas.".into());
     }
-    let (info, _index) = inspect_media(&source)?;
-    if !hash_file(&source)?.eq_ignore_ascii_case(&source_hash) {
+    let (info, _index) = inspect_media_cancellable(&source, cancelled)?;
+    if !hash_file_cancellable(&source, cancelled)?.eq_ignore_ascii_case(&source_hash) {
         return Err("Le fichier vidéo a changé pendant son inspection.".into());
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return Err("La présentation du média a été annulée avant son enregistrement.".into());
     }
     store.add_presented_version(&normalized, &info, &source_hash, &source)
 }
@@ -435,11 +489,22 @@ pub fn save_frame_proof(
 }
 
 pub fn hash_file(path: &Path) -> Result<String, String> {
+    let not_cancelled = AtomicBool::new(false);
+    hash_file_cancellable(path, &not_cancelled)
+}
+
+pub fn hash_file_cancellable(path: &Path, cancelled: &AtomicBool) -> Result<String, String> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Le calcul d’empreinte du média a été annulé.".into());
+    }
     let mut input = File::open(path)
         .map_err(|error| format!("Impossible de lire {} : {error}", path.display()))?;
     let mut digest = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err("Le calcul d’empreinte du média a été annulé.".into());
+        }
         let count = input
             .read(&mut buffer)
             .map_err(|error| format!("Échec de lecture de {} : {error}", path.display()))?;
@@ -453,7 +518,11 @@ pub fn hash_file(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FrameIndex, FramePoint};
+    use std::path::Path;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
+
+    use super::{FrameIndex, FramePoint, hash_file_cancellable, parse_frame_pts};
 
     #[test]
     fn nearest_frame_uses_decoded_timestamps_and_prefers_earlier_ties() {
@@ -480,5 +549,20 @@ mod tests {
         assert_eq!(index.nearest(0.070).unwrap().frame_index, 1);
         assert_eq!(index.nearest(0.071).unwrap().frame_index, 2);
         assert!(index.nearest(f64::NAN).is_none());
+    }
+
+    #[test]
+    fn frame_enumeration_stops_when_cancelled_before_parsing() {
+        let cancelled = AtomicBool::new(true);
+        let error = parse_frame_pts(b"0\n1\n", 1, 30, &cancelled).unwrap_err();
+        assert!(error.contains("annulée"));
+    }
+
+    #[test]
+    fn file_hash_stops_before_open_when_cancelled() {
+        let cancelled = AtomicBool::new(true);
+        let error = hash_file_cancellable(Path::new("missing-media.mp4"), &cancelled).unwrap_err();
+        assert!(error.contains("annulé"));
+        assert!(cancelled.load(Ordering::Acquire));
     }
 }

@@ -1059,6 +1059,7 @@ pub(super) fn batch_confirmation_window(ctx: &egui::Context, workspace: &mut Stu
 }
 
 pub(super) fn import_confirmation_window(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
+    poll_import_request(ctx, workspace);
     if !workspace.import_dialog_open {
         return;
     }
@@ -1072,9 +1073,13 @@ pub(super) fn import_confirmation_window(ctx: &egui::Context, workspace: &mut St
         if workspace.import_target_new{ui.add(egui::TextEdit::singleline(&mut workspace.import_render_name).hint_text("Nom du rendu"));}
         else{egui::ComboBox::from_id_salt("studio-import-render-target").selected_text(workspace.renders.iter().find(|render|render.render_id==workspace.import_render_id).map(|render|render.name.as_str()).unwrap_or("Choisir un rendu")).show_ui(ui,|ui|for render in &workspace.renders{ui.selectable_value(&mut workspace.import_render_id,render.render_id.clone(),&render.name);});}
         if let Some(error)=workspace.import_feedback.as_deref(){ui.colored_label(crate::ui_theme::error(ui),error);}
-        ui.horizontal(|ui|{if ui.button("Présenter la version").clicked(){confirm=true;}if ui.button("Annuler").clicked(){workspace.import_dialog_open=false;}});
+        ui.horizontal(|ui|{if ui.button("Présenter la version").clicked(){confirm=true;}if ui.button("Annuler").clicked(){if let Some(cancelled)=&workspace.import_cancel{cancelled.store(true,std::sync::atomic::Ordering::Release);workspace.import_feedback=Some("Annulation de l’inspection en cours…".into());}else{workspace.import_dialog_open=false;}}});
     });
     if !open {
+        if let Some(cancelled) = &workspace.import_cancel {
+            cancelled.store(true, std::sync::atomic::Ordering::Release);
+            workspace.import_feedback = Some("Annulation de l’inspection en cours…".into());
+        }
         workspace.import_dialog_open = false;
     }
     if confirm {
@@ -1090,6 +1095,18 @@ pub(super) fn import_confirmation_window(ctx: &egui::Context, workspace: &mut St
                 Some("Sélectionnez le rendu auquel ajouter cette version.".into());
             return;
         }
+        let Some(generation) = workspace.import_generation.checked_add(1) else {
+            workspace.import_feedback = Some(
+                "Le compteur des imports Studio a atteint sa limite; redémarre l’application pour continuer.".into(),
+            );
+            return;
+        };
+        workspace.import_generation = generation;
+        let worker_project_id = workspace.project_id.clone();
+        workspace.import_context = Some((worker_project_id.clone(), generation));
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancelled = std::sync::Arc::clone(&cancelled);
+        workspace.import_cancel = Some(cancelled);
         let (tx, rx) = mpsc::channel();
         workspace.import_rx = Some(rx);
         workspace.import_feedback =
@@ -1113,31 +1130,86 @@ pub(super) fn import_confirmation_window(ctx: &egui::Context, workspace: &mut St
                     .as_ref()
                     .map(|version| version.version_id.clone())
             });
-        std::thread::spawn(move || {
-            let result =
-                crate::editing_studio::import_request(project_id, render_id, name, expected, path);
-            let _ = tx.send(result);
-        });
+        let spawn = std::thread::Builder::new()
+            .name("studio-version-import".into())
+            .spawn(move || {
+                let result = crate::editing_studio::import_request_cancellable(
+                    project_id,
+                    render_id,
+                    name,
+                    expected,
+                    path,
+                    &worker_cancelled,
+                );
+                let _ = tx.send((worker_project_id, generation, result));
+            });
+        if let Err(error) = spawn {
+            workspace.import_rx = None;
+            workspace.import_cancel = None;
+            workspace.import_context = None;
+            workspace.import_feedback = Some(format!(
+                "Impossible de démarrer l’inspection du MP4 en arrière-plan : {error}"
+            ));
+            workspace.import_dialog_open = true;
+        }
     }
+}
+
+fn poll_import_request(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
     if let Some(rx) = &workspace.import_rx {
         match rx.try_recv() {
-            Ok(Ok(version)) => {
-                workspace.import_feedback = Some(format!(
-                    "Version {} présentée et vérifiée.",
-                    version.version_number
-                ));
-                workspace.import_dialog_open = false;
+            Ok((project_id, generation, result)) => {
                 workspace.import_rx = None;
-                workspace.refresh(true);
-            }
-            Ok(Err(error)) => {
-                workspace.import_feedback = Some(error);
-                workspace.import_rx = None;
+                workspace.import_cancel = None;
+                let current = workspace.import_context.as_ref().is_some_and(
+                    |(active_project, active_generation)| {
+                        active_project == &project_id && *active_generation == generation
+                    },
+                ) && crate::editing_studio::import_result_is_current(
+                    &workspace.project_id,
+                    workspace.import_generation,
+                    &project_id,
+                    generation,
+                );
+                workspace.import_context = None;
+                if !current {
+                    return;
+                }
+                match result {
+                    Ok(version) => {
+                        let message =
+                            format!("Version {} présentée et vérifiée.", version.version_number);
+                        workspace.import_feedback = Some(message.clone());
+                        if !workspace.import_dialog_open {
+                            workspace.notice = Some(message);
+                        }
+                        workspace.import_dialog_open = false;
+                        workspace.refresh(true);
+                    }
+                    Err(error) => {
+                        workspace.import_feedback = Some(error.clone());
+                        if !workspace.import_dialog_open {
+                            workspace.notice = Some(error);
+                        }
+                    }
+                }
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                workspace.import_feedback =
-                    Some("La présentation du rendu s’est interrompue.".into());
+                let current =
+                    workspace
+                        .import_context
+                        .as_ref()
+                        .is_some_and(|(project_id, generation)| {
+                            project_id == &workspace.project_id
+                                && *generation == workspace.import_generation
+                        });
+                if current {
+                    workspace.import_feedback =
+                        Some("La présentation du rendu s’est interrompue.".into());
+                }
                 workspace.import_rx = None;
+                workspace.import_cancel = None;
+                workspace.import_context = None;
             }
             Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
         }

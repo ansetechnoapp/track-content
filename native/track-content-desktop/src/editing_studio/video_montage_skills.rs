@@ -107,6 +107,7 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
                 markdown_guide: md_str.to_string(),
                 json_filename: json_name.to_string(),
                 md_filename: md_name.to_string(),
+                is_user_managed: false,
             });
         }
     }
@@ -135,6 +136,7 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
                             markdown_guide: md_content,
                             json_filename: format!("{stem}.json"),
                             md_filename: format!("{stem}.md"),
+                            is_user_managed: false,
                         });
                     }
                 }
@@ -204,7 +206,8 @@ mod video_montage_skills_tests {
         assert_eq!(voicebooking.category_fr, "Sites");
         assert!(!voicebooking.markdown_guide.is_empty());
         assert!(voicebooking.markdown_guide.contains("https://www.voicebooking.com/fr/generateur-voix-off-gratuit"));
-        assert!(voicebooking.markdown_guide.to_lowercase().contains("guy"));
-        assert!(voicebooking.markdown_guide.to_lowercase().contains("lucile"));
+        assert!(voicebooking.markdown_guide.contains("1 000 caractères"));
+        assert!(voicebooking.markdown_guide.contains("quota"));
+        assert!(voicebooking.markdown_guide.contains("import officiel"));
     }
 }

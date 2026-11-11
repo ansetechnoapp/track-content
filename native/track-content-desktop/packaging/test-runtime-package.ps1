@@ -826,19 +826,12 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         throw 'Le registre installé ne contient pas les commandes audio et synchronisation CapCut attendues, ou republie la voie historique de creation autonome.'
     }
     $voiceTtsV1Path = Join-Path $installRoot 'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json'
-    $voiceTtsBatchV2Path = Join-Path $installRoot 'native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json'
-    if (-not (Test-Path -LiteralPath $voiceTtsV1Path -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $voiceTtsBatchV2Path -PathType Leaf)) {
-        throw 'Les schémas TTS simple v1 et batch v2 doivent être présents dans le paquet installé.'
+    if (-not (Test-Path -LiteralPath $voiceTtsV1Path -PathType Leaf)) {
+        throw 'Le schéma TTS individuel v1 doit être présent dans le paquet installé.'
     }
     $voiceTtsV1Schema = Get-Content -LiteralPath $voiceTtsV1Path -Raw | ConvertFrom-Json
-    $voiceTtsBatchV2Schema = Get-Content -LiteralPath $voiceTtsBatchV2Path -Raw | ConvertFrom-Json
-    if ($voiceTtsV1Schema.properties.schema_version.const -ne 1 -or
-        $voiceTtsBatchV2Schema.properties.schema_version.const -ne 2 -or
-        $voiceTtsBatchV2Schema.properties.profiles.minItems -ne 4 -or
-        $voiceTtsBatchV2Schema.properties.profiles.maxItems -ne 4 -or
-        $voiceTtsBatchV2Schema.properties.profiles.allOf.Count -ne 4) {
-        throw 'Le contrat TTS empaqueté doit conserver la compatibilité v1 et les quatre profils distincts du schéma v2.'
+    if ($voiceTtsV1Schema.properties.schema_version.const -ne 1) {
+        throw 'Le contrat TTS empaqueté doit accepter uniquement le schéma individuel v1.'
     }
     $entrypointAuditPath = Join-Path $installRoot 'native/track-content-desktop/packaging/agent-script-package-audit.mjs'
     if (-not (Test-Path -LiteralPath $entrypointAuditPath -PathType Leaf)) {

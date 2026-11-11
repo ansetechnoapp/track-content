@@ -13,13 +13,14 @@ mod scene_detection;
 mod script_visuals;
 mod script_visuals_store;
 mod script_visuals_transfer;
+mod skill_catalog;
 mod speech_classification;
 mod store;
 mod text_audio;
 mod text_audio_proposals;
 mod text_motion_templates;
-mod tts_catalog;
 mod timeline_edit;
+mod tts_catalog;
 pub mod video_capture;
 mod video_montage_skills;
 mod workspace;
@@ -28,6 +29,7 @@ pub use animation::{
     AnimationProperty, CompositionKeyframe, KeyframeInterpolation, evaluate_property, frame_to_us,
     max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
 };
+pub(crate) use audio_skills::audio_skills_catalog;
 #[cfg(any(test, feature = "gui-diagnostics"))]
 pub use composition::CompositionSequence;
 #[allow(unused_imports)]
@@ -51,16 +53,11 @@ pub use design::{
     DesignEventsPage, DesignFrame, DesignPlanRequest, DesignPresentRequest, DesignRevision,
     DesignScene, DesignStore, REQUIRED_DESIGN_FRAMES_PER_SCENE,
 };
-#[allow(unused_imports)]
-pub use timeline_edit::nearest_unblocked_range_start;
-#[allow(unused_imports)]
-pub use tts_catalog::{
-    FORBIDDEN_VOICE_IDS, FORBIDDEN_VOICE_KEYS, TtsVoiceEntry, default_voice_for_language,
-    is_allowed_voice_key, is_forbidden_voice, resolve_voice_by_key_and_language, tts_voices,
-    tts_voices_for_language,
-};
 pub(crate) use media::extract_frame_png;
-pub use media::{FrameIndex, FramePoint, MediaInfo, hash_file, inspect_media, present_media};
+pub use media::{
+    FrameIndex, FramePoint, MediaInfo, hash_file, hash_file_cancellable, inspect_media,
+    inspect_media_cancellable, present_media,
+};
 pub use player::{Player, PlayerEvent, PlayerMedia};
 pub(crate) use scene_detection::detect_scene_change_times_in_range;
 pub(crate) use script_visuals::script_sha256;
@@ -68,8 +65,7 @@ pub use script_visuals::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage, ScriptVisualPlacement,
     ScriptVisualSource, ScriptVisualToken, ScriptVisualVoiceReference, ScriptVisualWordCue,
     VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice,
-    sync_script_visual_document_with_composition,
-    tokenize_script,
+    sync_script_visual_document_with_composition, tokenize_script,
 };
 pub use script_visuals_store::ScriptVisualTransferReceipt;
 pub use script_visuals_store::{
@@ -81,6 +77,10 @@ pub use script_visuals_transfer::{
     cancel_script_visual_transfer_operation, reconcile_script_visual_transfer_operation,
     resume_script_visual_transfer_operation, snap_script_visual_time_to_frame,
     transfer_script_visual_placement, undo_script_visual_transfer,
+};
+pub(crate) use skill_catalog::{
+    AUDIO_SKILLS_DELETED_KEY, SkillCatalogsState, SkillSection, TEXT_MOTION_SKILLS_DELETED_KEY,
+    VIDEO_MONTAGE_SKILLS_DELETED_KEY, load_skill_catalogs, save_skill_catalogs,
 };
 pub use speech_classification::{
     ReviewedSpeechInterval, SpeechClassificationTracks, SpeechTrackCategory,
@@ -110,11 +110,18 @@ pub(crate) use text_motion_templates::{
     MotionSkillItem, motion_skills_catalog, text_motion_template_catalog,
     text_motion_template_catalog_json, text_motion_template_guide_markdown,
 };
-pub(crate) use audio_skills::audio_skills_catalog;
-pub(crate) use video_montage_skills::video_montage_skills_catalog;
+#[allow(unused_imports)]
+pub use timeline_edit::nearest_unblocked_range_start;
 pub use timeline_edit::{TimelineEdit, VideoAbAssemblyPreview};
 #[allow(unused_imports)]
+pub use tts_catalog::{
+    FORBIDDEN_VOICE_IDS, FORBIDDEN_VOICE_KEYS, TtsVoiceEntry, default_voice_for_language,
+    is_allowed_voice_key, is_forbidden_voice, resolve_voice_by_key_and_language, tts_voices,
+    tts_voices_for_language,
+};
+#[allow(unused_imports)]
 pub use video_capture::{VideoCaptureFrame, VideoCaptureMode, VideoCaptureState};
+pub(crate) use video_montage_skills::video_montage_skills_catalog;
 pub use workspace::TimelineDragMode;
 pub use workspace::{
     AppliedProposal, CompositionEditorState, CompositionSpeechJobState, CorrectionReview,
@@ -137,6 +144,26 @@ pub fn import_request(
         path,
     )
 }
+
+pub fn import_request_cancellable(
+    project_id: String,
+    render_id: Option<String>,
+    name: Option<String>,
+    expected_previous_version_id: Option<String>,
+    path: std::path::PathBuf,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Version, String> {
+    workspace::import_request_cancellable(
+        project_id,
+        render_id,
+        name,
+        expected_previous_version_id,
+        path,
+        cancelled,
+    )
+}
+
+pub use workspace::import_result_is_current;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const CLAIM_LEASE_MS: i64 = 15 * 60 * 1000;

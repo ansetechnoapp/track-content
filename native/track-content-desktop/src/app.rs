@@ -6,6 +6,8 @@ mod agent_runtime_input;
 mod agent_runtime_state;
 #[path = "app/app_state.rs"]
 mod app_state;
+#[path = "app/application_shutdown.rs"]
+mod application_shutdown;
 #[path = "app/artifact_preview_ui.rs"]
 mod artifact_preview_ui;
 #[path = "app/audacity_comparison_ui.rs"]
@@ -26,6 +28,8 @@ mod compilation_ui;
 mod dossier_ui;
 #[path = "app/editing_studio_ab_ui.rs"]
 mod editing_studio_ab_ui;
+#[path = "app/editing_studio_audio_ui.rs"]
+mod editing_studio_audio_ui;
 #[path = "app/editing_studio_composition_ui.rs"]
 mod editing_studio_composition_ui;
 #[path = "app/editing_studio_creative_system_ui.rs"]
@@ -34,26 +38,24 @@ mod editing_studio_creative_system_ui;
 mod editing_studio_design_ui;
 #[path = "app/editing_studio_editor_ui.rs"]
 mod editing_studio_editor_ui;
-#[path = "app/editing_studio_render_ui.rs"]
-mod editing_studio_render_ui;
-#[path = "app/editing_studio_speech_ui.rs"]
-mod editing_studio_speech_ui;
 #[path = "app/editing_studio_pause_ui.rs"]
 mod editing_studio_pause_ui;
+#[path = "app/editing_studio_render_ui.rs"]
+mod editing_studio_render_ui;
 #[path = "app/editing_studio_rush_ui.rs"]
 mod editing_studio_rush_ui;
 #[path = "app/editing_studio_script_visuals_ui.rs"]
 mod editing_studio_script_visuals_ui;
+#[path = "app/editing_studio_skill_manager_ui.rs"]
+mod editing_studio_skill_manager_ui;
 #[path = "app/editing_studio_skills_ui.rs"]
 mod editing_studio_skills_ui;
+#[path = "app/editing_studio_speech_ui.rs"]
+mod editing_studio_speech_ui;
 #[path = "app/editing_studio_text_audio_ui.rs"]
 mod editing_studio_text_audio_ui;
-#[path = "app/editing_studio_audio_ui.rs"]
-mod editing_studio_audio_ui;
 #[path = "app/editing_studio_theme.rs"]
 mod editing_studio_theme;
-#[path = "app/panel_resize.rs"]
-mod panel_resize;
 #[path = "app/editing_studio_ui.rs"]
 mod editing_studio_ui;
 #[path = "app/editing_studio_video_capture_ui.rs"]
@@ -76,6 +78,8 @@ mod module_router;
 mod motion_ui;
 #[path = "app/native_titlebar.rs"]
 mod native_titlebar;
+#[path = "app/panel_resize.rs"]
+mod panel_resize;
 #[path = "app/production_ui.rs"]
 mod production_ui;
 #[path = "app/project_media_ui.rs"]
@@ -100,10 +104,8 @@ mod studio_message_center;
 mod vectorize_ui;
 #[path = "app/visual_variation_ui.rs"]
 mod visual_variation_ui;
-#[path = "app/voice_tts_editor_ui.rs"]
-mod voice_tts_editor_ui;
-#[path = "app/voice_ui.rs"]
-mod voice_ui;
+#[path = "app/voice_tts.rs"]
+mod voice_tts;
 #[path = "app/work_panel_ui.rs"]
 mod work_panel_ui;
 #[path = "app/workspace_screens_ui.rs"]
@@ -129,10 +131,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +185,7 @@ enum ComparisonProbeMessage {
             i64,
             comparison_ui::ComparisonProbeResult,
             Result<(), String>,
+            u64,
         ),
     ),
 }
@@ -225,6 +229,7 @@ enum ComparisonImportMessage {
             comparison_ui::ComparisonImportResult,
             Result<i64, String>,
             Result<(), String>,
+            u64,
         ),
     ),
 }
@@ -272,10 +277,12 @@ struct ComparisonTaskState {
     probe_rx: Option<Receiver<ComparisonProbeMessage>>,
     probe_running: Option<(String, ComparisonProbeTarget, String, PathBuf, i64)>,
     probe_cancel: Option<Arc<AtomicBool>>,
+    probe_generation: u64,
     probe_progress: Option<(u64, u64)>,
     import_rx: Option<Receiver<ComparisonImportMessage>>,
     import_running: Option<(String, ComparisonProbeTarget, PathBuf, String, i64, i64)>,
     import_cancel: Option<Arc<AtomicBool>>,
+    import_generation: u64,
     import_progress: Option<(u64, u64)>,
     io_rx: Option<Receiver<ComparisonIoMessage>>,
     io_running: Option<ComparisonIoKind>,
@@ -314,8 +321,27 @@ fn read_video_rgba_frame(reader: &mut impl Read, frame: &mut [u8]) -> std::io::R
 }
 
 enum VideoFrameMessage {
-    Frame { index: usize, rgba: Vec<u8> },
-    Finished(Result<(), String>),
+    Frame {
+        generation: u64,
+        index: usize,
+        rgba: Vec<u8>,
+    },
+}
+
+struct VideoPlaybackCompletion {
+    generation: u64,
+    result: Result<(), String>,
+}
+
+struct VideoPlaybackWorker {
+    stop_tx: Sender<()>,
+    frame_rx: Receiver<VideoFrameMessage>,
+    completion_rx: Receiver<VideoPlaybackCompletion>,
+    join: JoinHandle<()>,
+}
+
+struct VideoPlaybackReaper {
+    join: JoinHandle<()>,
 }
 
 #[derive(Default)]
@@ -324,20 +350,14 @@ struct VideoPreviewPlayer {
     external_video_path: Option<PathBuf>,
     external_duration_ms: Option<u64>,
     duration_limit_ms: Option<u64>,
-    child: Option<Child>,
-    frame_rx: Option<Receiver<VideoFrameMessage>>,
+    generation: u64,
+    worker: Option<VideoPlaybackWorker>,
+    reapers: Vec<VideoPlaybackReaper>,
     texture: Option<(usize, egui::TextureHandle)>,
     frame_index: usize,
     playhead_ms: u64,
     playing: bool,
     error: Option<String>,
-}
-
-struct VoiceComparisonPlayer {
-    request_id: String,
-    label: String,
-    wav_path: PathBuf,
-    player: crate::audio_preview::AudioPlayer,
 }
 
 impl VideoPreviewPlayer {
@@ -356,10 +376,6 @@ impl VideoPreviewPlayer {
 
 impl Drop for VideoPreviewPlayer {
     fn drop(&mut self) {
-        if let Some(child) = self.child.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
         if let Some(path) = self.source_path.as_ref() {
             let _ = std::fs::remove_file(path);
         }
@@ -822,7 +838,7 @@ pub struct TrackContentApp {
     frame_animation: app_state::FrameAnimationUiState,
     compilation: app_state::CompilationUiState,
     hyperframes: app_state::HyperFramesUiState,
-    voice: app_state::VoiceUiState,
+    voice: app_state::VoiceTtsState,
     audacity: app_state::AudacityUiState,
     speech: app_state::SpeechUiState,
     media: app_state::MediaUiState,
@@ -886,13 +902,6 @@ fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
     Some((((days_since_epoch * 24 + hour) * 60 + minute) * 60 + second) * 1000 + fraction_ms)
 }
 
-fn comparison_pick_file(title: &str, filter: &str, extensions: &[&str]) -> Option<PathBuf> {
-    rfd::FileDialog::new()
-        .set_title(title)
-        .add_filter(filter, extensions)
-        .pick_file()
-}
-
 fn block_on_file_dialog<F: std::future::Future>(future: F) -> F::Output {
     struct ThreadWake(std::thread::Thread);
 
@@ -914,135 +923,6 @@ fn block_on_file_dialog<F: std::future::Future>(future: F) -> F::Output {
             std::task::Poll::Ready(output) => return output,
             std::task::Poll::Pending => std::thread::park(),
         }
-    }
-}
-
-fn voice_polish_candidate_paths(
-    source: &Path,
-    output_directory: &Path,
-) -> Result<(PathBuf, PathBuf), String> {
-    if !source.is_file() {
-        return Err("Choisis un fichier audio source existant.".to_owned());
-    }
-    if !output_directory.is_dir() {
-        return Err("Le dossier de sortie doit exister.".to_owned());
-    }
-    let stem = source
-        .file_stem()
-        .filter(|value| !value.is_empty())
-        .map(|value| value.to_string_lossy().into_owned())
-        .ok_or_else(|| "Le nom du fichier audio source est invalide.".to_owned())?;
-    for sequence in 1..=10_000 {
-        let suffix = if sequence == 1 {
-            String::new()
-        } else {
-            format!("-{sequence}")
-        };
-        let output_path = output_directory.join(format!("{stem}-nettoyee{suffix}.wav"));
-        let report_path = output_directory.join(format!("{stem}-nettoyee{suffix}-rapport.json"));
-        if output_path != source && !output_path.exists() && !report_path.exists() {
-            return Ok((output_path, report_path));
-        }
-    }
-    Err("Aucun nom de sortie libre n’a été trouvé dans ce dossier.".to_owned())
-}
-
-fn voice_profile_candidate_paths(
-    source: &Path,
-    output_directory: &Path,
-    include_grave: bool,
-    include_claire: bool,
-) -> Result<(Option<PathBuf>, Option<PathBuf>, PathBuf), String> {
-    if !source.is_file() {
-        return Err("Choisis un fichier audio source existant.".to_owned());
-    }
-    if !output_directory.is_dir() {
-        return Err("Le dossier de sortie doit exister.".to_owned());
-    }
-    if !include_grave && !include_claire {
-        return Err("Sélectionne au moins un profil de voix.".to_owned());
-    }
-    let stem = source
-        .file_stem()
-        .filter(|value| !value.is_empty())
-        .map(|value| value.to_string_lossy().into_owned())
-        .ok_or_else(|| "Le nom du fichier audio source est invalide.".to_owned())?;
-    for sequence in 1..=10_000 {
-        let suffix = if sequence == 1 {
-            String::new()
-        } else {
-            format!("-{sequence}")
-        };
-        let grave =
-            include_grave.then(|| output_directory.join(format!("{stem}-voix-grave{suffix}.mp3")));
-        let claire = include_claire
-            .then(|| output_directory.join(format!("{stem}-voix-claire{suffix}.mp3")));
-        let report = output_directory.join(format!("{stem}-profils-voix-rapport{suffix}.json"));
-        let candidates = grave
-            .iter()
-            .chain(claire.iter())
-            .chain(std::iter::once(&report));
-        if candidates.into_iter().all(|path| {
-            let source_matches = path
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&source.to_string_lossy());
-            !source_matches && !path.exists()
-        }) {
-            return Ok((grave, claire, report));
-        }
-    }
-    Err("Aucun nom de sortie libre n’a été trouvé dans ce dossier.".to_owned())
-}
-
-#[cfg(test)]
-mod voice_profile_path_tests {
-    use super::voice_profile_candidate_paths;
-    use std::fs;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn test_directory() -> PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock should be after epoch")
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!("track-content-voice-paths-{nonce}"));
-        fs::create_dir_all(&directory).expect("create test directory");
-        directory
-    }
-
-    #[test]
-    fn voice_profile_paths_choose_a_free_group_without_overwriting() {
-        let directory = test_directory();
-        let source = directory.join("prise.mp4");
-        fs::write(&source, b"source").expect("write source");
-        fs::write(directory.join("prise-voix-grave.mp3"), b"keep").expect("write collision");
-
-        let (grave, claire, report) =
-            voice_profile_candidate_paths(&source, &directory, true, true).expect("free paths");
-        let grave = grave.expect("grave selected");
-        let claire = claire.expect("claire selected");
-        assert_eq!(grave.file_name().unwrap(), "prise-voix-grave-2.mp3");
-        assert_eq!(claire.file_name().unwrap(), "prise-voix-claire-2.mp3");
-        assert_eq!(
-            report.file_name().unwrap(),
-            "prise-profils-voix-rapport-2.json"
-        );
-        assert_eq!(
-            fs::read(directory.join("prise-voix-grave.mp3")).unwrap(),
-            b"keep"
-        );
-
-        fs::remove_dir_all(directory).expect("remove test directory");
-    }
-
-    #[test]
-    fn voice_profile_paths_require_a_selected_profile() {
-        let directory = test_directory();
-        let source = directory.join("prise.wav");
-        fs::write(&source, b"source").expect("write source");
-        assert!(voice_profile_candidate_paths(&source, &directory, false, false).is_err());
-        fs::remove_dir_all(directory).expect("remove test directory");
     }
 }
 
@@ -1146,13 +1026,6 @@ fn voice_tts_default_settings() -> BTreeMap<String, i32> {
     voice_tts_profile_settings("natural")
 }
 
-fn voice_tts_default_batch_settings() -> BTreeMap<String, BTreeMap<String, i32>> {
-    ["natural", "warm", "clear", "dynamic"]
-        .into_iter()
-        .map(|profile| (profile.to_owned(), voice_tts_profile_settings(profile)))
-        .collect()
-}
-
 fn voice_tts_profile_settings(profile: &str) -> BTreeMap<String, i32> {
     let values = match profile {
         "warm" => [
@@ -1229,6 +1102,7 @@ fn saved_voice_auditions(operations: &[OperationRecord]) -> Vec<Value> {
             {
                 auditions.push(output.clone());
             }
+            // Read legacy auditions already recorded before native batch support was removed.
             Some("track-content-voice-tts-batch-result-v1")
                 if matches!(operation.status.as_str(), "completed" | "failed")
                     && operation
@@ -1270,7 +1144,6 @@ fn saved_voice_auditions(operations: &[OperationRecord]) -> Vec<Value> {
     auditions
 }
 
-type VoiceComparisonPreview = (String, String, PathBuf);
 fn audacity_audio_comparison_candidates(files: &[Value]) -> Vec<(String, String, String)> {
     const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
     files
@@ -1433,227 +1306,6 @@ mod voice_audition_history_tests {
 }
 
 #[cfg(test)]
-mod voice_tts_batch_contract_tests {
-    use super::{
-        LocalVoiceTtsProfile, LocalVoiceTtsRequestMetadata, voice_tts_batch_result_artifacts,
-        voice_tts_default_batch_settings, voice_tts_preflight_matches,
-    };
-    use serde_json::{Value, json};
-    use sha2::Digest;
-    use std::path::PathBuf;
-
-    fn request_ids() -> (&'static str, [&'static str; 4]) {
-        (
-            "00000000-0000-4000-8000-000000000000",
-            [
-                "10000000-0000-4000-8000-000000000001",
-                "20000000-0000-4000-8000-000000000002",
-                "30000000-0000-4000-8000-000000000003",
-                "40000000-0000-4000-8000-000000000004",
-            ],
-        )
-    }
-
-    fn metadata() -> LocalVoiceTtsRequestMetadata {
-        let (batch_id, request_ids) = request_ids();
-        let defaults = voice_tts_default_batch_settings();
-        LocalVoiceTtsRequestMetadata {
-            schema_version: 2,
-            request_id: batch_id.to_owned(),
-            project_id: "project-a".to_owned(),
-            voice: "female".to_owned(),
-            language: "auto".to_owned(),
-            purpose: "audition".to_owned(),
-            approved_audition_id: None,
-            request_sha256: "a".repeat(64),
-            profiles: ["natural", "warm", "clear", "dynamic"]
-                .into_iter()
-                .zip(request_ids)
-                .map(|(profile, request_id)| LocalVoiceTtsProfile {
-                    profile: profile.to_owned(),
-                    request_id: request_id.to_owned(),
-                    settings: defaults.get(profile).cloned().unwrap_or_default(),
-                })
-                .collect(),
-        }
-    }
-
-    fn preflight(metadata: &LocalVoiceTtsRequestMetadata) -> Value {
-        let profiles = metadata
-            .profiles
-            .iter()
-            .map(|profile| {
-                json!({
-                    "profile": profile.profile,
-                    "requestId": profile.request_id,
-                    "preflight": {
-                        "format":"track-content-voice-tts-preflight-v1",
-                        "schemaVersion":1,
-                        "ready":true,
-                        "projectId":metadata.project_id,
-                        "requestId":profile.request_id,
-                        "requestSha256":metadata.request_sha256,
-                        "voiceId":"fr-FR-VivienneMultilingualNeural",
-                        "language":"fr",
-                        "profile":profile.profile,
-                        "purpose":"audition",
-                        "settings":profile.settings,
-                    }
-                })
-            })
-            .collect::<Vec<_>>();
-        json!({
-            "format":"track-content-voice-tts-batch-preflight-v1",
-            "schemaVersion":1,
-            "ready":true,
-            "projectId":metadata.project_id,
-            "batchId":metadata.request_id,
-            "requestSha256":metadata.request_sha256,
-            "voiceId":"fr-FR-VivienneMultilingualNeural",
-            "language":"fr",
-            "purpose":"audition",
-            "profiles":profiles,
-        })
-    }
-
-    #[test]
-    fn batch_preflight_requires_each_profile_to_match_its_local_request() {
-        let metadata = metadata();
-        let mut receipt = preflight(&metadata);
-        assert!(voice_tts_preflight_matches(
-            &receipt,
-            &metadata,
-            "project-a"
-        ));
-        receipt["profiles"][2]["preflight"]["settings"]["rate"] = json!(30);
-        assert!(!voice_tts_preflight_matches(
-            &receipt,
-            &metadata,
-            "project-a"
-        ));
-        let receipt = preflight(&metadata);
-        assert!(!voice_tts_preflight_matches(
-            &receipt,
-            &metadata,
-            "project-other"
-        ));
-    }
-
-    fn fake_individual_result(
-        metadata: &LocalVoiceTtsRequestMetadata,
-        local_app_data: &std::path::Path,
-    ) -> Value {
-        let profile = &metadata.profiles[0];
-        let project_hash = format!("{:x}", sha2::Sha256::digest(metadata.project_id.as_bytes()));
-        let output_dir = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("artifacts")
-            .join("voice")
-            .join(&project_hash[..24])
-            .join(format!("tts-{}", profile.request_id));
-        std::fs::create_dir_all(&output_dir).expect("test output folder can be created");
-        let files: [(&str, &str, &str, &[u8]); 3] = [
-            ("narration.mp3", "audio", "audio/mpeg", b"fake-mp3"),
-            (
-                "narration-mot-par-mot.srt",
-                "subtitle",
-                "application/x-subrip",
-                b"1\n00:00:00,000 --> 00:00:00,500\nBonjour\n",
-            ),
-            ("rapport.json", "report", "application/json", b"{}\n"),
-        ];
-        let items = files
-            .iter()
-            .map(|(filename, kind, mime, bytes)| {
-                let path: PathBuf = output_dir.join(filename);
-                std::fs::write(&path, bytes).expect("test artifact can be written");
-                json!({
-                    "storageRef":path.to_string_lossy(),
-                    "name":filename,
-                    "kind":kind,
-                    "mimeType":mime,
-                    "sizeBytes":bytes.len(),
-                    "sha256":format!("{:x}",sha2::Sha256::digest(bytes)),
-                    "metadata":{"profile":profile.profile},
-                })
-            })
-            .collect::<Vec<_>>();
-        json!({
-            "format":"track-content-voice-tts-result-v1",
-            "schemaVersion":1,
-            "status":"completed",
-            "projectId":metadata.project_id,
-            "requestId":profile.request_id,
-            "requestSha256":metadata.request_sha256,
-            "engine":"edge-tts",
-            "language":"fr",
-            "requestedLanguage":metadata.language,
-            "voice":"female",
-            "voiceId":"fr-FR-VivienneMultilingualNeural",
-            "voiceLabel":"Voix féminine · Vivienne",
-            "profile":profile.profile,
-            "purpose":"audition",
-            "approvedAuditionRequestId":null,
-            "settings":profile.settings,
-            "durationSeconds":2.0,
-            "artifacts":items,
-        })
-    }
-
-    #[test]
-    fn partial_batch_receipt_registers_only_verified_completed_profiles() {
-        let metadata = metadata();
-        let local_app_data = std::env::temp_dir().join(format!(
-            "track-content-tts-batch-contract-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let individual = fake_individual_result(&metadata, &local_app_data);
-        let completed_artifacts = individual["artifacts"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let profiles = json!([
-            {"profile":"natural","requestId":metadata.profiles[0].request_id,"status":"completed","durationSeconds":2.0},
-            {"profile":"warm","requestId":metadata.profiles[1].request_id,"status":"failed","error":"La génération Edge TTS du profil warm a échoué."},
-            {"profile":"clear","requestId":metadata.profiles[2].request_id,"status":"not_run","reason":"Un profil précédent a échoué."},
-            {"profile":"dynamic","requestId":metadata.profiles[3].request_id,"status":"not_run","reason":"Un profil précédent a échoué."}
-        ]);
-        let mut receipt = json!({
-            "format":"track-content-voice-tts-batch-result-v1",
-            "schemaVersion":1,
-            "status":"partial",
-            "projectId":metadata.project_id,
-            "batchId":metadata.request_id,
-            "requestSha256":metadata.request_sha256,
-            "engine":"edge-tts",
-            "purpose":"audition",
-            "voiceId":"fr-FR-VivienneMultilingualNeural",
-            "language":"fr",
-            "profileCount":4,
-            "completedProfileCount":1,
-            "failedProfileCount":1,
-            "notRunProfileCount":2,
-            "profiles":profiles,
-            "results":[individual],
-            "failures":[{"profile":"warm","requestId":metadata.profiles[1].request_id,"error":"La génération Edge TTS du profil warm a échoué."}],
-            "artifacts":completed_artifacts,
-        });
-        let artifacts = voice_tts_batch_result_artifacts(&receipt, &metadata, &local_app_data, 10)
-            .expect("completed profile assets and partial receipt are valid");
-        assert_eq!(artifacts.len(), 3);
-        assert!(artifacts.iter().all(|artifact| {
-            artifact.metadata.get("profile").and_then(Value::as_str) == Some("natural")
-        }));
-        receipt["failures"][0]["requestId"] = json!(metadata.profiles[2].request_id);
-        assert!(
-            voice_tts_batch_result_artifacts(&receipt, &metadata, &local_app_data, 10).is_err()
-        );
-        std::fs::remove_dir_all(local_app_data).expect("test output folder can be removed");
-    }
-}
-
-#[cfg(test)]
 mod audacity_audio_comparison_tests {
     use super::audacity_audio_comparison_candidates;
     use serde_json::json;
@@ -1810,13 +1462,11 @@ fn script_stdout_json(run: &Value) -> Option<Value> {
 #[derive(Clone, Debug)]
 struct LocalVoiceTtsProfile {
     profile: String,
-    request_id: String,
     settings: BTreeMap<String, i32>,
 }
 
 #[derive(Clone, Debug)]
 struct LocalVoiceTtsRequestMetadata {
-    schema_version: u64,
     request_id: String,
     project_id: String,
     voice: String,
@@ -1824,7 +1474,10 @@ struct LocalVoiceTtsRequestMetadata {
     purpose: String,
     approved_audition_id: Option<String>,
     request_sha256: String,
+    profile: LocalVoiceTtsProfile,
     profiles: Vec<LocalVoiceTtsProfile>,
+    profile_request_ids: Vec<String>,
+    batch: bool,
 }
 
 fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsRequestMetadata> {
@@ -1847,6 +1500,12 @@ fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsReque
     let bytes = std::fs::read(canonical).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
     let schema_version = value.get("schema_version").and_then(Value::as_u64)?;
+    if schema_version == 2 {
+        return local_voice_batch_request_metadata(&value, &bytes);
+    }
+    if schema_version != 1 {
+        return None;
+    }
     let project_id = value.get("project_id").and_then(Value::as_str)?.to_owned();
     let voice = value.get("voice").and_then(Value::as_str)?.to_owned();
     let language = value.get("language").and_then(Value::as_str)?.to_owned();
@@ -1877,67 +1536,100 @@ fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsReque
     {
         return None;
     }
-    let (request_id, profiles) = match schema_version {
-        1 => {
-            let request_id = value.get("request_id").and_then(Value::as_str)?.to_owned();
-            let profile = value.get("profile").and_then(Value::as_str)?.to_owned();
-            let settings = local_voice_tts_settings(value.get("settings")?)?;
-            if !is_uuid_v4_identifier(&request_id)
-                || !matches!(profile.as_str(), "natural" | "warm" | "clear" | "dynamic")
-            {
-                return None;
-            }
-            (
-                request_id.clone(),
-                vec![LocalVoiceTtsProfile {
-                    profile,
-                    request_id,
-                    settings,
-                }],
-            )
-        }
-        2 if purpose == "audition" && approved_audition_id.is_none() => {
-            let batch_id = value.get("batch_id").and_then(Value::as_str)?.to_owned();
-            if !is_uuid_v4_identifier(&batch_id) {
-                return None;
-            }
-            let entries = value.get("profiles").and_then(Value::as_array)?;
-            let expected_profiles = ["natural", "warm", "clear", "dynamic"];
-            if entries.len() != expected_profiles.len() {
-                return None;
-            }
-            let mut request_ids = BTreeSet::from([batch_id.to_lowercase()]);
-            let mut profiles = Vec::with_capacity(expected_profiles.len());
-            for (entry, expected_profile) in entries.iter().zip(expected_profiles) {
-                let profile = entry.get("profile").and_then(Value::as_str)?;
-                let request_id = entry.get("request_id").and_then(Value::as_str)?;
-                if profile != expected_profile
-                    || !is_uuid_v4_identifier(request_id)
-                    || !request_ids.insert(request_id.to_lowercase())
-                {
-                    return None;
-                }
-                profiles.push(LocalVoiceTtsProfile {
-                    profile: profile.to_owned(),
-                    request_id: request_id.to_owned(),
-                    settings: local_voice_tts_settings(entry.get("settings")?)?,
-                });
-            }
-            (batch_id, profiles)
-        }
-        _ => return None,
+    let request_id = value.get("request_id").and_then(Value::as_str)?.to_owned();
+    let profile_name = value.get("profile").and_then(Value::as_str)?.to_owned();
+    let settings = local_voice_tts_settings(value.get("settings")?)?;
+    if !is_uuid_v4_identifier(&request_id)
+        || !matches!(
+            profile_name.as_str(),
+            "natural" | "warm" | "clear" | "dynamic"
+        )
+    {
+        return None;
+    }
+    let profile = LocalVoiceTtsProfile {
+        profile: profile_name,
+        settings,
     };
     let request_sha256 = format!("{:x}", sha2::Sha256::digest(&bytes));
     Some(LocalVoiceTtsRequestMetadata {
-        schema_version,
-        request_id,
+        request_id: request_id.clone(),
         project_id,
         voice,
         language,
         purpose: purpose.to_owned(),
         approved_audition_id,
         request_sha256,
+        profile_request_ids: vec![request_id.clone()],
+        profile: profile.clone(),
+        profiles: vec![profile.clone()],
+        batch: false,
+    })
+}
+
+fn local_voice_batch_request_metadata(
+    value: &Value,
+    bytes: &[u8],
+) -> Option<LocalVoiceTtsRequestMetadata> {
+    let request_id = value.get("batch_id").and_then(Value::as_str)?.to_owned();
+    let project_id = value.get("project_id").and_then(Value::as_str)?.to_owned();
+    let voice = value.get("voice").and_then(Value::as_str)?.to_owned();
+    let language = value.get("language").and_then(Value::as_str)?.to_owned();
+    if !is_uuid_v4_identifier(&request_id)
+        || project_id.trim().is_empty()
+        || !matches!(
+            voice.as_str(),
+            "male" | "female" | "denise" | "ariane" | "charline"
+        )
+        || !matches!(
+            language.as_str(),
+            "auto" | "fr" | "en" | "es" | "it" | "de" | "pt"
+        )
+        || value.get("purpose").and_then(Value::as_str) != Some("audition")
+        || value
+            .get("text")
+            .and_then(Value::as_str)
+            .is_none_or(|text| text.trim().is_empty() || text.chars().count() > 1_500)
+    {
+        return None;
+    }
+    let entries = value.get("profiles")?.as_array()?;
+    let expected_profiles = ["natural", "warm", "clear", "dynamic"];
+    if entries.len() != expected_profiles.len() {
+        return None;
+    }
+    let mut request_ids = BTreeSet::new();
+    let mut profile_request_ids = Vec::with_capacity(entries.len());
+    let mut profiles = Vec::with_capacity(entries.len());
+    for (entry, expected_profile) in entries.iter().zip(expected_profiles) {
+        let profile_name = entry.get("profile").and_then(Value::as_str)?;
+        let profile_request_id = entry.get("request_id").and_then(Value::as_str)?;
+        if profile_name != expected_profile
+            || !is_uuid_v4_identifier(profile_request_id)
+            || profile_request_id == request_id
+            || !request_ids.insert(profile_request_id.to_owned())
+        {
+            return None;
+        }
+        profile_request_ids.push(profile_request_id.to_owned());
+        profiles.push(LocalVoiceTtsProfile {
+            profile: profile_name.to_owned(),
+            settings: local_voice_tts_settings(entry.get("settings")?)?,
+        });
+    }
+    let profile = profiles.first()?.clone();
+    Some(LocalVoiceTtsRequestMetadata {
+        request_id,
+        project_id,
+        voice,
+        language,
+        purpose: "audition".to_owned(),
+        approved_audition_id: None,
+        request_sha256: format!("{:x}", sha2::Sha256::digest(bytes)),
+        profile,
         profiles,
+        profile_request_ids,
+        batch: true,
     })
 }
 
@@ -2003,92 +1695,126 @@ fn voice_tts_preflight_matches(
     metadata: &LocalVoiceTtsRequestMetadata,
     project_id: &str,
 ) -> bool {
-    if preflight.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-        || preflight.get("ready").and_then(Value::as_bool) != Some(true)
-        || preflight.get("projectId").and_then(Value::as_str) != Some(project_id)
-        || metadata.project_id != project_id
-        || preflight.get("requestSha256").and_then(Value::as_str)
-            != Some(metadata.request_sha256.as_str())
-        || preflight.get("purpose").and_then(Value::as_str) != Some(metadata.purpose.as_str())
+    if metadata.batch {
+        let Some(profiles) = preflight.get("profiles").and_then(Value::as_array) else {
+            return false;
+        };
+        return preflight.get("format").and_then(Value::as_str)
+            == Some("track-content-voice-tts-batch-preflight-v1")
+            && preflight.get("schemaVersion").and_then(Value::as_u64) == Some(1)
+            && preflight.get("ready").and_then(Value::as_bool) == Some(true)
+            && preflight.get("projectId").and_then(Value::as_str) == Some(project_id)
+            && metadata.project_id == project_id
+            && preflight.get("batchId").and_then(Value::as_str)
+                == Some(metadata.request_id.as_str())
+            && preflight.get("requestSha256").and_then(Value::as_str)
+                == Some(metadata.request_sha256.as_str())
+            && preflight.get("purpose").and_then(Value::as_str) == Some("audition")
+            && metadata.purpose == "audition"
+            && profiles.len() == metadata.profiles.len()
+            && profiles
+                .iter()
+                .zip(&metadata.profiles)
+                .zip(&metadata.profile_request_ids)
+                .all(|((item, profile), request_id)| {
+                    let Some(individual) = item.get("preflight") else {
+                        return false;
+                    };
+                    item.get("profile").and_then(Value::as_str) == Some(profile.profile.as_str())
+                        && item.get("requestId").and_then(Value::as_str)
+                            == Some(request_id.as_str())
+                        && individual.get("format").and_then(Value::as_str)
+                            == Some("track-content-voice-tts-preflight-v1")
+                        && individual.get("schemaVersion").and_then(Value::as_u64) == Some(1)
+                        && individual.get("ready").and_then(Value::as_bool) == Some(true)
+                        && individual.get("projectId").and_then(Value::as_str) == Some(project_id)
+                        && individual.get("requestId").and_then(Value::as_str)
+                            == Some(request_id.as_str())
+                        && individual.get("requestSha256").and_then(Value::as_str)
+                            == Some(metadata.request_sha256.as_str())
+                        && individual.get("purpose").and_then(Value::as_str) == Some("audition")
+                        && individual.get("profile").and_then(Value::as_str)
+                            == Some(profile.profile.as_str())
+                        && individual.get("settings") == Some(&json!(profile.settings))
+                });
+    }
+    preflight.get("format").and_then(Value::as_str) == Some("track-content-voice-tts-preflight-v1")
+        && preflight.get("schemaVersion").and_then(Value::as_u64) == Some(1)
+        && preflight.get("ready").and_then(Value::as_bool) == Some(true)
+        && preflight.get("projectId").and_then(Value::as_str) == Some(project_id)
+        && metadata.project_id == project_id
+        && preflight.get("requestId").and_then(Value::as_str) == Some(metadata.request_id.as_str())
+        && preflight.get("requestSha256").and_then(Value::as_str)
+            == Some(metadata.request_sha256.as_str())
+        && preflight.get("purpose").and_then(Value::as_str) == Some(metadata.purpose.as_str())
+        && preflight
+            .get("approvedAuditionRequestId")
+            .and_then(Value::as_str)
+            == metadata.approved_audition_id.as_deref()
+        && preflight.get("profile").and_then(Value::as_str)
+            == Some(metadata.profile.profile.as_str())
+        && preflight.get("settings") == Some(&json!(metadata.profile.settings))
+}
+
+fn voice_tts_batch_result_artifacts(
+    receipt: &Value,
+    metadata: &LocalVoiceTtsRequestMetadata,
+    local_app_data: &std::path::Path,
+    created_at_ms: i64,
+) -> Result<Vec<ArtifactRecord>, String> {
+    let results = receipt
+        .get("results")
+        .and_then(Value::as_array)
+        .filter(|results| results.len() == metadata.profiles.len())
+        .ok_or("Le reçu groupé doit contenir les quatre auditions.")?;
+    if receipt.get("format").and_then(Value::as_str)
+        != Some("track-content-voice-tts-batch-result-v1")
+        || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        || receipt.get("status").and_then(Value::as_str) != Some("completed")
+        || receipt.get("projectId").and_then(Value::as_str) != Some(metadata.project_id.as_str())
+        || receipt.get("batchId").and_then(Value::as_str) != Some(metadata.request_id.as_str())
+        || !receipt
+            .get("requestSha256")
+            .and_then(Value::as_str)
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(&metadata.request_sha256))
+        || receipt.get("purpose").and_then(Value::as_str) != Some("audition")
+        || metadata.purpose != "audition"
+        || metadata.approved_audition_id.is_some()
+        || results.len() != metadata.profile_request_ids.len()
     {
-        return false;
+        return Err(
+            "Le reçu Edge TTS groupé ne correspond pas à la demande v2 approuvée.".to_owned(),
+        );
     }
-    match metadata.schema_version {
-        1 => {
-            preflight.get("format").and_then(Value::as_str)
-                == Some("track-content-voice-tts-preflight-v1")
-                && preflight.get("requestId").and_then(Value::as_str)
-                    == Some(metadata.request_id.as_str())
-                && preflight
-                    .get("approvedAuditionRequestId")
-                    .and_then(Value::as_str)
-                    == metadata.approved_audition_id.as_deref()
-                && metadata.profiles.first().is_some_and(|profile| {
-                    preflight.get("profile").and_then(Value::as_str)
-                        == Some(profile.profile.as_str())
-                        && preflight.get("settings") == Some(&json!(profile.settings))
-                })
+    let mut artifacts = Vec::with_capacity(results.len() * 3);
+    for ((result, profile), request_id) in results
+        .iter()
+        .zip(&metadata.profiles)
+        .zip(&metadata.profile_request_ids)
+    {
+        if result.get("profile").and_then(Value::as_str) != Some(profile.profile.as_str())
+            || result.get("requestId").and_then(Value::as_str) != Some(request_id.as_str())
+        {
+            return Err(
+                "Les reçus individuels ne respectent pas les profils et identifiants demandés."
+                    .to_owned(),
+            );
         }
-        2 => {
-            if preflight.get("format").and_then(Value::as_str)
-                != Some("track-content-voice-tts-batch-preflight-v1")
-                || preflight.get("batchId").and_then(Value::as_str)
-                    != Some(metadata.request_id.as_str())
-            {
-                return false;
-            }
-            let Some(batch_voice_id) = preflight
-                .get("voiceId")
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-            else {
-                return false;
-            };
-            let Some(batch_language) = preflight
-                .get("language")
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-            else {
-                return false;
-            };
-            let Some(profile_preflights) = preflight.get("profiles").and_then(Value::as_array)
-            else {
-                return false;
-            };
-            profile_preflights.len() == metadata.profiles.len()
-                && profile_preflights
-                    .iter()
-                    .zip(&metadata.profiles)
-                    .all(|(entry, expected)| {
-                        entry.get("profile").and_then(Value::as_str)
-                            == Some(expected.profile.as_str())
-                            && entry.get("requestId").and_then(Value::as_str)
-                                == Some(expected.request_id.as_str())
-                            && entry.get("preflight").is_some_and(|inner| {
-                                inner.get("format").and_then(Value::as_str)
-                                    == Some("track-content-voice-tts-preflight-v1")
-                                    && inner.get("schemaVersion").and_then(Value::as_u64) == Some(1)
-                                    && inner.get("ready").and_then(Value::as_bool) == Some(true)
-                                    && inner.get("projectId").and_then(Value::as_str)
-                                        == Some(project_id)
-                                    && inner.get("requestId").and_then(Value::as_str)
-                                        == Some(expected.request_id.as_str())
-                                    && inner.get("requestSha256").and_then(Value::as_str)
-                                        == Some(metadata.request_sha256.as_str())
-                                    && inner.get("profile").and_then(Value::as_str)
-                                        == Some(expected.profile.as_str())
-                                    && inner.get("purpose").and_then(Value::as_str)
-                                        == Some("audition")
-                                    && inner.get("settings") == Some(&json!(expected.settings))
-                                    && inner.get("voiceId").and_then(Value::as_str)
-                                        == Some(batch_voice_id)
-                                    && inner.get("language").and_then(Value::as_str)
-                                        == Some(batch_language)
-                            })
-                    })
-        }
-        _ => false,
+        artifacts.extend(voice_tts_result_artifacts(
+            result,
+            &metadata.project_id,
+            request_id,
+            &metadata.request_sha256,
+            profile,
+            &metadata.voice,
+            &metadata.language,
+            "audition",
+            None,
+            local_app_data,
+            created_at_ms,
+        )?);
     }
+    Ok(artifacts)
 }
 
 fn voice_tts_result_artifacts(
@@ -2245,227 +1971,6 @@ fn voice_tts_result_artifacts(
         );
     }
     Ok(artifacts)
-}
-
-fn voice_tts_batch_result_artifacts(
-    result: &Value,
-    metadata: &LocalVoiceTtsRequestMetadata,
-    local_app_data: &std::path::Path,
-    created_at_ms: i64,
-) -> Result<Vec<ArtifactRecord>, String> {
-    let invalid = || {
-        "Le reçu batch Edge TTS ne correspond pas à la demande et à ses quatre profils.".to_owned()
-    };
-    if metadata.schema_version != 2
-        || metadata.purpose != "audition"
-        || !is_uuid_v4_identifier(&metadata.request_id)
-        || result.get("format").and_then(Value::as_str)
-            != Some("track-content-voice-tts-batch-result-v1")
-        || result.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-        || result.get("projectId").and_then(Value::as_str) != Some(metadata.project_id.as_str())
-        || result.get("batchId").and_then(Value::as_str) != Some(metadata.request_id.as_str())
-        || !result
-            .get("requestSha256")
-            .and_then(Value::as_str)
-            .is_some_and(|hash| hash.eq_ignore_ascii_case(&metadata.request_sha256))
-        || result.get("purpose").and_then(Value::as_str) != Some("audition")
-        || result.get("profileCount").and_then(Value::as_u64) != Some(4)
-    {
-        return Err(invalid());
-    }
-    let completed = result
-        .get("completedProfileCount")
-        .and_then(Value::as_u64)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(invalid)?;
-    let failed = result
-        .get("failedProfileCount")
-        .and_then(Value::as_u64)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(invalid)?;
-    let not_run = result
-        .get("notRunProfileCount")
-        .and_then(Value::as_u64)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(invalid)?;
-    let status = result
-        .get("status")
-        .and_then(Value::as_str)
-        .ok_or_else(invalid)?;
-    if completed + failed + not_run != 4
-        || (status == "completed" && (completed != 4 || failed != 0 || not_run != 0))
-        || (status == "partial"
-            && (completed == 0 || completed >= 4 || failed != 1 || not_run != 3 - completed))
-        || !matches!(status, "completed" | "partial")
-    {
-        return Err(invalid());
-    }
-    let profiles = result
-        .get("profiles")
-        .and_then(Value::as_array)
-        .filter(|profiles| profiles.len() == metadata.profiles.len())
-        .ok_or_else(invalid)?;
-    let results = result
-        .get("results")
-        .and_then(Value::as_array)
-        .filter(|results| results.len() == completed)
-        .ok_or_else(invalid)?;
-    let failures = result
-        .get("failures")
-        .and_then(Value::as_array)
-        .filter(|failures| failures.len() == failed)
-        .ok_or_else(invalid)?;
-    let mut expected_flattened_artifacts = Vec::new();
-    let mut artifacts = Vec::with_capacity(completed * 3);
-    let mut expected_voice_id: Option<&str> = None;
-    let mut expected_language: Option<&str> = None;
-    for (index, (profile_status, expected)) in profiles.iter().zip(&metadata.profiles).enumerate() {
-        let state = if index < completed {
-            "completed"
-        } else if index == completed && failed == 1 {
-            "failed"
-        } else {
-            "not_run"
-        };
-        if profile_status.get("profile").and_then(Value::as_str) != Some(expected.profile.as_str())
-            || profile_status.get("requestId").and_then(Value::as_str)
-                != Some(expected.request_id.as_str())
-            || profile_status.get("status").and_then(Value::as_str) != Some(state)
-        {
-            return Err(invalid());
-        }
-        if index >= completed {
-            continue;
-        }
-        let profile_result = results.get(index).ok_or_else(invalid)?;
-        let voice_id = profile_result
-            .get("voiceId")
-            .and_then(Value::as_str)
-            .ok_or_else(invalid)?;
-        let language = profile_result
-            .get("language")
-            .and_then(Value::as_str)
-            .ok_or_else(invalid)?;
-        if expected_voice_id.is_some_and(|value| value != voice_id)
-            || expected_language.is_some_and(|value| value != language)
-        {
-            return Err(invalid());
-        }
-        expected_voice_id = Some(voice_id);
-        expected_language = Some(language);
-        let inner = voice_tts_result_artifacts(
-            profile_result,
-            &metadata.project_id,
-            &expected.request_id,
-            &metadata.request_sha256,
-            expected,
-            &metadata.voice,
-            &metadata.language,
-            "audition",
-            None,
-            local_app_data,
-            created_at_ms,
-        )?;
-        if let Some(items) = profile_result.get("artifacts").and_then(Value::as_array) {
-            expected_flattened_artifacts.extend(items.iter().cloned());
-        } else {
-            return Err(invalid());
-        }
-        artifacts.extend(inner);
-    }
-    if status == "partial" {
-        let failure = failures.first().ok_or_else(invalid)?;
-        let failed_index = completed;
-        let expected = metadata.profiles.get(failed_index).ok_or_else(invalid)?;
-        if failure.get("profile").and_then(Value::as_str) != Some(expected.profile.as_str())
-            || failure.get("requestId").and_then(Value::as_str)
-                != Some(expected.request_id.as_str())
-            || !failure
-                .get("error")
-                .and_then(Value::as_str)
-                .is_some_and(|error| !error.trim().is_empty() && error.len() <= 1_000)
-        {
-            return Err(invalid());
-        }
-    }
-    if result.get("artifacts") != Some(&Value::Array(expected_flattened_artifacts)) {
-        return Err(invalid());
-    }
-    if expected_voice_id
-        .is_some_and(|voice_id| result.get("voiceId").and_then(Value::as_str) != Some(voice_id))
-        || expected_language.is_some_and(|language| {
-            result.get("language").and_then(Value::as_str) != Some(language)
-        })
-    {
-        return Err(invalid());
-    }
-    Ok(artifacts)
-}
-
-fn local_voice_sync_request(request_path: &str, expected_sha256: &str) -> Option<Value> {
-    let local_app_data = crate::desktop_data::local_root_os().map(PathBuf::from)?;
-    let input_root = local_app_data
-        .join("TrackContent")
-        .join("Desktop")
-        .join("agent-inputs")
-        .canonicalize()
-        .ok()?;
-    let candidate = PathBuf::from(request_path);
-    let info = std::fs::symlink_metadata(&candidate).ok()?;
-    if !info.is_file()
-        || info.file_type().is_symlink()
-        || info.len() == 0
-        || info.len() > 256 * 1024
-    {
-        return None;
-    }
-    let canonical = candidate.canonicalize().ok()?;
-    if !canonical.starts_with(&input_root) {
-        return None;
-    }
-    let bytes = std::fs::read(canonical).ok()?;
-    let actual_sha256 = format!("{:x}", Sha256::digest(&bytes));
-    if actual_sha256 != expected_sha256 {
-        return None;
-    }
-    let request: Value = serde_json::from_slice(&bytes).ok()?;
-    if request.get("schema_version").and_then(Value::as_u64) != Some(1)
-        || request
-            .get("project_id")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-        || request
-            .get("draft_id")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-        || request
-            .get("project_title")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-        || request
-            .get("expected_revision")
-            .and_then(Value::as_i64)
-            .is_none_or(|value| value < 1)
-        || request
-            .get("audio_artifact_id")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-        || request
-            .get("report_artifact_id")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-        || request
-            .get("operation_id")
-            .and_then(Value::as_str)
-            .is_none_or(|value| !value.starts_with("voice-sync-") || value.len() < 20)
-        || request
-            .get("offset_seconds")
-            .and_then(Value::as_f64)
-            .is_none_or(|value| !value.is_finite() || !(0.0..=86_400.0).contains(&value))
-    {
-        return None;
-    }
-    Some(request)
 }
 
 #[cfg(test)]
@@ -3536,6 +3041,8 @@ fn paint_motion_preview(
 
 impl Drop for TrackContentApp {
     fn drop(&mut self) {
+        self.stop_artifact_video_player();
+        self.stop_media_viewer_player();
         #[cfg(windows)]
         self.workspaces.hyperframes_studio.stop_owned_previews();
         if let Err(error) = self.artifacts.audio_player.close() {
@@ -3543,10 +3050,6 @@ impl Drop for TrackContentApp {
         }
         if let Some(path) = self.artifacts.audio_preview_wav_path.take() {
             let _ = std::fs::remove_file(path);
-        }
-        self.close_voice_comparison();
-        if let Some(error) = &self.voice.comparison_error {
-            eprintln!("Échec de fermeture des lecteurs vocaux Desktop : {error}");
         }
         self.close_audacity_comparison();
         if let Some(error) = self.audacity_comparison_error() {
@@ -3565,6 +3068,7 @@ impl eframe::App for TrackContentApp {
         self.poll_agent_runtime(ctx);
         self.shell.ui_appearance.apply(ctx);
         crate::ui_theme::configure(ctx, self.shell.ui_density);
+        self.poll_desktop_path_open(ctx);
         if self.shell.screen == Screen::EditingStudio {
             editing_studio_creative_system_ui::update_creative_proposal_state(
                 ctx,
@@ -3621,16 +3125,13 @@ impl eframe::App for TrackContentApp {
         if Self::is_native_mode_screen(self.shell.screen) {
             self.shell.last_native_screen = self.shell.screen;
         }
-        if ctx.input(|input| input.viewport().close_requested())
-            && !self
-                .workspaces
-                .tools_web_workspace
-                .request_safe_close(&mut self.workspaces.webview_host)
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        let close_requested = ctx.input(|input| input.viewport().close_requested());
+        if close_requested {
+            self.request_application_close(ctx, false);
         }
-        if self.workspaces.tools_web_workspace.take_close_ready() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        let tools_close_ready = self.workspaces.tools_web_workspace.take_close_ready();
+        if tools_close_ready {
+            self.request_application_close(ctx, true);
         }
         if self.workspaces.tools_web_workspace.needs_polling()
             || self.workspaces.pending_screen_after_tools.is_some()
@@ -3657,7 +3158,6 @@ impl eframe::App for TrackContentApp {
         self.tick_project_registry_sync(ctx);
         self.poll_settings_io(ctx);
         self.poll_project_media_gallery(ctx);
-        self.poll_voice_comparison(ctx);
         self.poll_voice_io(ctx);
         self.poll_voice_result_io(ctx);
         self.poll_audacity_comparison(ctx);
@@ -3703,18 +3203,9 @@ impl eframe::App for TrackContentApp {
         {
             self.media.loaded_project_id.clear();
         }
-        if self.artifacts.player.external_video_path.is_some()
-            && self.artifacts.player.playing
-        {
-            self.poll_artifact_video_player(ctx);
-            ctx.request_repaint_after(Duration::from_millis(25));
-        }
-        if self.media_viewer.player.external_video_path.is_some()
-            && self.media_viewer.player.playing
-        {
-            self.poll_media_viewer_player(ctx);
-            ctx.request_repaint_after(Duration::from_millis(25));
-        }
+        self.poll_artifact_video_player(ctx);
+        self.poll_media_viewer_player(ctx);
+        self.poll_pending_video_shutdown(ctx);
         if self.shell.selected_tool_id == "compilation" {
             self.poll_compilation_job(ctx);
         }
@@ -4345,8 +3836,7 @@ impl eframe::App for TrackContentApp {
             && self.scripts.run.as_ref().is_some_and(|run| {
                 run.get("scriptId").and_then(Value::as_str) == Some("audacity.run-files")
             });
-        let comparison_workspace_open =
-            false;
+        let comparison_workspace_open = false;
         if self.shell.screen != Screen::History
             && !audio_workspace_open
             && !comparison_workspace_open
@@ -4359,16 +3849,6 @@ impl eframe::App for TrackContentApp {
         }
         if !audio_workspace_open && self.audacity.comparison.is_active() {
             self.clear_audacity_comparison_context();
-        }
-        let voice_module_open =
-            self.shell.screen == Screen::Module && self.shell.selected_tool_id == "voice";
-        if voice_module_open && self.voice.comparison_loading {
-            ctx.request_repaint_after(Duration::from_millis(200));
-        }
-        if !voice_module_open
-            && (self.voice.comparison_loading || !self.voice.comparison_players.is_empty())
-        {
-            self.close_voice_comparison();
         }
         self.flush_layout_preferences(ctx);
         self.prepare_studio_render_surface(ctx, frame);

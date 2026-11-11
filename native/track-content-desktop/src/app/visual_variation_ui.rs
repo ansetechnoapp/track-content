@@ -3,10 +3,9 @@
 use super::{
     ArtifactRecord, BTreeSet, Command, Database, Digest, OperationRecord, PathBuf, Screen, Sha256,
     TrackContentApp, Value, egui, json, local_desktop_artifact_path, local_voice_request_metadata,
-    local_voice_sync_request, parse_run_timestamp_ms, saved_voice_auditions, script_stdout_json,
-    visual_watcher_heartbeat_is_stale, visual_watcher_heartbeat_label, visual_watcher_status_label,
-    voice_tts_batch_result_artifacts, voice_tts_preflight_matches, voice_tts_preflight_request_id,
-    voice_tts_result_artifacts,
+    parse_run_timestamp_ms, saved_voice_auditions, visual_watcher_heartbeat_is_stale,
+    visual_watcher_heartbeat_label, visual_watcher_status_label, voice_tts_batch_result_artifacts,
+    voice_tts_preflight_matches, voice_tts_preflight_request_id, voice_tts_result_artifacts,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -16,33 +15,6 @@ use std::time::Duration;
 const VISUAL_REPORT_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const VISUAL_VIDEO_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const VISUAL_MAX_ARTIFACTS_PER_RUN: usize = 100;
-const VOICE_SYNC_REPORT_MAX_BYTES: u64 = 8 * 1024 * 1024;
-const VOICE_TTS_AUDIO_MAX_BYTES: u64 = 256 * 1024 * 1024;
-const VOICE_TTS_SUBTITLE_MAX_BYTES: u64 = 8 * 1024 * 1024;
-const VOICE_TTS_REPORT_MAX_BYTES: u64 = 8 * 1024 * 1024;
-
-fn read_local_file_limited(
-    path: &std::path::Path,
-    max_bytes: u64,
-    label: &str,
-) -> Result<Vec<u8>, String> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| format!("Métadonnées de {label} indisponibles : {error}"))?;
-    if metadata.len() > max_bytes {
-        return Err(format!("{label} dépasse la limite de {max_bytes} octets."));
-    }
-    let file = std::fs::File::open(path)
-        .map_err(|error| format!("Ouverture de {label} impossible : {error}"))?;
-    let mut reader = file.take(max_bytes.saturating_add(1));
-    let mut bytes = Vec::with_capacity(metadata.len().min(max_bytes) as usize);
-    reader
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("Lecture de {label} impossible : {error}"))?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(format!("{label} dépasse la limite de {max_bytes} octets."));
-    }
-    Ok(bytes)
-}
 
 fn hash_local_file_limited(
     path: &std::path::Path,
@@ -175,7 +147,6 @@ struct VoiceResultIoContext {
     id: u64,
     project_id: String,
     project_generation: u64,
-    run_id: String,
     script_id: String,
     request_path: String,
     request_sha256: String,
@@ -186,25 +157,9 @@ struct VoiceResultIoPending {
     context: VoiceResultIoContext,
     run: Value,
     draft_id: Option<String>,
-    project: Option<VoiceResultProjectBinding>,
-    kind: VoiceResultIoKind,
-}
-
-#[derive(Clone)]
-struct VoiceResultProjectBinding {
-    draft_id: Option<String>,
-    title: String,
-    capcut_title: Option<String>,
-    current_revision: i64,
 }
 
 struct VoiceResultIoRequest(VoiceResultIoPending);
-
-#[derive(Clone, Copy)]
-enum VoiceResultIoKind {
-    Tts,
-    Sync,
-}
 
 struct VoiceResultIoReply {
     context: VoiceResultIoContext,
@@ -214,7 +169,6 @@ struct VoiceResultIoReply {
 struct VoiceResultIoOutput {
     operation: OperationRecord,
     operations: Vec<OperationRecord>,
-    artifacts: Vec<ArtifactRecord>,
     effect: VoiceResultUiEffect,
 }
 
@@ -222,46 +176,32 @@ enum VoiceResultUiEffect {
     Tts {
         receipt: Option<Value>,
         purpose: String,
-        saved_partial_batch: bool,
         request_id: Option<String>,
-    },
-    Sync {
-        receipt: Option<Value>,
-        request_path: String,
-        request_sha256: String,
-        preflight_fingerprint: String,
     },
 }
 
-/// Background registration for completed Voice runs. It stays owned by the
-/// Voice UI so failed durable writes can be retried from that panel.
-pub(super) struct VoiceResultIoState {
+/// Background registration for completed TTS runs used by Montage vidéo.
+pub(super) struct VoiceTtsResultIoState {
     worker_tx: Option<Sender<VoiceResultIoRequest>>,
     worker_rx: Option<Receiver<VoiceResultIoReply>>,
     pending: HashMap<u64, VoiceResultIoPending>,
-    retries: HashMap<String, Vec<VoiceResultIoPending>>,
-    failures: HashMap<u64, String>,
     seen_runs: HashSet<(String, String)>,
     active_project_id: String,
     project_generation: u64,
     next_id: u64,
-    status: HashMap<String, String>,
     ui_context: Option<egui::Context>,
 }
 
-impl Default for VoiceResultIoState {
+impl Default for VoiceTtsResultIoState {
     fn default() -> Self {
         Self {
             worker_tx: None,
             worker_rx: None,
             pending: HashMap::new(),
-            retries: HashMap::new(),
-            failures: HashMap::new(),
             seen_runs: HashSet::new(),
             active_project_id: String::new(),
             project_generation: 0,
             next_id: 0,
-            status: HashMap::new(),
             ui_context: None,
         }
     }
@@ -1267,8 +1207,8 @@ impl TrackContentApp {
     }
 
     fn ensure_voice_result_worker(&mut self, ctx: &egui::Context) -> Result<(), String> {
-        if self.voice.voice_result_io.worker_tx.is_some()
-            && self.voice.voice_result_io.worker_rx.is_some()
+        if self.voice.tts_result_io.worker_tx.is_some()
+            && self.voice.tts_result_io.worker_rx.is_some()
         {
             return Ok(());
         }
@@ -1276,18 +1216,11 @@ impl TrackContentApp {
         let (reply_tx, reply_rx) = mpsc::channel::<VoiceResultIoReply>();
         let worker_ctx = ctx.clone();
         std::thread::Builder::new()
-            .name("voice-result-registration".to_owned())
+            .name("voice-tts-result-registration".to_owned())
             .spawn(move || {
                 while let Ok(VoiceResultIoRequest(pending)) = request_rx.recv() {
                     let context = pending.context.clone();
-                    let result = match pending.kind {
-                        VoiceResultIoKind::Tts => {
-                            process_voice_tts_run(&pending.run, pending.draft_id)
-                        }
-                        VoiceResultIoKind::Sync => {
-                            process_voice_sync_run(&pending.run, pending.project.as_ref())
-                        }
-                    };
+                    let result = process_voice_tts_run(&pending.run, pending.draft_id);
                     if reply_tx
                         .send(VoiceResultIoReply { context, result })
                         .is_err()
@@ -1298,40 +1231,31 @@ impl TrackContentApp {
                 }
             })
             .map_err(|error| {
-                format!("Impossible de démarrer le worker d’inscription vocale : {error}")
+                format!("Impossible de démarrer l’inscription des résultats TTS : {error}")
             })?;
-        self.voice.voice_result_io.worker_tx = Some(request_tx);
-        self.voice.voice_result_io.worker_rx = Some(reply_rx);
+        self.voice.tts_result_io.worker_tx = Some(request_tx);
+        self.voice.tts_result_io.worker_rx = Some(reply_rx);
         Ok(())
     }
 
     fn sync_voice_result_project(&mut self) {
-        if self.voice.voice_result_io.active_project_id != self.shell.project_id {
-            self.voice.voice_result_io.active_project_id = self.shell.project_id.clone();
-            self.voice.voice_result_io.project_generation = self
+        if self.voice.tts_result_io.active_project_id != self.shell.project_id {
+            self.voice.tts_result_io.active_project_id = self.shell.project_id.clone();
+            self.voice.tts_result_io.project_generation = self
                 .voice
-                .voice_result_io
+                .tts_result_io
                 .project_generation
                 .wrapping_add(1)
                 .max(1);
         }
     }
 
-    fn enqueue_voice_result_io(&mut self, run: &Value, kind: VoiceResultIoKind) {
+    fn enqueue_voice_result_io(&mut self, run: &Value) {
         let script_id = run
             .get("scriptId")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let allowed = match kind {
-            VoiceResultIoKind::Tts => {
-                matches!(script_id, "audio.tts-preflight" | "audio.tts-generate")
-            }
-            VoiceResultIoKind::Sync => matches!(
-                script_id,
-                "audio.capcut-sync-preflight" | "audio.capcut-sync-apply"
-            ),
-        };
-        if !allowed
+        if !matches!(script_id, "audio.tts-preflight" | "audio.tts-generate")
             || matches!(
                 run.get("status").and_then(Value::as_str),
                 Some("queued" | "running")
@@ -1354,20 +1278,21 @@ impl TrackContentApp {
         }
         if !self
             .voice
-            .voice_result_io
+            .tts_result_io
             .seen_runs
-            .insert((project_id.clone(), run_id.clone()))
+            .insert((project_id.clone(), run_id))
         {
             return;
         }
         self.sync_voice_result_project();
-        let project = self
+        let draft_id = self
             .project_catalog
             .projects
             .iter()
-            .find(|project| project.project_id == project_id);
+            .find(|project| project.project_id == project_id)
+            .and_then(|project| project.draft_id.clone());
         let context = {
-            let io = &mut self.voice.voice_result_io;
+            let io = &mut self.voice.tts_result_io;
             io.next_id = io.next_id.wrapping_add(1).max(1);
             VoiceResultIoContext {
                 id: io.next_id,
@@ -1377,7 +1302,6 @@ impl TrackContentApp {
                 } else {
                     0
                 },
-                run_id,
                 script_id: script_id.to_owned(),
                 request_path: run
                     .pointer("/inputs/requestPath")
@@ -1394,87 +1318,43 @@ impl TrackContentApp {
         let pending = VoiceResultIoPending {
             context: context.clone(),
             run: run.clone(),
-            draft_id: project.and_then(|project| project.draft_id.clone()),
-            project: project.map(|project| VoiceResultProjectBinding {
-                draft_id: project.draft_id.clone(),
-                title: project.title.clone(),
-                capcut_title: project.capcut_title.clone(),
-                current_revision: project.current_revision,
-            }),
-            kind,
+            draft_id,
         };
         let ctx = self
             .voice
-            .voice_result_io
+            .tts_result_io
             .ui_context
             .clone()
             .unwrap_or_default();
-        let message = self.ensure_voice_result_worker(&ctx).err();
-        if let Some(message) = message {
-            self.voice
-                .voice_result_io
-                .failures
-                .insert(context.id, message.clone());
-            self.voice
-                .voice_result_io
-                .retries
-                .entry(project_id.clone())
-                .or_default()
-                .push(pending);
+        if let Err(error) = self.ensure_voice_result_worker(&ctx) {
             if project_id == self.shell.project_id {
-                self.voice.tts_error = Some(message);
+                self.voice.tts_error = Some(error);
             }
             return;
         }
-        let sent = self
+        match self
             .voice
-            .voice_result_io
+            .tts_result_io
             .worker_tx
             .as_ref()
-            .map(|sender| sender.send(VoiceResultIoRequest(pending.clone())));
-        match sent {
+            .map(|sender| sender.send(VoiceResultIoRequest(pending.clone())))
+        {
             Some(Ok(())) => {
-                self.voice
-                    .voice_result_io
-                    .pending
-                    .insert(context.id, pending);
-                self.voice.voice_result_io.status.insert(
-                    project_id,
-                    "Vérification du reçu vocal et inscription durable en cours…".to_owned(),
-                );
+                self.voice.tts_result_io.pending.insert(context.id, pending);
             }
             Some(Err(error)) => {
-                let message =
-                    format!("Worker Voice indisponible; le résultat reste réessayable : {error}");
-                self.voice
-                    .voice_result_io
-                    .failures
-                    .insert(context.id, message.clone());
-                self.voice
-                    .voice_result_io
-                    .retries
-                    .entry(project_id.clone())
-                    .or_default()
-                    .push(pending);
                 if project_id == self.shell.project_id {
-                    self.voice.tts_error = Some(message);
+                    self.voice.tts_error = Some(format!(
+                        "Le worker TTS est indisponible; le résultat n’a pas été inscrit : {error}"
+                    ));
                 }
             }
             None => {
-                let message =
-                    "Worker Voice indisponible; le résultat reste réessayable.".to_owned();
-                self.voice
-                    .voice_result_io
-                    .failures
-                    .insert(context.id, message.clone());
-                self.voice
-                    .voice_result_io
-                    .retries
-                    .entry(project_id.clone())
-                    .or_default()
-                    .push(pending);
                 if project_id == self.shell.project_id {
-                    self.voice.tts_error = Some(message);
+                    self.voice.tts_error = Some(
+                        "Le worker TTS est indisponible; le résultat n’a pas été inscrit."
+                            .to_owned(),
+                    );
                 }
             }
         }
@@ -1482,10 +1362,10 @@ impl TrackContentApp {
 
     pub(super) fn poll_voice_result_io(&mut self, ctx: &egui::Context) {
         self.sync_voice_result_project();
-        self.voice.voice_result_io.ui_context = Some(ctx.clone());
+        self.voice.tts_result_io.ui_context = Some(ctx.clone());
         let mut replies = Vec::new();
         let mut disconnected = false;
-        if let Some(receiver) = self.voice.voice_result_io.worker_rx.as_ref() {
+        if let Some(receiver) = self.voice.tts_result_io.worker_rx.as_ref() {
             loop {
                 match receiver.try_recv() {
                     Ok(reply) => replies.push(reply),
@@ -1498,73 +1378,47 @@ impl TrackContentApp {
             }
         }
         if disconnected {
-            self.voice.voice_result_io.worker_rx = None;
-            self.voice.voice_result_io.worker_tx = None;
-            for (_, pending) in std::mem::take(&mut self.voice.voice_result_io.pending) {
+            self.voice.tts_result_io.worker_rx = None;
+            self.voice.tts_result_io.worker_tx = None;
+            for (_, pending) in std::mem::take(&mut self.voice.tts_result_io.pending) {
                 replies.push(VoiceResultIoReply {
                     context: pending.context,
                     result: Err(
-                        "Le worker Voice s’est arrêté avant l’accusé d’inscription durable."
+                        "Le worker TTS s’est arrêté avant l’inscription durable du résultat."
                             .to_owned(),
                     ),
                 });
             }
         }
         for reply in replies {
-            let Some(pending) = self.voice.voice_result_io.pending.remove(&reply.context.id) else {
+            if self
+                .voice
+                .tts_result_io
+                .pending
+                .remove(&reply.context.id)
+                .is_none()
+            {
                 continue;
-            };
+            }
             let project_id = reply.context.project_id.clone();
             let project_is_current = self.shell.project_id == project_id
-                && self.voice.voice_result_io.active_project_id == project_id
-                && self.voice.voice_result_io.project_generation
-                    == reply.context.project_generation;
+                && self.voice.tts_result_io.active_project_id == project_id
+                && self.voice.tts_result_io.project_generation == reply.context.project_generation;
             let request_is_current = project_is_current
-                && match reply.context.script_id.as_str() {
-                    "audio.tts-preflight" | "audio.tts-generate" => {
-                        self.voice.tts_request_path.as_ref().is_some_and(|path| {
-                            path.to_string_lossy().as_ref() == reply.context.request_path.as_str()
-                        }) && self.voice.tts_request_sha256 == reply.context.request_sha256
-                    }
-                    _ => {
-                        self.voice.sync_request_path.as_ref().is_some_and(|path| {
-                            path.to_string_lossy().as_ref() == reply.context.request_path.as_str()
-                        }) && self.voice.sync_request_sha256 == reply.context.request_sha256
-                    }
-                };
+                && self.voice.tts_request_path.as_ref().is_some_and(|path| {
+                    path.to_string_lossy().as_ref() == reply.context.request_path.as_str()
+                })
+                && self.voice.tts_request_sha256 == reply.context.request_sha256;
             match reply.result {
                 Ok(output) => {
-                    self.voice
-                        .voice_result_io
-                        .failures
-                        .remove(&reply.context.id);
-                    let retries_empty = if let Some(retries) =
-                        self.voice.voice_result_io.retries.get_mut(&project_id)
-                    {
-                        retries.retain(|item| item.context.id != reply.context.id);
-                        retries.is_empty()
-                    } else {
-                        false
-                    };
-                    if retries_empty {
-                        self.voice.voice_result_io.retries.remove(&project_id);
-                    }
                     if project_is_current {
-                        self.shell.operations = output.operations.clone();
-                        self.voice.tts_artifacts = output
-                            .artifacts
-                            .into_iter()
-                            .filter(|artifact| artifact.tool_id == "voice")
-                            .collect();
+                        self.shell.operations = output.operations;
                         if request_is_current {
                             self.voice.tts_error = output.operation.error.clone();
-                        }
-                        if request_is_current {
                             match output.effect {
                                 VoiceResultUiEffect::Tts {
                                     receipt,
                                     purpose,
-                                    saved_partial_batch,
                                     request_id,
                                 } => {
                                     let script_id = reply.context.script_id.as_str();
@@ -1578,106 +1432,26 @@ impl TrackContentApp {
                                                     == Some(self.voice.tts_request_id.as_str())
                                             {
                                                 self.voice.tts_preflight = Some(receipt.clone());
-                                                self.voice.tts_notice = Some("Edge TTS, FFmpeg, destination et bail partagé vérifiés. Le texte n’a pas été transmis.".to_owned());
                                             }
                                         }
                                     } else if script_id == "audio.tts-generate"
-                                        && (output.operation.status == "completed"
-                                            || saved_partial_batch)
+                                        && output.operation.status == "completed"
                                     {
                                         self.voice.tts_request_stale = true;
                                         self.voice.tts_preflight = None;
                                         if purpose == "audition" {
                                             self.voice.tts_audition_history =
-                                                saved_voice_auditions(&output.operations);
-                                            self.voice.tts_audition_result =
-                                                self.voice.tts_audition_history.first().cloned();
-                                            self.voice.tts_audition_opened_request_id = None;
+                                                saved_voice_auditions(&self.shell.operations);
                                             self.voice.tts_approved_signature = None;
                                             self.voice.tts_approved_audition_request_id = None;
-                                            self.voice.tts_batch_mode = false;
-                                            self.voice.tts_notice = Some(if saved_partial_batch {
-                                                "Batch partiel enregistré. Les auditions terminées restent disponibles dans l’historique; ouvre et écoute un profil avant de le valider pour la narration.".to_owned()
-                                            } else if receipt.as_ref().is_some_and(|receipt| {
-                                                receipt.get("format").and_then(Value::as_str)
-                                                    == Some(
-                                                        "track-content-voice-tts-batch-result-v1",
-                                                    )
-                                            }) {
-                                                "Les quatre auditions vérifiées sont enregistrées. Ouvre et écoute le profil choisi dans l’historique avant de le valider pour la narration.".to_owned()
-                                            } else {
-                                                "Audition enregistrée. Ouvre et écoute le MP3, puis valide explicitement la voix avant toute narration complète.".to_owned()
-                                            });
-                                        } else {
-                                            self.voice.tts_result = receipt;
-                                            self.voice.tts_notice = Some("La narration complète, son SRT et son rapport ont été vérifiés et enregistrés dans les résultats du projet.".to_owned());
                                         }
-                                    }
-                                }
-                                VoiceResultUiEffect::Sync {
-                                    receipt,
-                                    request_path,
-                                    request_sha256,
-                                    preflight_fingerprint,
-                                } => {
-                                    if output.operation.status == "completed"
-                                        && reply.context.script_id == "audio.capcut-sync-preflight"
-                                    {
-                                        self.voice.sync_preflight = receipt.clone();
-                                        if self.voice.sync_request_path.as_ref().is_some_and(
-                                            |path| {
-                                                path.to_string_lossy().as_ref()
-                                                    == request_path.as_str()
-                                            },
-                                        ) && self.voice.sync_request_sha256 == request_sha256
-                                        {
-                                            self.shell.module_action_id =
-                                                "audio.capcut-sync-apply".to_owned();
-                                            self.scripts.selected_id =
-                                                self.shell.module_action_id.clone();
-                                            self.scripts.inputs.clear();
-                                            self.scripts
-                                                .inputs
-                                                .insert("requestPath".to_owned(), request_path);
-                                            self.scripts
-                                                .inputs
-                                                .insert("requestSha256".to_owned(), request_sha256);
-                                            self.scripts.inputs.insert(
-                                                "preflightFingerprint".to_owned(),
-                                                preflight_fingerprint,
-                                            );
-                                            self.scripts.plan = None;
-                                        }
-                                        self.voice.tts_notice = Some("Précontrôle prêt : identité du projet, brouillon, artefacts, CapCut fermé, miroirs, FFmpeg et espace vérifiés. Prépare le plan puis confirme l’écriture dans Desktop.".to_owned());
-                                    } else if output.operation.status == "completed" {
-                                        self.voice.tts_notice = Some("Synchronisation terminée : les nouvelles pistes et le rapport vérifié sont disponibles dans les résultats Desktop.".to_owned());
                                     }
                                 }
                             }
                         }
                     }
-                    if !self
-                        .voice
-                        .voice_result_io
-                        .pending
-                        .values()
-                        .any(|item| item.context.project_id == project_id)
-                    {
-                        self.voice.voice_result_io.status.remove(&project_id);
-                    }
                 }
                 Err(error) => {
-                    self.voice
-                        .voice_result_io
-                        .failures
-                        .insert(reply.context.id, error.clone());
-                    self.voice
-                        .voice_result_io
-                        .retries
-                        .entry(project_id.clone())
-                        .or_default()
-                        .push(pending);
-                    self.voice.voice_result_io.status.remove(&project_id);
                     if request_is_current {
                         self.voice.tts_error = Some(error);
                     }
@@ -1686,7 +1460,7 @@ impl TrackContentApp {
         }
         if self
             .voice
-            .voice_result_io
+            .tts_result_io
             .pending
             .values()
             .any(|pending| pending.context.project_id == self.shell.project_id)
@@ -1695,124 +1469,8 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn voice_result_io_status_ui(&mut self, ui: &mut egui::Ui) {
-        let project_id = self.shell.project_id.clone();
-        if let Some(status) = self.voice.voice_result_io.status.get(&project_id) {
-            ui.label(status);
-        }
-        let retries = self
-            .voice
-            .voice_result_io
-            .retries
-            .get(&project_id)
-            .cloned()
-            .unwrap_or_default();
-        for pending in retries {
-            if let Some(error) = self.voice.voice_result_io.failures.get(&pending.context.id) {
-                ui.colored_label(crate::ui_theme::error(ui), error);
-            }
-            if ui
-                .button(format!(
-                    "Réessayer l’inscription du résultat vocal {}",
-                    pending.context.run_id
-                ))
-                .clicked()
-            {
-                self.retry_voice_result_io(ui.ctx(), pending.context.id);
-            }
-        }
-    }
-
-    pub(super) fn voice_result_io_pending(&self) -> bool {
-        !self.voice.voice_result_io.pending.is_empty()
-    }
-
-    fn retry_voice_result_io(&mut self, ctx: &egui::Context, id: u64) {
-        self.sync_voice_result_project();
-        let project_id = self.shell.project_id.clone();
-        let (mut pending, retries_empty) = {
-            let Some(retries) = self.voice.voice_result_io.retries.get_mut(&project_id) else {
-                return;
-            };
-            let Some(index) = retries.iter().position(|pending| pending.context.id == id) else {
-                return;
-            };
-            let pending = retries.remove(index);
-            (pending, retries.is_empty())
-        };
-        if retries_empty {
-            self.voice.voice_result_io.retries.remove(&project_id);
-        }
-        pending.context.project_generation = self.voice.voice_result_io.project_generation;
-        self.voice.voice_result_io.failures.remove(&id);
-        self.voice.tts_error = None;
-        if let Err(error) = self.ensure_voice_result_worker(ctx) {
-            self.voice
-                .voice_result_io
-                .failures
-                .insert(id, error.clone());
-            self.voice
-                .voice_result_io
-                .retries
-                .entry(project_id.clone())
-                .or_default()
-                .push(pending);
-            self.voice.tts_error = Some(error);
-            return;
-        }
-        match self
-            .voice
-            .voice_result_io
-            .worker_tx
-            .as_ref()
-            .map(|sender| sender.send(VoiceResultIoRequest(pending.clone())))
-        {
-            Some(Ok(())) => {
-                self.voice.voice_result_io.pending.insert(id, pending);
-                self.voice.voice_result_io.status.insert(
-                    project_id,
-                    "Nouvelle tentative d’inscription durable du résultat vocal…".to_owned(),
-                );
-            }
-            Some(Err(error)) => {
-                let message =
-                    format!("Worker Voice indisponible; le résultat reste réessayable : {error}");
-                self.voice
-                    .voice_result_io
-                    .failures
-                    .insert(id, message.clone());
-                self.voice
-                    .voice_result_io
-                    .retries
-                    .entry(project_id)
-                    .or_default()
-                    .push(pending);
-                self.voice.tts_error = Some(message);
-            }
-            None => {
-                let message =
-                    "Worker Voice indisponible; le résultat reste réessayable.".to_owned();
-                self.voice
-                    .voice_result_io
-                    .failures
-                    .insert(id, message.clone());
-                self.voice
-                    .voice_result_io
-                    .retries
-                    .entry(project_id)
-                    .or_default()
-                    .push(pending);
-                self.voice.tts_error = Some(message);
-            }
-        }
-    }
-
     pub(super) fn process_voice_tts_script_result(&mut self, run: &Value) {
-        self.enqueue_voice_result_io(run, VoiceResultIoKind::Tts);
-    }
-
-    pub(super) fn process_voice_sync_script_result(&mut self, run: &Value) {
-        self.enqueue_voice_result_io(run, VoiceResultIoKind::Sync);
+        self.enqueue_voice_result_io(run);
     }
 
     pub(super) fn process_visual_variation_script_result(&mut self, run: &Value) {
@@ -1882,372 +1540,6 @@ impl TrackContentApp {
     }
 }
 
-fn process_voice_sync_run(
-    run: &Value,
-    project_binding: Option<&VoiceResultProjectBinding>,
-) -> Result<VoiceResultIoOutput, String> {
-    let script_id = run
-        .get("scriptId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let status = run
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-    let project_id = run
-        .get("projectId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let request_path = run
-        .pointer("/inputs/requestPath")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let request_sha256 = run
-        .pointer("/inputs/requestSha256")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let request = local_voice_sync_request(&request_path, &request_sha256);
-    let project = project_binding;
-    let created_at_ms = run
-        .get("createdAt")
-        .and_then(parse_run_timestamp_ms)
-        .unwrap_or_default();
-    let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms);
-    let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms);
-    let receipt = script_stdout_json(run);
-    let mut operation_status = if status == "completed" {
-        "completed"
-    } else {
-        "failed"
-    };
-    let mut operation_error = run.get("error").and_then(Value::as_str).map(str::to_owned);
-    let mut artifacts = Vec::new();
-    let mut preflight_fingerprint = run
-        .pointer("/inputs/preflightFingerprint")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-
-    let result = (|| -> Result<(), String> {
-        let request = request.as_ref().ok_or_else(|| {
-            "La demande de synchronisation est absente, hors de Desktop, modifiée ou illisible."
-                .to_owned()
-        })?;
-        if request.get("project_id").and_then(Value::as_str) != Some(project_id.as_str()) {
-            return Err(
-                "projectId du run et de la demande de synchronisation diffèrent.".to_owned(),
-            );
-        }
-        let project =
-            project.ok_or_else(|| "Le projet du run n’existe plus dans Desktop.".to_owned())?;
-        let draft_id = request
-            .get("draft_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let title = request
-            .get("project_title")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let revision = request
-            .get("expected_revision")
-            .and_then(Value::as_i64)
-            .unwrap_or_default();
-        if project.draft_id.as_deref() != Some(draft_id)
-            || project.title != title
-            || project.capcut_title.as_deref() != Some(title)
-            || project.current_revision != revision
-        {
-            return Err("Le reçu ne correspond plus au draftId, au titre exact ou à la révision du projet Desktop.".to_owned());
-        }
-        let receipt = receipt
-            .as_ref()
-            .ok_or_else(|| "La synchronisation CapCut s’est terminée sans reçu JSON.".to_owned())?;
-        match script_id {
-            "audio.capcut-sync-preflight" => {
-                let fingerprint = receipt
-                    .get("fingerprint")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if receipt.get("format").and_then(Value::as_str)
-                    != Some("track-content-capcut-voice-sync-preflight-v1")
-                    || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-                    || receipt.get("ready").and_then(Value::as_bool) != Some(true)
-                    || receipt.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
-                    || receipt.get("draftId").and_then(Value::as_str) != Some(draft_id)
-                    || receipt.get("projectTitle").and_then(Value::as_str) != Some(title)
-                    || receipt.get("expectedRevision").and_then(Value::as_i64) != Some(revision)
-                    || receipt.get("operationId").and_then(Value::as_str)
-                        != request.get("operation_id").and_then(Value::as_str)
-                    || fingerprint.len() != 64
-                    || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err("Le reçu du précontrôle ne correspond pas au projet, au brouillon ou au schéma v1.".to_owned());
-                }
-                preflight_fingerprint = fingerprint.to_owned();
-            }
-            "audio.capcut-sync-apply" => {
-                if preflight_fingerprint.len() != 64
-                    || !preflight_fingerprint
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit())
-                    || receipt.get("format").and_then(Value::as_str)
-                        != Some("track-content-capcut-voice-sync-result-v1")
-                    || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-                    || receipt.get("status").and_then(Value::as_str) != Some("completed")
-                    || receipt.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
-                    || receipt.get("draftId").and_then(Value::as_str) != Some(draft_id)
-                    || receipt.get("projectTitle").and_then(Value::as_str) != Some(title)
-                    || receipt.get("expectedRevision").and_then(Value::as_i64) != Some(revision)
-                    || receipt.get("operationId").and_then(Value::as_str)
-                        != request.get("operation_id").and_then(Value::as_str)
-                    || receipt.get("fingerprint").and_then(Value::as_str)
-                        != Some(preflight_fingerprint.as_str())
-                    || receipt.get("safeCopy").and_then(Value::as_bool) != Some(false)
-                    || receipt.get("changedCurrentDraft").and_then(Value::as_bool) != Some(true)
-                    || receipt
-                        .get("preservedExistingTracks")
-                        .and_then(Value::as_bool)
-                        != Some(true)
-                    || receipt
-                        .pointer("/timelineAudit/ok")
-                        .and_then(Value::as_bool)
-                        != Some(true)
-                    || receipt
-                        .pointer("/timelineAudit/count")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0)
-                        == 0
-                {
-                    return Err("Le reçu d’écriture n’atteste pas les pistes append-only et l’audit du brouillon courant.".to_owned());
-                }
-                let items = receipt
-                    .get("artifacts")
-                    .and_then(Value::as_array)
-                    .filter(|items| items.len() == 1)
-                    .ok_or_else(|| {
-                        "Le reçu doit contenir exactement le rapport de synchronisation.".to_owned()
-                    })?;
-                let item = &items[0];
-                if item.get("kind").and_then(Value::as_str) != Some("report")
-                    || item.get("mimeType").and_then(Value::as_str) != Some("application/json")
-                    || item
-                        .get("metadata")
-                        .and_then(|metadata| metadata.get("operationId"))
-                        .and_then(Value::as_str)
-                        != request.get("operation_id").and_then(Value::as_str)
-                    || item
-                        .get("metadata")
-                        .and_then(|metadata| metadata.get("draftId"))
-                        .and_then(Value::as_str)
-                        != Some(draft_id)
-                {
-                    return Err(
-                        "L’artefact du reçu n’est pas le rapport attendu de ce brouillon."
-                            .to_owned(),
-                    );
-                }
-                let audio_artifact_id = request
-                    .get("audio_artifact_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let report_artifact_id = request
-                    .get("report_artifact_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let source_artifacts =
-                    Database::open().and_then(|database| database.list_artifacts(&project_id))?;
-                let source_request_id = source_artifacts.iter().find(|artifact| artifact.artifact_id == audio_artifact_id
-                    && artifact.tool_id == "voice" && artifact.kind == "audio").and_then(|artifact| artifact.metadata.get("requestId")).and_then(Value::as_str)
-                    .filter(|request_id| source_artifacts.iter().any(|artifact| artifact.artifact_id == report_artifact_id
-                        && artifact.tool_id == "voice" && artifact.kind == "report"
-                        && artifact.metadata.get("requestId").and_then(Value::as_str) == Some(*request_id)))
-                    .ok_or_else(|| "Les artefacts Edge TTS source ne sont plus liés à une même génération du projet.".to_owned())?;
-                if item.pointer("/metadata/requestId").and_then(Value::as_str)
-                    != Some(source_request_id)
-                {
-                    return Err("Le rapport de synchronisation ne référence pas la génération Edge TTS sélectionnée.".to_owned());
-                }
-                let storage_ref = item
-                    .get("storageRef")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let artifact_path = local_desktop_artifact_path(storage_ref)?;
-                let local_app_data = crate::desktop_data::local_root_os()
-                    .map(PathBuf::from)
-                    .ok_or_else(|| {
-                        "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le rapport Desktop est indisponible."
-                            .to_owned()
-                    })?;
-                let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()));
-                let expected_path = local_app_data
-                    .join("TrackContent")
-                    .join("Desktop")
-                    .join("artifacts")
-                    .join("voice")
-                    .join(&project_key[..24])
-                    .join(format!(
-                        "capcut-sync-{}",
-                        request
-                            .get("operation_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                    ))
-                    .join("rapport.json");
-                if artifact_path
-                    != expected_path.canonicalize().map_err(|error| {
-                        format!("Le dossier du rapport de synchronisation est absent : {error}")
-                    })?
-                {
-                    return Err(
-                        "Le rapport ne se trouve pas dans le dossier de résultats Desktop attendu."
-                            .to_owned(),
-                    );
-                }
-                let info = std::fs::symlink_metadata(&artifact_path)
-                    .map_err(|error| format!("Lecture du rapport CapCut impossible : {error}"))?;
-                if !info.is_file()
-                    || info.file_type().is_symlink()
-                    || info.len() == 0
-                    || info.len() > VOICE_SYNC_REPORT_MAX_BYTES
-                    || item.get("sizeBytes").and_then(Value::as_u64) != Some(info.len())
-                {
-                    return Err(
-                        "Le rapport CapCut est absent, lié ou dépasse la limite de 8 Mio."
-                            .to_owned(),
-                    );
-                }
-                let bytes = read_local_file_limited(
-                    &artifact_path,
-                    VOICE_SYNC_REPORT_MAX_BYTES,
-                    "rapport JSON de synchronisation voix CapCut",
-                )?;
-                let actual_sha256 = format!("{:x}", Sha256::digest(&bytes));
-                if item
-                    .get("sha256")
-                    .and_then(Value::as_str)
-                    .is_none_or(|expected| !expected.eq_ignore_ascii_case(&actual_sha256))
-                {
-                    return Err(
-                        "L’empreinte du rapport de synchronisation ne correspond pas au reçu."
-                            .to_owned(),
-                    );
-                }
-                let report: Value = serde_json::from_slice(&bytes).map_err(|error| {
-                    format!("Le rapport de synchronisation n’est pas un JSON valide : {error}")
-                })?;
-                if report.get("format").and_then(Value::as_str)
-                    != Some("track-content-capcut-voice-sync-result-v1")
-                    || report.get("operationId").and_then(Value::as_str)
-                        != request.get("operation_id").and_then(Value::as_str)
-                    || report.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
-                    || report.get("draftId").and_then(Value::as_str) != Some(draft_id)
-                    || report.get("fingerprint").and_then(Value::as_str)
-                        != Some(preflight_fingerprint.as_str())
-                    || report.get("safeCopy").and_then(Value::as_bool) != Some(false)
-                    || report.get("changedCurrentDraft").and_then(Value::as_bool) != Some(true)
-                    || report
-                        .get("preservedExistingTracks")
-                        .and_then(Value::as_bool)
-                        != Some(true)
-                    || report.pointer("/timelineAudit/ok").and_then(Value::as_bool) != Some(true)
-                {
-                    return Err("Le contenu du rapport CapCut ne correspond pas au reçu de synchronisation.".to_owned());
-                }
-                let created = completed_at_ms.unwrap_or(created_at_ms);
-                artifacts.push(ArtifactRecord {
-                    artifact_id: format!("voice-capcut-sync-{}", request.get("operation_id").and_then(Value::as_str).unwrap_or_default()),
-                    project_id: project_id.clone(), tool_id: "voice".to_owned(), kind: "report".to_owned(),
-                    name: item.get("name").and_then(Value::as_str).unwrap_or("Rapport de synchronisation voix CapCut").to_owned(),
-                    mime_type: "application/json".to_owned(), storage_ref: artifact_path.to_string_lossy().into_owned(),
-                    sha256: actual_sha256, prompt: None,
-                    metadata: json!({"requestId": source_request_id,
-                        "operationId": request.get("operation_id"), "draftId": draft_id, "sizeBytes": bytes.len()}),
-                    created_at_ms: created, updated_at_ms: created,
-                });
-            }
-            _ => unreachable!(),
-        }
-        Ok(())
-    })();
-
-    if let Err(error) = result {
-        operation_status = "failed";
-        operation_error = Some(error);
-        artifacts.clear();
-    }
-    if status != "completed" {
-        operation_status = "failed";
-    }
-    let draft_id = request
-        .as_ref()
-        .and_then(|request| request.get("draft_id"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let completed_receipt = receipt.clone().unwrap_or(Value::Null);
-    let operation = OperationRecord {
-        operation_id: format!("voice-capcut-sync-agent-{run_id}"),
-        project_id: project_id.clone(),
-        draft_id,
-        tool_id: "voice".to_owned(),
-        status: operation_status.to_owned(),
-        settings: json!({"scriptId": script_id, "requestSha256": request_sha256, "preflightFingerprint": preflight_fingerprint}),
-        inputs: run.get("inputs").cloned().unwrap_or(Value::Null),
-        outputs: completed_receipt,
-        error: operation_error.clone(),
-        created_at_ms,
-        started_at_ms,
-        completed_at_ms,
-        duration_ms: started_at_ms
-            .zip(completed_at_ms)
-            .map(|(start, end)| (end - start).max(0)),
-    };
-    let saved = Database::open().and_then(|mut database| {
-        if artifacts.is_empty() {
-            database.save_operation_record(&operation)?;
-        } else {
-            database.save_operation_and_artifacts(&operation, &artifacts)?;
-        }
-        Ok((
-            database.list_operations(&project_id)?,
-            database.list_artifacts(&project_id)?,
-        ))
-    });
-    match saved {
-        Ok((operations, registered_artifacts)) => Ok(VoiceResultIoOutput {
-            operation,
-            operations,
-            artifacts: registered_artifacts,
-            effect: VoiceResultUiEffect::Sync {
-                receipt,
-                request_path,
-                request_sha256,
-                preflight_fingerprint,
-            },
-        }),
-        Err(error) => {
-            let mut failed = operation;
-            failed.status = "failed".to_owned();
-            failed.error = Some(format!(
-                "Résultat de synchronisation non inscrit dans SQLite : {error}"
-            ));
-            let fallback =
-                Database::open().and_then(|mut database| database.save_operation_record(&failed));
-            match fallback {
-                Ok(()) => Err(format!(
-                    "Le résultat de synchronisation n’a pas été inscrit dans SQLite : {error}"
-                )),
-                Err(fallback_error) => Err(format!(
-                    "Le résultat de synchronisation n’a pas été inscrit dans SQLite : {error}; l’échec n’a pas pu être consigné non plus : {fallback_error}"
-                )),
-            }
-        }
-    }
-}
-
 fn process_voice_tts_run(
     run: &Value,
     draft_id: Option<String>,
@@ -2308,9 +1600,7 @@ fn process_voice_tts_run(
                 .and_then(Value::as_str)
                 .and_then(|line| serde_json::from_str::<Value>(line).ok())
         });
-    let mut receipt_error = None;
     let mut artifacts = Vec::new();
-    let mut saved_partial_batch = false;
     let mut validated_tts_receipt = false;
     let mut operation_status = if status == "completed" {
         "completed"
@@ -2331,46 +1621,10 @@ fn process_voice_tts_run(
                     voice_tts_preflight_matches(receipt, metadata, &project_id)
                 }) {
                     operation_status = "failed";
-                    operation_error = Some("Le reçu Edge TTS ne correspond pas au projet, à la demande ou au précontrôle v1/v2.".to_owned());
-                }
-            }
-            Some(receipt)
-                if script_id == "audio.tts-generate"
-                    && receipt.get("format").and_then(Value::as_str)
-                        == Some("track-content-voice-tts-batch-result-v1") =>
-            {
-                let validated = request_metadata.as_ref().filter(|metadata| {
-                    metadata.schema_version == 2
-                        && metadata.purpose == "audition"
-                        && metadata.project_id == project_id
-                        && Some(metadata.request_id.as_str()) == expected_request_id
-                }).ok_or_else(|| "Le reçu batch Edge TTS n’est lié à aucune demande v2 Desktop.".to_owned())
-                .and_then(|metadata| {
-                    let local_app_data = crate::desktop_data::local_root_os()
-                        .map(PathBuf::from)
-                        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le reçu TTS ne peut pas être vérifié.".to_owned())?;
-                    let validated = voice_tts_batch_result_artifacts(
-                        receipt, metadata, &local_app_data, created_at_ms,
-                    )?;
-                    if receipt.get("status").and_then(Value::as_str) == Some("partial") {
-                        saved_partial_batch = true;
-                        operation_status = "failed";
-                        let completed = receipt.get("completedProfileCount").and_then(Value::as_u64).unwrap_or(0);
-                        operation_error = Some(format!(
-                            "Le batch a conservé {completed} audition(s) vérifiée(s); un profil a échoué et les profils suivants n’ont pas été lancés."
-                        ));
-                    }
-                    Ok(validated)
-                });
-                match validated {
-                    Ok(validated) => {
-                        artifacts = validated;
-                        validated_tts_receipt = true;
-                    }
-                    Err(error) => {
-                        operation_status = "failed";
-                        operation_error = Some(error);
-                    }
+                    operation_error = Some(
+                        "Le reçu Edge TTS ne correspond pas au projet ou à la demande v1."
+                            .to_owned(),
+                    );
                 }
             }
             Some(receipt)
@@ -2381,14 +1635,11 @@ fn process_voice_tts_run(
                 let validated = request_metadata
                     .as_ref()
                     .filter(|metadata| {
-                        metadata.schema_version == 1
-                            && metadata.project_id == project_id
+                        metadata.project_id == project_id
                             && metadata.request_id == expected_request_id.unwrap_or_default()
                     })
                     .map(|metadata| {
-                        let profile = metadata.profiles.first().ok_or_else(|| {
-                            "La demande TTS vérifiée ne contient aucun profil.".to_owned()
-                        })?;
+                        let profile = &metadata.profile;
                         let local_app_data = crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
                             .ok_or_else(|| {
@@ -2427,176 +1678,57 @@ fn process_voice_tts_run(
                     }
                 }
             }
-            Some(receipt) => {
-                let artifacts_json = receipt.get("artifacts").and_then(Value::as_array);
-                if receipt.get("format").and_then(Value::as_str)
-                    != Some("track-content-voice-tts-result-v1")
-                    || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-                    || receipt.get("status").and_then(Value::as_str) != Some("completed")
-                    || receipt.get("projectId").and_then(Value::as_str) != Some(project_id.as_str())
-                    || receipt.get("requestId").and_then(Value::as_str)
-                        != expected_request_id.as_deref()
-                    || receipt.get("requestSha256").and_then(Value::as_str)
-                        != expected_request_sha256
-                    || receipt.get("purpose").and_then(Value::as_str) != Some(expected_purpose)
-                    || receipt
-                        .get("approvedAuditionRequestId")
-                        .and_then(Value::as_str)
-                        != expected_approved_audition_id
-                    || artifacts_json.is_none_or(|items| items.len() != 3)
-                {
-                    operation_status = "failed";
-                    operation_error = Some(
-                        "Le reçu de narration ne correspond pas au projet ou au schéma v1."
-                            .to_owned(),
-                    );
-                } else if let Some(items) = artifacts_json {
-                    let request_id = expected_request_id.as_deref().unwrap_or_default();
-                    let project_key = format!("{:x}", sha2::Sha256::digest(project_id.as_bytes()));
-                    let expected_dir = crate::desktop_data::local_root_os()
-                        .map(PathBuf::from)
-                        .map(|root| {
-                            root.join("TrackContent")
-                                .join("Desktop")
-                                .join("artifacts")
-                                .join("voice")
-                                .join(&project_key[..24])
-                                .join(format!("tts-{request_id}"))
-                        })
-                        .and_then(|path| path.canonicalize().ok());
-                    if expected_dir.is_none() {
-                        operation_status = "failed";
-                        operation_error = Some("Le dossier de résultats Edge TTS est absent de la bibliothèque Desktop attendue.".to_owned());
-                    }
-                    let mut registered_kinds = BTreeSet::new();
-                    for (index, item) in items.iter().enumerate() {
-                        if operation_status == "failed" {
-                            break;
-                        }
-                        let storage_ref = item
-                            .get("storageRef")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let artifact_path = match local_desktop_artifact_path(storage_ref) {
-                            Ok(path) => path,
-                            Err(error) => {
-                                receipt_error = Some(error);
-                                break;
-                            }
-                        };
-                        let kind = item.get("kind").and_then(Value::as_str).unwrap_or_default();
-                        let expected_name = match kind {
-                            "audio" => "narration.mp3",
-                            "subtitle" => "narration-mot-par-mot.srt",
-                            "report" => "rapport.json",
-                            _ => "",
-                        };
-                        if expected_name.is_empty()
-                            || artifact_path.parent() != expected_dir.as_deref()
-                            || artifact_path.file_name().and_then(|name| name.to_str())
-                                != Some(expected_name)
-                            || !registered_kinds.insert(kind.to_owned())
-                        {
-                            receipt_error = Some(format!(
-                                "La sortie vocale {} ne correspond pas au dossier ou au nom attendu.",
-                                index + 1
-                            ));
-                            break;
-                        }
-                        let max_bytes = match kind {
-                            "audio" => VOICE_TTS_AUDIO_MAX_BYTES,
-                            "subtitle" => VOICE_TTS_SUBTITLE_MAX_BYTES,
-                            "report" => VOICE_TTS_REPORT_MAX_BYTES,
-                            _ => {
-                                receipt_error = Some(format!(
-                                    "Type de sortie voix inconnu pour l’artefact {}.",
-                                    index + 1
-                                ));
-                                break;
-                            }
-                        };
-                        let (actual_sha, size_bytes) = match hash_local_file_limited(
-                            &artifact_path,
-                            max_bytes,
-                            "sortie Edge TTS",
-                        ) {
-                            Ok(result) => result,
-                            Err(error) => {
-                                receipt_error = Some(format!(
-                                    "Impossible de vérifier {} : {error}",
-                                    artifact_path.display()
-                                ));
-                                break;
-                            }
-                        };
-                        let expected_sha = item
-                            .get("sha256")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        if expected_sha.len() != 64
-                            || !actual_sha.eq_ignore_ascii_case(expected_sha)
-                            || item.get("sizeBytes").and_then(Value::as_u64) != Some(size_bytes)
-                        {
-                            receipt_error = Some(format!(
-                                "La taille ou l’empreinte SHA-256 de la sortie vocale {} ne correspond pas au reçu.",
-                                index + 1
-                            ));
-                            break;
-                        }
-                        let mut metadata = item
-                            .get("metadata")
-                            .and_then(Value::as_object)
-                            .cloned()
-                            .unwrap_or_default();
-                        metadata.insert("requestId".to_owned(), json!(request_id));
-                        metadata.insert("sizeBytes".to_owned(), json!(size_bytes));
-                        artifacts.push(ArtifactRecord {
-                            artifact_id: format!(
-                                "voice-tts-{}-{index}",
-                                receipt
-                                    .get("requestId")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(run_id)
-                            ),
-                            project_id: project_id.clone(),
-                            tool_id: "voice".to_owned(),
-                            kind: kind.to_owned(),
-                            name: item
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("Résultat voix")
-                                .to_owned(),
-                            mime_type: item
-                                .get("mimeType")
-                                .and_then(Value::as_str)
-                                .unwrap_or("application/octet-stream")
-                                .to_owned(),
-                            storage_ref: artifact_path.to_string_lossy().into_owned(),
-                            sha256: actual_sha,
-                            prompt: None,
-                            metadata: Value::Object(metadata),
+            Some(receipt)
+                if script_id == "audio.tts-generate"
+                    && receipt.get("format").and_then(Value::as_str)
+                        == Some("track-content-voice-tts-batch-result-v1") =>
+            {
+                let validated = request_metadata
+                    .as_ref()
+                    .filter(|metadata| {
+                        metadata.batch
+                            && metadata.purpose == "audition"
+                            && metadata.project_id == project_id
+                            && metadata.request_id == expected_request_id.unwrap_or_default()
+                    })
+                    .map(|metadata| {
+                        let local_app_data = crate::desktop_data::local_root_os()
+                            .map(PathBuf::from)
+                            .ok_or_else(|| {
+                                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les reçus du lot ne peuvent pas être vérifiés."
+                                    .to_owned()
+                            })?;
+                        voice_tts_batch_result_artifacts(
+                            receipt,
+                            metadata,
+                            &local_app_data,
                             created_at_ms,
-                            updated_at_ms: created_at_ms,
-                        });
+                        )
+                    });
+                match validated {
+                    Some(Ok(validated)) => {
+                        artifacts = validated;
+                        validated_tts_receipt = true;
                     }
-                    if let Some(error) = receipt_error.take() {
-                        artifacts.clear();
+                    Some(Err(error)) => {
                         operation_status = "failed";
                         operation_error = Some(error);
                     }
-                    if operation_status != "failed"
-                        && registered_kinds
-                            != BTreeSet::from([
-                                "audio".to_owned(),
-                                "subtitle".to_owned(),
-                                "report".to_owned(),
-                            ])
-                    {
-                        artifacts.clear();
+                    None => {
                         operation_status = "failed";
-                        operation_error = Some("Le reçu Edge TTS ne contient pas exactement un MP3, un SRT et un rapport.".to_owned());
+                        operation_error = Some(
+                            "Le reçu groupé ne correspond à aucune demande v2 vérifiable."
+                                .to_owned(),
+                        );
                     }
                 }
+            }
+            Some(_) => {
+                operation_status = "failed";
+                operation_error = Some(
+                    "Le reçu Edge TTS ne correspond pas à une demande individuelle v1 vérifiable."
+                        .to_owned(),
+                );
             }
         }
     }
@@ -2626,20 +1758,15 @@ fn process_voice_tts_run(
         } else {
             database.save_operation_and_artifacts(&operation, &artifacts)?;
         }
-        Ok((
-            database.list_operations(&project_id)?,
-            database.list_artifacts(&project_id)?,
-        ))
+        database.list_operations(&project_id)
     });
     match saved {
-        Ok((operations, registered_artifacts)) => Ok(VoiceResultIoOutput {
+        Ok(operations) => Ok(VoiceResultIoOutput {
             operation,
             operations,
-            artifacts: registered_artifacts,
             effect: VoiceResultUiEffect::Tts {
                 receipt,
                 purpose: expected_purpose.to_owned(),
-                saved_partial_batch,
                 request_id: request_metadata.map(|metadata| metadata.request_id),
             },
         }),

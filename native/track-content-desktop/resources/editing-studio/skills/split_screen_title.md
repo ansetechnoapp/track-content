@@ -9,9 +9,7 @@ Le titre cinématique impose une présence forte. Inspiré des génériques de f
 3. **Transition de sortie (0.4s) :** Fondu enchaîné vers le sujet ou glissement latéral coordonné avec la première coupe de plan.
 
 ## Règles de mise en œuvre pour l'agent
-- **Substitution au sous-titre brut :** Retirer (`remove_text_clip`) ou transformer (`update_text_clip`) le clip texte brut d'origine lié au passage (`y = 85 %`) afin que le titre cinématique remplace le sous-titre brut sans doublon ni collision visuelle.
+- **Texte existant :** Préserver les sous-titres et textes approuvés. Ne retirer ou transformer un clip que si son remplacement est demandé ou si un doublon du même contenu est confirmé.
 - Privilégier une graisse lourde (Bold / Extra Bold / Black).
 - Veiller à ce que le titre ne masque pas les visages ou actions clés du plan sous-jacent.
-- Dans les partitions A/B :
-  - **Partition A :** Titre centré imposant avec lettrage blanc crème et ombre douce.
-  - **Partition B :** Titre décentré en bas à gauche avec filet d'accent coloré.
+- Produire une proposition principale; ajouter une variante uniquement si elle est demandée ou si elle permet une comparaison utile.

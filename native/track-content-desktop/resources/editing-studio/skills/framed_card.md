@@ -9,9 +9,7 @@ La carte encadrée structure visuellement le message. Elle détache une citation
 3. **Sortie (0.25s) :** Rétraction discrète du cadre et fondu de sortie coordonné.
 
 ## Règles de mise en œuvre pour l'agent
-- **Substitution au sous-titre brut :** Retirer (`remove_text_clip`) ou transformer (`update_text_clip`) le clip texte brut d'origine lié au passage (`y = 85 %`) afin que la carte encadrée porte seule le texte du passage sans doublon en bas d'écran.
+- **Texte existant :** Préserver les sous-titres et textes approuvés. Ne retirer ou transformer un clip que si son remplacement est demandé ou si un doublon du même contenu est confirmé.
 - Utiliser un fond avec transparence calibrée (ex: 85% d'opacité sombre) pour ne pas masquer violemment la vidéo.
 - Conserver des marges généreuses (padding) à l'intérieur du cadre.
-- Pour les propositions en partitions A/B :
-  - **Partition A :** Cartouche épuré avec contour fin cyan.
-  - **Partition B :** Cartouche avec badge supérieur et lueur ambrée.
+- Produire une proposition principale. Ne préparer une variante supplémentaire que si elle est demandée ou si elle permet une comparaison utile.

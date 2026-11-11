@@ -92,9 +92,7 @@ fn view_availability(workspace: &StudioWorkspace, view: EditingStudioView) -> Vi
     match view {
         EditingStudioView::TextAudioWorkshop
         | EditingStudioView::AudioWorkshop
-        | EditingStudioView::ScriptVisuals => {
-            ViewAvailability::Present
-        }
+        | EditingStudioView::ScriptVisuals => ViewAvailability::Present,
         EditingStudioView::MontageVideo | EditingStudioView::Timeline => {
             let editor = &workspace.composition;
             if editor.project_id != project_id || !editor.loaded_for(project_id) {
@@ -642,6 +640,7 @@ pub(super) fn render_editor_workspace(
                             workspace,
                             editor_ui,
                             project_title,
+                            studio_bounds,
                         )
                     })
                     .inner;
@@ -1201,11 +1200,15 @@ fn design_board_work_area(screen: egui::Rect, studio_bounds: egui::Rect) -> egui
     studio_bounds.intersect(screen)
 }
 
-pub(super) fn studio_backdrop(ctx: &egui::Context, id: egui::Id, bounds: egui::Rect) -> egui::Response {
+pub(super) fn studio_backdrop(
+    ctx: &egui::Context,
+    id: egui::Id,
+    bounds: egui::Rect,
+) -> egui::Response {
     egui::Area::new(id)
         .fixed_pos(bounds.min)
         .order(egui::Order::Middle)
-        .constrain(false)
+        .constrain_to(bounds)
         .movable(false)
         .interactable(true)
         .show(ctx, |ui| {

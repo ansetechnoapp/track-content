@@ -8,6 +8,15 @@ use super::*;
 
 const MAX_PREVIEW_BYTES: usize = 48 * 1024 * 1024;
 
+fn index_result_is_current(
+    result_version_id: &str,
+    result_generation: u64,
+    current_version_id: &str,
+    current_generation: u64,
+) -> bool {
+    result_version_id == current_version_id && result_generation == current_generation
+}
+
 impl Workspace {
     pub fn poll_workers(&mut self, ctx: &egui::Context) {
         self.poll_render_mutation(ctx);
@@ -18,7 +27,14 @@ impl Workspace {
         if let Some(rx) = &self.index_rx {
             match rx.try_recv() {
                 Ok(message) => {
-                    if message.version_id == self.version_id {
+                    let is_current = index_result_is_current(
+                        &message.version_id,
+                        message.generation,
+                        &self.version_id,
+                        self.index_generation,
+                    );
+                    if is_current {
+                        self.index_cancel = None;
                         self.loading_version_id = None;
                         match message.result {
                             Ok((info, index)) => {
@@ -49,6 +65,9 @@ impl Workspace {
                     ctx.request_repaint();
                 }
                 Err(TryRecvError::Disconnected) => {
+                    if let Some(cancelled) = self.index_cancel.take() {
+                        cancelled.store(true, std::sync::atomic::Ordering::Release);
+                    }
                     self.loading_version_id = None;
                     self.index_rx = None;
                     self.refresh_error = Some("L’indexation du média s’est interrompue.".into());
@@ -356,6 +375,18 @@ impl Workspace {
                 PlayerEvent::Paused { .. } => self.is_playing = false,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod index_result_tests {
+    use super::index_result_is_current;
+
+    #[test]
+    fn same_version_result_from_previous_a_b_a_selection_is_stale() {
+        assert!(!index_result_is_current("version-a", 1, "version-a", 3));
+        assert!(index_result_is_current("version-a", 3, "version-a", 3));
+        assert!(!index_result_is_current("version-a", 3, "version-b", 3));
     }
 }
 

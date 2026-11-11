@@ -29,9 +29,7 @@ fn default_treatment(clip_id: &str) -> AudioTreatment {
     }
 }
 
-fn find_selected_clip(
-    workspace: &StudioWorkspace,
-) -> Option<crate::editing_studio::AudioClip> {
+fn find_selected_clip(workspace: &StudioWorkspace) -> Option<crate::editing_studio::AudioClip> {
     let id = workspace.composition.selected_clip_id.as_deref()?;
     workspace
         .composition
@@ -62,15 +60,12 @@ fn update_clip_mut<F>(workspace: &mut StudioWorkspace, clip_id: &str, undo_label
 where
     F: FnOnce(&mut crate::editing_studio::AudioClip),
 {
-    workspace
-        .composition
-        .snapshot_undo_coalesced(undo_label);
-    if let Some(c) = workspace
-        .composition
-        .active
-        .as_mut()
-        .and_then(|comp| comp.audio_clips.iter_mut().find(|item| item.clip_id == clip_id))
-    {
+    workspace.composition.snapshot_undo_coalesced(undo_label);
+    if let Some(c) = workspace.composition.active.as_mut().and_then(|comp| {
+        comp.audio_clips
+            .iter_mut()
+            .find(|item| item.clip_id == clip_id)
+    }) {
         f(c);
     }
     workspace.composition.mark_changed();
@@ -283,13 +278,7 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     let max_fade = (clip.duration_us as f64 / 1_000_000.0).max(0.01);
     let mut fade_in = clip.fade_in_us as f64 / 1_000_000.0;
     ui.horizontal(|ui| {
-        widgets::labeled_slider(
-            ui,
-            "Fondu entr\u{00e9}e",
-            &mut fade_in,
-            0.0..=max_fade,
-            "s",
-        );
+        widgets::labeled_slider(ui, "Fondu entr\u{00e9}e", &mut fade_in, 0.0..=max_fade, "s");
         if reset_button(ui) {
             fade_in = 0.0;
         }
@@ -304,13 +293,7 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     // ── Fade out with reset ──────────────────────────────────────────────
     let mut fade_out = clip.fade_out_us as f64 / 1_000_000.0;
     ui.horizontal(|ui| {
-        widgets::labeled_slider(
-            ui,
-            "Fondu sortie",
-            &mut fade_out,
-            0.0..=max_fade,
-            "s",
-        );
+        widgets::labeled_slider(ui, "Fondu sortie", &mut fade_out, 0.0..=max_fade, "s");
         if reset_button(ui) {
             fade_out = 0.0;
         }
@@ -359,10 +342,7 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
 
         // Show presets when ducking is active
         if duck {
-            let current_target = treatment
-                .ducking
-                .as_ref()
-                .map_or(0.28, |d| d.target_gain);
+            let current_target = treatment.ducking.as_ref().map_or(0.28, |d| d.target_gain);
             let mut preset_idx: i32 = if (current_target - 0.5).abs() < 0.01 {
                 0
             } else if (current_target - 0.15).abs() < 0.01 {
@@ -414,14 +394,13 @@ fn audio_mixing_section(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
     );
     if ui.button("+ Point au curseur").clicked() {
         let mut updated = treatment.clone();
-        let effective_start =
-            workspace
-                .composition
-                .active
-                .as_ref()
-                .map_or(clip.start_us, |c| {
-                    c.effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
-                });
+        let effective_start = workspace
+            .composition
+            .active
+            .as_ref()
+            .map_or(clip.start_us, |c| {
+                c.effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
+            });
         let last_active_us = effective_start
             .saturating_add(clip.duration_us)
             .saturating_sub(1)
@@ -554,13 +533,7 @@ fn audio_anchor_section(
     if let Some(ref anchor) = treatment.anchor {
         let mut offset_s = anchor.offset_us as f64 / 1_000_000.0;
         ui.horizontal(|ui| {
-            widgets::labeled_slider(
-                ui,
-                "D\u{00e9}calage",
-                &mut offset_s,
-                -1.5..=1.5,
-                "s",
-            );
+            widgets::labeled_slider(ui, "D\u{00e9}calage", &mut offset_s, -1.5..=1.5, "s");
             if reset_button(ui) {
                 offset_s = 0.0;
             }

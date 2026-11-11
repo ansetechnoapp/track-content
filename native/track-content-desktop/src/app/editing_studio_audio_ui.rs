@@ -1,27 +1,60 @@
-#[path = "editing_studio_audio_ui/widgets.rs"]
-mod widgets;
-#[path = "editing_studio_audio_ui/sources.rs"]
-mod sources;
 #[path = "editing_studio_audio_ui/inspector.rs"]
 mod inspector;
+#[path = "editing_studio_audio_ui/sources.rs"]
+mod sources;
 #[path = "editing_studio_audio_ui/timeline.rs"]
 mod timeline;
 #[path = "editing_studio_audio_ui/tts_generation.rs"]
 mod tts_generation;
+#[path = "editing_studio_audio_ui/tts_settings.rs"]
+mod tts_settings;
+#[path = "editing_studio_audio_ui/widgets.rs"]
+mod widgets;
 
-use super::{
-    app_state::EditingStudioUiState,
-    editing_studio_composition_ui,
-    egui, panel_resize,
-};
+use super::{app_state::EditingStudioUiState, editing_studio_composition_ui, egui, panel_resize};
 use crate::editing_studio::Workspace as StudioWorkspace;
 
 use super::editing_studio_theme::*;
 
-use sources::audio_sources_panel;
 use inspector::audio_inspector_panel;
+use sources::audio_sources_panel;
 use timeline::audio_timeline_panel;
 use tts_generation::render_tts_generation_modal;
+
+const TTS_MODAL_OPENED_FRAME_ID: &str = "audio-tts-generation-opened-frame";
+
+pub(super) fn open_tts_generation_modal(ctx: &egui::Context, editor_ui: &mut EditingStudioUiState) {
+    if editor_ui.audio_tts_variants.is_empty() && editor_ui.audio_tts_settings.is_empty() {
+        editor_ui.audio_tts_profile = "natural".to_owned();
+        editor_ui.audio_tts_settings = super::voice_tts_profile_settings("natural");
+    }
+    editor_ui.audio_tts_modal_open = true;
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new(TTS_MODAL_OPENED_FRAME_ID), true);
+    });
+}
+
+fn take_tts_modal_opened_this_frame(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| {
+        data.remove_temp::<bool>(egui::Id::new(TTS_MODAL_OPENED_FRAME_ID))
+            .unwrap_or(false)
+    })
+}
+
+pub(super) fn effective_tts_settings(
+    editor_ui: &EditingStudioUiState,
+) -> std::collections::BTreeMap<String, i32> {
+    tts_settings::effective_settings(editor_ui)
+}
+
+pub(super) fn invalidate_tts_result(editor_ui: &mut EditingStudioUiState, forget_preview: bool) {
+    tts_generation::invalidate_tts_result(editor_ui, forget_preview);
+}
+
+pub(super) fn is_voice_track_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.contains("voix") || lower.contains("voice")
+}
 
 pub(super) fn audio_workbench_ui(
     ui: &mut egui::Ui,
@@ -29,6 +62,7 @@ pub(super) fn audio_workbench_ui(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
+    studio_bounds: egui::Rect,
 ) -> Option<egui::Rect> {
     if editor_ui.text_audio_ui_project_id != workspace.project_id {
         editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
@@ -167,9 +201,9 @@ pub(super) fn audio_workbench_ui(
 
     let available_width = ui.available_width();
     if available_width < 1000.0 {
-        audio_workbench_compact(ui, ctx, workspace, editor_ui, project_title)
+        audio_workbench_compact(ui, ctx, workspace, editor_ui, project_title, studio_bounds)
     } else {
-        audio_workbench_full(ui, ctx, workspace, editor_ui, project_title)
+        audio_workbench_full(ui, ctx, workspace, editor_ui, project_title, studio_bounds)
     }
 }
 
@@ -179,7 +213,11 @@ fn audio_workbench_full(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
+    studio_bounds: egui::Rect,
 ) -> Option<egui::Rect> {
+    const PANEL_EDGE_INSET: f32 = 6.0;
+    const SOURCE_FRAME_SIDE_MARGIN: f32 = 9.0;
+
     let script_override = if editor_ui.audio_skills_open {
         editor_ui.audio_skills_width_override
     } else {
@@ -196,8 +234,7 @@ fn audio_workbench_full(
         .text_audio_timeline_height
         .unwrap_or(220.0)
         .clamp(timeline_min_height, timeline_max_height);
-    let body_height =
-        (available_height - timeline_height - timeline_reserve).max(body_min_height);
+    let body_height = (available_height - timeline_height - timeline_reserve).max(body_min_height);
 
     let body_size = egui::vec2(ui.available_width(), body_height);
     let (body_rect, _) = ui.allocate_exact_size(body_size, egui::Sense::hover());
@@ -221,13 +258,23 @@ fn audio_workbench_full(
         (widths.script, widths.preview, widths.inspector);
 
     let rect = egui::Rect::from_min_size(body.cursor().min, egui::vec2(script_width, body_height));
+    let source_panel_rect = rect.shrink2(egui::vec2(PANEL_EDGE_INSET, 0.0));
     let mut child = body.new_child(
         egui::UiBuilder::new()
             .id_salt("audio-sources-panel")
-            .max_rect(rect)
+            .max_rect(source_panel_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    audio_sources_panel(&mut child, ctx, workspace, editor_ui, script_width);
+    // The source panel's frame adds 9 points per side (8 inner margin + 1 stroke).
+    // Pass its inner width so the visible frame stays inside the inset slot.
+    audio_sources_panel(
+        &mut child,
+        ctx,
+        workspace,
+        editor_ui,
+        (source_panel_rect.width() - SOURCE_FRAME_SIDE_MARGIN * 2.0).max(100.0),
+        true,
+    );
     body.advance_cursor_after_rect(rect);
 
     let script_resize_delta = panel_resize::vertical_panel_resize_handle(
@@ -240,10 +287,11 @@ fn audio_workbench_full(
 
     let center_rect =
         egui::Rect::from_min_size(body.cursor().min, egui::vec2(center_width, body_height));
+    let center_panel_rect = center_rect.shrink2(egui::vec2(PANEL_EDGE_INSET, 0.0));
     let mut center = body.new_child(
         egui::UiBuilder::new()
             .id_salt("audio-preview")
-            .max_rect(center_rect)
+            .max_rect(center_panel_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     let preview_panel_rect = super::editing_studio_composition_ui::preview_panel(
@@ -256,7 +304,7 @@ fn audio_workbench_full(
         body_height,
     );
     let preview_rect = preview_panel_rect
-        .map(|r| r.intersect(center_rect))
+        .map(|r| r.intersect(center_panel_rect))
         .filter(|r| r.is_positive() && r.width() >= 40.0 && r.height() >= 40.0);
     body.advance_cursor_after_rect(center_rect);
 
@@ -268,17 +316,21 @@ fn audio_workbench_full(
         "Glisser vers la droite réduit l'Inspecteur; vers la gauche, l'élargit.",
     );
 
-    let rect = egui::Rect::from_min_size(
-        body.cursor().min,
-        egui::vec2(inspector_width, body_height),
-    );
+    let rect =
+        egui::Rect::from_min_size(body.cursor().min, egui::vec2(inspector_width, body_height));
+    let inspector_panel_rect = rect.shrink2(egui::vec2(PANEL_EDGE_INSET, 0.0));
     let mut child = body.new_child(
         egui::UiBuilder::new()
             .id_salt("audio-inspector")
-            .max_rect(rect)
+            .max_rect(inspector_panel_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    audio_inspector_panel(&mut child, workspace, editor_ui, inspector_width);
+    audio_inspector_panel(
+        &mut child,
+        workspace,
+        editor_ui,
+        inspector_panel_rect.width(),
+    );
     body.advance_cursor_after_rect(rect);
 
     if let Some(delta) = script_resize_delta {
@@ -323,7 +375,10 @@ fn audio_workbench_full(
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::drag());
     let y = splitter_rect.center().y;
     ui.painter().line_segment(
-        [egui::pos2(splitter_rect.left(), y), egui::pos2(splitter_rect.right(), y)],
+        [
+            egui::pos2(splitter_rect.left(), y),
+            egui::pos2(splitter_rect.right(), y),
+        ],
         egui::Stroke::new(1.0, SEPARATOR),
     );
     let grip_color = if splitter.dragged() {
@@ -352,42 +407,13 @@ fn audio_workbench_full(
     audio_timeline_panel(ui, ctx, workspace, editor_ui, timeline_height);
 
     if editor_ui.audio_skill_guide_open.is_some() {
-        super::editing_studio_skills_ui::audio_skill_guide_modal(
-            ui,
-            ctx,
-            workspace,
-            editor_ui,
-        );
+        super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
     }
-    if editor_ui.video_montage_skill_guide_open.is_some() {
-        super::editing_studio_skills_ui::video_montage_skill_guide_modal(
-            ui,
-            ctx,
-            workspace,
-            editor_ui,
-        );
-    }
-    if editor_ui.text_motion_skill_guide_open.is_some() {
-        super::editing_studio_skills_ui::text_audio_skill_guide_modal(
-            ui,
-            ctx,
-            workspace,
-            editor_ui,
-        );
-    }
-
-    let modal_open = editor_ui.audio_skill_guide_open.is_some()
-        || editor_ui.video_montage_skill_guide_open.is_some()
-        || editor_ui.text_motion_skill_guide_open.is_some()
-        || editor_ui.audio_tts_modal_open;
+    let modal_open = editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_tts_modal_open;
     if editor_ui.audio_tts_modal_open {
-        render_tts_generation_modal(ctx, workspace, editor_ui);
+        render_tts_generation_modal(ctx, workspace, editor_ui, studio_bounds);
     }
-    if modal_open {
-        None
-    } else {
-        preview_rect
-    }
+    if modal_open { None } else { preview_rect }
 }
 
 fn audio_workbench_compact(
@@ -396,30 +422,51 @@ fn audio_workbench_compact(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
     project_title: &str,
+    studio_bounds: egui::Rect,
 ) -> Option<egui::Rect> {
+    let available_height = ui.available_height().max(0.0);
+    let timeline_min_height = 180.0;
+    let body_min_height = 200.0;
+    let timeline_reserve = 16.0;
+    let timeline_max_height =
+        (available_height - body_min_height - timeline_reserve).max(timeline_min_height);
+    let timeline_height = editor_ui
+        .text_audio_timeline_height
+        .unwrap_or(220.0)
+        .clamp(timeline_min_height, timeline_max_height);
+    let body_height = (available_height - timeline_height - timeline_reserve).max(body_min_height);
+    let body_size = egui::vec2(ui.available_width(), body_height);
+    let (body_rect, _) = ui.allocate_exact_size(body_size, egui::Sense::hover());
+    let mut body = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-workbench-compact-body")
+            .max_rect(body_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+
     let compact_panel = editor_ui
         .text_audio_compact_panel
-        .unwrap_or(super::app_state::TextAudioCompactPanel::Inspector);
-    ui.horizontal(|ui| {
+        .unwrap_or(super::app_state::TextAudioCompactPanel::Preview);
+    body.horizontal(|ui| {
         for (panel, label) in [
-            (super::app_state::TextAudioCompactPanel::Script, "Sources & Skills"),
+            (
+                super::app_state::TextAudioCompactPanel::Script,
+                "Sources & Skills",
+            ),
             (
                 super::app_state::TextAudioCompactPanel::Preview,
                 "Aper\u{00e7}u",
             ),
-            (
-                super::app_state::TextAudioCompactPanel::Inspector,
-                "Mixage",
-            ),
+            (super::app_state::TextAudioCompactPanel::Inspector, "Mixage"),
         ] {
             let selected = compact_panel == panel;
             if ui
                 .add(
-                    egui::Button::new(
-                        egui::RichText::new(label)
-                            .small()
-                            .color(if selected { ACCENT } else { TEXT_MUTED }),
-                    )
+                    egui::Button::new(egui::RichText::new(label).small().color(if selected {
+                        ACCENT
+                    } else {
+                        TEXT_MUTED
+                    }))
                     .frame(false),
                 )
                 .clicked()
@@ -428,57 +475,78 @@ fn audio_workbench_compact(
             }
         }
     });
-    ui.add_space(4.0);
+    body.add_space(4.0);
+    let panel_width = body.available_width();
+    let panel_height = body.available_height();
     let mut preview_rect = None;
     match compact_panel {
         super::app_state::TextAudioCompactPanel::Script => {
-            audio_sources_panel(ui, ctx, workspace, editor_ui, ui.available_width());
+            audio_sources_panel(&mut body, ctx, workspace, editor_ui, panel_width, false);
         }
         super::app_state::TextAudioCompactPanel::Preview => {
             preview_rect = editing_studio_composition_ui::preview_panel(
-                ui,
+                &mut body,
                 ctx,
                 workspace,
                 editor_ui,
                 project_title,
                 true,
-                ui.available_height(),
+                panel_height,
             );
         }
         super::app_state::TextAudioCompactPanel::Inspector => {
-            audio_inspector_panel(ui, workspace, editor_ui, ui.available_width());
+            audio_inspector_panel(&mut body, workspace, editor_ui, panel_width);
         }
     }
+
+    preview_rect = preview_rect
+        .map(|rect| rect.intersect(body_rect))
+        .filter(|rect| rect.is_positive() && rect.width() >= 40.0 && rect.height() >= 40.0);
+
+    let (splitter_rect, splitter) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::drag());
+    let y = splitter_rect.center().y;
+    ui.painter().line_segment(
+        [
+            egui::pos2(splitter_rect.left(), y),
+            egui::pos2(splitter_rect.right(), y),
+        ],
+        egui::Stroke::new(1.0, SEPARATOR),
+    );
+    let grip_color = if splitter.dragged() {
+        ACCENT_HOVER
+    } else if splitter.hovered() {
+        ACCENT
+    } else {
+        TEXT_MUTED
+    };
+    ui.painter().rect_filled(
+        egui::Rect::from_center_size(splitter_rect.center(), egui::vec2(48.0, 3.0)),
+        egui::CornerRadius::same(RADIUS_PANEL),
+        grip_color,
+    );
+    let splitter = splitter
+        .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_text("Faire glisser pour redimensionner la timeline");
+    if splitter.dragged() {
+        let current = editor_ui
+            .text_audio_timeline_height
+            .unwrap_or(timeline_height);
+        editor_ui.text_audio_timeline_height = Some(
+            (current - ctx.input(|input| input.pointer.delta().y))
+                .clamp(timeline_min_height, timeline_max_height.min(520.0)),
+        );
+        ctx.request_repaint();
+    }
+
+    audio_timeline_panel(ui, ctx, workspace, editor_ui, timeline_height);
+
     if editor_ui.audio_skill_guide_open.is_some() {
         super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
     }
-    if editor_ui.video_montage_skill_guide_open.is_some() {
-        super::editing_studio_skills_ui::video_montage_skill_guide_modal(
-            ui,
-            ctx,
-            workspace,
-            editor_ui,
-        );
-    }
-    if editor_ui.text_motion_skill_guide_open.is_some() {
-        super::editing_studio_skills_ui::text_audio_skill_guide_modal(
-            ui,
-            ctx,
-            workspace,
-            editor_ui,
-        );
-    }
-    let modal_open = editor_ui.audio_skill_guide_open.is_some()
-        || editor_ui.video_montage_skill_guide_open.is_some()
-        || editor_ui.text_motion_skill_guide_open.is_some()
-        || editor_ui.audio_tts_modal_open;
+    let modal_open = editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_tts_modal_open;
     if editor_ui.audio_tts_modal_open {
-        render_tts_generation_modal(ctx, workspace, editor_ui);
+        render_tts_generation_modal(ctx, workspace, editor_ui, studio_bounds);
     }
-    if modal_open {
-        None
-    } else {
-        preview_rect
-    }
+    if modal_open { None } else { preview_rect }
 }
-
