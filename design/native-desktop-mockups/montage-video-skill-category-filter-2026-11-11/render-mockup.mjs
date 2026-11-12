@@ -11,7 +11,6 @@ const categories = [
   "Composition & Multi-plans",
   "Vitesse & Temporalité",
   "Transitions & Continuité",
-  "🌐 Sites",
 ];
 const cards = [
   { category: "Rythme & Découpage", categoryShort: "Rythme & Décou…", title: "Jump Cut dynamique & Resserrement", titleShort: "Jump Cut dynam…" },
@@ -20,7 +19,6 @@ const cards = [
   { category: "Composition & Multi-plans", categoryShort: "Composition & M…", title: "Split Screen comparatif", titleShort: "Split Screen com…" },
   { category: "Vitesse & Temporalité", categoryShort: "Vitesse & Tempo…", title: "Speed Ramp & Arrêt sur image", titleShort: "Speed Ramp & A…" },
   { category: "Transitions & Continuité", categoryShort: "Transitions & Co…", title: "Raccord dans le mouvement", titleShort: "Raccord dans le…" },
-  { category: "🌐 Sites", categoryShort: "Sites", title: "Génération Voix Off (VoiceBooking)", titleShort: "Génération Voix…" },
 ];
 const xs = [4, 133, 262, 391];
 const escapeXml = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -48,7 +46,7 @@ function cardMarkup(card, index) {
 }
 
 function menuMarkup(selectedIndex) {
-  const labels = ["Toutes (7)", ...categories.map((category) => category + " (1)")];
+  const labels = ["Toutes (6)", ...categories.map((category) => category + " (1)")];
   const items = labels.map((label, index) => {
     const y = 244 + index * 25;
     const selected = index === selectedIndex;
@@ -58,7 +56,7 @@ function menuMarkup(selectedIndex) {
   }).join("");
   return [
     '<g filter="url(#shadow)">',
-    '<rect x="4" y="232" width="257" height="219" rx="7" fill="#25262c" stroke="#42434c"/>',
+    '<rect x="4" y="232" width="257" height="194" rx="7" fill="#25262c" stroke="#42434c"/>',
     items,
     '</g>',
   ].join("");
@@ -68,7 +66,7 @@ function render({ menuOpen = false, selectedIndex = 0 } = {}) {
   const selectedCategory = selectedIndex > 0 ? categories[selectedIndex - 1] : null;
   const selectedText = selectedCategory
     ? "Catégorie · " + selectedCategory + " (1)"
-    : "Catégorie · Toutes (7)";
+    : "Catégorie · Toutes (6)";
   const visibleCards = selectedCategory
     ? cards.filter((card) => card.category === selectedCategory)
     : cards;
@@ -92,7 +90,7 @@ function render({ menuOpen = false, selectedIndex = 0 } = {}) {
     text(342, 28, "tab", "Effects"),
     text(429, 28, "tab", "Bibliothèque"),
     '<rect x="206" y="40" width="102" height="2" fill="#00c1cd"/>',
-    text(4, 78, "heading", "SKILLS MONTAGE VIDÉO · 7"),
+    text(4, 78, "heading", "SKILLS MONTAGE VIDÉO · 6"),
     '<rect x="138" y="58" width="77" height="29" rx="8" fill="#25252c" stroke="#34343b"/>',
     text(149, 77, "body", "□ Ajouter"),
     text(510, 77, "muted", "4 colonnes", "end"),

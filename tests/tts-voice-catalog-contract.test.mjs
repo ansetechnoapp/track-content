@@ -134,17 +134,6 @@ test("l'interface native egui propose les 15 clés et omet Henri", async () => {
   }
 });
 
-test("le panneau web expose les mêmes clés que le catalogue", async () => {
-  const panel = await readFile(
-    new URL("../app/components/voice-polish-panel.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.doesNotMatch(panel, /value:\s*"henri"/);
-  for (const key of ["male", "female", "denise", "ariane", "charline"]) {
-    assert.match(panel, new RegExp(`"${key}"`));
-  }
-});
-
 test("les langues du catalogue couvrent les six déclarées par le runner", () => {
   assert.deepEqual(
     [...TTS_LANGUAGE_KEYS].sort(),

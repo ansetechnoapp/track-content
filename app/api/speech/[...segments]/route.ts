@@ -26,15 +26,15 @@ function resolveUpstreamPath(segments: string[], method: string): string | null 
   const path = segments.join("/");
 
   if (path === "health" && method === "GET") return "/health";
-  if ((path === "voice-polish/health" || path === "tts/health") && method === "GET") {
+  if (path === "voice-polish/health" && method === "GET") {
     return `/api/speech/${path}`;
   }
-  if ((path === "voice-polish" || path === "tts" || path === "analyze") && method === "POST") {
+  if ((path === "voice-polish" || path === "analyze") && method === "POST") {
     return `/api/speech/${path}`;
   }
   if (
     segments.length === 3 &&
-    (segments[0] === "voice-polish" || segments[0] === "tts") &&
+    segments[0] === "voice-polish" &&
     /^[A-Za-z0-9_-]+$/.test(segments[1]) &&
     (method === "GET" || method === "HEAD")
   ) {

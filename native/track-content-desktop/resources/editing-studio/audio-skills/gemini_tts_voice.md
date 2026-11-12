@@ -26,9 +26,13 @@ Trente noms d'étoiles, appariées au genre et non à la locale. La détection d
 - **Féminines** : Kore (★ défaut), Leda, Zephyr, Aoede, Achernar, Callirrhoe, Despina, Erinome, Laomedeia, Pulcherrima, Schedar, Sulafat, Vindemiatrix.
 - **Masculines** : Puck (★ défaut), Charon, Fenrir, Algieba, Alnilam, Enceladus, Iapetus, Orus, Rasalgethi, Sadachbia, Sadaltager, Umbriel, Zubenelgenubi, Achird, Algenib, Autonoe, Gacrux.
 
-## Consignes de style
-Écrire la consigne **en anglais**, même pour un texte français : c'est la langue que la documentation recommande. Une direction d'acteur courte et constante (« calm and documentary », « warm, unhurried, with a slight smile ») tient mieux qu'une liste d'adjectifs. Les balises inline `[sigh]`, `[laughing]`, `[whispering]` sont statut Preview : les tester sur un extrait avant d'en mettre dans une narration complète.
+## Consignes de style et balises Gemini 3.8
 
+Écrire la consigne de style en anglais, même pour une narration française. Garder cette consigne courte et l’utiliser pour le ton, l’émotion et la cadence de l’ensemble de la demande.
+
+Pour les événements ponctuels dans le texte, employer les marqueurs anglais entre chevrons documentés par Google : <sigh>, <laugh>, <cough>, <breath>, <short pause> ou <long pause>. Les indications soutenues comme whispering ou speaking slowly vont dans la consigne de style. Le texte reste la transcription à prononcer : une indication en prose peut être lue.
+
+Les formes entre crochets [sigh], [laughing] et [whispering] correspondent aux exemples des anciens modèles Gemini preview. La modale 3.8 ne les convertit pas en chevrons. Pour les balises moins familières, tester l’extrait de 1 500 caractères et écouter avant de générer la narration complète. Voir le [contrat API Gemini](../../../../../.agents/skills/google-gemini-tts/references/contrat-api.md) et la [documentation Google](https://ai.google.dev/gemini-api/docs/speech-generation).
 ## Faculté 2 — pilotage CEF de la page de démonstration Google
 À utiliser pour choisir une voix à l'oreille, ou quand aucune cle n'est configurée. Le pilote `tools/gemini-tts-demo.mjs` règle le texte, la consigne de style, le modèle, la langue et la voix dans la page, clique `SPEAK IT`, attend la fin, puis écrit le WAV que la page tient en mémoire.
 

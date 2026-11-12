@@ -357,6 +357,9 @@ impl TrackContentApp {
                     "error": render.error.as_deref(),
                 })
             });
+        let gemini_voiceover_runtime = gemini_voiceover_runtime_state(
+            &self.workspaces.editing_studio_ui.gemini_voiceover,
+        );
         #[cfg(windows)]
         let browser_workspaces = json!({
             "tools_target_id": self.workspaces.webview_host.cdp_target_id(crate::webview_host::Surface::Tools),
@@ -391,7 +394,7 @@ impl TrackContentApp {
             "browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog(),
             "viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
             "script_visuals":{"document_id":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| &document.document_id),"revision":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map(|document| document.revision),"dirty":self.workspaces.editing_studio_ui.script_visuals.dirty,"loading":self.workspaces.editing_studio_ui.script_visuals.loading,"placement_count":self.workspaces.editing_studio_ui.script_visuals.document.as_ref().map_or(0,|document|document.placements.len()),"transfer_receipt_count":self.workspaces.editing_studio_ui.script_visuals.transfer_receipts.len()},
-            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"audio_tts_modal_open":self.workspaces.editing_studio_ui.audio_voice_generator.open && self.workspaces.editing_studio_ui.audio_voice_generator.provider == super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts,"audio_voice_generator_open":self.workspaces.editing_studio_ui.audio_voice_generator.open,"audio_voice_generator_provider":match self.workspaces.editing_studio_ui.audio_voice_generator.provider { super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts => "edge_tts", super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini => "gemini" },"audio_tts_status":match self.workspaces.editing_studio_ui.audio_tts_status {super::app_state::AudioTtsStatus::Idle => "idle",super::app_state::AudioTtsStatus::Preflight => "preflight",super::app_state::AudioTtsStatus::Generating => "generating",super::app_state::AudioTtsStatus::Ready => "ready",super::app_state::AudioTtsStatus::Error => "error"},"audio_tts_purpose":&self.workspaces.editing_studio_ui.audio_tts_purpose,"audio_tts_voice":&self.workspaces.editing_studio_ui.audio_tts_voice,"audio_tts_language":&self.workspaces.editing_studio_ui.audio_tts_language,"audio_tts_profile":&self.workspaces.editing_studio_ui.audio_tts_profile,"audio_tts_request_path":self.workspaces.editing_studio_ui.audio_tts_request_path.as_deref(),"audio_tts_request_id":self.workspaces.editing_studio_ui.audio_tts_request_id.as_deref(),"audio_tts_result_path":self.workspaces.editing_studio_ui.audio_tts_result_path.as_deref(),"audio_tts_result_request_id":self.workspaces.editing_studio_ui.audio_tts_result_request_id.as_deref(),"audio_tts_result_purpose":&self.workspaces.editing_studio_ui.audio_tts_result_purpose,"audio_tts_preview_completed":self.workspaces.editing_studio_ui.audio_tts_preview_completed,"audio_tts_result_approved":self.workspaces.editing_studio_ui.audio_tts_result_approved,"audio_tts_inserted_clip_id":self.workspaces.editing_studio_ui.audio_tts_inserted_clip_id.as_deref(),"audio_tts_notice":self.workspaces.editing_studio_ui.audio_tts_notice.as_deref(),"audio_tts_error":self.workspaces.editing_studio_ui.audio_tts_error.as_deref(),"render_status":render_status},
+            "timeline":{"composition_id":self.workspaces.editing_studio.composition.active.as_ref().map(|c| &c.composition_id),"revision":self.workspaces.editing_studio.composition.active.as_ref().map(|c| c.revision),"selected_clip_id":self.workspaces.editing_studio.composition.selected_clip_id,"playhead_us":self.workspaces.editing_studio.composition.playhead_us,"zoom":self.workspaces.editing_studio.timeline_zoom,"start_seconds":self.workspaces.editing_studio.timeline_start_seconds,"dirty":self.workspaces.editing_studio.composition.dirty,"saving":self.workspaces.editing_studio.composition.saving},"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::MontageVideo=>"montage_video",EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline",EditingStudioView::TextAudioWorkshop=>"text_audio_workbench",EditingStudioView::AudioWorkshop=>"audio_workbench",EditingStudioView::ScriptVisuals=>"script_visuals"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current),"gemini_voiceover":gemini_voiceover_runtime,"audio_tts_modal_open":self.workspaces.editing_studio_ui.audio_voice_generator.open && self.workspaces.editing_studio_ui.audio_voice_generator.provider == super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts,"audio_voice_generator_open":self.workspaces.editing_studio_ui.audio_voice_generator.open,"audio_voice_generator_provider":match self.workspaces.editing_studio_ui.audio_voice_generator.provider { super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts => "edge_tts", super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini => "gemini" },"audio_tts_status":match self.workspaces.editing_studio_ui.audio_tts_status {super::app_state::AudioTtsStatus::Idle => "idle",super::app_state::AudioTtsStatus::Preflight => "preflight",super::app_state::AudioTtsStatus::Generating => "generating",super::app_state::AudioTtsStatus::Ready => "ready",super::app_state::AudioTtsStatus::Error => "error"},"audio_tts_purpose":&self.workspaces.editing_studio_ui.audio_tts_purpose,"audio_tts_voice":&self.workspaces.editing_studio_ui.audio_tts_voice,"audio_tts_language":&self.workspaces.editing_studio_ui.audio_tts_language,"audio_tts_profile":&self.workspaces.editing_studio_ui.audio_tts_profile,"audio_tts_request_path":self.workspaces.editing_studio_ui.audio_tts_request_path.as_deref(),"audio_tts_request_id":self.workspaces.editing_studio_ui.audio_tts_request_id.as_deref(),"audio_tts_result_path":self.workspaces.editing_studio_ui.audio_tts_result_path.as_deref(),"audio_tts_result_request_id":self.workspaces.editing_studio_ui.audio_tts_result_request_id.as_deref(),"audio_tts_result_purpose":&self.workspaces.editing_studio_ui.audio_tts_result_purpose,"audio_tts_preview_completed":self.workspaces.editing_studio_ui.audio_tts_preview_completed,"audio_tts_result_approved":self.workspaces.editing_studio_ui.audio_tts_result_approved,"audio_tts_inserted_clip_id":self.workspaces.editing_studio_ui.audio_tts_inserted_clip_id.as_deref(),"audio_tts_notice":self.workspaces.editing_studio_ui.audio_tts_notice.as_deref(),"audio_tts_error":self.workspaces.editing_studio_ui.audio_tts_error.as_deref(),"render_status":render_status},
             "timeline_share_selection":timeline_share_selection_state(self)
         })
     }
@@ -2505,19 +2508,95 @@ impl TrackContentApp {
     }
 }
 
+fn gemini_voiceover_runtime_state(
+    state: &super::editing_studio_ui::gemini_voiceover_bridge::GeminiVoiceoverBridgeState,
+) -> Value {
+    use super::editing_studio_ui::gemini_voiceover_bridge::{
+        GeminiVoiceoverBridgePhase, GeminiVoiceoverPurpose, GeminiVoiceoverStatus,
+    };
+
+    json!({
+        "status": match state.status {
+            GeminiVoiceoverStatus::Idle => "idle",
+            GeminiVoiceoverStatus::Planning => "planning",
+            GeminiVoiceoverStatus::DryRun => "dry_run",
+            GeminiVoiceoverStatus::Generating => "generating",
+            GeminiVoiceoverStatus::ReadyToInsert => "ready_to_insert",
+            GeminiVoiceoverStatus::Importing => "importing",
+            GeminiVoiceoverStatus::Completed => "completed",
+            GeminiVoiceoverStatus::Error => "error",
+        },
+        "phase": match state.phase {
+            GeminiVoiceoverBridgePhase::Idle => "idle",
+            GeminiVoiceoverBridgePhase::PreparingInput => "preparing_input",
+            GeminiVoiceoverBridgePhase::AwaitingDryRunPlan => "awaiting_dry_run_plan",
+            GeminiVoiceoverBridgePhase::AwaitingDryRunRun => "awaiting_dry_run_run",
+            GeminiVoiceoverBridgePhase::ShowingDryRun => "showing_dry_run",
+            GeminiVoiceoverBridgePhase::AwaitingGenerationPlan => "awaiting_generation_plan",
+            GeminiVoiceoverBridgePhase::AwaitingGenerationRun => "awaiting_generation_run",
+            GeminiVoiceoverBridgePhase::VerifyingOutput => "verifying_output",
+            GeminiVoiceoverBridgePhase::VerifyingInsert => "verifying_insert",
+            GeminiVoiceoverBridgePhase::AwaitingImport => "awaiting_import",
+        },
+        "purpose": state.purpose.map(|purpose| match purpose {
+            GeminiVoiceoverPurpose::Test => "test",
+            GeminiVoiceoverPurpose::Narration => "narration",
+        }),
+        "result_purpose": state.result_purpose.map(|purpose| match purpose {
+            GeminiVoiceoverPurpose::Test => "test",
+            GeminiVoiceoverPurpose::Narration => "narration",
+        }),
+        "project_id": &state.project_id,
+        "composition_id": &state.composition_id,
+        "request_id": &state.request_id,
+        "run_id": &state.run_id,
+        "test_result_ready": state.test_result.is_some(),
+        "narration_result_ready": state.narration_result.is_some(),
+        "result_ready": state.result_path.is_some(),
+        "result_approved": state.approved_result_purpose.is_some()
+            && state.approved_result_purpose == state.result_purpose
+            && state.approved_result_signature == state.result_signature,
+        "notice": state.notice.as_deref(),
+        "error": state.error.as_deref(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::PendingStudioPreview;
     use super::{
         LegacyRenderGate, Screen, StudioRenderMode, acquire_canvas_renderer_lease,
         authorize_canvas_renderer_lease, canvas_renderer_needed, is_current_agent_actor_generation,
-        legacy_render_gate, legacy_render_should_return_to_studio, next_agent_actor_generation,
-        panel_is_visible, release_canvas_renderer_lease, should_prepare_legacy_tools,
-        studio_render_mode, take_expired_canvas_renderer_lease,
+        gemini_voiceover_runtime_state, legacy_render_gate, legacy_render_should_return_to_studio,
+        next_agent_actor_generation, panel_is_visible, release_canvas_renderer_lease,
+        should_prepare_legacy_tools, studio_render_mode, take_expired_canvas_renderer_lease,
         take_expired_pending_studio_preview,
     };
     use crate::agent_runtime::contract::{Command, Request};
+    use crate::app::editing_studio_ui::gemini_voiceover_bridge::{
+        GeminiVoiceoverBridgePhase, GeminiVoiceoverBridgeState, GeminiVoiceoverPurpose,
+        GeminiVoiceoverStatus,
+    };
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn gemini_runtime_state_exposes_progress_without_serializing_narration() {
+        let mut state = GeminiVoiceoverBridgeState::default();
+        state.status = GeminiVoiceoverStatus::Generating;
+        state.phase = GeminiVoiceoverBridgePhase::AwaitingGenerationRun;
+        state.purpose = Some(GeminiVoiceoverPurpose::Narration);
+        state.request_id = "request-123".to_owned();
+        state.text = "private narration text".to_owned();
+
+        let runtime = gemini_voiceover_runtime_state(&state);
+
+        assert_eq!(runtime["status"], "generating");
+        assert_eq!(runtime["phase"], "awaiting_generation_run");
+        assert_eq!(runtime["purpose"], "narration");
+        assert_eq!(runtime["request_id"], "request-123");
+        assert!(runtime.get("text").is_none());
+        assert!(!runtime.to_string().contains("private narration text"));
+    }
 
     #[test]
     fn restarted_agent_actor_rejects_replies_from_the_stopped_generation() {

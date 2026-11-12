@@ -45,11 +45,14 @@ Voix préconstruites : trente noms d'étoiles, appariées au genre et non à la 
 
 ## Consignes de style et balises
 
-- `annotations[].style` est le champ « Style instructions » de la page Google. Écrire la consigne en anglais, même pour un texte français.
-- Balises inline dans le texte : `[sigh]`, `[laughing]`, `[uhm]`, `[sarcasm]`, `[robotic]`, `[shouting]`, `[whispering]`. Statut Preview, sous conditions d'offres non finalisées.
-- `gemini-3.8-*` remplace le prompt texte libre par `speech_metadata.style` structuré et passe des balises `[...]` aux chevrons `<...>`. Relire la page de migration avant de réutiliser un script écrit pour `gemini-3.1-flash-tts-preview`.
-- Pas de SSML, pas de `pitch` ni `speakingRate` documentés comme efficaces sur ces modèles : la cadence se pilote par le style.
+- **annotations[].style** est le champ « Style instructions ». Pour Gemini 3.8, il porte les indications soutenues sur le ton, l’émotion, la cadence et la prosodie. La modale Track Content demande une consigne en anglais et la limite à 500 caractères; c’est une consigne de l’interface, tandis que Google recommande explicitement l’anglais pour les balises inline d’un texte non anglais.
+- Pour les événements vocaux et pauses ponctuels, Google documente des balises anglaises entre chevrons dans le texte, par exemple <sigh>, <laugh>, <cough>, <breath>, <short pause> et <long pause>. Employer ces marqueurs pour une respiration, une vocalisation ou une pause à un endroit précis, pas pour décrire le style général.
+- Les crochets, comme [sigh] ou [whispering], apparaissent dans les exemples des anciens modèles Gemini preview. Pour Gemini 3.8, utiliser les chevrons pour les événements ponctuels et speech_metadata.style pour une livraison continue telle que whispering ou speaking slowly.
+- Le runner Track Content transmet le texte tel qu’il est écrit; il ne convertit pas automatiquement les crochets en chevrons. Le parcours Gemini 3.8 n’utilise pas de SSML.
+- La documentation Google recommande les balises anglaises même dans une transcription non anglaise et de tester les marqueurs moins familiers sur un extrait : leur effet n’est pas toujours prévisible.
+- Pas de pitch ni de speakingRate documentés comme réglages séparés efficaces sur ces modèles : la cadence et la prosodie se pilotent par le style.
 
+Référence : [Google AI — Gemini text-to-speech generation](https://ai.google.dev/gemini-api/docs/speech-generation).
 ## Le corps montré par la page de démo Cloud (paid)
 
 La page `cloud.google.com/text-to-speech` affiche sous « Show request » un corps différent, destiné à l'API Cloud Text-to-Speech :

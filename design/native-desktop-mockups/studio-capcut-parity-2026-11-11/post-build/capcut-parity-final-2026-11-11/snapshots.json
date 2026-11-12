@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\7cbc5c727fdf091324fae4779caa1e534ad21c98e62e171e5b9f02153c447533\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "fa8aae1c0178e0791592c74886338e6d626c7a83dfb6d93c8382d98b09a253f9",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-IhYjQ0",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-composition-with-missing-media; no user files",
+  "studioFixture": "missing-media",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-montage-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-capcut-parity-2026-11-11\\post-build\\capcut-parity-final-2026-11-11\\editing-studio-montage-video.png",
+      "sha256": "c85ad4c4b483586ab922a00fc18a656b05f82fe18e05733eb7fff18d4715a458",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

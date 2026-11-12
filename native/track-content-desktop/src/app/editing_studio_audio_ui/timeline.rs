@@ -88,19 +88,63 @@ pub(super) fn audio_timeline_panel(
     ui.painter_at(timeline_rect)
         .rect_filled(timeline_rect, egui::CornerRadius::ZERO, PANEL);
 
-    // Ctrl + molette : zoom, uniquement quand le pointeur survole la timeline.
-    if ui.rect_contains_pointer(timeline_rect.union(controls_rect)) {
-        let scroll_delta = ctx.input(|i| {
-            if i.modifiers.ctrl {
-                i.smooth_scroll_delta.y
-            } else {
-                0.0
-            }
+    let canvas_left = timeline_rect.left() + HEADER_WIDTH;
+    let canvas_width = (timeline_rect.width() - HEADER_WIDTH).max(0.0);
+    let canvas_viewport_rect = egui::Rect::from_min_size(
+        egui::pos2(canvas_left, timeline_rect.top()),
+        egui::vec2(canvas_width, timeline_rect.height()),
+    );
+    let mut canvas_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("audio-timeline-canvas-viewport")
+            .max_rect(canvas_viewport_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    canvas_ui.set_clip_rect(ui.clip_rect().intersect(canvas_viewport_rect));
+
+    let scroll_area_id = canvas_ui.make_persistent_id(egui::Id::new("audio-timeline-horizontal"));
+    let current_scroll_x = egui::containers::scroll_area::State::load(ctx, scroll_area_id)
+        .map_or(0.0, |state| state.offset.x);
+    let mut zoom_scroll_offset = None;
+    if ui.rect_contains_pointer(canvas_viewport_rect) {
+        let (scroll, zoom_modifier, pointer, zoom_delta) = ctx.input(|input| {
+            (
+                input.smooth_scroll_delta,
+                input.modifiers.ctrl || input.modifiers.shift,
+                input.pointer.hover_pos(),
+                input.zoom_delta(),
+            )
         });
-        if scroll_delta != 0.0 {
-            let factor = if scroll_delta > 0.0 { 1.15 } else { 1.0 / 1.15 };
+        let pointer_gesture = scroll != egui::Vec2::ZERO && zoom_modifier;
+        let pinch_gesture = (zoom_delta - 1.0).abs() > f32::EPSILON;
+        if pointer_gesture || pinch_gesture {
+            let scroll_amount = if scroll.y.abs() > f32::EPSILON {
+                scroll.y
+            } else {
+                scroll.x
+            };
+            let factor = if pinch_gesture {
+                zoom_delta
+            } else {
+                (scroll_amount * 0.01).exp()
+            };
+            let pointer_x = pointer.map_or(canvas_viewport_rect.left(), |position| {
+                position
+                    .x
+                    .clamp(canvas_viewport_rect.left(), canvas_viewport_rect.right())
+            });
+            let pointer_offset_x = pointer_x - canvas_viewport_rect.left();
+            let old_pixels_per_second = 80.0 * zoom;
+            let anchor_seconds =
+                (current_scroll_x + pointer_offset_x) as f64 / old_pixels_per_second as f64;
             zoom = (zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+            let new_pixels_per_second = 80.0 * zoom;
+            zoom_scroll_offset = Some(
+                (anchor_seconds * new_pixels_per_second as f64 - pointer_offset_x as f64).max(0.0)
+                    as f32,
+            );
             editor_ui.text_audio_timeline_zoom = Some(zoom);
+            ctx.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
             ctx.request_repaint();
         }
     }
@@ -111,8 +155,6 @@ pub(super) fn audio_timeline_panel(
     draw_zoom_controls(ui, ctx, controls_rect, &mut zoom, fit_zoom, editor_ui);
 
     let pixels_per_second = 80.0 * zoom;
-    let canvas_left = timeline_rect.left() + HEADER_WIDTH;
-    let canvas_width = (timeline_rect.width() - HEADER_WIDTH).max(0.0);
     let content_width = (duration_seconds * pixels_per_second as f64) as f32;
     let wide = content_width.max(canvas_width);
     let estimated_scrollbar_height = if content_width > canvas_width {
@@ -188,22 +230,13 @@ pub(super) fn audio_timeline_panel(
 
     // ── Zone canvas avec scroll horizontal ──────────────────────────────
     // Le viewport commence après les libellés fixes et occupe tout l'espace restant.
-    let canvas_viewport_rect = egui::Rect::from_min_size(
-        egui::pos2(canvas_left, timeline_rect.top()),
-        egui::vec2(canvas_width, timeline_rect.height()),
-    );
-    let mut canvas_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("audio-timeline-canvas-viewport")
-            .max_rect(canvas_viewport_rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    canvas_ui.set_clip_rect(ui.clip_rect().intersect(canvas_viewport_rect));
-
-    let scroll_area = egui::ScrollArea::horizontal()
+    let mut scroll_area = egui::ScrollArea::horizontal()
         .id_salt("audio-timeline-horizontal")
         .min_scrolled_width(0.0)
         .auto_shrink([false, false]);
+    if let Some(scroll_offset) = zoom_scroll_offset {
+        scroll_area = scroll_area.horizontal_scroll_offset(scroll_offset);
+    }
     scroll_area.show_viewport(&mut canvas_ui, |ui, viewport| {
         // Custom-painted content must declare its width so ScrollArea can reach
         // the composition end. Its origin moves with the horizontal offset.

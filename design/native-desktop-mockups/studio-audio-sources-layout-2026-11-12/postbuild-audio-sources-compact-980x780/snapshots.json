@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\978b99a6b5075ce9317649be9ca889af4bf97ed4a3ea91c560eea9a433b6b9a4\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 780
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "84f6e0671ac6c89374a0ec5b5a731832e7a22e3072616d7c27792d38e3d17bcf",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-VgUcsm",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "audio-sources",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-audio-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-audio-sources-layout-2026-11-12\\postbuild-audio-sources-compact-980x780\\editing-studio-audio-compact.png",
+      "sha256": "9c45bc4e191646ffe24ee8a248f4749b8d4870bdc94b3e5da296a3315a5ccaf9",
+      "width": 980,
+      "height": 780
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

@@ -1,0 +1,17 @@
+{
+  "assetId": "pixabay-route-7476477",
+  "sourceUrl": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/",
+  "bytes": 546408,
+  "mimeType": "image/jpeg",
+  "retrievedAt": "2026-11-12T20:24:49.699Z",
+  "acquisitionRoute": "observed_public_url",
+  "sha256": "3c282df568f73425e9f068b8f62a1092161a9e55760097e59a55a0d0af3c4680",
+  "technicalCheck": {
+    "checkedAt": "2026-11-12",
+    "containerCodec": "mjpeg",
+    "width": 1280,
+    "height": 853,
+    "frameRate": "still",
+    "durationUs": null
+  }
+}

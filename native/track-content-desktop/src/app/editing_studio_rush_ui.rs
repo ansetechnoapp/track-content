@@ -793,35 +793,71 @@ pub(super) fn add_clip_menu(
     text_enabled: bool,
     composition_layers: bool,
 ) {
+    let can_import =
+        !workspace.composition.read_only() && !workspace.composition.media_import_pending();
+    let can_add_text = text_enabled
+        && !workspace.composition.read_only()
+        && workspace.composition.active.is_some();
     let track_locked = workspace
         .composition
         .active_track_id()
         .zip(workspace.composition.active.as_ref())
         .is_some_and(|(track_id, composition)| composition.track_is_locked(&track_id));
+    let text_disabled_tooltip = if workspace.composition.read_only() {
+        "Le montage est en lecture seule."
+    } else if workspace.composition.active.is_none() {
+        "Ouvre un montage pour ajouter un clip texte."
+    } else if track_locked {
+        "Déverrouille la piste sélectionnée pour y ajouter un clip."
+    } else {
+        "Le texte n’est pas disponible dans cette vue."
+    };
+    let add_track_disabled_tooltip = if workspace.composition.read_only() {
+        "Le montage est en lecture seule."
+    } else if workspace.composition.active.is_none() {
+        "Ouvre un montage pour ajouter une piste ou un calque."
+    } else {
+        "La limite de pistes de ce montage est atteinte."
+    };
     let add_menu = ui.menu_button(egui::RichText::new("+").size(17.0).color(TEXT_ICON), |ui| {
         let image_response = ui
-            .add_enabled(!track_locked, egui::Button::new("Image fixe…"))
-            .on_disabled_hover_text("Déverrouille la piste sélectionnée pour y ajouter un média.");
+            .add_enabled(
+                can_import && !track_locked,
+                egui::Button::new("Image fixe…"),
+            )
+            .on_disabled_hover_text(if workspace.composition.read_only() {
+                "Le montage est en lecture seule."
+            } else if workspace.composition.media_import_pending() {
+                "Attends la fin de l’opération média en cours."
+            } else {
+                "Déverrouille la piste sélectionnée pour y ajouter un média."
+            });
         if image_response.clicked() {
             workspace.composition.request_image_import(ui.ctx());
             ui.close();
         }
         if ui
-            .add_enabled(text_enabled && !track_locked, egui::Button::new("Texte"))
-            .on_disabled_hover_text("Déverrouille la piste sélectionnée pour y ajouter un clip.")
+            .add_enabled(can_add_text && !track_locked, egui::Button::new("Texte"))
+            .on_disabled_hover_text(text_disabled_tooltip)
             .clicked()
         {
             workspace.composition.add_text_clip();
             ui.close();
         }
         let video_response = ui
-            .add_enabled(!track_locked, egui::Button::new("Vidéo…"))
-            .on_disabled_hover_text("Déverrouille la piste sélectionnée pour y ajouter un média.");
+            .add_enabled(can_import && !track_locked, egui::Button::new("Vidéo…"))
+            .on_disabled_hover_text(if workspace.composition.read_only() {
+                "Le montage est en lecture seule."
+            } else if workspace.composition.media_import_pending() {
+                "Attends la fin de l’opération média en cours."
+            } else {
+                "Déverrouille la piste sélectionnée pour y ajouter un média."
+            });
         if video_response.clicked() {
             workspace.composition.request_video_import(ui.ctx());
             ui.close();
         }
-        let audio_response = ui.add_enabled_ui(!track_locked, |ui| {
+        let audio_response = ui.add_enabled_ui(can_import && !track_locked, |ui| {
             ui.menu_button("Audio", |ui| {
                 for (kind, label) in [
                     (crate::editing_studio::AudioClipKind::Voiceover, "Voix off"),
@@ -835,16 +871,28 @@ pub(super) fn add_clip_menu(
                 }
             })
         });
-        audio_response.response.on_disabled_hover_text(
-            "Déverrouille la piste sélectionnée pour y ajouter un média audio.",
-        );
+        audio_response
+            .response
+            .on_disabled_hover_text(if workspace.composition.read_only() {
+                "Le montage est en lecture seule."
+            } else if workspace.composition.media_import_pending() {
+                "Attends la fin de l’opération média en cours."
+            } else {
+                "Déverrouille la piste sélectionnée pour y ajouter un média audio."
+            });
         ui.separator();
         let add_track_label = if composition_layers {
             "Ajouter un calque"
         } else {
             "Ajouter une piste"
         };
-        if ui.button(add_track_label).clicked() {
+        let add_track_response = ui
+            .add_enabled(
+                workspace.composition.can_add_track(),
+                egui::Button::new(add_track_label),
+            )
+            .on_disabled_hover_text(add_track_disabled_tooltip);
+        if add_track_response.clicked() {
             workspace.composition.add_track();
             ui.close();
         }
@@ -878,9 +926,11 @@ pub(super) fn toolbar(
 ) {
     let can_zoom = workspace.composition.active.is_some();
     let can_delete = workspace.composition.can_delete_selected();
-    let main_track_ripple = workspace.composition.main_track_magnet_enabled()
-        && workspace.composition.selected_clip_is_on_main_track();
+    let link_pending = workspace.composition.link_pending();
+    let selected_on_main_track = workspace.composition.selected_clip_is_on_main_track();
     let selected_track_locked = workspace.composition.selected_clip_track_is_locked();
+    let main_track_ripple =
+        workspace.composition.main_track_magnet_enabled() && selected_on_main_track;
     let delete_tooltip = if main_track_ripple {
         "Supprimer · l’aimant raccorde uniquement la piste principale"
     } else if selected_track_locked {
@@ -915,12 +965,18 @@ pub(super) fn toolbar(
             ui.separator();
         }
 
-        if timeline_icon_button(
+        if timeline_toggle_icon_button(
             ui,
             "timeline-pointer",
-            "Sélection · annuler aussi une liaison en attente",
+            if link_pending {
+                "Revenir à Sélection et annuler la liaison en attente"
+            } else {
+                "Outil Sélection actif"
+            },
             TimelineIcon::Pointer,
             true,
+            !link_pending,
+            ACCENT,
         ) {
             workspace.composition.cancel_pending_link();
         }
@@ -1016,9 +1072,8 @@ pub(super) fn toolbar(
         }
         ui.separator();
         let recording = workspace.composition.recording_active();
-        let microphone_enabled = recording
-            || (workspace.composition.active.is_some()
-                && !workspace.composition.media_import_pending());
+        let microphone_enabled = workspace.composition.can_toggle_voiceover_recording()
+            && (recording || ffmpeg_executable.as_ref().is_ok());
         let microphone_tooltip = if recording {
             "Arrêter l’enregistrement et ajouter la voix off au curseur de départ"
         } else {
@@ -1041,7 +1096,7 @@ pub(super) fn toolbar(
             ui,
             "timeline-main-track-magnet",
             if workspace.composition.main_track_magnet_enabled() {
-                "Aimant du montage principal activé · les suppressions raccordent cette piste"
+                "Aimant du montage principal activé · raccorde cette piste si elle est déverrouillée"
             } else {
                 "Activer l’aimant du montage principal · les suppressions raccorderont cette piste"
             },
@@ -1079,7 +1134,6 @@ pub(super) fn toolbar(
             });
         }
         let linked_selection = workspace.composition.selected_clip_is_linked();
-        let link_pending = workspace.composition.link_pending();
         let link_tooltip = if link_pending {
             "Annuler la sélection du second clip"
         } else if linked_selection {
@@ -1092,7 +1146,7 @@ pub(super) fn toolbar(
             "timeline-link",
             link_tooltip,
             TimelineIcon::Link,
-            workspace.composition.active.is_some(),
+            workspace.composition.can_toggle_link_selected(),
             link_pending || linked_selection,
             ACCENT,
         ) {
@@ -1156,7 +1210,7 @@ pub(super) fn toolbar(
 }
 
 #[derive(Clone, Copy)]
-enum TimelineIcon {
+pub(super) enum TimelineIcon {
     Pointer,
     Undo,
     Redo,
@@ -1175,7 +1229,7 @@ enum TimelineIcon {
     Link,
 }
 
-fn timeline_icon_button(
+pub(super) fn timeline_icon_button(
     ui: &mut egui::Ui,
     id: &'static str,
     tooltip: &str,
@@ -1183,6 +1237,59 @@ fn timeline_icon_button(
     enabled: bool,
 ) -> bool {
     timeline_toggle_icon_button(ui, id, tooltip, icon, enabled, false, ACCENT)
+}
+
+pub(super) fn timeline_icon_text_button(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    tooltip: &str,
+    label: &str,
+    icon: TimelineIcon,
+    enabled: bool,
+) -> bool {
+    let font = egui::FontId::proportional(12.0);
+    let label_width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), TEXT)
+        .size()
+        .x;
+    let desired_size = egui::vec2(40.0 + label_width, 28.0);
+    let response = ui
+        .push_id(id, |ui| {
+            ui.add_enabled(enabled, egui::Button::new(" ").min_size(desired_size))
+        })
+        .inner
+        .on_hover_text(tooltip);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tooltip));
+
+    let color = if !enabled {
+        TEXT_DISABLED
+    } else if response.hovered() {
+        TEXT
+    } else {
+        TEXT_ICON
+    };
+    let icon_rect = egui::Rect::from_min_size(
+        egui::pos2(response.rect.left() + 2.0, response.rect.top()),
+        egui::vec2(28.0, response.rect.height()),
+    );
+    paint_timeline_icon(ui.painter(), icon_rect, icon, color);
+    ui.painter().text(
+        egui::pos2(icon_rect.right() + 2.0, response.rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        color,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.shrink(1.0),
+            egui::CornerRadius::same(2),
+            egui::Stroke::new(1.5, ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.clicked()
 }
 
 fn timeline_toggle_icon_button(
@@ -1513,6 +1620,7 @@ mod tests {
         composition.tracks[0].locked = true;
         workspace.composition.set_active(composition, false);
         workspace.composition.select_clip(Some("title".into()));
+        assert!(workspace.composition.can_delete_selected());
 
         let click_position = std::cell::Cell::new(egui::Pos2::ZERO);
         let mut render = |events: Vec<egui::Event>| {

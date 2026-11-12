@@ -95,39 +95,54 @@ test("le reçu Edge TTS doit couvrir exactement le texte et les timecodes de la 
   }, voice), /ne correspond pas/u);
 });
 
-test("la narration complète publiée est en attente dans le centre de revue et téléchargeable", async () => {
-  const [generator, review, registry, packageJson, runner] = await Promise.all([
+test("le duo crée un reçu local pour le Studio et les anciens contrats web sont retirés", async () => {
+  const [duo, audition, auditionReview, narration, narrationReview, registry, runner] = await Promise.all([
+    readFile(new URL("../tools/generate-voice-narration-duo.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/generate-voice-auditions.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/voice-review-status.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/generate-voice-narration.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/tools-review-center.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../tools/voice-narration-review-status.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../package.json", import.meta.url), "utf8"),
     readFile(new URL("../tools/agent-script-runner.mjs", import.meta.url), "utf8"),
   ]);
-  assert.match(generator, /reviewStatus: "pending"/);
-  assert.match(generator, /action: "voice-narration"/);
-  assert.match(generator, /continue_allowed|awaiting_user_review/);
-  assert.match(generator, /purpose: "voice-audition"/);
-  assert.match(generator, /wordTimingStatus/);
-  assert.match(review, /Je valide cette narration/);
-  assert.match(review, /Télécharger l’audio/);
-  assert.match(review, /wordTimingWarning/);
-  assert.match(review, /subtitleDownloadUrl/);
-  assert.match(registry, /id: "audio\.voice-narration"/);
-  assert.match(registry, /id: "audio\.voice-narration-review-status"/);
-  assert.match(packageJson, /"voice:narration"/);
-  assert.match(packageJson, /"voice:narration-status"/);
-  assert.match(runner, /résultat audio restera en attente de votre revue/);
+  assert.match(duo, /production", "audio"/);
+  assert.match(duo, /studio-result\.json/);
+  assert.match(duo, /format: "track-content-studio-audio-result-v1"/);
+  assert.match(duo, /status: "pending"/);
+  assert.match(duo, /Studio de montage → Audio → Sources/);
+  assert.doesNotMatch(duo, /registerProjectArtifacts|public[\\/]production|\/api\/tools\/artifacts/);
+  for (const source of [audition, auditionReview, narration, narrationReview]) {
+    assert.match(source, /Contrat retiré/);
+    assert.match(source, /Studio de montage/);
+  }
+  for (const id of [
+    "audio.voice-audition",
+    "audio.voice-review-status",
+    "audio.voice-narration",
+    "audio.voice-narration-review-status",
+  ]) {
+    assert.ok(getAgentScript(id)?.executionDisabledReason, `${id} must redirect to Studio`);
+  }
+  const duoContract = getAgentScript("audio.voice-narration-duo");
+  assert.ok(duoContract);
+  assert.equal(duoContract.executionDisabledReason, undefined);
+  assert.equal(duoContract.desktopApprovalOnly, true);
+  assert.ok(duoContract.resources.locks.includes("voice-tts"));
+  assert.match(registry, /id: "audio\.voice-narration-duo"/);
+  assert.match(runner, /"audio\.voice-narration-duo"/);
 });
 
-test("l’exception d’exécution CLI couvre la narration liée à une approbation de voix et la génération d’auditions", () => {
-  assert.equal(agentScriptNeedsHumanApproval("audio.voice-narration"), false);
-  assert.equal(agentScriptNeedsHumanApproval("audio.voice-audition"), false);
+test("les générations vocales sont protégées et les contrats historiques désactivés", () => {
+  assert.equal(agentScriptNeedsHumanApproval("audio.voice-narration"), true);
+  assert.equal(agentScriptNeedsHumanApproval("audio.voice-audition"), true);
+  assert.equal(agentScriptNeedsHumanApproval("audio.voice-narration-duo"), true);
   assert.equal(agentScriptNeedsHumanApproval("audio.tts-generate"), true);
 
   const audition = getAgentScript("audio.voice-audition");
   assert.equal(audition.risk, "write");
-  assert.equal(audition.registerProjectArtifacts, true);
-  assert.equal(audition.reviewApprovalRequired, undefined);
-  assert.equal(audition.desktopApprovalOnly, undefined);
+  assert.ok(audition.executionDisabledReason);
+  assert.ok(getAgentScript("audio.voice-narration").executionDisabledReason);
+  assert.ok(getAgentScript("audio.voice-narration-review-status").executionDisabledReason);
+  assert.equal(getAgentScript("audio.voice-narration-duo").desktopApprovalOnly, true);
   assert.ok(audition.resources.locks.includes("voice-tts"));
 });

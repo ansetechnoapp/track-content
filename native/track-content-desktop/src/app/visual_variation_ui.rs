@@ -10,11 +10,13 @@ use super::{
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const VISUAL_REPORT_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const VISUAL_VIDEO_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const VISUAL_MAX_ARTIFACTS_PER_RUN: usize = 100;
+const VOICE_PREFLIGHT_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
+const VOICE_GENERATION_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn hash_local_file_limited(
     path: &std::path::Path,
@@ -150,6 +152,7 @@ struct VoiceResultIoContext {
     script_id: String,
     request_path: String,
     request_sha256: String,
+    started_at: Instant,
 }
 
 #[derive(Clone)]
@@ -1276,12 +1279,8 @@ impl TrackContentApp {
         if run_id.is_empty() || project_id.is_empty() {
             return;
         }
-        if !self
-            .voice
-            .tts_result_io
-            .seen_runs
-            .insert((project_id.clone(), run_id))
-        {
+        let run_key = (project_id.clone(), run_id.clone());
+        if self.voice.tts_result_io.seen_runs.contains(&run_key) {
             return;
         }
         self.sync_voice_result_project();
@@ -1313,6 +1312,7 @@ impl TrackContentApp {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
+                started_at: Instant::now(),
             }
         };
         let pending = VoiceResultIoPending {
@@ -1341,6 +1341,7 @@ impl TrackContentApp {
         {
             Some(Ok(())) => {
                 self.voice.tts_result_io.pending.insert(context.id, pending);
+                self.voice.tts_result_io.seen_runs.insert(run_key);
             }
             Some(Err(error)) => {
                 if project_id == self.shell.project_id {
@@ -1377,16 +1378,30 @@ impl TrackContentApp {
                 }
             }
         }
-        if disconnected {
+        let registration_timed_out = self.voice.tts_result_io.pending.values().any(|pending| {
+            let timeout = match pending.context.script_id.as_str() {
+                "audio.tts-generate" => VOICE_GENERATION_REGISTRATION_TIMEOUT,
+                _ => VOICE_PREFLIGHT_REGISTRATION_TIMEOUT,
+            };
+            pending.context.started_at.elapsed() >= timeout
+        });
+        if disconnected || registration_timed_out {
             self.voice.tts_result_io.worker_rx = None;
             self.voice.tts_result_io.worker_tx = None;
-            for (_, pending) in std::mem::take(&mut self.voice.tts_result_io.pending) {
+            for pending in self.voice.tts_result_io.pending.values() {
+                let is_generation = pending.context.script_id == "audio.tts-generate";
+                let error = if disconnected && is_generation {
+                    "Le worker TTS s’est arrêté avant l’inscription durable du résultat. Vérifie le journal de cette exécution avant de relancer la synthèse, pour éviter un doublon.".to_owned()
+                } else if disconnected {
+                    "Le worker TTS s’est arrêté avant la validation du reçu. Relance « Tester la voix » pour refaire le précontrôle; aucune synthèse audio n’a été lancée.".to_owned()
+                } else if pending.context.script_id == "audio.tts-generate" {
+                    "Le délai d’inscription du résultat Edge TTS a expiré. Vérifie le journal de cette exécution avant de relancer la synthèse, pour éviter un doublon.".to_owned()
+                } else {
+                    "Le délai de validation du reçu Edge TTS a expiré. Relance « Tester la voix » pour refaire le précontrôle; aucune synthèse audio n’a été lancée.".to_owned()
+                };
                 replies.push(VoiceResultIoReply {
-                    context: pending.context,
-                    result: Err(
-                        "Le worker TTS s’est arrêté avant l’inscription durable du résultat."
-                            .to_owned(),
-                    ),
+                    context: pending.context.clone(),
+                    result: Err(error),
                 });
             }
         }
@@ -1470,6 +1485,39 @@ impl TrackContentApp {
     }
 
     pub(super) fn process_voice_tts_script_result(&mut self, run: &Value) {
+        let script_id = run
+            .get("scriptId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if matches!(script_id, "audio.tts-preflight" | "audio.tts-generate") {
+            let project_id = run
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let request_path = run.pointer("/inputs/requestPath").and_then(Value::as_str);
+            let request_sha256 = run.pointer("/inputs/requestSha256").and_then(Value::as_str);
+            let editor = &mut self.workspaces.editing_studio_ui;
+            let active_script_id = match &editor.audio_tts_status {
+                super::app_state::AudioTtsStatus::Preflight => Some("audio.tts-preflight"),
+                super::app_state::AudioTtsStatus::Generating => Some("audio.tts-generate"),
+                _ => None,
+            };
+            let matches_current_request = project_id == editor.audio_tts_project_id.as_str()
+                && request_path == editor.audio_tts_request_path.as_deref()
+                && request_sha256 == Some(editor.audio_tts_request_sha256.as_str())
+                && active_script_id == Some(script_id);
+            let incoming_run_id = run.get("runId").and_then(Value::as_str);
+            let previous_is_terminal = editor.audio_tts_run.as_ref().is_some_and(|previous| {
+                previous.get("runId").and_then(Value::as_str) == incoming_run_id
+                    && previous
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .is_some_and(|status| !matches!(status, "queued" | "running"))
+            });
+            if matches_current_request && !previous_is_terminal {
+                editor.audio_tts_run = Some(run.clone());
+            }
+        }
         self.enqueue_voice_result_io(run);
     }
 
@@ -1602,14 +1650,23 @@ fn process_voice_tts_run(
         });
     let mut artifacts = Vec::new();
     let mut validated_tts_receipt = false;
-    let mut operation_status = if status == "completed" {
+    let run_succeeded = matches!(status, "completed" | "succeeded");
+    let run_cancelled = status == "cancelled";
+    let mut operation_status = if run_succeeded {
         "completed"
+    } else if run_cancelled {
+        "cancelled"
     } else {
         "failed"
     };
     let mut operation_error = run.get("error").and_then(Value::as_str).map(str::to_owned);
+    if !run_succeeded && !run_cancelled && operation_error.is_none() {
+        operation_error = Some(format!(
+            "Le run vocal s’est terminé avec le statut « {status} » sans détail d’erreur."
+        ));
+    }
 
-    if status == "completed" {
+    if run_succeeded {
         match receipt.as_ref() {
             None => {
                 operation_status = "failed";

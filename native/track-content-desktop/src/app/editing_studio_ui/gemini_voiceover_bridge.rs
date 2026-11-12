@@ -325,6 +325,17 @@ impl TrackContentApp {
         {
             return;
         }
+        if matches!(
+            self.workspaces.editing_studio_ui.audio_tts_status,
+            super::super::app_state::AudioTtsStatus::Preflight
+                | super::super::app_state::AudioTtsStatus::Generating
+        ) {
+            self.fail_gemini_voiceover(
+                "Une génération Edge TTS est en cours. Termine-la avant de lancer Google Gemini."
+                    .to_owned(),
+            );
+            return;
+        }
 
         let signature = match self.current_gemini_voiceover_signature() {
             Ok(signature) => signature,

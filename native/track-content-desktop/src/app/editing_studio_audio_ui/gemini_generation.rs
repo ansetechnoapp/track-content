@@ -54,6 +54,7 @@ pub(super) fn render_content(
     workspace: &mut StudioWorkspace,
     editor: &mut EditingStudioUiState,
     scroll_max_height: f32,
+    other_provider_busy: bool,
     close_requested: &mut bool,
 ) {
     let state = &mut editor.gemini_voiceover;
@@ -101,6 +102,12 @@ pub(super) fn render_content(
         .max_height(scroll_max_height)
         .show(ui, |ui| {
                     ui.label(egui::RichText::new("1  Essai     ›     2  Narration     ›     3  Timeline").color(ACCENT));
+                    if other_provider_busy {
+                        ui.colored_label(
+                            WARNING,
+                            "Edge TTS est en cours. Termine cette opération avant de lancer Google Gemini.",
+                        );
+                    }
                     ui.add_space(10.0);
                     if !context_valid { ui.colored_label(ERROR, "Le projet ou la composition a changé. Ferme cette fenêtre et recommence."); }
                     ui.label(egui::RichText::new("Texte de narration").strong().color(TEXT));
@@ -162,7 +169,7 @@ pub(super) fn render_content(
             && state.style.chars().count() <= 500;
         if ui
             .add_enabled(
-                !busy && context_valid && text_valid && !changed,
+                !busy && !other_provider_busy && context_valid && text_valid && !changed,
                 egui::Button::new("Tester la voix"),
             )
             .clicked()
@@ -187,7 +194,7 @@ pub(super) fn render_content(
             && !panel.narration_approved
             && ui
                 .add_enabled(
-                    !busy && context_valid && text_valid && !changed,
+                    !busy && !other_provider_busy && context_valid && text_valid && !changed,
                     egui::Button::new("Générer la narration"),
                 )
                 .clicked()

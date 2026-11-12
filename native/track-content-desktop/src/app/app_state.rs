@@ -860,6 +860,7 @@ pub(super) struct EditingStudioUiState {
         super::editing_studio_ui::gemini_voiceover_bridge::GeminiVoiceoverBridgeState,
     pub(super) gemini_voiceover_ui: super::editing_studio_audio_ui::GeminiPanelState,
     pub(super) audio_voice_generator: super::editing_studio_audio_ui::AudioVoiceGeneratorState,
+    pub(super) project_audio_results: super::editing_studio_audio_ui::ProjectAudioResultsState,
     pub(super) audio_skill_expanded: BTreeSet<String>,
     pub(super) audio_skills_deleted: BTreeSet<String>,
     pub(super) audio_skills_loaded: bool,
@@ -871,8 +872,12 @@ pub(super) struct EditingStudioUiState {
     pub(super) text_audio_selected_passage: Option<String>,
     pub(super) text_audio_selected_token: Option<String>,
     pub(super) text_audio_selected_group: Option<String>,
+    pub(super) text_audio_script_focus_clip_id: Option<String>,
+    pub(super) text_audio_script_last_clip_id: Option<String>,
+    pub(super) text_audio_timeline_reveal_clip_id: Option<String>,
     pub(super) text_audio_ui_project_id: String,
     pub(super) text_audio_timeline_zoom: Option<f32>,
+    pub(super) text_audio_timeline_vertical_scroll: f32,
     pub(super) text_audio_timeline_height: Option<f32>,
     pub(super) text_audio_timeline_drag: Option<TextAudioTimelineDrag>,
     pub(super) text_audio_script_width_override: Option<f32>,
@@ -906,10 +911,14 @@ pub(super) struct EditingStudioUiState {
     pub(super) audio_tts_purpose: String,
     pub(super) audio_tts_settings: BTreeMap<String, i32>,
     pub(super) audio_tts_project_id: String,
+    pub(super) audio_tts_composition_id: String,
+    pub(super) audio_tts_project_result: Option<crate::editing_studio::ProjectAudioResult>,
+    pub(super) audio_tts_duo: AudioTtsDuoWorkflow,
     pub(super) audio_tts_request_path: Option<String>,
     pub(super) audio_tts_request_sha256: String,
     pub(super) audio_tts_request_id: Option<String>,
     pub(super) audio_tts_request_text: String,
+    pub(super) audio_tts_run: Option<Value>,
     pub(super) audio_tts_status: AudioTtsStatus,
     pub(super) audio_tts_result_path: Option<String>,
     pub(super) audio_tts_result_duration_us: Option<i64>,
@@ -991,6 +1000,12 @@ impl EditingStudioUiState {
             self.audio_tts_all_variants_listened()
         } else {
             self.audio_tts_preview_completed
+                && self
+                    .audio_tts_result_path
+                    .as_deref()
+                    .is_some_and(|result_path| {
+                        self.audio_tts_preview_source_path.as_deref() == Some(result_path)
+                    })
         }
     }
 
@@ -1029,6 +1044,23 @@ pub(super) struct AudioTtsWorkflow {
     pub(super) generate_plan_sent: bool,
     pub(super) generate_approval_sent: bool,
     pub(super) generate_run_sent: bool,
+    pub(super) receipt_wait_started_at: Option<Instant>,
+}
+
+#[derive(Default)]
+pub(super) struct AudioTtsDuoWorkflow {
+    pub(super) enabled: bool,
+    pub(super) manifest_path: String,
+    pub(super) role_summary: Vec<String>,
+    pub(super) manifest_picker_rx: Option<Receiver<Option<PathBuf>>>,
+    pub(super) start_requested: bool,
+    pub(super) active: bool,
+    pub(super) project_id: String,
+    pub(super) plan_sent: bool,
+    pub(super) approval_sent: bool,
+    pub(super) run_sent: bool,
+    pub(super) pending_result_request_id: Option<String>,
+    pub(super) result_refresh_attempts: u8,
 }
 
 #[cfg(test)]
@@ -1072,10 +1104,15 @@ mod tts_audition_approval_tests {
     fn single_legacy_audition_still_requires_a_complete_preview() {
         let mut state = EditingStudioUiState {
             audio_tts_result_purpose: "audition".to_owned(),
+            audio_tts_result_path: Some("audition.mp3".to_owned()),
             ..Default::default()
         };
         assert!(!state.audio_tts_can_be_approved());
         state.audio_tts_preview_completed = true;
+        assert!(!state.audio_tts_can_be_approved());
+        state.audio_tts_preview_source_path = Some("stale-audition.mp3".to_owned());
+        assert!(!state.audio_tts_can_be_approved());
+        state.audio_tts_preview_source_path = Some("audition.mp3".to_owned());
         assert!(state.audio_tts_can_be_approved());
     }
 }
@@ -2367,6 +2404,26 @@ impl TrackContentApp {
     }
 
     #[cfg(feature = "gui-diagnostics")]
+    fn diagnostic_voice_generator_provider()
+    -> Option<super::editing_studio_audio_ui::AudioVoiceGeneratorProvider> {
+        let configured = std::env::var("TRACK_GUI_VOICE_GENERATOR_PROVIDER")
+            .ok()
+            .and_then(|provider| match provider.as_str() {
+                "edge_tts" => {
+                    Some(super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::EdgeTts)
+                }
+                "gemini" => {
+                    Some(super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini)
+                }
+                _ => None,
+            });
+        configured.or_else(|| {
+            (std::env::var("TRACK_GUI_GEMINI_MODAL").as_deref() == Ok("1"))
+                .then_some(super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini)
+        })
+    }
+
+    #[cfg(feature = "gui-diagnostics")]
     pub fn diagnostic_surface(surface: &str) -> Result<Self, String> {
         let surface = surface.strip_suffix("-hover").unwrap_or(surface);
         let workspace_panel_collapsed = surface.ends_with("-panel-collapsed");
@@ -2587,19 +2644,19 @@ impl TrackContentApp {
                 "editing-studio-audio" => {
                     editor_ui.view = EditingStudioView::AudioWorkshop;
                     editor_ui.design_board_open = false;
-                    if std::env::var("TRACK_GUI_GEMINI_MODAL").as_deref() == Ok("1") {
+                    if let Some(provider) = Self::diagnostic_voice_generator_provider() {
                         editor_ui.audio_voice_generator.open = true;
-                        editor_ui.audio_voice_generator.provider =
-                            super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini;
+                        editor_ui.audio_voice_generator.provider = provider;
                     }
                 }
                 "editing-studio-audio-compact" => {
                     editor_ui.view = EditingStudioView::AudioWorkshop;
                     editor_ui.design_board_open = false;
-                    if std::env::var("TRACK_GUI_GEMINI_MODAL").as_deref() == Ok("1") {
+                    editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
+                    editor_ui.text_audio_compact_panel = Some(TextAudioCompactPanel::Script);
+                    if let Some(provider) = Self::diagnostic_voice_generator_provider() {
                         editor_ui.audio_voice_generator.open = true;
-                        editor_ui.audio_voice_generator.provider =
-                            super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini;
+                        editor_ui.audio_voice_generator.provider = provider;
                     }
                 }
                 "editing-studio-script-visuals" => {
@@ -3317,6 +3374,57 @@ impl TrackContentApp {
                             composition.text_audio.passages = vec![passage];
                         }
                         _ => {}
+                    }
+                }
+                if std::env::var("TRACK_GUI_AUDIO_SOURCES_FIXTURE").as_deref() == Ok("1")
+                    && matches!(
+                        surface,
+                        "editing-studio-audio" | "editing-studio-audio-compact"
+                    )
+                {
+                    for (asset_id, name, duration_us) in [
+                        ("fixture-voice-1", "narration.mp3", 6_200_000),
+                        (
+                            "fixture-voice-2",
+                            "narration-partition-1.wav",
+                            29_400_000,
+                        ),
+                        (
+                            "fixture-voice-3",
+                            "narration-partition-2.wav",
+                            29_400_000,
+                        ),
+                    ] {
+                        composition
+                            .assets
+                            .push(crate::editing_studio::CompositionAsset {
+                                asset_id: asset_id.to_owned(),
+                                kind: crate::editing_studio::CompositionAssetKind::Audio,
+                                name: name.to_owned(),
+                                path: format!("C:/gui-fixture/{name}"),
+                                sha256: "a".repeat(64),
+                                duration_us,
+                                width: 0,
+                                height: 0,
+                                fps_num: 0,
+                                fps_den: 1,
+                                waveform_path: None,
+                            });
+                        composition
+                            .audio_clips
+                            .push(crate::editing_studio::AudioClip {
+                                clip_id: format!("{asset_id}-clip"),
+                                asset_id: asset_id.to_owned(),
+                                track_id: "track-1".to_owned(),
+                                kind: crate::editing_studio::AudioClipKind::Voiceover,
+                                start_us: 0,
+                                source_in_us: 0,
+                                duration_us,
+                                gain: 1.0,
+                                fade_in_us: 0,
+                                fade_out_us: 0,
+                                narration_text: String::new(),
+                            });
                     }
                 }
                 workspace

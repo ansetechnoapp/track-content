@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\a845e4d057524e4a3d439adea12e95fb33b11b437679242fb0672f29d5626a6f\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "active",
+  "projectTitle": "Capture compacte de base — Skills vidéo — 11 novembre 2026",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "d46f5e95d57850ef31b2ee01a3711f2ff585e6a46fc3a608d487104eb4cf38ad",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-RdQHA9",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-montage-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\montage-video-skill-category-filter-2026-11-11\\baseline-compact-current-build\\editing-studio-montage-video.png",
+      "sha256": "dce2bcedcbb30dcee4857e699bb40667d9afe969c1fba51f2ae27fa58b438363",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

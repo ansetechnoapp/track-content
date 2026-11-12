@@ -1,0 +1,19 @@
+{
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "visualState": "Studio de montage → Montage vidéo → Skills",
+  "fixture": "synthetic composition; no user project data",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\a845e4d057524e4a3d439adea12e95fb33b11b437679242fb0672f29d5626a6f\\track-content-desktop.exe",
+  "executableSha256": "d46f5e95d57850ef31b2ee01a3711f2ff585e6a46fc3a608d487104eb4cf38ad",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "screenshot": {
+    "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\montage-video-skill-category-filter-2026-11-11\\baseline-skills-compact\\editing-studio-montage-video.png",
+    "sha256": "1067ac372f010fd171cb2b4af51e6b2fc4b6eda1095c052af777513452bd92d6",
+    "width": 980,
+    "height": 680
+  },
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

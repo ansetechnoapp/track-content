@@ -216,6 +216,7 @@ async function postArtifact(owner, projectId, artifact) {
 }
 
 async function main() {
+  throw new Error("Contrat retiré : génère et valide la narration depuis Studio de montage → Audio.");
   const args = argsFrom(process.argv.slice(2));
   const narrationInput = args.get("--narration-path");
   const auditionBatchId = requiredId(args.get("--audition-batch-id"), "Identifiant du batch d’audition");

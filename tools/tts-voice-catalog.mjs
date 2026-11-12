@@ -1,7 +1,5 @@
 import { TTS_LANGUAGE_HINTS, detectTtsLanguage } from "./tts-language-detection.mjs";
-import { readFileSync } from "node:fs";
-
-const voiceCatalog = JSON.parse(readFileSync(new URL("./tts-voice-catalog.json", import.meta.url), "utf8"));
+import voiceCatalog from "./tts-voice-catalog.json" with { type: "json" };
 
 const languageMetadata = {
   fr: { key: "fr", label: "Français (France)", locale: "fr-FR", hints: TTS_LANGUAGE_HINTS.fr },

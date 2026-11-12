@@ -1,0 +1,43 @@
+{
+  "format": "track-content-media-acquisition-v1",
+  "schemaVersion": 1,
+  "scope": "research",
+  "topic": "Lake Annecy",
+  "researchDate": "2026-11-12",
+  "sourceSearch": {
+    "provider": "openverse",
+    "authentication": "anonymous",
+    "licenseFilter": "cc0,pdm",
+    "resultCount": 21,
+    "termsUrl": "https://github.com/WordPress/openverse/blob/main/documentation/terms_of_service.md"
+  },
+  "assets": [
+    {
+      "id": "openverse-c83a16bc-0c5f-435c-8b24-8f92a8c7b072",
+      "mediaId": "c83a16bc-0c5f-435c-8b24-8f92a8c7b072",
+      "provider": "openverse",
+      "kind": "image",
+      "title": "Lac D'Annecy",
+      "creator": "Philippe Vieux-Jeanton",
+      "creatorUrl": "https://www.flickr.com/photos/11234074@N05",
+      "sourceUrl": "https://www.flickr.com/photos/11234074@N05/23101151235",
+      "openverseDetailUrl": "https://api.openverse.org/v1/images/c83a16bc-0c5f-435c-8b24-8f92a8c7b072/",
+      "downloadUrl": "https://api.openverse.org/v1/images/c83a16bc-0c5f-435c-8b24-8f92a8c7b072/thumb/?full_size=true",
+      "licenseCode": "cc0",
+      "licenseName": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "licenseCheckedAt": "2026-11-12",
+      "licenseMetadataObservedAt": "2026-11-12",
+      "licenseVerificationBasis": "Métadonnées Openverse uniquement; vérifier la page source et les droits de tiers avant usage.",
+      "urlObservedAt": "2026-11-12",
+      "attribution": "\"Lac D'Annecy\" by Philippe Vieux-Jeanton is marked with CC0 1.0. To view the terms, visit https://creativecommons.org/publicdomain/zero/1.0/.",
+      "originalProvider": "flickr",
+      "width": 1024,
+      "height": 576,
+      "usage": "production_candidate",
+      "rightsStatus": "unreviewed",
+      "localPath": "media/c83a16bc-0c5f-435c-8b24-8f92a8c7b072.jpg"
+    }
+  ],
+  "transcripts": []
+}

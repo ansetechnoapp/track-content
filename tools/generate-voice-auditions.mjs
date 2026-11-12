@@ -82,6 +82,7 @@ async function resolveArtifactOwner(expectedProjectId) {
 }
 
 async function main() {
+  throw new Error("Contrat retiré : les auditions se préparent dans Studio de montage → Audio → Générer une voix.");
   const args = argumentsFrom(process.argv.slice(2));
   const manifestInput = args.get("--manifest");
   const voiceSet = args.get("--voices") || TTS_DEFAULT_VOICE_KEY;

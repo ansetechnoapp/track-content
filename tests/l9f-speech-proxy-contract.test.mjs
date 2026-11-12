@@ -14,8 +14,9 @@ test("le proxy Speech limite les routes, exige une session et protège les mutat
   assert.match(route, /request\.headers\.get\("origin"\) !== new URL\(request\.url\)\.origin/);
   assert.match(route, /request\.method !== "GET" && request\.method !== "HEAD"/);
   assert.match(route, /path === "health" && method === "GET"\) return "\/health"/);
-  assert.match(route, /voice-polish\/health|tts\/health/);
-  assert.match(route, /path === "voice-polish" \|\| path === "tts" \|\| path === "analyze"/);
+  assert.match(route, /path === "voice-polish\/health"/);
+  assert.match(route, /path === "voice-polish" \|\| path === "analyze"/);
+  assert.doesNotMatch(route, /tts\/health|path === "tts"|segments\[0\] === "tts"/);
   assert.match(route, /target\.search = new URL\(request\.url\)\.search/);
   assert.match(route, /method: request\.method/);
   assert.match(route, /MAX_SMALL_SPEECH_BODY_BYTES = 2 \* 1024 \* 1024/);
@@ -42,7 +43,6 @@ test("les composants CapCut Speech et voix utilisent les chemins même origine",
   assert.match(speech, /fetch\(`\$\{SPEECH_API_ROOT\}\/health`/);
   assert.match(voice, /SPEECH_API_ROOT = "\/api\/speech"/);
   assert.match(voice, /\$\{SPEECH_API_ROOT\}\/voice-polish/);
-  assert.match(voice, /\$\{SPEECH_API_ROOT\}\/tts/);
   assert.match(voice, /src=\{result\.subtitleUrl \|\|/);
   assert.doesNotMatch(speech, /http:\/\/127\.0\.0\.1:8789/);
   assert.doesNotMatch(voice, /http:\/\/127\.0\.0\.1:8789/);

@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "composition_id": "de77dfcf-61b8-49c2-9d62-4d0d590c64fd",
+  "request_id": "a15ab85f-105d-42f1-a19a-93df58df7f4b",
+  "audio_sha256": "c70444e50be94863d32979cb32722023a038099aaba6fb45b45790adca2f01fe",
+  "source_script_sha256": "6581bb4410d24cf15262f596bf065e9e0265db9d1d4d632f30f597aa4ff95aaa",
+  "spoken_text_hash": "ffc25f9762f3e9fe453fbd60f49e55dc748938f7aee532c423181a3c06949a31",
+  "duration_seconds": 942.97,
+  "turn_count": 52,
+  "expected_word_count": 2908,
+  "mapped_word_count": 2908,
+  "whisper_word_count": 2890,
+  "timing_source": "whisper.cpp base model DTW token timestamps, grouped and sequence-aligned to the approved 52-turn script",
+  "forced_alignment": false,
+  "dtw_token_status": {
+    "token_count": 5005,
+    "aligned_token_count": 4756,
+    "unavailable_token_count": 249
+  },
+  "script_text_exact": true,
+  "imported_word_timings": 2435,
+  "estimated_word_timings": 473,
+  "estimated_percent": 16.27,
+  "srt_path": "C:\\Users\\kevin\\Allproject\\track_content\\project\\00000016\\production\\audio\\narration-v2-duo\\a15ab85f-105d-42f1-a19a-93df58df7f4b\\narration-v2-duo-whisper-dtw-words.srt",
+  "input_whisper_json_sha256": "2a627248007c054ed3a0f678fcede7462a441844d6d0df5a353b22699ea69bb4",
+  "alignment_note": "WhisperX est absent de cet environnement. Les horodatages token-level DTW de Whisper.cpp sont utilisés pour poser les mots ASR sur le temps, puis une séquence les aligne sur l’orthographe exacte du script. Les mots sans correspondance fiable sont interpolés et signalés timing_source=estimated; chaque réplique reste à relire dans Texte & audio."
+}

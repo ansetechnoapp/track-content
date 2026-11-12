@@ -1,6 +1,7 @@
 //! Revue durable de rendus présentés par les agents ou ajoutés localement.
 
 mod animation;
+mod audio_results;
 mod audio_skills;
 mod composition;
 mod composition_store;
@@ -28,6 +29,11 @@ mod workspace;
 pub use animation::{
     AnimationProperty, CompositionKeyframe, KeyframeInterpolation, evaluate_property, frame_to_us,
     max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
+};
+#[allow(unused_imports)]
+pub use audio_results::{
+    ProjectAudioResult, ProjectAudioReviewDecision, load_project_audio_results,
+    record_project_audio_approval, record_project_audio_insertion, verify_project_audio_approval,
 };
 pub(crate) use audio_skills::audio_skills_catalog;
 #[cfg(any(test, feature = "gui-diagnostics"))]
@@ -94,7 +100,8 @@ pub use store::{
 pub use text_audio::{
     ALL_TEXT_TRACKS_SOURCE, AudioAnchor, AudioAnchorKind, AudioTreatment, BackgroundStyle,
     DuckingSettings, FrameStyle, GainPoint, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle,
-    PassageReviewState, ReviewIssue, ReviewRecord, ShadowStyle, TEXT_AUDIO_SCHEMA_VERSION,
+    PassageReviewState, ReviewIssue, ReviewRecord, ScriptTimelineItemKind,
+    ScriptTimelineProjection, ScriptTimelineSegment, ShadowStyle, TEXT_AUDIO_SCHEMA_VERSION,
     TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty, TextAnimationTarget,
     TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind, TextPassage, TextRecipe,
     TextRole, TextToken, TextTreatment, TimingSource, generate_estimated_tokens_for_segment,

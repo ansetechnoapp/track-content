@@ -1,0 +1,17 @@
+{
+  "assetId": "openverse-lac-annecy-c83a16bc",
+  "sourceUrl": "https://www.flickr.com/photos/11234074@N05/23101151235",
+  "bytes": 170497,
+  "mimeType": "image/jpeg",
+  "retrievedAt": "2026-11-12T20:24:54.447Z",
+  "acquisitionRoute": "observed_public_url",
+  "sha256": "9611e9e276d0b269cff47fa1e7ab3244a479972577c4bc12a692391070f34ecf",
+  "technicalCheck": {
+    "checkedAt": "2026-11-12",
+    "containerCodec": "mjpeg",
+    "width": 1024,
+    "height": 576,
+    "frameRate": "still",
+    "durationUs": null
+  }
+}

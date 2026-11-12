@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "project_folder_id": "00000016",
+  "source_script": "narration-v2-editorial-pass.txt",
+  "samples": [
+    {
+      "id": "voix-2-enqueteur",
+      "label": "Voix 2 — L’Enquêteur · extrait balistique",
+      "textFile": "narration-v2-auditions/enqueteur.txt"
+    }
+  ]
+}

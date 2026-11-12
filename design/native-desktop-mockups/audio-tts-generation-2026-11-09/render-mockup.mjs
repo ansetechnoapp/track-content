@@ -71,7 +71,7 @@ const svgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="10
 
   <!-- Sources list items -->
   <rect x="16" y="178" width="248" height="48" rx="4" fill="#24242a"/>
-  <text x="26" y="198" fill="#e4e8e8" font-size="11" font-weight="600">voicebooking-lucile-partition-b.wav</text>
+  <text x="26" y="198" fill="#e4e8e8" font-size="11" font-weight="600">narration-lucile-partition-b.wav</text>
   <text x="26" y="214" fill="#96969e" font-size="10">Voix off · 32.9 s · 44.1 kHz</text>
 
   <!-- 4. Center panel: Video preview (width 1280) -->
@@ -83,7 +83,7 @@ const svgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="10
   <rect x="1580" y="86" width="340" height="680" fill="#1b1b1f"/>
   <line x1="1580" y1="86" x2="1580" y2="766" stroke="#2c2c34" stroke-width="1"/>
   <text x="1600" y="112" fill="#e4e8e8" font-size="12" font-weight="600">Voix off</text>
-  <text x="1650" y="112" fill="#96969e" font-size="11">voicebooking-lucile-partition-b.wav</text>
+  <text x="1650" y="112" fill="#96969e" font-size="11">narration-lucile-partition-b.wav</text>
   <text x="1600" y="142" fill="#e4e8e8" font-size="12" font-weight="600">▼ Mixage &amp; Dynamique</text>
   <text x="1600" y="168" fill="#96969e" font-size="11">Gain : 0.0 dB</text>
 
@@ -104,7 +104,7 @@ const svgFull = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="10
   <text x="16" y="854" fill="#00c1cd" font-size="11" font-weight="600">Voix</text>
   <!-- Track clip on Voix track -->
   <rect x="142" y="834" width="480" height="30" rx="3" fill="#303628" stroke="#5ba47e" stroke-width="1"/>
-  <text x="152" y="853" fill="#e4e8e8" font-size="11">voicebooking-lucile-pa...</text>
+  <text x="152" y="853" fill="#e4e8e8" font-size="11">narration-lucile-pa...</text>
 
   <rect x="0" y="868" width="140" height="34" fill="#1b1b1f"/>
   <text x="16" y="890" fill="#96969e" font-size="11">Musique</text>

@@ -250,7 +250,7 @@ test("les deux surfaces voix partagent le même état RTK Query et le cockpit au
   assert.match(workspace, /if \(approvalInFlightRef\.current\) return/);
   assert.match(workspace, /disabled=\{approvalBusy\}/);
   assert.match(api, /invalidatesTags: \(_result, _error, arg\) => \[\{ type: "ToolsHealth" as const, id: `audio-pipeline-\$\{arg\.projectId\}` \}\]/);
-  assert.match(panel, /type VoiceFlow = "choose" \| "generate" \| "polish" \| "audacity"/);
+  assert.match(panel, /type VoiceFlow = "choose" \| "polish" \| "audacity"/);
   assert.match(panel, /Utiliser un projet Audacity/);
   assert.match(panel, /useAudioPipelineStatusQuery/);
   assert.match(panel, /Charger « \$\{readyVariant\.label\} » dans le nettoyage/);

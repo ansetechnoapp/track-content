@@ -110,7 +110,7 @@ def render_texte_mockup() -> None:
             draw.text((1120, y1 + 10), "25 DOUILLES · 4 VICTIMES", fill="#93C5FD", font=font(9, True))
         elif i == 4:  # Voix repère
             draw.rounded_rectangle((280, y1 + 4, 1850, y2 - 5), radius=4, fill="#064E3B", outline="#10B981", width=1)
-            draw.text((290, y1 + 10), "🎙 voicebooking-lucile-pa (Piste audio repère · cliquer pour éditer dans l'atelier Audio)", fill="#A7F3D0", font=font(9))
+            draw.text((290, y1 + 10), "🎙 narration-lucile-partition (Piste audio repère · cliquer pour éditer dans l'atelier Audio)", fill="#A7F3D0", font=font(9))
 
     out_path = MOCKUP_DIR / "01-texte-workbench.png"
     img.save(out_path)
@@ -146,7 +146,7 @@ def render_audio_mockup() -> None:
 
     # Audio clip cards
     clips = [
-        ("🎙 Voix off · Lucile (VoiceBooking)", "Voix", "00:00 - 00:33 (33s)", "0.0 dB", EMERALD),
+        ("🎙 Voix off · Lucile", "Voix", "00:00 - 00:33 (33s)", "0.0 dB", EMERALD),
         ("🎵 Suspense Drone Tension B", "Musique", "00:00 - 00:33 · Ducking actif", "-6.0 dB", "#3B82F6"),
         ("⚡ SFX Clochette Chronomètre", "SFX", "00:28 - 00:30 · ⚓ Ancré mot 'chrono'", "+1.5 dB", PURPLE),
     ]
@@ -230,7 +230,7 @@ def render_audio_mockup() -> None:
             draw.text((1120, y1 + 14), "Passage 3 : 25 DOUILLES", fill="#93C5FD", font=font(9))
         elif i == 1:  # Voix
             draw.rounded_rectangle((280, y1 + 6, 1850, y2 - 7), radius=4, fill="#064E3B", outline=EMERALD, width=2)
-            draw.text((290, y1 + 14), "🎙 VoiceBooking Lucile · Gain: 0.0 dB · Enveloppe vocale stable", fill="#A7F3D0", font=font(10, True))
+            draw.text((290, y1 + 14), "🎙 Narration Lucile · Gain: 0.0 dB · Enveloppe vocale stable", fill="#A7F3D0", font=font(10, True))
         elif i == 2:  # Musique
             draw.rounded_rectangle((280, y1 + 6, 1850, y2 - 7), radius=4, fill="#172554", outline="#3B82F6", width=1)
             draw.text((290, y1 + 14), "🎵 Suspense Drone · Gain: -6 dB (Ducking sous voix actif) · Fondu in: 1.2s", fill="#93C5FD", font=font(9))

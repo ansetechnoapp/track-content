@@ -343,8 +343,8 @@ Contrôles et pièges vérifiés le 2026-09-27 sur le dossier `00000006` :
 - **Calibrer la cadence avant toute narration complète.** La vitesse par défaut du script (0,95) produit un débit plus lent que celui d’une piste de légendes existante. Mesurer d’abord le débit imposé par le brouillon : `caractères ÷ somme des durées des segments de textes`. Sur `0927`, il fallait 20,4 car/s alors que Kokoro à 1,0 sort 17,5 car/s. Le couple `--speed 1.15 --pause 0.12` a ramené deux fenêtres testées à +2,4 % et −0,4 % de leur cible. Sans ce calibrage, une narration de 19 minutes dérive de plusieurs minutes et ne correspond plus aux sous-titres.
 - **Le texte d’une légende automatique n’est pas un script.** Les segments de `recognize_text` coupent les phrases (`368` sur `609` sans ponctuation finale) et cassent l’élision (`n 'a`, `c 'est`) dès qu’un mot traverse une jointure de segment : regrouper par phrase et recoller les élisions **avant** la synthèse, sinon la voix bute sur chaque apostrophe.
 - **Vérifier les erreurs de transcription avant de parler.** Le corpus portait des noms propres incohérents (`Anthropx`, `Anthropique`, `Entropique` pour une même entité, `bord en avant` pour `bond en avant`). Une voix off lirait l’erreur à haute voix : la correction du texte doit être décidée puis propagée aux segments de sous-titres, sinon l’audio et l’écran divergent.
-- **Aucune narration complète sans audition validée**, extrait représentatif et interdiction de réutiliser un résultat `rejected` ou `interdit` : règle dans [`../../memory/agents/03-video-capcut-medias.md`](../../memory/agents/03-video-capcut-medias.md). Détail d’exécution propre à ce guide : exposer l’audition dans le centre de résultats de `/tools`.
-- Le moteur TTS intégré au serveur de parole (`engine: "edge-tts"`, voix `fr-FR-RemyMultilingualNeural`, `VivienneMultilingualNeural`) passe par un service en ligne de Microsoft et impose des indices mot à mot ; `edge-tts` est gratuit mais dépend du réseau, et la voix `fr-FR-DeniseNeural` est bannie du projet. Voix par défaut et absence d’autorisation préalable à la génération : autorité unique [`../../memory/agents/03-video-capcut-medias.md`](../../memory/agents/03-video-capcut-medias.md) (§ « Voix de synthèse »), valeur technique portée par `TTS_DEFAULT_VOICE_KEY` dans `tools/tts-voice-catalog.mjs`.
+- Avant une narration complète, confirmer le texte et les voix du projet. La voix unique conserve son contrôle natif d’essai et d’approbation; le duo écrit un reçu `pending` que l’utilisateur écoute intégralement dans le Studio avant validation et insertion explicites. Ne jamais réutiliser un rendu rejeté.
+- Edge TTS passe par le service en ligne de Microsoft, dépend du réseau et peut ne pas fournir de timecodes mot à mot complets. La voix par défaut et les règles d’usage sont dans [`../../memory/agents/03-video-capcut-medias.md`](../../memory/agents/03-video-capcut-medias.md) (§ « Voix de synthèse »); la valeur technique est portée par `TTS_DEFAULT_VOICE_KEY` dans `tools/tts-voice-catalog.mjs`.
 
 ## Générer une narration Edge TTS dans Montage vidéo
 
@@ -373,38 +373,15 @@ track-content-desktop.exe scripts run .\voice-preflight.json
 
 Dans **Montage vidéo**, Desktop prépare la demande et son empreinte, demande le précontrôle, puis exige l’audition écoutée et validée avant de confirmer une narration complète. Il enregistre ses sorties dans les résultats du projet natif. Le CLI refuse les actions qui rendent ou écrivent des médias.
 
-## Préparer des auditions avec les voix de `/tools?tool=voice`
+## Générer et réviser une narration dans le Studio de montage
 
-`voice:audition` appelle le même moteur TTS que le parcours Voix pour les choix français Rémy, Vivienne et Henri. Il prend un manifeste propre au projet contenant autant d’extraits que nécessaire, génère les combinaisons voix/profil de façon séquentielle, copie chaque MP3 sous `public/production/` et enregistre un artefact audio par extrait dans le registre `/tools`. Chaque artefact conserve le texte d’audition comme prompt copiable. `--voices` est optionnel : absent, le script ne génère que la voix par défaut du projet (règle et valeur dans `memory/agents/03-video-capcut-medias.md` § « Voix de synthèse »); mettre `all` seulement pour comparer plusieurs voix. L’audition tolère des timecodes mot par mot incomplets, les signale dans ses métadonnées et ne fournit pas de sous-titres synchronisés; ces MP3 ne sont pas prêts à être insérés dans la timeline. Le parcours TTS normal garde son contrôle strict. Le script refuse un extrait de plus de 20 000 caractères et vérifie le lien entre le dossier, le projet Studio actif et l’artefact; il ne crée pas de narration complète ni n’écrit dans CapCut.
+Le parcours vocal utilisateur se trouve dans **Studio de montage → Montage vidéo → Audio → Générer une voix**. La génération Edge TTS à voix unique reste gérée par `audio.tts-preflight` et `audio.tts-generate`; elle ne passe pas par le lecteur d’auditions web.
 
-Les résultats à choisir portent `review.status: pending` et apparaissent dans le panneau dédié **À écouter et valider** du tableau `/tools`, qui indique explicitement **L’agent attend votre choix**. Les lecteurs sont regroupés par voix; valider une voix approuve ses extraits et écarte les autres voix du batch. L’enregistrement passe par l’API locale et le même propriétaire `owner_key` que la session Desktop. Le tableau interroge ce registre toutes les 2,5 secondes, afin qu’un résultat envoyé par CLI apparaisse sans fermer Desktop. Les scripts CLI exécutés pendant une session reconnue partagent aussi le journal `agent-script-runs` du profil Desktop; leurs statuts et sorties sont visibles dans **Opérations**, mises à jour toutes les 2,5 secondes. Sans session vérifiée, le run reste dans l’historique du terminal et ne sera pas visible dans l’application. Après la décision, la CLI peut la relire avec `pnpm run voice:review-status -- --project-id <projectId> --input projectId=<projectId> --input batchId=<batchId>`; `--project-id` désigne le dossier du run et `--input projectId=...` apporte l’entrée obligatoire au script. L’agent ne poursuit que si le rapport renvoie `status: approved` et `continue_allowed: true`.
+Pour une narration à deux voix, ouvrir **Audio → Sources → + Générer une voix → Duo**, choisir le manifeste du projet sous `project/<folderId>/production/`, puis lancer la génération. Le manifeste lie le `projectId`, le dossier canonique, le script source et deux rôles voix/profil. Le gestionnaire lance `audio.voice-narration-duo`; le script vérifie la session locale et le texte avant la synthèse, puis écrit le MP3, le rapport, le SRT par réplique et `studio-result.json` sous `project/<folderId>/production/audio/<dossier>/<requestId>/`.
 
-Exemple PowerShell pour le dossier `00000006` :
+Le Studio découvre et vérifie ce reçu dans **Audio → Sources → Rendus à écouter et valider** : projet, empreintes du script et du MP3, texte, rapport et sous-titres. La validation n’est activée qu’après l’écoute complète. Elle reste liée à la composition et au hash exact du MP3. **Insérer dans la timeline** est une action distincte qui revalide ces liens et exige une piste Voix déverrouillée. Une génération ne modifie donc pas la composition automatiquement. Si les repères mot à mot sont partiels, le SRT par réplique reste consultable et l’interface affiche cette limite.
 
-```powershell
-pnpm run voice:audition -- --project-id projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d `
-  --input manifestPath=project\00000006\production\voice-audition-manifest.json `
-  --input profile=natural
-```
-
-Sans `--input voices=...`, une seule audition est produite, avec la voix par défaut. Ajouter `--input voices=all` pour une comparaison des trois voix françaises.
-
-Dans le gestionnaire de scripts ouvert depuis `/tools`, le contexte de compte et de projet est transmis automatiquement; ne pas renseigner `TRACK_AGENT_SCRIPT_OWNER` dans ce parcours. Utiliser un ou deux extraits courts représentatifs, choisis librement, sans forme ni nombre imposés. L’agent lance l’audition de sa propre initiative; en revanche, une narration complète attend toujours l’écoute et la validation explicite de l’utilisateur.
-
-Après l’approbation d’une voix `/tools`, l’agent lance `audio.voice-narration` avec le texte confirmé sous `project/<id>/production/narration-v1.txt` et le `batchId` approuvé. Le script vérifie que la décision désigne exactement les artefacts vocaux, reprend la voix, le profil, la langue et les réglages, contrôle la session locale, le moteur Edge TTS, l’audit du texte et le MP3, puis publie le MP3 dans **Outils web → Vue d’ensemble → À écouter et valider** avec `pending`. Cette lecture complète sert à valider l’audio; les repères WordBoundary provisoires peuvent être partiels et, dans ce cas, le panneau le signale et ne propose pas le SRT au téléchargement. L’utilisateur écoute et approuve la narration complète depuis ce panneau; l’agent relit ensuite la décision par `audio.voice-narration-review-status` avant de préparer des timecodes complets, de minuter les légendes ou d’ajouter des pistes CapCut. Ce parcours `/tools` consomme les deux validations déjà définies (choix de voix, puis audio complet); il est distinct de la génération native à profil unique dans **Montage vidéo**.
-
-```powershell
-pnpm run voice:narration -- --project-id <projectId> `
-  --input narrationPath=project\00000002\production\narration-v1.txt `
-  --input auditionBatchId=<batchId-approuvé>
-```
-
-Le résultat renvoie son `request_id`. Pour relire la validation ultérieurement :
-
-```powershell
-pnpm run voice:narration-status -- --project-id <projectId> `
-  --input projectId=<projectId> --input requestId=<request_id>
-```
+Les anciens contrats `audio.voice-audition`, `audio.voice-review-status`, `audio.voice-narration` et `audio.voice-narration-review-status` sont désactivés. Ils ne publient plus de médias sous `public/production/`, ne créent pas d’artefacts de revue `/tools` et ne doivent pas être utilisés pour écouter ou approuver une narration. L’API locale de session ne sert qu’au contrôle d’accès du service TTS; la revue et les décisions appartiennent au Studio.
 
 ## Incruster des illustrations animées par-dessus une vidéo (overlay)
 

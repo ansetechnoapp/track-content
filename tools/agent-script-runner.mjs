@@ -14,6 +14,12 @@ import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
 const ROOT = path.resolve(process.env.TRACK_AGENT_SCRIPT_RUNS_DIR || fileURLToPath(new URL("../work/agent-script-runs", import.meta.url)));
 const MAX_RUNS = 60;
 const HEAVY_RENDER_RESOURCE_WAIT_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+const STRUCTURED_STDOUT_SCRIPT_IDS = new Set([
+  "audacity.run-files",
+  "audio.tts-preflight",
+  "audio.tts-generate",
+  "audio.voice-narration-duo",
+]);
 const runs = new Map();
 const activeRunIds = new Set();
 const runPersistenceQueues = new Map();
@@ -192,7 +198,9 @@ async function persistRun(run, owner) {
 }
 
 function log(run, stream, message) {
-  const maxLineCharacters = stream === "stdout" && run.scriptId === "audacity.run-files"
+  // Desktop consumes these stdout values as versioned JSON receipts. The default
+  // 4,000-character log limit would cut Edge TTS batch receipts into invalid JSON.
+  const maxLineCharacters = stream === "stdout" && STRUCTURED_STDOUT_SCRIPT_IDS.has(run.scriptId)
     ? MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS
     : undefined;
   appendAgentRunLog(run, stream, message, { maxLineCharacters });
@@ -220,24 +228,6 @@ export function agentScriptExecutionTimeoutMs(script) {
   return Math.min(maximumMs, Math.max(10 * 60 * 1000, Number(script?.timeoutSeconds || 600) * 1000));
 }
 
-function hasApprovedVoiceReviewGate(script) {
-  return script.id === "audio.voice-narration"
-    && script.reviewApprovalRequired === "audio.voice-review-status"
-    && script.risk === "write"
-    && script.registerProjectArtifacts === true
-    && script.resources?.locks?.includes("voice-tts")
-    && script.desktopApprovalOnly !== true;
-}
-
-function hasVoiceAuditionGate(script) {
-  return script.id === "audio.voice-audition"
-    && script.risk === "write"
-    && script.registerProjectArtifacts === true
-    && script.resources?.locks?.includes("voice-tts")
-    && script.reviewApprovalRequired === undefined
-    && script.desktopApprovalOnly !== true;
-}
-
 export function agentScriptNeedsHumanApproval(scriptId) {
   const script = getAgentScript(scriptId);
   if (!script) throw new Error("Script agent inconnu.");
@@ -248,20 +238,6 @@ export function agentScriptNeedsHumanApproval(scriptId) {
     && script.automaticMaintenance === true
     && script.risk === "write"
     && script.resources?.locks?.includes("project-registry-write")) return false;
-  // The web narration path has two explicit user-review gates: it first
-  // validates an approved voice-audition decision inside the script, then
-  // publishes the full narration as pending in that same review center. It
-  // writes only new, unique project artifacts and never mutates CapCut or the
-  // native Desktop database. Keep this exception tied to its exact registered
-  // script, approval gate, output registration, and scheduler lock.
-  if (hasApprovedVoiceReviewGate(script)) return false;
-  // Voice policy (memory/agents/03-video-capcut-medias.md, « Voix de synthèse »)
-  // pre-authorizes audio generation: an audition is a short extract published
-  // as `pending` in the shared review register, with the default voice when none
-  // is specified. It registers new project artifacts only and never mutates
-  // CapCut or the native Desktop database, so no separate permission is needed;
-  // the user still owns every listen-and-validate decision.
-  if (hasVoiceAuditionGate(script)) return false;
   return !allScriptsAreReadOnly(script);
 }
 
@@ -402,16 +378,13 @@ export async function executeRun(run, owner, script, { persist = persistRun } = 
     }, 200);
     cancellationTimer.unref?.();
     const maintenanceSync = script.id === "project.registry-sync" && script.automaticMaintenance === true;
-    const reviewGatedNarration = hasApprovedVoiceReviewGate(script);
     log(run, "system", allScriptsAreReadOnly(script)
       ? "Mode lecture seule confirmé."
       : maintenanceSync
         ? "Projection d’identités dérivée autorisée automatiquement; sources précontrôlées et verrouillées par le scheduler."
-        : reviewGatedNarration
-          ? "La génération est autorisée après validation vocale enregistrée; le résultat audio restera en attente de votre revue."
-          : run.humanApproval?.approvalSource === "conversation"
-            ? "Autorisation donnée dans la conversation et liée au projet et aux paramètres de ce run."
-            : "Le script demande une écriture ou un rendu : une approbation autorisée est requise.");
+        : run.humanApproval?.approvalSource === "conversation"
+          ? "Autorisation donnée dans la conversation et liée au projet et aux paramètres de ce run."
+          : "Le script demande une écriture ou un rendu : une approbation autorisée est requise.");
     await persist(run, owner);
     if (run.dryRun) {
       log(run, "system", "Prévisualisation uniquement : aucune commande n’est exécutée.");

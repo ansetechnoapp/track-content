@@ -1,0 +1,17 @@
+{
+  "assetId": "pixabay-vallee-305242",
+  "sourceUrl": "https://pixabay.com/videos/id-305242/",
+  "bytes": 40195924,
+  "mimeType": "video/mp4",
+  "retrievedAt": "2026-11-12T20:14:23.532Z",
+  "acquisitionRoute": "observed_public_url",
+  "sha256": "c9c1baf885da678537ace35d7443a687a313e6e1b523e14df56fc2a911920bee",
+  "technicalCheck": {
+    "checkedAt": "2026-11-12",
+    "containerCodec": "h264",
+    "width": 3840,
+    "height": 2160,
+    "frameRate": "30/1",
+    "durationUs": 12700000
+  }
+}

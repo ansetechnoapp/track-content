@@ -2574,7 +2574,6 @@ mod tests {
     fn audio_skills_catalog_and_prompt_generation() {
         let skills = audio_skills_catalog();
         assert_eq!(skills.len(), 5);
-        assert!(!skills.iter().any(|s| s.id == "voicebooking_voiceover"));
         assert!(!skills.iter().any(|s| s.id == "audio_expressive_tags"));
 
         let gemini = skills

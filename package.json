@@ -66,6 +66,7 @@
     "voice:audition": "node tools/agent-script-manager.mjs run audio.voice-audition",
     "voice:review-status": "node tools/agent-script-manager.mjs run audio.voice-review-status",
     "voice:narration": "node tools/agent-script-manager.mjs run audio.voice-narration",
+    "voice:narration-duo": "node tools/agent-script-manager.mjs",
     "voice:narration-status": "node tools/agent-script-manager.mjs run audio.voice-narration-review-status",
     "voice:kokoro-fr": "node tools/agent-script-manager.mjs run audio.kokoro-fr --project-id cli-local",
     "agent:scripts": "node tools/agent-script-manager.mjs",

@@ -1,0 +1,17 @@
+{
+  "assetId": "pixabay-montagne-4553017",
+  "sourceUrl": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/",
+  "bytes": 313139,
+  "mimeType": "image/jpeg",
+  "retrievedAt": "2026-11-12T20:24:51.243Z",
+  "acquisitionRoute": "observed_public_url",
+  "sha256": "79523a431d1f53621fabc3b7499b0bd7d375c7ab0e17549398d6e30dae612aa2",
+  "technicalCheck": {
+    "checkedAt": "2026-11-12",
+    "containerCodec": "mjpeg",
+    "width": 1280,
+    "height": 853,
+    "frameRate": "still",
+    "durationUs": null
+  }
+}

@@ -1,12 +1,28 @@
 # Maquettes de Track Content Desktop
 
+## Studio Audio — réception et validation des rendus du projet — 12 novembre 2026
+
+[Capture live, proposition de file d’écoute dans Sources et fenêtre de validation](studio-audio-project-result-review-2026-11-12/README.md) : les rendus vocaux locaux sont repris et écoutés dans le Studio, puis insérés à la demande après validation.
+
+## Montage vidéo — créer une piste en déposant un clip — 12 novembre 2026
+
+[Capture de référence, maquette, contrat et état de vérification](studio-timeline-drop-any-clip-2026-11-12/README.md) : déposer un élément de Médias sur la rangée après les pistes crée une piste et y insère le clip; y glisser un clip déjà placé le déplace vers une nouvelle piste. Une action **Annuler** restaure le montage. Le build diagnostique passe; le geste natif n’a pas été rejoué.
+
+## Texte — Script global synchronisé avec la timeline — correction du 12 novembre 2026
+
+[Capture de référence, proposition corrigée et limites de validation](studio-script-global-sync-2026-11-12/README.md) : Script rassemble les textes dispersés sur les pistes, reste modifiable, permet de rejoindre les clips source par clic, et se synchronise dans les deux sens sans déplacer ni retimer les éléments. La rangée synthétique **Passages** est retirée de la timeline Texte; les repères de revue restent séparés.
+
 ## Générateur de voix unifié dans le Studio Audio — 11 novembre 2026
 
 [Comparaison au code, proposition Edge/Gemini et contrat d’implémentation](studio-audio-voice-generator-unified-2026-11-11/README.md) : un seul bouton **Générer une voix** ouvre une fenêtre commune où l’utilisateur choisit Edge TTS ou Google Gemini; chaque moteur garde son formulaire, sa génération, son aperçu et ses validations.
 
+## Sources Audio — barre de commandes et rangement — 12 novembre 2026
+
+[Référence live, proposition pré-code, implémentation et captures post-build](studio-audio-sources-layout-2026-11-12/README.md) : en mode large, le bouton, la recherche et le tri partagent une rangée; les filtres sont séparés des cartes. En compact, l’action garde sa rangée et la recherche s’étend.
+
 ## Comparaison détaillée du Studio avec CapCut — 11 novembre 2026
 
-[Mesures, corrections intégrées et preuves diagnostiques](studio-capcut-parity-2026-11-11/README.md) : palette mesurée, aperçu noir, distinction des commandes d’agrandissement, playhead, timecode compact, hauteur et navigation de timeline, seuil de repli du panneau Projets. Les captures sont des fixtures synthétiques; les interactions CapCut et le rendu WebView2 restent à qualifier.
+[Mesures, corrections intégrées et preuves diagnostiques](studio-capcut-parity-2026-11-11/README.md) : capture live CapCut 9.7, palette mesurée, aperçu noir, distinction des commandes d’agrandissement, playhead, timecode compact, hauteur et navigation de timeline, zoom **Maj + molette** et correction du chevauchement d’en-tête avec captures jusqu’au seuil responsive. Les gestes, CapCut Linkage et le rendu WebView2 restent à qualifier.
 
 ## Barre de lecture de Montage vidéo — timecode compact — 11 novembre 2026
 

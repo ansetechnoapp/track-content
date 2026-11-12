@@ -3173,7 +3173,7 @@ impl TrackContentApp {
         self.scripts.artifact_io.ui_context = Some(ui.ctx().clone());
         self.poll_script_artifact_io(ui.ctx());
         self.script_artifact_io_status_ui(ui);
-        let mut available = crate::tool_catalog::available_script_ids(module_id).to_vec();
+        let available = crate::tool_catalog::available_script_ids(module_id).to_vec();
         if available.is_empty() {
             return;
         }

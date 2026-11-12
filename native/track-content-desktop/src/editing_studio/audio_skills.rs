@@ -139,7 +139,6 @@ mod audio_skills_tests {
         assert!(ids.contains(&"audio_silence_cleaner"));
         assert!(ids.contains(&"audio_sfx_placement"));
         assert!(ids.contains(&"audio_normalization_lufs"));
-        assert!(!ids.contains(&"voicebooking_voiceover"));
         assert!(!ids.contains(&"audio_expressive_tags"));
 
         for s in &skills {

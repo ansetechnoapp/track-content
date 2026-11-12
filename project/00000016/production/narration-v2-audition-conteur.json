@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "project_folder_id": "00000016",
+  "source_script": "narration-v2-editorial-pass.txt",
+  "samples": [
+    {
+      "id": "voix-1-conteur",
+      "label": "Voix 1 — Le Conteur · ouverture",
+      "textFile": "narration-v2-auditions/conteur.txt"
+    }
+  ]
+}

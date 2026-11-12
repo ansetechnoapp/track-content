@@ -378,6 +378,8 @@ mod text_audio_timeline_scale_tests {
         let mut workspace = StudioWorkspace::default();
         let mut composition =
             crate::editing_studio::Composition::blank("projet-test", "Test Direct Manipulation");
+        composition.text_audio.script = "Script à préserver".to_string();
+        composition.text_audio.script_revision = 7;
         let passage = TextPassage {
             passage_id: "test-passage-1".to_string(),
             text: "Un premier test de decoupage".to_string(),
@@ -421,8 +423,8 @@ mod text_audio_timeline_scale_tests {
         assert_eq!(passages[1].end_us, 5_000_000);
 
         // Test Delete selected passage on timeline
-        let delete_ok = delete_selected_passage(&mut workspace, &mut editor_ui);
-        assert!(delete_ok);
+        let delete_result = delete_selected_passage(&mut workspace, &mut editor_ui);
+        assert_eq!(delete_result, Ok(Some(())));
         let passages_after_del = &workspace
             .composition
             .active
@@ -445,13 +447,109 @@ mod text_audio_timeline_scale_tests {
             .passages;
         assert_eq!(passages_after_add.len(), 2);
         assert_eq!(passages_after_add[1].start_us, 6_000_000);
+        let active = workspace.composition.active.as_ref().unwrap();
+        assert_eq!(active.text_audio.script, "Script à préserver");
+        assert_eq!(active.text_audio.script_revision, 7);
+    }
+
+    #[test]
+    fn deleting_passage_with_missing_link_is_atomic() {
+        let mut workspace = StudioWorkspace::default();
+        let mut composition =
+            crate::editing_studio::Composition::blank("projet-test", "Test suppression atomique");
+        composition.text_audio.script = "Script à préserver".to_string();
+        composition.text_audio.script_revision = 7;
+        composition.text_audio.passages.push(TextPassage {
+            passage_id: "passage-lie-introuvable".to_string(),
+            text: "Passage lié à un clip absent".to_string(),
+            script_start_char: None,
+            script_end_char: None,
+            start_us: 0,
+            end_us: 2_000_000,
+            timing_source: TimingSource::Estimated,
+            intent: String::new(),
+            accents: Vec::new(),
+            placement_notes: String::new(),
+            review_state: PassageReviewState::InProgress,
+            linked_clip_ids: vec!["clip-absent".to_string()],
+            source_clip_ids: Vec::new(),
+            tokens: Vec::new(),
+            source_outdated: false,
+            timeline_outdated: false,
+            timeline_changed_clip_ids: Vec::new(),
+        });
+        workspace.composition.active = Some(composition);
+        let mut editor_ui = EditingStudioUiState::default();
+        editor_ui.text_audio_selected_passage = Some("passage-lie-introuvable".to_string());
+
+        let result = delete_selected_passage(&mut workspace, &mut editor_ui);
+
+        assert!(result.is_err());
+        let active = workspace.composition.active.as_ref().unwrap();
+        assert_eq!(active.text_audio.passages.len(), 1);
+        assert_eq!(active.text_audio.script, "Script à préserver");
+        assert_eq!(active.text_audio.script_revision, 7);
+        assert!(!workspace.composition.dirty);
+        assert!(!workspace.composition.can_undo());
+        assert_eq!(
+            editor_ui.text_audio_selected_passage.as_deref(),
+            Some("passage-lie-introuvable")
+        );
+    }
+
+    #[test]
+    fn deleting_passage_in_read_only_composition_changes_nothing() {
+        let mut workspace = StudioWorkspace::default();
+        let mut composition = crate::editing_studio::Composition::blank(
+            "projet-test",
+            "Test suppression en lecture seule",
+        );
+        composition.text_audio.script = "Script à préserver".to_string();
+        composition.text_audio.script_revision = 7;
+        composition.text_audio.passages.push(TextPassage {
+            passage_id: "passage-lecture-seule".to_string(),
+            text: "Passage conservé".to_string(),
+            script_start_char: None,
+            script_end_char: None,
+            start_us: 0,
+            end_us: 2_000_000,
+            timing_source: TimingSource::Estimated,
+            intent: String::new(),
+            accents: Vec::new(),
+            placement_notes: String::new(),
+            review_state: PassageReviewState::InProgress,
+            linked_clip_ids: Vec::new(),
+            source_clip_ids: Vec::new(),
+            tokens: Vec::new(),
+            source_outdated: false,
+            timeline_outdated: false,
+            timeline_changed_clip_ids: Vec::new(),
+        });
+        workspace.composition.active = Some(composition);
+        workspace.composition.proposal_preview_read_only = true;
+        let mut editor_ui = EditingStudioUiState::default();
+        editor_ui.text_audio_selected_passage = Some("passage-lecture-seule".to_string());
+
+        let result = delete_selected_passage(&mut workspace, &mut editor_ui);
+
+        assert!(result.is_err());
+        let active = workspace.composition.active.as_ref().unwrap();
+        assert_eq!(active.text_audio.passages.len(), 1);
+        assert_eq!(active.text_audio.script, "Script à préserver");
+        assert_eq!(active.text_audio.script_revision, 7);
+        assert!(!workspace.composition.dirty);
+        assert!(!workspace.composition.can_undo());
+        assert_eq!(
+            editor_ui.text_audio_selected_passage.as_deref(),
+            Some("passage-lecture-seule")
+        );
     }
 
     #[test]
     fn script_panel_responsive_constraints_and_bounds() {
         // Script panel width minimum and maximum boundaries
         assert_eq!(TEXT_AUDIO_SCRIPT_MIN_WIDTH, 240.0);
-        assert_eq!(TEXT_AUDIO_SCRIPT_MAX_WIDTH, 520.0);
+        assert_eq!(TEXT_AUDIO_SCRIPT_MAX_WIDTH, 720.0);
 
         // Responsive max height clamp for script editor (80.0 to 200.0)
         let compute_max_height = |viewport_h: f32| (viewport_h * 0.35).clamp(80.0, 200.0);
@@ -716,24 +814,38 @@ pub(super) fn text_audio_workbench_ui(
         editor_ui.text_audio_selected_token = None;
         editor_ui.text_audio_selected_group = None;
         editor_ui.text_audio_timeline_zoom = None;
+        editor_ui.text_audio_timeline_vertical_scroll = 0.0;
         editor_ui.text_audio_compact_panel = None;
         editor_ui.text_audio_review_note.clear();
     }
+    reconcile_selected_passage(workspace, editor_ui);
     if !ctx.wants_keyboard_input() {
+        let (undo, redo) = ctx.input(|input| {
+            (
+                input.modifiers.command
+                    && input.key_pressed(egui::Key::Z)
+                    && !input.modifiers.shift,
+                input.modifiers.command
+                    && (input.key_pressed(egui::Key::Y)
+                        || (input.key_pressed(egui::Key::Z) && input.modifiers.shift)),
+            )
+        });
+        if undo {
+            workspace.composition.undo();
+        } else if redo {
+            workspace.composition.redo();
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::S)) {
             split_selected_passage(workspace, editor_ui);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
-            let deleted_passage = delete_selected_passage(workspace, editor_ui);
-            if !deleted_passage {
-                if let Some(clip_id) = workspace.composition.selected_clip_id.clone() {
-                    workspace
-                        .composition
-                        .apply_edit(crate::editing_studio::TimelineEdit::Delete {
-                            clip_id,
-                            ripple: false,
-                        });
-                    workspace.composition.select_clip(None);
+            match delete_selected_passage(workspace, editor_ui) {
+                Ok(Some(())) => {}
+                Ok(None) => {
+                    delete_selected_timeline_clip(workspace);
+                }
+                Err(error) => {
+                    workspace.composition.error = Some(error);
                 }
             }
         }
@@ -833,22 +945,26 @@ pub(super) fn text_audio_workbench_ui(
                         .color(TEXT_MUTED),
                 );
             }
-            if ui
-                .add_enabled(
-                    workspace.composition.can_undo(),
-                    egui::Button::new("Annuler"),
-                )
-                .clicked()
-            {
+            let can_undo = workspace.composition.can_undo();
+            if super::editing_studio_rush_ui::timeline_icon_text_button(
+                ui,
+                "text-audio-undo",
+                "Annuler la dernière modification (Ctrl+Z)",
+                "Annuler",
+                super::editing_studio_rush_ui::TimelineIcon::Undo,
+                can_undo,
+            ) {
                 workspace.composition.undo();
             }
-            if ui
-                .add_enabled(
-                    workspace.composition.can_redo(),
-                    egui::Button::new("Rétablir"),
-                )
-                .clicked()
-            {
+            let can_redo = workspace.composition.can_redo();
+            if super::editing_studio_rush_ui::timeline_icon_text_button(
+                ui,
+                "text-audio-redo",
+                "Rétablir la modification annulée (Ctrl+Y ou Ctrl+Maj+Z)",
+                "Rétablir",
+                super::editing_studio_rush_ui::TimelineIcon::Redo,
+                can_redo,
+            ) {
                 workspace.composition.redo();
             }
             ui.add_enabled(
@@ -1325,14 +1441,9 @@ fn script_panel(
             let header_height = if library_tab_available {
                 script_panel_header(ui, workspace, editor_ui)
             } else {
-                ui.label(
-                    egui::RichText::new("SCRIPT SOURCE")
-                        .small()
-                        .strong()
-                        .color(ACCENT),
-                )
-                .rect
-                .height()
+                ui.label(egui::RichText::new("SCRIPT").small().strong().color(ACCENT))
+                    .rect
+                    .height()
             };
             ui.add_space(6.0);
             let script_viewport_height = (panel_viewport_height - header_height - 28.0).max(0.0);
@@ -2012,7 +2123,9 @@ fn script_panel_contents(
             split_selected_passage(workspace, editor_ui);
         }
         if delete_clicked {
-            delete_selected_passage(workspace, editor_ui);
+            if let Err(error) = delete_selected_passage(workspace, editor_ui) {
+                workspace.composition.error = Some(error);
+            }
         }
         if let (Some(passage_id), Some(state)) = (cycle_status_passage_id, next_status) {
             apply_edit(
@@ -3496,14 +3609,13 @@ fn timeline_panel(
                         .on_hover_text("Supprimer le clip ou passage sélectionné (Suppr)")
                         .clicked()
                     {
-                        let deleted = delete_selected_passage(workspace, editor_ui);
-                        if !deleted {
-                            if let Some(clip_id) = workspace.composition.selected_clip_id.clone() {
-                                workspace.composition.apply_edit(crate::editing_studio::TimelineEdit::Delete {
-                                    clip_id,
-                                    ripple: false,
-                                });
-                                workspace.composition.select_clip(None);
+                        match delete_selected_passage(workspace, editor_ui) {
+                            Ok(Some(())) => {}
+                            Ok(None) => {
+                                delete_selected_timeline_clip(workspace);
+                            }
+                            Err(error) => {
+                                workspace.composition.error = Some(error);
                             }
                         }
                     }
@@ -3524,7 +3636,9 @@ fn timeline_panel(
                         .on_hover_text("Supprimer le passage sélectionné (raccourci clavier Suppr)")
                         .clicked()
                     {
-                        delete_selected_passage(workspace, editor_ui);
+                        if let Err(error) = delete_selected_passage(workspace, editor_ui) {
+                            workspace.composition.error = Some(error);
+                        }
                     }
                 }
 
@@ -3838,7 +3952,11 @@ fn timeline_panel(
                                     }
                                     if ui.button("🗑 Supprimer ce passage").clicked() {
                                         editor_ui.text_audio_selected_passage = item.passage_id.clone();
-                                        delete_selected_passage(workspace, editor_ui);
+                                        if let Err(error) =
+                                            delete_selected_passage(workspace, editor_ui)
+                                        {
+                                            workspace.composition.error = Some(error);
+                                        }
                                         ui.close();
                                     }
                                     if let Some(p_id) = item.passage_id.as_ref() {
@@ -4508,6 +4626,7 @@ pub(super) fn apply_edits(workspace: &mut StudioWorkspace, operations: Vec<TextA
                     None => return,
                     Some(operation) => match operation {
                         TextAudioEdit::SetScript { .. } => "text-audio-script",
+                        TextAudioEdit::SetVoiceoverScript { .. } => "text-audio-voiceover-script",
                         TextAudioEdit::SetScriptTimelineSync { .. } => "text-audio-script-sync",
                         TextAudioEdit::ReconcileScriptLive { .. } => "text-audio-reconcile-script",
                         TextAudioEdit::SetPassageSourceTrack { .. } => "text-audio-source-track",
@@ -4593,6 +4712,42 @@ pub(super) fn selected_passage(
                 .find(|passage| &passage.passage_id == id)
         })
         .cloned()
+}
+
+fn passage_matches_selected_clip(workspace: &StudioWorkspace, passage: &TextPassage) -> bool {
+    workspace
+        .composition
+        .selected_clip_id
+        .as_deref()
+        .is_none_or(|selected_clip_id| {
+            passage
+                .linked_clip_ids
+                .iter()
+                .chain(&passage.source_clip_ids)
+                .any(|clip_id| clip_id == selected_clip_id)
+        })
+}
+
+fn reconcile_selected_passage(workspace: &StudioWorkspace, editor_ui: &mut EditingStudioUiState) {
+    let Some(passage_id) = editor_ui.text_audio_selected_passage.as_deref() else {
+        return;
+    };
+    let selection_is_current = workspace
+        .composition
+        .active
+        .as_ref()
+        .and_then(|composition| {
+            composition
+                .text_audio
+                .passages
+                .iter()
+                .find(|passage| passage.passage_id == passage_id)
+        })
+        .is_some_and(|passage| passage_matches_selected_clip(workspace, passage));
+    if !selection_is_current {
+        editor_ui.text_audio_selected_passage = None;
+        editor_ui.text_audio_selected_token = None;
+    }
 }
 
 fn select_passage(
@@ -4756,59 +4911,70 @@ fn split_selected_passage(
 fn delete_selected_passage(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
-) -> bool {
-    let Some(passage_id) = editor_ui.text_audio_selected_passage.take() else {
-        return false;
+) -> Result<Option<()>, String> {
+    let Some(passage_id) = editor_ui.text_audio_selected_passage.clone() else {
+        return Ok(None);
     };
-    let Some(active) = workspace.composition.active.as_ref() else {
-        return false;
+    let Some(mut updated) = workspace.composition.active.clone() else {
+        return Err("Aucun montage actif pour supprimer ce passage.".into());
     };
-    if !active
-        .text_audio
-        .passages
-        .iter()
-        .any(|p| p.passage_id == passage_id)
-    {
-        return false;
-    }
-
-    workspace.composition.snapshot_undo();
-
-    let Some(composition) = workspace.composition.active.as_mut() else {
-        return false;
-    };
-    let Some(index) = composition
+    let Some(index) = updated
         .text_audio
         .passages
         .iter()
         .position(|p| p.passage_id == passage_id)
     else {
-        return false;
+        editor_ui.text_audio_selected_passage = None;
+        editor_ui.text_audio_selected_token = None;
+        return Ok(None);
     };
-
-    let passage = composition.text_audio.passages.remove(index);
-    for clip_id in &passage.linked_clip_ids {
-        let _ = composition.apply_timeline_edit(&crate::editing_studio::TimelineEdit::Delete {
-            clip_id: clip_id.clone(),
-            ripple: false,
-        });
+    if !passage_matches_selected_clip(workspace, &updated.text_audio.passages[index]) {
+        editor_ui.text_audio_selected_passage = None;
+        editor_ui.text_audio_selected_token = None;
+        return Ok(None);
+    }
+    if workspace.composition.read_only() {
+        return Err("Le montage est en lecture seule; le passage n’a pas été supprimé.".into());
     }
 
-    composition.text_audio.script = composition
-        .text_audio
-        .passages
-        .iter()
-        .map(|p| p.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    composition.text_audio.script_revision =
-        composition.text_audio.script_revision.saturating_add(1);
+    let passage = updated.text_audio.passages.remove(index);
+    for clip_id in &passage.linked_clip_ids {
+        if let Err(error) =
+            updated.apply_timeline_edit(&crate::editing_studio::TimelineEdit::Delete {
+                clip_id: clip_id.clone(),
+                ripple: false,
+            })
+        {
+            return Err(format!(
+                "Le passage n’a pas été supprimé car un clip lié n’a pas pu l’être : {error}"
+            ));
+        }
+    }
 
+    workspace.composition.snapshot_undo();
+    workspace.composition.active = Some(updated);
     workspace.composition.dirty = true;
     workspace.composition.mark_changed();
+    editor_ui.text_audio_selected_passage = None;
     editor_ui.text_audio_selected_token = None;
     workspace.composition.select_clip(None);
-    true
+    Ok(Some(()))
+}
+
+fn delete_selected_timeline_clip(workspace: &mut StudioWorkspace) -> bool {
+    let Some(clip_id) = workspace.composition.selected_clip_id.clone() else {
+        return false;
+    };
+    let deleted = workspace
+        .composition
+        .apply_edit(crate::editing_studio::TimelineEdit::Delete {
+            clip_id,
+            ripple: false,
+        });
+    if deleted {
+        workspace.composition.select_clip(None);
+    }
+    deleted
 }
 
 fn add_passage_at_playhead(

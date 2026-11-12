@@ -46,6 +46,7 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(7), true);
   assert.equal(isSupportedCompositionSchemaVersion(8), true);
   assert.equal(isSupportedCompositionSchemaVersion(9), true);
+  assert.equal(isSupportedCompositionSchemaVersion(10), true);
 });
 
 test("Pixi renderer compatibility accepts supported motion while Studio export stays fail-closed", () => {
@@ -91,7 +92,7 @@ test("Pixi renderer compatibility accepts supported motion while Studio export s
     text_audio: { motion_elements: [{ ...accent, style: { kind: "checklist", items: Array(25).fill({ text: "ligne" }) } }] },
   }), /24 lignes/u);
   assert.throws(() => validateCompositionRenderCompatibility({
-    schema_version: 10,
+    schema_version: 11,
     render_engine: "pixi_webcodecs",
   }), /version de composition/u);
 });
@@ -845,6 +846,8 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   const sprites = [];
   const unloadedAssets = [];
   const errors = [];
+  let imageLoadCount = 0;
+  let unloadGate = null;
   let renderCalls = 0;
 
   class Container {
@@ -909,6 +912,13 @@ test("a seek renders simultaneous videos as separate layers", async () => {
     destroy() {}
   }
 
+  class ColorMatrixFilter {
+    constructor() { this.matrix = Array(20).fill(0); }
+    grayscale() {}
+    sepia() {}
+    destroy() {}
+  }
+
   class Application {
     constructor() {
       this.canvas = { style: {}, setAttribute() {}, getContext() { return {}; } };
@@ -927,6 +937,7 @@ test("a seek renders simultaneous videos as separate layers", async () => {
         Application,
         Container,
         Sprite,
+        ColorMatrixFilter,
         Texture: {
           from({ resource }) {
             return {
@@ -938,8 +949,19 @@ test("a seek renders simultaneous videos as separate layers", async () => {
           },
         },
         Assets: {
-          load: async () => ({ width: 640, height: 360 }),
-          unload: async (url) => { unloadedAssets.push(url); },
+          load: async () => {
+            imageLoadCount += 1;
+            return { width: 640, height: 360, source: {}, destroyed: false };
+          },
+          unload: async (url) => {
+            unloadedAssets.push(url);
+            const gate = unloadGate;
+            if (gate) {
+              unloadGate = null;
+              gate.markStarted();
+              await gate.wait;
+            }
+          },
         },
       },
     },
@@ -966,6 +988,9 @@ test("a seek renders simultaneous videos as separate layers", async () => {
       { id: "base", url: "http://fixture/base.mp4", startUs: 0, sourceInUs: 0, durationUs: 6_000_000, trackIndex: 0 },
       { id: "overlay", url: "http://fixture/overlay.mp4", startUs: 1_000_000, sourceInUs: 0, durationUs: 4_000_000, trackIndex: 3 },
     ],
+    clipEffects: {
+      base: [{ id: "grayscale", kind: "grayscale", intensity: 1, enabled: true }],
+    },
     imageClips: [
       { id: "photo", url: "http://fixture/photo.png", startUs: 1_000_000, durationUs: 3_000_000, trackIndex: 1 },
     ],
@@ -1000,6 +1025,83 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   assert.equal(renderer.video, null);
   await new Promise(setImmediate);
   assert.deepEqual(unloadedAssets, ["http://fixture/photo.png", "http://fixture/photo.png"]);
+
+  const photoComposition = (id) => ({
+    width: 640,
+    height: 360,
+    durationUs: 6_000_000,
+    fpsNum: 30,
+    fpsDen: 1,
+    videoClips: [],
+    imageClips: [
+      { id, url: "http://fixture/photo.png", startUs: 0, durationUs: 6_000_000, trackIndex: 1 },
+    ],
+    clipEffects: {
+      [id]: [{ id: "grayscale", kind: "grayscale", intensity: 1, enabled: true }],
+    },
+    textClips: [],
+    audioClips: [],
+    keyframes: [],
+  });
+  renderer.setComposition(photoComposition("photo-before-unload"));
+  await renderer.preview(2_000_000, true);
+  const loadsBeforeUnload = imageLoadCount;
+  let markUnloadStarted;
+  let releaseUnload;
+  const unloadStarted = new Promise((resolve) => { markUnloadStarted = resolve; });
+  const unloadWait = new Promise((resolve) => { releaseUnload = resolve; });
+  unloadGate = { markStarted: markUnloadStarted, wait: unloadWait };
+  renderer.setComposition({
+    width: 640,
+    height: 360,
+    durationUs: 6_000_000,
+    fpsNum: 30,
+    fpsDen: 1,
+    videoClips: [],
+    imageClips: [],
+    textClips: [],
+    audioClips: [],
+    keyframes: [],
+  });
+  await unloadStarted;
+  renderer.setComposition(photoComposition("photo-after-unload"));
+  const previewAfterUnload = renderer.preview(2_000_000, true);
+  await Promise.resolve();
+  assert.equal(imageLoadCount, loadsBeforeUnload);
+  releaseUnload();
+  await previewAfterUnload;
+  assert.equal(imageLoadCount, loadsBeforeUnload + 1);
+  assert.equal(errors.length, 0);
+
+  const loadsBeforeOverlappingClears = imageLoadCount;
+  const unloadedBeforeOverlappingClears = unloadedAssets.length;
+  renderer.setComposition({
+    ...photoComposition("photo-shared-a"),
+    imageClips: [
+      { id: "photo-shared-a", url: "http://fixture/photo.png", startUs: 0, durationUs: 6_000_000, trackIndex: 1 },
+      { id: "photo-shared-b", url: "http://fixture/photo.png", startUs: 0, durationUs: 6_000_000, trackIndex: 2 },
+    ],
+    clipEffects: {},
+  });
+  const overlappingPreview = renderer.preview(2_000_000, true);
+  renderer.setComposition(photoComposition("photo-shared-b"));
+  renderer.setComposition({
+    width: 640,
+    height: 360,
+    durationUs: 6_000_000,
+    fpsNum: 30,
+    fpsDen: 1,
+    videoClips: [],
+    imageClips: [],
+    textClips: [],
+    audioClips: [],
+    keyframes: [],
+  });
+  await overlappingPreview;
+  await new Promise(setImmediate);
+  assert.equal(imageLoadCount, loadsBeforeOverlappingClears + 2);
+  assert.equal(unloadedAssets.length, unloadedBeforeOverlappingClears + 1);
+  assert.equal(errors.length, 0);
   renderer.destroy();
 });
 

@@ -4,6 +4,8 @@ mod gemini_generation;
 mod gemini_preview;
 #[path = "editing_studio_audio_ui/inspector.rs"]
 mod inspector;
+#[path = "editing_studio_audio_ui/project_results.rs"]
+mod project_results;
 #[path = "editing_studio_audio_ui/sources.rs"]
 mod sources;
 #[path = "editing_studio_audio_ui/timeline.rs"]
@@ -24,9 +26,30 @@ use super::editing_studio_theme::*;
 
 pub(super) use gemini_generation::GeminiPanelState;
 use inspector::audio_inspector_panel;
+pub(super) use project_results::ProjectAudioResultsState;
 use sources::audio_sources_panel;
 use timeline::audio_timeline_panel;
-pub(crate) use voice_generator_modal::{AudioVoiceGeneratorProvider, AudioVoiceGeneratorState};
+pub(super) use voice_generator_modal::{AudioVoiceGeneratorProvider, AudioVoiceGeneratorState};
+
+pub(super) fn project_audio_clip_id(
+    composition: &crate::editing_studio::Composition,
+    audio_sha256: &str,
+) -> Option<String> {
+    let matching_audio_assets = composition
+        .assets
+        .iter()
+        .filter(|asset| {
+            asset.kind == crate::editing_studio::CompositionAssetKind::Audio
+                && asset.sha256.eq_ignore_ascii_case(audio_sha256)
+        })
+        .map(|asset| asset.asset_id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    composition.audio_clips.iter().find_map(|clip| {
+        matching_audio_assets
+            .contains(clip.asset_id.as_str())
+            .then(|| clip.clip_id.clone())
+    })
+}
 
 pub(super) fn open_audio_voice_generator(
     ctx: &egui::Context,
@@ -44,6 +67,10 @@ pub(super) fn close_audio_voice_generator(editor_ui: &mut EditingStudioUiState) 
     voice_generator_modal::close(editor_ui);
 }
 
+pub(super) fn gemini_voiceover_is_busy(editor_ui: &EditingStudioUiState) -> bool {
+    voice_generator_modal::provider_is_busy(AudioVoiceGeneratorProvider::Gemini, editor_ui)
+}
+
 pub(super) fn effective_tts_settings(
     editor_ui: &EditingStudioUiState,
 ) -> std::collections::BTreeMap<String, i32> {
@@ -52,6 +79,28 @@ pub(super) fn effective_tts_settings(
 
 pub(super) fn invalidate_tts_result(editor_ui: &mut EditingStudioUiState, forget_preview: bool) {
     tts_generation::invalidate_tts_result(editor_ui, forget_preview);
+}
+
+pub(super) fn refresh_project_audio_results(
+    ctx: &egui::Context,
+    editor_ui: &mut EditingStudioUiState,
+    project_id: &str,
+) {
+    project_results::request_refresh(ctx, editor_ui, project_id);
+}
+
+pub(super) fn update_project_audio_result_review(
+    editor_ui: &mut EditingStudioUiState,
+    request_id: &str,
+    review_status: &str,
+    composition_id: &str,
+) {
+    project_results::update_project_audio_result_review(
+        editor_ui,
+        request_id,
+        review_status,
+        composition_id,
+    );
 }
 
 pub(super) fn is_voice_track_name(name: &str) -> bool {

@@ -32,11 +32,6 @@ const SKILL_MATCH_CUT_TRANSITION_JSON: &str =
 const SKILL_MATCH_CUT_TRANSITION_MD: &str =
     include_str!("../../resources/editing-studio/video-skills/match_cut_transition.md");
 
-const SKILL_VOICEBOOKING_VOICEOVER_JSON: &str =
-    include_str!("../../resources/editing-studio/video-skills/voicebooking_voiceover.json");
-const SKILL_VOICEBOOKING_VOICEOVER_MD: &str =
-    include_str!("../../resources/editing-studio/video-skills/voicebooking_voiceover.md");
-
 #[derive(Deserialize)]
 struct RawSkillJson {
     id: String,
@@ -85,12 +80,6 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
             SKILL_MATCH_CUT_TRANSITION_MD,
             "match_cut_transition.json",
             "match_cut_transition.md",
-        ),
-        (
-            SKILL_VOICEBOOKING_VOICEOVER_JSON,
-            SKILL_VOICEBOOKING_VOICEOVER_MD,
-            "voicebooking_voiceover.json",
-            "voicebooking_voiceover.md",
         ),
     ];
     let mut skills = Vec::new();
@@ -153,7 +142,7 @@ mod video_montage_skills_tests {
     #[test]
     fn video_montage_skills_catalog_loads_all_skills() {
         let skills = video_montage_skills_catalog();
-        assert_eq!(skills.len(), 7);
+        assert_eq!(skills.len(), 6);
 
         let jump_cut = skills
             .iter()
@@ -197,21 +186,5 @@ mod video_montage_skills_tests {
             .expect("match_cut_transition missing");
         assert_eq!(match_cut.name_fr, "Raccord dans le mouvement (Match Cut)");
         assert_eq!(match_cut.category_fr, "Transitions & Continuité");
-
-        let voicebooking = skills
-            .iter()
-            .find(|s| s.id == "voicebooking_voiceover")
-            .expect("voicebooking_voiceover missing");
-        assert_eq!(voicebooking.name_fr, "Génération Voix Off (VoiceBooking)");
-        assert_eq!(voicebooking.category_fr, "Sites");
-        assert!(!voicebooking.markdown_guide.is_empty());
-        assert!(
-            voicebooking
-                .markdown_guide
-                .contains("https://www.voicebooking.com/fr/generateur-voix-off-gratuit")
-        );
-        assert!(voicebooking.markdown_guide.contains("1 000 caractères"));
-        assert!(voicebooking.markdown_guide.contains("quota"));
-        assert!(voicebooking.markdown_guide.contains("import officiel"));
     }
 }

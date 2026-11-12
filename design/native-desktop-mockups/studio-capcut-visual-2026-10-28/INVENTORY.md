@@ -179,7 +179,7 @@ La barre d’outils est ordonnée de gauche à droite, sans groupe aligné à dr
 
 ### Delta d’implémentation CapCut — 11 novembre 2026
 
-Le tableau précédent décrit le bundle de baseline du 28 octobre. La capture CapCut complète de 1919 × 1032 et le crop utilisateur conservé sous `studio-capcut-timeline-2026-10-26/reference/capcut-timeline.png` montrent la séquence `+ → pointeur → Undo → Redo → Split → Delete left → Delete right → Delete → Marker`; à droite du microphone, `Track Magnet → Auto Snapping → Linkage`. Le « + » est gris clair avec un point cyan; les outils actifs ont un fond neutre échantillonné `#1B1B1C` sur la barre `#262626`. Les trois glyphes d’alignement sont distincts : deux clips raccordés, un clip accompagné de rayons d’aimantation et une chaîne. Les deux premiers outils ont des états séparés dans Track Content et démarrent actifs. L’effet Track Content — raccorder les suppressions sur la première piste seulement — reste une hypothèse à valider dans CapCut; la documentation confirme deux outils mais pas leur portée exacte. Auto Snapping aligne les déplacements et trims aux clips/playhead. La commande `Link` du Studio reste une association manuelle propre au produit, car sa parité avec `Linkage` n’a pas été vérifiée.
+Le tableau précédent décrit le bundle de baseline du 28 octobre. La capture CapCut complète de 1919 × 1032 et le [crop utilisateur](../studio-capcut-timeline-2026-10-26/reference/capcut-timeline.png) montrent la séquence `+ → pointeur avec chevron → Undo → Redo → Split → Delete left → Delete right → Delete → Marker`; le crop distingue aussi les séparateurs après « + » et le pointeur, sans séparateur entre Redo et Split. À droite du microphone, `Track Magnet → Auto Snapping → Linkage` avec chevron. Le « + » est gris clair avec un point cyan; les outils actifs ont un fond neutre échantillonné `#1B1B1C` sur la barre `#262626`. Les trois glyphes d’alignement sont distincts : deux clips raccordés, un clip accompagné de rayons d’aimantation et une chaîne. Les deux premiers outils ont des états séparés dans Track Content et démarrent actifs. L’effet Track Content — raccorder les suppressions sur la première piste seulement — reste une hypothèse à valider dans CapCut; la documentation confirme deux outils mais pas leur portée exacte. Auto Snapping aligne les déplacements et trims aux clips/playhead. La commande `Link` du Studio reste une association manuelle propre au produit, car sa parité avec `Linkage` n’a pas été vérifiée. Le crop confirme les glyphes et séparateurs, pas le contenu du menu du pointeur ou du chevron de liaison. Les boutons de frame et le champ de secondes du baseline Track Content ont été retirés de la barre timeline; le lecteur garde la navigation afin d’éviter un doublon absent du crop CapCut.
 
 Les commandes Delete left/right et Marker sont présentes dans le code et visibles dans la capture post-build; le clic droit sur la règle est implémenté pour ajouter/supprimer un marqueur, sans validation interactive dans cette revue. Les nouvelles captures et leurs limites sont dans [`studio-capcut-parity-2026-11-11`](../studio-capcut-parity-2026-11-11/README.md). Les dimensions d’icône et d’hitbox estimées dans la capture restent des mesures visuelles; les guides CapCut trouvés n’établissent pas la sémantique exacte du ripple entre pistes.
 
@@ -273,7 +273,9 @@ Ces éléments sont visibles dans la référence mais n’existent pas dans le p
 
 La grammaire visuelle (surfaces, accent, typographie, densité, chrome) est reprise ; la structure fonctionnelle reste celle de Track Content.
 
-## 7. Écart de périmètre de fichiers — à trancher
+## 7. Écart de périmètre de fichiers — décision historique du 28 octobre, résolue le 11 novembre
+
+> Cette section décrit le choix de périmètre de l’audit visuel initial du 28 octobre. La vague CapCut du 11 novembre a ensuite étendu la correction à la barre de timeline.
 
 La barre d’outils visible de la timeline appartient à `editing_studio_rush_ui.rs::toolbar` (`:313`), fichier **hors** de la liste autorisée : il contient encore 12 littéraux (`#404040`, `#676767`, `#00BECA`, `#DA4948`, `#0DA68F`, `#F5F5F5`, `#BEBEBE`, `#525252`…). `editing_studio_render_ui.rs`, qui peint l’aperçu et la liste des rendus, en contient également 12 (`#0F1415`, `#374545`, `#A8B7B5`, `#192325`, `#364546`, `#1B4B40`…). En revanche, `editing_studio_composition_ui/animation.rs` est un sous-module du fichier autorisé `editing_studio_composition_ui.rs` : il a été migré avec son parent et ne contient plus aucun littéral (`grep "Color32::"` = 0).
 
@@ -282,7 +284,7 @@ Deux options, présentées sans décision implicite :
 - **Option A (recommandée)** — étendre le périmètre à `editing_studio_rush_ui.rs` et `editing_studio_render_ui.rs` pour qu’ils consomment le même module de jetons. Coût : deux fichiers supplémentaires dans le diff, revue et build élargis ; bénéfice : une seule source de vérité et zéro littéral sur toute la surface Studio.
 - **Option B (périmètre littéral)** — ne modifier que les six fichiers autorisés (plus le sous-module `animation.rs` de l’un d’eux). Coût : la barre d’outils conserve ses couleurs actuelles (turquoise `#00BECA` proche, séparateurs et texte neutres) et l’aperçu garde sa palette sombre d’origine ; l’écart est mesuré et documenté comme résiduel ; l’objectif « zéro littéral dans l’écran » n’est atteint que pour les fichiers autorisés.
 
-La mise en œuvre de cette vague suit l’option B tant que l’utilisateur n’a pas approuvé A. Les captures de fidélité indiquent la barre d’outils et l’aperçu comme zones non unifiées.
+La première mise en œuvre suivait l’option B. Le 11 novembre, l’audit CapCut a retenu l’option A pour la barre de timeline : `editing_studio_rush_ui.rs` a été retouché avec les jetons et glyphes mesurés. Les panneaux de rendu mentionnés ici ne font pas partie de cette correction ciblée.
 
 ## 8. Revue des maquettes générées — code et capture de référence
 
@@ -333,7 +335,7 @@ Limites de cette revue :
 - Le harnais ne rend pas la main immédiatement après l’écriture du PNG ; les captures sont horodatées et vérifiées une par une.
 - La maquette est rendue avec Segoe UI (Windows) et Consolas pour les timecodes ; la police cible Inter n’est pas encore validée ni committée (voir [`TOKENS.md`](TOKENS.md#typographie)). Les métriques de la maquette ne préjugent donc pas du crénage egui final.
 - Les mesures de la partition ont été refaites sur les pixels bruts du baseline (contenu x 19–1901, tick `5s` à x 971, curseur à x 589) ; une première lecture visuelle sur un agrandissement ×2 avait surestimé la position du curseur. Les valeurs du §4 sont celles du balayage brut.
-- La barre d’outils de la timeline reste hors périmètre (option B du §7) : elle est peinte par `editing_studio_rush_ui.rs`, non modifié, et conserve ses couleurs actuelles.
+- Lors de la revue du 28 octobre, la barre de timeline restait hors périmètre (option B du §7). Cet écart a été traité dans la vague CapCut du 11 novembre; voir le delta de l’implémentation et les captures récentes ci-dessus.
 
 ## 10. Revue de fidélité après build
 

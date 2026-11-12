@@ -317,40 +317,40 @@
     }
   }
 
-    function applyClipEffects(sprite, clip) {
-      const effects = composition.clipEffects[clip.id] || [];
-      const signature = effects
-        .map((effect) => `${effect.id}:${effect.kind}:${effect.intensity}:${effect.enabled}`)
-        .join("|");
-      if (sprite.__tcEffectSignature === signature) return;
-      for (const oldFilter of sprite.filters || []) oldFilter.destroy?.();
-      const filters = [];
-      for (const effect of effects) {
-        if (!effect.enabled || effect.intensity <= 0) continue;
-        if (effect.kind === "grayscale") {
-          const filter = new PIXI.ColorMatrixFilter();
-          filter.grayscale(effect.intensity, false);
-          filters.push(filter);
-        } else if (effect.kind === "sepia") {
-          const filter = new PIXI.ColorMatrixFilter();
-          const identity = [...filter.matrix];
-          filter.sepia(false);
-          const sepia = [...filter.matrix];
-          filter.matrix = sepia.map((value, index) =>
-            identity[index] + (value - identity[index]) * effect.intensity,
-          );
-          filters.push(filter);
-        } else if (effect.kind === "gaussian_blur") {
-          filters.push(new PIXI.BlurFilter({
-            strength: effect.intensity * 12,
-            quality: 2,
-            kernelSize: 5,
-          }));
-        }
+  function applyClipEffects(PIXI, sprite, clip, currentComposition) {
+    const effects = currentComposition.clipEffects[clip.id] || [];
+    const signature = effects
+      .map((effect) => `${effect.id}:${effect.kind}:${effect.intensity}:${effect.enabled}`)
+      .join("|");
+    if (sprite.__tcEffectSignature === signature) return;
+    for (const oldFilter of sprite.filters || []) oldFilter.destroy?.();
+    const filters = [];
+    for (const effect of effects) {
+      if (!effect.enabled || effect.intensity <= 0) continue;
+      if (effect.kind === "grayscale") {
+        const filter = new PIXI.ColorMatrixFilter();
+        filter.grayscale(effect.intensity, false);
+        filters.push(filter);
+      } else if (effect.kind === "sepia") {
+        const filter = new PIXI.ColorMatrixFilter();
+        const identity = [...filter.matrix];
+        filter.sepia(false);
+        const sepia = [...filter.matrix];
+        filter.matrix = sepia.map((value, index) =>
+          identity[index] + (value - identity[index]) * effect.intensity,
+        );
+        filters.push(filter);
+      } else if (effect.kind === "gaussian_blur") {
+        filters.push(new PIXI.BlurFilter({
+          strength: effect.intensity * 12,
+          quality: 2,
+          kernelSize: 5,
+        }));
       }
-      sprite.filters = filters.length ? filters : null;
-      sprite.__tcEffectSignature = signature;
     }
+    sprite.filters = filters.length ? filters : null;
+    sprite.__tcEffectSignature = signature;
+  }
 
   function mediaSourceDescription(target) {
     try {
@@ -457,6 +457,8 @@
     let renderHeight = 1080;
     let textSprites = [];
     const imageSprites = new Map();
+    const imageAssetOperations = new Map();
+    const pendingImageReleases = new Map();
     const creativeMotion = global.StudioCreativeMotion?.create(
       PIXI,
       stage,
@@ -862,23 +864,60 @@
       };
     }
 
+    function imageAssetOperationKey(url) {
+      try { return new URL(url, document.baseURI).href; } catch { return String(url); }
+    }
+
+    function serializeImageAssetOperation(url, operation) {
+      // Pixi can keep a loading texture alive until unload finishes; a new load must wait in the same URL queue.
+      const key = imageAssetOperationKey(url);
+      const previous = imageAssetOperations.get(key) || Promise.resolve();
+      const current = previous.catch(() => {}).then(operation);
+      imageAssetOperations.set(key, current);
+      current.then(
+        () => { if (imageAssetOperations.get(key) === current) imageAssetOperations.delete(key); },
+        () => { if (imageAssetOperations.get(key) === current) imageAssetOperations.delete(key); },
+      );
+      return current;
+    }
+
     function clearImages(keepIds = new Set()) {
-      const releases = [];
+      const releases = new Map();
       for (const [clipId, record] of imageSprites) {
         if (keepIds.has(clipId)) continue;
         imageSprites.delete(clipId);
-        releases.push(record.promise.then(({ sprite }) => {
-          stage.removeChild(sprite);
-          sprite.destroy({ texture: false, textureSource: false });
-          return record.url;
-        }).catch(() => null));
-      }
-      Promise.all(releases).then((urls) => {
-        for (const url of new Set(urls.filter(Boolean))) {
-          if ([...imageSprites.values()].some((record) => record.url === url)) continue;
-          Promise.resolve(PIXI.Assets.unload?.(url)).catch(() => {});
+        const key = imageAssetOperationKey(record.url);
+        let release = releases.get(key);
+        if (!release) {
+          release = { url: record.url, records: [] };
+          releases.set(key, release);
         }
-      });
+        release.records.push(record);
+        pendingImageReleases.set(key, (pendingImageReleases.get(key) || 0) + 1);
+      }
+      for (const [key, release] of releases) {
+        serializeImageAssetOperation(release.url, async () => {
+          const loadedRecords = await Promise.all(release.records.map((record) =>
+            record.promise.catch(() => null),
+          ));
+          for (const loaded of loadedRecords) {
+            if (!loaded?.sprite) continue;
+            try {
+              stage.removeChild(loaded.sprite);
+              loaded.sprite.destroy({ texture: false, textureSource: false });
+            } catch {}
+          }
+          const pendingReleases = Math.max(0,
+            (pendingImageReleases.get(key) || 0) - release.records.length,
+          );
+          if (pendingReleases === 0) pendingImageReleases.delete(key);
+          else pendingImageReleases.set(key, pendingReleases);
+          const stillUsed = [...imageSprites.values()].some((activeRecord) =>
+            imageAssetOperationKey(activeRecord.url) === key,
+          );
+          if (!stillUsed && pendingReleases === 0) await PIXI.Assets.unload?.(release.url);
+        }).catch(() => {});
+      }
     }
 
     async function loadImage(clip) {
@@ -888,7 +927,10 @@
         record = null;
       }
       if (!record) {
-        const promise = PIXI.Assets.load(clip.url).then((texture) => {
+        const promise = serializeImageAssetOperation(clip.url, () => PIXI.Assets.load(clip.url)).then((texture) => {
+          if (!texture || texture.destroyed || !texture.source || texture.source.destroyed) {
+            throw new Error(`L’image du clip ${clip.id} n’a pas fourni de texture utilisable.`);
+          }
           const sprite = new PIXI.Sprite(texture);
           sprite.anchor.set(0.5, 0.5);
           sprite.visible = false;
@@ -919,7 +961,7 @@
         const { sprite } = loaded[index];
         const clip = clips[index];
         sprite.visible = true;
-        applyClipEffects(sprite, clip);
+        applyClipEffects(PIXI, sprite, clip, currentComposition);
         const base = sprite.__tcBaseTransform || { scaleX: 1, scaleY: 1 };
         applyAnimatedTransform(
           sprite,
@@ -1017,7 +1059,7 @@
 
     function updateVideoTransform(runtime, clip, timeUs) {
       if (!runtime?.sprite || !clip || !runtime.baseTransform) return;
-      applyClipEffects(runtime.sprite, clip);
+      applyClipEffects(PIXI, runtime.sprite, clip, composition);
       applyAnimatedTransform(
         runtime.sprite,
         clip,

@@ -335,7 +335,7 @@ fn serve_request(
         _ => None,
     } {
         let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: public, max-age=31536000, immutable\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
             body.len()
         );
         if stream.write_all(head.as_bytes()).is_ok() && method == "GET" {
@@ -678,6 +678,7 @@ mod tests {
             .read_to_string(&mut response)
             .expect("read motion bundle response");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("Cache-Control: no-cache\r\n"));
         assert!(response.contains("global.StudioCreativeMotion"));
         drop(server);
         let _ = fs::remove_dir_all(root);

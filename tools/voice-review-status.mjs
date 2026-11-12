@@ -31,6 +31,7 @@ async function json(response, label) {
 }
 
 async function main() {
+  throw new Error("Contrat retiré : les validations vocales se consultent dans Studio de montage → Audio → Sources.");
   const args = argsFrom(process.argv.slice(2));
   const projectId = requiredId(args.get("--project-id"), "projectId");
   const batchId = requiredId(args.get("--batch-id"), "Identifiant de batch");

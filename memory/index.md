@@ -1,8 +1,22 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-12 — [Lecteur Studio figé sur une image](2026-11-12/studio-preview-texture-lifecycle.md) : files Pixi et compteur de libérations par URL, portée des effets corrigée, scripts servis avec revalidation; 35 tests JavaScript, le test natif de route et le build debug passent. La pile CEF manque, donc la cause exacte du TypeError reste à confirmer; lecture réelle WebView2 à vérifier.
+
+- 2026-11-12 — [Contrat local de résultats audio dans Studio](2026-11-12/studio-audio-local-result-contract.md) : narration duo, reçu vérifié dans Sources, écoute complète, validation liée au montage et insertion distincte; ancien lecteur web désactivé. Le master Chevaline existant est rattaché au projet sans régénération ni insertion. Compilation native à vérifier.
+
+- 2026-11-12 — [Génération lente de la narration duo Edge TTS](2026-11-12/narration-duo-edge-tts-postmortem.md) : la narration de 2 908 mots a fini en 64 segments et 15 min 43; plusieurs `NoAudioReceived`, une coupure en courts fragments et une faute d’index ont allongé les essais. Le wrapper est ramené à une seule nouvelle tentative et la segmentation est versionnée; cause réseau exacte non isolée, résultat publié `pending`.
+
+- 2026-11-12 — [Import client du catalogue vocal TTS](2026-11-12/tools-voice-catalog-client-runtime.md) : la page Outils chargeait un module client qui utilisait `node:fs`; le catalogue JSON est maintenant importé statiquement. Import Node, contrat HTTP et capture CEF après rechargement confirment le rétablissement; le 500 historique de la sonde n’a pas été reproduit.
+
+- 2026-11-12 — [Retrait d’un skill de voix off externe](2026-11-12/voix-off-site-externe-retiree.md) : fiche locale, ressources embarquées et entrée du catalogue retirées; une migration purge les anciennes personnalisations sauvegardées. Les médias et audits de production restent conservés; aucun test ni build lancé.
+
+- 2026-11-12 — [Suppression d’un clip sur piste verrouillée](2026-11-12/suppression-clip-piste-verrouillee.md) : correction du blocage par verrou et par validation globale d’overlaps préexistants pour une suppression simple. Tests ciblés 19/19, `cargo check`, rustfmt et diff-check passent; le montage utilisateur n’a pas été touché.
+
+- 2026-11-12 — [Incidents de reçus Edge TTS](2026-11-12/edge-tts-json-receipt-truncation.md) : correction de la troncature des reçus v2 à 4 000 caractères (plafond structuré de 16 384) et du blocage du précontrôle groupé (`batchId` ignoré au profit de `requestId`); étapes corrélées, délais bornés et erreurs de worker visibles. Formatage/diff check passent; `cargo check` est bloqué par une erreur préexistante dans `skill_catalog.rs`; aucun build activé.
+
 - 2026-11-12 — [Script global synchronisé avec la timeline](2026-11-12/studio-text-script-editable-sync.md) : Script regroupe textes et narrations associées dans l’ordre chronologique; les sources préexistantes gardent leurs timecodes, tandis que les clips générés ajustent leur durée et décalent les suivants. Les pistes verrouillées sont respectées; Passages reste séparé et Whisper ne transcrit pas automatiquement les clips voix sans texte.
 
-- 2026-11-12 — [Suppression d'un clip sur piste verrouillée](2026-11-12/suppression-clip-piste-verrouillee.md) : correction du blocage par verrou et validation d'overlaps préexistants pour une suppression simple. Tests ciblés 19/19, cargo check, rustfmt et diff-check passent; le montage utilisateur n'a pas été touché.
+- 2026-11-11 — [Première interprétation rejetée de la synchronisation Texte](2026-11-11/studio-text-audio-auto-source.md) : l’approche envoyait les textes vers Passages et rendait Script en lecture seule; la fiche conserve la cause de cette erreur et renvoie vers la correction du 12 novembre.
 
 - 2026-11-11 — [Accès Google TTS et parcours audio](2026-11-11/google-tts-access-audit.md) : accès Gemini Developer testé avec une vraie synthèse, puis intégré dans Studio → Audio → Sources via une modale distincte d’Edge. Le contrôle de la narration et de l’import est protégé par projet, composition, signature et hash WAV. Node 12/12, `cargo check` et build diagnostique réussis; captures large et compacte consignées. Le clic natif, l’écoute dans la modale et l’import timeline restent à vérifier; Cloud TTS de la démo reste une API facturée distincte.
 

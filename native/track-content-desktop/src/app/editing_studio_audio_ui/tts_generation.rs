@@ -27,6 +27,7 @@ pub(super) fn render_tts_generation_modal(
     studio_bounds: egui::Rect,
 ) {
     let opened_this_frame = super::voice_generator_modal::take_opened_this_frame(ctx);
+    let reviewing_project_result = editor_ui.audio_tts_project_result.is_some();
     let mut provider = editor_ui.audio_voice_generator.provider;
     let previous_provider = provider;
 
@@ -51,6 +52,8 @@ pub(super) fn render_tts_generation_modal(
         editor_ui.audio_tts_status,
         AudioTtsStatus::Preflight | AudioTtsStatus::Generating
     );
+    let other_provider_busy =
+        super::voice_generator_modal::other_provider_is_busy(provider, editor_ui);
     let mut should_close = false;
     let mut generate_purpose = None;
     let mut should_insert = false;
@@ -119,6 +122,13 @@ pub(super) fn render_tts_generation_modal(
                                 .color(TEXT),
                         );
 
+                        if reviewing_project_result {
+                            ui.label(
+                                egui::RichText::new("Écoute et validation du rendu")
+                                    .small()
+                                    .color(TEXT_MUTED),
+                            );
+                        } else {
                         let edge_label = if super::voice_generator_modal::provider_is_busy(
                             super::AudioVoiceGeneratorProvider::EdgeTts,
                             editor_ui,
@@ -164,6 +174,7 @@ pub(super) fn render_tts_generation_modal(
                         {
                             provider = super::AudioVoiceGeneratorProvider::Gemini;
                         }
+                        }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -183,13 +194,36 @@ pub(super) fn render_tts_generation_modal(
                         super::gemini_generation::prepare_for_open(workspace, editor_ui);
                     }
 
-                    if provider == super::AudioVoiceGeneratorProvider::Gemini {
+                    if reviewing_project_result {
+                        render_project_audio_result_review(
+                            ui,
+                            ctx,
+                            workspace,
+                            editor_ui,
+                            scroll_max_height,
+                            &mut should_close,
+                            &mut should_insert,
+                        );
+                    } else if provider == super::AudioVoiceGeneratorProvider::Gemini {
                         super::gemini_generation::render_content(
                             ui,
                             ctx,
                             workspace,
                             editor_ui,
                             (max_modal_height - 140.0).max(0.0),
+                            other_provider_busy,
+                            &mut should_close,
+                        );
+                    } else {
+                    render_tts_mode_selector(ui, editor_ui, busy);
+                    if editor_ui.audio_tts_duo.enabled {
+                        render_duo_generation_panel(
+                            ui,
+                            ctx,
+                            workspace,
+                            editor_ui,
+                            scroll_max_height,
+                            busy,
                             &mut should_close,
                         );
                     } else {
@@ -215,17 +249,23 @@ pub(super) fn render_tts_generation_modal(
                             request_changed |= render_text_section(ui, editor_ui, busy);
                             ui.add_space(4.0);
                             request_changed |= render_audition_section(ui, editor_ui, busy);
-                            ui.add_space(12.0);
+                            ui.add_space(6.0);
                             request_changed |= render_voice_section(
                                 ui,
                                 &workspace.project_id,
                                 editor_ui,
                                 busy,
                             );
-                            ui.add_space(12.0);
+                            ui.add_space(6.0);
                             request_changed |= super::tts_settings::render_voice_settings(ui, editor_ui, busy);
-                            ui.add_space(12.0);
+                            ui.add_space(6.0);
                             render_status_section(ui, ctx, &workspace.project_id, editor_ui);
+                            if other_provider_busy {
+                                ui.colored_label(
+                                    WARNING,
+                                    "Google Gemini est en cours. Termine cette opération avant de lancer Edge TTS.",
+                                );
+                            }
                         });
 
                     ui.add_space(10.0);
@@ -238,11 +278,13 @@ pub(super) fn render_tts_generation_modal(
                     let project_ready = !workspace.project_id.is_empty()
                         && workspace.project_id != "desktop-global";
                     let can_generate_audition = !busy
+                        && !other_provider_busy
                         && !request_changed
                         && project_ready
                         && audition_count > 0
                         && audition_count <= 1_500;
                     let can_generate_narration = !busy
+                        && !other_provider_busy
                         && !request_changed
                         && project_ready
                         && narration_count > 0
@@ -385,6 +427,7 @@ pub(super) fn render_tts_generation_modal(
                         }
                     }
                     }
+                    }
                 });
         });
 
@@ -423,6 +466,8 @@ pub(super) fn render_tts_generation_modal(
         editor_ui.audio_tts_purpose = purpose.to_owned();
         editor_ui.audio_tts_result_purpose = purpose.to_owned();
         editor_ui.audio_tts_project_id = workspace.project_id.clone();
+        editor_ui.audio_tts_composition_id.clear();
+        editor_ui.audio_tts_project_result = None;
         editor_ui.audio_tts_request_text = if purpose == "audition" {
             editor_ui.resolved_audio_tts_test_excerpt()
         } else {
@@ -480,6 +525,574 @@ fn render_workflow_section(
             inserted,
         );
     });
+}
+
+fn render_tts_mode_selector(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState, busy: bool) {
+    let locked = busy
+        || editor_ui.audio_tts_duo.active
+        || editor_ui.audio_tts_duo.pending_result_request_id.is_some();
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Mode").small().color(TEXT_MUTED));
+        let single = ui.add_enabled(
+            !locked,
+            egui::Button::selectable(!editor_ui.audio_tts_duo.enabled, "Voix unique"),
+        );
+        let duo = ui.add_enabled(
+            !locked,
+            egui::Button::selectable(editor_ui.audio_tts_duo.enabled, "Duo"),
+        );
+        let next = if single.clicked() {
+            Some(false)
+        } else if duo.clicked() {
+            Some(true)
+        } else {
+            None
+        };
+        if let Some(enabled) = next
+            && editor_ui.audio_tts_duo.enabled != enabled
+        {
+            invalidate_tts_result(editor_ui, true);
+            editor_ui.audio_tts_duo.enabled = enabled;
+            editor_ui.audio_tts_error = None;
+            editor_ui.audio_tts_notice = None;
+        }
+    });
+    ui.add_space(8.0);
+}
+
+fn render_duo_generation_panel(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    max_height: f32,
+    busy: bool,
+    should_close: &mut bool,
+) {
+    poll_duo_manifest_picker(ctx, editor_ui, &workspace.project_id);
+    egui::ScrollArea::vertical()
+        .id_salt("audio-tts-duo-scroll")
+        .max_height(max_height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Narration à deux voix")
+                    .strong()
+                    .size(TEXT_PANEL_TITLE)
+                    .color(TEXT),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Les rôles et leurs voix viennent du manifeste du projet. Le script source reste inchangé.",
+                )
+                .small()
+                .color(TEXT_MUTED),
+            );
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("Manifeste du duo").strong().color(TEXT));
+            ui.horizontal(|ui| {
+                let path = if editor_ui.audio_tts_duo.manifest_path.is_empty() {
+                    "Choisis un JSON sous production/ du projet actif".to_owned()
+                } else {
+                    editor_ui.audio_tts_duo.manifest_path.clone()
+                };
+                ui.add_sized(
+                    [ui.available_width() - 118.0, 30.0],
+                    egui::Label::new(egui::RichText::new(path).small().color(TEXT_MUTED))
+                        .truncate(),
+                );
+                let picking = editor_ui.audio_tts_duo.manifest_picker_rx.is_some();
+                if ui
+                    .add_enabled(!picking && !busy, egui::Button::new("Parcourir…"))
+                    .clicked()
+                {
+                    start_duo_manifest_picker(ctx, editor_ui);
+                }
+                if picking {
+                    ui.spinner();
+                }
+            });
+            ui.add_space(8.0);
+            if editor_ui.audio_tts_duo.role_summary.is_empty() {
+                ui.label(
+                    egui::RichText::new("Le manifeste doit déclarer deux rôles dans le projet actif.")
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            } else {
+                egui::Frame::new()
+                    .fill(PANEL_RAISED)
+                    .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                    .corner_radius(RADIUS_CONTROL)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Rôles déclarés")
+                                .small()
+                                .strong()
+                                .color(TEXT_MUTED),
+                        );
+                        for role in &editor_ui.audio_tts_duo.role_summary {
+                            ui.label(egui::RichText::new(role).small().color(TEXT));
+                        }
+                    });
+            }
+            if editor_ui.audio_tts_duo.active {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.colored_label(ACCENT, "Génération du duo Edge TTS… Le rendu sera repris dans Sources.");
+                });
+            }
+            if editor_ui.audio_tts_duo.pending_result_request_id.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(egui::RichText::new("Vérification du reçu local avant ouverture de l’écoute…").small().color(TEXT_MUTED));
+                });
+            }
+            if let Some(error) = &editor_ui.audio_tts_error {
+                ui.colored_label(ERROR, error);
+            }
+            if let Some(notice) = &editor_ui.audio_tts_notice {
+                ui.colored_label(COMMENT_RESOLVED, notice);
+            }
+        });
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(8.0);
+    let project_ready =
+        !workspace.project_id.is_empty() && workspace.project_id != "desktop-global";
+    let can_generate = project_ready
+        && !editor_ui.audio_tts_duo.manifest_path.is_empty()
+        && !busy
+        && !editor_ui.audio_tts_duo.active
+        && editor_ui.audio_tts_duo.pending_result_request_id.is_none();
+    ui.horizontal(|ui| {
+        if ui.button("Fermer").clicked() {
+            *should_close = true;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = egui::RichText::new("Générer le duo")
+                .strong()
+                .color(if can_generate {
+                    ON_ACCENT
+                } else {
+                    TEXT_DISABLED
+                });
+            let button = if can_generate {
+                egui::Button::new(label).fill(ACCENT)
+            } else {
+                egui::Button::new(label)
+            };
+            if ui.add_enabled(can_generate, button).clicked() {
+                editor_ui.audio_tts_duo.start_requested = true;
+            }
+        });
+    });
+    if !project_ready {
+        ui.colored_label(
+            WARNING,
+            "Sélectionne un projet Studio avant de lancer le duo.",
+        );
+    }
+}
+
+fn start_duo_manifest_picker(ctx: &egui::Context, editor_ui: &mut EditingStudioUiState) {
+    let picker = rfd::AsyncFileDialog::new()
+        .set_title("Choisir le manifeste de narration duo")
+        .add_filter("Manifeste JSON", &["json"])
+        .pick_file();
+    let future = async move { picker.await.map(|file| file.path().to_path_buf()) };
+    match super::super::media_viewer_ui::spawn_ui_future(
+        ctx.clone(),
+        "studio-audio-duo-manifest-picker",
+        future,
+    ) {
+        Ok(receiver) => editor_ui.audio_tts_duo.manifest_picker_rx = Some(receiver),
+        Err(error) => editor_ui.audio_tts_error = Some(error),
+    }
+}
+
+fn poll_duo_manifest_picker(
+    ctx: &egui::Context,
+    editor_ui: &mut EditingStudioUiState,
+    project_id: &str,
+) {
+    let received = editor_ui
+        .audio_tts_duo
+        .manifest_picker_rx
+        .as_ref()
+        .map(Receiver::try_recv);
+    match received {
+        Some(Ok(Some(path))) => {
+            editor_ui.audio_tts_duo.manifest_picker_rx = None;
+            match validate_project_duo_manifest(project_id, &path) {
+                Ok((canonical_path, roles)) => {
+                    editor_ui.audio_tts_duo.manifest_path =
+                        canonical_path.to_string_lossy().into_owned();
+                    editor_ui.audio_tts_duo.role_summary = roles;
+                    editor_ui.audio_tts_error = None;
+                }
+                Err(error) => editor_ui.audio_tts_error = Some(error),
+            }
+        }
+        Some(Ok(None)) => editor_ui.audio_tts_duo.manifest_picker_rx = None,
+        Some(Err(TryRecvError::Disconnected)) => {
+            editor_ui.audio_tts_duo.manifest_picker_rx = None;
+            editor_ui.audio_tts_error =
+                Some("La fenêtre de choix du manifeste s’est arrêtée.".to_owned());
+        }
+        Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(Duration::from_millis(100)),
+        None => {}
+    }
+}
+
+fn validate_project_duo_manifest(
+    project_id: &str,
+    selected_path: &std::path::Path,
+) -> Result<(PathBuf, Vec<String>), String> {
+    let projects = crate::project_registry_sync::read_canonical_projects(&[])?;
+    let project = projects
+        .into_iter()
+        .find(|project| project.project_id == project_id && !project.archived)
+        .ok_or_else(|| "Le projet actif est absent du registre canonique.".to_owned())?;
+    let root = crate::project_root::discover_canonical_project_root()?;
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let project_folder = root.join(&project.folder_id);
+    let folder_metadata = std::fs::symlink_metadata(&project_folder)
+        .map_err(|error| format!("Dossier du projet indisponible : {error}"))?;
+    if folder_metadata.file_type().is_symlink() || !folder_metadata.is_dir() {
+        return Err("Le dossier du projet doit être un dossier local régulier.".to_owned());
+    }
+    let project_folder = project_folder
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !project_folder.starts_with(&root) {
+        return Err("Le dossier du projet sort du registre canonique.".to_owned());
+    }
+    let metadata = std::fs::symlink_metadata(selected_path)
+        .map_err(|error| format!("Manifeste inaccessible : {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 128 * 1024 {
+        return Err(
+            "Le manifeste doit être un fichier JSON régulier de 128 Ko maximum.".to_owned(),
+        );
+    }
+    let manifest_path = selected_path
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let production = project_folder
+        .join("production")
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if manifest_path.parent() != Some(production.as_path())
+        || !manifest_path.starts_with(&project_folder)
+        || manifest_path.extension().and_then(std::ffi::OsStr::to_str) != Some("json")
+    {
+        return Err(
+            "Choisis un manifeste JSON directement dans production/ du projet actif.".to_owned(),
+        );
+    }
+    let bytes = std::fs::read(&manifest_path)
+        .map_err(|error| format!("Lecture du manifeste impossible : {error}"))?;
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Le JSON du manifeste est invalide : {error}"))?;
+    if manifest
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        != Some(1)
+        || manifest
+            .get("project_folder_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(project.folder_id.as_str())
+        || manifest
+            .get("project_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(project_id)
+    {
+        return Err("Le manifeste ne correspond pas à l’identité du projet actif.".to_owned());
+    }
+    let source_script = manifest
+        .get("source_script")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| {
+            std::path::Path::new(value)
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                == Some(*value)
+                && value.ends_with(".txt")
+        })
+        .ok_or_else(|| {
+            "Le manifeste doit désigner un script .txt du dossier production/.".to_owned()
+        })?;
+    let source = production.join(source_script);
+    let source_metadata = std::fs::symlink_metadata(&source)
+        .map_err(|error| format!("Script source indisponible : {error}"))?;
+    if source_metadata.file_type().is_symlink() || !source_metadata.is_file() {
+        return Err("Le script source doit être un fichier local régulier.".to_owned());
+    }
+    let roles = manifest
+        .get("roles")
+        .and_then(serde_json::Value::as_array)
+        .filter(|roles| roles.len() == 2)
+        .ok_or_else(|| "Le manifeste doit déclarer exactement deux rôles.".to_owned())?;
+    let mut speakers = std::collections::BTreeSet::new();
+    let mut summary = Vec::with_capacity(2);
+    for role in roles {
+        let speaker_number = role
+            .get("speakerNumber")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| "Un rôle n’a pas de numéro de locuteur valide.".to_owned())?;
+        if !matches!(speaker_number, 1 | 2) || !speakers.insert(speaker_number) {
+            return Err(
+                "Les rôles doivent déclarer les locuteurs 1 et 2 une seule fois.".to_owned(),
+            );
+        }
+        let speaker = role
+            .get("speakerLabel")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "Un rôle n’a pas de nom de locuteur.".to_owned())?;
+        let voice = role
+            .get("voiceLabel")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "Un rôle n’a pas de voix déclarée.".to_owned())?;
+        let profile = role
+            .get("profile")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| matches!(*value, "natural" | "warm" | "clear" | "dynamic"))
+            .ok_or_else(|| "Un profil vocal du manifeste n’est pas autorisé.".to_owned())?;
+        summary.push((
+            speaker_number,
+            format!("{speaker} · {voice} · {}", profile_label(profile)),
+        ));
+    }
+    summary.sort_by_key(|(speaker_number, _)| *speaker_number);
+    Ok((
+        manifest_path,
+        summary.into_iter().map(|(_, line)| line).collect(),
+    ))
+}
+
+fn profile_label(profile: &str) -> &'static str {
+    match profile {
+        "natural" => "naturel",
+        "warm" => "chaleureux",
+        "clear" => "clair",
+        "dynamic" => "dynamique",
+        _ => "inconnu",
+    }
+}
+
+fn render_project_audio_result_review(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    max_height: f32,
+    should_close: &mut bool,
+    should_insert: &mut bool,
+) {
+    let Some(result) = editor_ui.audio_tts_project_result.clone() else {
+        return;
+    };
+    egui::ScrollArea::vertical()
+        .id_salt("studio-project-audio-result-review")
+        .max_height(max_height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(&result.title)
+                    .strong()
+                    .size(TEXT_PANEL_TITLE)
+                    .color(TEXT),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} · {} répliques · {} mots",
+                    format_duration(result.audio.duration_seconds),
+                    result.turn_count,
+                    result.text_audit.word_count,
+                ))
+                .small()
+                .color(TEXT_MUTED),
+            );
+            let voice_summary = result
+                .voices
+                .iter()
+                .map(|voice| format!("{} · {}", voice.speaker_label, voice.voice_label))
+                .collect::<Vec<_>>()
+                .join("  +  ");
+            ui.label(egui::RichText::new(voice_summary).small().color(TEXT_MUTED));
+            ui.add_space(8.0);
+            let current_composition_id = workspace
+                .composition
+                .active
+                .as_ref()
+                .filter(|composition| composition.project_id == workspace.project_id)
+                .map(|composition| composition.composition_id.as_str());
+            let same_composition = editor_ui.audio_tts_project_id == workspace.project_id
+                && current_composition_id == Some(editor_ui.audio_tts_composition_id.as_str());
+            if !same_composition {
+                ui.colored_label(
+                    WARNING,
+                    "Le projet ou le montage actif a changé. Ferme cette fenêtre et rouvre le rendu depuis Sources.",
+                );
+            }
+            if result.word_timing_status != "complete" {
+                ui.colored_label(
+                    WARNING,
+                    result.word_timing_warning.as_deref().unwrap_or(
+                        "Le minutage mot à mot est incomplet; le SRT synchronisé par réplique reste disponible.",
+                    ),
+                );
+            } else {
+                ui.label(
+                    egui::RichText::new("Le SRT mot à mot est disponible.")
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            }
+            ui.label(
+                egui::RichText::new("SRT par réplique conservé avec le rendu.")
+                    .small()
+                    .color(TEXT_MUTED),
+            );
+
+            egui::Frame::new()
+                .fill(INPUT_BG)
+                .stroke(egui::Stroke::new(1.0, SEPARATOR))
+                .corner_radius(RADIUS_CONTROL)
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    verified_line(
+                        ui,
+                        &format!(
+                            "MP3 vérifié · {:.1} min",
+                            result.audio.duration_seconds / 60.0
+                        ),
+                    );
+                    render_preview_controls(ui, ctx, editor_ui);
+                    let already_inserted = project_audio_result_is_in_composition(
+                        workspace,
+                        &result,
+                        &editor_ui.audio_tts_composition_id,
+                    );
+                    let approved = editor_ui.audio_tts_result_approved
+                        && result.review_status.as_deref() == Some("approved")
+                        && result.review_composition_id.as_deref()
+                            == Some(editor_ui.audio_tts_composition_id.as_str());
+                    let can_approve = same_composition && editor_ui.audio_tts_can_be_approved();
+                    let mut approval_requested = false;
+                    ui.horizontal(|ui| {
+                        let label = if already_inserted {
+                            "Déjà inséré dans ce montage"
+                        } else {
+                            "Valider le rendu"
+                        };
+                        if validate_listened_button(
+                            ui,
+                            approved || already_inserted || can_approve,
+                            approved || already_inserted,
+                            label,
+                        )
+                        .clicked()
+                        {
+                            approval_requested = true;
+                        }
+                        render_volume_control(ui, editor_ui);
+                    });
+                    if approval_requested && can_approve && !already_inserted {
+                        editor_ui.audio_tts_approve_requested = true;
+                        ctx.request_repaint();
+                    }
+                    if !approved && !already_inserted && !can_approve {
+                        ui.label(
+                            egui::RichText::new("La validation s’active après l’écoute complète du MP3.")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                    }
+                    if already_inserted {
+                        verified_line(ui, "Ce rendu est déjà présent dans ce montage.");
+                    }
+                });
+
+            if let Some(notice) = &editor_ui.audio_tts_notice {
+                ui.colored_label(COMMENT_RESOLVED, notice);
+            }
+            if let Some(error) = &editor_ui.audio_tts_error {
+                ui.colored_label(ERROR, error);
+            }
+            if let Some(error) = &editor_ui.audio_tts_preview_error {
+                ui.colored_label(ERROR, error);
+            }
+
+            let track_available = workspace.composition.active.as_ref().is_some_and(|composition| {
+                composition.tracks.iter().any(|track| {
+                    super::is_voice_track_name(&track.name) && !track.locked
+                })
+            });
+            let approved_for_this_composition = editor_ui.audio_tts_result_approved
+                && result.review_status.as_deref() == Some("approved")
+                && result.review_composition_id.as_deref()
+                    == Some(editor_ui.audio_tts_composition_id.as_str());
+            let already_inserted = project_audio_result_is_in_composition(
+                workspace,
+                &result,
+                &editor_ui.audio_tts_composition_id,
+            );
+            let can_insert = same_composition
+                && approved_for_this_composition
+                && !already_inserted
+                && track_available
+                && editor_ui.audio_tts_status == AudioTtsStatus::Ready;
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Fermer").clicked() {
+                    *should_close = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = egui::RichText::new("Insérer dans la timeline")
+                        .strong()
+                        .color(if can_insert { ON_ACCENT } else { TEXT_DISABLED });
+                    let button = if can_insert {
+                        egui::Button::new(label).fill(ACCENT)
+                    } else {
+                        egui::Button::new(label)
+                    };
+                    if ui.add_enabled(can_insert, button).clicked() {
+                        *should_insert = true;
+                    }
+                });
+            });
+            if approved_for_this_composition && !track_available && !already_inserted {
+                ui.colored_label(WARNING, "Déverrouille ou ajoute une piste Voix pour insérer ce rendu.");
+            }
+        });
+}
+
+fn project_audio_result_is_in_composition(
+    workspace: &StudioWorkspace,
+    result: &crate::editing_studio::ProjectAudioResult,
+    composition_id: &str,
+) -> bool {
+    workspace
+        .composition
+        .active
+        .as_ref()
+        .filter(|composition| {
+            composition.project_id == workspace.project_id
+                && composition.composition_id == composition_id
+        })
+        .is_some_and(|composition| {
+            super::project_audio_clip_id(composition, &result.audio.sha256).is_some()
+        })
+}
+
+fn format_duration(duration_seconds: f64) -> String {
+    let total = duration_seconds.max(0.0).round() as u64;
+    format!("{} min {:02} s", total / 60, total % 60)
 }
 
 fn render_workflow_step(
@@ -1189,6 +1802,8 @@ pub(super) fn invalidate_tts_result(editor_ui: &mut EditingStudioUiState, forget
     editor_ui.audio_tts_result_receipt = None;
     editor_ui.audio_tts_result_approved = false;
     editor_ui.audio_tts_inserted_clip_id = None;
+    editor_ui.audio_tts_project_result = None;
+    editor_ui.audio_tts_composition_id.clear();
     editor_ui.audio_tts_error = None;
     editor_ui.audio_tts_notice =
         Some("La demande a changé. Génère un nouvel audio pour continuer.".to_owned());

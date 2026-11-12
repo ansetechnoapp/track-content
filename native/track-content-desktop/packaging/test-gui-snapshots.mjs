@@ -17,7 +17,9 @@ const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition", "creative", "missing-media", "script-visuals", "script-source"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, script-visuals ou script-source.");
+if (!["empty", "review", "composition", "creative", "missing-media", "script-visuals", "script-source", "audio-sources"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, script-visuals, script-source ou audio-sources.");
+const voiceGeneratorProvider = process.env.TRACK_GUI_VOICE_GENERATOR_PROVIDER;
+if (voiceGeneratorProvider && !["edge_tts", "gemini"].includes(voiceGeneratorProvider)) throw new Error("Moteurs de voix diagnostiques pris en charge : edge_tts ou gemini.");
 const scriptSourceScenario = process.env.TRACK_GUI_SCRIPT_SOURCE_SCENARIO;
 if (scriptSourceScenario && !["empty", "states", "tiny", "stress", "endpoint"].includes(scriptSourceScenario)) throw new Error("Scénarios Script source : empty, states, tiny, stress ou endpoint.");
 const scriptSourceWidth = process.env.TRACK_GUI_SCRIPT_SOURCE_WIDTH;
@@ -26,6 +28,7 @@ if (scriptSourceWidth && (studioFixture !== "script-source" || values.get("--sur
 if (studioFixture === "missing-media" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture missing-media exige --surface editing-studio-montage-video.");
 if (studioFixture === "script-visuals" && !["editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-script-visuals-research"].includes(values.get("--surface"))) throw new Error("La fixture script-visuals exige une surface Visuels du script.");
 if (studioFixture === "script-source" && !["editing-studio-text-audio", "editing-studio-text-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture script-source exige une surface Texte & audio.");
+if (studioFixture === "audio-sources" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-sources exige une surface Audio.");
 if (![executable, outputDir, cwd].every((value) => value && path.isAbsolute(value))) throw new Error("Trois chemins absolus sont requis.");
 const projectTitle = values.get("--project-title")?.trim() || "Diagnostic natif — fixture synthétique";
 if (projectTitle.length > 200 || /[\r\n\u0000-\u001f]/u.test(projectTitle)) throw new Error("Le titre du projet doit tenir sur une ligne et faire 200 caractères au plus.");
@@ -53,6 +56,8 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
 ].join("\n"), "utf8");
 const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
+  ...(studioFixture === "audio-sources" ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" } : {}),
+  ...(voiceGeneratorProvider ? { TRACK_GUI_VOICE_GENERATOR_PROVIDER: voiceGeneratorProvider } : {}),
   ...(studioFixture === "script-source" || process.env.TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT === "1" ? { TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT: "1" } : {}),
   ...(process.env.TRACK_GUI_SCRIPT_SOURCE_COMPACT === "1" ? { TRACK_GUI_SCRIPT_SOURCE_COMPACT: "1" } : {}),
   ...(studioFixture === "script-source" && scriptSourceScenario ? { TRACK_GUI_SCRIPT_SOURCE_SCENARIO: scriptSourceScenario } : {}),
@@ -84,9 +89,9 @@ surfaces.push("editing-studio-video", "editing-studio-montage-video", "editing-s
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";
-const supportedSizes = new Map([["980x680", [980, 680]], ["980x780", [980, 780]], ["1280x820", [1280, 820]], ["1600x1000", [1600, 1000]], ["1920x1028", [1920, 1028]], ["1920x1058", [1920, 1058]], ["1920x1080", [1920, 1080]]]);
+const supportedSizes = new Map([["980x680", [980, 680]], ["980x780", [980, 780]], ["1280x720", [1280, 720]], ["1280x820", [1280, 820]], ["1439x900", [1439, 900]], ["1440x900", [1440, 900]], ["1463x900", [1463, 900]], ["1464x900", [1464, 900]], ["1600x1000", [1600, 1000]], ["1920x1028", [1920, 1028]], ["1920x1058", [1920, 1058]], ["1920x1080", [1920, 1080]]]);
 const [width, height] = supportedSizes.get(requestedSize) || [];
-if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 980x780, 1280x820, 1600x1000, 1920x1028, 1920x1058 ou 1920x1080 points egui.");
+if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 980x780, 1280x720, 1280x820, 1439x900, 1440x900, 1463x900, 1464x900, 1600x1000, 1920x1028, 1920x1058 ou 1920x1080 points egui.");
 const projectState = values.get("--project-state") || "active";
 if (!["active", "empty"].includes(projectState)) throw new Error("États projet pris en charge : active ou empty.");
 const selectedClipKindOverride = process.env.TRACK_GUI_STUDIO_SELECTED_KIND || null;

@@ -1,0 +1,1151 @@
+{
+  "format": "track-content-timeline-placement-v1",
+  "schema_version": 1,
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "composition_id": "de77dfcf-61b8-49c2-9d62-4d0d590c64fd",
+  "composition_revision": 170,
+  "composition_name": "Montage sans titre",
+  "fps_num": 60,
+  "fps_den": 1,
+  "duration_us": 942969917,
+  "audio": {
+    "clip_id": "6477ae84-fcb6-4793-b3d4-6abe787001c0",
+    "track_id": "track-878af97f-4138-43be-af1d-74dd307e0b6b",
+    "asset_id": "42f8e4aa-ba89-4cb4-af09-9ce322ba04e5",
+    "start_us": 0,
+    "duration_us": 942969917
+  },
+  "visual": {
+    "track_id": "chevaline-broll",
+    "video": {
+      "clip_id": "30602007-5a2c-423f-b41e-2d0bea224bc2",
+      "source": {
+        "title": "Vidéo Pixabay 305242",
+        "creator": "tham_ms",
+        "local_file": "pixabay-vallee-305242.mp4",
+        "provider": "pixabay",
+        "source_url": "https://pixabay.com/videos/id-305242/"
+      },
+      "media_id": "pixabay-vallee-305242",
+      "duration_us": 12700000,
+      "start_us": 0
+    },
+    "images": [
+      {
+        "clip_id": "89ce9bc0-9c1c-474a-961e-0a2b49c11777",
+        "shot_id": "shot-001",
+        "media_id": "pixabay-route-7476477",
+        "cue": 1,
+        "part": 1,
+        "start_us": 12700000,
+        "end_us": 34661000,
+        "duration_us": 21961000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "cfaab70d-4e7b-4133-b3f5-28bca19e1145",
+        "shot_id": "shot-002",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 2,
+        "part": 1,
+        "start_us": 34661000,
+        "end_us": 52029000,
+        "duration_us": 17368000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "84e9d68d-41d1-4b04-9058-00b5a95a6c52",
+        "shot_id": "shot-003",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 3,
+        "part": 1,
+        "start_us": 52029000,
+        "end_us": 69971333,
+        "duration_us": 17942333,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "fd618a10-fcf4-4415-8248-8fbc5e79c115",
+        "shot_id": "shot-004",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 3,
+        "part": 2,
+        "start_us": 69971333,
+        "end_us": 87913667,
+        "duration_us": 17942334,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "3f4fa09b-7b70-4cd4-a4a5-d597c7a5a054",
+        "shot_id": "shot-005",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 3,
+        "part": 3,
+        "start_us": 87913667,
+        "end_us": 105856000,
+        "duration_us": 17942333,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "09c6af71-87ed-4bcb-a400-08b409f2c357",
+        "shot_id": "shot-006",
+        "media_id": "pixabay-route-7476477",
+        "cue": 4,
+        "part": 1,
+        "start_us": 105856000,
+        "end_us": 111791000,
+        "duration_us": 5935000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "24fbc730-26bd-49fa-b7b7-c0450c7948c0",
+        "shot_id": "shot-007",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 5,
+        "part": 1,
+        "start_us": 111791000,
+        "end_us": 132757500,
+        "duration_us": 20966500,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "74a65e1c-6898-479d-b167-468178db9daa",
+        "shot_id": "shot-008",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 5,
+        "part": 2,
+        "start_us": 132757500,
+        "end_us": 153724000,
+        "duration_us": 20966500,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "abc7662c-dfdf-421c-b61a-5b82182e936a",
+        "shot_id": "shot-009",
+        "media_id": "pixabay-route-7476477",
+        "cue": 6,
+        "part": 1,
+        "start_us": 153724000,
+        "end_us": 173522000,
+        "duration_us": 19798000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "f6dcf0d7-4cd2-4454-b0f2-6562dae90250",
+        "shot_id": "shot-010",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 7,
+        "part": 1,
+        "start_us": 173522000,
+        "end_us": 185351000,
+        "duration_us": 11829000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "4d3cec0e-18d0-438a-8f20-658f74fe491e",
+        "shot_id": "shot-011",
+        "media_id": "pixabay-route-7476477",
+        "cue": 8,
+        "part": 1,
+        "start_us": 185351000,
+        "end_us": 202135000,
+        "duration_us": 16784000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "9d97be47-775d-4438-98f1-09049adc3e89",
+        "shot_id": "shot-012",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 9,
+        "part": 1,
+        "start_us": 202135000,
+        "end_us": 216552000,
+        "duration_us": 14417000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "88588796-10f3-4e8a-8cb7-b6a5243e42fb",
+        "shot_id": "shot-013",
+        "media_id": "pixabay-route-7476477",
+        "cue": 10,
+        "part": 1,
+        "start_us": 216552000,
+        "end_us": 228165000,
+        "duration_us": 11613000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "458c4e3b-3b73-4980-b1cc-2f071995fca4",
+        "shot_id": "shot-014",
+        "media_id": "pixabay-route-7476477",
+        "cue": 11,
+        "part": 1,
+        "start_us": 228165000,
+        "end_us": 247388500,
+        "duration_us": 19223500,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "68840ba7-4939-4fe3-9f90-93bb072c2146",
+        "shot_id": "shot-015",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 11,
+        "part": 2,
+        "start_us": 247388500,
+        "end_us": 266612000,
+        "duration_us": 19223500,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "fe644a3e-b7af-4e00-ba9c-56cdf5224795",
+        "shot_id": "shot-016",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 12,
+        "part": 1,
+        "start_us": 266612000,
+        "end_us": 279056000,
+        "duration_us": 12444000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "c1e577b4-41cf-4640-ab92-95fd04bc8d03",
+        "shot_id": "shot-017",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 12,
+        "part": 2,
+        "start_us": 279056000,
+        "end_us": 291500000,
+        "duration_us": 12444000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "3922d316-7183-4de9-88be-294e4d8905d8",
+        "shot_id": "shot-018",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 13,
+        "part": 1,
+        "start_us": 291500000,
+        "end_us": 296800000,
+        "duration_us": 5300000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "eeaf3010-c48c-41f4-b0b3-752f3d95bd63",
+        "shot_id": "shot-019",
+        "media_id": "pixabay-route-7476477",
+        "cue": 14,
+        "part": 1,
+        "start_us": 296800000,
+        "end_us": 311107000,
+        "duration_us": 14307000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "0e03227a-f7e1-4c72-a90a-c88bf835576a",
+        "shot_id": "shot-020",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 15,
+        "part": 1,
+        "start_us": 311107000,
+        "end_us": 316696000,
+        "duration_us": 5589000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "a13029b8-f66b-4d18-af77-45208c30b309",
+        "shot_id": "shot-021",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 16,
+        "part": 1,
+        "start_us": 316696000,
+        "end_us": 325500000,
+        "duration_us": 8804000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "d7a90b1f-b83a-4c1d-b283-57898e05f135",
+        "shot_id": "shot-022",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 17,
+        "part": 1,
+        "start_us": 325500000,
+        "end_us": 347327000,
+        "duration_us": 21827000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "3b0097fd-cc65-4036-b2f8-a29acb205d06",
+        "shot_id": "shot-023",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 18,
+        "part": 1,
+        "start_us": 347327000,
+        "end_us": 358624000,
+        "duration_us": 11297000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "efbde828-27bc-496e-bf38-01c0b004757f",
+        "shot_id": "shot-024",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 19,
+        "part": 1,
+        "start_us": 358624000,
+        "end_us": 364893000,
+        "duration_us": 6269000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "67b803fc-3e80-44dc-a48e-c5a4983406fd",
+        "shot_id": "shot-025",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 20,
+        "part": 1,
+        "start_us": 364893000,
+        "end_us": 381270000,
+        "duration_us": 16377000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "d96e7086-9021-42f3-925f-54cf1fdaa659",
+        "shot_id": "shot-026",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 21,
+        "part": 1,
+        "start_us": 381270000,
+        "end_us": 396330667,
+        "duration_us": 15060667,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "fe56b883-0dc2-4411-b026-20ec33e11c5c",
+        "shot_id": "shot-027",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 21,
+        "part": 2,
+        "start_us": 396330667,
+        "end_us": 411391333,
+        "duration_us": 15060666,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "4425eea6-b67f-451e-b8a5-b18ca062b9cb",
+        "shot_id": "shot-028",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 21,
+        "part": 3,
+        "start_us": 411391333,
+        "end_us": 426452000,
+        "duration_us": 15060667,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "28ab7b3f-e1f1-474b-8b39-c1dd00bf00c6",
+        "shot_id": "shot-029",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 22,
+        "part": 1,
+        "start_us": 426452000,
+        "end_us": 436212000,
+        "duration_us": 9760000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "3bd6d301-fc4d-455e-892f-e6eee22a1691",
+        "shot_id": "shot-030",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 23,
+        "part": 1,
+        "start_us": 436212000,
+        "end_us": 450544500,
+        "duration_us": 14332500,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "8097ee51-2541-48a6-b92a-7a6945863dee",
+        "shot_id": "shot-031",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 23,
+        "part": 2,
+        "start_us": 450544500,
+        "end_us": 464877000,
+        "duration_us": 14332500,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "5ec0ed15-7508-4403-871a-b0e3ed365d3d",
+        "shot_id": "shot-032",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 24,
+        "part": 1,
+        "start_us": 464877000,
+        "end_us": 478822000,
+        "duration_us": 13945000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "8190f8c4-8af4-4167-ad69-5f2a95d13823",
+        "shot_id": "shot-033",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 25,
+        "part": 1,
+        "start_us": 478822000,
+        "end_us": 495029000,
+        "duration_us": 16207000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "085c4475-4886-4210-9dba-eaa83939dfa1",
+        "shot_id": "shot-034",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 26,
+        "part": 1,
+        "start_us": 495029000,
+        "end_us": 503641000,
+        "duration_us": 8612000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "01b331f1-1a5a-4f9d-99a7-47802b75325f",
+        "shot_id": "shot-035",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 27,
+        "part": 1,
+        "start_us": 503641000,
+        "end_us": 521233000,
+        "duration_us": 17592000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "0dbe84e4-9291-4913-a1e3-f002e4869e0c",
+        "shot_id": "shot-036",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 28,
+        "part": 1,
+        "start_us": 521233000,
+        "end_us": 530919000,
+        "duration_us": 9686000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "0a1121bc-a926-44b5-8c7d-aaa70c8d96de",
+        "shot_id": "shot-037",
+        "media_id": "pixabay-route-7476477",
+        "cue": 29,
+        "part": 1,
+        "start_us": 530919000,
+        "end_us": 541243000,
+        "duration_us": 10324000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "b73d5845-5fb4-4c64-a96d-d9264abd7724",
+        "shot_id": "shot-038",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 30,
+        "part": 1,
+        "start_us": 541243000,
+        "end_us": 557332000,
+        "duration_us": 16089000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "2ddc00fc-e238-4ae4-be24-ab9293e28c78",
+        "shot_id": "shot-039",
+        "media_id": "pixabay-route-7476477",
+        "cue": 31,
+        "part": 1,
+        "start_us": 557332000,
+        "end_us": 577914000,
+        "duration_us": 20582000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "49c72438-3e14-42a9-b790-23b086eef644",
+        "shot_id": "shot-040",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 32,
+        "part": 1,
+        "start_us": 577914000,
+        "end_us": 589454000,
+        "duration_us": 11540000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "20b2c11a-4d47-4308-9f3d-539569028b6c",
+        "shot_id": "shot-041",
+        "media_id": "pixabay-route-7476477",
+        "cue": 33,
+        "part": 1,
+        "start_us": 589454000,
+        "end_us": 602450000,
+        "duration_us": 12996000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "e3b0ce66-34f5-44c7-898d-599321960d23",
+        "shot_id": "shot-042",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 34,
+        "part": 1,
+        "start_us": 602450000,
+        "end_us": 617052000,
+        "duration_us": 14602000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "3883f335-dee4-458f-94eb-6acc6b85e08b",
+        "shot_id": "shot-043",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 35,
+        "part": 1,
+        "start_us": 617052000,
+        "end_us": 624484000,
+        "duration_us": 7432000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "236ca149-b751-45ee-8ec9-7628215edc14",
+        "shot_id": "shot-044",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 36,
+        "part": 1,
+        "start_us": 624484000,
+        "end_us": 641390000,
+        "duration_us": 16906000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "673b8207-c053-4d3c-b9e8-0614858e0105",
+        "shot_id": "shot-045",
+        "media_id": "pixabay-route-7476477",
+        "cue": 37,
+        "part": 1,
+        "start_us": 641390000,
+        "end_us": 650925000,
+        "duration_us": 9535000,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "e9966780-1a7a-4176-8cbc-07ceba5d41c0",
+        "shot_id": "shot-046",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 38,
+        "part": 1,
+        "start_us": 650925000,
+        "end_us": 665366000,
+        "duration_us": 14441000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "15d7e59f-3e18-4366-b35c-fa8859e3394e",
+        "shot_id": "shot-047",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 39,
+        "part": 1,
+        "start_us": 665366000,
+        "end_us": 680986500,
+        "duration_us": 15620500,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "64eda7b2-eb54-4321-910a-e8e5c3f87451",
+        "shot_id": "shot-048",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 39,
+        "part": 2,
+        "start_us": 680986500,
+        "end_us": 696607000,
+        "duration_us": 15620500,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "edde98b0-77cd-4224-a1f3-dc59fea31bc3",
+        "shot_id": "shot-049",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 40,
+        "part": 1,
+        "start_us": 696607000,
+        "end_us": 709136000,
+        "duration_us": 12529000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "24c5383b-a269-4225-863e-0c266ed63a4d",
+        "shot_id": "shot-050",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 41,
+        "part": 1,
+        "start_us": 709136000,
+        "end_us": 727953000,
+        "duration_us": 18817000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "75ac081e-184c-4713-be71-3ee7f784992a",
+        "shot_id": "shot-051",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 42,
+        "part": 1,
+        "start_us": 727953000,
+        "end_us": 738266000,
+        "duration_us": 10313000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "f7c4402c-f49a-44fb-9c4f-236b78a7d1a8",
+        "shot_id": "shot-052",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 43,
+        "part": 1,
+        "start_us": 738266000,
+        "end_us": 756103000,
+        "duration_us": 17837000,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "62194761-7772-45cb-ab9f-bfb41a95bbac",
+        "shot_id": "shot-053",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 44,
+        "part": 1,
+        "start_us": 756103000,
+        "end_us": 765006000,
+        "duration_us": 8903000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "c32eed9b-3db5-4e7f-a581-8d12def6ab1f",
+        "shot_id": "shot-054",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 45,
+        "part": 1,
+        "start_us": 765006000,
+        "end_us": 783963000,
+        "duration_us": 18957000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "3cbaa50a-40c3-485f-82bf-373a366df494",
+        "shot_id": "shot-055",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 46,
+        "part": 1,
+        "start_us": 783963000,
+        "end_us": 804077000,
+        "duration_us": 20114000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "c7512151-85c5-4145-9060-2b23f9bff75f",
+        "shot_id": "shot-056",
+        "media_id": "openverse-lac-annecy-c83a16bc",
+        "cue": 47,
+        "part": 1,
+        "start_us": 804077000,
+        "end_us": 816384000,
+        "duration_us": 12307000,
+        "source": {
+          "title": "Lac D'Annecy",
+          "creator": "Philippe Vieux-Jeanton",
+          "local_file": "openverse-lac-annecy-c83a16bc.jpg",
+          "provider": "openverse",
+          "source_url": "https://www.flickr.com/photos/11234074@N05/23101151235"
+        }
+      },
+      {
+        "clip_id": "1b7a50de-56f1-4e5f-8f53-cbb18627836b",
+        "shot_id": "shot-057",
+        "media_id": "openverse-lac-annecy-c83a16bc",
+        "cue": 47,
+        "part": 2,
+        "start_us": 816384000,
+        "end_us": 828691000,
+        "duration_us": 12307000,
+        "source": {
+          "title": "Lac D'Annecy",
+          "creator": "Philippe Vieux-Jeanton",
+          "local_file": "openverse-lac-annecy-c83a16bc.jpg",
+          "provider": "openverse",
+          "source_url": "https://www.flickr.com/photos/11234074@N05/23101151235"
+        }
+      },
+      {
+        "clip_id": "e25255c5-77c8-448a-b6c7-642bb61348d9",
+        "shot_id": "shot-058",
+        "media_id": "openverse-lac-annecy-c83a16bc",
+        "cue": 48,
+        "part": 1,
+        "start_us": 828691000,
+        "end_us": 839732000,
+        "duration_us": 11041000,
+        "source": {
+          "title": "Lac D'Annecy",
+          "creator": "Philippe Vieux-Jeanton",
+          "local_file": "openverse-lac-annecy-c83a16bc.jpg",
+          "provider": "openverse",
+          "source_url": "https://www.flickr.com/photos/11234074@N05/23101151235"
+        }
+      },
+      {
+        "clip_id": "5848e113-cff6-40d6-a142-d558217c34db",
+        "shot_id": "shot-059",
+        "media_id": "openverse-lac-annecy-c83a16bc",
+        "cue": 48,
+        "part": 2,
+        "start_us": 839732000,
+        "end_us": 850773000,
+        "duration_us": 11041000,
+        "source": {
+          "title": "Lac D'Annecy",
+          "creator": "Philippe Vieux-Jeanton",
+          "local_file": "openverse-lac-annecy-c83a16bc.jpg",
+          "provider": "openverse",
+          "source_url": "https://www.flickr.com/photos/11234074@N05/23101151235"
+        }
+      },
+      {
+        "clip_id": "624c3ba6-1f82-4396-8a00-0ac9dd7e838a",
+        "shot_id": "shot-060",
+        "media_id": "pixabay-vallee-5995923",
+        "cue": 49,
+        "part": 1,
+        "start_us": 850773000,
+        "end_us": 853365000,
+        "duration_us": 2592000,
+        "source": {
+          "title": "Mountains valley trees forest",
+          "creator": "loictijsseling",
+          "local_file": "pixabay-vallee-5995923.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/"
+        }
+      },
+      {
+        "clip_id": "b26c6650-66a6-4ec7-9acf-abb514664de8",
+        "shot_id": "shot-061",
+        "media_id": "pixabay-route-7476477",
+        "cue": 50,
+        "part": 1,
+        "start_us": 853365000,
+        "end_us": 875238333,
+        "duration_us": 21873333,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "12b842df-7ba6-4770-aff8-e7a307aad23b",
+        "shot_id": "shot-062",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 50,
+        "part": 2,
+        "start_us": 875238333,
+        "end_us": 897111667,
+        "duration_us": 21873334,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      },
+      {
+        "clip_id": "761a6619-8211-42db-8ed5-05897a757e78",
+        "shot_id": "shot-063",
+        "media_id": "pixabay-route-7476477",
+        "cue": 50,
+        "part": 3,
+        "start_us": 897111667,
+        "end_us": 918985000,
+        "duration_us": 21873333,
+        "source": {
+          "title": "Mountain landscape mountain road",
+          "creator": "dendoktoor",
+          "local_file": "pixabay-route-7476477.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-mountain-road-7476477/"
+        }
+      },
+      {
+        "clip_id": "c4d2eae2-c009-4bd4-93c7-06cb10552c62",
+        "shot_id": "shot-064",
+        "media_id": "pixabay-foret-7294111",
+        "cue": 51,
+        "part": 1,
+        "start_us": 918985000,
+        "end_us": 935203000,
+        "duration_us": 16218000,
+        "source": {
+          "title": "Mountains trees landscape nature",
+          "creator": "lecreusois",
+          "local_file": "pixabay-foret-7294111.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/"
+        }
+      },
+      {
+        "clip_id": "a1029f38-107a-4a75-ba60-0921e4114eb1",
+        "shot_id": "shot-065",
+        "media_id": "pixabay-montagne-4553017",
+        "cue": 52,
+        "part": 1,
+        "start_us": 935203000,
+        "end_us": 942969917,
+        "duration_us": 7766917,
+        "source": {
+          "title": "Mountain landscape panoramic view",
+          "creator": "JACLOU-DL",
+          "local_file": "pixabay-montagne-4553017.jpg",
+          "provider": "pixabay",
+          "source_url": "https://pixabay.com/photos/mountain-landscape-panoramic-view-4553017/"
+        }
+      }
+    ]
+  },
+  "graphics": {
+    "track_id": "chevaline-graphiques",
+    "transform_keyframe_count": 524,
+    "text_clip_count": 31
+  },
+  "coverage": {
+    "overlap_count": 0,
+    "gap_count": 0,
+    "visual_clip_count": 66
+  }
+}

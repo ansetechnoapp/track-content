@@ -66,6 +66,7 @@ pub fn catalogue() -> serde_json::Value {
         "mutation_envelope": ["project_id", "composition_id", "expected_revision", "operations"],
         "operation_catalogue": [
             {"action":"set_script","parameters":{"text":{"type":"string","max_characters":200000}},"effect":"Edits linked TextClip.text or Voiceover narration_text while preserving existing clip IDs, tracks, timecodes, durations and media. When no source exists, materializes the Script as chronological TextClip items. A new trailing line or sentence appended after terminal punctuation creates new TextClip items after the existing Script sources, using estimated durations and an unlocked text track; it does not create TextPassage records."},
+            {"action":"set_voiceover_script","parameters":{"clip_id":"existing Voiceover AudioClip ID","text":{"type":"string","max_characters":200000}},"effect":"Sets only the selected Voiceover.narration_text, preserving graphic TextClip contents; refreshes the chronological Script projection."},
             {"action":"set_script_timeline_sync","parameters":{"enabled":"boolean; true requires at least one timeline text or voiceover source"},"effect":"Enables or disables the chronological Script projection of TextClip.text and AudioClip.narration_text across tracks; clears the legacy passage source while leaving every TextPassage untouched. Edits keep each source clip and its timecode."},
             {"action":"set_passage_source_track","parameters":{"track_id":"track ID, '*all*' for all text tracks (legacy mode), or null for Script manuel"},"effect":"Legacy passage mode: derives the script and one passage per text block from the selected text track(s). It disables script_timeline_sync; null restores manual script editing."},
             {"action":"upsert_passage","parameters":{"passage":{"type":"TextPassage","max_tokens":50000}},"effect":"Creates or updates source, intent, accents, placement notes, explicit timing and stable token IDs."},
@@ -154,6 +155,7 @@ pub fn capabilities() -> Result<(), String> {
         "creative_proposals": super::creative_proposals::capabilities()?,
         "operations": [
             {"action":"set_script","fields":["text"]},
+            {"action":"set_voiceover_script","fields":["clip_id","text"],"preserves_graphic_text_clips":true},
             {"action":"set_passage_source_track","fields":["track_id"]},
             {"action":"add_text_clip","fields":["clip","treatment"],"duplicate_clip_id":"rejected"},
             {"action":"update_text_clip","fields":["clip"]},

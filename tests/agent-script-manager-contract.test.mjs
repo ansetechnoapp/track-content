@@ -115,11 +115,15 @@ test("the local agent script API separates missing owner, invalid JSON and overs
   assert.match((await invoke({ body: "{" })).body.error, /JSON valide/);
 });
 
-test("unbound legacy CapCut writes are hidden from Web and rejected by the runner", async () => {
+test("unbound CapCut and web audio contracts are hidden from Web and rejected by the runner", async () => {
   const disabledIds = [
     "capcut.split-apply",
     "capcut.remove-apply",
     "capcut.overlay-insert",
+    "audio.voice-audition",
+    "audio.voice-review-status",
+    "audio.voice-narration",
+    "audio.voice-narration-review-status",
   ];
   const request = Readable.from([]);
   request.method = "GET";
@@ -133,11 +137,13 @@ test("unbound legacy CapCut writes are hidden from Web and rejected by the runne
   };
   await handleAgentScripts(request, response);
   const catalog = JSON.parse(response.body).scripts;
+  assert.equal(catalog.some((entry) => entry.id === "audio.voice-narration-duo"), false, "la génération duo reste une action Desktop");
+  assert.equal(getAgentScript("audio.voice-narration-duo")?.desktopApprovalOnly, true);
 
   for (const scriptId of disabledIds) {
     const script = getAgentScript(scriptId);
     assert.ok(script?.executionDisabledReason, `${scriptId} must document why execution is disabled`);
-    assert.equal(agentScriptNeedsHumanApproval(scriptId), true);
+    assert.equal(agentScriptNeedsHumanApproval(scriptId), script.risk !== "read");
     assert.equal(catalog.some((entry) => entry.id === scriptId), false);
     assert.equal(listAgentScripts().some((entry) => entry.id === scriptId), true, "the local plan catalog remains inspectable");
     await assert.rejects(
@@ -183,7 +189,8 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   const webStartedWrite = getAgentScript("video.prepare-workspace");
   const desktopOnlyWrite = getAgentScript("capcut.transitions-apply");
   const registryException = getAgentScript("project.registry-sync");
-  const voiceException = getAgentScript("audio.voice-narration");
+  const legacyVoiceContract = getAgentScript("audio.voice-narration");
+  const studioVoiceContract = getAgentScript("audio.voice-narration-duo");
 
   assert.equal(agentScriptNeedsHumanApproval(readOnly.id), false);
   assert.equal(agentScriptNeedsHumanApproval(webStartedWrite.id), true);
@@ -191,7 +198,10 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   assert.equal(agentScriptNeedsHumanApproval(desktopOnlyWrite.id), true);
   assert.equal(desktopOnlyWrite.desktopApprovalOnly, true);
   assert.equal(agentScriptNeedsHumanApproval(registryException.id), false);
-  assert.equal(agentScriptNeedsHumanApproval(voiceException.id), false);
+  assert.equal(agentScriptNeedsHumanApproval(legacyVoiceContract.id), true);
+  assert.ok(legacyVoiceContract.executionDisabledReason);
+  assert.equal(agentScriptNeedsHumanApproval(studioVoiceContract.id), true);
+  assert.equal(studioVoiceContract.desktopApprovalOnly, true);
   assert.match(webRoute, /assertSameOriginProductionRequest\(request\)/);
   assert.match(webRoute, /requireOwnedContentProductionProject\(user\.userId, projectId, \{ allowArchived: false \}\)/);
   assert.match(webRoute, /same-origin, authenticated POST is Web's explicit user start request/);

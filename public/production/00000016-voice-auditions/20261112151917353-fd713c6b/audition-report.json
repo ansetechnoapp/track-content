@@ -1,0 +1,19 @@
+{
+  "batchId": "20261112151917353-fd713c6b",
+  "projectFolderId": "00000016",
+  "projectId": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "profile": "natural",
+  "voices": [
+    "female"
+  ],
+  "results": [
+    {
+      "artifactId": "voice-audition-0c5cb3fc-60a4-44a2-91f8-5b24893bbe24",
+      "sample": "Voix 1 — Le Conteur · ouverture",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 33.91,
+      "audioUrl": "/production/00000016-voice-auditions/20261112151917353-fd713c6b/voix-1-conteur-female-natural.mp3"
+    }
+  ]
+}

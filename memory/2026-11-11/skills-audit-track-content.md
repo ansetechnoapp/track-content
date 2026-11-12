@@ -6,7 +6,7 @@ Audit du catalogue intégré au Studio de montage et des skills locaux `.agents/
 
 Après nettoyage, le catalogue intégré contient **17 cartes uniques** : 5 dans Texte & motion design, 7 dans Montage vidéo et 5 dans Audio & voix. Le dépôt contient **9 skills locaux**. Dans le logiciel, une carte ouvre son guide et **copie une consigne pour l’agent**; son bouton ne lance pas lui-même un rendu, une génération ou une édition. Il s’agit donc surtout de raccourcis et de procédures documentées, appuyés sur des outils réels du Studio ou des services externes.
 
-Les changements déjà présents dans l’arbre de travail ont retiré les copies Audio de `audio_expressive_tags` et `voicebooking_voiceover`; les deux restent dans leur section canonique. Je les ai conservés tels quels.
+Les changements déjà présents dans l’arbre de travail avaient retiré la copie Audio de `audio_expressive_tags`; ce skill reste dans sa section canonique. Je l’ai conservé tel quel.
 
 ## Cartes intégrées : rôle et décision
 
@@ -23,7 +23,6 @@ Les changements déjà présents dans l’arbre de travail ont retiré les copie
 | Montage vidéo | `punch_in_zoom` | Recadrer un plan pour mettre un sujet ou un accent en avant. | Garder; l’échelle dépend de la source et de sa résolution. |
 | Montage vidéo | `speed_ramp_freeze` | Modifier la vitesse d’un plan ou suspendre un instant. | Garder comme demande spécialisée; appliquer seulement ce que la composition et le moteur permettent. |
 | Montage vidéo | `split_screen_ab` | Comparer deux clips dans une composition simultanée. | Garder; pertinent seulement quand les deux sources servent la comparaison. |
-| Montage vidéo | `voicebooking_voiceover` | Produire une voix off française depuis VoiceBooking dans CEF. | Garder une seule copie sous Sites; option externe avec quota, pas un moteur par défaut. |
 | Audio & voix | `audio_ducking_auto` | Régler l’atténuation de la musique sous la parole. | Garder; le Studio dispose d’un traitement de ducking par clip. |
 | Audio & voix | `audio_normalization_lufs` | Mesurer le mix final et le régler selon une cible de livraison. | Garder; le rapport final mesure le loudness EBU R128, mais aucune cible universelle ni compresseur absent ne doit être imposé. |
 | Audio & voix | `audio_sfx_placement` | Ancrer et doser un effet sonore sur un événement visuel. | Garder; le Studio prend en charge ancres et enveloppes. |
@@ -46,11 +45,8 @@ Les changements déjà présents dans l’arbre de travail ont retiré les copie
 | `motion-design` | Méthode générale de conception et de critique du motion design. | Garder; couvre les directions de style ponctuelles, dont le preset HUD supprimé. |
 | `native-ui-ux-motion` | Inventorier, concevoir et vérifier les interfaces natives Track Content. | Garder; la consigne d’images est maintenant conforme à l’obligation Google Flow du projet. |
 | `opentoonz-character-animation` | Rigger et anime des personnages 2D découpés; passage du WebM au Studio. | Garder pour ce cas précis; FFmpeg/FFprobe sont détectés et la version 1.8.x a été vérifiée par l’audit technique, mais aucune scène de rendu n’a été exécutée. `tcomposer` n’est pas dans le PATH générique. |
-| `voicebooking-voiceover` | Guide local pour l’usage VoiceBooking dans le navigateur CEF. | Garder une copie canonique; préférences de voix à lire dans l’interface courante, sans valeur par défaut inventée. |
 
 ## Faits externes vérifiés
-
-La page officielle VoiceBooking indique actuellement un forfait gratuit limité à **1 projet, 3 téléchargements et 1 000 caractères**. Le plafond de **1 500 caractères** apparaît pour Bronze, qui est payant. Cela contredit l’ancienne fiche qui présentait 1 500 caractères comme limite gratuite. La valeur et la disponibilité doivent être relues avant chaque usage, car elles peuvent changer. [Page officielle du générateur VoiceBooking](https://www.voicebooking.com/fr/generateur-voix-off-gratuit).
 
 ## Corrections apportées
 
@@ -58,10 +54,10 @@ La page officielle VoiceBooking indique actuellement un forfait gratuit limité 
 - Aligné les consignes motion design : conserver les sous-titres approuvés, produire une proposition principale et ne faire une variante que si elle est demandée ou utile.
 - Enlevé les valeurs imposées sans preuve : cadence 60 i/s, zoom 118 %, vitesse 200 %, freeze 0,8 s, ducking prédéfini, LUFS/True Peak universels, gains SFX et seuils audio non liés aux contrôles natifs.
 - Aligné le nettoyage du silence sur les réglages réellement exposés dans le Studio : valeurs initiales -36 dB, 0,60 s et 0,12 s, modifiables; revue des plages et protections des ancrages/enveloppes/ducking.
-- Corrigé le lien du manifeste GIMP, la règle Google Flow du skill UI natif et les consignes d’import VoiceBooking/Gemini. En cas d’échec de l’import officiel, le skill demande d’arrêter au lieu d’écrire dans SQLite.
+- Corrigé le lien du manifeste GIMP, la règle Google Flow du skill UI natif et les consignes d’import Gemini. En cas d’échec de l’import officiel, le skill demande d’arrêter au lieu d’écrire dans SQLite.
 - Mis à jour `memory/agents/11-motion-design.md` pour préserver les textes déjà approuvés.
 - À la re-vérification, corrigé un chemin où un override sauvegardé pouvait avoir une clé locale mais contenir l’ID d’un Skill d’une autre fenêtre. Le merge valide désormais aussi l’ID de la valeur et retient le Skill local si l’override est étranger; le test `foreign_skill_ids_stay_out_of_every_non_owner_catalog` couvre Texte, Montage vidéo et Audio.
-- Précisé les chemins déclarés dans les Skills locaux : Audio Expressive Tags dans Texte → Skills → Texte & Voix; VoiceBooking dans Montage vidéo → Skills → Sites; Gemini TTS dans Audio → Skills → Sites & Voix. Le Skill Texte renvoie vers le panneau propriétaire du moteur pour une éventuelle génération vocale.
+- Précisé les chemins déclarés dans les Skills locaux : Audio Expressive Tags dans Texte → Skills → Texte & Voix; Gemini TTS dans Audio → Skills → Sites & Voix. Le Skill Texte renvoie vers le panneau propriétaire du moteur pour une éventuelle génération vocale.
 
 ## Vérifications et limites
 
@@ -72,7 +68,7 @@ La page officielle VoiceBooking indique actuellement un forfait gratuit limité 
 - `cargo test --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop skill` passe : **24 réussis, 0 échec, 919 filtrés**. `cargo fmt --check` et `git diff --check` passent. Le build signale un avertissement `unused_mut` préexistant dans `src/app/script_ui.rs`, sans lien avec l’audit.
 - Rejeu direct et planifié du binaire de tests après recompilation : **24/24 Skills réussis**, y compris le test de fuite via override sauvegardé. Les ressources JSON restent à 5/7/5 sans ID répété; `rustfmt --edition 2024 --check` passe sur `skill_catalog.rs` et `audio_skills.rs`.
 - Le test de régression a d’abord révélé que la règle audio de niveau ne s’appliquait qu’à une cible clip; elle est maintenant ajoutée au prompt commun, y compris depuis le curseur et pour les sélections multiples.
-- Les workflows Flow, GIMP, VoiceBooking, HyperFrames et rendu OpenToonz n’ont pas été exécutés de bout en bout : ils touchent à un service, à un compte/quota, à un média de production ou à une scène réelle. La fenêtre Track Content était en génération TTS active, donc son état n’a pas été modifié.
+- Les workflows Flow, GIMP, HyperFrames et rendu OpenToonz n’ont pas été exécutés de bout en bout : ils touchent à un service, à un compte/quota, à un média de production ou à une scène réelle. La fenêtre Track Content était en génération TTS active, donc son état n’a pas été modifié.
 
 ## Recommandation finale
 

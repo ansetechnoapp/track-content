@@ -40,9 +40,54 @@ mod track_controls;
 
 use super::editing_studio_theme::*;
 
+#[cfg(windows)]
+const MONTAGE_VIDEO_HEADER_FLUID_MIN_WIDTH: f32 = 1440.0;
+
 const TIMELINE_RESIZE_GRIP_WIDTH: f32 = 12.0;
 const SEQUENCE_CLIP_DRAG_CANCELLED_ID: &str = "studio-sequence-clip-drag-cancelled";
 const SEQUENCE_TIMELINE_TRIM_DRAG_ID: &str = "studio-sequence-timeline-trim-drag";
+
+fn timeline_narrative_clip_drag_active(
+    ctx: &egui::Context,
+    workspace: &StudioWorkspace,
+    share_mode: bool,
+    ab_mode: bool,
+) -> bool {
+    let drag_cancelled = ctx.data(|data| {
+        data.get_temp::<bool>(egui::Id::new(SEQUENCE_CLIP_DRAG_CANCELLED_ID))
+            .unwrap_or(false)
+    });
+    !share_mode
+        && !ab_mode
+        && !drag_cancelled
+        && !workspace.composition.read_only()
+        && ctx.dragged_id().is_some_and(|dragged_id| {
+            let Some(clip_id) = workspace
+                .composition
+                .active
+                .as_ref()
+                .and_then(|composition| {
+                    composition
+                        .sequences
+                        .iter()
+                        .flat_map(|sequence| sequence.clip_ids.iter())
+                        .find(|clip_id| {
+                            dragged_id
+                                == egui::Id::new(("studio-composition-clip", clip_id.as_str()))
+                        })
+                })
+            else {
+                return false;
+            };
+            let mode_id = egui::Id::new(("studio-sequence-drag-mode", clip_id.as_str()));
+            ctx.data(|data| {
+                matches!(
+                    data.get_temp::<TimelineDragMode>(mode_id),
+                    Some(TimelineDragMode::Move)
+                )
+            })
+        })
+}
 
 fn composition_asset_path_label(path: &str) -> String {
     let stored_path = std::path::Path::new(path);
@@ -395,7 +440,7 @@ fn commit_sequence_timeline_drop(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     drag: &SequenceClipDragPayload,
-    target_track_id: &str,
+    target_track_id: Option<&str>,
     requested_start_us: i64,
     requested_center_us: Option<i64>,
     px_per_second: f64,
@@ -420,7 +465,7 @@ fn commit_sequence_timeline_drop(
     else {
         return false;
     };
-    let source_track_changed = source_track_id != target_track_id;
+    let source_track_changed = target_track_id.is_none_or(|track_id| source_track_id != track_id);
     let Some(requested_start_us) = resolve_sequence_drop_start(
         workspace,
         &drag.sequence_id,
@@ -447,21 +492,26 @@ fn commit_sequence_timeline_drop(
         return false;
     }
 
-    let moved = if let Some(target_start_us) = translated_start_us {
-        workspace.composition.move_sequence_clip_to(
+    let moved = match (target_track_id, translated_start_us) {
+        (Some(track_id), Some(target_start_us)) => workspace.composition.move_sequence_clip_to(
             &drag.sequence_id,
             &drag.clip_id,
             target_index,
-            target_track_id,
+            track_id,
             target_start_us,
-        )
-    } else {
-        workspace.composition.move_sequence_clip(
+        ),
+        (Some(track_id), None) => workspace.composition.move_sequence_clip(
             &drag.sequence_id,
             &drag.clip_id,
             target_index,
-            target_track_id,
-        )
+            track_id,
+        ),
+        (None, target_start_us) => workspace.composition.move_sequence_clip_to_new_track(
+            &drag.sequence_id,
+            &drag.clip_id,
+            target_index,
+            target_start_us,
+        ),
     };
     // The list-originated drop commits after timeline painting; request another
     // frame so the committed clip placement and any validation message appear.
@@ -471,6 +521,33 @@ fn commit_sequence_timeline_drop(
 
 fn timeline_track_layout(composition: &Composition) -> Vec<TimelineTrack> {
     composition.tracks.clone()
+}
+
+fn paint_dashed_outline(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
+    let dash_length = 7.0;
+    let dash_gap = 5.0;
+    for (start, end) in [
+        (rect.left_top(), rect.right_top()),
+        (rect.right_top(), rect.right_bottom()),
+        (rect.right_bottom(), rect.left_bottom()),
+        (rect.left_bottom(), rect.left_top()),
+    ] {
+        let edge = end - start;
+        let edge_length = edge.length();
+        if edge_length <= 0.0 {
+            continue;
+        }
+        let direction = edge / edge_length;
+        let mut offset = 0.0;
+        while offset < edge_length {
+            let dash_end = (offset + dash_length).min(edge_length);
+            painter.line_segment(
+                [start + direction * offset, start + direction * dash_end],
+                stroke,
+            );
+            offset += dash_length + dash_gap;
+        }
+    }
 }
 
 fn track_row(tracks: &[TimelineTrack], track_id: &str) -> usize {
@@ -525,7 +602,7 @@ pub(super) fn composition_editor_ui(
     let composition_selector_in_header =
         inline_navigation || navigation_header_in_previous_row || (!compact && !expanded_timeline);
     #[cfg(windows)]
-    let is_wide = ui.available_width() >= 1060.0;
+    let is_wide = ui.available_width() >= MONTAGE_VIDEO_HEADER_FLUID_MIN_WIDTH;
     let preview_expanded = super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
 
     let band_bounds = ui.available_rect_before_wrap();
@@ -534,7 +611,7 @@ pub(super) fn composition_editor_ui(
         ui.spacing_mut().item_spacing.y = 0.0;
         #[cfg(windows)]
         if inline_navigation && !is_wide && !editor_ui.design_board_open {
-            // ── COMPACT TWO-ROW LAYOUT IN UNIFIED BAND (< 1060 px) ───────────
+            // ── TWO-ROW LAYOUT IN UNIFIED BAND (< 1440 points) ─────────────
             // Row 1: Project Title + Navigation Tabs
             ui.horizontal_wrapped(|ui| {
                 super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
@@ -589,7 +666,7 @@ pub(super) fn composition_editor_ui(
             return;
         }
 
-        // ── SINGLE-ROW FLUID LAYOUT (>= 1060 px OR other views) ──────────────
+        // ── FLUID LAYOUT (>= 1440 points OR other views) ──────────────────
         ui.horizontal_wrapped(|ui| {
             #[cfg(windows)]
             {
@@ -5005,15 +5082,32 @@ fn draw_timeline_panel(
         egui::Sense::click_and_drag(),
     );
     let can_create_track = track_layout.len() < crate::editing_studio::MAX_COMPOSITION_TRACKS;
-    let create_track_drop_active = can_create_track
-        && egui::DragAndDrop::payload::<String>(ctx).is_some_and(|asset_id| {
+    let create_track_drop_allowed = can_create_track
+        && !workspace.composition.timeline_share_selection().enabled()
+        && !editor_ui.video_ab_assembly.active
+        && !workspace.composition.read_only();
+    let sequence_clip_drag_active = egui::DragAndDrop::payload::<SequenceClipDragPayload>(ctx)
+        .is_some()
+        && !workspace.composition.timeline_share_selection().enabled()
+        && !editor_ui.video_ab_assembly.active
+        && !workspace.composition.read_only();
+    let timeline_sequence_clip_drag_active = timeline_narrative_clip_drag_active(
+        ctx,
+        workspace,
+        workspace.composition.timeline_share_selection().enabled(),
+        editor_ui.video_ab_assembly.active,
+    );
+    let create_track_drop_active = create_track_drop_allowed
+        && (egui::DragAndDrop::payload::<String>(ctx).is_some_and(|asset_id| {
             workspace
                 .composition
                 .active
                 .as_ref()
                 .and_then(|composition| composition.asset(asset_id.as_str()))
                 .is_some()
-        });
+        }) || workspace.composition.timeline_drag_can_create_track()
+            || sequence_clip_drag_active
+            || timeline_sequence_clip_drag_active);
     let rows_viewport_height = (panel_ui.available_height() - 28.0).max(22.0);
     let row_count = track_layout.len() + usize::from(create_track_drop_active);
     // Preserve the measured CapCut row scale in wide timelines; compact views
@@ -5430,26 +5524,31 @@ fn paint_timeline_ruler(
         super::editing_studio_rush_ui::seek(workspace, seconds);
     }
     if ui.rect_contains_pointer(rect) {
-        let (scroll, ctrl, position, zoom_delta) = ctx.input(|input| {
+        let (scroll, zoom_modifier, position, zoom_delta) = ctx.input(|input| {
             (
                 input.smooth_scroll_delta,
-                input.modifiers.ctrl,
+                input.modifiers.ctrl || input.modifiers.shift,
                 input.pointer.hover_pos(),
                 input.zoom_delta(),
             )
         });
         if scroll != egui::Vec2::ZERO || (zoom_delta - 1.0).abs() > f32::EPSILON {
-            if ctrl || (zoom_delta - 1.0).abs() > f32::EPSILON {
+            if zoom_modifier || (zoom_delta - 1.0).abs() > f32::EPSILON {
                 let ratio = position.map_or(0.5, |position| {
                     ((position.x - scale.timeline_left) / scale.timeline_width).clamp(0.0, 1.0)
                 }) as f64;
                 let anchor = scale.start + ratio * scale.span;
+                let scroll_amount = if scroll.y.abs() > f32::EPSILON {
+                    scroll.y
+                } else {
+                    scroll.x
+                };
                 super::editing_studio_rush_ui::zoom(
                     workspace,
                     if (zoom_delta - 1.0).abs() > f32::EPSILON {
                         zoom_delta
                     } else {
-                        (scroll.y * 0.01).exp()
+                        (scroll_amount * 0.01).exp()
                     },
                     duration_seconds,
                     anchor,
@@ -5552,37 +5651,9 @@ fn paint_timeline(
             .cloned()
     })
     .flatten();
-    let dragged_widget = ctx.dragged_id();
-    let dragging_sequence_clip_on_timeline = !share_mode
-        && !ab_mode
-        && !sequence_clip_drag_cancelled
-        && !workspace.composition.read_only()
-        && dragged_widget.is_some_and(|dragged_id| {
-            let Some(clip_id) = workspace
-                .composition
-                .active
-                .as_ref()
-                .and_then(|composition| {
-                    composition
-                        .sequences
-                        .iter()
-                        .flat_map(|sequence| sequence.clip_ids.iter())
-                        .find(|clip_id| {
-                            dragged_id
-                                == egui::Id::new(("studio-composition-clip", clip_id.as_str()))
-                        })
-                })
-            else {
-                return false;
-            };
-            let mode_id = egui::Id::new(("studio-sequence-drag-mode", clip_id.as_str()));
-            ctx.data(|data| {
-                matches!(
-                    data.get_temp::<TimelineDragMode>(mode_id),
-                    Some(TimelineDragMode::Move)
-                )
-            })
-        });
+    let dragging_sequence_clip_on_timeline =
+        timeline_narrative_clip_drag_active(ctx, workspace, share_mode, ab_mode);
+    let dragging_movable_timeline_clip = workspace.composition.timeline_drag_can_create_track();
     let mut drop_row = if !share_mode
         && !ab_mode
         && (workspace.composition.timeline_drag_active()
@@ -5606,9 +5677,12 @@ fn paint_timeline(
                 let row = ((position.y - rect.top() - ruler_height) / row_height).floor() as usize;
                 (row < track_layout.len() && !track_layout[row].locked
                     || (create_track_drop_active
-                        && dragged_media_asset
-                        && row == track_layout.len()))
-                .then_some(row)
+                        && row == track_layout.len()
+                        && (dragged_media_asset
+                            || dragging_movable_timeline_clip
+                            || dragged_sequence_clip.is_some()
+                            || dragging_sequence_clip_on_timeline)))
+                    .then_some(row)
             })
     } else {
         None
@@ -5624,8 +5698,15 @@ fn paint_timeline(
             return None;
         }
         let row = ((position.y - rect.top() - ruler_height) / row_height).floor() as usize;
-        let target_track = track_layout.get(row)?;
         let composition = workspace.composition.active.as_ref()?;
+        let mut preview_composition = composition.clone();
+        let target_track_id = if let Some(target_track) = track_layout.get(row) {
+            target_track.track_id.clone()
+        } else if create_track_drop_active && row == track_layout.len() {
+            preview_composition.add_track()?
+        } else {
+            return None;
+        };
         let (clip_start_us, duration_us, _) = composition.clip_timing_on_track(&drag.clip_id)?;
         let requested_center_us = (position.x >= timeline_left)
             .then(|| timeline_pointer_time_us(position.x, timeline_left, start, px_per_second));
@@ -5662,11 +5743,11 @@ fn paint_timeline(
             )
         })?;
         let valid = sequence_move_preview_valid(
-            composition,
+            &preview_composition,
             &drag.sequence_id,
             &drag.clip_id,
             target_index,
-            &target_track.track_id,
+            &target_track_id,
             translated_start_us,
         );
         Some((row, target_start_us, duration_us, valid))
@@ -5714,6 +5795,27 @@ fn paint_timeline(
     if sequence_drop_preview.is_some_and(|(row, _, _, valid)| !valid && drop_row == Some(row)) {
         drop_row = None;
     }
+    #[cfg(test)]
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new("timeline-new-track-drop-probe"),
+            (
+                create_track_drop_active,
+                drop_row,
+                workspace.composition.timeline_drag_active(),
+                workspace.composition.timeline_drag_can_create_track(),
+            ),
+        )
+    });
+    let timeline_drop_preview_clip_id = (create_track_drop_active
+        && drop_row == Some(track_layout.len()))
+    .then(|| {
+        workspace
+            .composition
+            .timeline_drag_clip_id()
+            .map(str::to_owned)
+    })
+    .flatten();
 
     for (index, track) in track_layout.iter().enumerate() {
         let row_top = rect.top() + ruler_height + row_height * index as f32;
@@ -6077,6 +6179,47 @@ fn paint_timeline(
             TimelineClipKind::Text => CLIP_TEXT_HEAD,
             TimelineClipKind::Audio => CLIP_AUDIO_HEAD,
         };
+        if timeline_drop_preview_clip_id.as_deref() == Some(clip.id.as_str()) {
+            let preview_top =
+                rect.top() + ruler_height + row_height * track_layout.len() as f32 + 3.0;
+            let preview_rect = egui::Rect::from_min_max(
+                egui::pos2(left, preview_top),
+                egui::pos2(right.max(left + 6.0), preview_top + row_height - 6.0),
+            );
+            painter.rect_filled(
+                preview_rect,
+                egui::CornerRadius::same(RADIUS_CLIP),
+                alpha(clip.fill, 150),
+            );
+            paint_dashed_outline(
+                &painter,
+                preview_rect.shrink(1.0),
+                egui::Stroke::new(1.5, ACCENT),
+            );
+            let preview_head_rect = egui::Rect::from_min_max(
+                preview_rect.left_top(),
+                egui::pos2(preview_rect.right(), preview_rect.top() + head_height),
+            );
+            painter.rect_filled(
+                preview_head_rect,
+                egui::CornerRadius {
+                    nw: RADIUS_CLIP,
+                    ne: RADIUS_CLIP,
+                    sw: 0,
+                    se: 0,
+                },
+                alpha(head_fill, 210),
+            );
+            painter
+                .with_clip_rect(preview_rect.shrink2(egui::vec2(4.0, 1.0)))
+                .text(
+                    egui::pos2(preview_rect.left() + 4.0, preview_rect.top() + 5.0),
+                    egui::Align2::LEFT_TOP,
+                    format!("{} · {}", clip.kind_label, clip.label),
+                    ui_font(ctx, TEXT_SMALL),
+                    TEXT,
+                );
+        }
         painter.rect_filled(
             head_rect,
             egui::CornerRadius {
@@ -6503,7 +6646,33 @@ fn paint_timeline(
         }
         if !share_mode && response.drag_stopped() {
             if narrative_sequence.is_none() {
-                workspace.composition.finish_timeline_drag();
+                let dropped_on_new_track = create_track_drop_active
+                    && workspace.composition.timeline_drag_can_create_track()
+                    && drop_row == Some(track_layout.len());
+                if dropped_on_new_track {
+                    let delta_us = response
+                        .total_drag_delta()
+                        .map(|total_drag_delta| {
+                            (total_drag_delta.x as f64 / px_per_second * 1_000_000.0).round() as i64
+                        })
+                        .or_else(|| workspace.composition.timeline_drag_requested_delta_us());
+                    if let Some(delta_us) = delta_us {
+                        let snap_tolerance_us =
+                            (8_000_000.0 / px_per_second.max(0.1)).round() as i64;
+                        let snap_enabled = workspace.composition.snap_enabled();
+                        let drag_playhead_us = workspace.composition.playhead_us;
+                        workspace.composition.finish_timeline_drag_on_new_track(
+                            delta_us,
+                            snap_enabled,
+                            snap_tolerance_us,
+                            drag_playhead_us,
+                        );
+                    } else {
+                        workspace.composition.finish_timeline_drag();
+                    }
+                } else {
+                    workspace.composition.finish_timeline_drag();
+                }
             }
         }
     }
@@ -6590,7 +6759,9 @@ fn paint_timeline(
         && position.y >= rect.top() + ruler_height
     {
         let row = ((position.y - rect.top() - ruler_height) / row_height).floor() as usize;
-        if let Some(target_track) = track_layout.get(row) {
+        let target_track_id = track_layout.get(row).map(|track| track.track_id.as_str());
+        let is_new_track_drop = create_track_drop_active && row == track_layout.len();
+        if target_track_id.is_some() || is_new_track_drop {
             let source_is_current = workspace
                 .composition
                 .active
@@ -6623,7 +6794,7 @@ fn paint_timeline(
                     ctx,
                     workspace,
                     &drag,
-                    &target_track.track_id,
+                    target_track_id,
                     requested_start_us,
                     requested_center_us,
                     px_per_second,
@@ -6902,26 +7073,31 @@ fn paint_timeline(
         }
     }
     if ui.rect_contains_pointer(rect) {
-        let (scroll, ctrl, position, zoom_delta) = ctx.input(|input| {
+        let (scroll, zoom_modifier, position, zoom_delta) = ctx.input(|input| {
             (
                 input.smooth_scroll_delta,
-                input.modifiers.ctrl,
+                input.modifiers.ctrl || input.modifiers.shift,
                 input.pointer.hover_pos(),
                 input.zoom_delta(),
             )
         });
         if scroll != egui::Vec2::ZERO || (zoom_delta - 1.0).abs() > f32::EPSILON {
-            if ctrl || (zoom_delta - 1.0).abs() > f32::EPSILON {
+            if zoom_modifier || (zoom_delta - 1.0).abs() > f32::EPSILON {
                 let ratio = position.map_or(0.5, |position| {
                     ((position.x - timeline_left) / timeline_width).clamp(0.0, 1.0)
                 }) as f64;
                 let anchor = start + ratio * span;
+                let scroll_amount = if scroll.y.abs() > f32::EPSILON {
+                    scroll.y
+                } else {
+                    scroll.x
+                };
                 super::editing_studio_rush_ui::zoom(
                     workspace,
                     if (zoom_delta - 1.0).abs() > f32::EPSILON {
                         zoom_delta
                     } else {
-                        (scroll.y * 0.01).exp()
+                        (scroll_amount * 0.01).exp()
                     },
                     duration_seconds,
                     anchor,
@@ -7221,6 +7397,29 @@ mod sequence_drag_tests {
                             .as_ref()
                             .map(timeline_track_layout)
                             .unwrap_or_default();
+                        let create_track_drop_active = track_layout.len()
+                            < crate::editing_studio::MAX_COMPOSITION_TRACKS
+                            && !workspace.composition.read_only()
+                            && (egui::DragAndDrop::payload::<String>(ctx).is_some_and(
+                                |asset_id| {
+                                    workspace
+                                        .composition
+                                        .active
+                                        .as_ref()
+                                        .and_then(|composition| {
+                                            composition.asset(asset_id.as_str())
+                                        })
+                                        .is_some()
+                                },
+                            ) || workspace.composition.timeline_drag_can_create_track()
+                                || egui::DragAndDrop::payload::<SequenceClipDragPayload>(ctx)
+                                    .is_some()
+                                || timeline_narrative_clip_drag_active(
+                                    ctx,
+                                    workspace,
+                                    workspace.composition.timeline_share_selection().enabled(),
+                                    editor_ui.video_ab_assembly.active,
+                                ));
                         let duration_seconds =
                             workspace
                                 .composition
@@ -7239,7 +7438,7 @@ mod sequence_drag_tests {
                             0.0,
                             90.0,
                             &track_layout,
-                            false,
+                            create_track_drop_active,
                             false,
                             false,
                             &mut editor_ui.video_ab_assembly,
@@ -7548,6 +7747,199 @@ mod sequence_drag_tests {
             .expect("le média est inséré sur la piste visée");
         assert_eq!(inserted.asset_id, "video-asset");
         assert_eq!(inserted.start_us, 4_800_000);
+    }
+
+    #[test]
+    fn media_drop_on_the_creation_row_adds_a_track_and_undo_restores_the_composition() {
+        let mut workspace = drag_test_workspace(false);
+        let ctx = egui::Context::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let (_, timeline_rect) = drag_test_frame(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            screen_rect,
+            Vec::new(),
+        );
+        let before = workspace.composition.active.clone().unwrap();
+        let target_position =
+            drag_test_position(&workspace, timeline_rect, 4.8, before.tracks.len());
+        egui::DragAndDrop::set_payload(&ctx, "video-asset".to_owned());
+        let _ = drag_test_frame(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            screen_rect,
+            move_pointer_to(target_position),
+        );
+        let _ = drag_test_frame(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            screen_rect,
+            vec![
+                egui::Event::PointerMoved(target_position),
+                pointer_button(target_position, false),
+            ],
+        );
+
+        let after = workspace.composition.active.as_ref().unwrap().clone();
+        assert_eq!(after.tracks.len(), before.tracks.len() + 1);
+        let new_track_id = after.tracks.last().unwrap().track_id.as_str();
+        let inserted = after
+            .video_clips
+            .iter()
+            .find(|clip| clip.track_id == new_track_id)
+            .expect("le média est inséré sur la piste créée");
+        assert_eq!(inserted.asset_id, "video-asset");
+        assert_eq!(inserted.start_us, 4_800_000);
+        assert_eq!(after.sequences, before.sequences);
+
+        workspace.composition.undo();
+        let mut restored = workspace.composition.active.as_ref().unwrap().clone();
+        restored.updated_at_ms = before.updated_at_ms;
+        assert_eq!(restored, before);
+    }
+
+    #[test]
+    fn existing_timeline_clip_drop_on_the_creation_row_moves_to_new_track_and_undoes() {
+        let mut workspace = drag_test_workspace(false);
+        let linked_title = TextClip {
+            clip_id: "linked-free-title".into(),
+            track_id: "track-overlay".into(),
+            start_us: 8_200_000,
+            duration_us: 500_000,
+            text: "Titre lié".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+        };
+        let composition = workspace.composition.active.as_mut().unwrap();
+        composition.text_clips.push(linked_title);
+        composition
+            .link_clips("clip-free", "linked-free-title")
+            .unwrap();
+        let ctx = egui::Context::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let (_, timeline_rect) = drag_test_frame(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            screen_rect,
+            Vec::new(),
+        );
+        // The first paint may sync the script from the existing title clips;
+        // capture undo state after that setup and immediately before dragging.
+        let before = workspace.composition.active.clone().unwrap();
+        let source_position = drag_test_timeline_clip_rect(&ctx, "clip-free").center();
+        let target_position =
+            drag_test_position(&workspace, timeline_rect, 4.8, before.tracks.len());
+
+        assert!(!drag_to_target(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            screen_rect,
+            source_position,
+            target_position,
+            false,
+        ));
+
+        let drop_probe = ctx.data(|data| {
+            data.get_temp::<(bool, Option<usize>, bool, bool)>(egui::Id::new(
+                "timeline-new-track-drop-probe",
+            ))
+        });
+        assert_eq!(
+            drop_probe,
+            Some((true, Some(before.tracks.len()), true, true)),
+            "la dernière rangée doit être reconnue comme cible avant la fin du geste"
+        );
+        let after = workspace.composition.active.as_ref().unwrap().clone();
+        assert_eq!(after.tracks.len(), before.tracks.len() + 1);
+        let new_track_id = after.tracks.last().unwrap().track_id.as_str();
+        let moved_video = after
+            .video_clips
+            .iter()
+            .find(|clip| clip.clip_id == "clip-free")
+            .unwrap();
+        assert_eq!(moved_video.track_id, new_track_id);
+        assert!((moved_video.start_us - 4_300_000).abs() <= 33_334);
+        let moved_title = after
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == "linked-free-title")
+            .unwrap();
+        assert_eq!(moved_title.track_id, "track-overlay");
+        assert_eq!(moved_title.start_us, moved_video.start_us + 200_000);
+        assert!(workspace.composition.can_undo());
+
+        workspace.composition.undo();
+        let restored = workspace.composition.active.as_ref().unwrap();
+        assert_eq!(restored.tracks, before.tracks);
+        assert_eq!(
+            restored.clip_timing_on_track("clip-free"),
+            before.clip_timing_on_track("clip-free")
+        );
+        assert_eq!(
+            restored.clip_timing_on_track("linked-free-title"),
+            before.clip_timing_on_track("linked-free-title")
+        );
+        assert_eq!(restored.sequences, before.sequences);
+    }
+
+    #[test]
+    fn narrative_timeline_clip_drop_on_the_creation_row_preserves_sequence_and_undoes() {
+        let mut workspace = drag_test_workspace(false);
+        let before = workspace.composition.active.clone().unwrap();
+        let ctx = egui::Context::default();
+        let mut editor_ui = EditingStudioUiState::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let (_, timeline_rect) = drag_test_frame(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            screen_rect,
+            Vec::new(),
+        );
+        let source_rect = drag_test_timeline_clip_rect(&ctx, "clip-a");
+        let source_position = source_rect.center();
+        let target_position =
+            drag_test_position(&workspace, timeline_rect, 4.8, before.tracks.len());
+
+        assert!(!drag_to_target(
+            &ctx,
+            &mut workspace,
+            &mut editor_ui,
+            screen_rect,
+            source_position,
+            target_position,
+            false,
+        ));
+
+        let after = workspace.composition.active.as_ref().unwrap().clone();
+        assert_eq!(after.tracks.len(), before.tracks.len() + 1);
+        let new_track_id = after.tracks.last().unwrap().track_id.as_str();
+        assert_eq!(
+            after.sequences[0].clip_ids.len(),
+            before.sequences[0].clip_ids.len()
+        );
+        assert!(after.sequences[0].clip_ids.contains(&"clip-a".to_owned()));
+        assert_eq!(
+            after.clip_timing_on_track("clip-a").unwrap().2,
+            new_track_id
+        );
+        assert_eq!(after.clip_timing_on_track("clip-b").unwrap().2, "track-1");
+
+        workspace.composition.undo();
+        let mut restored = workspace.composition.active.as_ref().unwrap().clone();
+        restored.updated_at_ms = before.updated_at_ms;
+        assert_eq!(restored, before);
     }
 
     #[test]

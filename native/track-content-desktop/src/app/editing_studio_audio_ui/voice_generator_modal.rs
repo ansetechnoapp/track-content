@@ -7,14 +7,14 @@ use crate::editing_studio::Workspace as StudioWorkspace;
 const OPENED_FRAME_ID: &str = "audio-voice-generator-opened-frame";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum AudioVoiceGeneratorProvider {
+pub(in crate::app) enum AudioVoiceGeneratorProvider {
     #[default]
     EdgeTts,
     Gemini,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct AudioVoiceGeneratorState {
+pub(in crate::app) struct AudioVoiceGeneratorState {
     pub(in crate::app) open: bool,
     pub(in crate::app) provider: AudioVoiceGeneratorProvider,
 }
@@ -81,6 +81,17 @@ pub(super) fn provider_is_busy(
     }
 }
 
+pub(super) fn other_provider_is_busy(
+    provider: AudioVoiceGeneratorProvider,
+    editor: &EditingStudioUiState,
+) -> bool {
+    let other_provider = match provider {
+        AudioVoiceGeneratorProvider::EdgeTts => AudioVoiceGeneratorProvider::Gemini,
+        AudioVoiceGeneratorProvider::Gemini => AudioVoiceGeneratorProvider::EdgeTts,
+    };
+    provider_is_busy(other_provider, editor)
+}
+
 pub(super) fn provider_is_ready(
     provider: AudioVoiceGeneratorProvider,
     editor: &EditingStudioUiState,
@@ -92,5 +103,40 @@ pub(super) fn provider_is_ready(
         AudioVoiceGeneratorProvider::Gemini => {
             editor.gemini_voiceover.status == GeminiVoiceoverStatus::ReadyToInsert
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AudioVoiceGeneratorProvider, other_provider_is_busy};
+    use crate::app::{
+        app_state::{AudioTtsStatus, EditingStudioUiState},
+        editing_studio_ui::gemini_voiceover_bridge::GeminiVoiceoverStatus,
+    };
+
+    #[test]
+    fn other_provider_busy_guard_covers_both_engines() {
+        let mut editor = EditingStudioUiState::default();
+        assert!(!other_provider_is_busy(
+            AudioVoiceGeneratorProvider::EdgeTts,
+            &editor
+        ));
+
+        editor.gemini_voiceover.status = GeminiVoiceoverStatus::Generating;
+        assert!(other_provider_is_busy(
+            AudioVoiceGeneratorProvider::EdgeTts,
+            &editor
+        ));
+        assert!(!other_provider_is_busy(
+            AudioVoiceGeneratorProvider::Gemini,
+            &editor
+        ));
+
+        editor.gemini_voiceover.status = GeminiVoiceoverStatus::Idle;
+        editor.audio_tts_status = AudioTtsStatus::Preflight;
+        assert!(other_provider_is_busy(
+            AudioVoiceGeneratorProvider::Gemini,
+            &editor
+        ));
     }
 }

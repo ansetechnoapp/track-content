@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "project_folder_id": "00000016",
+  "project_id": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "source_script": "narration-v2-editorial-pass.txt",
+  "roles": [
+    {
+      "speakerNumber": 1,
+      "speakerLabel": "Le Conteur",
+      "sampleId": "voix-1-conteur",
+      "voiceKey": "female",
+      "voiceId": "fr-FR-VivienneMultilingualNeural",
+      "voiceLabel": "Voix féminine · Vivienne",
+      "profile": "natural"
+    },
+    {
+      "speakerNumber": 2,
+      "speakerLabel": "L'Enquêteur",
+      "sampleId": "voix-2-enqueteur",
+      "voiceKey": "male",
+      "voiceId": "fr-FR-RemyMultilingualNeural",
+      "voiceLabel": "Voix masculine · Rémy",
+      "profile": "dynamic"
+    }
+  ]
+}

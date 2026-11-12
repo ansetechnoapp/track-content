@@ -1,0 +1,17 @@
+{
+  "assetId": "pixabay-vallee-5995923",
+  "sourceUrl": "https://pixabay.com/photos/mountains-valley-trees-forest-5995923/",
+  "bytes": 210441,
+  "mimeType": "image/jpeg",
+  "retrievedAt": "2026-11-12T20:24:52.105Z",
+  "acquisitionRoute": "observed_public_url",
+  "sha256": "1474283ff7468f5b2c1f7233ece3a697dbc044b36d1ec228f9b1674cbfd9bc2a",
+  "technicalCheck": {
+    "checkedAt": "2026-11-12",
+    "containerCodec": "mjpeg",
+    "width": 1280,
+    "height": 838,
+    "frameRate": "still",
+    "durationUs": null
+  }
+}

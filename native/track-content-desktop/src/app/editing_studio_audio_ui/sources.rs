@@ -113,8 +113,19 @@ pub(super) fn audio_sources_panel(
                         .id_salt("audio-sources-list-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            render_voice_generator_button(ui, editor_ui);
-                            audio_sources_list(ui, ctx, workspace, roomier_cards);
+                            let inline_toolbar = roomier_cards && ui.available_width() >= 520.0;
+                            if !inline_toolbar {
+                                render_voice_generator_button(ui, editor_ui);
+                                ui.add_space(8.0);
+                            }
+                            audio_sources_list(
+                                ui,
+                                ctx,
+                                workspace,
+                                editor_ui,
+                                roomier_cards,
+                                inline_toolbar,
+                            );
                         });
                 }
                 AudioLeftTab::ScriptCues => {
@@ -137,7 +148,7 @@ pub(super) fn audio_sources_panel(
         });
 }
 
-// ── TTS button ───────────────────────────────────────────────────────────────
+// ── Voice generation button ──────────────────────────────────────────────────
 
 fn render_voice_generator_button(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
     let generator_resp = ui.add(
@@ -150,10 +161,13 @@ fn render_voice_generator_button(ui: &mut egui::Ui, editor_ui: &mut EditingStudi
         .stroke(egui::Stroke::new(1.0, ACCENT)),
     );
     if generator_resp.clicked() {
+        if editor_ui.audio_tts_project_result.take().is_some() {
+            super::invalidate_tts_result(editor_ui, true);
+            editor_ui.audio_tts_composition_id.clear();
+        }
         let provider = editor_ui.audio_voice_generator.provider;
         super::open_audio_voice_generator(ui.ctx(), editor_ui, provider);
     }
-    ui.add_space(8.0);
 }
 
 // ── Sources list ─────────────────────────────────────────────────────────────
@@ -162,7 +176,9 @@ fn audio_sources_list(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
     roomier_cards: bool,
+    inline_toolbar: bool,
 ) {
     let clips = workspace
         .composition
@@ -171,8 +187,15 @@ fn audio_sources_list(
         .map(|c| c.audio_clips.clone())
         .unwrap_or_default();
 
+    super::project_results::render_project_audio_results(ui, ctx, workspace, editor_ui);
+    ui.add_space(8.0);
+
     // ── Empty state ──────────────────────────────────────────────────────
     if clips.is_empty() {
+        if inline_toolbar {
+            render_voice_generator_button(ui, editor_ui);
+            ui.add_space(8.0);
+        }
         ui.add_space(16.0);
         ui.label(
             egui::RichText::new("Aucun clip audio dans la composition.")
@@ -214,11 +237,17 @@ fn audio_sources_list(
         ui.data_mut(|d| d.get_temp::<String>(search_id).unwrap_or_default());
 
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = if inline_toolbar { 8.0 } else { 4.0 };
+        if inline_toolbar {
+            render_voice_generator_button(ui, editor_ui);
+        }
+        let reserved_for_sort = if inline_toolbar { 112.0 } else { 108.0 };
+        let search_width = (ui.available_width() - reserved_for_sort).max(72.0);
         ui.add(
             egui::TextEdit::singleline(&mut search_query)
+                .id(egui::Id::new("audio-sources-search-input"))
                 .hint_text("Rechercher\u{2026}")
-                .desired_width(120.0),
+                .desired_width(search_width),
         );
         sort_dropdown(ui);
     });
@@ -262,7 +291,9 @@ fn audio_sources_list(
     super::widgets::segmented(ui, &mut filter, &filter_options);
     ui.data_mut(|d| d.insert_temp(filter_id, filter));
 
-    ui.add_space(4.0);
+    ui.add_space(6.0);
+    ui.separator();
+    ui.add_space(6.0);
 
     // ── Ducking / asset-name lookup tables ───────────────────────────────
     let ducking_clip_ids: std::collections::BTreeSet<String> = workspace

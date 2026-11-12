@@ -64,7 +64,7 @@ Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:fin
 Les exécutables sont allowlistés dans tools/agent-script-registry.mjs.
 Les workflows s’exécutent dans l’ordre déclaré, sans shell arbitraire.
 L’attente d’un run est bornée à 45 minutes par défaut; utilise --wait-timeout-ms pour l’ajuster (maximum 24 heures).`);
-  console.log("Le terminal exécute les actions en lecture seule. Les actions protégées exigent une confirmation Desktop; les scripts expressément marqués dans le registre acceptent aussi approve-run avec le texte d’une autorisation explicite donnée dans la conversation. La narration Edge TTS exige d’abord une décision vocale approuvée dans « À écouter et valider » et sera elle-même publiée en attente de validation.");
+  console.log("Le terminal exécute les actions en lecture seule. Les scripts protégés demandent une confirmation Desktop. Les rendus audio sont déposés dans le projet puis écoutés et validés dans Studio de montage → Audio → Sources; aucun flux de narration ne publie de lecteur dans Outils web.");
 }
 
 function parseArgs(argv) {

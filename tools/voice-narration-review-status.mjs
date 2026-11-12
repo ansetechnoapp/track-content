@@ -22,6 +22,7 @@ function requiredId(value, label) {
 }
 
 async function main() {
+  throw new Error("Contrat retiré : les validations de narration se consultent dans Studio de montage → Audio → Sources.");
   const args = argsFrom(process.argv.slice(2));
   const projectId = requiredId(args.get("--project-id"), "projectId");
   const requestId = requiredId(args.get("--request-id"), "Identifiant de narration");

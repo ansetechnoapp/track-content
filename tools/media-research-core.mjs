@@ -5,7 +5,7 @@ import path from 'node:path';
 
 const HOSTS = {
   pexels: ['videos.pexels.com', 'images.pexels.com'],
-  pixabay: ['cdn.pixabay.com'],
+  pixabay: ['pixabay.com', 'cdn.pixabay.com'],
   mixkit: ['assets.mixkit.co'],
   openverse: ['api.openverse.org'],
   coverr: ['cdn.coverr.co'],
@@ -30,6 +30,15 @@ export function validateAsset(asset, root) {
     const url = new URL(asset[key]);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('URL publique HTTPS requise.');
     if (key === 'downloadUrl' && !HOSTS[asset.provider].includes(url.hostname)) throw new Error('Hôte de téléchargement non documenté.');
+    if (key === 'downloadUrl' && asset.provider === 'pixabay' && url.hostname === 'pixabay.com') {
+      // Pixabay's documented photo API returns observed /get/ URLs on the
+      // site host; those URLs redirect to cdn.pixabay.com. Keep this route
+      // narrowly limited to opaque 1280px JPEGs so ordinary site pages are
+      // never treated as downloadable assets.
+      if (asset.kind !== 'image' || !/^\/get\/g[0-9a-f]+_1280\.jpg$/i.test(url.pathname)) {
+        throw new Error('Téléchargement Pixabay sur pixabay.com limité aux URL photo /get/*_1280.jpg observées.');
+      }
+    }
     if (key === 'downloadUrl' && asset.provider === 'openverse') {
       if (!/^\/v1\/images\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/thumb\/$/i.test(url.pathname) || [...url.searchParams].length !== 1 || url.searchParams.get('full_size') !== 'true') {
         throw new Error('Téléchargement Openverse limité à son proxy image pleine taille.');

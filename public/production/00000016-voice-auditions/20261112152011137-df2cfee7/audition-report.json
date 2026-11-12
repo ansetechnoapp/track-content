@@ -1,0 +1,19 @@
+{
+  "batchId": "20261112152011137-df2cfee7",
+  "projectFolderId": "00000016",
+  "projectId": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "profile": "dynamic",
+  "voices": [
+    "male"
+  ],
+  "results": [
+    {
+      "artifactId": "voice-audition-e229a2fe-10b5-4dc8-906f-c6feb54506d0",
+      "sample": "Voix 2 — L’Enquêteur · extrait balistique",
+      "voice": "Voix masculine · Rémy",
+      "profile": "dynamic",
+      "durationSeconds": 30.46,
+      "audioUrl": "/production/00000016-voice-auditions/20261112152011137-df2cfee7/voix-2-enqueteur-male-dynamic.mp3"
+    }
+  ]
+}

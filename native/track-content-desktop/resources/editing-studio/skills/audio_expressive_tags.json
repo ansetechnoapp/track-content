@@ -2,54 +2,37 @@
   "id": "audio_expressive_tags",
   "name_fr": "Balises Audio Expressives",
   "category_fr": "Texte & Voix",
-  "summary_fr": "Enrichit et adapte le texte de narration avec des balises audio expressives ([rires], [soupir], [chuchotement], [pause], etc.) pour donner vie, nuances et intentions d'acteur aux voix off générées.",
-  "intent_fr": "Transformer un texte écrit brut ou monotone en partition vocale incarnée et vivante, en insérant des balises d'intonation, d'émotion, de respiration et de ponctuation rythmique adaptées à la demande de l'utilisateur et au moteur vocal cible.",
-  "use_when_fr": "Préparation de scripts pour voix off, passage sélectionné manquant de relief vocal, injection de réactions naturelles ([rires], [soupir], [chuchotement]), adaptation des balises selon les contraintes du moteur de synthèse (crochets, SSML, ou ponctuation expressive).",
+  "summary_fr": "Prépare des narrations expressives avec les formats documentés pour le moteur vocal choisi; n'insère pas de balises universelles.",
+  "intent_fr": "Adapter ponctuation, consigne de style et marqueurs vocaux au parcours TTS réel de Track Content, en préservant le texte et en évitant les syntaxes qui seraient prononcées comme des mots.",
+  "use_when_fr": "Préparation d'une narration pour Edge TTS, Gemini TTS ou un autre moteur identifié; relief vocal, rythme, prononciation ou balises ponctuelles.",
   "files": {
     "json": "audio_expressive_tags.json",
     "md": "audio_expressive_tags.md"
   },
   "tag_families": {
-    "reactions_physiologiques": [
-      "[rires]",
-      "[sourire]",
-      "[soupir]",
-      "[chuchotement]",
-      "[souffle]",
-      "[gasp]",
-      "[raclement de gorge]",
-      "[toux]"
+    "microsoft_edge_tts_track_content": [
+      "Aucune balise inline ni SSML personnalisé",
+      "Ponctuation naturelle, phrases courtes et paragraphes",
+      "Réécriture en forme orale pour les prononciations difficiles",
+      "Cadence, tonalité et volume dans les réglages du modal"
     ],
-    "rythme_et_silences": [
-      "[pause]",
-      "[pause: 0.5s]",
-      "[pause: 1s]",
-      "[silence]",
-      "[hesitation]",
-      "[tempo rapide]",
-      "[tempo ralenti]"
+    "google_gemini_tts_3_8": [
+      "Consigne de style en anglais pour le ton et le rythme soutenus",
+      "<sigh>",
+      "<laugh>",
+      "<cough>",
+      "<breath>",
+      "<short pause>",
+      "<long pause>",
+      "Balises anglaises même dans un texte français"
     ],
-    "intentions_et_emotions": [
-      "[ton grave]",
-      "[ton dramatique]",
-      "[mysterieux]",
-      "[enthousiaste]",
-      "[ironique]",
-      "[sarcastique]",
-      "[chaleureux]",
-      "[solennel]",
-      "[inquiet]",
-      "[choc]"
-    ],
-    "variantes_anglaises": [
-      "[laughter]",
-      "[sigh]",
-      "[whisper]",
-      "[pause: 1s]",
-      "[breath]",
-      "[chuckle]",
-      "[applause]"
+    "azure_speech_only_if_selected": [
+      "<break>",
+      "<prosody>",
+      "<say-as>",
+      "<phoneme>",
+      "<mstts:express-as>"
     ]
   },
-  "prompt_template_fr": "Applique le skill 'Balises Audio Expressives (Audio Tags)' : analyse le passage ou le texte cible et la demande de l'utilisateur, identifie les moments clés de tension, d'humour ou de relance, puis injecte ou adapte judicieusement les balises audio expressives (ex. [rires], [soupir], [chuchotement], [pause: Xs], émotions et respirations) en calibrant le style et l'intensité selon le moteur vocal et l'intention souhaitée, tout en conservant le sens et la synchronisation avec le minutage de la composition."
+  "prompt_template_fr": "Applique le skill « Balises Audio Expressives » en identifiant d'abord le moteur et le modèle réellement visés. Pour le parcours Microsoft Edge TTS de Track Content, garde le texte sans balise ni SSML; guide le rythme par la ponctuation, les phrases et les paragraphes, et réécris à l'oral les noms, dates ou chiffres mal prononcés. Pour Gemini TTS 3.8, place le ton et le rythme général dans une consigne de style en anglais séparée; utilise uniquement des balises ponctuelles en chevrons anglais, par exemple <sigh>, <laugh>, <breath>, <short pause> et <long pause>. N'utilise pas les crochets des anciens modèles Gemini ni le SSML dans ces deux parcours. Pour tout autre moteur, consulte sa documentation avant de choisir un format. Préserve les faits, les noms propres, le texte parlé et la durée du passage; fais écouter un extrait si le rendu n'a pas été vérifié."
 }

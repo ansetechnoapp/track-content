@@ -1,0 +1,17 @@
+{
+  "assetId": "pixabay-foret-7294111",
+  "sourceUrl": "https://pixabay.com/photos/mountains-trees-landscape-nature-7294111/",
+  "bytes": 452414,
+  "mimeType": "image/jpeg",
+  "retrievedAt": "2026-11-12T20:24:50.615Z",
+  "acquisitionRoute": "observed_public_url",
+  "sha256": "784a323e4f5d92e68eb6c6c466eb48b2a7705e5a9962e43dafaf36ba90c7db83",
+  "technicalCheck": {
+    "checkedAt": "2026-11-12",
+    "containerCodec": "mjpeg",
+    "width": 1280,
+    "height": 854,
+    "frameRate": "still",
+    "durationUs": null
+  }
+}

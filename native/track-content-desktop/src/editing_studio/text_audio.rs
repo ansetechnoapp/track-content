@@ -441,6 +441,10 @@ pub enum TextAudioEdit {
     SetScript {
         text: String,
     },
+    SetVoiceoverScript {
+        clip_id: String,
+        text: String,
+    },
     SetPassageSourceTrack {
         #[serde(default)]
         track_id: Option<String>,
@@ -2459,6 +2463,35 @@ impl Composition {
         edit: &TextAudioEdit,
     ) -> Result<serde_json::Value, String> {
         match edit {
+            TextAudioEdit::SetVoiceoverScript { clip_id, text } => {
+                check_text_length(text, MAX_SCRIPT_CHARS, "Le texte de narration")?;
+                let Some(index) = self.audio_clips.iter().position(|clip| clip.clip_id == *clip_id)
+                else {
+                    return Err("Le clip voix off demandé n’existe pas dans cette composition.".into());
+                };
+                let clip = &self.audio_clips[index];
+                if clip.kind != AudioClipKind::Voiceover {
+                    return Err("Le texte ne peut être associé qu’à un clip voix off.".into());
+                }
+                if self
+                    .tracks
+                    .iter()
+                    .any(|track| track.track_id == clip.track_id && track.locked)
+                {
+                    return Err("La piste de la voix off est verrouillée.".into());
+                }
+                let changed = clip.narration_text != *text;
+                self.audio_clips[index].narration_text.clone_from(text);
+                self.text_audio.passage_source_track_id = None;
+                self.text_audio.script_timeline_sync = true;
+                self.sync_script_from_timeline_sources()?;
+                Ok(serde_json::json!({
+                    "clip_id": clip_id,
+                    "narration_characters": text.chars().count(),
+                    "changed": changed,
+                    "script_revision": self.text_audio.script_revision
+                }))
+            }
             TextAudioEdit::SetScript { text } => {
                 if !self.script_timeline_projection().segments.is_empty() {
                     self.text_audio.script_timeline_sync = true;

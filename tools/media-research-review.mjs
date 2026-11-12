@@ -14,7 +14,9 @@ confinedPath(repo, realManifest);
 const root = path.dirname(realManifest);
 const manifest = JSON.parse(await readFile(realManifest, 'utf8'));
 const acquire = args.includes('--acquire') || (args.includes('--mode') && argument('--mode') === 'acquire');
+const acquireOnly = args.includes('--acquire-only');
 if (args.includes('--mode') && !['review', 'acquire'].includes(argument('--mode'))) throw new Error('Mode review ou acquire requis.');
+if (acquireOnly && !acquire) throw new Error('--acquire-only exige aussi --acquire.');
 if (manifest.format !== 'track-content-media-acquisition-v1' || manifest.schemaVersion !== 1 || !Array.isArray(manifest.assets) || manifest.assets.length > 20) throw new Error('Manifeste acquisition v1 requis, 20 médias maximum.');
 const ids = new Set();
 // Validate every entry before any acquisition or output.
@@ -22,6 +24,27 @@ for (const asset of manifest.assets) {
   validateAsset(asset, root);
   if (ids.has(asset.id)) throw new Error('Identifiant média dupliqué.');
   ids.add(asset.id);
+}
+if (acquireOnly) {
+  const acquired = [];
+  for (const asset of manifest.assets) {
+    const local = validateAsset(asset, root);
+    let receipt = null;
+    try { await access(local); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      await mkdir(path.dirname(local), { recursive: true });
+      confinedPath(root, path.join(await realpath(path.dirname(local)), '.media-research-path-check'));
+      receipt = await acquireAsset(asset, local);
+      await writeFile(local + '.receipt.json', JSON.stringify({ assetId: asset.id, sourceUrl: asset.sourceUrl, ...receipt }, null, 2), { flag: 'wx' });
+    }
+    confinedPath(root, await realpath(local));
+    const digest = await sha256File(local);
+    if (asset.sha256 && asset.sha256 !== digest) throw new Error('Empreinte différente : ' + asset.id);
+    acquired.push({ id: asset.id, localPath: path.relative(root, local).replaceAll('\\', '/'), bytes: (await stat(local)).size, sha256: digest, ...(receipt || {}) });
+  }
+  console.log(JSON.stringify({ acquisitionOnly: true, manifest: path.relative(repo, realManifest).replaceAll('\\', '/'), assets: acquired }));
+  process.exit(0);
 }
 const runtime = path.resolve(repo, 'native/track-content-desktop/runtime');
 const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH || path.join(runtime, 'ffprobe.exe');

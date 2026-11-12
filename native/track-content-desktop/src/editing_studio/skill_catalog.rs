@@ -9,6 +9,7 @@ pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str = "editing_studio_text_mot
 pub(crate) const VIDEO_MONTAGE_SKILLS_DELETED_KEY: &str =
     "editing_studio_video_montage_skills_deleted";
 pub(crate) const AUDIO_SKILLS_DELETED_KEY: &str = "editing_studio_audio_skills_deleted";
+const RETIRED_SKILL_IDS: &[&str] = &["voicebooking_voiceover"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,11 +37,13 @@ impl SkillSection {
     }
 
     fn allows_skill_id(self, id: &str) -> bool {
+        if RETIRED_SKILL_IDS.contains(&id) {
+            return false;
+        }
         match id {
             // These built-ins belong to one Studio window, including when older
             // profile settings still contain a copy in another section.
             "audio_expressive_tags" => self == Self::TextMotion,
-            "voicebooking_voiceover" => self == Self::VideoMontage,
             _ => true,
         }
     }
@@ -67,6 +70,33 @@ pub(crate) struct SkillCatalogsState {
 }
 
 impl SkillCatalogsState {
+    fn remove_retired_skills(&mut self) -> bool {
+        let mut removed = false;
+        for section in [
+            SkillSection::TextMotion,
+            SkillSection::VideoMontage,
+            SkillSection::Audio,
+        ] {
+            let catalog = self.section_mut(section);
+            for retired_id in RETIRED_SKILL_IDS {
+                removed |= catalog.custom.remove(*retired_id).is_some();
+                removed |= catalog.overrides.remove(*retired_id).is_some();
+                removed |= catalog.permanently_deleted.remove(*retired_id);
+            }
+            let custom_len = catalog.custom.len();
+            catalog
+                .custom
+                .retain(|_, skill| !RETIRED_SKILL_IDS.contains(&skill.id.as_str()));
+            removed |= catalog.custom.len() != custom_len;
+            let overrides_len = catalog.overrides.len();
+            catalog
+                .overrides
+                .retain(|_, skill| !RETIRED_SKILL_IDS.contains(&skill.id.as_str()));
+            removed |= catalog.overrides.len() != overrides_len;
+        }
+        removed
+    }
+
     pub(crate) fn section(&self, section: SkillSection) -> &SkillCatalogData {
         match section {
             SkillSection::TextMotion => &self.text_motion,
@@ -175,10 +205,21 @@ impl SkillCatalogsState {
 }
 
 pub(crate) fn load_skill_catalogs() -> Result<SkillCatalogsState, String> {
-    let database = crate::storage::Database::open()?;
+    let mut database = crate::storage::Database::open()?;
     match database.setting_value(SKILL_CATALOGS_SETTING_KEY)? {
-        Some(value) => serde_json::from_value(value)
-            .map_err(|error| format!("Le catalogue local des skills est illisible : {error}")),
+        Some(value) => {
+            let mut catalogs: SkillCatalogsState =
+                serde_json::from_value(value).map_err(|error| {
+                    format!("Le catalogue local des skills est illisible : {error}")
+                })?;
+            if catalogs.remove_retired_skills() {
+                let value = serde_json::to_value(&catalogs).map_err(|error| {
+                    format!("Impossible de sérialiser le catalogue local des skills : {error}")
+                })?;
+                database.set_setting_value(SKILL_CATALOGS_SETTING_KEY, &value)?;
+            }
+            Ok(catalogs)
+        }
         None => Ok(SkillCatalogsState::default()),
     }
 }
@@ -221,11 +262,9 @@ mod tests {
 
         let merged = state.merge(SkillSection::Audio, base.clone());
         assert_eq!(merged.len(), 2);
-        assert!(
-            merged
-                .iter()
-                .any(|item| item.id == "custom_1" && item.is_user_managed)
-        );
+        assert!(merged
+            .iter()
+            .any(|item| item.id == "custom_1" && item.is_user_managed));
 
         state.permanently_delete(SkillSection::Audio, &base, "custom_1");
         let merged = state.merge(SkillSection::Audio, base);
@@ -269,11 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn audio_merge_hides_legacy_text_and_video_skill_copies() {
+    fn audio_merge_hides_legacy_text_skill_copies() {
         let base = vec![
             sample_skill("audio_native", "Skill audio"),
             sample_skill("audio_expressive_tags", "Copie texte"),
-            sample_skill("voicebooking_voiceover", "Copie montage"),
         ];
         let mut state = SkillCatalogsState::default();
         let audio = state.section_mut(SkillSection::Audio);
@@ -281,18 +319,6 @@ mod tests {
             "audio_expressive_tags".into(),
             sample_skill("audio_expressive_tags", "Ancienne copie texte modifiée"),
         );
-        audio.overrides.insert(
-            "audio_native".into(),
-            sample_skill(
-                "voicebooking_voiceover",
-                "ID étranger dans une ancienne édition",
-            ),
-        );
-        audio.custom.insert(
-            "voicebooking_voiceover".into(),
-            sample_skill("voicebooking_voiceover", "Ancienne copie montage"),
-        );
-
         let merged = state.merge(SkillSection::Audio, base);
 
         assert_eq!(merged.len(), 1);
@@ -303,21 +329,11 @@ mod tests {
     fn foreign_skill_ids_stay_out_of_every_non_owner_catalog() {
         let cases = [
             (
-                SkillSection::TextMotion,
-                "text_native",
-                "voicebooking_voiceover",
-            ),
-            (
                 SkillSection::VideoMontage,
                 "video_native",
                 "audio_expressive_tags",
             ),
             (SkillSection::Audio, "audio_native", "audio_expressive_tags"),
-            (
-                SkillSection::Audio,
-                "audio_native",
-                "voicebooking_voiceover",
-            ),
         ];
 
         for (section, local_id, foreign_id) in cases {

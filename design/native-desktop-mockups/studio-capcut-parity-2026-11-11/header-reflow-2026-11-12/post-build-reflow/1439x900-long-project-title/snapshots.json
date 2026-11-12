@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1439,
+    "height": 900
+  },
+  "projectState": "active",
+  "projectTitle": "Projet français très long — montage de démonstration avec un titre détaillé destiné à tester la troncature du bandeau dans une fenêtre compacte",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "2f45f1bf7eadc87927b76f5623508970510e06db614d3fd8422931d95cfe47c1",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-FvcUOF",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-composition-with-missing-media; no user files",
+  "studioFixture": "missing-media",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-montage-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-capcut-parity-2026-11-11\\header-reflow-2026-11-12\\post-build-reflow\\1439x900-long-project-title\\editing-studio-montage-video.png",
+      "sha256": "5706d0752694776fb6bca8eb009b7fd1cee31d0791a5a54b13db4b82a16624d7",
+      "width": 1439,
+      "height": 900
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}
