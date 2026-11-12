@@ -1,0 +1,45 @@
+# Script global synchronisé avec la timeline — correction du 12 novembre 2026
+
+## Intention comprise
+
+Dans **Texte**, **Script** représente le texte de la vidéo au complet, récupéré depuis les éléments textuels de toutes les pistes dans leur ordre temporel. La personne peut corriger les éléments liés et ajouter de nouveaux éléments; les vues restent synchronisées. Les ajouts créent des clips texte source chronologiques, jamais une liste de **Passages**.
+
+La clarification utilisateur précise que chaque élément garde son identité, sa piste et son timecode. Un clic sur un mot dans Script sélectionne l’élément source correspondant et y amène le curseur de lecture.
+
+## Comportement dans le code
+
+- Le sélecteur **Source du script** est absent de l’interface.
+- La projection rassemble les `TextClip.text` de toutes les pistes et le `AudioClip.narration_text` déjà associé aux clips voix, puis trie les éléments par timecode de départ, ordre de piste et ID du clip. Chaque source est séparée par un retour à la ligne.
+- Une piste pouvant contenir vidéo et texte contribue avec son `TextClip`; la vidéo elle-même n’est pas modifiée. Les clips voix/audio restent sur leurs pistes. Le texte de narration associé à un clip audio est une métadonnée textuelle : le modifier ne change ni l’onde sonore ni la voix générée.
+- Le champ Script reste modifiable. Corriger une source garde son ID, sa piste et son timecode; sa durée et son média restent inchangés. Les clips créés depuis Script recalculent leur durée estimée lorsque leur texte grandit, et les clips Script générés après eux sont décalés pour garder l’enchaînement. Ajouter une ligne ou une nouvelle phrase après une ponctuation terminale à la fin du Script crée un `TextClip` à la suite. Les sources sur une piste verrouillée ne sont pas modifiées; une opération qui devrait déplacer un clip Script généré verrouillé est refusée.
+- Quand le contenu d’un clip source associé change, les `TextPassage` qui en dépendent sont marqués « À revoir » afin qu’un ancien repère de mot ne soit pas réutilisé comme s’il correspondait au texte modifié.
+- Un clic dans un mot sélectionne le clip source, révèle sa piste et place le curseur au timecode de départ du clip. Si les tokens importés et liés correspondent encore à la séquence de mots actuelle de l’élément, le timecode de ce mot est utilisé; après une correction qui casse cette correspondance, le saut retombe au début du clip. Le code ne fabrique pas de précision mot par mot lorsqu’elle n’existe pas.
+- Quand il n’y a pas encore de texte, un élément texte vide ou un clip voix sans narration sert d’ancrage, s’il en existe un; la saisie le remplit sans le déplacer. Sans aucune source textuelle, le Script manuel existant est matérialisé à l’ouverture de l’onglet, et la première saisie crée des `TextClip` chronologiques au début de la timeline.
+- Si une ancienne composition contient déjà un Script manuel et un clip source vide, l’activation de la synchronisation copie ce Script dans le premier ancrage disponible avant de basculer la projection; elle ne vide donc pas le contenu déjà saisi.
+- La rangée virtuelle **Passages** a été retirée de la timeline **Texte**. Les objets `TextPassage` de revue restent dans le Transcript interactif et le bouton **+ Passage** reste disponible; ils ne rassemblent pas les textes des pistes source et ne sont pas la source du Script.
+
+## Whisper et limite actuelle
+
+Whisper est un système de reconnaissance automatique de la parole (ASR) : à partir d’un signal audio, il produit une transcription. Le dépôt utilise Whisper dans des parcours séparés (analyse Paroles et transcription Audacity), sans l’appeler automatiquement depuis le Script du Studio de montage. La commande CLI de transcription existante extrait déjà des horodatages mot par mot, mais ces résultats ne sont pas attachés aux `AudioClip` de la composition.
+
+La documentation officielle OpenAI distingue la reconnaissance du texte et les timestamps. La voie `whisper-1` avec `verbose_json` peut retourner des timestamps mot par mot, mais OpenAI la marque dépréciée avec arrêt annoncé le 26 février 2027; il s’agit d’une documentation API, à distinguer de Whisper/whisper.cpp local ([guide de transcription](https://developers.openai.com/api/docs/guides/transcription), [API des timestamps](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)). Le Script actuel n’appelle pas Whisper sur chaque clip audio. Il inclut les textes de narration déjà associés aux clips voix; un fichier audio sans ce texte ne devient pas une transcription automatiquement.
+
+Descript documente un modèle plus proche du rôle demandé : une séquence composée de plusieurs pistes produit un transcript commun ordonné par les temps des pistes, à condition que les pistes soient alignées; le correcteur de transcript peut corriger/ajouter des mots sans modifier l’audio ou la vidéo sous-jacents, puis réajuster l’alignement ([synchroniser plusieurs fichiers/pistes](https://help.descript.com/hc/en-us/articles/16049556759693-Syncing-audio-and-video-from-a-single-camera-shoot), [corriger le transcript](https://help.descript.com/hc/en-us/articles/23054692507661-Unable-to-toggle-capitalization-or-punctuation-on-Windows)). Track Content reprend le principe d’un champ Script global lié aux sources, mais l’édition actuelle modifie le texte stocké dans le clip; elle ne coupe ni ne régénère le média audio/vidéo.
+
+## Erreur corrigée
+
+La première interprétation a confondu la projection Script avec un regroupement au niveau des **Passages**. La rangée virtuelle Passages a été retirée de la timeline **Texte**; les objets `TextPassage` de revue et le bouton **+ Passage** restent séparés. La projection globale et éditable inclut les `TextClip` et le texte de narration déjà attaché aux clips `Voiceover`; elle conserve les timecodes des sources préexistantes. Si un Script complet est remplacé, les retours à la ligne sont répartis selon la structure multi-ligne préexistante de chaque source quand le nombre de lignes correspond, afin de garder les textes attribués à leurs clips.
+
+## Correction après l’enregistrement utilisateur — 12 novembre 2026
+
+L’enregistrement montre le champ Script passer de 14 sources à du nouveau contenu sans créer de nouvel élément source dans la timeline. La cause est le contrat initial : `SetScript` ne modifiait que les clips déjà projetés; sans source, il restait un champ manuel, et les caractères ajoutés au bout d’une source étaient affectés à ce clip. Cette correction rend la saisie créatrice sans fusionner ni déplacer les sources préexistantes : un Script sans source génère des `TextClip` chronologiques dès la première saisie ou à l’ouverture de l’onglet si le texte manuel existait déjà; avec des sources, une nouvelle ligne ou une phrase ajoutée après une ponctuation finale crée un nouveau `TextClip` après le dernier timecode source. Sa durée est estimée à partir du texte et se recalcule pendant l’édition; les clips Script générés suivants sont décalés pour garder l’ordre chronologique. Le clip va sur une piste texte modifiable, ou une nouvelle piste **Script** si nécessaire. Une correction directe d’une source verrouillée est refusée; une source existante n’est ni raccourcie ni déplacée. Les clips créés n’ajoutent pas de `TextPassage`.
+
+La séparation d’une nouvelle ligne et la fin d’une phrase sont les signaux d’ajout. Une simple continuation sans séparateur reste une correction de l’élément courant; les nouveaux clips sont ajoutés à la fin chronologique, pas insérés rétroactivement entre des sources existantes. `text_audio_schema_version` reste 4.
+
+## Vérifications et limites de preuve
+
+- `cargo check --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` : réussi après le dernier changement.
+- `cargo test --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop script_autoclip_ -- --nocapture` : **7/7 tests passent**, couvrant la création chronologique, la narration audio, le retour à la ligne différé, la croissance de durée, le ripple chronologique et le respect des pistes verrouillées.
+- Suite du module `editing_studio::text_audio::tests::` : **31/31 tests passent**. Le premier passage avait révélé que le nouveau routage de `ReconcileScriptLive` contournait son alignement prévu; le dispatch a été rétabli vers `reconcile_script_live`, sans changer le comportement de `SetScript`.
+- `rustfmt --edition 2024 --check` sur les trois modules Rust concernés et `git diff --check` : réussis; Git émet ses avertissements habituels de normalisation CRLF sur l’arbre de travail.
+- La vidéo utilisateur confirme l’état avant correction : le compte de sources reste à 14 après l’ajout de texte et aucun nouveau clip n’apparaît. Aucun processus de l’application n’était ouvert pour une capture native; les gestes réels de saisie restent non observés. La preuve disponible est le comportement du modèle testé et la compilation du binaire.

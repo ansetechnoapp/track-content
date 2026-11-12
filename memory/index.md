@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-12 — [Script global synchronisé avec la timeline](2026-11-12/studio-text-script-editable-sync.md) : Script regroupe textes et narrations associées dans l’ordre chronologique; les sources préexistantes gardent leurs timecodes, tandis que les clips générés ajustent leur durée et décalent les suivants. Les pistes verrouillées sont respectées; Passages reste séparé et Whisper ne transcrit pas automatiquement les clips voix sans texte.
+
 - 2026-11-12 — [Suppression d'un clip sur piste verrouillée](2026-11-12/suppression-clip-piste-verrouillee.md) : correction du blocage par verrou et validation d'overlaps préexistants pour une suppression simple. Tests ciblés 19/19, cargo check, rustfmt et diff-check passent; le montage utilisateur n'a pas été touché.
 
 - 2026-11-11 — [Accès Google TTS et parcours audio](2026-11-11/google-tts-access-audit.md) : accès Gemini Developer testé avec une vraie synthèse, puis intégré dans Studio → Audio → Sources via une modale distincte d’Edge. Le contrôle de la narration et de l’import est protégé par projet, composition, signature et hash WAV. Node 12/12, `cargo check` et build diagnostique réussis; captures large et compacte consignées. Le clic natif, l’écoute dans la modale et l’import timeline restent à vérifier; Cloud TTS de la démo reste une API facturée distincte.

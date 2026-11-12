@@ -59,14 +59,15 @@ pub const COMMANDS: &[&str] = &[
 
 pub fn catalogue() -> serde_json::Value {
     json!({
-        "catalogue_version": 1,
+        "catalogue_version": 2,
         "text_audio_schema_version": TEXT_AUDIO_SCHEMA_VERSION,
         "commands": COMMANDS,
         "limits": {"script_characters": 200000, "show_script_default_page_characters": DEFAULT_SCRIPT_PAGE_CHARS, "show_script_max_page_characters": MAX_SCRIPT_PAGE_CHARS, "operations_per_batch": MAX_TEXT_AUDIO_OPERATIONS, "preview_seconds": 30, "preview_frame_targets": 120},
         "mutation_envelope": ["project_id", "composition_id", "expected_revision", "operations"],
         "operation_catalogue": [
-            {"action":"set_script","parameters":{"text":{"type":"string","max_characters":200000}},"effect":"Keeps exact unchanged passage and token IDs; flags changed or ambiguous source ranges."},
-            {"action":"set_passage_source_track","parameters":{"track_id":"track ID, '*all*' for all text tracks (default), or null for Script manuel"},"effect":"Continuously derives the script and one passage per text block across all text tracks or from the selected track; null restores manual script editing."},
+            {"action":"set_script","parameters":{"text":{"type":"string","max_characters":200000}},"effect":"Edits linked TextClip.text or Voiceover narration_text while preserving existing clip IDs, tracks, timecodes, durations and media. When no source exists, materializes the Script as chronological TextClip items. A new trailing line or sentence appended after terminal punctuation creates new TextClip items after the existing Script sources, using estimated durations and an unlocked text track; it does not create TextPassage records."},
+            {"action":"set_script_timeline_sync","parameters":{"enabled":"boolean; true requires at least one timeline text or voiceover source"},"effect":"Enables or disables the chronological Script projection of TextClip.text and AudioClip.narration_text across tracks; clears the legacy passage source while leaving every TextPassage untouched. Edits keep each source clip and its timecode."},
+            {"action":"set_passage_source_track","parameters":{"track_id":"track ID, '*all*' for all text tracks (legacy mode), or null for Script manuel"},"effect":"Legacy passage mode: derives the script and one passage per text block from the selected text track(s). It disables script_timeline_sync; null restores manual script editing."},
             {"action":"upsert_passage","parameters":{"passage":{"type":"TextPassage","max_tokens":50000}},"effect":"Creates or updates source, intent, accents, placement notes, explicit timing and stable token IDs."},
             {"action":"delete_passage","parameters":{"passage_id":"stable ID"},"effect":"Removes the passage; dependent sound, decoration and animation anchors are reported by check."},
             {"action":"set_review_state","parameters":{"passage_id":"stable ID","state":["to_prepare","in_progress","needs_review","reviewed"]},"explicit_only":true},
@@ -259,6 +260,17 @@ pub fn show_paged(
         "revision": composition.revision,
         "script": script_page,
         "script_revision": composition.text_audio.script_revision,
+        "script_sync": {
+            "mode": if composition.text_audio.script_timeline_sync {
+                "timeline_sources"
+            } else if composition.text_audio.passage_source_track_id.is_some() {
+                "legacy_passage_source"
+            } else {
+                "manual"
+            },
+            "script_timeline_sync": composition.text_audio.script_timeline_sync,
+            "passage_source_track_id": composition.text_audio.passage_source_track_id.as_deref(),
+        },
         "script_characters": script_characters,
         "script_page": {
             "offset": script_page_offset,
