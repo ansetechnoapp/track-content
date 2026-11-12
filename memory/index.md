@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-12 — [Suppression d'un clip sur piste verrouillée](2026-11-12/suppression-clip-piste-verrouillee.md) : correction du blocage par verrou et validation d'overlaps préexistants pour une suppression simple. Tests ciblés 19/19, cargo check, rustfmt et diff-check passent; le montage utilisateur n'a pas été touché.
+
 - 2026-11-11 — [Accès Google TTS et parcours audio](2026-11-11/google-tts-access-audit.md) : accès Gemini Developer testé avec une vraie synthèse, puis intégré dans Studio → Audio → Sources via une modale distincte d’Edge. Le contrôle de la narration et de l’import est protégé par projet, composition, signature et hash WAV. Node 12/12, `cargo check` et build diagnostique réussis; captures large et compacte consignées. Le clic natif, l’écoute dans la modale et l’import timeline restent à vérifier; Cloud TTS de la démo reste une API facturée distincte.
 
 - 2026-11-11 — [L15c/C6 — Reprise Capture, commandes système et cache FFmpeg](2026-11-11/capture-result-recovery-system-commands.md) : retries liés au contexte après refus/déconnexion, Explorer hors callbacks et erreurs visibles, résolution FFmpeg préchauffée puis mise en cache. Suite Rust finale 960/0/4; filtres C6 et `cargo check` passent. L’échec CDP intermédiaire passe isolément puis ne se reproduit pas. Contrôle rustfmt limité par une expression TTS hors lot non formatée dans `app_state.rs`. Sources Rust/egui et recommandations d’expérience référencées; une réponse de run jamais reçue nécessite encore un rechargement d’historique hors C6.

@@ -877,10 +877,17 @@ pub(super) fn toolbar(
     composition_layers: bool,
 ) {
     let can_zoom = workspace.composition.active.is_some();
-    let can_delete = workspace.composition.selected_clip_id.is_some()
-        && !workspace.composition.selected_clip_track_is_locked();
+    let can_delete = workspace.composition.can_delete_selected();
     let main_track_ripple = workspace.composition.main_track_magnet_enabled()
         && workspace.composition.selected_clip_is_on_main_track();
+    let selected_track_locked = workspace.composition.selected_clip_track_is_locked();
+    let delete_tooltip = if main_track_ripple {
+        "Supprimer · l’aimant raccorde uniquement la piste principale"
+    } else if selected_track_locked {
+        "Supprimer le clip sélectionné, même si sa piste est verrouillée"
+    } else {
+        "Supprimer en laissant un espace"
+    };
     let max_zoom = workspace
         .composition
         .active
@@ -974,11 +981,7 @@ pub(super) fn toolbar(
         if timeline_icon_button(
             ui,
             "timeline-delete",
-            if main_track_ripple {
-                "Supprimer · l’aimant du montage principal raccorde uniquement sa piste"
-            } else {
-                "Supprimer en laissant un espace"
-            },
+            delete_tooltip,
             TimelineIcon::Delete,
             can_delete,
         ) {
@@ -1488,7 +1491,7 @@ mod tests {
     use crate::editing_studio::Composition;
 
     #[test]
-    fn delete_timeline_icon_click_removes_and_undo_restores_selected_clip() {
+    fn locked_selected_clip_can_be_deleted_from_timeline_icon_and_undo_restores_it() {
         let ctx = egui::Context::default();
         let mut workspace = Workspace::default();
         let mut composition = Composition::blank("project", "Timeline");
@@ -1507,6 +1510,7 @@ mod tests {
                 alignment: crate::editing_studio::TextAlignment::Center,
                 bold: false,
             });
+        composition.tracks[0].locked = true;
         workspace.composition.set_active(composition, false);
         workspace.composition.select_clip(Some("title".into()));
 
@@ -1529,7 +1533,7 @@ mod tests {
                             "timeline-delete-test",
                             "Supprimer",
                             TimelineIcon::Delete,
-                            workspace.composition.selected_clip_id.is_some(),
+                            workspace.composition.can_delete_selected(),
                         ) {
                             workspace.composition.remove_selected();
                         }

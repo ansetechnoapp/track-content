@@ -620,7 +620,13 @@ impl Composition {
             | TimelineEdit::RemoveKeyframe { clip_id, .. } => Some(clip_id.as_str()),
             _ => None,
         };
-        if let Some(clip_id) = clip_id {
+        // A track lock blocks clip transformations, not an explicit delete.
+        if let Some(clip_id) = clip_id
+            && !matches!(
+                edit,
+                TimelineEdit::Delete { .. } | TimelineEdit::DeleteWithTrackRipple { .. }
+            )
+        {
             ensure_clip_track_unlocked(self, clip_id)?;
         }
         if let TimelineEdit::SetClipTrack { track_id, .. } = edit
@@ -629,9 +635,6 @@ impl Composition {
             return Err("La piste de destination est verrouillée.".into());
         }
         if let TimelineEdit::DeleteWithTrackRipple { clip_id, track_id } = edit {
-            if self.track_is_locked(track_id) {
-                return Err("La piste principale est verrouillée.".into());
-            }
             if !self
                 .clip_timing_on_track(clip_id)
                 .is_some_and(|(_, _, clip_track_id)| clip_track_id == track_id)
@@ -641,6 +644,15 @@ impl Composition {
         }
 
         let mut candidate = self.clone();
+        let skip_interval_overlap_validation = matches!(
+            edit,
+            TimelineEdit::Delete {
+                clip_id,
+                ripple: false
+            } if !candidate.sequences.iter().any(|sequence| {
+                sequence.clip_ids.iter().any(|member| member == clip_id)
+            })
+        );
         let linked_clip_ids = self
             .text_audio
             .passages
@@ -998,8 +1010,13 @@ impl Composition {
         candidate.sync_text_audio_from_source_track()?;
         candidate.reconcile_text_audio_timeline_bounds();
         candidate.validate()?;
-        validate_video_sequence(&candidate.video_clips)?;
-        validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
+        // Removing a non-sequence clip without ripple cannot create an
+        // interval overlap. Keep the timeline deletable if unrelated legacy
+        // clips already overlap; edits that can move clips still validate.
+        if !skip_interval_overlap_validation {
+            validate_video_sequence(&candidate.video_clips)?;
+            validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
+        }
         *self = candidate;
         Ok(selection)
     }

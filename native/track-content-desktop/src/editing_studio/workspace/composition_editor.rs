@@ -1793,6 +1793,27 @@ impl CompositionEditorState {
         })
     }
 
+    pub fn can_delete_selected(&self) -> bool {
+        if self.read_only() {
+            return false;
+        }
+        let Some(composition) = self.active.as_ref() else {
+            return false;
+        };
+        let targets: Vec<&str> = if self.selected_clip_ids.is_empty() {
+            let Some(clip_id) = self.selected_clip_id.as_deref() else {
+                return false;
+            };
+            vec![clip_id]
+        } else {
+            self.selected_clip_ids.iter().map(String::as_str).collect()
+        };
+        !targets.is_empty()
+            && targets
+                .iter()
+                .all(|clip_id| composition.clip_timing_on_track(clip_id).is_some())
+    }
+
     pub fn can_delete_selected_side(&self) -> bool {
         !self.read_only() && self.selected_clip_ids.len() <= 1 && self.can_split_selected()
     }
@@ -5483,6 +5504,124 @@ mod tests {
         // Undo restores both clips
         editor.undo();
         assert_eq!(editor.active.as_ref().unwrap().text_clips.len(), 3);
+    }
+
+    #[test]
+    fn selected_clip_on_locked_track_can_be_deleted_and_undone() {
+        let mut composition = Composition::blank("locked-delete-proj", "Test");
+        let second_track_id = composition.add_track().unwrap();
+        composition.text_clips = vec![
+            TextClip {
+                clip_id: "main-text".into(),
+                track_id: "track-1".into(),
+                start_us: 0,
+                duration_us: 2_000_000,
+                text: "Piste principale".into(),
+                font_size_px: 36.0,
+                color_hex: "#FFFFFF".into(),
+                alignment: TextAlignment::Center,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                bold: false,
+            },
+            TextClip {
+                clip_id: "locked-text".into(),
+                track_id: second_track_id,
+                start_us: 4_000_000,
+                duration_us: 2_000_000,
+                text: "Clip verrouillé".into(),
+                font_size_px: 36.0,
+                color_hex: "#FFFFFF".into(),
+                alignment: TextAlignment::Center,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                bold: false,
+            },
+        ];
+        for track in &mut composition.tracks {
+            track.locked = true;
+        }
+
+        for (clip_id, remaining_clip_id) in
+            [("locked-text", "main-text"), ("main-text", "locked-text")]
+        {
+            let mut editor = CompositionEditorState::default();
+            editor.active = Some(composition.clone());
+            editor.select_clip(Some(clip_id.into()));
+
+            assert!(editor.selected_clip_track_is_locked());
+            assert!(editor.can_delete_selected());
+            assert!(editor.remove_selected());
+            let after_delete = editor.active.as_ref().unwrap();
+            assert_eq!(after_delete.text_clips.len(), 1);
+            assert_eq!(after_delete.text_clips[0].clip_id, remaining_clip_id);
+
+            editor.undo();
+            let restored = editor.active.as_ref().unwrap();
+            assert_eq!(restored.text_clips.len(), 2);
+            assert!(restored.tracks.iter().all(|track| track.locked));
+        }
+    }
+
+    #[test]
+    fn deleting_locked_non_sequence_clip_is_not_blocked_by_existing_text_overlap() {
+        fn text_clip(clip_id: &str, track_id: &str, start_us: i64) -> TextClip {
+            TextClip {
+                clip_id: clip_id.into(),
+                track_id: track_id.into(),
+                start_us,
+                duration_us: 2_000_000,
+                text: clip_id.into(),
+                font_size_px: 36.0,
+                color_hex: "#FFFFFF".into(),
+                alignment: TextAlignment::Center,
+                x_percent: 50.0,
+                y_percent: 50.0,
+                bold: false,
+            }
+        }
+
+        let mut composition = Composition::blank("locked-delete-overlap-proj", "Test");
+        let second_track_id = composition.add_track().unwrap();
+        composition.text_clips = vec![
+            text_clip("overlap-a", "track-1", 0),
+            text_clip("overlap-b", &second_track_id, 1_000_000),
+            text_clip("selected", &second_track_id, 5_000_000),
+        ];
+        for track in &mut composition.tracks {
+            track.locked = true;
+        }
+
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.select_clip(Some("selected".into()));
+
+        assert!(editor.selected_clip_track_is_locked());
+        assert!(editor.can_delete_selected());
+        assert!(editor.remove_selected());
+        let after_delete = &editor.active.as_ref().unwrap().text_clips;
+        assert_eq!(after_delete.len(), 2);
+        assert!(after_delete.iter().all(|clip| clip.clip_id != "selected"));
+        assert!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .tracks
+                .iter()
+                .all(|track| track.locked)
+        );
+
+        editor.undo();
+        let restored = editor.active.as_ref().unwrap();
+        assert_eq!(restored.text_clips.len(), 3);
+        assert!(
+            restored
+                .text_clips
+                .iter()
+                .any(|clip| clip.clip_id == "selected")
+        );
+        assert!(restored.tracks.iter().all(|track| track.locked));
     }
 
     #[test]
