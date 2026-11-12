@@ -563,7 +563,8 @@ pub fn sync_script_visual_document_with_composition(
         .iter()
         .find(|c| c.kind == super::AudioClipKind::Voiceover)
     {
-        let start = composition.effective_audio_clip_start_us(&voice_clip.clip_id, voice_clip.start_us);
+        let start =
+            composition.effective_audio_clip_start_us(&voice_clip.clip_id, voice_clip.start_us);
         doc.voice_reference = Some(ScriptVisualVoiceReference {
             composition_id: composition.composition_id.clone(),
             composition_revision: composition.revision,
@@ -582,9 +583,10 @@ pub fn sync_script_visual_document_with_composition(
     }
 
     for text_passage in &composition.text_audio.passages {
-        let existing_idx = doc.passages.iter().position(|p| {
-            p.linked_text_passage_id.as_deref() == Some(&text_passage.passage_id)
-        });
+        let existing_idx = doc
+            .passages
+            .iter()
+            .position(|p| p.linked_text_passage_id.as_deref() == Some(&text_passage.passage_id));
 
         let mut word_cursor = 0usize;
         let word_cues: Vec<ScriptVisualWordCue> = text_passage
@@ -614,9 +616,7 @@ pub fn sync_script_visual_document_with_composition(
             passage_id: existing_idx
                 .and_then(|i| doc.passages.get(i))
                 .map(|p| p.passage_id.clone())
-                .unwrap_or_else(|| {
-                    format!("sv-{}", uuid::Uuid::new_v4())
-                }),
+                .unwrap_or_else(|| format!("sv-{}", uuid::Uuid::new_v4())),
             start_char: text_passage.script_start_char.unwrap_or(0) as usize,
             end_char: text_passage.script_end_char.unwrap_or(0) as usize,
             text: text_passage.text.clone(),
@@ -714,44 +714,42 @@ mod tests {
     fn test_sync_script_visual_document_with_composition_and_preserve_decisions() {
         let mut comp = Composition::blank("test-proj", "Test Montage");
         comp.text_audio.script = "Premier passage important. Deuxième passage.".into();
-        comp.text_audio.passages = vec![
-            TextPassage {
-                passage_id: "tp-1".into(),
-                text: "Premier passage important.".into(),
-                script_start_char: Some(0),
-                script_end_char: Some(26),
-                start_us: 1_000_000,
-                end_us: 4_000_000,
-                timing_source: TimingSource::Imported,
-                intent: "Présenter le lieu".into(),
-                accents: vec![],
-                placement_notes: "Bas d'écran".into(),
-                review_state: Default::default(),
-                linked_clip_ids: vec![],
-                source_clip_ids: vec![],
-                tokens: vec![
-                    TextToken {
-                        token_id: "tok-1".into(),
-                        text: "Premier".into(),
-                        start_us: 1_000_000,
-                        end_us: 1_800_000,
-                        timing_source: TimingSource::Estimated,
-                        group_id: None,
-                    },
-                    TextToken {
-                        token_id: "tok-2".into(),
-                        text: "passage".into(),
-                        start_us: 1_800_000,
-                        end_us: 2_600_000,
-                        timing_source: TimingSource::Estimated,
-                        group_id: None,
-                    },
-                ],
-                source_outdated: false,
-                timeline_outdated: false,
-                timeline_changed_clip_ids: vec![],
-            },
-        ];
+        comp.text_audio.passages = vec![TextPassage {
+            passage_id: "tp-1".into(),
+            text: "Premier passage important.".into(),
+            script_start_char: Some(0),
+            script_end_char: Some(26),
+            start_us: 1_000_000,
+            end_us: 4_000_000,
+            timing_source: TimingSource::Imported,
+            intent: "Présenter le lieu".into(),
+            accents: vec![],
+            placement_notes: "Bas d'écran".into(),
+            review_state: Default::default(),
+            linked_clip_ids: vec![],
+            source_clip_ids: vec![],
+            tokens: vec![
+                TextToken {
+                    token_id: "tok-1".into(),
+                    text: "Premier".into(),
+                    start_us: 1_000_000,
+                    end_us: 1_800_000,
+                    timing_source: TimingSource::Estimated,
+                    group_id: None,
+                },
+                TextToken {
+                    token_id: "tok-2".into(),
+                    text: "passage".into(),
+                    start_us: 1_800_000,
+                    end_us: 2_600_000,
+                    timing_source: TimingSource::Estimated,
+                    group_id: None,
+                },
+            ],
+            source_outdated: false,
+            timeline_outdated: false,
+            timeline_changed_clip_ids: vec![],
+        }];
 
         comp.audio_clips.push(AudioClip {
             clip_id: "voice-1".into(),
@@ -810,5 +808,3 @@ mod tests {
         assert_eq!(p2.meaning, "Sens important vérifié");
     }
 }
-
-

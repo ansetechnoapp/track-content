@@ -26,20 +26,26 @@ pub(super) fn render_tts_generation_modal(
     editor_ui: &mut EditingStudioUiState,
     studio_bounds: egui::Rect,
 ) {
-    let opened_this_frame = super::take_tts_modal_opened_this_frame(ctx);
+    let opened_this_frame = super::voice_generator_modal::take_opened_this_frame(ctx);
+    let mut provider = editor_ui.audio_voice_generator.provider;
+    let previous_provider = provider;
 
-    if editor_ui.audio_tts_purpose.is_empty() {
+    if provider == super::AudioVoiceGeneratorProvider::EdgeTts
+        && editor_ui.audio_tts_purpose.is_empty()
+    {
         editor_ui.audio_tts_purpose = "audition".to_owned();
     }
 
-    let result_path = editor_ui.audio_tts_result_path.clone();
-    if editor_ui.audio_tts_status == AudioTtsStatus::Ready
-        && let Some(path) = result_path.as_deref()
-        && editor_ui.audio_tts_preview_source_path.as_deref() != Some(path)
-    {
-        start_tts_audio_preview(ctx, path.to_owned(), editor_ui);
+    if provider == super::AudioVoiceGeneratorProvider::EdgeTts {
+        let result_path = editor_ui.audio_tts_result_path.clone();
+        if editor_ui.audio_tts_status == AudioTtsStatus::Ready
+            && let Some(path) = result_path.as_deref()
+            && editor_ui.audio_tts_preview_source_path.as_deref() != Some(path)
+        {
+            start_tts_audio_preview(ctx, path.to_owned(), editor_ui);
+        }
+        poll_tts_audio_preview(ctx, editor_ui);
     }
-    poll_tts_audio_preview(ctx, editor_ui);
 
     let busy = matches!(
         editor_ui.audio_tts_status,
@@ -55,7 +61,7 @@ pub(super) fn render_tts_generation_modal(
     if !overlay_bounds.is_positive() {
         return;
     }
-    let backdrop_id = egui::Id::new("audio-tts-generation-backdrop");
+    let backdrop_id = egui::Id::new("audio-voice-generator-backdrop");
     ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, backdrop_id))
         .rect_filled(overlay_bounds, egui::CornerRadius::ZERO, BACKDROP);
     let pointer_in_backdrop = ctx.input(|input| {
@@ -83,7 +89,7 @@ pub(super) fn render_tts_generation_modal(
         .max(0.0);
     let scroll_max_height = (max_modal_height - TTS_MODAL_FIXED_HEIGHT_RESERVE).max(0.0);
 
-    let panel_response = egui::Area::new(egui::Id::new("audio-tts-generation-panel"))
+    let panel_response = egui::Area::new(egui::Id::new("audio-voice-generator-panel"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .constrain_to(overlay_bounds)
@@ -105,13 +111,60 @@ pub(super) fn render_tts_generation_modal(
                 .show(area_ui, |ui| {
                     super::super::editing_studio_editor_ui::apply_studio_theme(ui);
 
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            egui::RichText::new("Générer une voix TTS")
+                            egui::RichText::new("Générer une voix")
                                 .strong()
                                 .size(TEXT_TITLE)
                                 .color(TEXT),
                         );
+
+                        let edge_label = if super::voice_generator_modal::provider_is_busy(
+                            super::AudioVoiceGeneratorProvider::EdgeTts,
+                            editor_ui,
+                        ) {
+                            "Edge TTS · En cours"
+                        } else if super::voice_generator_modal::provider_is_ready(
+                            super::AudioVoiceGeneratorProvider::EdgeTts,
+                            editor_ui,
+                        ) {
+                            "Edge TTS · Prêt"
+                        } else {
+                            "Edge TTS"
+                        };
+                        if ui
+                            .selectable_label(
+                                provider == super::AudioVoiceGeneratorProvider::EdgeTts,
+                                edge_label,
+                            )
+                            .clicked()
+                        {
+                            provider = super::AudioVoiceGeneratorProvider::EdgeTts;
+                        }
+
+                        let gemini_label = if super::voice_generator_modal::provider_is_busy(
+                            super::AudioVoiceGeneratorProvider::Gemini,
+                            editor_ui,
+                        ) {
+                            "Google Gemini · En cours"
+                        } else if super::voice_generator_modal::provider_is_ready(
+                            super::AudioVoiceGeneratorProvider::Gemini,
+                            editor_ui,
+                        ) {
+                            "Google Gemini · Prêt"
+                        } else {
+                            "Google Gemini"
+                        };
+                        if ui
+                            .selectable_label(
+                                provider == super::AudioVoiceGeneratorProvider::Gemini,
+                                gemini_label,
+                            )
+                            .clicked()
+                        {
+                            provider = super::AudioVoiceGeneratorProvider::Gemini;
+                        }
+
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .button(egui::RichText::new("×").color(TEXT_MUTED))
@@ -124,6 +177,22 @@ pub(super) fn render_tts_generation_modal(
                     });
                     ui.add_space(8.0);
 
+                    if provider == super::AudioVoiceGeneratorProvider::Gemini
+                        && (opened_this_frame || provider != previous_provider)
+                    {
+                        super::gemini_generation::prepare_for_open(workspace, editor_ui);
+                    }
+
+                    if provider == super::AudioVoiceGeneratorProvider::Gemini {
+                        super::gemini_generation::render_content(
+                            ui,
+                            ctx,
+                            workspace,
+                            editor_ui,
+                            (max_modal_height - 140.0).max(0.0),
+                            &mut should_close,
+                        );
+                    } else {
                     let voice_approved = current_voice_is_approved(&workspace.project_id, editor_ui);
 
                     egui::ScrollArea::vertical()
@@ -315,6 +384,7 @@ pub(super) fn render_tts_generation_modal(
                             ui.colored_label(WARNING, format!("Insertion désactivée : {reason}"));
                         }
                     }
+                    }
                 });
         });
 
@@ -324,7 +394,8 @@ pub(super) fn render_tts_generation_modal(
     if request_changed && editor_ui.audio_tts_status == AudioTtsStatus::Ready {
         invalidate_tts_result(editor_ui, true);
     }
-    let backdrop_clicked = !opened_this_frame
+    let backdrop_clicked = provider == super::AudioVoiceGeneratorProvider::EdgeTts
+        && !opened_this_frame
         && ctx.input(|input| {
             input.pointer.button_released(egui::PointerButton::Primary)
                 && input
@@ -333,9 +404,19 @@ pub(super) fn render_tts_generation_modal(
                     .is_some_and(|position| overlay_bounds.contains(position))
         })
         && !panel_response.response.contains_pointer();
+    if provider != previous_provider {
+        match previous_provider {
+            super::AudioVoiceGeneratorProvider::EdgeTts => {
+                close_tts_audio_preview(editor_ui, true);
+            }
+            super::AudioVoiceGeneratorProvider::Gemini => {
+                editor_ui.gemini_voiceover_ui.suspend_preview();
+            }
+        }
+        editor_ui.audio_voice_generator.provider = provider;
+    }
     if should_close || backdrop_clicked || escape_pressed {
-        editor_ui.audio_tts_modal_open = false;
-        close_tts_audio_preview(editor_ui, false);
+        super::voice_generator_modal::close(editor_ui);
     }
     if let Some(purpose) = generate_purpose {
         close_tts_audio_preview(editor_ui, true);
@@ -1292,7 +1373,7 @@ fn poll_tts_audio_preview(ctx: &egui::Context, editor_ui: &mut EditingStudioUiSt
     }
 }
 
-fn close_tts_audio_preview(editor_ui: &mut EditingStudioUiState, forget_source: bool) {
+pub(super) fn close_tts_audio_preview(editor_ui: &mut EditingStudioUiState, forget_source: bool) {
     if let Some(cancelled) = editor_ui.audio_tts_preview_cancel.take() {
         cancelled.store(true, std::sync::atomic::Ordering::Release);
     }
@@ -1475,7 +1556,7 @@ mod tests {
                 button_clicked = true;
                 super::super::open_tts_generation_modal(ctx, &mut editor_ui);
             }
-            if editor_ui.audio_tts_modal_open {
+            if editor_ui.audio_voice_generator.open {
                 render_tts_generation_modal(ctx, &mut workspace, &mut editor_ui, STUDIO_BOUNDS);
             }
         });
@@ -1485,7 +1566,7 @@ mod tests {
             "the test button must receive the release event"
         );
         assert!(
-            editor_ui.audio_tts_modal_open,
+            editor_ui.audio_voice_generator.open,
             "the button release that opens the TTS modal must not dismiss it as a backdrop click"
         );
     }
@@ -1495,7 +1576,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut workspace = StudioWorkspace::default();
         let mut editor_ui = EditingStudioUiState::default();
-        editor_ui.audio_tts_modal_open = true;
+        editor_ui.audio_voice_generator.open = true;
         let background_clicks = std::cell::Cell::new(0);
 
         // The modal registers its backdrop rect on the following frame, so the
@@ -1511,7 +1592,7 @@ mod tests {
                 },
             );
         }
-        assert!(editor_ui.audio_tts_modal_open);
+        assert!(editor_ui.audio_voice_generator.open);
 
         click_at(&ctx, egui::pos2(80.0, 500.0), |ctx| {
             let background_response =
@@ -1535,7 +1616,7 @@ mod tests {
             "the backdrop click must not reach the content behind the modal"
         );
         assert!(
-            !editor_ui.audio_tts_modal_open,
+            !editor_ui.audio_voice_generator.open,
             "clicking the backdrop must close the TTS generation modal"
         );
     }
@@ -1545,7 +1626,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut workspace = StudioWorkspace::default();
         let mut editor_ui = EditingStudioUiState::default();
-        editor_ui.audio_tts_modal_open = true;
+        editor_ui.audio_voice_generator.open = true;
 
         for _ in 0..2 {
             let _ = ctx.run(
@@ -1558,7 +1639,7 @@ mod tests {
                 },
             );
         }
-        assert!(editor_ui.audio_tts_modal_open);
+        assert!(editor_ui.audio_voice_generator.open);
 
         let _ = ctx.run(
             egui::RawInput {
@@ -1576,7 +1657,7 @@ mod tests {
         );
 
         assert!(
-            !editor_ui.audio_tts_modal_open,
+            !editor_ui.audio_voice_generator.open,
             "Escape must close the TTS generation modal"
         );
     }
@@ -1586,7 +1667,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut workspace = StudioWorkspace::default();
         let mut editor_ui = EditingStudioUiState::default();
-        editor_ui.audio_tts_modal_open = true;
+        editor_ui.audio_voice_generator.open = true;
         let dock_clicks = std::cell::Cell::new(0);
         let mut render = |ctx: &egui::Context, studio_bounds: egui::Rect| {
             let dock_response = egui::Area::new(egui::Id::new("tts-resize-test-dock"))
@@ -1639,7 +1720,7 @@ mod tests {
             "the resized backdrop must not capture a dock click"
         );
         assert!(
-            editor_ui.audio_tts_modal_open,
+            editor_ui.audio_voice_generator.open,
             "a click outside the Studio scope must not dismiss the TTS modal"
         );
     }

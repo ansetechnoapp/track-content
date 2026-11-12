@@ -81,7 +81,13 @@ pub fn capture_cache_dir(project_id: &str, video_path: &Path) -> Result<PathBuf,
         .unwrap_or("video");
     let safe_stem: String = video_stem
         .chars()
-        .map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
         .collect();
     let dir = desktop_root
         .join("cache")
@@ -183,7 +189,10 @@ pub fn load_cached_frames(dir: &Path) -> Result<Vec<VideoCaptureFrame>, String> 
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("png")) {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("png"))
+        {
             files.push(path);
         }
     }
@@ -243,7 +252,9 @@ pub fn purge_cache(dir: &Path, keep_annotated_hashes: &[String]) -> Result<u64, 
         if path.is_file() {
             let keep = if !keep_annotated_hashes.is_empty() {
                 let file_hash = hash_file(&path).unwrap_or_default();
-                keep_annotated_hashes.iter().any(|h| h.eq_ignore_ascii_case(&file_hash))
+                keep_annotated_hashes
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case(&file_hash))
             } else {
                 false
             };

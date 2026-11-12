@@ -37,7 +37,7 @@ pub use composition::{
     AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
     CompositionAssetKind, CompositionClipEffect, CompositionClipEffectKind,
     CompositionRenderEngine, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
-    MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip, VideoClip,
+    MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip, TimelineMarker, VideoClip,
     composition_canvas_size, composition_frame_rate, import_composition_asset, parse_color,
     scale_video_time_us, validate_video_playback_rate,
 };

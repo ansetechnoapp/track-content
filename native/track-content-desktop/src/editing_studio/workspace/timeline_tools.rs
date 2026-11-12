@@ -313,12 +313,24 @@ impl TimelineShareSelection {
     }
 }
 
-#[derive(Default)]
 pub(super) struct TimelineToolsState {
     snap_enabled: bool,
+    main_track_magnet_enabled: bool,
     pending_link_source: Option<String>,
     recording: Option<ActiveRecording>,
     share_selection: TimelineShareSelection,
+}
+
+impl Default for TimelineToolsState {
+    fn default() -> Self {
+        Self {
+            snap_enabled: true,
+            main_track_magnet_enabled: true,
+            pending_link_source: None,
+            recording: None,
+            share_selection: TimelineShareSelection::default(),
+        }
+    }
 }
 
 struct ActiveRecording {
@@ -384,6 +396,15 @@ impl TimelineToolsState {
     pub fn toggle_snap(&mut self) -> bool {
         self.snap_enabled = !self.snap_enabled;
         self.snap_enabled
+    }
+
+    pub fn main_track_magnet_enabled(&self) -> bool {
+        self.main_track_magnet_enabled
+    }
+
+    pub fn toggle_main_track_magnet(&mut self) -> bool {
+        self.main_track_magnet_enabled = !self.main_track_magnet_enabled;
+        self.main_track_magnet_enabled
     }
 
     pub fn pending_link_source(&self) -> Option<&str> {
@@ -1026,11 +1047,11 @@ mod tests {
     #[test]
     fn snap_mode_toggles_on_and_off_for_the_workspace_session() {
         let mut state = TimelineToolsState::default();
-        assert!(!state.snap_enabled());
-        assert!(state.toggle_snap());
         assert!(state.snap_enabled());
         assert!(!state.toggle_snap());
         assert!(!state.snap_enabled());
+        assert!(state.toggle_snap());
+        assert!(state.snap_enabled());
     }
 
     #[test]

@@ -59,6 +59,7 @@ pub struct CompositionEditorState {
     file_dialog_context: Option<FileDialogContext>,
     pending_new_composition_aspect_ratio: Option<CompositionAspectRatio>,
     import_rx: Option<Receiver<AssetImportMessage>>,
+    gemini_import_expected_sha256: Option<String>,
     missing_asset_removal_rx: Option<Receiver<MissingAssetRemovalMessage>>,
     pending_missing_asset_removal: Option<String>,
     saving_revision: Option<u64>,
@@ -254,6 +255,7 @@ impl Default for CompositionEditorState {
             file_dialog_context: None,
             pending_new_composition_aspect_ratio: None,
             import_rx: None,
+            gemini_import_expected_sha256: None,
             missing_asset_removal_rx: None,
             pending_missing_asset_removal: None,
             saving_revision: None,
@@ -312,6 +314,124 @@ impl CompositionEditorState {
             || self.import_rx.is_some()
             || self.missing_asset_removal_rx.is_some()
             || self.timeline_tools.recording_active()
+    }
+
+    /// Imports a generated Gemini WAV as a Voiceover on the current voice track.
+    /// The expected identity prevents a late UI result from targeting a different
+    /// project or composition after the generation request started.
+    pub fn import_generated_gemini_voiceover(
+        &mut self,
+        path: PathBuf,
+        expected_project_id: &str,
+        expected_composition_id: &str,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()));
+        }
+        if self.loading || self.saving || self.media_import_pending() {
+            let error =
+                "Attends la fin du chargement, de l’enregistrement ou de l’import en cours.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+        if expected_project_id.trim().is_empty()
+            || expected_composition_id.trim().is_empty()
+            || self.project_id != expected_project_id
+        {
+            let error =
+                "Le projet attendu n’est plus le projet actif; l’import de la voix est annulé.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+
+        let Some(composition) = self.active.as_ref() else {
+            let error = "Aucune composition active ne correspond à la voix générée.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        };
+        if composition.project_id != expected_project_id
+            || composition.composition_id != expected_composition_id
+        {
+            let error = "Le projet ou la composition a changé; l’import de la voix est annulé.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+
+        let voice_tracks = composition
+            .tracks
+            .iter()
+            .filter(|track| {
+                let name = track.name.to_lowercase();
+                name.contains("voix") || name.contains("voice")
+            })
+            .collect::<Vec<_>>();
+        let track = match voice_tracks.as_slice() {
+            [] => {
+                let error = "La composition ne possède aucune piste Voix.";
+                self.error = Some(error.into());
+                return Err(error.into());
+            }
+            [track] => *track,
+            _ => {
+                let error = "Plusieurs pistes Voix correspondent; l’import est annulé.";
+                self.error = Some(error.into());
+                return Err(error.into());
+            }
+        };
+        if track.locked {
+            let error = "La piste Voix est verrouillée. Déverrouille-la pour insérer.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+
+        let track_id = track.track_id.clone();
+        let insert_start_us = Some(self.playhead_us);
+        self.error = None;
+        self.start_asset_import_at(
+            path,
+            ImportIntent::Audio(AudioClipKind::Voiceover),
+            insert_start_us,
+            Some(track_id),
+            false,
+            None,
+            ctx,
+        );
+        if self.import_rx.is_some() {
+            Ok(())
+        } else {
+            Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| "L’import de la voix n’a pas pu démarrer.".into()))
+        }
+    }
+
+    pub fn import_verified_gemini_voiceover(
+        &mut self,
+        path: PathBuf,
+        expected_project_id: &str,
+        expected_composition_id: &str,
+        expected_sha256: &str,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        if expected_sha256.len() != 64
+            || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("L’empreinte du WAV approuvé est invalide.".into());
+        }
+        self.import_generated_gemini_voiceover(
+            path,
+            expected_project_id,
+            expected_composition_id,
+            ctx,
+        )?;
+        self.gemini_import_expected_sha256 = Some(expected_sha256.to_ascii_lowercase());
+        Ok(())
     }
 
     pub(crate) fn reject_proposal_preview_edit(&mut self) {
@@ -407,6 +527,7 @@ impl CompositionEditorState {
         self.missing_asset_removal_rx = None;
         self.pending_missing_asset_removal = None;
         self.import_rx = None;
+        self.gemini_import_expected_sha256 = None;
         self.saving_revision = None;
         self.undo.clear();
         self.redo.clear();
@@ -1564,9 +1685,7 @@ impl CompositionEditorState {
         let Some(active) = &mut self.active else {
             return;
         };
-        let source_sync_notice = active
-            .sync_text_audio_from_source_track()
-            .err();
+        let source_sync_notice = active.sync_text_audio_from_source_track().err();
         let share_notice = {
             let selection = self.timeline_tools.share_selection_mut();
             selection.invalidate_for_edit();
@@ -1674,6 +1793,146 @@ impl CompositionEditorState {
         })
     }
 
+    pub fn can_delete_selected_side(&self) -> bool {
+        !self.read_only() && self.selected_clip_ids.len() <= 1 && self.can_split_selected()
+    }
+
+    pub fn delete_left_of_playhead(&mut self) -> bool {
+        self.delete_selected_side(true)
+    }
+
+    pub fn delete_right_of_playhead(&mut self) -> bool {
+        self.delete_selected_side(false)
+    }
+
+    fn delete_selected_side(&mut self, delete_left: bool) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        if !self.can_delete_selected_side() {
+            return false;
+        }
+        let Some(clip_id) = self.selected_clip_id.clone() else {
+            return false;
+        };
+        let Some((clip_start_us, _, track_id)) = self
+            .active
+            .as_ref()
+            .and_then(|composition| composition.clip_timing_on_track(&clip_id))
+        else {
+            return false;
+        };
+        let track_id = track_id.to_owned();
+        let playhead_us = self.playhead_us;
+        let Some(mut updated) = self.active.clone() else {
+            return false;
+        };
+        let retained_clip_id = match updated.apply_timeline_edit(&TimelineEdit::Split {
+            clip_id: clip_id.clone(),
+            at_us: playhead_us,
+        }) {
+            Ok(Some(suffix_id)) => suffix_id,
+            Ok(None) => {
+                self.error = Some("La coupe n’a créé aucun segment à conserver.".into());
+                return false;
+            }
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
+        let deleted_clip_id = if delete_left {
+            clip_id.clone()
+        } else {
+            retained_clip_id.clone()
+        };
+        let main_track_id = updated.tracks.first().map(|track| track.track_id.clone());
+        let sequence_ripple = updated.sequences.iter().any(|sequence| {
+            sequence
+                .clip_ids
+                .iter()
+                .any(|member| member == &deleted_clip_id)
+        });
+        let track_magnet_ripple = !sequence_ripple
+            && self.timeline_tools.main_track_magnet_enabled()
+            && main_track_id.as_deref() == Some(track_id.as_str());
+        let delete_result = if track_magnet_ripple {
+            updated.apply_timeline_edit(&TimelineEdit::DeleteWithTrackRipple {
+                clip_id: deleted_clip_id,
+                track_id: track_id.clone(),
+            })
+        } else {
+            updated.apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id: deleted_clip_id,
+                ripple: false,
+            })
+        };
+        if let Err(error) = delete_result {
+            self.error = Some(error);
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.select_clip(Some(if delete_left {
+            retained_clip_id
+        } else {
+            clip_id
+        }));
+        self.set_playhead_us(if delete_left {
+            clip_start_us
+        } else {
+            playhead_us
+        });
+        self.clear_stale_selection();
+        self.mark_changed();
+        self.notice = Some(if track_magnet_ripple {
+            if delete_left {
+                "La partie gauche a été supprimée; la piste principale est raccordée au curseur."
+                    .into()
+            } else {
+                "La partie droite a été supprimée; la piste principale est raccordée au curseur."
+                    .into()
+            }
+        } else if sequence_ripple {
+            if delete_left {
+                "La partie gauche a été supprimée; la séquence narrative est raccordée au curseur."
+                    .into()
+            } else {
+                "La partie droite a été supprimée; la séquence narrative est raccordée au curseur."
+                    .into()
+            }
+        } else if delete_left {
+            "La partie gauche a été supprimée; les autres clips gardent leur position.".into()
+        } else {
+            "La partie droite a été supprimée; les autres clips gardent leur position.".into()
+        });
+        true
+    }
+
+    pub fn can_add_timeline_marker(&self) -> bool {
+        !self.read_only() && self.active.is_some()
+    }
+
+    pub fn add_timeline_marker(&mut self) -> bool {
+        if !self.can_add_timeline_marker() {
+            if self.read_only() {
+                self.reject_read_only_edit();
+            }
+            return false;
+        }
+        let label_index = self
+            .active
+            .as_ref()
+            .map_or(1, |composition| composition.timeline_markers.len() + 1);
+        self.apply_edit(TimelineEdit::AddMarker {
+            marker_id: uuid::Uuid::new_v4().to_string(),
+            time_us: self.playhead_us,
+            label: format!("Marqueur {label_index}"),
+        })
+    }
+
     pub fn apply_edit(&mut self, edit: TimelineEdit) -> bool {
         self.apply_edits(&[edit])
     }
@@ -1766,6 +2025,8 @@ impl CompositionEditorState {
                             | TimelineEdit::SetTrackState { .. }
                             | TimelineEdit::SetAspectRatio { .. }
                             | TimelineEdit::SetFitMode { .. }
+                            | TimelineEdit::AddMarker { .. }
+                            | TimelineEdit::DeleteMarker { .. }
                     ) =>
                 {
                     selected = id
@@ -2091,9 +2352,32 @@ impl CompositionEditorState {
         } else {
             return false;
         };
+        let main_track_id = self
+            .active
+            .as_ref()
+            .and_then(|composition| composition.tracks.first())
+            .map(|track| track.track_id.clone());
+        let main_track_magnet_enabled = self.timeline_tools.main_track_magnet_enabled();
         let edits: Vec<TimelineEdit> = targets
             .into_iter()
-            .map(|clip_id| TimelineEdit::Delete { clip_id, ripple })
+            .map(|clip_id| {
+                let selected_is_main_track = main_track_magnet_enabled
+                    && main_track_id.as_deref().is_some_and(|main_track_id| {
+                        self.active
+                            .as_ref()
+                            .and_then(|composition| composition.clip_timing_on_track(&clip_id))
+                            .is_some_and(|(_, _, clip_track_id)| clip_track_id == main_track_id)
+                    });
+                if !ripple && selected_is_main_track {
+                    if let Some(track_id) = main_track_id.clone() {
+                        TimelineEdit::DeleteWithTrackRipple { clip_id, track_id }
+                    } else {
+                        TimelineEdit::Delete { clip_id, ripple }
+                    }
+                } else {
+                    TimelineEdit::Delete { clip_id, ripple }
+                }
+            })
             .collect();
         let success = self.apply_edits(&edits);
         if success {
@@ -2112,7 +2396,8 @@ impl CompositionEditorState {
     }
 
     pub fn is_clip_selected(&self, clip_id: &str) -> bool {
-        self.selected_clip_ids.contains(clip_id) || self.selected_clip_id.as_deref() == Some(clip_id)
+        self.selected_clip_ids.contains(clip_id)
+            || self.selected_clip_id.as_deref() == Some(clip_id)
     }
 
     pub fn toggle_clip_selection(&mut self, clip_id: &str) {
@@ -2197,6 +2482,32 @@ impl CompositionEditorState {
 
     pub fn toggle_snap(&mut self) -> bool {
         self.timeline_tools.toggle_snap()
+    }
+
+    pub fn main_track_magnet_enabled(&self) -> bool {
+        self.timeline_tools.main_track_magnet_enabled()
+    }
+
+    pub fn selected_clip_is_on_main_track(&self) -> bool {
+        let (Some(composition), Some(clip_id)) =
+            (self.active.as_ref(), self.selected_clip_id.as_deref())
+        else {
+            return false;
+        };
+        let Some(main_track_id) = composition
+            .tracks
+            .first()
+            .map(|track| track.track_id.as_str())
+        else {
+            return false;
+        };
+        composition
+            .clip_timing_on_track(clip_id)
+            .is_some_and(|(_, _, track_id)| track_id == main_track_id)
+    }
+
+    pub fn toggle_main_track_magnet(&mut self) -> bool {
+        self.timeline_tools.toggle_main_track_magnet()
     }
 
     pub fn snap_enabled(&self) -> bool {
@@ -3634,6 +3945,7 @@ impl CompositionEditorState {
         match rx.try_recv() {
             Ok(message) => {
                 self.import_rx = None;
+                let expected_gemini_sha256 = self.gemini_import_expected_sha256.take();
                 let AssetImportMessage {
                     project_id,
                     composition_id,
@@ -3646,6 +3958,19 @@ impl CompositionEditorState {
                     imported_asset_fingerprint,
                     result,
                 } = message;
+                if let (Some(expected), Ok(asset)) = (&expected_gemini_sha256, &result) {
+                    if !asset.sha256.eq_ignore_ascii_case(expected) {
+                        if let Ok(asset) = result {
+                            remove_imported_asset(asset);
+                        }
+                        self.error = Some(
+                            "Le WAV importé diffère de la narration approuvée ; insertion annulée."
+                                .into(),
+                        );
+                        ctx.request_repaint();
+                        return;
+                    }
+                }
                 let context_matches = project_id == self.project_id
                     && self
                         .active
@@ -3763,6 +4088,7 @@ impl CompositionEditorState {
             }
             Err(TryRecvError::Disconnected) => {
                 self.import_rx = None;
+                self.gemini_import_expected_sha256 = None;
                 self.error = Some("L’import du média s’est interrompu.".into());
                 ctx.request_repaint();
             }
@@ -5147,7 +5473,10 @@ mod tests {
         // Remove both selected in one batch
         assert!(editor.remove_selected());
         assert_eq!(editor.active.as_ref().unwrap().text_clips.len(), 1);
-        assert_eq!(editor.active.as_ref().unwrap().text_clips[0].clip_id, "text-3");
+        assert_eq!(
+            editor.active.as_ref().unwrap().text_clips[0].clip_id,
+            "text-3"
+        );
         assert!(editor.selected_clip_ids.is_empty());
         assert!(editor.selected_clip_id.is_none());
 
@@ -5740,6 +6069,207 @@ mod tests {
         let (_sender, receiver) = mpsc::channel();
         editor.import_rx = Some(receiver);
         assert!(editor.media_import_pending());
+    }
+
+    fn gemini_voiceover_editor_fixture() -> (CompositionEditorState, String) {
+        let mut composition = Composition::blank("gemini-project", "Voix générée");
+        composition.tracks[0].name = "Voix".into();
+        let composition_id = composition.composition_id.clone();
+        let mut editor = CompositionEditorState::default();
+        editor.project_id = composition.project_id.clone();
+        editor.active = Some(composition);
+        (editor, composition_id)
+    }
+
+    #[test]
+    fn generated_gemini_voiceover_rejects_replaced_wav_before_commit() {
+        let (mut editor, composition_id) = gemini_voiceover_editor_fixture();
+        let before = editor.active.clone();
+        let path =
+            std::env::temp_dir().join(format!("track-gemini-import-{}.wav", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"synthetic audio").unwrap();
+        let asset = CompositionAsset {
+            asset_id: "changed-asset".into(),
+            kind: CompositionAssetKind::Audio,
+            name: "changed.wav".into(),
+            path: path.to_string_lossy().into_owned(),
+            sha256: "b".repeat(64),
+            duration_us: 1_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let (sender, receiver) = mpsc::channel();
+        editor.import_rx = Some(receiver);
+        editor.gemini_import_expected_sha256 = Some("a".repeat(64));
+        assert!(
+            sender
+                .send(AssetImportMessage {
+                    project_id: "gemini-project".into(),
+                    composition_id,
+                    intent: ImportIntent::Audio(AudioClipKind::Voiceover),
+                    insert_start_us: Some(0),
+                    target_track_id: None,
+                    source_cleanup_path: None,
+                    replacement_source: None,
+                    replacement_source_check: None,
+                    imported_asset_fingerprint: None,
+                    result: Ok(asset),
+                })
+                .is_ok()
+        );
+        editor.poll_asset_import(&egui::Context::default());
+        assert_eq!(editor.active, before);
+        assert!(
+            editor
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("diffère"))
+        );
+        let cleanup_deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while path.exists() && std::time::Instant::now() < cleanup_deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn generated_gemini_voiceover_rejects_changed_project_or_composition() {
+        let (mut changed_project, composition_id) = gemini_voiceover_editor_fixture();
+        changed_project.project_id = "another-project".into();
+        let error = changed_project
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("projet attendu"));
+        assert!(changed_project.import_rx.is_none());
+
+        let (mut changed_composition_project, composition_id) = gemini_voiceover_editor_fixture();
+        changed_composition_project
+            .active
+            .as_mut()
+            .unwrap()
+            .project_id = "another-project".into();
+        let error = changed_composition_project
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("projet ou la composition a changé"));
+        assert!(changed_composition_project.import_rx.is_none());
+
+        let (mut changed_composition, _) = gemini_voiceover_editor_fixture();
+        let error = changed_composition
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                "composition-from-an-older-request",
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("composition a changé"));
+        assert!(changed_composition.import_rx.is_none());
+    }
+
+    #[test]
+    fn generated_gemini_voiceover_requires_one_unlocked_voice_track() {
+        let (mut missing_track, composition_id) = gemini_voiceover_editor_fixture();
+        missing_track.active.as_mut().unwrap().tracks[0].name = "Piste principale".into();
+        let error = missing_track
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("aucune piste Voix"));
+        assert!(missing_track.import_rx.is_none());
+
+        let (mut ambiguous_tracks, composition_id) = gemini_voiceover_editor_fixture();
+        let composition = ambiguous_tracks.active.as_mut().unwrap();
+        let second_track_id = composition.add_track().unwrap();
+        composition
+            .tracks
+            .iter_mut()
+            .find(|track| track.track_id == second_track_id)
+            .unwrap()
+            .name = "Voiceover".into();
+        let error = ambiguous_tracks
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("Plusieurs pistes Voix"));
+        assert!(ambiguous_tracks.import_rx.is_none());
+
+        let (mut locked_track, composition_id) = gemini_voiceover_editor_fixture();
+        locked_track.active.as_mut().unwrap().tracks[0].locked = true;
+        let error = locked_track
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("piste Voix est verrouillée"));
+        assert!(locked_track.import_rx.is_none());
+    }
+
+    #[test]
+    fn generated_gemini_voiceover_rejects_busy_editor_states() {
+        let (mut loading, composition_id) = gemini_voiceover_editor_fixture();
+        loading.loading = true;
+        let error = loading
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("Attends la fin"));
+        assert!(loading.import_rx.is_none());
+
+        let (mut saving, composition_id) = gemini_voiceover_editor_fixture();
+        saving.saving = true;
+        let error = saving
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("Attends la fin"));
+        assert!(saving.import_rx.is_none());
+
+        let (mut importing, composition_id) = gemini_voiceover_editor_fixture();
+        let (_sender, receiver) = mpsc::channel::<AssetImportMessage>();
+        importing.import_rx = Some(receiver);
+        let error = importing
+            .import_generated_gemini_voiceover(
+                std::path::PathBuf::from("generated.wav"),
+                "gemini-project",
+                &composition_id,
+                &egui::Context::default(),
+            )
+            .unwrap_err();
+        assert!(error.contains("Attends la fin"));
+        assert!(importing.import_rx.is_some());
     }
 
     #[test]
@@ -6704,24 +7234,30 @@ mod tests {
                 .all(|c| c.clip_id != clip_id),
             "l'undo doit retirer le clip inséré"
         );
-        assert!(editor
-            .active
-            .as_ref()
-            .unwrap()
-            .assets
-            .iter()
-            .all(|a| a.asset_id != "tts-undo-audition"));
+        assert!(
+            editor
+                .active
+                .as_ref()
+                .unwrap()
+                .assets
+                .iter()
+                .all(|a| a.asset_id != "tts-undo-audition")
+        );
 
         editor.redo();
         let after_redo = editor.active.as_ref().unwrap();
-        assert!(after_redo
-            .audio_clips
-            .iter()
-            .any(|clip| clip.clip_id == clip_id));
-        assert!(after_redo
-            .assets
-            .iter()
-            .any(|asset| asset.asset_id == "tts-undo-audition"));
+        assert!(
+            after_redo
+                .audio_clips
+                .iter()
+                .any(|clip| clip.clip_id == clip_id)
+        );
+        assert!(
+            after_redo
+                .assets
+                .iter()
+                .any(|asset| asset.asset_id == "tts-undo-audition")
+        );
     }
 
     #[test]
@@ -6778,6 +7314,9 @@ mod tests {
             )
             .expect_err("duplicate media id must be rejected");
         assert!(error.contains("déjà importé"));
-        assert_eq!(composition, before, "l'échec ne doit ni supprimer ni régénérer l'audio");
+        assert_eq!(
+            composition, before,
+            "l'échec ne doit ni supprimer ni régénérer l'audio"
+        );
     }
 }

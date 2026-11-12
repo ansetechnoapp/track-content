@@ -52,12 +52,8 @@ pub(super) fn draw_toolbar_button(
     let response = ui
         .add_enabled(
             enabled,
-            egui::Button::new(
-                egui::RichText::new("Assembler A/B")
-                    .strong()
-                    .color(egui::Color32::from_rgb(6, 40, 43)),
-            )
-            .fill(ACCENT),
+            egui::Button::selectable(active, egui::RichText::new("A/B").strong())
+                .min_size(egui::vec2(28.0, 28.0)),
         )
         .on_hover_text(if active {
             "Mode Assembler A/B actif · cliquer pour quitter."

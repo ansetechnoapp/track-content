@@ -683,7 +683,7 @@ pub(super) fn render_editor_workspace(
     if editor_ui.text_motion_skill_guide_open.is_some()
         || editor_ui.video_montage_skill_guide_open.is_some()
         || editor_ui.audio_skill_guide_open.is_some()
-        || editor_ui.audio_tts_modal_open
+        || editor_ui.audio_voice_generator.open
     {
         reader_rect = None;
     }

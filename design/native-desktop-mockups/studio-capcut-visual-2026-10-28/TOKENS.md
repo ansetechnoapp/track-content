@@ -26,7 +26,8 @@ Ce document fixe la source unique de vérité visuelle du Studio. Chaque valeur 
 | `ON_ACCENT` | `#06282B` | écart d’accessibilité | encre sur fond turquoise ; voir §3 |
 | `ERROR` | `#ED917A` | conservé (déjà utilisé, 6,44:1 sur `#262626`) | erreurs et statuts bloquants |
 | `WARNING` | `#D0A964` | conservé (couleur d’avertissement déjà présente dans la vue de conception) | avertissements non bloquants |
-| `PLAYHEAD` | `#F5F5F5` | **mesure invalidée le 28 octobre** — la référence rend un trait de 1 px à `#939393` (y 538→1007) et une poignée `#FFFFFF` distincte (y 523–537) ; la valeur initiale a été lue sur la poignée. Voir [`INVENTORY.md` §10.3 (G8)](INVENTORY.md#103-écarts-mesurés) ; correction non appliquée (elle exige reconstruction + recapture) | curseur de lecture, unifié entre les deux vues |
+| `PLAYHEAD` | `#939393` | mesuré ; implémenté le 11 novembre comme trait de 1 px, aligné à la grille de pixels | trait du curseur de lecture |
+| `PLAYHEAD_HANDLE` | `#FFFFFF` | mesuré (poignée, distincte du trait) | poignée supérieure du curseur de lecture |
 | `GRID` | `#343434` | HYPOTHÈSE | lignes de repère de la timeline |
 | `BACKDROP` | `from_black_alpha(132)` | conservé (voile de modale existant) | arrière-plan des modales du Studio |
 | `TEXTURE_TINT` | `#FFFFFF` | neutre technique | teinte des textures d’image (aucune altération) |
@@ -144,10 +145,11 @@ Les timecodes utilisent la famille `studio-mono` (Consolas en interim), qui offr
 | `RADIUS_CLIP` | 4 | HYPOTHÈSE | clips de timeline et de partition |
 | `STRIP_HEIGHT` | 32,0 | mesuré (règle 24 px, toolbar 32 px) | bande d’onglets, en-têtes, zone des contrôles de piste |
 | `RULER_HEIGHT` | 24,0 | mesuré | règle temporelle |
+| `TIMELINE_ROW_MAX_HEIGHT` | 84,0 | mesuré (rangée CapCut) | hauteur plafond des rangées de piste; les pistes compactes partagent l’espace visible |
 
 Les jetons `PANEL_GAP`, `HEADER_HEIGHT`, `TOOLBAR_HEIGHT`, `CONTROL_SIZE` et `TOUCH_GAP` de la proposition initiale n’ont **pas** été retenus : aucun site du périmètre ne les consommait (les gouttières et hauteurs sont déjà imposées par la mise en page egui existante), et un jeton mort serait une fausse source de vérité. Les rayons sont typés `u8` car c’est la signature de `egui::CornerRadius`.
 
-Les hauteurs de rangée de piste et les seuils de glissement/rognage ne changent pas : ce sont des comportements, pas des jetons visuels.
+Les seuils de glissement et de rognage restent des comportements; la hauteur maximale des rangées, elle, est mesurée et déclarée explicitement.
 
 ## 6. Spécification d’implémentation
 
@@ -159,11 +161,11 @@ Les hauteurs de rangée de piste et les seuils de glissement/rognage ne changent
 pub(super) const APP_BG / STRIP / PANEL / PANEL_RAISED / CANVAS / GUTTER /
 ROW_SELECTED / SEPARATOR / HOVER / ACTIVE / INPUT_BG / ACCENT / ACCENT_HOVER /
 TEXT / TEXT_MUTED / TEXT_DISABLED / TEXT_ICON / ON_ACCENT / ERROR / WARNING /
-PLAYHEAD / TEXTURE_TINT / GRID / BACKDROP / COMMENT_* / CLIP_* / PARTITION_* /
+PLAYHEAD / PLAYHEAD_HANDLE / TEXTURE_TINT / GRID / BACKDROP / COMMENT_* / CLIP_* / PARTITION_* /
 KEYFRAME_* : egui::Color32
 
 pub(super) const RADIUS_PANEL / RADIUS_CONTROL / RADIUS_CLIP : u8
-pub(super) const STRIP_HEIGHT / RULER_HEIGHT : f32
+pub(super) const STRIP_HEIGHT / RULER_HEIGHT / TIMELINE_ROW_MAX_HEIGHT : f32
 pub(super) const TEXT_TITLE / TEXT_PANEL_TITLE / TEXT_BODY / TEXT_SMALL / TEXT_MONO : f32
 
 pub(super) fn ui_family() / bold_family() / mono_family() -> egui::FontFamily
@@ -220,3 +222,14 @@ Les bandes d’en-tête `STRIP` des panneaux ne réindentent aucun widget : le m
 - Barre d’outils de timeline : propriétaire `editing_studio_rush_ui.rs::toolbar`, hors fichiers autorisés ; conserve ses littéraux (turquoise `#00BECA` proche, séparateurs `#404040`, texte `#BEBEBE`). Voir [`INVENTORY.md`](INVENTORY.md#7-écart-de-périmètre-de-fichiers--à-trancher).
 - Coquille applicative (onglets, menus, accent vert global) : `src/ui_theme.rs` reste interdit ; le Studio turquoise cohabite avec la coquille verte.
 - Pixels WebView2 : non capturés.
+
+## 7. Mise à jour après implémentation — 11 novembre 2026
+
+Cette section remplace les limites et plafonds de largeur décrits dans §6 pour la parité Studio avec CapCut.
+
+- La barre de timeline est maintenant comprise dans le périmètre : `editing_studio_rush_ui.rs::toolbar` conserve ses actions, utilise des cibles de 28 × 28 px et peint des icônes neutres `TEXT_ICON`/`TEXT`, désactivées `TEXT_DISABLED` et actives `ACCENT`. Les icônes visuelles restent autour de 16 px; cette valeur est relevée sur la capture, tandis que la hitbox n’est pas mesurable à l’image fixe.
+- `panel_resize.rs` utilise des colonnes par défaut de 34 % Médias, 31 % Inspecteur et l’espace restant pour Aperçu. Les panneaux latéraux peuvent atteindre 720 px. Les captures du build `85339a61904a5dd331128e14427a9e6325f88c2a9d007c8ca19eef19e5236cd2` donnent environ 642 / 654 / 587 px à 1920 px de fenêtre.
+- Le transport reprend le placement mesuré : timecode à gauche, Lecture centrée, curseur et plein écran à droite. Montage vidéo passe à un ratio de timeline large de 0,56 (plafond 540 px); la vue dédiée Timeline conserve son ratio de 0,52.
+- Le dock Projets se replie à l’entrée dans le Studio à toutes les largeurs; le bouton global le rouvre. Si l’utilisateur l’a rouvert, les seuils responsive existants le replient sous 1180 px sans dock droit ou 1510 px avec dock droit.
+- Les preuves et limites de la vague sont dans [`studio-capcut-parity-2026-11-11/README.md`](../studio-capcut-parity-2026-11-11/README.md). Les captures sont synthétiques; elles ne prouvent pas les clics, le rendu WebView2 ou l’état Release.
+- Les commandes Delete left/right et Add marker sont présentes dans la barre du Studio. Les marqueurs sont persistés et dessinés sur la règle et les pistes; le clic droit permet de les ajouter ou les supprimer. Le raccord ripple de Delete left/right reste à comparer aux cas CapCut de clips liés, séquences et pistes verrouillées. Voir les limites actuelles dans le README de parité.

@@ -2,24 +2,25 @@ use super::egui;
 
 // Surfaces mesurées dans la capture de référence CapCut — voir
 // design/native-desktop-mockups/studio-capcut-visual-2026-10-28/TOKENS.md.
-pub(super) const APP_BG: egui::Color32 = egui::Color32::from_rgb(19, 19, 22);
-pub(super) const STRIP: egui::Color32 = egui::Color32::from_rgb(40, 40, 48);
-pub(super) const PANEL: egui::Color32 = egui::Color32::from_rgb(27, 27, 31);
-pub(super) const PANEL_HEADER: egui::Color32 = egui::Color32::from_rgb(34, 34, 40);
-pub(super) const PANEL_RAISED: egui::Color32 = egui::Color32::from_rgb(36, 36, 42);
-pub(super) const CANVAS: egui::Color32 = egui::Color32::from_rgb(10, 10, 13);
-pub(super) const GUTTER: egui::Color32 = egui::Color32::from_rgb(30, 30, 36);
-pub(super) const ROW_SELECTED: egui::Color32 = egui::Color32::from_rgb(37, 37, 44);
-pub(super) const SEPARATOR: egui::Color32 = egui::Color32::from_rgb(44, 44, 52);
-pub(super) const HOVER: egui::Color32 = egui::Color32::from_rgb(48, 48, 56);
-pub(super) const ACTIVE: egui::Color32 = egui::Color32::from_rgb(56, 56, 66);
-pub(super) const INPUT_BG: egui::Color32 = egui::Color32::from_rgb(22, 22, 26);
+pub(super) const APP_BG: egui::Color32 = egui::Color32::from_rgb(20, 20, 20);
+pub(super) const STRIP: egui::Color32 = egui::Color32::from_rgb(48, 48, 48);
+pub(super) const PANEL: egui::Color32 = egui::Color32::from_rgb(38, 38, 38);
+pub(super) const PANEL_HEADER: egui::Color32 = STRIP;
+pub(super) const PANEL_RAISED: egui::Color32 = egui::Color32::from_rgb(59, 59, 59);
+pub(super) const CANVAS: egui::Color32 = egui::Color32::from_rgb(41, 41, 41);
+pub(super) const PLAYER_BG: egui::Color32 = egui::Color32::BLACK;
+pub(super) const GUTTER: egui::Color32 = egui::Color32::from_rgb(42, 42, 42);
+pub(super) const ROW_SELECTED: egui::Color32 = egui::Color32::from_rgb(45, 45, 45);
+pub(super) const SEPARATOR: egui::Color32 = egui::Color32::from_rgb(64, 64, 64);
+pub(super) const HOVER: egui::Color32 = egui::Color32::from_rgb(58, 58, 58);
+pub(super) const ACTIVE: egui::Color32 = egui::Color32::from_rgb(64, 64, 64);
+pub(super) const INPUT_BG: egui::Color32 = egui::Color32::from_rgb(28, 28, 28);
 pub(super) const ACCENT: egui::Color32 = egui::Color32::from_rgb(0, 193, 205);
 pub(super) const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(34, 207, 218);
-pub(super) const TEXT: egui::Color32 = egui::Color32::from_rgb(228, 232, 232);
-pub(super) const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(150, 150, 158);
-pub(super) const TEXT_DISABLED: egui::Color32 = egui::Color32::from_rgb(100, 100, 108);
-pub(super) const TEXT_ICON: egui::Color32 = egui::Color32::from_rgb(196, 200, 200);
+pub(super) const TEXT: egui::Color32 = egui::Color32::from_rgb(224, 229, 229);
+pub(super) const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(156, 156, 156);
+pub(super) const TEXT_DISABLED: egui::Color32 = egui::Color32::from_rgb(110, 110, 110);
+pub(super) const TEXT_ICON: egui::Color32 = egui::Color32::from_rgb(201, 201, 201);
 pub(super) fn track_hidden_row_tint() -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(98, 105, 112, 38)
 }
@@ -30,9 +31,10 @@ pub(super) const TRACK_HIDDEN_CLIP_BORDER: egui::Color32 = egui::Color32::from_r
 pub(super) const ON_ACCENT: egui::Color32 = egui::Color32::from_rgb(6, 40, 43);
 pub(super) const ERROR: egui::Color32 = egui::Color32::from_rgb(237, 145, 122);
 pub(super) const WARNING: egui::Color32 = egui::Color32::from_rgb(208, 169, 100);
-pub(super) const PLAYHEAD: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
+pub(super) const PLAYHEAD: egui::Color32 = egui::Color32::from_rgb(147, 147, 147);
+pub(super) const PLAYHEAD_HANDLE: egui::Color32 = egui::Color32::WHITE;
 pub(super) const TEXTURE_TINT: egui::Color32 = egui::Color32::WHITE;
-pub(super) const GRID: egui::Color32 = egui::Color32::from_rgb(40, 40, 48);
+pub(super) const GRID: egui::Color32 = egui::Color32::from_rgb(52, 52, 52);
 pub(super) const BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(132);
 #[allow(dead_code)] // Référencés par la timeline de revue read-only, non branchée.
 pub(super) const COMMENT_TO_VERIFY: egui::Color32 = egui::Color32::from_rgb(115, 180, 236);
@@ -40,27 +42,28 @@ pub(super) const COMMENT_TO_VERIFY: egui::Color32 = egui::Color32::from_rgb(115,
 pub(super) const COMMENT_RESOLVED: egui::Color32 = egui::Color32::from_rgb(91, 164, 126);
 pub(super) const COMMENT_OPEN: egui::Color32 = egui::Color32::from_rgb(238, 185, 77);
 
-pub(super) const CLIP_VIDEO_BODY: egui::Color32 = egui::Color32::from_rgb(24, 46, 51);
+pub(super) const CLIP_VIDEO_BODY: egui::Color32 = egui::Color32::from_rgb(38, 58, 62);
 pub(super) const CLIP_VIDEO_HEAD: egui::Color32 = ACCENT;
-pub(super) const CLIP_IMAGE_BODY: egui::Color32 = egui::Color32::from_rgb(43, 30, 56);
+pub(super) const CLIP_IMAGE_BODY: egui::Color32 = egui::Color32::from_rgb(58, 47, 77);
 pub(super) const CLIP_IMAGE_HEAD: egui::Color32 = egui::Color32::from_rgb(155, 132, 214);
-pub(super) const CLIP_TEXT_BODY: egui::Color32 = egui::Color32::from_rgb(26, 51, 40);
+pub(super) const CLIP_TEXT_BODY: egui::Color32 = egui::Color32::from_rgb(33, 59, 49);
 pub(super) const CLIP_TEXT_HEAD: egui::Color32 = egui::Color32::from_rgb(79, 191, 143);
-pub(super) const CLIP_AUDIO_BODY: egui::Color32 = egui::Color32::from_rgb(26, 43, 61);
+pub(super) const CLIP_AUDIO_BODY: egui::Color32 = egui::Color32::from_rgb(38, 58, 72);
 pub(super) const CLIP_AUDIO_HEAD: egui::Color32 = egui::Color32::from_rgb(91, 135, 168);
-pub(super) const PARTITION_VOICE_BODY: egui::Color32 = egui::Color32::from_rgb(48, 54, 40);
-pub(super) const PARTITION_MUSIC_BODY: egui::Color32 = egui::Color32::from_rgb(41, 37, 54);
-pub(super) const PARTITION_EFFECT_BODY: egui::Color32 = egui::Color32::from_rgb(50, 40, 34);
+pub(super) const PARTITION_VOICE_BODY: egui::Color32 = egui::Color32::from_rgb(58, 64, 50);
+pub(super) const PARTITION_MUSIC_BODY: egui::Color32 = egui::Color32::from_rgb(51, 47, 66);
+pub(super) const PARTITION_EFFECT_BODY: egui::Color32 = egui::Color32::from_rgb(62, 51, 44);
 pub(super) const KEYFRAME_POSITION: egui::Color32 = egui::Color32::from_rgb(76, 205, 197);
 pub(super) const KEYFRAME_SCALE: egui::Color32 = egui::Color32::from_rgb(126, 181, 255);
 pub(super) const KEYFRAME_ROTATION: egui::Color32 = egui::Color32::from_rgb(196, 144, 255);
 pub(super) const KEYFRAME_OPACITY: egui::Color32 = egui::Color32::from_rgb(241, 192, 101);
 
-pub(super) const RADIUS_PANEL: u8 = 8;
+pub(super) const RADIUS_PANEL: u8 = 4;
 pub(super) const RADIUS_CONTROL: u8 = 6;
 pub(super) const RADIUS_CLIP: u8 = 4;
 pub(super) const STRIP_HEIGHT: f32 = 32.0;
 pub(super) const RULER_HEIGHT: f32 = 24.0;
+pub(super) const TIMELINE_ROW_MAX_HEIGHT: f32 = 84.0;
 
 pub(super) const TEXT_TITLE: f32 = 15.0;
 pub(super) const TEXT_PANEL_TITLE: f32 = 12.5;

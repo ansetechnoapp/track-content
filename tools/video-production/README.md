@@ -108,7 +108,7 @@ Les commandes enregistrées **video.media-research-review** et **video.media-res
 
 L’ancienne page native **Voix · Nettoyage et narration**, qui exposait ce parcours de synchronisation, a été supprimée le 10 novembre 2026 avec son interface. Cette section est conservée comme archive de l’ancien parcours Desktop.
 
-Les paragraphes suivants de cette section décrivent l’ancien contrat d’écriture CapCut à titre d’archive; ils ne décrivent plus une action Desktop accessible.
+La page native a disparu, mais les scripts `audio.capcut-sync-preflight` et `audio.capcut-sync-apply` restent déclarés dans le registre. Attention : le service contrôle l’intégrité des artefacts et la confirmation Desktop de l’action, mais ne vérifie pas lui-même que le résultat est une narration plutôt qu’une audition ni qu’une décision d’écoute approuvée est associée à cet artefact. L’agent doit vérifier ces deux points auprès de l’utilisateur avant toute synchronisation; la confirmation générique de l’action ne constitue pas une preuve d’écoute. Une garde persistée propre à l’artefact reste à implémenter.
 
 ## Parcours rapide
 
@@ -348,7 +348,7 @@ Contrôles et pièges vérifiés le 2026-09-27 sur le dossier `00000006` :
 
 ## Générer une narration Edge TTS dans Montage vidéo
 
-La génération native reste disponible à profil unique dans **Montage vidéo**. Le module dédié « Voix · Nettoyage et narration », ses comparaisons batch, son nettoyage audio local et sa synchronisation CapCut ont été supprimés le 10 novembre 2026. Les contrats batch v2 et leur traitement ont également été supprimés; `audio.tts-preflight` et `audio.tts-generate` n’acceptent plus que le schéma v1 individuel.
+La génération native est disponible dans **Montage vidéo**. Le runner et l’interface acceptent une demande individuelle v1 ainsi qu’un lot v2 de quatre auditions de profils; `audio.tts-preflight` et `audio.tts-generate` déclarent les deux formats. La narration complète reste une demande individuelle après écoute et validation de l’audition choisie. Vérifier le schéma et les capacités du build réellement actif avant d’utiliser ce parcours.
 
 Une audition ou narration à profil unique reste compatible avec le schéma v1 `native/track-content-desktop/schemas/voice-tts-request.v1.schema.json`, sous `%LOCALAPPDATA%/TrackContent/Desktop/agent-inputs/`. L’utilisateur ouvre et écoute le MP3 d’audition, puis valide explicitement la voix avant toute narration complète. Cette validation est liée au projet, à la voix, à la langue, au profil et aux réglages; changer un de ces paramètres exige une nouvelle audition. La demande v1 contient `project_id`, `purpose` (`audition` ou `narration`), le texte (20 000 caractères maximum pour la narration), `language` (`auto`, `fr`, `en`, `es`, `it`, `de`, `pt`), `voice` (`male`, `female`, `henri`), `profile` (`natural`, `warm`, `clear`, `dynamic`) et les six valeurs `settings`.
 

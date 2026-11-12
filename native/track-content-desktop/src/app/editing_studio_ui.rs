@@ -7,6 +7,9 @@ use super::editing_studio_theme::{
 use super::{Screen, TrackContentApp, WorkspaceTab, egui};
 use crate::editing_studio::Workspace as StudioWorkspace;
 
+#[path = "editing_studio_ui/gemini_voiceover_bridge.rs"]
+pub(in crate::app) mod gemini_voiceover_bridge;
+
 const COMPACT_HEADER_WIDTH: f32 = 1000.0;
 const STACKED_HEADER_WIDTH: f32 = 520.0;
 #[cfg(not(windows))]
@@ -316,6 +319,7 @@ impl TrackContentApp {
             }
         }
         self.process_audio_tts_requests(ctx);
+        self.process_gemini_voiceover_requests(ctx);
         let studio_content_rect = ui.max_rect();
         install_fonts(ctx);
         let central_panel_rect =
@@ -625,7 +629,7 @@ impl TrackContentApp {
             || editor_ui.text_motion_skill_guide_open.is_some()
             || editor_ui.video_montage_skill_guide_open.is_some()
             || editor_ui.audio_skill_guide_open.is_some()
-            || editor_ui.audio_tts_modal_open
+            || editor_ui.audio_voice_generator.open
             || workspace.batch_dialog_open
             || workspace.import_dialog_open
             || workspace.info_dialog_version.is_some()
@@ -657,7 +661,7 @@ impl TrackContentApp {
     }
 
     fn handle_studio_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.workspaces.editing_studio_ui.audio_tts_modal_open
+        if self.workspaces.editing_studio_ui.audio_voice_generator.open
             || self.workspaces.panel.terminal.has_focus()
             || ctx.memory(|memory| memory.focused().is_some())
         {

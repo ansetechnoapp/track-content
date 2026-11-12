@@ -91,6 +91,19 @@ pub enum TimelineEdit {
         #[serde(default)]
         ripple: bool,
     },
+    /// Removes the selected interval and closes the gap on one designated track only.
+    DeleteWithTrackRipple {
+        clip_id: String,
+        track_id: String,
+    },
+    AddMarker {
+        marker_id: String,
+        time_us: i64,
+        label: String,
+    },
+    DeleteMarker {
+        marker_id: String,
+    },
     /// Removes several timeline intervals as one ripple edit across every track.
     /// Ranges are `(start_us, end_us)` in ascending timeline coordinates.
     RemoveRanges {
@@ -593,6 +606,7 @@ impl Composition {
             | TimelineEdit::SetBounds { clip_id, .. }
             | TimelineEdit::Move { clip_id, .. }
             | TimelineEdit::Delete { clip_id, .. }
+            | TimelineEdit::DeleteWithTrackRipple { clip_id, .. }
             | TimelineEdit::RemoveRanges { clip_id, .. }
             | TimelineEdit::KeepRange { clip_id, .. }
             | TimelineEdit::SetPlaybackRate { clip_id, .. }
@@ -614,6 +628,17 @@ impl Composition {
         {
             return Err("La piste de destination est verrouillée.".into());
         }
+        if let TimelineEdit::DeleteWithTrackRipple { clip_id, track_id } = edit {
+            if self.track_is_locked(track_id) {
+                return Err("La piste principale est verrouillée.".into());
+            }
+            if !self
+                .clip_timing_on_track(clip_id)
+                .is_some_and(|(_, _, clip_track_id)| clip_track_id == track_id)
+            {
+                return Err("Le clip sélectionné n’appartient pas à la piste principale.".into());
+            }
+        }
 
         let mut candidate = self.clone();
         let linked_clip_ids = self
@@ -632,259 +657,333 @@ impl Composition {
             .iter()
             .map(|clip_id| (clip_id.clone(), clip_timeline_signature(self, clip_id)))
             .collect::<std::collections::HashMap<_, _>>();
-        let selection = match edit {
-            TimelineEdit::Split { clip_id, at_us } => {
-                let second_id = split_clip(&mut candidate, clip_id, *at_us)?;
-                if let Some(sequence) = candidate
-                    .sequences
-                    .iter_mut()
-                    .find(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
-                    && let Some(index) = sequence
-                        .clip_ids
-                        .iter()
-                        .position(|member| member == clip_id)
-                {
-                    sequence.clip_ids.insert(index + 1, second_id.clone());
+        let selection =
+            match edit {
+                TimelineEdit::Split { clip_id, at_us } => {
+                    let second_id = split_clip(&mut candidate, clip_id, *at_us)?;
+                    if let Some(sequence) = candidate
+                        .sequences
+                        .iter_mut()
+                        .find(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                        && let Some(index) = sequence
+                            .clip_ids
+                            .iter()
+                            .position(|member| member == clip_id)
+                    {
+                        sequence.clip_ids.insert(index + 1, second_id.clone());
+                    }
+                    reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
+                    Some(second_id)
                 }
-                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
-                Some(second_id)
-            }
-            TimelineEdit::Trim {
-                clip_id,
-                source_in_us,
-                duration_us,
-            }
-            | TimelineEdit::KeepRange {
-                clip_id,
-                source_in_us,
-                duration_us,
-            } => {
-                trim_media_clip(&mut candidate, clip_id, *source_in_us, *duration_us)?;
-                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::SetBounds {
-                clip_id,
-                start_us,
-                source_in_us,
-                duration_us,
-            } => {
-                let sequence_member = candidate
-                    .sequences
-                    .iter()
-                    .find(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
-                    .is_some();
-                let current_start_us = candidate
-                    .clip_timing_on_track(clip_id)
-                    .map(|(start_us, _, _)| start_us)
-                    .ok_or("Le clip à modifier est absent de cette composition.")?;
-                if sequence_member
-                    && candidate
+                TimelineEdit::Trim {
+                    clip_id,
+                    source_in_us,
+                    duration_us,
+                }
+                | TimelineEdit::KeepRange {
+                    clip_id,
+                    source_in_us,
+                    duration_us,
+                } => {
+                    trim_media_clip(&mut candidate, clip_id, *source_in_us, *duration_us)?;
+                    reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetBounds {
+                    clip_id,
+                    start_us,
+                    source_in_us,
+                    duration_us,
+                } => {
+                    let sequence_member = candidate
                         .sequences
                         .iter()
                         .find(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
-                        .and_then(|sequence| sequence.clip_ids.first())
-                        .is_some_and(|first| first != clip_id)
-                    && *start_us != current_start_us
-                {
-                    return Err(
+                        .is_some();
+                    let current_start_us = candidate
+                        .clip_timing_on_track(clip_id)
+                        .map(|(start_us, _, _)| start_us)
+                        .ok_or("Le clip à modifier est absent de cette composition.")?;
+                    if sequence_member
+                        && candidate
+                            .sequences
+                            .iter()
+                            .find(|sequence| {
+                                sequence.clip_ids.iter().any(|member| member == clip_id)
+                            })
+                            .and_then(|sequence| sequence.clip_ids.first())
+                            .is_some_and(|first| first != clip_id)
+                        && *start_us != current_start_us
+                    {
+                        return Err(
                         "Le déplacement d’un membre de séquence doit passer par son ordre narratif."
                             .into(),
                     );
+                    }
+                    set_media_bounds(
+                        &mut candidate,
+                        clip_id,
+                        *start_us,
+                        *source_in_us,
+                        *duration_us,
+                    )?;
+                    reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
+                    Some(clip_id.clone())
                 }
-                set_media_bounds(
+                TimelineEdit::Move { clip_id, start_us } => {
+                    if candidate
+                        .sequences
+                        .iter()
+                        .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
+                    {
+                        return Err(
+                        "Le déplacement d’un membre de séquence doit passer par son ordre narratif."
+                            .into(),
+                    );
+                    }
+                    move_clip(&mut candidate, clip_id, *start_us)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetPlaybackRate {
+                    clip_id,
+                    playback_rate,
+                } => {
+                    set_video_playback_rate(&mut candidate, clip_id, *playback_rate)?;
+                    reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetAspectRatio { aspect_ratio } => {
+                    candidate.set_aspect_ratio(*aspect_ratio);
+                    None
+                }
+                TimelineEdit::SetFitMode { clip_id, fit_mode } => {
+                    candidate.set_video_fit_mode(clip_id, *fit_mode)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::AddClipEffect {
+                    clip_id,
+                    effect_id,
+                    kind,
+                    intensity,
+                } => {
+                    add_clip_effect(&mut candidate, clip_id, effect_id, *kind, *intensity)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetClipEffectIntensity {
+                    clip_id,
+                    effect_id,
+                    intensity,
+                } => {
+                    if !intensity.is_finite() || !(0.0..=1.0).contains(intensity) {
+                        return Err(
+                            "L’intensité d’un effet doit être comprise entre 0 et 100 %.".into(),
+                        );
+                    }
+                    let effect = candidate
+                        .clip_effects
+                        .get_mut(clip_id)
+                        .and_then(|effects| {
+                            effects
+                                .iter_mut()
+                                .find(|effect| effect.effect_id == *effect_id)
+                        })
+                        .ok_or("L’effet sélectionné n’existe plus sur ce clip.")?;
+                    effect.intensity = *intensity;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetClipEffectEnabled {
+                    clip_id,
+                    effect_id,
+                    enabled,
+                } => {
+                    let effect = candidate
+                        .clip_effects
+                        .get_mut(clip_id)
+                        .and_then(|effects| {
+                            effects
+                                .iter_mut()
+                                .find(|effect| effect.effect_id == *effect_id)
+                        })
+                        .ok_or("L’effet sélectionné n’existe plus sur ce clip.")?;
+                    effect.enabled = *enabled;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::RemoveClipEffect { clip_id, effect_id } => {
+                    let effects = candidate
+                        .clip_effects
+                        .get_mut(clip_id)
+                        .ok_or("Le clip sélectionné ne contient pas cet effet.")?;
+                    let before = effects.len();
+                    effects.retain(|effect| effect.effect_id != *effect_id);
+                    if effects.len() == before {
+                        return Err("L’effet sélectionné n’existe plus sur ce clip.".into());
+                    }
+                    if effects.is_empty() {
+                        candidate.clip_effects.remove(clip_id);
+                    }
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::RemoveRanges { clip_id, ranges } => {
+                    remove_ranges_with_ripple(&mut candidate, clip_id, ranges)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::Delete { clip_id, ripple } => {
+                    if let Some(sequence_index) = candidate.sequences.iter().position(|sequence| {
+                        sequence.clip_ids.iter().any(|member| member == clip_id)
+                    }) {
+                        let old_members = candidate.sequences[sequence_index].clip_ids.clone();
+                        let first_start_us = old_members
+                            .first()
+                            .and_then(|member| candidate.clip_timing_on_track(member))
+                            .map(|(start_us, _, _)| start_us)
+                            .ok_or("La séquence est vide et ne peut pas supprimer ce clip.")?;
+                        // Narrative deletion compacts only this sequence; attached
+                        // linked clips stay at their last times and become free.
+                        delete_clip(&mut candidate, clip_id, false)?;
+                        let next_members = old_members
+                            .into_iter()
+                            .filter(|member| member != clip_id)
+                            .collect::<Vec<_>>();
+                        candidate.sequences[sequence_index].clip_ids = next_members.clone();
+                        if !next_members.is_empty() {
+                            reflow_sequence(
+                                self,
+                                &mut candidate,
+                                sequence_index,
+                                next_members,
+                                first_start_us,
+                            )?;
+                        }
+                    } else {
+                        delete_clip(&mut candidate, clip_id, *ripple)?;
+                    }
+                    None
+                }
+                TimelineEdit::DeleteWithTrackRipple { clip_id, track_id } => {
+                    if let Some(sequence_index) = candidate.sequences.iter().position(|sequence| {
+                        sequence.clip_ids.iter().any(|member| member == clip_id)
+                    }) {
+                        let old_members = candidate.sequences[sequence_index].clip_ids.clone();
+                        let first_start_us = old_members
+                            .first()
+                            .and_then(|member| candidate.clip_timing_on_track(member))
+                            .map(|(start_us, _, _)| start_us)
+                            .ok_or("La séquence est vide et ne peut pas supprimer ce clip.")?;
+                        delete_clip(&mut candidate, clip_id, false)?;
+                        let next_members = old_members
+                            .into_iter()
+                            .filter(|member| member != clip_id)
+                            .collect::<Vec<_>>();
+                        candidate.sequences[sequence_index].clip_ids = next_members.clone();
+                        if !next_members.is_empty() {
+                            reflow_sequence(
+                                self,
+                                &mut candidate,
+                                sequence_index,
+                                next_members,
+                                first_start_us,
+                            )?;
+                        }
+                    } else {
+                        delete_clip_with_scope(&mut candidate, clip_id, true, Some(track_id))?;
+                    }
+                    None
+                }
+                TimelineEdit::AddMarker {
+                    marker_id,
+                    time_us,
+                    label,
+                } => {
+                    if marker_id.trim().is_empty()
+                        || candidate
+                            .timeline_markers
+                            .iter()
+                            .any(|marker| marker.marker_id == *marker_id)
+                    {
+                        return Err("L’identifiant du marqueur est vide ou déjà utilisé.".into());
+                    }
+                    if *time_us < 0 || *time_us > MAX_COMPOSITION_DURATION_US {
+                        return Err("La position du marqueur est invalide.".into());
+                    }
+                    if label.trim().is_empty() || label.len() > 120 {
+                        return Err(
+                            "Le libellé d’un marqueur doit contenir de 1 à 120 caractères.".into(),
+                        );
+                    }
+                    candidate
+                        .timeline_markers
+                        .push(super::composition::TimelineMarker {
+                            marker_id: marker_id.clone(),
+                            time_us: *time_us,
+                            label: label.clone(),
+                        });
+                    candidate
+                        .timeline_markers
+                        .sort_by_key(|marker| marker.time_us);
+                    None
+                }
+                TimelineEdit::DeleteMarker { marker_id } => {
+                    let marker_count = candidate.timeline_markers.len();
+                    candidate
+                        .timeline_markers
+                        .retain(|marker| marker.marker_id != *marker_id);
+                    if candidate.timeline_markers.len() == marker_count {
+                        return Err("Le marqueur sélectionné n’existe plus.".into());
+                    }
+                    None
+                }
+                TimelineEdit::AddTrack { track_id, name } => {
+                    add_track(&mut candidate, track_id, name)?;
+                    Some(track_id.clone())
+                }
+                TimelineEdit::RenameTrack { track_id, name } => {
+                    rename_track(&mut candidate, track_id, name)?;
+                    Some(track_id.clone())
+                }
+                TimelineEdit::MoveTrack { track_id, index } => {
+                    move_track(&mut candidate, track_id, *index)?;
+                    Some(track_id.clone())
+                }
+                TimelineEdit::DeleteTrack { track_id } => {
+                    delete_track(&mut candidate, track_id)?;
+                    None
+                }
+                TimelineEdit::SetTrackState {
+                    track_id,
+                    locked,
+                    visible,
+                    muted,
+                } => {
+                    set_track_state(&mut candidate, track_id, *locked, *visible, *muted)?;
+                    None
+                }
+                TimelineEdit::SetClipTrack { clip_id, track_id } => {
+                    set_clip_track(&mut candidate, clip_id, track_id)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetKeyframe {
+                    clip_id,
+                    property,
+                    frame,
+                    value,
+                    interpolation,
+                } => Some(set_keyframe(
                     &mut candidate,
                     clip_id,
-                    *start_us,
-                    *source_in_us,
-                    *duration_us,
-                )?;
-                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::Move { clip_id, start_us } => {
-                if candidate
-                    .sequences
-                    .iter()
-                    .any(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
-                {
-                    return Err(
-                        "Le déplacement d’un membre de séquence doit passer par son ordre narratif."
-                            .into(),
-                    );
+                    *property,
+                    *frame,
+                    *value,
+                    interpolation.clone(),
+                )?),
+                TimelineEdit::RemoveKeyframe {
+                    clip_id,
+                    property,
+                    frame,
+                } => {
+                    remove_keyframe(&mut candidate, clip_id, *property, *frame)?;
+                    None
                 }
-                move_clip(&mut candidate, clip_id, *start_us)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::SetPlaybackRate {
-                clip_id,
-                playback_rate,
-            } => {
-                set_video_playback_rate(&mut candidate, clip_id, *playback_rate)?;
-                reflow_sequence_after_clip_edit(self, &mut candidate, clip_id)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::SetAspectRatio { aspect_ratio } => {
-                candidate.set_aspect_ratio(*aspect_ratio);
-                None
-            }
-            TimelineEdit::SetFitMode { clip_id, fit_mode } => {
-                candidate.set_video_fit_mode(clip_id, *fit_mode)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::AddClipEffect {
-                clip_id,
-                effect_id,
-                kind,
-                intensity,
-            } => {
-                add_clip_effect(&mut candidate, clip_id, effect_id, *kind, *intensity)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::SetClipEffectIntensity {
-                clip_id,
-                effect_id,
-                intensity,
-            } => {
-                if !intensity.is_finite() || !(0.0..=1.0).contains(intensity) {
-                    return Err(
-                        "L’intensité d’un effet doit être comprise entre 0 et 100 %.".into(),
-                    );
-                }
-                let effect = candidate
-                    .clip_effects
-                    .get_mut(clip_id)
-                    .and_then(|effects| {
-                        effects
-                            .iter_mut()
-                            .find(|effect| effect.effect_id == *effect_id)
-                    })
-                    .ok_or("L’effet sélectionné n’existe plus sur ce clip.")?;
-                effect.intensity = *intensity;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::SetClipEffectEnabled {
-                clip_id,
-                effect_id,
-                enabled,
-            } => {
-                let effect = candidate
-                    .clip_effects
-                    .get_mut(clip_id)
-                    .and_then(|effects| {
-                        effects
-                            .iter_mut()
-                            .find(|effect| effect.effect_id == *effect_id)
-                    })
-                    .ok_or("L’effet sélectionné n’existe plus sur ce clip.")?;
-                effect.enabled = *enabled;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::RemoveClipEffect { clip_id, effect_id } => {
-                let effects = candidate
-                    .clip_effects
-                    .get_mut(clip_id)
-                    .ok_or("Le clip sélectionné ne contient pas cet effet.")?;
-                let before = effects.len();
-                effects.retain(|effect| effect.effect_id != *effect_id);
-                if effects.len() == before {
-                    return Err("L’effet sélectionné n’existe plus sur ce clip.".into());
-                }
-                if effects.is_empty() {
-                    candidate.clip_effects.remove(clip_id);
-                }
-                Some(clip_id.clone())
-            }
-            TimelineEdit::RemoveRanges { clip_id, ranges } => {
-                remove_ranges_with_ripple(&mut candidate, clip_id, ranges)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::Delete { clip_id, ripple } => {
-                if let Some(sequence_index) = candidate
-                    .sequences
-                    .iter()
-                    .position(|sequence| sequence.clip_ids.iter().any(|member| member == clip_id))
-                {
-                    let old_members = candidate.sequences[sequence_index].clip_ids.clone();
-                    let first_start_us = old_members
-                        .first()
-                        .and_then(|member| candidate.clip_timing_on_track(member))
-                        .map(|(start_us, _, _)| start_us)
-                        .ok_or("La séquence est vide et ne peut pas supprimer ce clip.")?;
-                    // Narrative deletion compacts only this sequence; attached
-                    // linked clips stay at their last times and become free.
-                    delete_clip(&mut candidate, clip_id, false)?;
-                    let next_members = old_members
-                        .into_iter()
-                        .filter(|member| member != clip_id)
-                        .collect::<Vec<_>>();
-                    candidate.sequences[sequence_index].clip_ids = next_members.clone();
-                    if !next_members.is_empty() {
-                        reflow_sequence(
-                            self,
-                            &mut candidate,
-                            sequence_index,
-                            next_members,
-                            first_start_us,
-                        )?;
-                    }
-                } else {
-                    delete_clip(&mut candidate, clip_id, *ripple)?;
-                }
-                None
-            }
-            TimelineEdit::AddTrack { track_id, name } => {
-                add_track(&mut candidate, track_id, name)?;
-                Some(track_id.clone())
-            }
-            TimelineEdit::RenameTrack { track_id, name } => {
-                rename_track(&mut candidate, track_id, name)?;
-                Some(track_id.clone())
-            }
-            TimelineEdit::MoveTrack { track_id, index } => {
-                move_track(&mut candidate, track_id, *index)?;
-                Some(track_id.clone())
-            }
-            TimelineEdit::DeleteTrack { track_id } => {
-                delete_track(&mut candidate, track_id)?;
-                None
-            }
-            TimelineEdit::SetTrackState {
-                track_id,
-                locked,
-                visible,
-                muted,
-            } => {
-                set_track_state(&mut candidate, track_id, *locked, *visible, *muted)?;
-                None
-            }
-            TimelineEdit::SetClipTrack { clip_id, track_id } => {
-                set_clip_track(&mut candidate, clip_id, track_id)?;
-                Some(clip_id.clone())
-            }
-            TimelineEdit::SetKeyframe {
-                clip_id,
-                property,
-                frame,
-                value,
-                interpolation,
-            } => Some(set_keyframe(
-                &mut candidate,
-                clip_id,
-                *property,
-                *frame,
-                *value,
-                interpolation.clone(),
-            )?),
-            TimelineEdit::RemoveKeyframe {
-                clip_id,
-                property,
-                frame,
-            } => {
-                remove_keyframe(&mut candidate, clip_id, *property, *frame)?;
-                None
-            }
-        };
+            };
 
         let changed_linked_clip_ids = original_bounds
             .into_iter()
@@ -1003,7 +1102,10 @@ impl Composition {
         }
         candidate.validate()?;
         validate_video_sequence(&candidate.video_clips)?;
-        if matches!(asset.kind, CompositionAssetKind::Video | CompositionAssetKind::Image) {
+        if matches!(
+            asset.kind,
+            CompositionAssetKind::Video | CompositionAssetKind::Image
+        ) {
             validate_text_sequence(&candidate.text_clips, &candidate.text_audio.treatments)?;
         }
         *self = candidate;
@@ -2062,7 +2164,9 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
         composition.video_playback_rates.remove(id);
         composition.clip_effects.remove(id);
         composition.source_audio_muted_clip_ids.remove(id);
-        composition.linked_clip_groups.retain(|group| !group.contains(id));
+        composition
+            .linked_clip_groups
+            .retain(|group| !group.contains(id));
     }
     composition
         .keyframes
@@ -2586,6 +2690,15 @@ fn track_has_clip_ending_after(composition: &Composition, track_id: &str, time_u
 }
 
 fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Result<(), String> {
+    delete_clip_with_scope(composition, clip_id, ripple, None)
+}
+
+fn delete_clip_with_scope(
+    composition: &mut Composition,
+    clip_id: &str,
+    ripple: bool,
+    ripple_track_id: Option<&str>,
+) -> Result<(), String> {
     let (start_us, duration_us) = composition
         .video_clips
         .iter()
@@ -2627,6 +2740,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
             start_us,
             end_us,
             &mut keyframe_plan,
+            ripple_track_id,
         );
         ripple_delete_image(
             &mut composition.image_clips,
@@ -2634,6 +2748,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
             start_us,
             end_us,
             &mut keyframe_plan,
+            ripple_track_id,
         );
         ripple_delete_audio(
             &mut composition.audio_clips,
@@ -2641,6 +2756,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
             start_us,
             end_us,
             &mut keyframe_plan,
+            ripple_track_id,
         );
         ripple_delete_text(
             &mut composition.text_clips,
@@ -2648,6 +2764,7 @@ fn delete_clip(composition: &mut Composition, clip_id: &str, ripple: bool) -> Re
             start_us,
             end_us,
             &mut keyframe_plan,
+            ripple_track_id,
         );
         for (original_id, suffix_id, _, _) in &keyframe_plan.splits {
             composition.attach_split_clip_to_linked_group(original_id, suffix_id);
@@ -2728,11 +2845,16 @@ fn ripple_delete_video(
     interval_start_us: i64,
     interval_end_us: i64,
     keyframe_plan: &mut KeyframeRipplePlan,
+    ripple_track_id: Option<&str>,
 ) {
     let original = std::mem::take(clips);
     for clip in original {
         if clip.clip_id == deleted_clip_id {
             source_audio_muted_clip_ids.remove(deleted_clip_id);
+            continue;
+        }
+        if ripple_track_id.is_some_and(|track_id| clip.track_id.as_str() != track_id) {
+            clips.push(clip);
             continue;
         }
         let original_id = clip.clip_id.clone();
@@ -2840,10 +2962,15 @@ fn ripple_delete_image(
     interval_start_us: i64,
     interval_end_us: i64,
     keyframe_plan: &mut KeyframeRipplePlan,
+    ripple_track_id: Option<&str>,
 ) {
     let original = std::mem::take(clips);
     for clip in original {
         if clip.clip_id == deleted_clip_id {
+            continue;
+        }
+        if ripple_track_id.is_some_and(|track_id| clip.track_id.as_str() != track_id) {
+            clips.push(clip);
             continue;
         }
         let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
@@ -2903,10 +3030,15 @@ fn ripple_delete_audio(
     interval_start_us: i64,
     interval_end_us: i64,
     keyframe_plan: &mut KeyframeRipplePlan,
+    ripple_track_id: Option<&str>,
 ) {
     let original = std::mem::take(clips);
     for clip in original {
         if clip.clip_id == deleted_clip_id {
+            continue;
+        }
+        if ripple_track_id.is_some_and(|track_id| clip.track_id.as_str() != track_id) {
+            clips.push(clip);
             continue;
         }
         let mut pieces =
@@ -2993,10 +3125,15 @@ fn ripple_delete_text(
     interval_start_us: i64,
     interval_end_us: i64,
     keyframe_plan: &mut KeyframeRipplePlan,
+    ripple_track_id: Option<&str>,
 ) {
     let original = std::mem::take(clips);
     for clip in original {
         if clip.clip_id == deleted_clip_id {
+            continue;
+        }
+        if ripple_track_id.is_some_and(|track_id| clip.track_id.as_str() != track_id) {
+            clips.push(clip);
             continue;
         }
         let mut pieces =
@@ -3103,8 +3240,7 @@ fn validate_text_sequence(clips: &[TextClip], treatments: &[TextTreatment]) -> R
     if ordered.windows(2).any(|pair| {
         let role_a = role_for_clip(&pair[0].clip_id);
         let role_b = role_for_clip(&pair[1].clip_id);
-        role_a == role_b
-            && pair[1].start_us < pair[0].start_us.saturating_add(pair[0].duration_us)
+        role_a == role_b && pair[1].start_us < pair[0].start_us.saturating_add(pair[0].duration_us)
     }) {
         return Err("Les clips texte ne peuvent pas se chevaucher sur un même rôle.".into());
     }
@@ -4358,12 +4494,18 @@ mod tests {
             })
             .unwrap();
 
-        assert!(!composition.tracks.iter().any(|t| t.track_id == video_track_id));
+        assert!(
+            !composition
+                .tracks
+                .iter()
+                .any(|t| t.track_id == video_track_id)
+        );
         assert!(!composition.video_clips.iter().any(|c| c.clip_id == clip_id));
     }
 
     #[test]
-    fn delete_track_with_text_passages_exceeding_remaining_duration_prunes_passages_and_validates() {
+    fn delete_track_with_text_passages_exceeding_remaining_duration_prunes_passages_and_validates()
+    {
         let mut composition = Composition::blank("proj-text-test", "Track Delete Test");
         // Track 1 will have a long text clip
         let track_1 = "track-1".to_string();
@@ -4434,9 +4576,20 @@ mod tests {
         // Remaining track has clips only up to 5s
         assert_eq!(composition.duration_us(), 5_000_000);
         assert!(!composition.tracks.iter().any(|t| t.track_id == track_1));
-        assert!(!composition.text_clips.iter().any(|c| c.clip_id == long_clip_id));
+        assert!(
+            !composition
+                .text_clips
+                .iter()
+                .any(|c| c.clip_id == long_clip_id)
+        );
         // The passage whose source clips were on track_1 must have been pruned
-        assert!(!composition.text_audio.passages.iter().any(|p| p.passage_id == "passage-text-motion-card-01-01"));
+        assert!(
+            !composition
+                .text_audio
+                .passages
+                .iter()
+                .any(|p| p.passage_id == "passage-text-motion-card-01-01")
+        );
         // Final composition must be strictly valid
         assert!(composition.validate().is_ok());
     }
@@ -4775,10 +4928,12 @@ mod tests {
             .find(|clip| clip.clip_id == clip_id)
             .expect("clip inséré introuvable");
         assert_eq!(clip.start_us, 8_000_000);
-        assert!(composition
-            .audio_clips
-            .iter()
-            .any(|clip| clip.clip_id == "audio-a"));
+        assert!(
+            composition
+                .audio_clips
+                .iter()
+                .any(|clip| clip.clip_id == "audio-a")
+        );
     }
 
     #[test]
@@ -4858,7 +5013,12 @@ mod tests {
         let mut composition = sample_composition();
         let narration = "Bienvenue dans ce nouvel épisode de Track Content.";
         let (clip_id, actual_start, adjusted) = composition
-            .insert_tts_clip(tts_asset("tts-voice-clip-1"), "track-1", 12_000_000, narration)
+            .insert_tts_clip(
+                tts_asset("tts-voice-clip-1"),
+                "track-1",
+                12_000_000,
+                narration,
+            )
             .expect("insertion TTS doit réussir");
         assert_eq!(actual_start, 12_000_000);
         assert!(!adjusted);
@@ -4880,7 +5040,12 @@ mod tests {
         // Request playhead at 7_500_000 us with duration 3_000_000 us.
         let narration = "Texte décalé pour éviter le chevauchement";
         let (clip_id, actual_start, adjusted) = composition
-            .insert_tts_clip(tts_asset("tts-voice-clip-overlap"), "track-1", 7_500_000, narration)
+            .insert_tts_clip(
+                tts_asset("tts-voice-clip-overlap"),
+                "track-1",
+                7_500_000,
+                narration,
+            )
             .expect("insertion TTS avec décalage doit réussir");
         assert!(adjusted);
         assert_ne!(actual_start, 7_500_000);
@@ -4913,7 +5078,12 @@ mod tests {
         let mut composition = sample_composition();
         let before = composition.clone();
         let error = composition
-            .insert_tts_clip(tts_asset("tts-missing-track"), "track-inexistante", 12_000_000, "Narration")
+            .insert_tts_clip(
+                tts_asset("tts-missing-track"),
+                "track-inexistante",
+                12_000_000,
+                "Narration",
+            )
             .unwrap_err();
         assert!(error.contains("n’existe pas"));
         assert_eq!(composition, before);
@@ -5041,6 +5211,7 @@ mod tests {
             3_000_000,
             6_000_000,
             &mut keyframe_plan,
+            None,
         );
 
         assert_eq!(clips.len(), 2);

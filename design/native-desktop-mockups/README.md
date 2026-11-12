@@ -1,8 +1,20 @@
 # Maquettes de Track Content Desktop
 
+## Générateur de voix unifié dans le Studio Audio — 11 novembre 2026
+
+[Comparaison au code, proposition Edge/Gemini et contrat d’implémentation](studio-audio-voice-generator-unified-2026-11-11/README.md) : un seul bouton **Générer une voix** ouvre une fenêtre commune où l’utilisateur choisit Edge TTS ou Google Gemini; chaque moteur garde son formulaire, sa génération, son aperçu et ses validations.
+
+## Comparaison détaillée du Studio avec CapCut — 11 novembre 2026
+
+[Mesures, corrections intégrées et preuves diagnostiques](studio-capcut-parity-2026-11-11/README.md) : palette mesurée, aperçu noir, distinction des commandes d’agrandissement, playhead, timecode compact, hauteur et navigation de timeline, seuil de repli du panneau Projets. Les captures sont des fixtures synthétiques; les interactions CapCut et le rendu WebView2 restent à qualifier.
+
+## Barre de lecture de Montage vidéo — timecode compact — 11 novembre 2026
+
+[Capture diagnostique source, maquette pré-code et spécification](studio-preview-transport-2026-11-11/README.md) : réserver la largeur des quatre contrôles de lecture avant de dimensionner le curseur, afin que le timecode et le bouton Plein écran restent visibles à 980 × 780.
+
 ## Filtre discret des catégories Skills — 11 novembre 2026
 
-[Capture utilisateur, état courant compilé, trois maquettes et spécification](montage-video-skill-category-filter-2026-11-11/README.md) : remplacer les filtres multi-lignes de **Montage vidéo → Skills** par un seul filtre **Catégorie**, et atténuer les catégories sur les cartes de ce catalogue.
+[Capture utilisateur, état courant compilé, implémentation, captures après build, trois maquettes et spécification](montage-video-skill-category-filter-2026-11-11/README.md) : un filtre compact remplace les catégories multi-lignes de **Montage vidéo → Skills**; les catégories sur les cartes de ce catalogue sont grisées.
 
 ## Parcours commun du Studio — 11 novembre 2026
 

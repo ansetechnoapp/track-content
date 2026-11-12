@@ -2517,6 +2517,7 @@ export const AGENT_SCRIPTS = Object.freeze([
       executable: process.execPath,
       args: [
         "tools/gemini-tts-runner.mjs", "--input", arg("inputText"), "--output", arg("outputWav"), "--voice", arg("voice"),
+        arg("inputSha256", { flag: "--input-sha256" }),
         "--user-authorization", arg("authorization"),
         arg("model", { flag: "--model" }),
         arg("style", { flag: "--style" }),
@@ -2526,6 +2527,7 @@ export const AGENT_SCRIPTS = Object.freeze([
     },
     inputs: [
       input("inputText", "Chemin du texte source", "path", { required: true, placeholder: "C:\\...\\project\\00000006\\production\\narration.txt" }),
+      input("inputSha256", "Empreinte SHA-256 du texte source", "text", { required: false }),
       input("outputWav", "Chemin du WAV de sortie", "path", { required: true, placeholder: "C:\\...\\project\\00000006\\production\\voix-off.wav" }),
       input("voice", "Voix Gemini", "choice", { required: true, placeholder: "Kore", choices: ["Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina", "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Kore", "Laomedeia", "Leda", "Orus", "Pulcherrima", "Puck", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr", "Zubenelgenubi"] }),
       input("authorization", "Demande ou permission explicite de l’utilisateur", "choice", { required: true, choices: ["demande-explicite", "permission-explicite"] }),

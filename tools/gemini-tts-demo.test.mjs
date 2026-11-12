@@ -68,3 +68,13 @@ test('parseArgs refuses unknown flags and valueless options', () => {
   assert.throws(() => parseArgs(['--text', 'a.txt', '--output', 'out.wav', '--user-authorization', 'demande-explicite', '--inconnu']), /Option inconnue/);
   assert.throws(() => parseArgs(['--text', 'a.txt', '--output', '--user-authorization', 'demande-explicite']), /attend une valeur/);
 });
+
+test('registry boolean values control dry run and capture independently', () => {
+  const base = ['--text', 'a.txt', '--output', 'out.wav', '--user-authorization', 'demande-explicite'];
+  const parsed = parseArgs([...base, '--dry-run', 'true', '--capture-only', 'false']);
+  assert.equal(parsed.dryRun, true);
+  assert.equal(parsed.captureOnly, false);
+  const reverse = parseArgs([...base, '--dry-run', 'false', '--capture-only', 'true']);
+  assert.equal(reverse.dryRun, false);
+  assert.equal(reverse.captureOnly, true);
+});

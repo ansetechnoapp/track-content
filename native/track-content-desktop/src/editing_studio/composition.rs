@@ -34,6 +34,13 @@ pub struct CompositionTrack {
     pub muted: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct TimelineMarker {
+    pub marker_id: String,
+    pub time_us: i64,
+    pub label: String,
+}
+
 /// A durable narrative ordering over existing clip occurrences.
 ///
 /// Sequence edits keep this order synchronized with contiguous timeline
@@ -330,6 +337,9 @@ pub struct Composition {
     pub assets: Vec<CompositionAsset>,
     #[serde(default)]
     pub tracks: Vec<CompositionTrack>,
+    /// Timeline annotations remain independent from clip selection and persist with the edit.
+    #[serde(default)]
+    pub timeline_markers: Vec<TimelineMarker>,
     /// Explicit narrative orders; legacy compositions default to none.
     #[serde(default)]
     pub sequences: Vec<CompositionSequence>,
@@ -720,6 +730,7 @@ impl Composition {
                 visible: true,
                 muted: false,
             }],
+            timeline_markers: Vec::new(),
             sequences: Vec::new(),
             linked_clip_groups: Vec::new(),
             video_playback_rates: BTreeMap::new(),
@@ -1057,6 +1068,21 @@ impl Composition {
         }
         if self.tracks.is_empty() || self.tracks.len() > MAX_COMPOSITION_TRACKS {
             return Err("La composition doit contenir entre une et 32 pistes.".into());
+        }
+        if self.timeline_markers.len() > MAX_CLIPS {
+            return Err("La composition dépasse la limite de 10 000 marqueurs.".into());
+        }
+        let mut marker_ids = HashSet::with_capacity(self.timeline_markers.len());
+        for marker in &self.timeline_markers {
+            if marker.marker_id.trim().is_empty() || !marker_ids.insert(marker.marker_id.as_str()) {
+                return Err("Chaque marqueur doit conserver un identifiant unique.".into());
+            }
+            if marker.time_us < 0 || marker.time_us > MAX_COMPOSITION_DURATION_US {
+                return Err("La position d’un marqueur est invalide.".into());
+            }
+            if marker.label.trim().is_empty() || marker.label.len() > 120 {
+                return Err("Le libellé d’un marqueur doit contenir de 1 à 120 caractères.".into());
+            }
         }
         self.validate_sequences()?;
         if self.assets.len() > MAX_CLIPS

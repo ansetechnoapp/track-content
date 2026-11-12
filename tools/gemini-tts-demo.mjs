@@ -50,7 +50,13 @@ export function parseArgs(argv) {
     const key = OPTIONS[token];
     if (!key) throw new Error(`Option inconnue : ${token}. Options : ${Object.keys(OPTIONS).join(", ")}.`);
     if (key === "dryRun" || key === "captureOnly") {
-      values[key] = true;
+      const next = argv[index + 1];
+      if (next === "true" || next === "false") {
+        values[key] = next === "true";
+        index += 1;
+      } else {
+        values[key] = true;
+      }
       continue;
     }
     const value = argv[index + 1];

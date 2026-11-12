@@ -1,24 +1,24 @@
-# Skill Audio : Voix Google Gemini (API ou page pilotée)
+# Skill Audio : Voix Google Gemini (interface native, API ou page pilotée)
 
 ## Intention artistique & fonctionnelle
-Ce skill donne accès aux voix Gemini de Google pour une voix off française, avec deux facultés : l'**API Gemini** (déterministe, un fichier WAV livré) et le **pilotage CEF** de la page Google dans le navigateur embarqué (écouter et choisir une voix à l'oreille, puis récupérer le fichier). Il apporte ce qu'Edge TTS n'a pas : trente voix nommées et une consigne de style en langage naturel (`Style instructions`).
+Ce skill donne accès aux voix Gemini de Google pour une voix off française, avec trois parcours : la **modale native** dans Studio → Audio → Sources, l'**API Gemini** (un fichier WAV livré) et le **pilotage CEF** de la page Google (écouter puis récupérer le fichier). Il apporte ce qu'Edge TTS n'a pas : trente voix nommées et une consigne de style en langage naturel (`Style instructions`).
 
 Le parcours complet, les détails de requête et la séquence CEF sont dans le skill dépôt `.agents/skills/google-gemini-tts/SKILL.md` et son contrat d'API `.agents/skills/google-gemini-tts/references/contrat-api.md`. La politique vocale garde son autorité dans `memory/agents/03-video-capcut-medias.md` § Voix de synthèse.
 
 ## Frontières de ce parcours
 - **Edge TTS reste le moteur par défaut** du modal « Générer une voix TTS » et de toute narration courante. Ce skill ne s'ouvre que sur demande explicite de l'utilisateur pour une voix Google ou une consigne de style. **Une panne Edge TTS n'est pas une autorisation.**
-- **Il ne passe pas par `audio.tts-generate`.** Gemini ne renvoie aucun repère mot par mot ; l'audit strict de `tools/native-tts-runner.mjs` refuserait le résultat. Aucun SRT mot à mot n'est produit : l'annoncer avant de générer.
+- **La modale Gemini est un parcours distinct** dans **Studio de montage → Audio → Sources**, à côté du bouton Edge. Elle n'utilise pas `audio.tts-generate` : Gemini ne renvoie aucun repère mot par mot, donc aucun SRT mot à mot n'est produit.
 - **Aucun argent.** Free tier AI Studio uniquement. Si la page ou le service réclame une carte, un abonnement ou un crédit, arrêter et signaler, sans contourner.
 - **Le texte sort de la machine.** Les conditions du free tier, telles que documentées, autorisent Google à réutiliser les entrées et les sorties, avec relecture humaine possible. Pour un script client non publié, signaler ce point et recueillir l'accord avant l'envoi.
 
 ## Faculté 1 — API Gemini
-1. **Clé** : `GEMINI_API_KEY` dans l'environnement. Son absence arrête la génération. Ne jamais l'écrire dans un fichier du dépôt, un journal ou un reçu ; elle n'est pas un paramètre de commande.
+1. **Clé** : `GEMINI_API_KEY` du processus, puis variable d'environnement utilisateur Windows si elle n'est pas héritée. La variable utilisateur est stockée en clair; ne jamais écrire la clé dans un fichier du dépôt, un journal, les paramètres de script ou un reçu. La modale ne demande pas de la ressaisir.
 2. **Précontrôle sans quota** : lancer d'abord `--dry-run` pour voir le nombre de morceaux.
 3. **Génération** : la commande est déclarée dans le registre agent sous `audio.gemini-tts` ; en terminal, `node tools/gemini-tts-runner.mjs --input <narration.txt> --output <voix-off.wav> --voice Kore --style "calm and documentary" --max-chars-per-chunk 600 --user-authorization demande-explicite`.
 4. **`--user-authorization` est obligatoire** et vaut `demande-explicite` (l'utilisateur a nommé Google) ou `permission-explicite` (accord donné après signalement). C'est une trace, pas une preuve : vérifier que la demande existe réellement dans la conversation.
 5. **Rapport** : contrôler `durationSeconds`, `bytes`, `sha256` et `wordCues: false` attendu, puis réécouter le fichier avant de le proposer.
 
-Le découpage se fait sur les fins de phrase, jamais en pleine phrase. Le style est redéclaré à chaque morceau : les coutures s'écoutent et une voix peut dériver d'un morceau à l'autre.
+Le découpage privilégie les fins de phrase, puis les espaces ; une phrase ou un mot trop long peut être coupé pour respecter le plafond. Le style est redéclaré à chaque morceau : les coutures s'écoutent et une voix peut dériver d'un morceau à l'autre.
 
 ## Voix Gemini
 Trente noms d'étoiles, appariées au genre et non à la locale. La détection de langue est automatique : aucun champ de locale dans la requête, le français s'obtient par le texte lui-même. Les noms tournent avec les versions du service — relire la liste exposée par Google avant d'affirmer qu'une voix existe.
@@ -46,4 +46,4 @@ Le lecteur du Studio n'ouvre que les médias du dossier Desktop contrôlé (`%US
 Toujours passer par l'import officiel (onglet Médias / `import_composition_asset`), qui copie le WAV en `assets\{uuid}.wav`, calcule le SHA-256 et enregistre le chemin absolu. Si l'import officiel est indisponible, arrêter et signaler le blocage; ne pas écrire directement dans SQLite ni modifier les assets ou la composition à la main. Positionner ensuite le clip sur la piste voix off au minutage demandé.
 
 ## Ce qui est vérifié, et ce qui ne l'est pas
-Le contrat de la page de démo (propriétés Polymer, bouton, `audio.state`, data URL WAV, `requestObject`) a été observé et exercé en session réelle le 2026-11-10 : réglage du texte et du style, clic `SPEAK IT`, état `finished`, WAV complet récupéré. En revanche, aucun appel réel à l'API `generativelanguage` n'a encore été fait depuis Track Content : sa forme vient de la documentation. Le premier usage API doit être un `--dry-run`, puis une génération courte contrôlée à l'oreille, et toute affirmation « éprouvée » doit citer l'étape réellement exécutée.
+Le contrat de la page de démo (propriétés Polymer, bouton, `audio.state`, data URL WAV, `requestObject`) a été observé et exercé en session réelle le 2026-11-10. Le 2026-11-11, le runner local a aussi effectué un appel réel à l'API Gemini Developer (`gemini-3.8-flash-tts`, `Kore`) sur une phrase synthétique; l'utilisateur a écouté et validé ce résultat. La modale native ajoutée ensuite est compilée, mais un clic de génération/insertion depuis cette modale reste à vérifier après activation du build.

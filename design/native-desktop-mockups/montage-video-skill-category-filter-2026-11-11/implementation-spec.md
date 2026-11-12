@@ -41,3 +41,9 @@ Maquette : viewport local 515 × 532, calé sur la capture utilisateur; PNG rend
 ## Évaluation
 
 La maquette conserve la hiérarchie réelle du panneau et réduit le bloc de filtres de trois lignes à une. Elle garde la fonction de chaque élément distincte : le contrôle sélectionne, la ligne grise associe une technique à sa catégorie. Le menu masque les choix tant qu’il n’est pas ouvert; son intitulé permanent expose clairement sa fonction. Les images sont des propositions, pas une preuve de comportement natif.
+
+## Revue après implémentation
+
+Le bundle diagnostique `4d3b8b50c5473e6a067a361a1876ada4e700247429db82dfa8dda0f26c7378ee` compile avec succès. Les captures post-build [large](./post-build-skills-wide/editing-studio-montage-video.png) (1920 × 1028) et [compacte](./post-build-skills-compact-confirmed/editing-studio-montage-video.png) (980 × 680) confirment le filtre fermé sur une ligne et les métadonnées discrètes. En compact, les cartes commencent plus haut qu’avant le changement.
+
+Le bundle n’a pas été activé dans la fenêtre utilisateur. Les interactions réelles du ComboBox — ouverture, choix, réinitialisation, pointeur et clavier — restent à vérifier; l’état ouvert et l’état filtré ne sont montrés que par les maquettes. Aucun test automatisé n’a été exécuté pour cette demande.

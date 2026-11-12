@@ -559,9 +559,12 @@ pub fn generate_estimated_tokens_for_segment(
     for (i, word) in words.iter().enumerate() {
         let char_count = word.chars().count().max(1);
         let word_duration = if i == words.len() - 1 {
-            (start_us + duration_us).saturating_sub(current_time).max(100_000)
+            (start_us + duration_us)
+                .saturating_sub(current_time)
+                .max(100_000)
         } else {
-            ((duration_us as f64 * (char_count as f64 / total_chars as f64)).round() as i64).max(150_000)
+            ((duration_us as f64 * (char_count as f64 / total_chars as f64)).round() as i64)
+                .max(150_000)
         };
         let end_time = (current_time + word_duration).min(start_us + duration_us);
         tokens.push(TextToken {
@@ -585,12 +588,18 @@ pub fn segment_word_similarity(a: &str, b: &str) -> f64 {
     }
     let words_a: HashSet<String> = a_trim
         .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
         .filter(|w| !w.is_empty())
         .collect();
     let words_b: HashSet<String> = b_trim
         .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
         .filter(|w| !w.is_empty())
         .collect();
 
@@ -620,7 +629,9 @@ impl Composition {
     ) -> Result<serde_json::Value, String> {
         let script = self.text_audio.script.trim();
         if script.is_empty() {
-            return Err("Le script est vide. Écris ou colle du texte avant de générer les clips.".into());
+            return Err(
+                "Le script est vide. Écris ou colle du texte avant de générer les clips.".into(),
+            );
         }
 
         let segments = split_script_into_segments(script);
@@ -664,7 +675,9 @@ impl Composition {
             for clip_id in &existing_clip_ids {
                 self.text_clips.retain(|c| c.clip_id != *clip_id);
                 self.text_audio.treatments.retain(|t| t.clip_id != *clip_id);
-                self.text_audio.decorations.retain(|d| d.clip_id != *clip_id);
+                self.text_audio
+                    .decorations
+                    .retain(|d| d.clip_id != *clip_id);
                 self.text_audio.animations.retain(|a| a.clip_id != *clip_id);
                 self.text_audio.motion_elements.retain(|element| {
                     element.anchor.kind != MotionAnchorKind::Clip
@@ -701,7 +714,8 @@ impl Composition {
                 bold: true,
             };
 
-            let tokens = generate_estimated_tokens_for_segment(segment, current_start_us, duration_us);
+            let tokens =
+                generate_estimated_tokens_for_segment(segment, current_start_us, duration_us);
             let seg_char_count = segment.chars().count() as u32;
 
             let passage = TextPassage {
@@ -764,20 +778,23 @@ impl Composition {
             }
             Some(id.to_string())
         } else {
-            self.tracks.iter().find(|t| {
-                let lower = t.name.to_lowercase();
-                lower.contains("texte") || lower.contains("sous-titre") || lower.contains("piste 1")
-            }).map(|t| t.track_id.clone())
+            self.tracks
+                .iter()
+                .find(|t| {
+                    let lower = t.name.to_lowercase();
+                    lower.contains("texte")
+                        || lower.contains("sous-titre")
+                        || lower.contains("piste 1")
+                })
+                .map(|t| t.track_id.clone())
         };
 
         let clip_ids_to_remove: Vec<String> = self
             .text_clips
             .iter()
-            .filter(|clip| {
-                match &target_id {
-                    Some(tid) => clip.track_id == *tid,
-                    None => true,
-                }
+            .filter(|clip| match &target_id {
+                Some(tid) => clip.track_id == *tid,
+                None => true,
             })
             .map(|clip| clip.clip_id.clone())
             .collect();
@@ -786,7 +803,9 @@ impl Composition {
         for clip_id in &clip_ids_to_remove {
             self.text_clips.retain(|c| c.clip_id != *clip_id);
             self.text_audio.treatments.retain(|t| t.clip_id != *clip_id);
-            self.text_audio.decorations.retain(|d| d.clip_id != *clip_id);
+            self.text_audio
+                .decorations
+                .retain(|d| d.clip_id != *clip_id);
             self.text_audio.animations.retain(|a| a.clip_id != *clip_id);
             self.text_audio.motion_elements.retain(|element| {
                 element.anchor.kind != MotionAnchorKind::Clip
@@ -796,8 +815,14 @@ impl Composition {
         }
 
         self.text_audio.passages.retain(|passage| {
-            !passage.source_clip_ids.iter().any(|id| clip_ids_to_remove.contains(id))
-                && !passage.linked_clip_ids.iter().any(|id| clip_ids_to_remove.contains(id))
+            !passage
+                .source_clip_ids
+                .iter()
+                .any(|id| clip_ids_to_remove.contains(id))
+                && !passage
+                    .linked_clip_ids
+                    .iter()
+                    .any(|id| clip_ids_to_remove.contains(id))
         });
 
         Ok(serde_json::json!({
@@ -873,7 +898,8 @@ impl Composition {
         // If no existing passages, generate sequentially
         if self.text_audio.passages.is_empty() {
             self.text_audio.script = new_script.to_string();
-            let mut gen_res = self.generate_clips_from_manual_script(Some(track_id), Some(0), Some(true))?;
+            let mut gen_res =
+                self.generate_clips_from_manual_script(Some(track_id), Some(0), Some(true))?;
             if let Some(obj) = gen_res.as_object_mut() {
                 obj.insert("reconciled".to_string(), serde_json::Value::Bool(true));
             }
@@ -894,7 +920,8 @@ impl Composition {
         }
         for i in 1..=m {
             for j in 1..=n {
-                let sim = segment_word_similarity(&existing_passages[i - 1].text, &new_segments[j - 1]);
+                let sim =
+                    segment_word_similarity(&existing_passages[i - 1].text, &new_segments[j - 1]);
                 let match_score = if sim >= 0.25 { sim * 2.5 } else { -0.5 };
                 let score_diag = dp[i - 1][j - 1] + match_score;
                 let score_del = dp[i - 1][j] - 0.5;
@@ -917,7 +944,10 @@ impl Composition {
         while curr_i > 0 || curr_j > 0 {
             let mut matched = false;
             if curr_i > 0 && curr_j > 0 {
-                let sim = segment_word_similarity(&existing_passages[curr_i - 1].text, &new_segments[curr_j - 1]);
+                let sim = segment_word_similarity(
+                    &existing_passages[curr_i - 1].text,
+                    &new_segments[curr_j - 1],
+                );
                 let match_score = if sim >= 0.25 { sim * 2.5 } else { -0.5 };
                 if (dp[curr_i][curr_j] - (dp[curr_i - 1][curr_j - 1] + match_score)).abs() < 1e-5 {
                     ops.push(AlignOp::Match(curr_i - 1, curr_j - 1));
@@ -927,7 +957,8 @@ impl Composition {
                 }
             }
             if !matched {
-                if curr_i > 0 && (dp[curr_i][curr_j] - (dp[curr_i - 1][curr_j] - 0.5)).abs() < 1e-5 {
+                if curr_i > 0 && (dp[curr_i][curr_j] - (dp[curr_i - 1][curr_j] - 0.5)).abs() < 1e-5
+                {
                     ops.push(AlignOp::Delete(curr_i - 1));
                     curr_i -= 1;
                 } else if curr_j > 0 {
@@ -969,7 +1000,9 @@ impl Composition {
                         passage.end_us = passage.start_us + new_dur;
 
                         for clip_id in &passage.linked_clip_ids {
-                            if let Some(clip) = self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id) {
+                            if let Some(clip) =
+                                self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id)
+                            {
                                 clip.text = new_text.clone();
                                 if is_estimated {
                                     clip.duration_us = new_dur;
@@ -989,7 +1022,8 @@ impl Composition {
                     let clip_id = format!("text-clip-{}", uuid::Uuid::new_v4());
                     let passage_id = format!("passage-{}", clip_id);
                     let word_count = new_text.split_whitespace().count().max(1);
-                    let duration_us = ((word_count as i64 * 300_000) + 700_000).clamp(1_500_000, 6_000_000);
+                    let duration_us =
+                        ((word_count as i64 * 300_000) + 700_000).clamp(1_500_000, 6_000_000);
 
                     let clip = TextClip {
                         clip_id: clip_id.clone(),
@@ -1034,7 +1068,9 @@ impl Composition {
         for clip_id in &deleted_clip_ids {
             self.text_clips.retain(|c| c.clip_id != *clip_id);
             self.text_audio.treatments.retain(|t| t.clip_id != *clip_id);
-            self.text_audio.decorations.retain(|d| d.clip_id != *clip_id);
+            self.text_audio
+                .decorations
+                .retain(|d| d.clip_id != *clip_id);
             self.text_audio.animations.retain(|a| a.clip_id != *clip_id);
             self.text_audio.motion_elements.retain(|element| {
                 element.anchor.kind != MotionAnchorKind::Clip
@@ -1053,7 +1089,9 @@ impl Composition {
                     passage.start_us = current_cursor_us;
                     passage.end_us = current_cursor_us + duration_us;
                     for clip_id in &passage.linked_clip_ids {
-                        if let Some(clip) = self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id) {
+                        if let Some(clip) =
+                            self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id)
+                        {
                             clip.start_us = passage.start_us;
                             clip.duration_us = duration_us;
                         }
@@ -1076,7 +1114,8 @@ impl Composition {
             script_char_offset += seg_char_count + 1;
         }
 
-        self.text_clips.sort_by_key(|c| (c.start_us, c.clip_id.clone()));
+        self.text_clips
+            .sort_by_key(|c| (c.start_us, c.clip_id.clone()));
         self.text_audio.passages = reconciled_passages;
         self.text_audio.script = new_script.to_string();
         self.text_audio.script_revision = self.text_audio.script_revision.saturating_add(1);
@@ -1142,8 +1181,7 @@ impl Composition {
             let script_changed = source_was_materialized && !self.text_audio.script.is_empty();
             if script_changed {
                 self.text_audio.script.clear();
-                self.text_audio.script_revision =
-                    self.text_audio.script_revision.saturating_add(1);
+                self.text_audio.script_revision = self.text_audio.script_revision.saturating_add(1);
             }
             let mut changed = script_changed;
             for passage in &mut self.text_audio.passages {
@@ -1202,12 +1240,19 @@ impl Composition {
             .filter(|draft| {
                 !self.text_audio.passages.iter().any(|passage| {
                     passage.source_clip_ids.iter().any(|clip_id| {
-                        draft.source_clip_ids.iter().any(|source_id| source_id == clip_id)
+                        draft
+                            .source_clip_ids
+                            .iter()
+                            .any(|source_id| source_id == clip_id)
                     })
                 })
             })
             .count();
-        if self.text_audio.passages.len().saturating_add(new_passage_count)
+        if self
+            .text_audio
+            .passages
+            .len()
+            .saturating_add(new_passage_count)
             > MAX_TEXT_AUDIO_PASSAGES
         {
             return Err(format!(
@@ -1261,7 +1306,10 @@ impl Composition {
 
             let existing_index = self.text_audio.passages.iter().position(|passage| {
                 passage.source_clip_ids.iter().any(|clip_id| {
-                    draft.source_clip_ids.iter().any(|source_id| source_id == clip_id)
+                    draft
+                        .source_clip_ids
+                        .iter()
+                        .any(|source_id| source_id == clip_id)
                 })
             });
             if let Some(index) = existing_index {
@@ -1283,9 +1331,7 @@ impl Composition {
                     let shifted_tokens_fit = passage.tokens.iter().all(|token| {
                         let start_us = token.start_us.saturating_add(delta_us);
                         let end_us = token.end_us.saturating_add(delta_us);
-                        start_us >= draft.start_us
-                            && end_us > start_us
-                            && end_us <= draft.end_us
+                        start_us >= draft.start_us && end_us > start_us && end_us <= draft.end_us
                     });
                     if shifted_tokens_fit {
                         for token in &mut passage.tokens {
@@ -1644,7 +1690,10 @@ impl Composition {
                 .linked_clip_ids
                 .iter()
                 .any(|linked| linked == clip_id);
-            let source = passage.source_clip_ids.iter().any(|source| source == clip_id);
+            let source = passage
+                .source_clip_ids
+                .iter()
+                .any(|source| source == clip_id);
             if linked || source {
                 passage.linked_clip_ids.retain(|linked| linked != clip_id);
                 passage.timeline_outdated = true;
@@ -1693,7 +1742,8 @@ impl Composition {
                 if let Some(source_track) = self.text_audio.passage_source_track_id.as_deref() {
                     let has_source_clips = self.text_clips.iter().any(|clip| {
                         !clip.text.trim().is_empty()
-                            && (source_track == ALL_TEXT_TRACKS_SOURCE || clip.track_id == source_track)
+                            && (source_track == ALL_TEXT_TRACKS_SOURCE
+                                || clip.track_id == source_track)
                     });
                     if has_source_clips {
                         return Err(
@@ -1892,8 +1942,14 @@ impl Composition {
                         .clone_from(&existing.source_clip_ids);
                     *existing = updated;
                     if text_changed {
-                        for clip_id in existing.source_clip_ids.iter().chain(existing.linked_clip_ids.iter()) {
-                            if let Some(clip) = self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id) {
+                        for clip_id in existing
+                            .source_clip_ids
+                            .iter()
+                            .chain(existing.linked_clip_ids.iter())
+                        {
+                            if let Some(clip) =
+                                self.text_clips.iter_mut().find(|c| &c.clip_id == clip_id)
+                            {
                                 clip.text = passage.text.clone();
                             }
                         }
@@ -1922,13 +1978,9 @@ impl Composition {
             }
             TextAudioEdit::DeletePassage { passage_id } => {
                 if self.text_audio.passage_source_track_id.is_some()
-                    && self
-                        .text_audio
-                        .passages
-                        .iter()
-                        .any(|item| {
-                            item.passage_id == *passage_id && !item.source_clip_ids.is_empty()
-                        })
+                    && self.text_audio.passages.iter().any(|item| {
+                        item.passage_id == *passage_id && !item.source_clip_ids.is_empty()
+                    })
                 {
                     return Err(
                         "Ce passage suit les clips de la piste source. Passe en Script manuel avant de le supprimer.".into(),
@@ -3852,13 +3904,15 @@ mod tests {
     #[test]
     fn sync_text_audio_from_all_tracks_orders_clips_across_multiple_tracks() {
         let mut composition = Composition::blank("project-1", "Test");
-        composition.tracks.push(crate::editing_studio::composition::CompositionTrack {
-            track_id: "track-2".into(),
-            name: "Piste 2".into(),
-            muted: false,
-            locked: false,
-            visible: true,
-        });
+        composition
+            .tracks
+            .push(crate::editing_studio::composition::CompositionTrack {
+                track_id: "track-2".into(),
+                name: "Piste 2".into(),
+                muted: false,
+                locked: false,
+                visible: true,
+            });
         composition.text_clips.push(TextClip {
             clip_id: "clip-intro".into(),
             track_id: "track-2".into(),
@@ -4010,14 +4064,18 @@ mod tests {
         // 3. Inserting a new line between line 1 and 2
         composition
             .apply_text_audio_edit(&TextAudioEdit::ReconcileScriptLive {
-                text: "Ligne une\nLigne intermédiaire insérée\nLigne deux corrigée\nLigne trois".into(),
+                text: "Ligne une\nLigne intermédiaire insérée\nLigne deux corrigée\nLigne trois"
+                    .into(),
                 auto_ripple: Some(true),
             })
             .unwrap();
         assert_eq!(composition.text_clips.len(), 4);
         assert_eq!(composition.text_audio.passages.len(), 4);
         assert_eq!(composition.text_clips[0].text, "Ligne une");
-        assert_eq!(composition.text_clips[1].text, "Ligne intermédiaire insérée");
+        assert_eq!(
+            composition.text_clips[1].text,
+            "Ligne intermédiaire insérée"
+        );
         assert_eq!(composition.text_clips[2].text, "Ligne deux corrigée");
         assert_eq!(composition.text_clips[3].text, "Ligne trois");
         assert_eq!(composition.text_clips[2].clip_id, clip_id_1); // Still the same clip!
@@ -4048,7 +4106,10 @@ mod tests {
             .unwrap();
         assert_eq!(composition.text_clips[1].start_us, 10_000_000);
         assert_eq!(composition.text_clips[1].duration_us, 4_000_000);
-        assert_eq!(composition.text_clips[1].text, "Ligne deux nouvelle version");
+        assert_eq!(
+            composition.text_clips[1].text,
+            "Ligne deux nouvelle version"
+        );
         // Line 3 chained automatically from line 2 end (14s)
         assert_eq!(composition.text_clips[2].start_us, 14_000_000);
     }

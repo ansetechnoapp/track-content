@@ -774,10 +774,27 @@ impl TrackContentApp {
 
     #[cfg(windows)]
     pub(super) fn update_project_panel_responsive_state(&mut self, ctx: &egui::Context) {
-        let compact = self.shell.screen == Screen::EditingStudio
-            && self.shell.layout_preferences.panel_visible
-            && self.effective_work_panel_dock() == crate::layout::DockPosition::Right
-            && ctx.viewport_rect().width() < crate::layout::EDITING_STUDIO_COMPACT_THRESHOLD;
+        let editing_studio = self.shell.screen == Screen::EditingStudio;
+        if !editing_studio {
+            self.shell.editing_studio_project_dock_initialized = false;
+        } else if !self.shell.editing_studio_project_dock_initialized {
+            if self.shell.project_panel_open {
+                self.shell.project_panel_open = false;
+                self.shell
+                    .project_panel_interaction
+                    .close_for_compact_layout();
+            }
+            self.shell.editing_studio_project_dock_initialized = true;
+        }
+
+        let right_work_panel_open = self.shell.layout_preferences.panel_visible
+            && self.effective_work_panel_dock() == crate::layout::DockPosition::Right;
+        let compact_threshold = if right_work_panel_open {
+            crate::layout::EDITING_STUDIO_COMPACT_THRESHOLD
+        } else {
+            crate::layout::EDITING_STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD
+        };
+        let compact = editing_studio && ctx.viewport_rect().width() < compact_threshold;
         if compact && !self.shell.editing_studio_compact_layout && self.shell.project_panel_open {
             self.shell.project_panel_open = false;
             self.shell

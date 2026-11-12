@@ -13,6 +13,9 @@ pub const PROJECT_SIDEBAR_WIDTH: f32 = 260.0;
 /// The project dock, Studio center, and right dock minima no longer fit below this width.
 pub const EDITING_STUDIO_COMPACT_THRESHOLD: f32 =
     PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH + MIN_PANEL_WIDTH;
+/// The project dock and Studio minimum no longer fit below this width when no right dock is open.
+pub const EDITING_STUDIO_COMPACT_NO_RIGHT_DOCK_THRESHOLD: f32 =
+    PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH;
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 840.0;
 pub const MIN_PANEL_HEIGHT: f32 = 170.0;
 pub const MAX_PANEL_HEIGHT: f32 = 660.0;

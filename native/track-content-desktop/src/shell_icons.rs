@@ -20,6 +20,8 @@ pub enum Icon {
     RestorePanel,
     PreviewExpand,
     PreviewCollapse,
+    FullscreenEnter,
+    FullscreenExit,
     Share,
     Terminal,
     Navigation,
@@ -381,6 +383,40 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 &[(0.60, 0.82), (0.60, 0.60), (0.82, 0.60)],
                 stroke,
             );
+        }
+        Icon::FullscreenEnter => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.27, 0.27), point(rect, 0.73, 0.73)),
+                stroke,
+            );
+            for (start, end, head_a, head_b) in [
+                ((0.43, 0.43), (0.14, 0.14), (0.14, 0.33), (0.33, 0.14)),
+                ((0.57, 0.43), (0.86, 0.14), (0.67, 0.14), (0.86, 0.33)),
+                ((0.43, 0.57), (0.14, 0.86), (0.14, 0.67), (0.33, 0.86)),
+                ((0.57, 0.57), (0.86, 0.86), (0.67, 0.86), (0.86, 0.67)),
+            ] {
+                line(painter, rect, &[start, end], stroke);
+                line(painter, rect, &[end, head_a], stroke);
+                line(painter, rect, &[end, head_b], stroke);
+            }
+        }
+        Icon::FullscreenExit => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.27, 0.27), point(rect, 0.73, 0.73)),
+                stroke,
+            );
+            for (start, end, head_a, head_b) in [
+                ((0.14, 0.14), (0.43, 0.43), (0.24, 0.22), (0.22, 0.24)),
+                ((0.86, 0.14), (0.57, 0.43), (0.76, 0.22), (0.78, 0.24)),
+                ((0.14, 0.86), (0.43, 0.57), (0.24, 0.78), (0.22, 0.76)),
+                ((0.86, 0.86), (0.57, 0.57), (0.76, 0.78), (0.78, 0.76)),
+            ] {
+                line(painter, rect, &[start, end], stroke);
+                line(painter, rect, &[end, head_a], stroke);
+                line(painter, rect, &[end, head_b], stroke);
+            }
         }
         Icon::Share => {
             line(painter, rect, &[(0.31, 0.50), (0.67, 0.28)], stroke);

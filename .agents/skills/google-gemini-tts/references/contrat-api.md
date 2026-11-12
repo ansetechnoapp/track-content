@@ -6,7 +6,7 @@ Forme relevée sur la documentation officielle de génération vocale Gemini le 
 
 - `POST https://generativelanguage.googleapis.com/v1beta/interactions`
 - En-têtes : `x-goog-api-key: $GEMINI_API_KEY` et `content-type: application/json`
-- La cle vient de l'environnement. Elle n'est écrite dans aucun fichier du dépôt, aucun journal, aucun reçu, aucun rapport.
+- La clé vient de `GEMINI_API_KEY` dans l'environnement du processus. Sous Windows, si elle y est absente, le runner lit la variable utilisateur du même nom pour que le Desktop puisse la retrouver sans hériter d'un ancien environnement. La variable utilisateur Windows est stockée en clair. La clé n'est écrite dans aucun fichier du dépôt, journal, reçu ou rapport.
 
 ```json
 {
@@ -39,7 +39,7 @@ Voix préconstruites : trente noms d'étoiles, appariées au genre et non à la 
 ## Limites
 
 - Le plafond qui serre en premier est la durée audio, pas le nombre de caractères. Découper avant.
-- `--max-chars-per-chunk` vaut 6 000 par défaut, réglable de 200 à 20 000. Le découpage se fait sur `.`, `!`, `?` ou saut de ligne, jamais en pleine phrase.
+- `--max-chars-per-chunk` vaut 6 000 par défaut, réglable de 200 à 20 000. Le découpage privilégie les fins de phrase, puis les espaces ; une phrase ou un mot trop long peut être coupé pour respecter le plafond.
 - Un texte de 20 000 caractères en français donne environ 17 à 18 minutes de parole, soit plusieurs morceaux.
 - Le style est redéclaré à chaque morceau : les coutures se réécoutent, une voix peut dériver d'un morceau à l'autre.
 
@@ -78,6 +78,7 @@ Cette surface **n'est pas utilisée par ce parcours** : elle exige la facturatio
 
 ## Non vérifié
 
-- Aucun appel réseau réel n'a encore été exécuté depuis Track Content sur l'endpoint `generativelanguage` : la forme du corps de requête et le chemin de réponse ci-dessus viennent de la documentation, pas d'une observation. Le premier essai connecté doit confirmer, puis corriger cette page. Le corps `texttospeech.googleapis.com` ci-dessus, lui, a été observé sur la page de démo.
+- Un appel réseau réel a été réussi le 2026-11-11 depuis le runner local avec `gemini-3.8-flash-tts`, voix `Kore`, sur une phrase synthétique : WAV PCM mono 24 kHz, 3,8 s, SHA-256 consigné dans `memory/2026-11-11/google-tts-access-audit.md`. Cet essai confirme le compte et le runner à cet instant; il ne vérifie pas le clic, l'écoute ou l'import depuis la nouvelle modale native.
+- Le corps `texttospeech.googleapis.com` ci-dessus a été observé sur la page de démo Cloud, mais il n'est pas utilisé par le parcours gratuit Gemini Developer.
 - La qualité française de chaque voix étoilée n'est pas documentée : elle s'éprouve à l'oreille.
 - Latence, quotas effectifs et disponibilité réelle des modèles preview : non mesurés.

@@ -4,9 +4,11 @@
 // mot par mot : ce parcours ne passe pas par l'audit de native-tts-runner.mjs.
 
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const DEFAULT_MODEL = "gemini-3.8-flash-tts";
@@ -15,9 +17,12 @@ const DEFAULT_MAX_CHARS_PER_CHUNK = 6_000;
 const MAX_INPUT_BYTES = 512 * 1024;
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
+const execFileAsync = promisify(execFile);
+const WINDOWS_USER_API_KEY_SCRIPT = "[Environment]::GetEnvironmentVariable('GEMINI_API_KEY', 'User')";
 
 const OPTIONS = {
   "--input": "input",
+  "--input-sha256": "inputSha256",
   "--output": "output",
   "--voice": "voice",
   "--model": "model",
@@ -66,8 +71,8 @@ function parseArgs(argv) {
   return values;
 }
 
-// Découpe au point le plus proche en deçà du plafond, sans jamais couper une
-// phrase : le style et le timbre sont redéclarés à chaque requête.
+// Privilégie les fins de phrase puis les espaces sans dépasser le plafond ;
+// le style et le timbre sont redéclarés à chaque requête.
 export function chunkSpeechText(text, maxCharsPerChunk) {
   const source = text.replace(/\r\n/g, "\n").trim();
   if (!source) throw new Error("Le texte de narration est vide.");
@@ -84,7 +89,10 @@ export function chunkSpeechText(text, maxCharsPerChunk) {
       window.lastIndexOf("? "),
       window.lastIndexOf("\n"),
     );
-    const cut = boundary > maxCharsPerChunk * 0.4 ? boundary + 1 : rest.indexOf(" ", maxCharsPerChunk) + 1 || maxCharsPerChunk;
+    const lastSpace = window.lastIndexOf(" ");
+    let cut = boundary > maxCharsPerChunk * 0.4 ? boundary + 1 : lastSpace > 0 ? lastSpace + 1 : maxCharsPerChunk;
+    // Ne pas scinder une paire de substituts UTF-16 lorsqu'un mot dépasse le plafond.
+    if (cut < rest.length && cut > 0 && /[\uD800-\uDBFF]/.test(rest[cut - 1]) && /[\uDC00-\uDFFF]/.test(rest[cut])) cut -= 1;
     chunks.push(rest.slice(0, cut).trim());
     rest = rest.slice(cut).trim();
   }
@@ -160,6 +168,10 @@ function audioFromResponse(body) {
   return Buffer.from(blocks.join(""), "base64");
 }
 
+function redactSecret(message, secret) {
+  return String(message).split(secret).join("[masqué]");
+}
+
 function buildRequest({ model, voice, style, text }) {
   const annotation = { type: "speech_metadata", style };
   const content = { type: "text", text };
@@ -170,6 +182,31 @@ function buildRequest({ model, voice, style, text }) {
     response_format: { type: "audio", mime_type: "audio/wav", sample_rate: DEFAULT_SAMPLE_RATE },
     generation_config: { speech_config: [{ voice }] },
   };
+}
+
+async function readWindowsUserApiKey() {
+  try {
+    const { stdout = "" } = await execFileAsync("powershell.exe", [
+      "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_USER_API_KEY_SCRIPT,
+    ], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024,
+      timeout: 5_000,
+      windowsHide: true,
+    });
+    return stdout.trim();
+  } catch {
+    // Le stderr et l'objet d'erreur du processus peuvent contenir des détails
+    // système ; ne jamais les recopier dans les journaux du runner.
+    throw new Error("Impossible de lire la variable utilisateur GEMINI_API_KEY sous Windows.");
+  }
+}
+
+async function resolveApiKey({ env = process.env, platform = process.platform, readUserApiKey = readWindowsUserApiKey } = {}) {
+  const processKey = env.GEMINI_API_KEY?.trim();
+  if (processKey) return processKey;
+  if (platform !== "win32") return "";
+  return (await readUserApiKey())?.trim() ?? "";
 }
 
 async function synthesize(request, apiKey) {
@@ -195,10 +232,15 @@ async function synthesize(request, apiKey) {
   return parsed;
 }
 
-export async function main(argv) {
+export async function main(argv, runtime = {}) {
   const options = parseArgs(argv);
   const source = await readFile(options.input);
   if (source.length > MAX_INPUT_BYTES) throw new Error("Le fichier de texte dépasse 512 Kio.");
+  if (options.inputSha256) {
+    if (!/^[a-f0-9]{64}$/i.test(options.inputSha256)) throw new Error("L’empreinte SHA-256 du texte est invalide.");
+    const actual = createHash("sha256").update(source).digest("hex");
+    if (actual !== options.inputSha256.toLowerCase()) throw new Error("Le texte a changé depuis le précontrôle. Relance la demande.");
+  }
   const maxChars = Number(options.maxCharsPerChunk ?? DEFAULT_MAX_CHARS_PER_CHUNK);
   const chunks = chunkSpeechText(source.toString("utf8"), maxChars);
   const model = options.model ?? DEFAULT_MODEL;
@@ -208,14 +250,19 @@ export async function main(argv) {
     return { dryRun: true, model, voice: options.voice, chunks: chunks.length, characters: chunks.map((c) => c.length) };
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = await resolveApiKey(runtime);
   if (!apiKey) throw new Error("GEMINI_API_KEY est absent de l'environnement. Crée une clé dans AI Studio sans moyen de paiement (free tier).");
 
   const payloads = [];
   let format = null;
   for (const [index, text] of chunks.entries()) {
-    const body = await synthesize(buildRequest({ model, voice: options.voice, style, text }), apiKey);
-    const wav = readWav(audioFromResponse(body));
+    let wav;
+    try {
+      const body = await synthesize(buildRequest({ model, voice: options.voice, style, text }), apiKey);
+      wav = readWav(audioFromResponse(body));
+    } catch (error) {
+      throw new Error(redactSecret(error?.message ?? error, apiKey));
+    }
     if (format && (format.channels !== wav.channels || format.sampleRate !== wav.sampleRate || format.bitsPerSample !== wav.bitsPerSample)) {
       throw new Error(`Le morceau ${index + 1} change de format audio ; l'assemblage est impossible.`);
     }

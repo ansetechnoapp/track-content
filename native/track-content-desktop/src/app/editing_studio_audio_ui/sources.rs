@@ -113,7 +113,7 @@ pub(super) fn audio_sources_panel(
                         .id_salt("audio-sources-list-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            render_tts_button(ui, editor_ui);
+                            render_voice_generator_button(ui, editor_ui);
                             audio_sources_list(ui, ctx, workspace, roomier_cards);
                         });
                 }
@@ -139,23 +139,19 @@ pub(super) fn audio_sources_panel(
 
 // ── TTS button ───────────────────────────────────────────────────────────────
 
-fn render_tts_button(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
-    let tts_resp = ui.add(
+fn render_voice_generator_button(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) {
+    let generator_resp = ui.add(
         egui::Button::new(
-            egui::RichText::new("+ Générer une voix TTS")
+            egui::RichText::new("+ Générer une voix")
                 .color(ACCENT)
                 .strong(),
         )
         .min_size(egui::vec2(200.0, 32.0))
         .stroke(egui::Stroke::new(1.0, ACCENT)),
     );
-    if tts_resp.clicked() {
-        super::open_tts_generation_modal(ui.ctx(), editor_ui);
-        if editor_ui.audio_tts_voice.is_empty() {
-            editor_ui.audio_tts_voice = "female".to_owned();
-            editor_ui.audio_tts_language = "fr".to_owned();
-            editor_ui.audio_tts_profile = "natural".to_owned();
-        }
+    if generator_resp.clicked() {
+        let provider = editor_ui.audio_voice_generator.provider;
+        super::open_audio_voice_generator(ui.ctx(), editor_ui, provider);
     }
     ui.add_space(8.0);
 }

@@ -36,19 +36,25 @@ pub fn tts_voices() -> &'static [TtsVoiceEntry] {
     static CATALOG: OnceLock<Vec<TtsVoiceEntry>> = OnceLock::new();
     CATALOG
         .get_or_init(|| {
-            let catalog: TtsVoiceCatalog = serde_json::from_str(include_str!(
-                "../../../../tools/tts-voice-catalog.json"
-            ))
-            .expect("Le catalogue TTS partagé doit être un JSON valide.");
-            assert_eq!(catalog.schema_version, 1, "Version du catalogue TTS invalide.");
+            let catalog: TtsVoiceCatalog =
+                serde_json::from_str(include_str!("../../../../tools/tts-voice-catalog.json"))
+                    .expect("Le catalogue TTS partagé doit être un JSON valide.");
+            assert_eq!(
+                catalog.schema_version, 1,
+                "Version du catalogue TTS invalide."
+            );
             catalog.voices
         })
         .as_slice()
 }
 
 pub fn is_forbidden_voice(key: &str, edge_id: &str) -> bool {
-    FORBIDDEN_VOICE_KEYS.iter().any(|&k| k.eq_ignore_ascii_case(key))
-        || FORBIDDEN_VOICE_IDS.iter().any(|&id| id.eq_ignore_ascii_case(edge_id))
+    FORBIDDEN_VOICE_KEYS
+        .iter()
+        .any(|&k| k.eq_ignore_ascii_case(key))
+        || FORBIDDEN_VOICE_IDS
+            .iter()
+            .any(|&id| id.eq_ignore_ascii_case(edge_id))
 }
 
 pub fn tts_voices_for_language(language: &str) -> Vec<&'static TtsVoiceEntry> {
@@ -62,13 +68,16 @@ pub fn tts_voices_for_language(language: &str) -> Vec<&'static TtsVoiceEntry> {
 #[allow(dead_code)]
 pub fn default_voice_for_language(language: &str) -> Option<&'static TtsVoiceEntry> {
     let language = if language == "auto" { "fr" } else { language };
-    tts_voices()
-        .iter()
-        .find(|voice| voice.language == language && voice.is_default && !is_forbidden_voice(&voice.key, &voice.id))
+    tts_voices().iter().find(|voice| {
+        voice.language == language && voice.is_default && !is_forbidden_voice(&voice.key, &voice.id)
+    })
 }
 
 #[allow(dead_code)]
-pub fn resolve_voice_by_key_and_language(key: &str, language: &str) -> Option<&'static TtsVoiceEntry> {
+pub fn resolve_voice_by_key_and_language(
+    key: &str,
+    language: &str,
+) -> Option<&'static TtsVoiceEntry> {
     let language = if language == "auto" { "fr" } else { language };
     tts_voices().iter().find(|voice| {
         voice.language == language
@@ -78,9 +87,9 @@ pub fn resolve_voice_by_key_and_language(key: &str, language: &str) -> Option<&'
 }
 
 pub fn is_allowed_voice_key(key: &str) -> bool {
-    tts_voices()
-        .iter()
-        .any(|voice| voice.key.eq_ignore_ascii_case(key) && !is_forbidden_voice(&voice.key, &voice.id))
+    tts_voices().iter().any(|voice| {
+        voice.key.eq_ignore_ascii_case(key) && !is_forbidden_voice(&voice.key, &voice.id)
+    })
 }
 
 #[cfg(test)]
@@ -94,13 +103,20 @@ mod tests {
 
     #[test]
     fn test_henri_and_forbidden_voices_excluded() {
-        assert!(!tts_voices().iter().any(|v| v.key == "henri" || v.id == "fr-FR-HenriNeural"));
+        assert!(
+            !tts_voices()
+                .iter()
+                .any(|v| v.key == "henri" || v.id == "fr-FR-HenriNeural")
+        );
         assert!(is_forbidden_voice("henri", ""));
         assert!(is_forbidden_voice("male", "fr-FR-HenriNeural"));
         assert!(is_forbidden_voice("", "fr-FR-EloiseNeural"));
         assert!(is_forbidden_voice("", "fr-CH-FabriceNeural"));
         assert!(is_forbidden_voice("", "fr-BE-GerardNeural"));
-        assert!(!is_forbidden_voice("female", "fr-FR-VivienneMultilingualNeural"));
+        assert!(!is_forbidden_voice(
+            "female",
+            "fr-FR-VivienneMultilingualNeural"
+        ));
         assert!(!is_forbidden_voice("male", "fr-FR-RemyMultilingualNeural"));
     }
 
@@ -109,13 +125,33 @@ mod tests {
         let french = tts_voices_for_language("fr");
         assert_eq!(french.len(), 5);
         // France
-        assert!(french.iter().any(|v| v.name == "Rémy" && v.region == "France" && v.gender == "Masculine"));
-        assert!(french.iter().any(|v| v.name == "Vivienne" && v.region == "France" && v.is_default));
-        assert!(french.iter().any(|v| v.name == "Denise" && v.region == "France" && v.key == "denise"));
+        assert!(
+            french
+                .iter()
+                .any(|v| v.name == "Rémy" && v.region == "France" && v.gender == "Masculine")
+        );
+        assert!(
+            french
+                .iter()
+                .any(|v| v.name == "Vivienne" && v.region == "France" && v.is_default)
+        );
+        assert!(
+            french
+                .iter()
+                .any(|v| v.name == "Denise" && v.region == "France" && v.key == "denise")
+        );
         // Suisse romande
-        assert!(french.iter().any(|v| v.name == "Ariane" && v.region == "Suisse romande" && v.key == "ariane"));
+        assert!(
+            french
+                .iter()
+                .any(|v| v.name == "Ariane" && v.region == "Suisse romande" && v.key == "ariane")
+        );
         // Belgique
-        assert!(french.iter().any(|v| v.name == "Charline" && v.region == "Belgique" && v.key == "charline"));
+        assert!(
+            french
+                .iter()
+                .any(|v| v.name == "Charline" && v.region == "Belgique" && v.key == "charline")
+        );
     }
 
     #[test]
@@ -133,7 +169,12 @@ mod tests {
     fn test_fifteen_voice_resolutions() {
         let test_cases = [
             ("male", "fr", "fr-FR-RemyMultilingualNeural", "Rémy"),
-            ("female", "fr", "fr-FR-VivienneMultilingualNeural", "Vivienne"),
+            (
+                "female",
+                "fr",
+                "fr-FR-VivienneMultilingualNeural",
+                "Vivienne",
+            ),
             ("denise", "fr", "fr-FR-DeniseNeural", "Denise"),
             ("ariane", "fr", "fr-CH-ArianeNeural", "Ariane"),
             ("charline", "fr", "fr-BE-CharlineNeural", "Charline"),
@@ -144,7 +185,12 @@ mod tests {
             ("male", "it", "it-IT-GiuseppeMultilingualNeural", "Giuseppe"),
             ("female", "it", "it-IT-IsabellaNeural", "Isabella"),
             ("male", "de", "de-DE-FlorianMultilingualNeural", "Florian"),
-            ("female", "de", "de-DE-SeraphinaMultilingualNeural", "Seraphina"),
+            (
+                "female",
+                "de",
+                "de-DE-SeraphinaMultilingualNeural",
+                "Seraphina",
+            ),
             ("male", "pt", "pt-BR-AntonioNeural", "Antônio"),
             ("female", "pt", "pt-BR-FranciscaNeural", "Francisca"),
         ];

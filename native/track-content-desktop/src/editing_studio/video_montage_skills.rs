@@ -205,7 +205,11 @@ mod video_montage_skills_tests {
         assert_eq!(voicebooking.name_fr, "Génération Voix Off (VoiceBooking)");
         assert_eq!(voicebooking.category_fr, "Sites");
         assert!(!voicebooking.markdown_guide.is_empty());
-        assert!(voicebooking.markdown_guide.contains("https://www.voicebooking.com/fr/generateur-voix-off-gratuit"));
+        assert!(
+            voicebooking
+                .markdown_guide
+                .contains("https://www.voicebooking.com/fr/generateur-voix-off-gratuit")
+        );
         assert!(voicebooking.markdown_guide.contains("1 000 caractères"));
         assert!(voicebooking.markdown_guide.contains("quota"));
         assert!(voicebooking.markdown_guide.contains("import officiel"));

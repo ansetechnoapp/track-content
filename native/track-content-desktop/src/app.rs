@@ -3149,6 +3149,11 @@ impl eframe::App for TrackContentApp {
             self.artifacts.image_preview_artifact_id.clear();
             self.artifacts.image_preview_tool_id.clear();
         }
+        if self.shell.screen != Screen::EditingStudio
+            || self.workspaces.editing_studio_ui.view != app_state::EditingStudioView::AudioWorkshop
+        {
+            self.workspaces.editing_studio_ui.gemini_voiceover_ui.suspend_preview();
+        }
         self.poll_artifact_jobs(ctx);
         self.workspaces.panel.terminal.poll(ctx);
         self.workspaces.panel.utility_views.poll(ctx);

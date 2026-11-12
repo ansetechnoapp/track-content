@@ -1,3 +1,7 @@
+#[path = "editing_studio_audio_ui/gemini_generation.rs"]
+mod gemini_generation;
+#[path = "editing_studio_audio_ui/gemini_preview.rs"]
+mod gemini_preview;
 #[path = "editing_studio_audio_ui/inspector.rs"]
 mod inspector;
 #[path = "editing_studio_audio_ui/sources.rs"]
@@ -8,6 +12,8 @@ mod timeline;
 mod tts_generation;
 #[path = "editing_studio_audio_ui/tts_settings.rs"]
 mod tts_settings;
+#[path = "editing_studio_audio_ui/voice_generator_modal.rs"]
+mod voice_generator_modal;
 #[path = "editing_studio_audio_ui/widgets.rs"]
 mod widgets;
 
@@ -16,29 +22,26 @@ use crate::editing_studio::Workspace as StudioWorkspace;
 
 use super::editing_studio_theme::*;
 
+pub(super) use gemini_generation::GeminiPanelState;
 use inspector::audio_inspector_panel;
 use sources::audio_sources_panel;
 use timeline::audio_timeline_panel;
-use tts_generation::render_tts_generation_modal;
+pub(crate) use voice_generator_modal::{AudioVoiceGeneratorProvider, AudioVoiceGeneratorState};
 
-const TTS_MODAL_OPENED_FRAME_ID: &str = "audio-tts-generation-opened-frame";
-
-pub(super) fn open_tts_generation_modal(ctx: &egui::Context, editor_ui: &mut EditingStudioUiState) {
-    if editor_ui.audio_tts_variants.is_empty() && editor_ui.audio_tts_settings.is_empty() {
-        editor_ui.audio_tts_profile = "natural".to_owned();
-        editor_ui.audio_tts_settings = super::voice_tts_profile_settings("natural");
-    }
-    editor_ui.audio_tts_modal_open = true;
-    ctx.data_mut(|data| {
-        data.insert_temp(egui::Id::new(TTS_MODAL_OPENED_FRAME_ID), true);
-    });
+pub(super) fn open_audio_voice_generator(
+    ctx: &egui::Context,
+    editor_ui: &mut EditingStudioUiState,
+    provider: AudioVoiceGeneratorProvider,
+) {
+    voice_generator_modal::open(ctx, editor_ui, provider);
 }
 
-fn take_tts_modal_opened_this_frame(ctx: &egui::Context) -> bool {
-    ctx.data_mut(|data| {
-        data.remove_temp::<bool>(egui::Id::new(TTS_MODAL_OPENED_FRAME_ID))
-            .unwrap_or(false)
-    })
+pub(super) fn open_tts_generation_modal(ctx: &egui::Context, editor_ui: &mut EditingStudioUiState) {
+    open_audio_voice_generator(ctx, editor_ui, AudioVoiceGeneratorProvider::EdgeTts);
+}
+
+pub(super) fn close_audio_voice_generator(editor_ui: &mut EditingStudioUiState) {
+    voice_generator_modal::close(editor_ui);
 }
 
 pub(super) fn effective_tts_settings(
@@ -409,9 +412,10 @@ fn audio_workbench_full(
     if editor_ui.audio_skill_guide_open.is_some() {
         super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
     }
-    let modal_open = editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_tts_modal_open;
-    if editor_ui.audio_tts_modal_open {
-        render_tts_generation_modal(ctx, workspace, editor_ui, studio_bounds);
+    let modal_open =
+        editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_voice_generator.open;
+    if editor_ui.audio_voice_generator.open {
+        voice_generator_modal::render(ctx, workspace, editor_ui, studio_bounds);
     }
     if modal_open { None } else { preview_rect }
 }
@@ -544,9 +548,10 @@ fn audio_workbench_compact(
     if editor_ui.audio_skill_guide_open.is_some() {
         super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
     }
-    let modal_open = editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_tts_modal_open;
-    if editor_ui.audio_tts_modal_open {
-        render_tts_generation_modal(ctx, workspace, editor_ui, studio_bounds);
+    let modal_open =
+        editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_voice_generator.open;
+    if editor_ui.audio_voice_generator.open {
+        voice_generator_modal::render(ctx, workspace, editor_ui, studio_bounds);
     }
     if modal_open { None } else { preview_rect }
 }

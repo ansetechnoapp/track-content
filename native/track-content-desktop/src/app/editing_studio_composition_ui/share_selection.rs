@@ -5,7 +5,9 @@ use crate::editing_studio::{
     timeline_share_target_label,
 };
 
-use super::{ACCENT, CANVAS, PANEL_RAISED, SEPARATOR, TEXT, TEXT_MUTED, egui, format_timestamp};
+use super::{
+    ACCENT, CANVAS, PANEL_RAISED, SEPARATOR, TEXT, TEXT_ICON, TEXT_MUTED, egui, format_timestamp,
+};
 
 #[derive(Clone, Debug)]
 pub(super) struct ClipShareDetails {
@@ -105,13 +107,59 @@ pub(super) fn timeline_selection_button(ui: &mut egui::Ui, editor: &mut Composit
     let response = ui
         .add_enabled(
             enabled,
-            egui::Button::selectable(active, "Sélection de passages"),
+            egui::Button::selectable(active, " ").min_size(egui::vec2(28.0, 28.0)),
         )
         .on_hover_text(if active {
             "Désactiver le mode · la liste actuelle sera conservée"
         } else {
             "Sélectionner des plages et des clips à partager ensemble"
         });
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, "Sélection de passages")
+    });
+    let icon_color = if !enabled {
+        TEXT_MUTED
+    } else if active {
+        ACCENT
+    } else if response.hovered() {
+        TEXT
+    } else {
+        TEXT_ICON
+    };
+    let center = response.rect.center();
+    let icon_stroke = egui::Stroke::new(1.5, icon_color);
+    let icon_line = |start, end| ui.painter().line_segment([start, end], icon_stroke);
+    for y in [-5.0, 0.0, 5.0] {
+        if y == 0.0 {
+            icon_line(
+                egui::pos2(center.x - 7.0, center.y + y),
+                egui::pos2(center.x - 3.0, center.y + y),
+            );
+            icon_line(
+                egui::pos2(center.x + 3.0, center.y + y),
+                egui::pos2(center.x + 7.0, center.y + y),
+            );
+        } else {
+            icon_line(
+                egui::pos2(center.x - 7.0, center.y + y),
+                egui::pos2(center.x + 7.0, center.y + y),
+            );
+        }
+    }
+    for (x, direction) in [(-3.0, -1.0), (3.0, 1.0)] {
+        icon_line(
+            egui::pos2(center.x + x, center.y - 2.5),
+            egui::pos2(center.x + x, center.y + 2.5),
+        );
+        icon_line(
+            egui::pos2(center.x + x, center.y - 2.5),
+            egui::pos2(center.x + x + direction * 1.5, center.y - 2.5),
+        );
+        icon_line(
+            egui::pos2(center.x + x, center.y + 2.5),
+            egui::pos2(center.x + x + direction * 1.5, center.y + 2.5),
+        );
+    }
     if response.clicked() {
         editor.cancel_pending_link();
         editor.timeline_share_selection_mut().set_enabled(!active);

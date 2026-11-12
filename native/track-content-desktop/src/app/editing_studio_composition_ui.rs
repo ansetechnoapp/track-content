@@ -508,7 +508,10 @@ pub(super) fn composition_editor_ui(
     {
         workspace.composition.notice = Some(notice);
     }
-    let compact = ui.available_width() < 920.0;
+    // Below the shell's 1180 px no-dock breakpoint, keep the media bin,
+    // preview, and inspector reachable as compact panes instead of squeezing
+    // all three columns until the inspector controls are clipped.
+    let compact = ui.available_width() < 1180.0;
     #[cfg(windows)]
     let inline_navigation =
         super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
@@ -546,7 +549,12 @@ pub(super) fn composition_editor_ui(
                 composition_selector(ui, &mut workspace.composition);
                 if workspace.composition.active.is_none() || preview_expanded {
                     let text_enabled = workspace.composition.active.is_some();
-                    super::editing_studio_rush_ui::add_clip_menu(ui, workspace, text_enabled);
+                    super::editing_studio_rush_ui::add_clip_menu(
+                        ui,
+                        workspace,
+                        text_enabled,
+                        expanded_timeline,
+                    );
                 }
                 ui.add_enabled(
                     workspace.composition.dirty && !workspace.composition.saving,
@@ -619,7 +627,12 @@ pub(super) fn composition_editor_ui(
             }
             if workspace.composition.active.is_none() || preview_expanded {
                 let text_enabled = workspace.composition.active.is_some();
-                super::editing_studio_rush_ui::add_clip_menu(ui, workspace, text_enabled);
+                super::editing_studio_rush_ui::add_clip_menu(
+                    ui,
+                    workspace,
+                    text_enabled,
+                    expanded_timeline,
+                );
             }
             ui.add_enabled(
                 workspace.composition.dirty && !workspace.composition.saving,
@@ -836,11 +849,11 @@ pub(super) fn composition_editor_ui(
         .map_or(3, |tracks| tracks.len());
     let compact_minimum = 90.0 + 20.0 * track_count as f32;
     let (timeline_ratio, timeline_ceiling) = if expanded_timeline {
-        (0.46, 450.0_f32)
+        (0.52, 540.0_f32)
     } else if editor_ui.view == EditingStudioView::MontageVideo && compact {
         (0.34, 320.0_f32)
     } else if editor_ui.view == EditingStudioView::MontageVideo {
-        (0.42, 450.0_f32)
+        (0.56, 540.0_f32)
     } else {
         (0.34, 320.0_f32)
     };
@@ -905,7 +918,8 @@ pub(super) fn composition_editor_ui(
                     + timeline_inspector_open as usize;
                 let left_width = if expanded_timeline {
                     if timeline_workspace_open {
-                        let automatic = (available.x * 0.30).clamp(260.0, 560.0);
+                        let automatic = (available.x * panel_resize::STUDIO_MEDIA_WIDTH_RATIO)
+                            .clamp(260.0, panel_resize::MEDIA_MAX_WIDTH);
                         if resizable_timeline {
                             let maximum = panel_resize::maximum_panel_width(
                                 available.x,
@@ -917,7 +931,7 @@ pub(super) fn composition_editor_ui(
                                 timeline_splitter_count,
                                 320.0,
                                 260.0,
-                                560.0,
+                                panel_resize::MEDIA_MAX_WIDTH,
                             );
                             editor_ui
                                 .timeline_workspace_width_override
@@ -941,12 +955,17 @@ pub(super) fn composition_editor_ui(
                                 timeline_splitter_count,
                                 320.0,
                                 260.0,
-                                520.0,
+                                panel_resize::INSPECTOR_MAX_WIDTH,
                             )
                         } else {
-                            (available.x - left_width - 320.0).max(260.0).min(520.0)
+                            (available.x - left_width - 320.0)
+                                .max(260.0)
+                                .min(panel_resize::INSPECTOR_MAX_WIDTH)
                         };
-                        let automatic = (available.x * 0.28).clamp(300.0, 520.0).min(maximum);
+                        let automatic = (available.x
+                            * panel_resize::STUDIO_INSPECTOR_WIDTH_RATIO)
+                            .clamp(300.0, panel_resize::INSPECTOR_MAX_WIDTH)
+                            .min(maximum);
                         if resizable_timeline {
                             editor_ui
                                 .timeline_inspector_width_override
@@ -959,8 +978,8 @@ pub(super) fn composition_editor_ui(
                         0.0
                     }
                 } else {
-                    (available.x * 0.30)
-                        .clamp(300.0, 560.0)
+                    (available.x * panel_resize::STUDIO_INSPECTOR_WIDTH_RATIO)
+                        .clamp(300.0, panel_resize::INSPECTOR_MAX_WIDTH)
                         .min((available.x - left_width - 320.0).max(260.0))
                 };
                 let preview_fallback = (available.x - left_width - inspector_width - horizontal_gap * 2.0).max(220.0);
@@ -973,7 +992,9 @@ pub(super) fn composition_editor_ui(
                     } else {
                         0.0
                     };
-            if compact && !expanded_timeline && editor_ui.view == EditingStudioView::MontageVideo {
+            if compact
+                && (!expanded_timeline || editor_ui.view == EditingStudioView::Timeline)
+            {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.horizontal(|ui| {
@@ -1068,7 +1089,7 @@ pub(super) fn composition_editor_ui(
                                     ctx,
                                     workspace,
                                     editor_ui,
-                                    false,
+                                    expanded_timeline,
                                     true,
                                     composition_selector_in_header,
                                 );
@@ -1079,7 +1100,7 @@ pub(super) fn composition_editor_ui(
                                     ctx,
                                     workspace,
                                     editor_ui,
-                                    false,
+                                    expanded_timeline,
                                     true,
                                     composition_selector_in_header,
                                 );
@@ -1090,7 +1111,7 @@ pub(super) fn composition_editor_ui(
                                     ctx,
                                     workspace,
                                     editor_ui,
-                                    false,
+                                    expanded_timeline,
                                     true,
                                     composition_selector_in_header,
                                 );
@@ -1113,7 +1134,7 @@ pub(super) fn composition_editor_ui(
                                     workspace,
                                     editor_ui,
                                     project_title,
-                                    false,
+                                    expanded_timeline,
                                 );
                             }
                         },
@@ -1319,7 +1340,7 @@ pub(super) fn composition_editor_ui(
                                     + usize::from(inspector_width > 0.0),
                                 320.0,
                                 260.0,
-                                560.0,
+                                panel_resize::MEDIA_MAX_WIDTH,
                             )
                         };
                         let width = (left_width + delta)
@@ -1344,7 +1365,7 @@ pub(super) fn composition_editor_ui(
                                     + usize::from(inspector_width > 0.0),
                                 320.0,
                                 260.0,
-                                520.0,
+                                panel_resize::INSPECTOR_MAX_WIDTH,
                             )
                         };
                         let width = (inspector_width - delta)
@@ -3268,8 +3289,11 @@ pub(super) fn preview_panel(
                     .intersect(preview_area);
             if video_rect.is_positive() && video_rect.width() >= 40.0 && video_rect.height() >= 40.0
             {
-                ui.painter()
-                    .rect_filled(video_rect, egui::CornerRadius::same(RADIUS_CLIP), CANVAS);
+                ui.painter().rect_filled(
+                    video_rect,
+                    egui::CornerRadius::same(RADIUS_CLIP),
+                    PLAYER_BG,
+                );
                 ui.painter().rect_stroke(
                     video_rect,
                     egui::CornerRadius::same(RADIUS_CLIP),
@@ -3289,8 +3313,11 @@ pub(super) fn preview_panel(
                 ui.colored_label(ERROR, error);
             }
         } else {
-            ui.painter()
-                .rect_filled(preview_area, egui::CornerRadius::same(RADIUS_CLIP), CANVAS);
+            ui.painter().rect_filled(
+                preview_area,
+                egui::CornerRadius::same(RADIUS_CLIP),
+                PLAYER_BG,
+            );
             ui.painter().rect_stroke(
                 preview_area,
                 egui::CornerRadius::same(RADIUS_CLIP),
@@ -3389,12 +3416,12 @@ fn preview_fullscreen_button(ui: &mut egui::Ui, ctx: &egui::Context, compact_con
     let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
     let (icon, label) = if fullscreen {
         (
-            crate::shell_icons::Icon::PreviewCollapse,
+            crate::shell_icons::Icon::FullscreenExit,
             "Quitter le plein écran",
         )
     } else {
         (
-            crate::shell_icons::Icon::PreviewExpand,
+            crate::shell_icons::Icon::FullscreenEnter,
             "Passer en plein écran",
         )
     };
@@ -3648,7 +3675,6 @@ pub(super) fn transport_controls(
         .as_ref()
         .map_or(0, |composition| composition.duration_us());
     let duration_seconds = duration_us as f64 / 1_000_000.0;
-    let current_time = format_timestamp(workspace.composition.playhead_us as f64 / 1_000_000.0);
     let duration_label = format_timestamp(duration_seconds);
     let button_size = if compact_controls {
         egui::vec2(26.0, 28.0)
@@ -3657,141 +3683,195 @@ pub(super) fn transport_controls(
     };
     let fullscreen_size = preview_fullscreen_button_size(compact_controls);
     let item_spacing = transport_control_gap(compact_controls);
-    let time_label = if compact_controls {
-        current_time.clone()
-    } else {
-        format!("{current_time} / {duration_label}")
-    };
-    let time_label_width = ui
+    let complete_time_label = format!("{duration_label} / {duration_label}");
+    let complete_time_label_width = ui
         .painter()
-        .layout_no_wrap(time_label, ui_font(ui.ctx(), TEXT_SMALL), TEXT)
+        .layout_no_wrap(
+            complete_time_label.clone(),
+            ui.style().text_styles[&egui::TextStyle::Small].clone(),
+            TEXT,
+        )
         .size()
         .x;
-    let left_control_width = button_size.x * 2.0 + item_spacing * 2.0;
-    let right_control_width = time_label_width
-        + fullscreen_size.x
+    let frame_step_width = if compact_controls {
+        0.0
+    } else {
+        button_size.x * 0.7
+    };
+    let center_controls_width = button_size.x * 2.0
+        + frame_step_width * 2.0
+        + item_spacing * if compact_controls { 1.0 } else { 3.0 };
+    let play_center_offset = if compact_controls {
+        button_size.x * 0.5
+    } else {
+        frame_step_width + item_spacing + button_size.x * 0.5
+    };
+    let right_buttons_width = fullscreen_size.x
         + if show_panel_menu {
             panel_menu_size.x
         } else {
             0.0
         }
         + item_spacing * if show_panel_menu { 3.0 } else { 2.0 };
-    let minimum_slider_width = if compact_controls { 60.0 } else { 120.0 };
+    let show_total_duration = !compact_controls
+        || control_width
+            >= complete_time_label_width
+                + 12.0
+                + center_controls_width
+                + right_buttons_width
+                + 48.0
+                + item_spacing * 2.0;
+    let reserved_time_label = if show_total_duration {
+        complete_time_label
+    } else {
+        duration_label.clone()
+    };
+    let time_label_width = ui
+        .painter()
+        .layout_no_wrap(
+            reserved_time_label,
+            ui.style().text_styles[&egui::TextStyle::Small].clone(),
+            TEXT,
+        )
+        .size()
+        .x
+        + 12.0;
+    let center_start =
+        (control_width * 0.5 - play_center_offset).max(time_label_width + item_spacing);
+    let center_end = center_start + center_controls_width;
+    let slider_left_offset = center_end + item_spacing;
     let slider_width =
-        (control_width - left_control_width - right_control_width).max(minimum_slider_width);
+        (control_width - right_buttons_width - slider_left_offset - item_spacing).max(0.0);
+    let mut seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
     let transport_response = ui.allocate_ui_with_layout(
         egui::vec2(control_width, 30.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_width(control_width);
-            ui.spacing_mut().item_spacing.x = item_spacing;
-            let play_label = if workspace.is_playing {
-                "Mettre en pause"
-            } else {
-                "Lire"
-            };
-            let play_response = ui
-                .add_sized(
-                    button_size,
-                    egui::Button::new(if workspace.is_playing { "⏸" } else { "▶" }),
-                )
-                .on_hover_text(play_label);
-            play_response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, play_label)
-            });
-            if play_response.clicked() {
-                workspace.is_playing = !workspace.is_playing;
-            }
-            let stop_response = ui
-                .add_sized(button_size, egui::Button::new("⏹"))
-                .on_hover_text("Arrêter et revenir au début");
-            stop_response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
-                    true,
-                    "Arrêter et revenir au début",
-                )
-            });
-            if stop_response.clicked() {
-                let _ = workspace.player.command("stop", None);
-                workspace.is_playing = false;
-                workspace.composition.set_playhead_us(0);
-                workspace.current_time_seconds = 0.0;
-            }
-            if !compact_controls {
-                let frame_dur = workspace
-                    .composition
-                    .active
-                    .as_ref()
-                    .map_or(1.0 / 30.0, |c| {
-                        if c.fps_den > 0 {
-                            c.fps_den as f64 / c.fps_num.max(1) as f64
-                        } else {
-                            1.0 / 30.0
-                        }
-                    });
-                let prev_resp = ui
-                    .add_sized(
-                        egui::vec2(button_size.x * 0.7, button_size.y),
-                        egui::Button::new("⏮"),
-                    )
-                    .on_hover_text("Image précédente");
-                if prev_resp.clicked() {
-                    let new_time = (workspace.composition.playhead_us as f64 / 1_000_000.0
-                        - frame_dur)
-                        .max(0.0);
-                    workspace
-                        .composition
-                        .set_playhead_us((new_time * 1_000_000.0).round() as i64);
-                    workspace.current_time_seconds = new_time;
-                    let _ = workspace.player.command("seek", Some(new_time));
-                }
-                let next_resp = ui
-                    .add_sized(
-                        egui::vec2(button_size.x * 0.7, button_size.y),
-                        egui::Button::new("⏭"),
-                    )
-                    .on_hover_text("Image suivante");
-                if next_resp.clicked() {
-                    let dur = duration_seconds;
-                    let new_time = (workspace.composition.playhead_us as f64 / 1_000_000.0
-                        + frame_dur)
-                        .min(dur);
-                    workspace
-                        .composition
-                        .set_playhead_us((new_time * 1_000_000.0).round() as i64);
-                    workspace.current_time_seconds = new_time;
-                    let _ = workspace.player.command("seek", Some(new_time));
-                }
-            }
-            let mut seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
-            ui.spacing_mut().slider_width = slider_width;
-            let response = ui.add_sized(
-                egui::vec2(slider_width, 20.0),
-                egui::Slider::new(&mut seconds, 0.0..=duration_seconds.max(0.01)).show_value(false),
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(time_label_width, 30.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |label_ui| {
+                    label_ui.spacing_mut().item_spacing.x = 0.0;
+                    if show_total_duration {
+                        label_ui.label(
+                            egui::RichText::new(format!("{} / ", format_timestamp(seconds)))
+                                .small()
+                                .color(ACCENT),
+                        );
+                        label_ui.label(egui::RichText::new(&duration_label).small().color(TEXT));
+                    } else {
+                        label_ui.label(
+                            egui::RichText::new(format_timestamp(seconds))
+                                .small()
+                                .color(ACCENT),
+                        );
+                    }
+                },
             );
-            if response.changed() {
-                let playhead_us = (seconds * 1_000_000.0).round() as i64;
-                workspace.composition.set_playhead_us(playhead_us);
-                workspace.current_time_seconds = seconds;
-                let _ = workspace.player.command("seek", Some(seconds));
-            }
-            if compact_controls {
-                ui.label(
-                    egui::RichText::new(format_timestamp(seconds))
-                        .small()
-                        .color(ACCENT),
+            ui.add_space((center_start - time_label_width).max(0.0));
+            ui.allocate_ui_with_layout(
+                egui::vec2(center_controls_width, 30.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |controls| {
+                    controls.spacing_mut().item_spacing.x = item_spacing;
+                    let frame_dur = workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .map_or(1.0 / 30.0, |c| {
+                            if c.fps_den > 0 {
+                                c.fps_den as f64 / c.fps_num.max(1) as f64
+                            } else {
+                                1.0 / 30.0
+                            }
+                        });
+                    if !compact_controls {
+                        let prev_resp = controls
+                            .add_sized(
+                                egui::vec2(button_size.x * 0.7, button_size.y),
+                                egui::Button::new("⏮"),
+                            )
+                            .on_hover_text("Image précédente");
+                        if prev_resp.clicked() {
+                            let new_time = (workspace.composition.playhead_us as f64 / 1_000_000.0
+                                - frame_dur)
+                                .max(0.0);
+                            workspace
+                                .composition
+                                .set_playhead_us((new_time * 1_000_000.0).round() as i64);
+                            workspace.current_time_seconds = new_time;
+                            let _ = workspace.player.command("seek", Some(new_time));
+                        }
+                    }
+                    let play_label = if workspace.is_playing {
+                        "Mettre en pause"
+                    } else {
+                        "Lire"
+                    };
+                    let play_response = controls
+                        .add_sized(
+                            button_size,
+                            egui::Button::new(if workspace.is_playing { "⏸" } else { "▶" }),
+                        )
+                        .on_hover_text(play_label);
+                    play_response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, play_label)
+                    });
+                    if play_response.clicked() {
+                        workspace.is_playing = !workspace.is_playing;
+                    }
+                    if !compact_controls {
+                        let next_resp = controls
+                            .add_sized(
+                                egui::vec2(button_size.x * 0.7, button_size.y),
+                                egui::Button::new("⏭"),
+                            )
+                            .on_hover_text("Image suivante");
+                        if next_resp.clicked() {
+                            let new_time = (workspace.composition.playhead_us as f64 / 1_000_000.0
+                                + frame_dur)
+                                .min(duration_seconds);
+                            workspace
+                                .composition
+                                .set_playhead_us((new_time * 1_000_000.0).round() as i64);
+                            workspace.current_time_seconds = new_time;
+                            let _ = workspace.player.command("seek", Some(new_time));
+                        }
+                    }
+                    let stop_response = controls
+                        .add_sized(button_size, egui::Button::new("⏹"))
+                        .on_hover_text("Arrêter et revenir au début");
+                    stop_response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            "Arrêter et revenir au début",
+                        )
+                    });
+                    if stop_response.clicked() {
+                        let _ = workspace.player.command("stop", None);
+                        workspace.is_playing = false;
+                        workspace.composition.set_playhead_us(0);
+                        workspace.current_time_seconds = 0.0;
+                    }
+                },
+            );
+            ui.add_space((slider_left_offset - center_end).max(0.0));
+            if slider_width > 0.0 {
+                ui.spacing_mut().slider_width = slider_width;
+                let response = ui.add_sized(
+                    egui::vec2(slider_width, 20.0),
+                    egui::Slider::new(&mut seconds, 0.0..=duration_seconds.max(0.01))
+                        .show_value(false),
                 );
-            } else {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(
-                        egui::RichText::new(format!("{} / ", format_timestamp(seconds)))
-                            .small()
-                            .color(ACCENT),
-                    );
-                    ui.label(egui::RichText::new(&duration_label).small().color(TEXT));
-                });
+                if response.changed() {
+                    let playhead_us = (seconds * 1_000_000.0).round() as i64;
+                    workspace.composition.set_playhead_us(playhead_us);
+                    workspace.current_time_seconds = seconds;
+                    let _ = workspace.player.command("seek", Some(seconds));
+                }
             }
         },
     );
@@ -3799,8 +3879,7 @@ pub(super) fn transport_controls(
         ctx.request_repaint_after(Duration::from_millis(33));
     }
     let transport_rect = transport_response.response.rect;
-    let left_control_width = button_size.x * 2.0 + item_spacing * 2.0;
-    let slider_left = transport_rect.left() + left_control_width;
+    let slider_left = transport_rect.left() + slider_left_offset;
     if duration_seconds > 0.01 && slider_width > 20.0 {
         let passages = workspace
             .composition
@@ -4937,9 +5016,10 @@ fn draw_timeline_panel(
         });
     let rows_viewport_height = (panel_ui.available_height() - 28.0).max(22.0);
     let row_count = track_layout.len() + usize::from(create_track_drop_active);
-    // All timeline views share spare height across existing lanes; dense
-    // compositions keep a readable minimum and scroll instead of leaving a gap.
-    let row_height = (rows_viewport_height / row_count.max(1) as f32).max(22.0);
+    // Preserve the measured CapCut row scale in wide timelines; compact views
+    // share the available height and scroll when the lanes no longer fit.
+    let row_height =
+        (rows_viewport_height / row_count.max(1) as f32).clamp(22.0, TIMELINE_ROW_MAX_HEIGHT);
     let rows_content_height = row_height * row_count as f32;
     let tracks_scrollable = rows_content_height > rows_viewport_height + 1.0;
     let scroll_output = egui::ScrollArea::vertical()
@@ -4996,7 +5076,9 @@ fn draw_timeline_panel(
         max_duration_seconds,
     );
     panel_ui.add_space(3.0);
-    super::editing_studio_rush_ui::navigation(&mut panel_ui, workspace, max_duration_seconds);
+    if workspace.timeline_zoom > 1.001 {
+        super::editing_studio_rush_ui::navigation(&mut panel_ui, workspace, max_duration_seconds);
+    }
     Some(panel_rect)
 }
 
@@ -5111,6 +5193,11 @@ fn playhead_hover_cursor(ui: &egui::Ui, rect: egui::Rect, x: f32) {
     }
 }
 
+pub(super) fn align_playhead_x(ctx: &egui::Context, x: f32) -> f32 {
+    let pixels_per_point = ctx.pixels_per_point().max(0.1);
+    ((x * pixels_per_point - 0.5).round() + 0.5) / pixels_per_point
+}
+
 fn paint_timeline_ruler(
     ui: &egui::Ui,
     ctx: &egui::Context,
@@ -5162,16 +5249,144 @@ fn paint_timeline_ruler(
         );
     }
 
+    if let Some(composition) = workspace.composition.active.as_ref() {
+        for marker in &composition.timeline_markers {
+            let marker_seconds = marker.time_us as f64 / 1_000_000.0;
+            if marker_seconds < scale.start || marker_seconds > scale.end {
+                continue;
+            }
+            let x = align_playhead_x(
+                ctx,
+                scale.timeline_left + ((marker_seconds - scale.start) * scale.px_per_second) as f32,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(x, rect.top() + 7.0),
+                    egui::pos2(x, rect.bottom()),
+                ],
+                egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.45)),
+            );
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(x - 5.0, rect.top() + 1.0),
+                    egui::pos2(x + 5.0, rect.top() + 1.0),
+                    egui::pos2(x, rect.top() + 8.0),
+                ],
+                ACCENT,
+                egui::Stroke::NONE,
+            ));
+        }
+    }
+
+    let marker_context_id = egui::Id::new((
+        "studio-timeline-marker-context",
+        workspace
+            .composition
+            .active
+            .as_ref()
+            .map(|composition| composition.composition_id.as_str()),
+    ));
+    if response.secondary_clicked() {
+        let target = response
+            .interact_pointer_pos()
+            .filter(|position| {
+                position.x >= scale.timeline_left && position.x <= scale.timeline_right
+            })
+            .map(|position| {
+                let time_us = ((scale.start
+                    + (position.x - scale.timeline_left) as f64 / scale.px_per_second)
+                    * 1_000_000.0)
+                    .round() as i64;
+                let time_us = time_us.clamp(0, crate::editing_studio::MAX_COMPOSITION_DURATION_US);
+                let marker_id = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .and_then(|composition| {
+                        composition
+                            .timeline_markers
+                            .iter()
+                            .filter_map(|marker| {
+                                let marker_seconds = marker.time_us as f64 / 1_000_000.0;
+                                let marker_x = scale.timeline_left
+                                    + ((marker_seconds - scale.start) * scale.px_per_second) as f32;
+                                ((marker_x - position.x).abs() <= 8.0)
+                                    .then_some((marker_x - position.x).abs())
+                                    .map(|distance| (distance, marker.marker_id.clone()))
+                            })
+                            .min_by(|left, right| left.0.total_cmp(&right.0))
+                            .map(|(_, marker_id)| marker_id)
+                    });
+                (marker_id, time_us)
+            });
+        ui.ctx().data_mut(|data| {
+            if let Some(target) = target {
+                data.insert_temp(marker_context_id, target);
+            } else {
+                data.remove_temp::<(Option<String>, i64)>(marker_context_id);
+            }
+        });
+    }
+    response.context_menu(|menu| {
+        let target = menu
+            .ctx()
+            .data(|data| data.get_temp::<(Option<String>, i64)>(marker_context_id));
+        match target {
+            Some((Some(marker_id), _)) => {
+                if menu
+                    .add_enabled(
+                        workspace.composition.can_add_timeline_marker(),
+                        egui::Button::new("Supprimer le marqueur"),
+                    )
+                    .clicked()
+                {
+                    workspace
+                        .composition
+                        .apply_edit(TimelineEdit::DeleteMarker { marker_id });
+                    menu.close();
+                }
+            }
+            Some((None, time_us)) => {
+                if menu
+                    .add_enabled(
+                        workspace.composition.can_add_timeline_marker(),
+                        egui::Button::new("Ajouter un marqueur ici"),
+                    )
+                    .clicked()
+                {
+                    let label_index = workspace
+                        .composition
+                        .active
+                        .as_ref()
+                        .map_or(1, |composition| composition.timeline_markers.len() + 1);
+                    workspace.composition.apply_edit(TimelineEdit::AddMarker {
+                        marker_id: uuid::Uuid::new_v4().to_string(),
+                        time_us,
+                        label: format!("Marqueur {label_index}"),
+                    });
+                    menu.close();
+                }
+            }
+            None => {
+                menu.label(
+                    "Cliquez avec le bouton droit sur la règle pour modifier les marqueurs.",
+                );
+            }
+        }
+    });
+
     let playhead_seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
     if playhead_seconds >= scale.start && playhead_seconds <= scale.end {
-        let x =
-            scale.timeline_left + ((playhead_seconds - scale.start) * scale.px_per_second) as f32;
+        let x = align_playhead_x(
+            ctx,
+            scale.timeline_left + ((playhead_seconds - scale.start) * scale.px_per_second) as f32,
+        );
         if !share_mode {
             playhead_hover_cursor(ui, rect, x);
         }
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.5, PLAYHEAD),
+            egui::Stroke::new(1.0, PLAYHEAD),
         );
         painter.rect_filled(
             egui::Rect::from_min_max(
@@ -5179,7 +5394,7 @@ fn paint_timeline_ruler(
                 egui::pos2(x + 4.0, (rect.top() + 8.0).min(rect.bottom())),
             ),
             egui::CornerRadius::same(1),
-            PLAYHEAD,
+            PLAYHEAD_HANDLE,
         );
     }
     if share_mode {
@@ -6582,9 +6797,32 @@ fn paint_timeline(
         }
     }
 
+    if let Some(composition) = workspace.composition.active.as_ref() {
+        for marker in &composition.timeline_markers {
+            let marker_seconds = marker.time_us as f64 / 1_000_000.0;
+            if marker_seconds < start || marker_seconds > end {
+                continue;
+            }
+            let x = align_playhead_x(
+                ctx,
+                timeline_left + ((marker_seconds - start) * px_per_second) as f32,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(x, rect.top() + 1.0),
+                    egui::pos2(x, rect.bottom()),
+                ],
+                egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.42)),
+            );
+        }
+    }
+
     let playhead_seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
     if playhead_seconds >= start && playhead_seconds <= end {
-        let x = timeline_left + ((playhead_seconds - start) * px_per_second) as f32;
+        let x = align_playhead_x(
+            ctx,
+            timeline_left + ((playhead_seconds - start) * px_per_second) as f32,
+        );
         if !share_mode {
             playhead_hover_cursor(ui, rect, x);
         }
@@ -6593,7 +6831,7 @@ fn paint_timeline(
                 egui::pos2(x, rect.top() + 1.0),
                 egui::pos2(x, rect.bottom()),
             ],
-            egui::Stroke::new(1.5, PLAYHEAD),
+            egui::Stroke::new(1.0, PLAYHEAD),
         );
     }
     if share_mode

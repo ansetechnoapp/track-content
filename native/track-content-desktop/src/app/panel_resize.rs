@@ -3,10 +3,12 @@ use super::{editing_studio_theme, egui};
 pub(super) const SPLITTER_WIDTH: f32 = 4.0;
 
 const MEDIA_MIN_WIDTH: f32 = 280.0;
-const MEDIA_MAX_WIDTH: f32 = 520.0;
+pub(super) const MEDIA_MAX_WIDTH: f32 = 720.0;
 const INSPECTOR_MIN_WIDTH: f32 = 260.0;
-const INSPECTOR_MAX_WIDTH: f32 = 560.0;
+pub(super) const INSPECTOR_MAX_WIDTH: f32 = 720.0;
 const MONTAGE_PREVIEW_MIN_WIDTH: f32 = 220.0;
+pub(super) const STUDIO_MEDIA_WIDTH_RATIO: f32 = 0.34;
+pub(super) const STUDIO_INSPECTOR_WIDTH_RATIO: f32 = 0.31;
 
 pub(super) struct MontagePanelWidths {
     pub media: f32,
@@ -23,8 +25,9 @@ pub(super) fn resolve_montage_widths(
     let min_needed =
         MEDIA_MIN_WIDTH + INSPECTOR_MIN_WIDTH + MONTAGE_PREVIEW_MIN_WIDTH + splitters_width;
     if available_width < min_needed {
-        let left_part = (available_width * 0.35).min(MEDIA_MAX_WIDTH);
-        let inspector_part = (available_width * 0.30).min(INSPECTOR_MAX_WIDTH);
+        let left_part = (available_width * STUDIO_MEDIA_WIDTH_RATIO).min(MEDIA_MAX_WIDTH);
+        let inspector_part =
+            (available_width * STUDIO_INSPECTOR_WIDTH_RATIO).min(INSPECTOR_MAX_WIDTH);
         let preview_part =
             (available_width - left_part - inspector_part - splitters_width).max(0.0);
         return MontagePanelWidths {
@@ -37,7 +40,7 @@ pub(super) fn resolve_montage_widths(
     let maximum_media =
         (available_width - INSPECTOR_MIN_WIDTH - splitters_width - MONTAGE_PREVIEW_MIN_WIDTH)
             .clamp(MEDIA_MIN_WIDTH, MEDIA_MAX_WIDTH);
-    let automatic_media = (available_width * 0.32)
+    let automatic_media = (available_width * STUDIO_MEDIA_WIDTH_RATIO)
         .clamp(MEDIA_MIN_WIDTH, MEDIA_MAX_WIDTH)
         .min(maximum_media);
     let media = media_override
@@ -46,7 +49,7 @@ pub(super) fn resolve_montage_widths(
 
     let maximum_inspector = (available_width - media - splitters_width - MONTAGE_PREVIEW_MIN_WIDTH)
         .clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH);
-    let automatic_inspector = (available_width * 0.28)
+    let automatic_inspector = (available_width * STUDIO_INSPECTOR_WIDTH_RATIO)
         .clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH)
         .min(maximum_inspector);
     let inspector = inspector_override
@@ -89,11 +92,11 @@ pub(super) fn maximum_inspector_width(available_width: f32, media_width: f32) ->
 }
 
 pub(super) const TEXT_AUDIO_SCRIPT_MIN_WIDTH: f32 = 240.0;
-pub(super) const TEXT_AUDIO_SCRIPT_MAX_WIDTH: f32 = 520.0;
+pub(super) const TEXT_AUDIO_SCRIPT_MAX_WIDTH: f32 = 720.0;
 pub(super) const TEXT_AUDIO_SKILLS_MIN_WIDTH: f32 = 260.0;
-pub(super) const TEXT_AUDIO_SKILLS_MAX_WIDTH: f32 = 520.0;
+pub(super) const TEXT_AUDIO_SKILLS_MAX_WIDTH: f32 = 720.0;
 pub(super) const TEXT_AUDIO_INSPECTOR_MIN_WIDTH: f32 = 260.0;
-pub(super) const TEXT_AUDIO_INSPECTOR_MAX_WIDTH: f32 = 560.0;
+pub(super) const TEXT_AUDIO_INSPECTOR_MAX_WIDTH: f32 = 720.0;
 pub(super) const TEXT_AUDIO_PREVIEW_MIN_WIDTH: f32 = 220.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,11 +149,11 @@ pub(super) fn resolve_text_audio_widths(
         script_max,
     );
     let automatic_script = if skills_open {
-        (available_width * 0.32)
+        (available_width * STUDIO_MEDIA_WIDTH_RATIO)
             .clamp(script_min, script_max)
             .min(maximum_script)
     } else {
-        (available_width * 0.28)
+        (available_width * STUDIO_MEDIA_WIDTH_RATIO)
             .clamp(script_min, script_max)
             .min(maximum_script)
     };
@@ -166,7 +169,7 @@ pub(super) fn resolve_text_audio_widths(
         TEXT_AUDIO_INSPECTOR_MIN_WIDTH,
         TEXT_AUDIO_INSPECTOR_MAX_WIDTH,
     );
-    let automatic_inspector = (available_width * 0.28)
+    let automatic_inspector = (available_width * STUDIO_INSPECTOR_WIDTH_RATIO)
         .clamp(
             TEXT_AUDIO_INSPECTOR_MIN_WIDTH,
             TEXT_AUDIO_INSPECTOR_MAX_WIDTH,

@@ -745,6 +745,9 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
         return;
     }
     let span = duration / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM) as f64;
+    if span >= duration - 0.001 {
+        return;
+    }
     let max_start = (duration - span).max(0.0);
     workspace.timeline_start_seconds = workspace.timeline_start_seconds.clamp(0.0, max_start);
     let (rect, response) = ui.allocate_exact_size(
@@ -784,74 +787,83 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
     }
 }
 
-pub(super) fn add_clip_menu(ui: &mut egui::Ui, workspace: &mut Workspace, text_enabled: bool) {
+pub(super) fn add_clip_menu(
+    ui: &mut egui::Ui,
+    workspace: &mut Workspace,
+    text_enabled: bool,
+    composition_layers: bool,
+) {
     let track_locked = workspace
         .composition
         .active_track_id()
         .zip(workspace.composition.active.as_ref())
         .is_some_and(|(track_id, composition)| composition.track_is_locked(&track_id));
-    let add_menu = ui.menu_button(
-        egui::RichText::new("+")
-            .size(17.0)
-            .color(egui::Color32::from_rgb(0, 190, 202)),
-        |ui| {
-            let image_response = ui
-                .add_enabled(!track_locked, egui::Button::new("Image fixe…"))
-                .on_disabled_hover_text(
-                    "Déverrouille la piste sélectionnée pour y ajouter un média.",
-                );
-            if image_response.clicked() {
-                workspace.composition.request_image_import(ui.ctx());
-                ui.close();
-            }
-            if ui
-                .add_enabled(text_enabled && !track_locked, egui::Button::new("Texte"))
-                .on_disabled_hover_text(
-                    "Déverrouille la piste sélectionnée pour y ajouter un clip.",
-                )
-                .clicked()
-            {
-                workspace.composition.add_text_clip();
-                ui.close();
-            }
-            let video_response = ui
-                .add_enabled(!track_locked, egui::Button::new("Vidéo…"))
-                .on_disabled_hover_text(
-                    "Déverrouille la piste sélectionnée pour y ajouter un média.",
-                );
-            if video_response.clicked() {
-                workspace.composition.request_video_import(ui.ctx());
-                ui.close();
-            }
-            let audio_response = ui.add_enabled_ui(!track_locked, |ui| {
-                ui.menu_button("Audio", |ui| {
-                    for (kind, label) in [
-                        (crate::editing_studio::AudioClipKind::Voiceover, "Voix off"),
-                        (crate::editing_studio::AudioClipKind::Music, "Musique"),
-                        (crate::editing_studio::AudioClipKind::Effect, "Effet sonore"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            workspace.composition.request_audio_import(kind, ui.ctx());
-                            ui.close();
-                        }
+    let add_menu = ui.menu_button(egui::RichText::new("+").size(17.0).color(TEXT_ICON), |ui| {
+        let image_response = ui
+            .add_enabled(!track_locked, egui::Button::new("Image fixe…"))
+            .on_disabled_hover_text("Déverrouille la piste sélectionnée pour y ajouter un média.");
+        if image_response.clicked() {
+            workspace.composition.request_image_import(ui.ctx());
+            ui.close();
+        }
+        if ui
+            .add_enabled(text_enabled && !track_locked, egui::Button::new("Texte"))
+            .on_disabled_hover_text("Déverrouille la piste sélectionnée pour y ajouter un clip.")
+            .clicked()
+        {
+            workspace.composition.add_text_clip();
+            ui.close();
+        }
+        let video_response = ui
+            .add_enabled(!track_locked, egui::Button::new("Vidéo…"))
+            .on_disabled_hover_text("Déverrouille la piste sélectionnée pour y ajouter un média.");
+        if video_response.clicked() {
+            workspace.composition.request_video_import(ui.ctx());
+            ui.close();
+        }
+        let audio_response = ui.add_enabled_ui(!track_locked, |ui| {
+            ui.menu_button("Audio", |ui| {
+                for (kind, label) in [
+                    (crate::editing_studio::AudioClipKind::Voiceover, "Voix off"),
+                    (crate::editing_studio::AudioClipKind::Music, "Musique"),
+                    (crate::editing_studio::AudioClipKind::Effect, "Effet sonore"),
+                ] {
+                    if ui.button(label).clicked() {
+                        workspace.composition.request_audio_import(kind, ui.ctx());
+                        ui.close();
                     }
-                })
-            });
-            audio_response.response.on_disabled_hover_text(
-                "Déverrouille la piste sélectionnée pour y ajouter un média audio.",
-            );
-        },
-    );
-    add_menu.response.widget_info(|| {
+                }
+            })
+        });
+        audio_response.response.on_disabled_hover_text(
+            "Déverrouille la piste sélectionnée pour y ajouter un média audio.",
+        );
+        ui.separator();
+        let add_track_label = if composition_layers {
+            "Ajouter un calque"
+        } else {
+            "Ajouter une piste"
+        };
+        if ui.button(add_track_label).clicked() {
+            workspace.composition.add_track();
+            ui.close();
+        }
+    });
+    let response = add_menu
+        .response
+        .on_hover_text("Ajouter un média, du texte, de l’audio ou une piste");
+    response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
             true,
-            "Ajouter une image, une vidéo, du texte ou de l’audio",
+            "Ajouter un média ou une piste",
         )
     });
-    add_menu
-        .response
-        .on_hover_text("Ajouter une image, une vidéo, du texte ou de l’audio");
+    ui.painter().circle_filled(
+        egui::pos2(response.rect.right() - 4.0, response.rect.top() + 4.0),
+        1.8,
+        ACCENT,
+    );
 }
 
 pub(super) fn toolbar(
@@ -864,17 +876,11 @@ pub(super) fn toolbar(
     ffmpeg_executable: Result<PathBuf, String>,
     composition_layers: bool,
 ) {
-    let frame_seconds = workspace
-        .composition
-        .active
-        .as_ref()
-        .map_or(1.0 / 30.0, |composition| {
-            composition.fps_den.max(1) as f64 / composition.fps_num.max(1) as f64
-        });
-    let seconds = workspace.composition.playhead_us as f64 / 1_000_000.0;
     let can_zoom = workspace.composition.active.is_some();
     let can_delete = workspace.composition.selected_clip_id.is_some()
         && !workspace.composition.selected_clip_track_is_locked();
+    let main_track_ripple = workspace.composition.main_track_magnet_enabled()
+        && workspace.composition.selected_clip_is_on_main_track();
     let max_zoom = workspace
         .composition
         .active
@@ -885,8 +891,8 @@ pub(super) fn toolbar(
             (duration / min_span).max(1.0) as f32
         });
 
-    const RIGHT_GROUP_WIDTH: f32 = 418.0;
-    const AB_ASSEMBLY_GROUP_WIDTH: f32 = 102.0;
+    const RIGHT_GROUP_WIDTH: f32 = 450.0;
+    const AB_ASSEMBLY_GROUP_WIDTH: f32 = 28.0;
     const LEFT_RIGHT_GROUP_GAP: f32 = 24.0;
     let right_group_width = RIGHT_GROUP_WIDTH
         + if composition_layers {
@@ -898,24 +904,8 @@ pub(super) fn toolbar(
     ui.spacing_mut().item_spacing.x = 3.0;
     ui.horizontal_wrapped(|ui| {
         if show_add_menu {
-            add_clip_menu(ui, workspace, true);
-            let add_track_label = if composition_layers {
-                "＋ Calque"
-            } else {
-                "＋ Piste"
-            };
-            let add_track_hint = if composition_layers {
-                "Ajouter un calque de composition"
-            } else {
-                "Ajouter une piste mixte"
-            };
-            if ui
-                .small_button(add_track_label)
-                .on_hover_text(add_track_hint)
-                .clicked()
-            {
-                workspace.composition.add_track();
-            }
+            add_clip_menu(ui, workspace, true, composition_layers);
+            ui.separator();
         }
 
         if timeline_icon_button(
@@ -946,7 +936,6 @@ pub(super) fn toolbar(
         ) {
             workspace.composition.redo();
         }
-        ui.separator();
         if timeline_icon_button(
             ui,
             "timeline-split",
@@ -958,12 +947,51 @@ pub(super) fn toolbar(
         }
         if timeline_icon_button(
             ui,
+            "timeline-delete-left",
+            if main_track_ripple {
+                "Supprimer à gauche du curseur · l’aimant du montage principal raccorde sa piste"
+            } else {
+                "Supprimer à gauche du curseur sans déplacer les autres clips"
+            },
+            TimelineIcon::DeleteLeft,
+            workspace.composition.can_delete_selected_side(),
+        ) {
+            workspace.composition.delete_left_of_playhead();
+        }
+        if timeline_icon_button(
+            ui,
+            "timeline-delete-right",
+            if main_track_ripple {
+                "Supprimer à droite du curseur · l’aimant du montage principal raccorde sa piste"
+            } else {
+                "Supprimer à droite du curseur sans déplacer les autres clips"
+            },
+            TimelineIcon::DeleteRight,
+            workspace.composition.can_delete_selected_side(),
+        ) {
+            workspace.composition.delete_right_of_playhead();
+        }
+        if timeline_icon_button(
+            ui,
             "timeline-delete",
-            "Supprimer en laissant un espace",
+            if main_track_ripple {
+                "Supprimer · l’aimant du montage principal raccorde uniquement sa piste"
+            } else {
+                "Supprimer en laissant un espace"
+            },
             TimelineIcon::Delete,
             can_delete,
         ) {
             workspace.composition.remove_selected();
+        }
+        if timeline_icon_button(
+            ui,
+            "timeline-add-marker",
+            "Ajouter un marqueur au curseur de lecture",
+            TimelineIcon::Marker,
+            workspace.composition.can_add_timeline_marker(),
+        ) {
+            workspace.composition.add_timeline_marker();
         }
         if timeline_icon_button(
             ui,
@@ -975,41 +1003,6 @@ pub(super) fn toolbar(
             workspace.composition.remove_selected_with_ripple(true);
         }
         ui.separator();
-        if timeline_icon_button(
-            ui,
-            "timeline-frame-back",
-            "Image précédente",
-            TimelineIcon::FrameBack,
-            true,
-        ) {
-            seek(workspace, seconds - frame_seconds);
-        }
-        let mut entry = seconds;
-        if ui
-            .add_sized(
-                egui::vec2(86.0, 23.0),
-                egui::DragValue::new(&mut entry)
-                    .range(0.0..=duration)
-                    .speed(frame_seconds)
-                    .min_decimals(3)
-                    .max_decimals(3)
-                    .suffix(" s"),
-            )
-            .on_hover_text("Position du curseur de lecture")
-            .changed()
-        {
-            seek(workspace, entry);
-        }
-        if timeline_icon_button(
-            ui,
-            "timeline-frame-forward",
-            "Image suivante",
-            TimelineIcon::FrameForward,
-            true,
-        ) {
-            seek(workspace, seconds + frame_seconds);
-        }
-
         if ui.available_rect_before_wrap().width() < right_group_width + LEFT_RIGHT_GROUP_GAP {
             ui.end_row();
         }
@@ -1041,25 +1034,45 @@ pub(super) fn toolbar(
                 .composition
                 .toggle_voiceover_recording(ffmpeg_executable.clone(), ui.ctx());
         }
+        if timeline_toggle_icon_button(
+            ui,
+            "timeline-main-track-magnet",
+            if workspace.composition.main_track_magnet_enabled() {
+                "Aimant du montage principal activé · les suppressions raccordent cette piste"
+            } else {
+                "Activer l’aimant du montage principal · les suppressions raccorderont cette piste"
+            },
+            TimelineIcon::MainTrackMagnet,
+            workspace.composition.active.is_some(),
+            workspace.composition.main_track_magnet_enabled(),
+            ACCENT,
+        ) {
+            let enabled = workspace.composition.toggle_main_track_magnet();
+            workspace.composition.notice = Some(if enabled {
+                "Aimant du montage principal activé.".into()
+            } else {
+                "Aimant du montage principal désactivé.".into()
+            });
+        }
         let snap_enabled = workspace.composition.snap_enabled();
         if timeline_toggle_icon_button(
             ui,
             "timeline-snap",
             if snap_enabled {
-                "Aimantation activée · cliquer pour désactiver"
+                "Auto Snapping activé · alignement aux bords des clips et au curseur"
             } else {
-                "Activer l’aimantation aux clips et au curseur"
+                "Activer Auto Snapping · alignement aux bords des clips et au curseur"
             },
-            TimelineIcon::Magnet,
+            TimelineIcon::AutoSnap,
             true,
             snap_enabled,
-            egui::Color32::from_rgb(13, 166, 143),
+            ACCENT,
         ) {
             let enabled = workspace.composition.toggle_snap();
             workspace.composition.notice = Some(if enabled {
-                "Aimantation activée.".into()
+                "Auto Snapping activé.".into()
             } else {
-                "Aimantation désactivée.".into()
+                "Auto Snapping désactivé.".into()
             });
         }
         let linked_selection = workspace.composition.selected_clip_is_linked();
@@ -1078,7 +1091,7 @@ pub(super) fn toolbar(
             TimelineIcon::Link,
             workspace.composition.active.is_some(),
             link_pending || linked_selection,
-            egui::Color32::from_rgb(13, 166, 143),
+            ACCENT,
         ) {
             workspace.composition.toggle_link_selected();
         }
@@ -1145,15 +1158,17 @@ enum TimelineIcon {
     Undo,
     Redo,
     Split,
+    DeleteLeft,
+    DeleteRight,
     Delete,
     Ripple,
-    FrameBack,
-    FrameForward,
+    Marker,
     ZoomOut,
     ZoomIn,
     Fit,
     Microphone,
-    Magnet,
+    AutoSnap,
+    MainTrackMagnet,
     Link,
 }
 
@@ -1164,15 +1179,7 @@ fn timeline_icon_button(
     icon: TimelineIcon,
     enabled: bool,
 ) -> bool {
-    timeline_toggle_icon_button(
-        ui,
-        id,
-        tooltip,
-        icon,
-        enabled,
-        false,
-        egui::Color32::from_rgb(13, 166, 143),
-    )
+    timeline_toggle_icon_button(ui, id, tooltip, icon, enabled, false, ACCENT)
 }
 
 fn timeline_toggle_icon_button(
@@ -1190,7 +1197,7 @@ fn timeline_toggle_icon_button(
                 enabled,
                 egui::Button::new(" ")
                     .frame(false)
-                    .min_size(egui::vec2(22.0, 24.0)),
+                    .min_size(egui::vec2(28.0, 28.0)),
             )
         })
         .inner
@@ -1200,29 +1207,24 @@ fn timeline_toggle_icon_button(
         ui.painter().rect_filled(
             response.rect.shrink(1.0),
             egui::CornerRadius::same(3),
-            egui::Color32::from_rgba_unmultiplied(
-                active_color.r(),
-                active_color.g(),
-                active_color.b(),
-                48,
-            ),
+            egui::Color32::from_rgb(27, 27, 28),
         );
     }
     let color = if !enabled {
-        egui::Color32::from_rgb(82, 82, 82)
+        TEXT_DISABLED
     } else if active {
         active_color
     } else if response.hovered() {
-        egui::Color32::from_rgb(245, 245, 245)
+        TEXT
     } else {
-        egui::Color32::from_rgb(190, 190, 190)
+        TEXT_ICON
     };
     paint_timeline_icon(ui.painter(), response.rect, icon, color);
     if response.has_focus() {
         ui.painter().rect_stroke(
             response.rect.shrink(1.0),
             egui::CornerRadius::same(2),
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(0, 190, 202)),
+            egui::Stroke::new(1.5, ACCENT),
             egui::StrokeKind::Inside,
         );
     }
@@ -1240,19 +1242,28 @@ fn paint_timeline_icon(
     let line = |a, b| painter.line_segment([a, b], stroke);
     match icon {
         TimelineIcon::Pointer => {
+            let offset = -2.0;
             let points = vec![
-                egui::pos2(c.x - 5.0, c.y - 8.0),
-                egui::pos2(c.x + 5.0, c.y + 1.0),
-                egui::pos2(c.x, c.y + 1.0),
-                egui::pos2(c.x + 2.5, c.y + 7.0),
-                egui::pos2(c.x, c.y + 8.0),
-                egui::pos2(c.x - 2.5, c.y + 2.0),
-                egui::pos2(c.x - 5.0, c.y + 5.0),
+                egui::pos2(c.x - 5.0 + offset, c.y - 8.0),
+                egui::pos2(c.x + 5.0 + offset, c.y + 1.0),
+                egui::pos2(c.x + offset, c.y + 1.0),
+                egui::pos2(c.x + 2.5 + offset, c.y + 7.0),
+                egui::pos2(c.x + offset, c.y + 8.0),
+                egui::pos2(c.x - 2.5 + offset, c.y + 2.0),
+                egui::pos2(c.x - 5.0 + offset, c.y + 5.0),
             ];
             painter.add(egui::Shape::convex_polygon(
                 points,
                 color,
                 egui::Stroke::NONE,
+            ));
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(c.x + 6.0, c.y - 1.0),
+                    egui::pos2(c.x + 8.0, c.y + 1.0),
+                    egui::pos2(c.x + 10.0, c.y - 1.0),
+                ],
+                stroke,
             ));
         }
         TimelineIcon::Undo | TimelineIcon::Redo => {
@@ -1285,16 +1296,38 @@ fn paint_timeline_icon(
             ));
         }
         TimelineIcon::Split => {
-            for offset in [-5.0, 5.0] {
-                painter.circle_stroke(egui::pos2(c.x + offset, c.y - 5.0), 2.0, stroke);
+            for (outer_x, inner_x) in [(c.x - 6.0, c.x - 1.5), (c.x + 6.0, c.x + 1.5)] {
+                line(
+                    egui::pos2(outer_x, c.y - 5.0),
+                    egui::pos2(inner_x, c.y - 5.0),
+                );
+                line(
+                    egui::pos2(outer_x, c.y - 5.0),
+                    egui::pos2(outer_x, c.y + 5.0),
+                );
+                line(
+                    egui::pos2(outer_x, c.y + 5.0),
+                    egui::pos2(inner_x, c.y + 5.0),
+                );
             }
+        }
+        TimelineIcon::DeleteLeft | TimelineIcon::DeleteRight => {
+            let (outer_x, inner_x) = if matches!(icon, TimelineIcon::DeleteLeft) {
+                (c.x + 6.0, c.x - 1.5)
+            } else {
+                (c.x - 6.0, c.x + 1.5)
+            };
             line(
-                egui::pos2(c.x - 4.0, c.y - 3.0),
-                egui::pos2(c.x + 5.0, c.y + 6.0),
+                egui::pos2(outer_x, c.y - 5.0),
+                egui::pos2(inner_x, c.y - 5.0),
             );
             line(
-                egui::pos2(c.x + 4.0, c.y - 3.0),
-                egui::pos2(c.x - 5.0, c.y + 6.0),
+                egui::pos2(outer_x, c.y - 5.0),
+                egui::pos2(outer_x, c.y + 5.0),
+            );
+            line(
+                egui::pos2(outer_x, c.y + 5.0),
+                egui::pos2(inner_x, c.y + 5.0),
             );
         }
         TimelineIcon::Delete => {
@@ -1326,28 +1359,20 @@ fn paint_timeline_icon(
             line(egui::pos2(c.x + 4.0, c.y - 3.0), egui::pos2(c.x + 7.0, c.y));
             line(egui::pos2(c.x + 4.0, c.y + 3.0), egui::pos2(c.x + 7.0, c.y));
         }
-        TimelineIcon::FrameBack | TimelineIcon::FrameForward => {
-            let direction = if matches!(icon, TimelineIcon::FrameBack) {
-                -1.0
-            } else {
-                1.0
-            };
-            line(
-                egui::pos2(c.x - 6.0 * direction, c.y - 6.0),
-                egui::pos2(c.x - 6.0 * direction, c.y + 6.0),
-            );
-            line(
-                egui::pos2(c.x - 3.0 * direction, c.y),
-                egui::pos2(c.x + 5.0 * direction, c.y),
-            );
-            line(
-                egui::pos2(c.x + 1.0 * direction, c.y - 4.0),
-                egui::pos2(c.x + 5.0 * direction, c.y),
-            );
-            line(
-                egui::pos2(c.x + 1.0 * direction, c.y + 4.0),
-                egui::pos2(c.x + 5.0 * direction, c.y),
-            );
+        TimelineIcon::Marker => {
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(c.x - 5.0, c.y - 6.0),
+                    egui::pos2(c.x + 5.0, c.y - 6.0),
+                    egui::pos2(c.x + 5.0, c.y + 1.0),
+                    egui::pos2(c.x + 3.0, c.y + 4.0),
+                    c,
+                    egui::pos2(c.x - 3.0, c.y + 4.0),
+                    egui::pos2(c.x - 5.0, c.y + 1.0),
+                    egui::pos2(c.x - 5.0, c.y - 6.0),
+                ],
+                stroke,
+            ));
         }
         TimelineIcon::ZoomOut | TimelineIcon::ZoomIn => {
             painter.circle_stroke(egui::pos2(c.x - 1.0, c.y - 1.0), 5.0, stroke);
@@ -1393,49 +1418,66 @@ fn paint_timeline_icon(
             ));
             line(egui::pos2(c.x, c.y + 4.0), egui::pos2(c.x, c.y + 8.0));
         }
-        TimelineIcon::Magnet => {
-            painter.add(egui::Shape::line(
-                vec![
-                    egui::pos2(c.x - 6.0, c.y - 4.0),
-                    egui::pos2(c.x - 6.0, c.y + 1.0),
-                    egui::pos2(c.x - 4.0, c.y + 5.0),
-                    c,
-                    egui::pos2(c.x + 4.0, c.y + 5.0),
-                    egui::pos2(c.x + 6.0, c.y + 1.0),
-                    egui::pos2(c.x + 6.0, c.y - 4.0),
-                ],
-                stroke,
-            ));
-            line(
-                egui::pos2(c.x - 8.0, c.y - 4.0),
-                egui::pos2(c.x - 3.0, c.y - 4.0),
+        TimelineIcon::AutoSnap => {
+            painter.rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(12.0, 7.0)),
+                egui::CornerRadius::same(1),
+                color,
             );
-            line(
-                egui::pos2(c.x + 3.0, c.y - 4.0),
-                egui::pos2(c.x + 8.0, c.y - 4.0),
+            for (start, end) in [
+                (egui::pos2(c.x, c.y - 7.0), egui::pos2(c.x, c.y - 5.0)),
+                (
+                    egui::pos2(c.x - 6.0, c.y - 6.0),
+                    egui::pos2(c.x - 4.0, c.y - 4.0),
+                ),
+                (
+                    egui::pos2(c.x + 6.0, c.y - 6.0),
+                    egui::pos2(c.x + 4.0, c.y - 4.0),
+                ),
+                (egui::pos2(c.x, c.y + 7.0), egui::pos2(c.x, c.y + 5.0)),
+                (
+                    egui::pos2(c.x - 6.0, c.y + 6.0),
+                    egui::pos2(c.x - 4.0, c.y + 4.0),
+                ),
+                (
+                    egui::pos2(c.x + 6.0, c.y + 6.0),
+                    egui::pos2(c.x + 4.0, c.y + 4.0),
+                ),
+            ] {
+                painter.line_segment([start, end], stroke);
+            }
+        }
+        TimelineIcon::MainTrackMagnet => {
+            for x in [-4.5, 4.5] {
+                painter.rect_filled(
+                    egui::Rect::from_center_size(egui::pos2(c.x + x, c.y), egui::vec2(6.0, 9.0)),
+                    egui::CornerRadius::same(1),
+                    color,
+                );
+            }
+            painter.rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(4.0, 3.0)),
+                egui::CornerRadius::same(1),
+                color,
             );
+            line(egui::pos2(c.x, c.y - 2.0), egui::pos2(c.x, c.y + 2.0));
         }
         TimelineIcon::Link => {
-            painter.add(egui::Shape::line(
-                vec![
-                    egui::pos2(c.x - 6.0, c.y + 2.0),
-                    egui::pos2(c.x - 3.0, c.y - 2.0),
-                    egui::pos2(c.x + 1.0, c.y - 2.0),
-                    egui::pos2(c.x + 3.0, c.y),
-                    egui::pos2(c.x + 6.0, c.y - 3.0),
-                ],
-                stroke,
-            ));
-            painter.add(egui::Shape::line(
-                vec![
-                    egui::pos2(c.x - 6.0, c.y + 3.0),
-                    egui::pos2(c.x - 3.0, c.y + 1.0),
-                    egui::pos2(c.x + 1.0, c.y + 1.0),
-                    egui::pos2(c.x + 3.0, c.y + 4.0),
-                    egui::pos2(c.x + 6.0, c.y),
-                ],
-                stroke,
-            ));
+            for (offset, vertical_offset) in [(-2.0, 1.0), (2.0, -1.0)] {
+                painter.rect_stroke(
+                    egui::Rect::from_center_size(
+                        egui::pos2(c.x + offset, c.y + vertical_offset),
+                        egui::vec2(9.0, 5.0),
+                    ),
+                    egui::CornerRadius::same(3),
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+            }
+            line(
+                egui::pos2(c.x - 1.0, c.y + 1.0),
+                egui::pos2(c.x + 1.0, c.y - 1.0),
+            );
         }
     }
 }

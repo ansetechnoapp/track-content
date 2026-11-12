@@ -4001,12 +4001,15 @@ fn timeline_panel(
                             }
                         }
 
-                        let x = row.left()
-                            + (workspace.composition.playhead_us as f64 / 1_000_000.0
-                                * scale.pixels_per_second) as f32;
+                        let x = super::editing_studio_composition_ui::align_playhead_x(
+                            ctx,
+                            row.left()
+                                + (workspace.composition.playhead_us as f64 / 1_000_000.0
+                                    * scale.pixels_per_second) as f32,
+                        );
                         row_painter.line_segment(
                             [egui::pos2(x, row.top()), egui::pos2(x, row.bottom())],
-                            egui::Stroke::new(2.0, PLAYHEAD),
+                            egui::Stroke::new(1.0, PLAYHEAD),
                         );
                     }
 

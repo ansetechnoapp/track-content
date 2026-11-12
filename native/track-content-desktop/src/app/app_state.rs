@@ -44,6 +44,8 @@ pub(super) struct ShellUiState {
     pub(super) project_panel_interaction: super::project_selector_ui::ProjectPanelInteraction,
     // Edge tracking for the responsive project dock; this is intentionally transient.
     pub(super) editing_studio_compact_layout: bool,
+    // The project dock starts closed on the editing surface to preserve canvas width.
+    pub(super) editing_studio_project_dock_initialized: bool,
     pub(super) project_selector_search_query: String,
     pub(super) project_selector_popup_was_open: bool,
     pub(super) open_tabs: Vec<WorkspaceTab>,
@@ -854,6 +856,10 @@ pub(super) struct EditingStudioUiState {
     pub(super) video_montage_skill_copied_notice: Option<String>,
     pub(super) video_montage_skill_selected_category: Option<String>,
     pub(super) audio_skills_open: bool,
+    pub(super) gemini_voiceover:
+        super::editing_studio_ui::gemini_voiceover_bridge::GeminiVoiceoverBridgeState,
+    pub(super) gemini_voiceover_ui: super::editing_studio_audio_ui::GeminiPanelState,
+    pub(super) audio_voice_generator: super::editing_studio_audio_ui::AudioVoiceGeneratorState,
     pub(super) audio_skill_expanded: BTreeSet<String>,
     pub(super) audio_skills_deleted: BTreeSet<String>,
     pub(super) audio_skills_loaded: bool,
@@ -891,7 +897,6 @@ pub(super) struct EditingStudioUiState {
     pub(super) creative_proposal_discard_confirmation: Option<String>,
     pub(super) creative_proposal_retain_confirmation: Option<(String, String)>,
     pub(super) creative_proposal_load_rx: Option<Receiver<CreativeProposalLoadMessage>>,
-    pub(super) audio_tts_modal_open: bool,
     pub(super) audio_tts_text: String,
     pub(super) audio_tts_test_excerpt: Option<String>,
     pub(super) audio_tts_language: String,
@@ -1289,6 +1294,7 @@ impl TrackContentApp {
                     project_panel_interaction:
                         super::project_selector_ui::ProjectPanelInteraction::default(),
                     editing_studio_compact_layout: false,
+                    editing_studio_project_dock_initialized: false,
                     project_selector_search_query: String::new(),
                     project_selector_popup_was_open: false,
                     open_tabs: vec![
@@ -1743,6 +1749,7 @@ impl TrackContentApp {
                     project_panel_interaction:
                         super::project_selector_ui::ProjectPanelInteraction::default(),
                     editing_studio_compact_layout: false,
+                    editing_studio_project_dock_initialized: false,
                     project_selector_search_query: String::new(),
                     project_selector_popup_was_open: false,
                     open_tabs: vec![
@@ -2580,10 +2587,20 @@ impl TrackContentApp {
                 "editing-studio-audio" => {
                     editor_ui.view = EditingStudioView::AudioWorkshop;
                     editor_ui.design_board_open = false;
+                    if std::env::var("TRACK_GUI_GEMINI_MODAL").as_deref() == Ok("1") {
+                        editor_ui.audio_voice_generator.open = true;
+                        editor_ui.audio_voice_generator.provider =
+                            super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini;
+                    }
                 }
                 "editing-studio-audio-compact" => {
                     editor_ui.view = EditingStudioView::AudioWorkshop;
                     editor_ui.design_board_open = false;
+                    if std::env::var("TRACK_GUI_GEMINI_MODAL").as_deref() == Ok("1") {
+                        editor_ui.audio_voice_generator.open = true;
+                        editor_ui.audio_voice_generator.provider =
+                            super::editing_studio_audio_ui::AudioVoiceGeneratorProvider::Gemini;
+                    }
                 }
                 "editing-studio-script-visuals" => {
                     editor_ui.view = EditingStudioView::ScriptVisuals;

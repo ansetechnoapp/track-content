@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,6 +38,19 @@ const sentences = Array.from({ length: 60 }, (_, i) => `Ceci est la phrase numer
 
 const AUTH = ['--user-authorization', 'demande-explicite'];
 
+test('rejects a changed input before any network request', async () => {
+  let reached = false;
+  globalThis.fetch = async () => { reached = true; throw new Error('unreachable'); };
+  try {
+    const { input, output } = await fixture('Texte courant.');
+    const oldDigest = createHash('sha256').update('Autre texte.').digest('hex');
+    await assert.rejects(main(['--input', input, '--input-sha256', oldDigest, '--output', output, '--voice', 'Kore', ...AUTH]), /texte a changé/i);
+    assert.equal(reached, false);
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
 test('chunkSpeechText cuts on sentence boundaries without losing text', () => {
   const chunks = chunkSpeechText(sentences, 600);
   assert.ok(chunks.length > 3);
@@ -50,6 +64,14 @@ test('chunkSpeechText cuts on sentence boundaries without losing text', () => {
 test('chunkSpeechText rejects empty narration and unusable budgets', () => {
   assert.throws(() => chunkSpeechText('   ', 600), /vide/);
   assert.throws(() => chunkSpeechText('a.', 50), /entre 200 et 20 000/);
+});
+
+test('long unpunctuated text respects the chunk limit without splitting emoji', () => {
+  const source = `${'a'.repeat(199)}😀${'b'.repeat(230)}`;
+  const chunks = chunkSpeechText(source, 200);
+  assert.ok(chunks.every((chunk) => chunk.length <= 200));
+  assert.equal(chunks.join(''), source);
+  assert.ok(chunks.every((chunk) => !/[\uD800-\uDBFF]$/.test(chunk) && !/^[\uDC00-\uDFFF]/.test(chunk)));
 });
 
 test('dry-run plans chunks without touching the network', async () => {
@@ -105,6 +127,57 @@ test('main assembles one WAV per chunk and never leaks the key', async () => {
   }
 });
 
+test('a Windows user-scope key is used only when the process key is absent', async () => {
+  const receivedKeys = [];
+  globalThis.fetch = async (_url, init) => {
+    receivedKeys.push(init.headers['x-goog-api-key']);
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({
+        steps: [{ type: 'model_output', content: [{ type: 'audio', data: fakeWav(24000).toString('base64') }] }],
+      }),
+    };
+  };
+  try {
+    const { input, output } = await fixture('Une phrase courte.');
+    const readUserApiKey = async () => 'cle-utilisateur-test';
+    await main(['--input', input, '--output', output, '--voice', 'Kore', ...AUTH], {
+      env: {}, platform: 'win32', readUserApiKey,
+    });
+    await main(['--input', input, '--output', output, '--voice', 'Kore', ...AUTH], {
+      env: { GEMINI_API_KEY: 'cle-processus-test' }, platform: 'win32',
+      readUserApiKey: async () => { throw new Error('ne doit pas lire la variable utilisateur'); },
+    });
+    assert.deepEqual(receivedKeys, ['cle-utilisateur-test', 'cle-processus-test']);
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
+test('API errors do not expose the key even if the service echoes it', async () => {
+  const apiKey = 'cle-synthetique-pour-redaction';
+  globalThis.fetch = async () => ({
+    ok: false, status: 403,
+    text: async () => JSON.stringify({ error: { message: `Refus simulé pour ${apiKey}` } }),
+  });
+  process.env.GEMINI_API_KEY = apiKey;
+  try {
+    const { input, output } = await fixture('Une phrase courte.');
+    await assert.rejects(
+      main(['--input', input, '--output', output, '--voice', 'Kore', ...AUTH]),
+      (error) => {
+        assert.match(error.message, /\[masqué\]/);
+        assert.doesNotMatch(error.message, new RegExp(apiKey));
+        assert.equal(error.cause, undefined);
+        return true;
+      },
+    );
+  } finally {
+    delete globalThis.fetch;
+    delete process.env.GEMINI_API_KEY;
+  }
+});
+
 test('main stops before any request when the API key is absent', async () => {
   let reached = false;
   globalThis.fetch = async () => { reached = true; throw new Error('unreachable'); };
@@ -112,7 +185,7 @@ test('main stops before any request when the API key is absent', async () => {
   try {
     const { input, output } = await fixture(sentences);
     await assert.rejects(
-      main(['--input', input, '--output', output, '--voice', 'Kore', ...AUTH]),
+      main(['--input', input, '--output', output, '--voice', 'Kore', ...AUTH], { platform: 'linux' }),
       /GEMINI_API_KEY/,
     );
     assert.equal(reached, false);
@@ -132,7 +205,7 @@ test('headerless PCM is refused instead of re-wrapped at an assumed sample rate'
   try {
     const { input, output } = await fixture('Une phrase courte.');
     await assert.rejects(
-      main(['--input', input, '--output', output, '--voice', 'Kore', ...AUTH]),
+      main(['--input', input, '--output', output, '--voice', 'Kore', ...AUTH], { platform: 'linux' }),
       /RIFF\/WAVE/,
     );
   } finally {
@@ -168,10 +241,13 @@ test('the registry form --dry-run <true|false> is honored', async () => {
   delete process.env.GEMINI_API_KEY;
   try {
     const { input, output } = await fixture(sentences);
-    const planned = await main(['--input', input, '--output', output, '--voice', 'Kore', '--dry-run', 'true', ...AUTH]);
+    const planned = await main(['--input', input, '--output', output, '--voice', 'Kore', '--dry-run', 'true', ...AUTH], {
+      env: {}, platform: 'win32',
+      readUserApiKey: async () => { throw new Error('le dry-run ne doit pas lire la variable utilisateur'); },
+    });
     assert.equal(planned.dryRun, true);
     await assert.rejects(
-      main(['--input', input, '--output', output, '--voice', 'Kore', '--dry-run', 'false', ...AUTH]),
+      main(['--input', input, '--output', output, '--voice', 'Kore', '--dry-run', 'false', ...AUTH], { platform: 'linux' }),
       /GEMINI_API_KEY/,
     );
     assert.equal(reached, false);
