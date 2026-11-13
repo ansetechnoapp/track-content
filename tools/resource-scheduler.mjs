@@ -14,6 +14,7 @@ function primaryWorktreeRoot() {
     const output = execFileSync("git", ["-C", REPOSITORY_ROOT, "worktree", "list", "--porcelain"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
     const entries = [];
     let entry = null;
@@ -38,6 +39,7 @@ function currentWorktreeRoot() {
     return execFileSync("git", ["-C", REPOSITORY_ROOT, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     }).trim();
   } catch {
     return REPOSITORY_ROOT;

@@ -1,6 +1,9 @@
 //! Runtime paths and local endpoints that vary by Git worktree.
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 const DEFAULT_APP_PORT: u16 = 3100;
 const DEFAULT_PORTS: [u16; 4] = [3100, 8788, 8789, 8790];
@@ -13,7 +16,10 @@ const PORT_KEYS: [&str; 4] = [
 const DEFAULT_DESKTOP_RELATIVE: &str = ".track-content/TrackContent/Desktop";
 const HYPERFRAMES_PORT_FIRST: u32 = 13002;
 const HYPERFRAMES_PORT_LAST: u32 = 23001;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+#[derive(Clone)]
 struct CheckoutContext {
     root: PathBuf,
     worktrees: Vec<PathBuf>,
@@ -58,6 +64,18 @@ fn parse_worktree_paths(output: &str) -> Vec<PathBuf> {
 }
 
 fn checkout_context() -> Result<CheckoutContext, String> {
+    static CHECKOUT: OnceLock<Result<CheckoutContext, String>> = OnceLock::new();
+    CHECKOUT.get_or_init(read_checkout_context).clone()
+}
+
+fn git_command() -> Command {
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+fn read_checkout_context() -> Result<CheckoutContext, String> {
     let manifest = manifest_root().ok_or("Impossible de localiser la racine Track Content.")?;
     let has_git_metadata = manifest.join(".git").exists();
     if !has_git_metadata {
@@ -69,7 +87,7 @@ fn checkout_context() -> Result<CheckoutContext, String> {
         });
     }
 
-    let root_output = Command::new("git")
+    let root_output = git_command()
         .args([
             "-C",
             manifest.to_str().ok_or("Chemin du dépôt invalide.")?,
@@ -85,7 +103,7 @@ fn checkout_context() -> Result<CheckoutContext, String> {
         .map_err(|_| "Git a renvoyé un chemin de worktree invalide.".to_owned())?;
     let root = PathBuf::from(root_text.trim());
 
-    let worktrees_output = Command::new("git")
+    let worktrees_output = git_command()
         .args([
             "-C",
             root.to_str().ok_or("Chemin du dépôt invalide.")?,

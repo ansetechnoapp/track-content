@@ -363,7 +363,6 @@ enum Input {
     Write(Vec<u8>),
     Resize { rows: u16, columns: u16 },
     Stop,
-    Detach,
 }
 
 enum Output {
@@ -374,18 +373,11 @@ enum Output {
 
 struct KillOnDrop {
     child: Box<dyn Child + Send + Sync>,
-    disarmed: bool,
-}
-
-impl KillOnDrop {
-    fn disarm(&mut self) {
-        self.disarmed = true;
-    }
 }
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        if !self.disarmed && !matches!(self.child.try_wait(), Ok(Some(_))) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
             kill_child_tree(self.child.as_mut());
             let _ = self.child.wait();
         }
@@ -1086,7 +1078,10 @@ impl Drop for Session {
     fn drop(&mut self) {
         if self.managed {
             if let Some(sender) = self.command_tx.as_ref() {
-                let _ = sender.send(Input::Detach);
+                // Managed processes belong to the Desktop session. Stop the
+                // owned process tree when the app closes instead of orphaning
+                // it to hold ports across later worktree launches.
+                let _ = sender.send(Input::Stop);
             }
         }
     }
@@ -1903,10 +1898,7 @@ fn start_pty_command(
         .spawn_command(command)
         .map_err(|error| error.to_string())?;
     let process_id = child.process_id();
-    let child = KillOnDrop {
-        child,
-        disarmed: false,
-    };
+    let child = KillOnDrop { child };
     drop(pair.slave);
 
     let reader = match pair.master.try_clone_reader() {
@@ -2036,12 +2028,6 @@ fn supervise_shell(
             Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => {
                 kill_child_tree(child.child.as_mut());
                 break child.child.wait().ok();
-            }
-            Ok(Input::Detach) => {
-                drop(writer);
-                drop(master);
-                child.disarm();
-                return;
             }
             Err(RecvTimeoutError::Timeout) => match child.child.try_wait() {
                 Ok(Some(status)) => break Some(status),

@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import path from "node:path";
-import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
+import { desktopSessionWorktreeMismatch, isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
 import { startDevelopmentRuntime } from "./dev-local-startup.mjs";
 import { DESKTOP_SESSION_PROBE_TIMEOUT_MS, desktopSessionProbeTimeoutMs } from "./desktop-session-probe-policy.mjs";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
@@ -216,6 +216,7 @@ function desktopSessionPayloadFailure(payload) {
   if (payload.service_id !== "track-content-web-dev") return diagnostic("SESSION_SERVICE_MISMATCH", "session-probe", false, "Le service local ne s’identifie pas comme Track Content.");
   if (payload.environment !== "development") return diagnostic("SESSION_ENVIRONMENT_MISMATCH", "session-probe", false, "Le service local n’est pas en environnement développement.");
   if (payload.tools_path !== "/tools") return diagnostic("TOOLS_ROUTE_MISMATCH", "session-probe", false, "La route /tools attendue est absente.");
+  if (desktopSessionWorktreeMismatch(payload)) return diagnostic("WORKTREE_SESSION_MISMATCH", "session-probe", false, "Le port local répond avec une session qui n’annonce pas l’identité du worktree courant.");
   if (typeof payload.instance_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(payload.instance_id)) return diagnostic("SESSION_INSTANCE_NOT_READY", "session-probe", true, "L’identifiant d’instance n’est pas encore prêt.");
   if (typeof payload.owner_key !== "string" || payload.owner_key.length === 0) return diagnostic("SESSION_OWNER_NOT_READY", "session-probe", true, "Le propriétaire de session n’est pas encore prêt.");
   if (payload.persistence?.kind !== "cloudflare-d1") return diagnostic("D1_STORAGE_MISMATCH", "d1-check", false, "Le stockage local annoncé n’est pas D1.");
@@ -479,8 +480,19 @@ let appRestartCount = 0;
 let appRestarting = false;
 
 async function restartOwnedApp(reason) {
-  if (!desktopManaged || appAlreadyAvailable) {
-    console.error("[app] relance refusée : cette session n’a pas lancé le serveur; aucun processus existant ne sera arrêté.");
+  if (!desktopManaged) {
+    console.error("[app] relance refusée hors du Terminal Desktop géré.");
+    return false;
+  }
+  if (appAlreadyAvailable) {
+    console.error(diagnosticLine(diagnostic(
+      "APP_RESTART_NOT_OWNED",
+      "app-restart",
+      false,
+      "Le serveur /tools existant n’appartient pas à ce Terminal; aucune relance ne peut être demandée sans risquer d’arrêter un autre processus.",
+    )));
+    console.error("[app] fermeture du superviseur de cette tâche; le serveur attaché reste intact et aucune nouvelle sonde ne sera relancée.");
+    void shutdown(1);
     return false;
   }
   if (appRestarting) {
@@ -579,6 +591,11 @@ process.once("SIGINT", () => void shutdown(0));
 process.once("SIGTERM", () => void shutdown(0));
 if (desktopManaged) {
   const control = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  control.once("close", () => {
+    if (shuttingDown) return;
+    console.error("[superviseur] le Terminal propriétaire est fermé; arrêt des processus de cette session…");
+    void shutdown(0);
+  });
   control.on("line", (line) => {
     if (line.length > 512) return;
     try {

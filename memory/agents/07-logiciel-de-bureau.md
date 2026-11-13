@@ -204,6 +204,10 @@ Dans la Bibliothèque du Studio, **Assets** affichait le même `active.assets` e
 
 Le Terminal intégré ne crée plus automatiquement une session `cmd.exe` inactive nommée **Terminal 1** à l’ouverture du logiciel. La première session manuelle est créée quand l’utilisateur choisit **+**; les processus gérés par l’application continuent de créer leurs propres sessions. Ainsi, un état **Arrêté** n’apparaît que pour une session réellement créée puis arrêtée. Cette correction ne ferme ni ne supprime les autres sessions et ne change pas la gestion des processus.
 
+### Propriété des processus de démarrage — décision du 13 novembre 2026
+
+Le superviseur du serveur web et des services du worktree est lancé dans le Terminal intégré et reste propriétaire de ses processus enfants. Les scripts de commande projet peuvent vérifier et réutiliser cette pile, mais ne doivent jamais démarrer une seconde copie détachée de `dev-local.mjs`. Si la pile manque, ils échouent avec une consigne d’ouverture de **Outils web** pour laisser le Terminal intégré la démarrer. À la fermeture de Desktop ou à la fermeture du canal stdin du Terminal, les processus gérés et leur arbre d’enfants sont arrêtés; ils ne doivent pas être détachés et laisser des ports occupés pour le prochain démarrage ou worktree.
+
 ### Timeline et Montage vidéo — vitesse et retrait des silences — 4 novembre 2026
 
 La vitesse vidéo (0,25×–4×, avec durée recalculée) se règle dans l’Inspecteur du clip vidéo. Le retrait des silences acoustiques est dans le haut de l’Inspecteur de **Timeline** et **Montage vidéo**, pour un clip audio ou une vidéo munie de son. L’analyse locale présente des plages à inclure/exclure; une seule édition annule l’ensemble des coupes ripple. Les pistes verrouillées touchées et les séquences narratives sont bloquées, l’analyse est invalidée si sa source ou le montage change, et import/enregistrement voix empêche le commit. Ce traitement ne détecte pas les hésitations parlées telles que « euh ».

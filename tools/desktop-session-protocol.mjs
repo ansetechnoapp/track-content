@@ -26,3 +26,13 @@ export function isCompatibleDesktopSession(value) {
       && value.persistence?.mode === "local-development",
   );
 }
+
+export function desktopSessionWorktreeMismatch(value, expectedWorktreeId = process.env.TRACK_WORKTREE_ID) {
+  return Boolean(
+    typeof expectedWorktreeId === "string"
+      && expectedWorktreeId.length > 0
+      && value
+      && typeof value === "object"
+      && value.worktree_id !== expectedWorktreeId,
+  );
+}

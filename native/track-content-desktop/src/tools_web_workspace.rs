@@ -346,6 +346,19 @@ fn tools_session_payload_diagnostic(value: &serde_json::Value) -> SessionDiagnos
             "La route /tools attendue est absente.",
         );
     }
+    if let Some(expected_worktree) = crate::worktree_runtime::worktree_id()
+        && value
+            .get("worktree_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(expected_worktree.as_str())
+    {
+        return diagnostic(
+            "WORKTREE_SESSION_MISMATCH",
+            "session-probe",
+            false,
+            "Le port local répond avec une session qui n’annonce pas l’identité du worktree courant.",
+        );
+    }
     if value
         .pointer("/persistence/kind")
         .and_then(serde_json::Value::as_str)
@@ -1426,6 +1439,9 @@ impl Workspace {
             ("TRACK_APP_PORT".into(), app_port.into()),
             ("TRACK_DESKTOP_SESSION_ID".into(), session_id.clone().into()),
         ];
+        if let Some(worktree_id) = crate::worktree_runtime::worktree_id() {
+            env.push(("TRACK_WORKTREE_ID".into(), worktree_id.into()));
+        }
         if node.is_file() {
             let mut paths = vec![node.parent().unwrap_or(&root).to_path_buf()];
             paths.extend(std::env::split_paths(
@@ -1490,7 +1506,10 @@ impl Workspace {
             .spawn(move || {
                 let client = match reqwest::blocking::Client::builder()
                     .connect_timeout(Duration::from_secs(2))
-                    .timeout(Duration::from_secs(3))
+                    // The local route checks auth and performs a D1 query.
+                    // Logs show healthy responses taking up to 2.8 s; 3 s
+                    // caused false startup failures and repeated restarts.
+                    .timeout(Duration::from_secs(12))
                     .build()
                 {
                     Ok(client) => client,
@@ -1521,7 +1540,7 @@ impl Workspace {
                     }
                     match client
                         .get(tools_session_url())
-                        .timeout(remaining.min(Duration::from_secs(3)))
+                        .timeout(remaining.min(Duration::from_secs(12)))
                         .send()
                     {
                         Ok(response) if response.status().is_success() => {
@@ -2521,6 +2540,7 @@ mod tests {
         compatible_tools_session, lifecycle_recovery_action_available,
         session_probe_event_is_current, tools_download_name, tools_lifecycle_url,
         tools_navigation_url, tools_origin, tools_session_http_response_diagnostic,
+        tools_session_payload_diagnostic,
     };
     use std::path::Path;
 
@@ -2668,6 +2688,12 @@ mod tests {
             let mut wrong_worktree = value.clone();
             wrong_worktree["worktree_id"] = serde_json::json!("different-worktree");
             assert!(compatible_tools_session(&wrong_worktree).is_err());
+
+            let mut missing_worktree = value.clone();
+            missing_worktree["worktree_id"] = serde_json::Value::Null;
+            let diagnostic = tools_session_payload_diagnostic(&missing_worktree);
+            assert_eq!(diagnostic.code, "WORKTREE_SESSION_MISMATCH");
+            assert!(!diagnostic.transient);
         }
         let mut invalid = value.clone();
         invalid["persistence"]["ready"] = serde_json::json!(false);
