@@ -1423,11 +1423,10 @@ pub(crate) fn import_composition_asset_with_id(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let image_format = super::media_server::image_media_format(&extension);
     match kind {
-        CompositionAssetKind::Image
-            if !matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp") =>
-        {
-            return Err("Formats d’image pris en charge : JPG, PNG et WEBP.".into());
+        CompositionAssetKind::Image if image_format.is_none() => {
+            return Err("Formats d’image pris en charge : JPG/JPEG, PNG et WEBP.".into());
         }
         CompositionAssetKind::Video if !matches!(extension.as_str(), "mp4" | "webm") => {
             return Err("Formats vidéo pris en charge : MP4 H.264 et WebM VP9 avec alpha.".into());
@@ -1469,8 +1468,11 @@ pub(crate) fn import_composition_asset_with_id(
                 .iter()
                 .find(|stream| stream.codec_type == "video")
                 .ok_or("Le fichier sélectionné ne contient pas d’image exploitable.")?;
-            let supported_codec =
-                matches!(image.codec_name.as_deref(), Some("mjpeg" | "png" | "webp"));
+            let supported_codec = image_format.is_some_and(|format| {
+                format
+                    .ffprobe_codecs
+                    .contains(&image.codec_name.as_deref().unwrap_or_default())
+            });
             if !supported_codec {
                 return Err(format!(
                     "Le codec image {} n’est pas pris en charge.",

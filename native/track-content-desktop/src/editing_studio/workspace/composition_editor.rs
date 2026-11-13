@@ -3896,7 +3896,10 @@ impl CompositionEditorState {
                 });
                 let picked = match intent {
                     ImportIntent::Image => dialog
-                        .add_filter("Images fixes", &["jpg", "jpeg", "png", "webp"])
+                        .add_filter(
+                            "Images fixes",
+                            &super::super::media_server::supported_image_extensions(),
+                        )
                         .pick_file(),
                     ImportIntent::Video => {
                         dialog.add_filter("Vidéo MP4 H.264", &["mp4"]).pick_file()

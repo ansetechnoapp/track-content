@@ -845,8 +845,10 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   const videos = [];
   const sprites = [];
   const unloadedAssets = [];
+  const imageLoadRequests = [];
   const errors = [];
   let imageLoadCount = 0;
+  let failNextImageLoad = false;
   let unloadGate = null;
   let renderCalls = 0;
 
@@ -949,7 +951,13 @@ test("a seek renders simultaneous videos as separate layers", async () => {
           },
         },
         Assets: {
-          load: async () => {
+          load: async (asset) => {
+            imageLoadRequests.push(asset);
+            if (typeof asset !== "string" || !/\.(?:jpe?g|png|webp)$/i.test(asset)) return null;
+            if (failNextImageLoad) {
+              failNextImageLoad = false;
+              return null;
+            }
             imageLoadCount += 1;
             return { width: 640, height: 360, source: {}, destroyed: false };
           },
@@ -992,7 +1000,7 @@ test("a seek renders simultaneous videos as separate layers", async () => {
       base: [{ id: "grayscale", kind: "grayscale", intensity: 1, enabled: true }],
     },
     imageClips: [
-      { id: "photo", url: "http://fixture/photo.png", startUs: 1_000_000, durationUs: 3_000_000, trackIndex: 1 },
+      { id: "photo", url: "http://fixture/media/photo-token.jpeg", startUs: 1_000_000, durationUs: 3_000_000, trackIndex: 1 },
     ],
     textClips: [],
     audioClips: [],
@@ -1024,7 +1032,7 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   assert.deepEqual(videos.map((video) => video.removed), [true, true]);
   assert.equal(renderer.video, null);
   await new Promise(setImmediate);
-  assert.deepEqual(unloadedAssets, ["http://fixture/photo.png", "http://fixture/photo.png"]);
+  assert.deepEqual(unloadedAssets, ["http://fixture/media/photo-token.jpeg", "http://fixture/media/photo-token.jpeg"]);
 
   const photoComposition = (id) => ({
     width: 640,
@@ -1034,7 +1042,7 @@ test("a seek renders simultaneous videos as separate layers", async () => {
     fpsDen: 1,
     videoClips: [],
     imageClips: [
-      { id, url: "http://fixture/photo.png", startUs: 0, durationUs: 6_000_000, trackIndex: 1 },
+      { id, url: "http://fixture/media/photo-token.jpeg", startUs: 0, durationUs: 6_000_000, trackIndex: 1 },
     ],
     clipEffects: {
       [id]: [{ id: "grayscale", kind: "grayscale", intensity: 1, enabled: true }],
@@ -1078,8 +1086,8 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   renderer.setComposition({
     ...photoComposition("photo-shared-a"),
     imageClips: [
-      { id: "photo-shared-a", url: "http://fixture/photo.png", startUs: 0, durationUs: 6_000_000, trackIndex: 1 },
-      { id: "photo-shared-b", url: "http://fixture/photo.png", startUs: 0, durationUs: 6_000_000, trackIndex: 2 },
+      { id: "photo-shared-a", url: "http://fixture/media/photo-token.jpeg", startUs: 0, durationUs: 6_000_000, trackIndex: 1 },
+      { id: "photo-shared-b", url: "http://fixture/media/photo-token.jpeg", startUs: 0, durationUs: 6_000_000, trackIndex: 2 },
     ],
     clipEffects: {},
   });
@@ -1101,7 +1109,38 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   await new Promise(setImmediate);
   assert.equal(imageLoadCount, loadsBeforeOverlappingClears + 2);
   assert.equal(unloadedAssets.length, unloadedBeforeOverlappingClears + 1);
+  assert.ok(imageLoadRequests.every((asset) =>
+    typeof asset === "string" && /\.(?:jpe?g|png|webp)$/i.test(asset),
+  ));
   assert.equal(errors.length, 0);
+
+  renderer.setComposition(photoComposition("photo-retry"));
+  const loadsBeforeRetry = imageLoadCount;
+  failNextImageLoad = true;
+  await renderer.preview(2_000_000, true);
+  assert.equal(errors.length, 1);
+  await new Promise(setImmediate);
+  await renderer.preview(2_000_000, true);
+  assert.equal(imageLoadCount, loadsBeforeRetry + 1);
+  assert.equal(errors.length, 1);
+
+  const supportedImageUrls = ["jpg", "jpeg", "png", "webp"].map((extension) =>
+    `http://fixture/media/${extension}-photo.${extension}`,
+  );
+  renderer.setComposition({
+    ...photoComposition("supported-image-formats"),
+    clipEffects: {},
+    imageClips: supportedImageUrls.map((url, index) => ({
+      id: `supported-image-${index}`,
+      url,
+      startUs: 0,
+      durationUs: 6_000_000,
+      trackIndex: index,
+    })),
+  });
+  await renderer.preview(2_000_000, true);
+  assert.deepEqual(imageLoadRequests.slice(-4).sort(), [...supportedImageUrls].sort());
+  assert.equal(errors.length, 1);
   renderer.destroy();
 });
 

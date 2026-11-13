@@ -1,6 +1,8 @@
 # Mémoire opérationnelle du projet
 
-- 2026-11-12 — [Lecteur Studio figé sur une image](2026-11-12/studio-preview-texture-lifecycle.md) : files Pixi et compteur de libérations par URL, portée des effets corrigée, scripts servis avec revalidation; 35 tests JavaScript, le test natif de route et le build debug passent. La pile CEF manque, donc la cause exacte du TypeError reste à confirmer; lecture réelle WebView2 à vérifier.
+- 2026-11-13 — [Rang d’usage d’HyperFrames et Pixi](2026-11-13/hyperframes-pixijs-same-usage-rank.md) : HyperFrames a une importance au moins égale à PixiJS et occupe le même rang d’utilisation; la combinaison de référence est **HyperFrames + PixiJS 8 + WebGL 2 + WebCodecs**. L’ancienne formulation qui plaçait HyperFrames en alternative est corrigée dans la consigne propriétaire.
+
+- 2026-11-12, correction étendue le 13 — [Lecteur Studio figé sur une image](2026-11-12/studio-preview-texture-lifecycle.md) : URL média suffixée et vérifiée, parseur Pixi automatiquement choisi, jeton brut conservé lors de l’élagage. Une table unique alimente filtre d’import, MIME et codecs pour JPG/JPEG/PNG/WebP. 35 tests JavaScript, 8 tests Rust ciblés et build debug passent; 3 échecs hors lecteur dans la suite Rust plus large. Pas de session live pour rejouer WebView2.
 
 - 2026-11-12 — [Contrat local de résultats audio dans Studio](2026-11-12/studio-audio-local-result-contract.md) : narration duo, reçu vérifié dans Sources, écoute complète, validation liée au montage et insertion distincte; ancien lecteur web désactivé. Le master Chevaline existant est rattaché au projet sans régénération ni insertion. Compilation native à vérifier.
 

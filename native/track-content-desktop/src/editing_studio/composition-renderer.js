@@ -927,8 +927,13 @@
         record = null;
       }
       if (!record) {
+        record = { url: clip.url, promise: null };
+        const currentRecord = record;
         const promise = serializeImageAssetOperation(clip.url, () => PIXI.Assets.load(clip.url)).then((texture) => {
-          if (!texture || texture.destroyed || !texture.source || texture.source.destroyed) {
+          if (!texture) {
+            throw new Error(`Pixi n’a fourni aucune texture image pour le clip ${clip.id}.`);
+          }
+          if (texture.destroyed || !texture.source || texture.source.destroyed) {
             throw new Error(`L’image du clip ${clip.id} n’a pas fourni de texture utilisable.`);
           }
           const sprite = new PIXI.Sprite(texture);
@@ -938,7 +943,20 @@
           stage.addChild(sprite);
           return { sprite, texture };
         });
-        record = { url: clip.url, promise };
+        record.promise = promise.catch((error) => {
+          if (imageSprites.get(clip.id) === currentRecord) {
+            imageSprites.delete(clip.id);
+            const key = imageAssetOperationKey(clip.url);
+            serializeImageAssetOperation(clip.url, async () => {
+              const stillUsed = [...imageSprites.values()].some((activeRecord) =>
+                imageAssetOperationKey(activeRecord.url) === key,
+              );
+              const pendingReleases = pendingImageReleases.get(key) || 0;
+              if (!stillUsed && pendingReleases === 0) await PIXI.Assets.unload?.(clip.url);
+            }).catch(() => {});
+          }
+          throw error;
+        });
         imageSprites.set(clip.id, record);
       }
       const loaded = await record.promise;

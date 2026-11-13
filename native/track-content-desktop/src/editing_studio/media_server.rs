@@ -123,7 +123,7 @@ impl MediaServer {
     }
 
     pub fn media_url(&self, token: &str) -> String {
-        format!("http://{}/media/{}", self.address, token)
+        registered_media_url(self.address, &self.media, token)
     }
 
     pub fn clear_media(&self) {
@@ -214,7 +214,35 @@ impl MediaRegistrationHandle {
     }
 
     pub fn media_url(&self, token: &str) -> String {
-        format!("http://{}/media/{}", self.address, token)
+        registered_media_url(self.address, &self.media, token)
+    }
+}
+
+fn registered_media_url(
+    address: SocketAddr,
+    media: &Mutex<HashMap<String, RegisteredMedia>>,
+    token: &str,
+) -> String {
+    let extension = media.lock().ok().and_then(|entries| {
+        entries.get(token).and_then(|registered| {
+            if registered.content_type == "application/octet-stream" {
+                return None;
+            }
+            registered
+                .path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .filter(|extension| {
+                    !extension.is_empty()
+                        && extension.len() <= 16
+                        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                })
+                .map(str::to_ascii_lowercase)
+        })
+    });
+    match extension {
+        Some(extension) => format!("http://{address}/media/{token}.{extension}"),
+        None => format!("http://{address}/media/{token}"),
     }
 }
 
@@ -343,11 +371,28 @@ fn serve_request(
         }
         return;
     }
-    let Some(token) = target.strip_prefix("/media/") else {
+    let Some(media_path) = target.strip_prefix("/media/") else {
         respond_empty(stream, 404, "Not Found");
         return;
     };
-    if token.contains('/') || token.contains('?') || token.contains('#') {
+    let (token, requested_extension) = match media_path.rsplit_once('.') {
+        Some((token, extension)) if !token.is_empty() && !extension.is_empty() => {
+            (token, Some(extension))
+        }
+        Some(_) => {
+            respond_empty(stream, 404, "Not Found");
+            return;
+        }
+        None => (media_path, None),
+    };
+    if token.contains('/')
+        || token.contains('.')
+        || token.contains('?')
+        || token.contains('#')
+        || requested_extension.is_some_and(|extension| {
+            extension.len() > 16 || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+    {
         respond_empty(stream, 404, "Not Found");
         return;
     }
@@ -359,6 +404,18 @@ fn serve_request(
         respond_empty(stream, 404, "Not Found");
         return;
     };
+    if let Some(extension) = requested_extension {
+        let registered_extension = registered
+            .path
+            .extension()
+            .and_then(|extension| extension.to_str());
+        if !registered_extension.is_some_and(|registered_extension| {
+            registered_extension.eq_ignore_ascii_case(extension)
+        }) {
+            respond_empty(stream, 404, "Not Found");
+            return;
+        }
+    }
     if !registered.path.starts_with(root) {
         respond_empty(stream, 410, "Gone");
         return;
@@ -488,17 +545,57 @@ fn receive_frame_capture(
     respond_empty(stream, 204, "No Content");
 }
 
+// Keep import validation, the file picker, MIME and FFprobe codecs coupled here.
+#[derive(Clone, Copy)]
+pub(super) struct ImageMediaFormat {
+    pub(super) extensions: &'static [&'static str],
+    pub(super) content_type: &'static str,
+    pub(super) ffprobe_codecs: &'static [&'static str],
+}
+
+const IMAGE_MEDIA_FORMATS: &[ImageMediaFormat] = &[
+    ImageMediaFormat {
+        extensions: &["jpg", "jpeg"],
+        content_type: "image/jpeg",
+        ffprobe_codecs: &["mjpeg"],
+    },
+    ImageMediaFormat {
+        extensions: &["png"],
+        content_type: "image/png",
+        ffprobe_codecs: &["png"],
+    },
+    ImageMediaFormat {
+        extensions: &["webp"],
+        content_type: "image/webp",
+        ffprobe_codecs: &["webp"],
+    },
+];
+
+pub(super) fn image_media_format(extension: &str) -> Option<&'static ImageMediaFormat> {
+    IMAGE_MEDIA_FORMATS.iter().find(|format| {
+        format
+            .extensions
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+    })
+}
+
+pub(super) fn supported_image_extensions() -> Vec<&'static str> {
+    IMAGE_MEDIA_FORMATS
+        .iter()
+        .flat_map(|format| format.extensions.iter().copied())
+        .collect()
+}
+
 fn media_content_type(path: &Path) -> &'static str {
-    match path
+    let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
+        .unwrap_or_default();
+    if let Some(image_format) = image_media_format(extension) {
+        return image_format.content_type;
+    }
+    match extension.to_ascii_lowercase().as_str() {
         "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
         "aac" => "audio/aac",
@@ -596,6 +693,69 @@ mod tests {
         assert!(response.ends_with("0123"));
         drop(server);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn loopback_media_server_preserves_and_validates_supported_image_extensions() {
+        let root = std::env::temp_dir().join(format!(
+            "studio-image-extension-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).expect("create temporary media root");
+        let server = MediaServer::start(&root).expect("start local media server");
+        assert_eq!(
+            super::supported_image_extensions(),
+            vec!["jpg", "jpeg", "png", "webp"]
+        );
+
+        for (source_extension, url_extension, content_type) in [
+            ("JPG", "jpg", "image/jpeg"),
+            ("jpeg", "jpeg", "image/jpeg"),
+            ("PNG", "png", "image/png"),
+            ("WebP", "webp", "image/webp"),
+        ] {
+            let path = root.join(format!("image.{source_extension}"));
+            fs::write(&path, b"image-bytes").expect("write image fixture");
+            let token = server
+                .register(&path, &super::hash_file(&path).expect("hash image fixture"))
+                .expect("register image fixture");
+            let url = server.media_url(&token);
+            assert_eq!(
+                url,
+                format!("http://{}/media/{token}.{url_extension}", server.address)
+            );
+
+            let response = get_response(&server, &format!("/media/{token}.{url_extension}"));
+            assert!(response.starts_with("HTTP/1.1 200 OK"));
+            assert!(response.contains(&format!("Content-Type: {content_type}\r\n")));
+            assert!(response.ends_with("image-bytes"));
+
+            let legacy_response = get_response(&server, &format!("/media/{token}"));
+            assert!(legacy_response.starts_with("HTTP/1.1 200 OK"));
+
+            let mismatched_extension = if url_extension == "png" { "jpg" } else { "png" };
+            let mismatch_response =
+                get_response(&server, &format!("/media/{token}.{mismatched_extension}"));
+            assert!(mismatch_response.starts_with("HTTP/1.1 404 Not Found"));
+        }
+
+        drop(server);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn get_response(server: &MediaServer, path: &str) -> String {
+        let mut stream = TcpStream::connect_timeout(&server.address, Duration::from_secs(2))
+            .expect("connect to loopback media server");
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .expect("write media request");
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .expect("read media response");
+        response
     }
 
     #[test]

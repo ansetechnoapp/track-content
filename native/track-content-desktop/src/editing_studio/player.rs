@@ -559,9 +559,7 @@ impl Player {
                 .iter()
                 .flat_map(|cached| cached.asset_urls.values()),
         ) {
-            if let Some((_, token)) = url.rsplit_once("/media/")
-                && !token.is_empty()
-            {
+            if let Some(token) = composition_media_token(url) {
                 retained_tokens.insert(token.to_owned());
             }
         }
@@ -878,6 +876,20 @@ impl Player {
     }
 }
 
+fn composition_media_token(url: &str) -> Option<&str> {
+    let media_path = url.rsplit_once("/media/")?.1;
+    let media_path = media_path.split(['?', '#']).next().unwrap_or_default();
+    if let Some((token, extension)) = media_path.rsplit_once('.')
+        && !token.is_empty()
+        && !extension.is_empty()
+        && extension.len() <= 16
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Some(token);
+    }
+    (!media_path.is_empty()).then_some(media_path)
+}
+
 #[cfg(windows)]
 fn build_retry_delay(attempts: u32) -> Duration {
     Duration::from_millis(250u64 << attempts.saturating_sub(1).min(4))
@@ -951,7 +963,24 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
-    use super::{PlayerEvent, events_for_generation};
+    use super::{PlayerEvent, composition_media_token, events_for_generation};
+
+    #[test]
+    fn composition_media_token_strips_image_extensions_and_keeps_legacy_urls() {
+        assert_eq!(
+            composition_media_token("http://127.0.0.1:4321/media/asset-token.jpg"),
+            Some("asset-token")
+        );
+        assert_eq!(
+            composition_media_token("http://127.0.0.1:4321/media/asset-token.webp?cache=1"),
+            Some("asset-token")
+        );
+        assert_eq!(
+            composition_media_token("http://127.0.0.1:4321/media/legacy-token"),
+            Some("legacy-token")
+        );
+        assert_eq!(composition_media_token("http://127.0.0.1/player"), None);
+    }
 
     #[cfg(windows)]
     #[test]
