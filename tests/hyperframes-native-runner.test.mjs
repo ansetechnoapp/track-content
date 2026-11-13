@@ -59,6 +59,24 @@ test("HyperFrames data root is fixed to the per-user Track Content Desktop libra
   const denied = resolveDesktopDataRoot({ USERPROFILE: userProfile, TRACK_CONTENT_DESKTOP_DATA_DIR: "C:\\Temp\\elsewhere" });
   assert.equal(denied.ready, false);
   assert.match(denied.reason, /partagé/u);
+
+  const worktreeId = "0123456789abcdef";
+  const worktreeRoot = path.join(userProfile, ".track-content", "worktrees", worktreeId, "TrackContent", "Desktop");
+  assert.equal(resolveDesktopDataRoot({
+    USERPROFILE: userProfile,
+    TRACK_WORKTREE_ID: worktreeId,
+    TRACK_CONTENT_DESKTOP_DATA_DIR: worktreeRoot,
+  }).ready, true);
+  assert.equal(resolveDesktopDataRoot({
+    USERPROFILE: userProfile,
+    TRACK_WORKTREE_ID: "fedcba9876543210",
+    TRACK_CONTENT_DESKTOP_DATA_DIR: worktreeRoot,
+  }).ready, false);
+  assert.equal(resolveDesktopDataRoot({
+    USERPROFILE: userProfile,
+    TRACK_WORKTREE_IS_PRIMARY: "0",
+    TRACK_CONTENT_DESKTOP_DATA_DIR: sharedRoot,
+  }).ready, false);
 });
 
 test("packaged HyperFrames resolves its engine, browser and FFmpeg from the runtime tree assembled by the installer", async () => {

@@ -1,6 +1,7 @@
 import { ProductionError } from "../../../domain/production-workflow";
 import { productionFailure } from "../../../server/production-http";
 import { requireRequestUser } from "../../../server/request-user";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
 export const dynamic = "force-dynamic";
 
@@ -9,12 +10,13 @@ async function checkService(id: string, label: string, url: string) {
   const timeout = setTimeout(() => controller.abort(), 4000);
   try {
     const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
-    const body = await response.json().catch(() => null) as { ready?: boolean; activeJobs?: number } | null;
+    const body = await response.json().catch(() => null) as { ready?: boolean; activeJobs?: number; worktreeId?: string | null } | null;
+    const correctWorktree = !process.env.TRACK_WORKTREE_ID || body?.worktreeId === process.env.TRACK_WORKTREE_ID;
     return {
       id,
       label,
-      ready: response.ok && body?.ready === true,
-      detail: response.ok && body?.ready === true ? "Prêt" : "Réponse reçue, contrôle requis",
+      ready: response.ok && body?.ready === true && correctWorktree,
+      detail: !correctWorktree ? "Le service répond depuis un autre worktree" : response.ok && body?.ready === true ? "Prêt" : "Réponse reçue, contrôle requis",
       activeJobs: typeof body?.activeJobs === "number" ? body.activeJobs : 0,
     };
   } catch {
@@ -28,8 +30,8 @@ export async function GET() {
   try {
     await requireRequestUser();
     const services = await Promise.all([
-      checkService("video", "Extraction vidéo · FFmpeg", "http://127.0.0.1:8788/health"),
-      checkService("speech", "Voix et analyse", "http://127.0.0.1:8789/health"),
+      checkService("video", "Extraction vidéo · FFmpeg", localServiceUrl("video", "/health")),
+      checkService("speech", "Voix et analyse", localServiceUrl("speech", "/health")),
     ]);
     return Response.json({
       services,

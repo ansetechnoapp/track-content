@@ -2,8 +2,10 @@
 // it in a hidden native child, before that child can acknowledge its project.
 // Only the initial hidden startup uses a timer; normal animation resumes once
 // the project is settled or the document has been presented.
+const APP_PORT = import.meta.env.VITE_TRACK_APP_PORT || "3100";
+
 export const TOOLS_BACKGROUND_STARTUP_SCRIPT = `(() => {
-  if (location.origin !== 'http://127.0.0.1:3100' || !/^\\/tools\\/?$/.test(location.pathname)) return;
+  if (location.origin !== 'http://127.0.0.1:${APP_PORT}' || !/^\\/tools\\/?$/.test(location.pathname)) return;
   if (window.__trackToolsBackgroundStartup) return;
   window.__trackToolsBackgroundStartup = true;
   const request = window.requestAnimationFrame.bind(window);

@@ -1,8 +1,10 @@
 export const DESKTOP_SESSION_PROTOCOL_VERSION = 1;
 
 export function isLocalDesktopHost(value) {
-  return typeof value === "string"
-    && /^(?:localhost|127\.0\.0\.1):3100$/iu.test(value);
+  const port = Number.parseInt(process.env.TRACK_APP_PORT || "3100", 10);
+  return Number.isInteger(port)
+    && typeof value === "string"
+    && new RegExp(`^(?:localhost|127\\.0\\.0\\.1):${port}$`, "iu").test(value);
 }
 
 export function isCompatibleDesktopSession(value) {
@@ -14,6 +16,7 @@ export function isCompatibleDesktopSession(value) {
       && value.protocol_version === DESKTOP_SESSION_PROTOCOL_VERSION
       && value.environment === "development"
       && value.tools_path === "/tools"
+      && (!process.env.TRACK_WORKTREE_ID || value.worktree_id === process.env.TRACK_WORKTREE_ID)
       && typeof value.instance_id === "string"
       && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value.instance_id)
       && typeof value.owner_key === "string"

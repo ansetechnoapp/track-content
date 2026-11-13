@@ -2,9 +2,10 @@ import { ProductionError } from "../../../domain/production-workflow";
 import { assertSameOriginProductionRequest, productionFailure, readProductionRequestText } from "../../../server/production-http";
 import { requireOwnedContentProductionProject } from "../../../server/owned-content-production-project";
 import { requireRequestUser } from "../../../server/request-user";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
 export const dynamic = "force-dynamic";
-const LOCAL_TOOLS_URL = "http://127.0.0.1:8788/api/tools/artifacts";
+const LOCAL_TOOLS_URL = localServiceUrl("video", "/api/tools/artifacts");
 
 async function proxy(request: Request, owner: string, projectId: string) {
   const target = new URL(LOCAL_TOOLS_URL);

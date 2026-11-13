@@ -17,8 +17,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(windows, test))]
 use std::time::{Duration, Instant};
 
-const TOOLS_URL: &str = "http://127.0.0.1:3100/tools?tool=reuse";
-const TOOLS_SESSION_URL: &str = "http://127.0.0.1:3100/api/desktop/session";
+fn tools_origin() -> String {
+    crate::worktree_runtime::app_origin().unwrap_or_else(|_| "http://127.0.0.1:0".to_owned())
+}
+
+fn tools_url() -> String {
+    format!("{}/tools?tool=reuse", tools_origin())
+}
+
+fn tools_session_url() -> String {
+    format!("{}/api/desktop/session", tools_origin())
+}
 #[cfg(windows)]
 const TOOLS_IPC_BRIDGE_SCRIPT: &str = "(()=>{try{Object.defineProperty(window,'ipc',{configurable:true,value:{postMessage(value){globalThis.trackContentPostMessage(String(value))}}})}catch{}})();";
 #[cfg(any(windows, test))]
@@ -216,12 +225,15 @@ pub fn tools_navigation_url(target: &str) -> Result<url::Url, String> {
 }
 
 fn tools_lifecycle_url(target: &str) -> bool {
+    let Ok(app_port) = crate::worktree_runtime::app_port() else {
+        return false;
+    };
     let Ok(parsed) = url::Url::parse(target) else {
         return false;
     };
     parsed.scheme() == "http"
         && parsed.host_str() == Some("127.0.0.1")
-        && parsed.port_or_known_default() == Some(3100)
+        && parsed.port_or_known_default() == Some(app_port)
         && parsed.username().is_empty()
         && parsed.password().is_none()
         && matches!(parsed.path(), "/tools" | "/tools/")
@@ -240,6 +252,11 @@ fn compatible_tools_session(value: &serde_json::Value) -> Result<(String, String
             == Some(1)
         && value.get("environment").and_then(serde_json::Value::as_str) == Some("development")
         && value.get("tools_path").and_then(serde_json::Value::as_str) == Some("/tools")
+        && crate::worktree_runtime::worktree_id()
+            .as_deref()
+            .is_none_or(|expected| {
+                value.get("worktree_id").and_then(serde_json::Value::as_str) == Some(expected)
+            })
         && value
             .pointer("/persistence/kind")
             .and_then(serde_json::Value::as_str)
@@ -1205,7 +1222,7 @@ impl Workspace {
             {
                 if let Err(error) = host.ensure_ipc_bridge(
                     crate::webview_host::Surface::Tools,
-                    "http://127.0.0.1:3100",
+                    &tools_origin(),
                     TOOLS_IPC_BRIDGE_SCRIPT,
                 ) {
                     self.set_status(StatusSeverity::Error, error);
@@ -1404,8 +1421,9 @@ impl Workspace {
         self.session_log_error = None;
         self.session_log_refreshed_at = None;
         self.session_probe_status = Some("Attente de la réponse /api/desktop/session…".to_owned());
+        let app_port = crate::worktree_runtime::app_port()?.to_string();
         let mut env = vec![
-            ("TRACK_APP_PORT".into(), "3100".into()),
+            ("TRACK_APP_PORT".into(), app_port.into()),
             ("TRACK_DESKTOP_SESSION_ID".into(), session_id.clone().into()),
         ];
         if node.is_file() {
@@ -1502,7 +1520,7 @@ impl Workspace {
                         break;
                     }
                     match client
-                        .get(TOOLS_SESSION_URL)
+                        .get(tools_session_url())
                         .timeout(remaining.min(Duration::from_secs(3)))
                         .send()
                     {
@@ -1590,9 +1608,9 @@ impl Workspace {
                                 stage: "session-probe",
                                 transient: error.is_timeout() || error.is_connect(),
                                 message: if error.is_timeout() {
-                                    "La requête vers 127.0.0.1:3100 a dépassé son délai.".to_owned()
+                                    format!("La requête vers {} a dépassé son délai.", tools_origin())
                                 } else if error.is_connect() {
-                                    "Échec de connexion au serveur local 127.0.0.1:3100.".to_owned()
+                                    format!("Échec de connexion au serveur local {}.", tools_origin())
                                 } else {
                                     format!("Échec de la requête de session locale : {error}")
                                 },
@@ -1706,11 +1724,9 @@ impl Workspace {
                 crate::sites::CefSurfaceEvent::DownloadCompleted { filename, success } => {
                     let path = tools_download_directory()
                         .map(|directory| directory.join(filename).display().to_string());
-                    let _ = self.event_tx.send(BrowserEvent::Download(
-                        TOOLS_URL.to_owned(),
-                        path,
-                        success,
-                    ));
+                    let _ = self
+                        .event_tx
+                        .send(BrowserEvent::Download(tools_url(), path, success));
                 }
                 _ => {}
             }
@@ -2148,8 +2164,9 @@ impl Workspace {
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Result<(), String> {
         self.project_context.invalidate();
+        let fallback_url = tools_url();
         let restore_url = if self.current_url.is_empty() {
-            TOOLS_URL
+            fallback_url.as_str()
         } else {
             self.current_url.as_str()
         };
@@ -2201,9 +2218,15 @@ mod lifecycle_ack_tests {
     };
     use std::time::Instant;
 
-    const ALLOWED_URI: &str = "http://127.0.0.1:3100/tools?tool=reuse";
     const SESSION_ID: &str = "123e4567-e89b-42d3-a456-426614174000";
     const REQUEST_ID: &str = "123e4567-e89b-42d3-b456-426614174001";
+
+    fn allowed_uri() -> String {
+        format!(
+            "{}/tools?tool=reuse",
+            crate::worktree_runtime::app_origin().unwrap()
+        )
+    }
 
     fn valid_message() -> String {
         format!(
@@ -2222,7 +2245,8 @@ mod lifecycle_ack_tests {
 
     #[test]
     fn parses_only_bounded_messages_from_the_allowed_tools_origin() {
-        let parsed = parse_web_lifecycle_message(ALLOWED_URI, &valid_message()).unwrap();
+        let allowed = allowed_uri();
+        let parsed = parse_web_lifecycle_message(&allowed, &valid_message()).unwrap();
         assert_eq!(parsed.schema_version, 1);
         assert_eq!(parsed.session_id, SESSION_ID);
         assert_eq!(parsed.request_id, REQUEST_ID);
@@ -2232,7 +2256,7 @@ mod lifecycle_ack_tests {
 
         let v1_session_message =
             valid_message().replace(SESSION_ID, "123e4567-e89b-12d3-a456-426614174000");
-        assert!(parse_web_lifecycle_message(ALLOWED_URI, &v1_session_message).is_some());
+        assert!(parse_web_lifecycle_message(&allowed, &v1_session_message).is_some());
     }
 
     #[test]
@@ -2255,15 +2279,18 @@ mod lifecycle_ack_tests {
             " ".repeat(MAX_WEB_LIFECYCLE_MESSAGE_BYTES + 1),
         ];
         for body in invalid_bodies {
-            assert!(parse_web_lifecycle_message(ALLOWED_URI, &body).is_none());
+            assert!(parse_web_lifecycle_message(&allowed_uri(), &body).is_none());
         }
 
-        for uri in [
-            "https://127.0.0.1:3100/tools",
-            "http://localhost:3100/tools",
-            "http://127.0.0.1:3101/tools",
-            "http://127.0.0.1:3100/api/desktop/session",
-        ] {
+        let port = crate::worktree_runtime::app_port().unwrap();
+        let other_port = if port == 65535 { port - 1 } else { port + 1 };
+        let invalid_uris = [
+            format!("https://127.0.0.1:{port}/tools"),
+            format!("http://localhost:{port}/tools"),
+            format!("http://127.0.0.1:{other_port}/tools"),
+            format!("http://127.0.0.1:{port}/api/desktop/session"),
+        ];
+        for uri in &invalid_uris {
             assert!(parse_web_lifecycle_message(uri, &valid).is_none(), "{uri}");
         }
     }
@@ -2493,7 +2520,7 @@ mod tests {
     use super::{
         compatible_tools_session, lifecycle_recovery_action_available,
         session_probe_event_is_current, tools_download_name, tools_lifecycle_url,
-        tools_navigation_url, tools_session_http_response_diagnostic,
+        tools_navigation_url, tools_origin, tools_session_http_response_diagnostic,
     };
     use std::path::Path;
 
@@ -2609,9 +2636,10 @@ mod tests {
         assert!(tools_navigation_url("http://127.0.0.1:3101/tools").is_ok());
         assert!(tools_navigation_url("https://example.com/tools").is_ok());
         assert!(!tools_lifecycle_url("https://example.com/tools"));
-        assert!(tools_lifecycle_url(
-            "http://127.0.0.1:3100/tools?tool=reuse"
-        ));
+        assert!(tools_lifecycle_url(&format!(
+            "{}/tools?tool=reuse",
+            tools_origin()
+        )));
         assert!(tools_navigation_url("javascript:alert(1)").is_err());
         assert!(tools_navigation_url("http://user@127.0.0.1:3100/tools").is_err());
     }
@@ -2625,6 +2653,7 @@ mod tests {
             "environment": "development",
             "tools_path": "/tools",
             "instance_id": "123e4567-e89b-42d3-a456-426614174000",
+            "worktree_id": crate::worktree_runtime::worktree_id(),
             "owner_key": "local-dev-user",
             "persistence": {"kind": "cloudflare-d1", "ready": true, "mode": "local-development"}
         });
@@ -2635,6 +2664,11 @@ mod tests {
                 "local-dev-user".to_owned()
             )
         );
+        if crate::worktree_runtime::worktree_id().is_some() {
+            let mut wrong_worktree = value.clone();
+            wrong_worktree["worktree_id"] = serde_json::json!("different-worktree");
+            assert!(compatible_tools_session(&wrong_worktree).is_err());
+        }
         let mut invalid = value.clone();
         invalid["persistence"]["ready"] = serde_json::json!(false);
         assert!(compatible_tools_session(&invalid).is_err());

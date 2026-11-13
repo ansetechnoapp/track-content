@@ -10,6 +10,9 @@ import { readProjectRegistryAudit } from "./project-registry-audit-service.mjs";
 import { verifyCoordinatorProof } from "./project-coordinator-proof.mjs";
 import { isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
 
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
+
+initializeWorktreeRuntime();
 const PORT = Number(process.env.PROJECT_DOSSIER_PORT || 8790);
 const PROJECT_ROOT = path.resolve(process.cwd(), "project");
 const DOSSIER_ID = /^\d{8,}$/;
@@ -210,7 +213,7 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://127.0.0.1:${PORT}`);
     if (request.method === "GET" && url.pathname === "/health") {
-      json(response, request, 200, { service: "project-dossier-v1", ready: true, capabilities: ["registry.audit.v1", "registry.create.v1"] });
+      json(response, request, 200, { service: "project-dossier-v1", worktreeId: process.env.TRACK_WORKTREE_ID || null, ready: true, capabilities: ["registry.audit.v1", "registry.create.v1"] });
       return;
     }
     if (request.method === "GET" && url.pathname === "/registry/audit") {

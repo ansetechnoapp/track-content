@@ -11,12 +11,13 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 - Ne jamais ajouter de carte bancaire à un service.
 - Si un service demande un paiement, arrêter l’opération et choisir une solution gratuite vérifiée.
 
-### Dossier de travail unique
+### Worktrees Git — dérogation temporaire
 
-- L’utilisation et la création de worktrees Git locaux sont interdites sur ce projet.
-- Toutes les interventions des agents, y compris les modifications et les validations, doivent se faire dans le dossier existant `C:\Users\kevin\Allproject\track_content`.
-- Ne pas dupliquer un dossier du projet pour créer un second espace de travail, de développement ou de test. Cette interdiction couvre aussi les clones locaux, copies du dépôt, miroirs et snapshots complets utilisés comme espaces de travail temporaires; ils ne doivent pas servir à contourner l’interdiction des worktrees.
-- Une contrainte d’isolation doit être résolue dans le dossier courant, avec les verrous et l’ordonnanceur partagés lorsque nécessaire. Si elle ne peut pas être satisfaite sans duplication, signaler précisément le blocage au lieu de créer un autre dossier de travail.
+- À la demande de l’utilisateur du 13 novembre 2026, l’interdiction d’utiliser ou de créer des worktrees Git locaux est suspendue jusqu’à nouvel ordre. Utiliser le worktree indiqué pour la tâche; ne pas remplacer cette méthode par des clones ou copies complets du dépôt.
+- Chaque worktree conserve ses fichiers suivis et son état Wrangler/D1 local. Les ports sont définis explicitement et modifiables dans le `.env` à la racine de chaque worktree : `TRACK_APP_PORT`, `TRACK_VIDEO_PORT`, `TRACK_SPEECH_PORT`, `PROJECT_DOSSIER_PORT` et `TRACK_HYPERFRAMES_PORT_OFFSET`. Le worktree principal garde les valeurs historiques. Pour un worktree secondaire, copier `.env.example` vers `.env` puis renseigner ces cinq valeurs. Les offsets HyperFrames permis sont `0`, `10000`, `20000`, `30000` et `40000`; les ports sont distincts entre services et entre worktrees. Aucun port libre ou suivant n’est choisi automatiquement.
+- Un conflit avec un autre processus ou worktree bloque le démarrage sans arrêter ni réutiliser le processus étranger. L’origine `/tools` suit `TRACK_APP_PORT`; le profil Desktop et les données locales sont isolés par worktree pour séparer IndexedDB, localStorage, sessions et fichiers locaux.
+- Les tâches lourdes de toutes les copies du dépôt partagent le scheduler du worktree principal (`work/resource-scheduler`), afin que les verrous CapCut et les budgets de ressources restent communs.
+- Les worktrees donnent des copies de travail distinctes de `project/`; ne pas considérer une modification non fusionnée d’une copie comme publiée ou synchronisée dans les autres worktrees.
 
 ### Chemins canoniques du contenu
 

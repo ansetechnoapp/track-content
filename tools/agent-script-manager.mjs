@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 import {
   buildAgentScriptCommandPlan,
   getAgentScript,
@@ -17,7 +18,8 @@ import {
 import { startAgentScriptWorker } from "./agent-script-worker-client.mjs";
 import { recoverAgentRunSnapshot } from "./agent-run-recovery.mjs";
 
-const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
+initializeWorktreeRuntime();
+const DESKTOP_SESSION_URL = `${process.env.TRACK_APP_URL || `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}`}/api/desktop/session`;
 
 async function resolveRunContext() {
   try {

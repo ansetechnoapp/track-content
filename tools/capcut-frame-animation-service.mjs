@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
+import { localServiceUrl } from "./local-service-urls.mjs";
 import ffmpegStatic from "ffmpeg-static";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
@@ -257,7 +258,7 @@ async function extractFrame(media, capture, outputPath, report) {
   if (!await fileReadable(outputPath)) throw new Error(`FFmpeg n'a produit aucune image pour ${media.name}.`);
 }
 
-function captureUrl(sessionId, frameId) { return `http://127.0.0.1:8789/api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}/frames/${encodeURIComponent(frameId)}`; }
+function captureUrl(sessionId, frameId) { return localServiceUrl("speech", `/api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}/frames/${encodeURIComponent(frameId)}`); }
 
 async function persistFrameAnimationSession(session) {
   await writeFile(path.join(session.directory, "session.json"), JSON.stringify(session, null, 2), "utf8");
@@ -482,7 +483,7 @@ async function renderFrameAnimationJob(render, session, selectedCaptures) {
       const outputPath = path.join(render.directory, fileName);
       const mediaId = session.mode === "batch" ? session.mediaIds[index] : captures[0]?.mediaId || session.mediaIds[0];
       await renderOutput(session, captures, outputPath, `output-${index}`, mediaId);
-      const outputUrl = `http://127.0.0.1:8789/api/capcut/frame-animation/renders/${encodeURIComponent(render.renderId)}/output?file=${encodeURIComponent(fileName)}`;
+      const outputUrl = `${localServiceUrl("speech", `/api/capcut/frame-animation/renders/${encodeURIComponent(render.renderId)}/output`)}?file=${encodeURIComponent(fileName)}`;
       render.outputs.push({ mediaId, fileName, duration: session.duration, previewUrl: outputUrl, downloadUrl: outputUrl });
       render.progress = (index + 1) / groups.length;
       await persistFrameAnimationRender(render);

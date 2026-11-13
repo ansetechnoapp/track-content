@@ -13,12 +13,16 @@ import { ensureProjectServices } from "./project-services.mjs";
 import { issueCoordinatorProof } from "./project-coordinator-proof.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { desktopDataRoot, desktopNodeExecutable } from "./desktop-data-root.mjs";
+import { localServiceOrigin } from "./local-service-urls.mjs";
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
+
+initializeWorktreeRuntime();
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DOSSIERS = path.join(ROOT, "project");
 const OPERATIONS = path.join(ROOT, "work", "project-dossier-operations");
 const DEFAULT_APP_URL = process.env.TRACK_APP_URL || "http://localhost:3100";
-const CAPCUT_URL = "http://127.0.0.1:8789";
+const CAPCUT_URL = localServiceOrigin("speech");
 const PROJECT_REGISTRY_WRITE_RESOURCES = {
   profile: "write",
   memoryMiB: 512,

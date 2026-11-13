@@ -74,6 +74,9 @@ import {
 import { applyAudacityRunToCapcut } from "./audacity-capcut-apply.mjs";
 import { bindSpeechJobOwner, speechJobBelongsTo } from "./speech-job-ownership.mjs";
 
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
+
+initializeWorktreeRuntime();
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
 const MAX_VOICE_INPUT_BYTES = 100 * 1024 * 1024;
@@ -552,7 +555,7 @@ async function audioPipelineStatus(request) {
   assertNativePipelineAuthorization(request);
   await hydrateAudacityPipeline({ startWatcher: false });
   const projectId = requestUrl(request).searchParams.get("projectId") || "";
-  return Response.json(pipelineStatus(projectId));
+  return Response.json({ ...pipelineStatus(projectId), worktreeId: process.env.TRACK_WORKTREE_ID || null });
 }
 
 async function audioPipelineEvents(request) {
@@ -644,6 +647,7 @@ async function audioPipelineRun(runId, request) {
 function liveness() {
   return Response.json({
     service: "speech-removal",
+    worktreeId: process.env.TRACK_WORKTREE_ID || null,
     processReady: true,
     capabilities: ["capcut.project-inventory.v1"],
   }, { headers: { "Cache-Control": "no-store" } });
@@ -668,7 +672,7 @@ async function health() {
         ? "Le moteur local est prêt avec Whisper et Silero VAD ; inaSpeechSegmenter sera utilisé dès que son environnement CPU sera disponible."
         : "Le moteur local est prêt avec Whisper, mais Silero VAD et inaSpeechSegmenter sont à configurer.";
   const responseStatus = status.ready && ffmpegReady ? 200 : 503;
-  const body = JSON.stringify({ service: "speech-removal", ffmpeg: ffmpegReady, optionalTools: optionalToolStatus(), analysisVersion: SPEECH_ANALYSIS_VERSION, ...status, message });
+  const body = JSON.stringify({ service: "speech-removal", worktreeId: process.env.TRACK_WORKTREE_ID || null, ffmpeg: ffmpegReady, optionalTools: optionalToolStatus(), analysisVersion: SPEECH_ANALYSIS_VERSION, ...status, message });
   healthCache = { expiresAt: Date.now() + 5000, status: responseStatus, body };
   return new Response(body, { status: responseStatus, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 }

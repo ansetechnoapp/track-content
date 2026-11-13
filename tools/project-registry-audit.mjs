@@ -2,7 +2,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
+import { localServiceUrl } from "./local-service-urls.mjs";
 import { fileURLToPath } from "node:url";
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
 import { defaultCapcutRoots, normalizePath } from "./capcut-project-service.mjs";
@@ -12,6 +14,8 @@ import {
   readProjectRegistryApi,
   validateCapcutInventoryResponse,
 } from "./project-registry-audit-api.mjs";
+
+initializeWorktreeRuntime();
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE_PROJECTS = path.join(ROOT, "project");
@@ -23,8 +27,8 @@ if (parsedAppUrl.protocol !== "http:" || !new Set(["localhost", "127.0.0.1", "[:
 const APP_URL = parsedAppUrl.origin;
 const WEB_SESSION_URL = new URL("/api/desktop/session", APP_URL).toString();
 const STUDIO_URL = new URL("/api/content-production/projects?includeArchived=true", APP_URL).toString();
-const CAPCUT_URL = "http://127.0.0.1:8789/api/capcut/control/projects";
-const CAPCUT_HEALTH_URL = "http://127.0.0.1:8789/health/liveness";
+const CAPCUT_URL = localServiceUrl("speech", "/api/capcut/control/projects");
+const CAPCUT_HEALTH_URL = localServiceUrl("speech", "/health/liveness");
 const args = process.argv.slice(2);
 const jsonOutput = args.includes("--json");
 if (args.some((argument) => argument !== "--json")) {

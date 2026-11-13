@@ -20,6 +20,9 @@ import { handleMotionMedia } from "./motion-media-service.mjs";
 import { withResourceLease } from "./resource-scheduler.mjs";
 import { readVideoMultipart } from "./stream-multipart-video.mjs";
 
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
+
+initializeWorktreeRuntime();
 const PORT = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const ALLOWED_DURATIONS = new Set([15, 30, 45, 60]);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
@@ -268,7 +271,7 @@ const server = createServer(async (request, response) => {
       healthCache = {
         expiresAt: Date.now() + 5000,
         status: ffmpegReady ? 200 : 503,
-        body: JSON.stringify({ service: "video-render", ready: ffmpegReady, output: { width: OUTPUT_WIDTH, height: OUTPUT_HEIGHT, fps: 30 }, activeJobs }),
+        body: JSON.stringify({ service: "video-render", worktreeId: process.env.TRACK_WORKTREE_ID || null, ready: ffmpegReady, output: { width: OUTPUT_WIDTH, height: OUTPUT_HEIGHT, fps: 30 }, activeJobs }),
       };
     }
     const result = addCorsHeaders(new Response(healthCache.body, { status: healthCache.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), request.headers.origin);

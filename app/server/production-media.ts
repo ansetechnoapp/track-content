@@ -1,4 +1,5 @@
 import { ProductionError } from "../domain/production-workflow";
+import { localServiceUrl } from "./local-service-urls";
 export async function localMedia(
   request: Request,
   owner: string,
@@ -20,7 +21,7 @@ export async function localMedia(
   let response: Response;
   try {
     response = await fetch(
-      `http://127.0.0.1:8788/api/production-media/${encodeURIComponent(projectId)}/${operation}`,
+      localServiceUrl("video", `/api/production-media/${encodeURIComponent(projectId)}/${operation}`),
       { ...init, headers },
     );
   } catch {

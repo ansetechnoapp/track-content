@@ -1,12 +1,90 @@
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(process.env.TRACK_RESOURCE_SCHEDULER_DIR
-  || (process.env.TRACK_CONTENT_DESKTOP_DATA_DIR ? path.join(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR, "resource-scheduler") : fileURLToPath(new URL("../work/resource-scheduler", import.meta.url))));
+const REPOSITORY_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+
+function primaryWorktreeRoot() {
+  try {
+    const output = execFileSync("git", ["-C", REPOSITORY_ROOT, "worktree", "list", "--porcelain"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const entries = [];
+    let entry = null;
+    for (const line of output.split(/\r?\n/u)) {
+      if (line.startsWith("worktree ")) {
+        if (entry) entries.push(entry);
+        entry = { root: line.slice("worktree ".length), prunable: false };
+      } else if (entry && line.startsWith("prunable ")) {
+        entry.prunable = true;
+      }
+    }
+    if (entry) entries.push(entry);
+    const primary = entries.find((candidate) => !candidate.prunable && existsSync(candidate.root));
+    return primary ? primary.root : null;
+  } catch {
+    return null;
+  }
+}
+
+function currentWorktreeRoot() {
+  try {
+    return execFileSync("git", ["-C", REPOSITORY_ROOT, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return REPOSITORY_ROOT;
+  }
+}
+
+function rootEnvValue(root, key) {
+  try {
+    const contents = readFileSync(path.join(root, ".env"), "utf8").replace(/^\uFEFF/u, "");
+    for (const line of contents.split(/\r?\n/u)) {
+      const match = line.trim().match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u);
+      if (!match || match[1] !== key) continue;
+      let value = match[2].trim();
+      if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      } else {
+        value = value.replace(/\s+#.*$/u, "").trim();
+      }
+      return value || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const PRIMARY_WORKTREE_ROOT = primaryWorktreeRoot();
+const CURRENT_WORKTREE_ROOT = currentWorktreeRoot();
+const schedulerOwnerRoot = PRIMARY_WORKTREE_ROOT || CURRENT_WORKTREE_ROOT;
+const primaryWorktreeIsCurrent = !PRIMARY_WORKTREE_ROOT
+  || (process.platform === "win32"
+    ? path.resolve(CURRENT_WORKTREE_ROOT).toLowerCase() === path.resolve(PRIMARY_WORKTREE_ROOT).toLowerCase()
+    : path.resolve(CURRENT_WORKTREE_ROOT) === path.resolve(PRIMARY_WORKTREE_ROOT));
+const configuredSchedulerRoot = rootEnvValue(schedulerOwnerRoot, "TRACK_RESOURCE_SCHEDULER_DIR")
+  || (primaryWorktreeIsCurrent ? process.env.TRACK_RESOURCE_SCHEDULER_DIR : null);
+const DEFAULT_SCHEDULER_ROOT = PRIMARY_WORKTREE_ROOT
+  ? path.join(PRIMARY_WORKTREE_ROOT, "work", "resource-scheduler")
+  : process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
+    ? path.join(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR, "resource-scheduler")
+    : path.join(REPOSITORY_ROOT, "work/resource-scheduler");
+const ROOT = path.resolve(
+  configuredSchedulerRoot
+    ? path.isAbsolute(configuredSchedulerRoot)
+      ? configuredSchedulerRoot
+      : path.join(PRIMARY_WORKTREE_ROOT || REPOSITORY_ROOT, configuredSchedulerRoot)
+    : DEFAULT_SCHEDULER_ROOT,
+);
 const LEASES = path.join(ROOT, "leases");
 const MUTEX = path.join(ROOT, "scheduler.lock");
 const MiB = 1024 * 1024;

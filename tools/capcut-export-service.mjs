@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { localServiceUrl } from "./local-service-urls.mjs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -1339,7 +1340,7 @@ function publicJob(job) {
     attemptCount: job.attemptCount || 0,
     correctionsApplied: Array.isArray(job.correctionsApplied) ? job.correctionsApplied : [],
     audit: job.audit || null,
-    downloadUrl: job.status === "completed" ? `http://127.0.0.1:8789/api/capcut/export/jobs/${encodeURIComponent(job.jobId)}/file` : "",
+    downloadUrl: job.status === "completed" ? localServiceUrl("speech", `/api/capcut/export/jobs/${encodeURIComponent(job.jobId)}/file`) : "",
   };
 }
 

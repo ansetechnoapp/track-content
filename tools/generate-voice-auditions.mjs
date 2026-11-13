@@ -2,13 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { localServiceUrl, localServiceOrigin, localAppUrl } from "./local-service-urls.mjs";
 import { countTtsWords } from "./tts-text-audit.mjs";
 import { TTS_DEFAULT_VOICE_KEY, TTS_FORBIDDEN_VOICE_KEYS, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
-const SPEECH_SERVER = "http://127.0.0.1:8789";
-const ARTIFACT_SERVER = "http://127.0.0.1:8788/api/tools/artifacts";
-const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
+const SPEECH_SERVER = localServiceOrigin("speech");
+const SPEECH_PORT = new URL(SPEECH_SERVER).port;
+const ARTIFACT_SERVER = localServiceUrl("video", "/api/tools/artifacts");
+const DESKTOP_SESSION_URL = localAppUrl("/api/desktop/session");
 const MAX_SAMPLE_CHARACTERS = 20_000;
 const VOICES = [...TTS_VOICE_KEYS].filter((v) => !TTS_FORBIDDEN_VOICE_KEYS?.has(v));
 const PROFILES = {
@@ -142,7 +144,7 @@ async function main() {
     || health.supportsAuditionPartialTiming !== true
     || health.engine !== "edge-tts"
     || health.supportsEngineIdentity !== true) {
-    throw new Error("Le service vocal est ancien, ne confirme pas Edge TTS ou ne prend pas en charge les auditions. Redémarrez le service TTS sur le port 8789 avant de relancer.");
+    throw new Error(`Le service vocal est ancien, ne confirme pas Edge TTS ou ne prend pas en charge les auditions. Redémarrez le service TTS sur le port ${SPEECH_PORT} avant de relancer.`);
   }
   if (!Array.isArray(artifactIndex.artifacts)) throw new Error("Le centre d’artefacts `/tools` n’a pas renvoyé son inventaire attendu.");
 

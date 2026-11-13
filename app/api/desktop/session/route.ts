@@ -76,6 +76,7 @@ export async function GET(request: Request) {
     environment: "development",
     tools_path: "/tools",
     instance_id: process.env.TRACK_DESKTOP_SESSION_ID || sessionInstanceId,
+    worktree_id: process.env.TRACK_WORKTREE_ID || null,
     owner_key: user.userId,
     persistence: { kind: "cloudflare-d1", ready: true, mode: "local-development" },
   }, { headers: { "Cache-Control": "no-store" } });

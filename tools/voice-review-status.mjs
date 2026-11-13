@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
-const ARTIFACT_SERVER = "http://127.0.0.1:8788/api/tools/artifacts";
-const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
+import { localServiceUrl, localAppUrl } from "./local-service-urls.mjs";
+
+const ARTIFACT_SERVER = localServiceUrl("video", "/api/tools/artifacts");
+const DESKTOP_SESSION_URL = localAppUrl("/api/desktop/session");
 
 function argsFrom(argv) {
   const values = new Map();

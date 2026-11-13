@@ -46,6 +46,7 @@ mod ui_theme;
 mod webview_host;
 mod work_panel;
 mod worker;
+mod worktree_runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentCliErrorKind {

@@ -7,6 +7,7 @@ import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
 import { withResourceLease } from "./resource-scheduler.mjs";
 import { ensureProjectServices } from "./project-services.mjs";
+import { localAppUrl } from "./local-service-urls.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -38,7 +39,7 @@ async function reconcile({ folderId, expectedTitle, title, apply }) {
   const projectId = value("- Identifiant Studio");
   const draftId = value("- Identifiant CapCut");
   if (value("- Titre exact du projet") !== title || !projectId || !draftId) throw new Error("La correction doit garder l’identité et le titre canonique déjà confirmés.");
-  const response = await fetch("http://127.0.0.1:3100/api/content-production/projects?includeArchived=true", { signal: AbortSignal.timeout(20000) });
+  const response = await fetch(localAppUrl("/api/content-production/projects?includeArchived=true"), { signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new Error("Studio/D1 non vérifié.");
   const studio = (await response.json()).projects.filter(project => project.projectId === projectId);
   if (studio.length !== 1 || studio[0].title !== title || studio[0].capcutDrafts?.length !== 1 || studio[0].capcutDrafts[0].draftId !== draftId) throw new Error("Studio/D1 ne confirme pas cette identité exacte.");

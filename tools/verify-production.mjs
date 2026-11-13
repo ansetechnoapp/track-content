@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import ffmpeg from "ffmpeg-static";
 import { makeDefaultProductionProject } from "../app/domain/content-production.ts";
+import { localServiceUrl } from "./local-service-urls.mjs";
 import { newThoughtTree } from "../app/domain/thought-tree.ts";
-const base = "http://localhost:3100";
+const base = process.env.TRACK_APP_URL || `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}`;
 await fs.mkdir("work/production-verification", { recursive: true });
 const generated = spawnSync(
   ffmpeg,
@@ -204,10 +205,7 @@ try {
   });
   assert.equal(invalid.status, 422);
   const csrf = await fetch(
-    "http://127.0.0.1:8788/api/production-media/" +
-      project.projectId +
-      "/file/" +
-      mediaId,
+    localServiceUrl("video", `/api/production-media/${project.projectId}/file/${mediaId}`),
     { headers: { Origin: base } },
   );
   assert.equal(csrf.status, 403);

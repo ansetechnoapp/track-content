@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
+import { localAppUrl, localServiceUrl } from "./local-service-urls.mjs";
 import { desktopDataRoot, desktopNodeExecutable } from "./desktop-data-root.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -11,14 +12,16 @@ const LOCK = path.join(ROOT, "work", "project-services-start.lock");
 export async function projectServicesReady() {
   try {
     const [session, capcutApi, dossiers] = await Promise.all([
-      fetch(`http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`, { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
-      fetch("http://127.0.0.1:8789/health/liveness", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
-      fetch("http://127.0.0.1:8790/health", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
+      fetch(localAppUrl("/api/desktop/session"), { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
+      fetch(localServiceUrl("speech", "/health/liveness"), { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
+      fetch(localServiceUrl("dossier", "/health"), { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
     ]);
     return isCompatibleDesktopSession(session)
       && capcutApi.service === "speech-removal"
       && capcutApi.processReady === true
       && capcutApi.capabilities?.includes("capcut.project-inventory.v1")
+      && capcutApi.worktreeId === process.env.TRACK_WORKTREE_ID
+      && dossiers.worktreeId === process.env.TRACK_WORKTREE_ID
       && dossiers.service === "project-dossier-v1" && dossiers.capabilities?.includes("registry.create.v1");
   } catch { return false; }
 }

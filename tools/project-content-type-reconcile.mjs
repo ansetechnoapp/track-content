@@ -17,6 +17,9 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
+
+initializeWorktreeRuntime();
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DOSSIERS = path.join(ROOT, "project");

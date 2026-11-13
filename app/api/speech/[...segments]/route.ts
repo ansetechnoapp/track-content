@@ -1,11 +1,12 @@
 import { ProductionError } from "../../../domain/production-workflow";
 import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
 import { requireRequestUser } from "../../../server/request-user";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
 export const dynamic = "force-dynamic";
 export const runtime = "edge";
 
-const LOCAL_SPEECH_URL = "http://127.0.0.1:8789";
+const LOCAL_SPEECH_URL = localServiceUrl("speech");
 const MAX_SMALL_SPEECH_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_VOICE_POLISH_BODY_BYTES = 116 * 1024 * 1024;
 

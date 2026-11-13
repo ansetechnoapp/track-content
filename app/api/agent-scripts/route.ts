@@ -7,9 +7,10 @@ import {
 import { requireOwnedContentProductionProject } from "../../server/owned-content-production-project";
 import { bindAgentScriptInputsToProject } from "../../server/agent-script-request";
 import { requireRequestUser } from "../../server/request-user";
+import { localServiceUrl } from "../../server/local-service-urls";
 
 export const dynamic = "force-dynamic";
-const LOCAL_AGENT_SCRIPTS_URL = "http://127.0.0.1:8788/api/agent-scripts";
+const LOCAL_AGENT_SCRIPTS_URL = localServiceUrl("video", "/api/agent-scripts");
 
 async function proxy(request: Request, owner: string, projectId: string, body?: string) {
   const target = new URL(LOCAL_AGENT_SCRIPTS_URL);

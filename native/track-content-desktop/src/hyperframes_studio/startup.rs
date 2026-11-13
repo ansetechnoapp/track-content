@@ -53,11 +53,14 @@ pub(super) fn prepare_hyperframes_studio(
         return Err("Le chemin du projet actif sort du registre canonique.".into());
     }
 
+    let offset = crate::worktree_runtime::hyperframes_port_offset()?;
     let port = project
         .folder_id
         .parse::<u16>()
         .ok()
+        .and_then(|folder| (folder < 10000).then_some(folder))
         .and_then(|folder| 13002u16.checked_add(folder))
+        .and_then(|port| port.checked_add(offset))
         .ok_or("Le dossier canonique ne permet pas d’attribuer un port HyperFrames unique.")?;
     // Serialize creation as well as service startup. A superseded worker may
     // still be finishing when the user returns to this project.

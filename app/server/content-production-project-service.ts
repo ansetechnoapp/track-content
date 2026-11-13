@@ -5,6 +5,7 @@ import {
   parseContentProductionProject,
   type ContentProductionProject,
 } from "../domain/content-production.ts";
+import { localServiceUrl } from "./local-service-urls";
 import {
   ProductionError,
   reconcileProduction,
@@ -41,7 +42,7 @@ function parseStoredProject(json: string, invalidMessage: string): ContentProduc
 }
 async function verifyCoordinatorProof(proof: unknown, project: ContentProductionProject) {
   if (process.env.NODE_ENV !== "development") throw new Error("Le coordinateur de création exige la session locale.");
-  const response = await fetch("http://127.0.0.1:8790/registry/verify-create", {
+  const response = await fetch(localServiceUrl("dossier", "/registry/verify-create"), {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proof, project }),
     signal: AbortSignal.timeout(10000),
   });

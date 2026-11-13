@@ -1,3 +1,4 @@
+import { localServiceUrl } from "../../../server/local-service-urls";
 import { ProductionError } from "../../../domain/production-workflow";
 import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
 import {
@@ -12,7 +13,7 @@ import { requireRequestUser } from "../../../server/request-user";
 
 export const dynamic = "force-dynamic";
 
-const LOCAL_DOSSIER_URL = "http://127.0.0.1:8790/api/project-dossiers";
+const LOCAL_DOSSIER_URL = localServiceUrl("dossier", "/api/project-dossiers");
 const MAX_DOSSIER_REQUEST_BYTES = 104_096;
 
 type DossierSummary = { folderId: string; title: string; contentType?: string; projectId: string; draftId: string };

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash, randomUUID } from "node:crypto";
+import { localServiceOrigin, localAppUrl } from "./local-service-urls.mjs";
 import { spawn } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -11,8 +12,8 @@ import { resolveTtsVoice } from "./tts-voice-catalog.mjs";
 import { auditNarrationText, parseDuoNarration, turnsToSrt, wordCuesToSrt } from "./voice-duo-script.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const SPEECH_SERVER = String(process.env.TRACK_TTS_SERVER_URL || "http://127.0.0.1:8789").replace(/\/+$/u, "");
-const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
+const SPEECH_SERVER = String(process.env.TRACK_TTS_SERVER_URL || localServiceOrigin("speech")).replace(/\/+$/u, "");
+const DESKTOP_SESSION_URL = localAppUrl("/api/desktop/session");
 const TTS_MAX_CHARACTERS = 20_000;
 const TURN_GAP_SECONDS = 0.28;
 const OPENING_SILENCE_SECONDS = 0.35;

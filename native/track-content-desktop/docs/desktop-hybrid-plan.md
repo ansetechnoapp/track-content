@@ -12,7 +12,7 @@ Date de décision : **3 octobre 2026**. Version du plan : **1.4**, mise à jour 
 
 **Mise à jour HyperFrames Studio du 22 octobre 2026 :** la commande explicite « Démarrer » peut initialiser l’espace vide `production/hyperframes` du projet canonique actif via le CLI embarqué, puis lancer son aperçu persistant sur le port 3002. Les commandes de navigation et de rafraîchissement restent dans le bandeau natif. Desktop ne termine pas le serveur à la fermeture. Voir la [référence UI](interface-ui-ux-reference.md#hyperframes-studio--commandes-de-navigation-et-démarrage--22-octobre-2026) et la [maquette](../../../design/native-desktop-mockups/hyperframes-studio-controls-2026-10-22/README.md).
 
-Le mandat est de conserver le travail natif, utiliser l’interface `/tools` dans le logiciel Windows et poursuivre les améliorations depuis le dossier de travail unique. L’intégration ne dépend pas de la parité complète des 18 modules ni d’un installateur universel.
+Le mandat est de conserver le travail natif, utiliser l’interface `/tools` dans le logiciel Windows et poursuivre les améliorations dans le worktree choisi. Les ports sont configurés dans le `.env` racine de chaque worktree; les profils locaux sont isolés et le scheduler de ressources reste partagé. L’intégration ne dépend pas de la parité complète des 18 modules ni d’un installateur universel.
 
 Le plan d’évolution de la coque native et des panneaux gauche/droit/bas est détaillé dans [desktop-panel-layout-plan.md](desktop-panel-layout-plan.md). Il complète ce plan sans modifier les contrats de persistance ni les parcours `/tools` et Sites.
 
@@ -71,7 +71,7 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 | D01 | Conserver Rust/eframe/egui et Wry; pas de migration Tauri dans ce lot | Le shell et la WebView existent; une migration de framework n’est pas nécessaire au résultat |
 | D02 | Deux modes principaux, une fenêtre, une seule WebView active; sélecteur toujours visible Atelier natif ↔ Outils web | Les parcours restent identifiables et directement accessibles; navigation restaurée en session, sans préférence de mode persistée entre lancements |
 | D03 | Séparer les profils persistants Tools et Sites | Les origines, téléchargements et privilèges diffèrent; aucune copie de session Chrome/Edge |
-| D04 | Mode quotidien depuis le dépôt unique | Pas de worktree, clone, miroir ou snapshot de sources pour développer/tester |
+| D04 | Mode quotidien dans le worktree choisi | Règle antérieure « pas de worktree » suspendue jusqu’à nouvel ordre depuis le 13 novembre 2026; ports dans le `.env` racine de chaque worktree, données Desktop isolées, scheduler partagé |
 | D05 | Mode web local développement pour le premier jalon | Réutilise le contrat d’authentification réel; D1 local doit rester disponible et durable |
 | D06 | Origine Tools fixe `http://127.0.0.1:3100` par défaut | Pas de changement automatique de port ou d’hôte qui ferait apparaître un autre stockage navigateur |
 | D07 | Attacher une instance compatible avant d’en démarrer une | Respecte les services déjà utilisés et évite les redémarrages destructeurs |
@@ -173,8 +173,8 @@ Le panneau lance à la demande un shell persistant dans le dossier du dépôt d�
 | Dépendances web | `node_modules` et store pnpm existants; pnpm 10.25.0 canonique |
 | Runtimes spécialisés | Réutiliser `native/track-content-desktop/runtime/` présent; ne pas recopier les moteurs par lancement |
 | D1 local | État local Wrangler existant, résolu par la configuration; pas de reset, déplacement ou remplacement silencieux |
-| SQLite Desktop | `%USERPROFILE%\.track-content\TrackContent\Desktop\track-content.db` conservé |
-| Profils WebView | Profils persistants `sites-profile` et `tools-profile` sous le stockage Desktop, distincts |
+| SQLite Desktop | `%USERPROFILE%\.track-content\TrackContent\Desktop\track-content.db` dans le worktree principal; profil isolé pour chaque worktree secondaire |
+| Profils WebView | Profils persistants `sites-profile` et `tools-profile` sous le stockage Desktop propre au worktree, distincts |
 | Logs et fixtures | `work/desktop-hybrid-validation/<run-id>/`; données synthétiques et rapports uniquement, pas une copie des sources |
 | Médias et projets | Emplacements actuels; toute modification métier garde son service canonique |
 
@@ -201,7 +201,7 @@ Le cycle retenu est : `checking → attached | starting → ready | degraded | b
 5. Démarrer les services absents dans le dépôt avec des arguments fixes. Réutiliser les services disponibles; démarrer les capacités lourdes à la demande après un premier flux fiable.
 6. Attendre des contrôles bornés et afficher les logs pertinents. Ouvrir la page seulement après disponibilité du serveur web, de sa session locale et de la persistance nécessaire au parcours.
 
-**Contrat livré, volontairement minimal :** `GET /api/desktop/session` renvoie un JSON versionné avec `service_id`, `instance_id`, `protocol_version`, `environment`, `tools_path`, `owner_key` et preuve de binding D1 local. Il répond uniquement en développement sur `localhost:3100` ou `127.0.0.1:3100`; le client Rust vérifie aussi l’UUID, le propriétaire non vide et la persistance attendue. Il n’atteste ni les capacités vidéo/Speech, ni l’identité du processus, ni l’empreinte complète des sources : ces preuves restent à ajouter seulement si un lot ultérieur en a besoin.
+**Contrat livré, volontairement minimal :** `GET /api/desktop/session` renvoie un JSON versionné avec `service_id`, `instance_id`, `protocol_version`, `environment`, `tools_path`, `owner_key` et preuve de binding D1 local. Il répond uniquement en développement sur `localhost` ou `127.0.0.1` au `TRACK_APP_PORT` configuré dans le `.env` racine du worktree; le client Rust vérifie aussi l’UUID, le propriétaire non vide et la persistance attendue. Il n’atteste ni les capacités vidéo/Speech, ni l’identité du processus, ni l’empreinte complète des sources : ces preuves restent à ajouter seulement si un lot ultérieur en a besoin.
 
 La route de session et son utilisation Rust disposent de tests de contrat. `/api/tools/health` reste l’autorité des capacités vidéo/Speech; le mode desktop-managed permet leur absence sans empêcher l’ouverture de l’interface web. L’attachement séparé de chaque service métier, son état réel et l’identité des processus ne sont pas encore qualifiés.
 
@@ -211,9 +211,9 @@ Chaque processus est `owned` ou `attached`. La fermeture n’arrête que les pro
 
 ### 5.4 Ports, origine et session locale
 
-Le premier mode qualifié utilise l’origine fixe `http://127.0.0.1:3100`. Les ports historiques 8788, 8789 et 8790 restent tant que les consommateurs codés en dur ne sont pas migrés. `TRACK_APP_PORT` et les options déjà disponibles doivent être interprétés ensemble; l’application ne prétend pas que tous les ports sont configurables aujourd’hui.
+Les ports de chaque worktree sont fixés dans son `.env` racine : `TRACK_APP_PORT`, `TRACK_VIDEO_PORT`, `TRACK_SPEECH_PORT`, `PROJECT_DOSSIER_PORT` et `TRACK_HYPERFRAMES_PORT_OFFSET`. Le worktree principal conserve 3100, 8788, 8789, 8790 et l’offset HyperFrames 0. Les offsets HyperFrames réservés sont 0, 10000, 20000, 30000 et 40000; chaque plage couvre les `folder_id` de 0 à 9999 sans chevaucher celle d’un autre worktree. Chaque worktree secondaire doit fournir des valeurs distinctes; le superviseur refuse un profil incomplet ou un port occupé par un service d’un autre worktree. Aucun port suivant n’est choisi automatiquement.
 
-Ne choisir aucun port suivant automatiquement. Une modification volontaire d’origine ou de port demande un aperçu de son effet sur IndexedDB, localStorage, session et CORS. Un profil lié à `localhost` n’est pas celui de `127.0.0.1`, même sur la même machine.
+L’origine `/tools` est `http://127.0.0.1:<TRACK_APP_PORT>` et le profil Desktop est isolé par worktree, afin que IndexedDB, localStorage, la session et les fichiers locaux ne soient pas partagés par erreur. `TRACK_HYPERFRAMES_PORT_OFFSET` s’ajoute au port projet `13002 + folder_id`. Un profil lié à `localhost` n’est pas celui de `127.0.0.1`, même sur la même machine.
 
 Le serveur web du mode quotidien reste en développement avec l’authentification locale existante, lié au loopback. Vérifier également le binding D1 local, le propriétaire renvoyé par les API et la réponse de persistance; l’identité `local-dev-user` ne donne pas accès par elle-même aux projets d’un autre propriétaire. Un inventaire vide ne prouve pas l’absence historique des projets.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash, randomUUID } from "node:crypto";
+import { localServiceUrl, localServiceOrigin } from "./local-service-urls.mjs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,7 +10,7 @@ import { countTtsWords } from "./tts-text-audit.mjs";
 import { loadToolsProjectArtifacts, resolveReviewGroup } from "./voice-review-client.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const SPEECH_SERVER = String(process.env.TRACK_TTS_SERVER_URL || "http://127.0.0.1:8789").replace(/\/+$/u, "");
+const SPEECH_SERVER = String(process.env.TRACK_TTS_SERVER_URL || localServiceOrigin("speech")).replace(/\/+$/u, "");
 const MAX_NARRATION_CHARACTERS = 20_000;
 const PROFILES = Object.freeze({
   natural: { rate: 2, pitch: 0, volume: 0, bass: 0, presence: 0, brilliance: 0 },
@@ -206,7 +207,7 @@ async function downloadBytes(url, label, owner) {
 
 async function postArtifact(owner, projectId, artifact) {
   const query = new URLSearchParams({ projectId });
-  const response = await fetch(`http://127.0.0.1:8788/api/tools/artifacts?${query}`, {
+  const response = await fetch(`${localServiceUrl("video", "/api/tools/artifacts")}?${query}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Track-Internal": "tools-v1", "X-Track-Owner": owner },
     body: JSON.stringify(artifact),

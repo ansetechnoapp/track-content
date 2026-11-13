@@ -6,17 +6,18 @@ import { readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import path from "node:path";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
-import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { startDevelopmentRuntime } from "./dev-local-startup.mjs";
 import { DESKTOP_SESSION_PROBE_TIMEOUT_MS, desktopSessionProbeTimeoutMs } from "./desktop-session-probe-policy.mjs";
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 
+const worktreeRuntime = initializeWorktreeRuntime();
 const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
 const desktopManaged = process.argv.includes("--desktop-managed");
 const existingAppStartupTimeoutMs = 125_000;
 const videoPort = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const speechPort = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
-const projectDossierPort = 8790;
+const projectDossierPort = Number.parseInt(process.env.PROJECT_DOSSIER_PORT || "8790", 10);
 const serviceStartupTimeoutMs = Math.max(
   30000,
   Number.parseInt(process.env.TRACK_SERVICE_STARTUP_TIMEOUT_MS || "90000", 10),
@@ -232,7 +233,14 @@ async function localServiceIsCurrent(port, route, requiredString) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, { signal: AbortSignal.any([controller.signal, optionalServicesAbortController.signal]), cache: "no-store" });
     if (!response.ok) return false;
-    return (await response.text()).includes(requiredString);
+    const body = await response.text();
+    if (!body.includes(requiredString)) return false;
+    if (!process.env.TRACK_WORKTREE_ID) return true;
+    try {
+      return JSON.parse(body)?.worktreeId === worktreeRuntime.id;
+    } catch {
+      return false;
+    }
   } catch {
     return false;
   } finally {
@@ -251,7 +259,7 @@ async function httpServiceIsAvailable(port, pathname, requireReady = false) {
     if (!response.ok) return false;
     if (!requireReady) return true;
     const payload = await response.json().catch(() => null);
-    return payload?.ready === true;
+    return payload?.ready === true && payload?.worktreeId === worktreeRuntime.id;
   } catch {
     return false;
   } finally {
@@ -339,6 +347,7 @@ async function terminateOwnedChildren(children) {
   return true;
 }
 
+console.log(`[worktree] ${worktreeRuntime.id} · ${worktreeRuntime.isPrimary ? "principal" : "profil .env explicite"} · app ${appPortNumber}, services ${videoPort}/${speechPort}/${projectDossierPort}`);
 console.log("[superviseur] contrôle de l’instance /tools et de son propriétaire…");
 let appAlreadyAvailable;
 try {
@@ -379,8 +388,19 @@ async function inspectOptionalServices() {
 
 const serviceEnv = {
   ...process.env,
-  TRACK_AGENT_SCRIPT_RUNS_DIR: path.join(desktopDataRoot(), "agent-script-runs"),
-  TRACK_ALLOWED_ORIGINS: process.env.TRACK_ALLOWED_ORIGINS || `http://localhost:${appPort},http://127.0.0.1:${appPort}`,
+  TRACK_APP_PORT: appPort,
+  TRACK_VIDEO_PORT: String(videoPort),
+  TRACK_SPEECH_PORT: String(speechPort),
+  PROJECT_DOSSIER_PORT: String(projectDossierPort),
+  VITE_TRACK_SPEECH_PORT: String(speechPort),
+  VITE_TRACK_APP_PORT: String(appPortNumber),
+  TRACK_TTS_SERVER_URL: `http://127.0.0.1:${speechPort}`,
+  TRACK_APP_URL: `http://127.0.0.1:${appPortNumber}`,
+  TRACK_WORKTREE_ID: worktreeRuntime.id,
+  TRACK_CONTENT_DESKTOP_DATA_DIR: worktreeRuntime.desktopDataDir,
+  TRACK_RESOURCE_SCHEDULER_DIR: worktreeRuntime.schedulerDir,
+  TRACK_AGENT_SCRIPT_RUNS_DIR: path.join(worktreeRuntime.desktopDataDir, "agent-script-runs"),
+  TRACK_ALLOWED_ORIGINS: `http://localhost:${appPort},http://127.0.0.1:${appPort}`,
 };
 let renderer = null;
 let speech = null;
@@ -448,8 +468,8 @@ function launchApp() {
   return process.platform === "win32"
     // Vinext names this option `--hostname`; `--host` is silently ignored.
     // Desktop probes and opens the fixed 127.0.0.1 origin, so keep both sides aligned.
-    ? spawn("cmd.exe", ["/d", "/s", "/c", `pnpm run dev:app -- --hostname 127.0.0.1 --port ${appPortNumber}`], { stdio: "inherit", windowsHide: true, env: serviceEnv })
-    : spawn("pnpm", ["run", "dev:app", "--", "--hostname", "127.0.0.1", "--port", String(appPortNumber)], { stdio: "inherit", env: serviceEnv });
+    ? spawn("cmd.exe", ["/d", "/s", "/c", `pnpm run dev:app -- --hostname 127.0.0.1 --port ${appPortNumber} --strictPort`], { stdio: "inherit", windowsHide: true, env: serviceEnv })
+    : spawn("pnpm", ["run", "dev:app", "--", "--hostname", "127.0.0.1", "--port", String(appPortNumber), "--strictPort"], { stdio: "inherit", env: serviceEnv });
 }
 
 let app = null;

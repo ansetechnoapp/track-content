@@ -2,8 +2,9 @@ import { ProductionError } from "../../../domain/production-workflow";
 import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
 import { requireRequestUser } from "../../../server/request-user";
 import { getStudioContentProject } from "../../../server/studio-content-project";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
-const LOCAL_CAPCUT_URL = "http://127.0.0.1:8789/api/capcut";
+const LOCAL_CAPCUT_URL = localServiceUrl("speech", "/api/capcut");
 
 async function forwardLocal(path: string, userId: string, init: RequestInit = {}) {
   try {

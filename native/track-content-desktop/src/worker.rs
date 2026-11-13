@@ -100,6 +100,7 @@ fn run_scheduled_media_command_inner(
                 .to_owned()
         })?
         .join("TrackContent/Desktop");
+    let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
     let mut command = Command::new(&node_executable);
     hide_background_console(&mut command);
     if max_output_bytes == 0 || max_output_bytes > 512 * 1024 * 1024 {
@@ -110,6 +111,16 @@ fn run_scheduled_media_command_inner(
     command
         .current_dir(&install_root)
         .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &desktop_data)
+        .env("TRACK_RESOURCE_SCHEDULER_DIR", &scheduler_dir)
+        .env(
+            "TRACK_WORKTREE_IS_PRIMARY",
+            if crate::worktree_runtime::is_primary_worktree() {
+                "1"
+            } else {
+                "0"
+            },
+        )
+        .envs(crate::worktree_runtime::worktree_id().map(|id| ("TRACK_WORKTREE_ID", id)))
         .arg(supervisor)
         .args([
             "--process",
@@ -684,11 +695,22 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
             "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le scheduler Desktop ne peut pas être résolu.".to_owned()
         })?
         .join("TrackContent/Desktop");
+    let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
     let mut command = Command::new(&node_executable);
     hide_background_console(&mut command);
     command
         .current_dir(&install_root)
         .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &desktop_data)
+        .env("TRACK_RESOURCE_SCHEDULER_DIR", &scheduler_dir)
+        .env(
+            "TRACK_WORKTREE_IS_PRIMARY",
+            if crate::worktree_runtime::is_primary_worktree() {
+                "1"
+            } else {
+                "0"
+            },
+        )
+        .envs(crate::worktree_runtime::worktree_id().map(|id| ("TRACK_WORKTREE_ID", id)))
         .arg(supervisor)
         .args(["--binary"])
         .arg(executable)
@@ -818,7 +840,7 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
     let distribution = distribution_root(&executable)?;
     let working_directory = std::env::current_dir()
         .map_err(|error| format!("Impossible de résoudre le dossier du scheduler : {error}"))?;
-    let scheduler_override = std::env::var_os("TRACK_RESOURCE_SCHEDULER_DIR").map(PathBuf::from);
+    let scheduler_override = Some(crate::worktree_runtime::resource_scheduler_dir()?);
     let desktop_data = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR").map(PathBuf::from);
     let lease_path = resource_scheduler_root(
         &distribution,

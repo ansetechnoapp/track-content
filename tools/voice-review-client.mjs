@@ -1,5 +1,7 @@
-const ARTIFACT_SERVER = "http://127.0.0.1:8788/api/tools/artifacts";
-const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
+import { localServiceUrl, localAppUrl } from "./local-service-urls.mjs";
+
+const ARTIFACT_SERVER = localServiceUrl("video", "/api/tools/artifacts");
+const DESKTOP_SESSION_URL = localAppUrl("/api/desktop/session");
 
 async function requiredJson(response, label) {
   const payload = await response.json().catch(() => null);

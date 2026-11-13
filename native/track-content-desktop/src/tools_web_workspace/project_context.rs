@@ -34,9 +34,10 @@ impl ProjectContext {
         self.resolved
     }
     pub(super) fn script(&self) -> String {
+        let origin = crate::worktree_runtime::app_origin().unwrap_or_default();
         format!(
-            "if (location.origin === 'http://127.0.0.1:3100') {{ window.__TRACK_CONTENT_DESKTOP_PROJECT_CONTEXT__ = {}; window.dispatchEvent(new CustomEvent('track-content:desktop-project-context', {{detail: window.__TRACK_CONTENT_DESKTOP_PROJECT_CONTEXT__}})); }}",
-            self.snapshot
+            "if (location.origin === '{}') {{ window.__TRACK_CONTENT_DESKTOP_PROJECT_CONTEXT__ = {}; window.dispatchEvent(new CustomEvent('track-content:desktop-project-context', {{detail: window.__TRACK_CONTENT_DESKTOP_PROJECT_CONTEXT__}})); }}",
+            origin, self.snapshot
         )
     }
 

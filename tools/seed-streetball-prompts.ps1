@@ -1,6 +1,9 @@
 $ErrorActionPreference = "Stop"
 
-$api = "http://localhost:3100/api/content-production/projects"
+$port = 3100
+$envLine = Get-Content -LiteralPath (Join-Path (Get-Location) ".env") -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*TRACK_APP_PORT\s*=\s*\d+\s*$' } | Select-Object -First 1
+if ($envLine -and $envLine -match '^\s*TRACK_APP_PORT\s*=\s*(\d+)') { $port = [int]$Matches[1] }
+$api = "http://127.0.0.1:$port/api/content-production/projects"
 $targetId = "streetball-360-reverse-layup-2026-09-01"
 $all = (Invoke-WebRequest -UseBasicParsing "${api}?includeArchived=true").Content | ConvertFrom-Json
 $existing = @($all.projects) | Where-Object { $_.projectId -eq $targetId } | Select-Object -First 1

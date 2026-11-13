@@ -250,7 +250,9 @@ fn primary_section_selector(
             "Ouvre /tools dans cette fenêtre et conserve sa session. Sites et médias reste une destination séparée."
         }
         "Studio de montage" => "Présente les rendus et recueille des commentaires image par image.",
-        "HyperFrames Studio" => "Ouvre le Studio HyperFrames local sur http://localhost:3002/.",
+        "HyperFrames Studio" => {
+            "Ouvre le Studio HyperFrames sur le port de projet réservé à ce worktree."
+        }
         "Navigateur" => "Ouvre le navigateur intégré sur toute la surface de travail.",
         _ => "Revient au dernier écran natif consulté.",
     };

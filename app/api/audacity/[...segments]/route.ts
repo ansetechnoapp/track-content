@@ -1,10 +1,11 @@
 import { ProductionError } from "../../../domain/production-workflow";
 import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
 import { requireRequestUser } from "../../../server/request-user";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
 export const dynamic = "force-dynamic";
 
-const LOCAL_AUDACITY_URL = "http://127.0.0.1:8789/api/audacity";
+const LOCAL_AUDACITY_URL = localServiceUrl("speech", "/api/audacity");
 
 function buildTarget(request: Request, segments: string[]) {
   const target = new URL(LOCAL_AUDACITY_URL + "/" + segments.map((segment) => encodeURIComponent(segment)).join("/"));

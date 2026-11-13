@@ -2,8 +2,9 @@ import { ProductionError } from "../../../domain/production-workflow";
 import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
 import { requireRequestUser } from "../../../server/request-user";
 import { getStudioContentProject } from "../../../server/studio-content-project";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
-const LOCAL_MOTION_MEDIA_URL = "http://127.0.0.1:8788/api/motion/media";
+const LOCAL_MOTION_MEDIA_URL = localServiceUrl("video", "/api/motion/media");
 const MAX_MEDIA_BODY_BYTES = 16 * 1024 * 1024;
 
 function assertMutationOrigin(request: Request) {

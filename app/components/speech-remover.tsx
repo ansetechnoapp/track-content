@@ -80,7 +80,7 @@ type SpeechProject = {
   stateRevision?: number;
 };
 
-const SPEECH_SERVER = "http://127.0.0.1:8789";
+const SPEECH_SERVER = `http://127.0.0.1:${import.meta.env.VITE_TRACK_SPEECH_PORT || "8789"}`;
 const SPEECH_SERVER_UNAVAILABLE = "Le serveur local est indisponible. Lancez « pnpm run dev » (pas « pnpm run dev:app »), puis vérifiez la connexion.";
 const SPEECH_SERVER_TIMEOUT_MS = 6000;
 const SPEECH_SAVE_TIMEOUT_MS = 12000;

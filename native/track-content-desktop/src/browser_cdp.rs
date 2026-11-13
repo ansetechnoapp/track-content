@@ -19,7 +19,7 @@ pub fn catalog() -> Value {
         "tools": {"mode":"always_on","engine":"CEF Chrome style","profile":"tools-cef-profile","route":"/tools"},
         "canvas_renderer": {"mode":"lazy_render_worker","engine":"CEF windowless/WebCodecs","profile":"canvas-renderer-cef-profile","route":"local render server only"},
         "editing_studio": {"mode":"when_open","engine":"WebView2","profile":"dedicated"},
-        "hyperframes_studio": {"mode":"active_project_background","engine":"CEF Chrome style","profile":"hyperframes-studio-cef-profile","url_assignment":"canonical_folder_port","port_base":13002,"identity_probe":"/__hyperframes_config"},
+        "hyperframes_studio": {"mode":"active_project_background","engine":"CEF Chrome style","profile":"hyperframes-studio-cef-profile","url_assignment":"canonical_folder_port_plus_worktree_offset","port_base":13002,"worktree_offset":crate::worktree_runtime::hyperframes_port_offset().unwrap_or(0),"identity_probe":"/__hyperframes_config"},
         "chrome_sites": {"mode":"explicit_media_mode","manual_sign_in":"cdp_disabled"}
     })
 }

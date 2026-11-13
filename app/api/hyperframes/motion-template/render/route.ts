@@ -6,11 +6,12 @@ import { assertProductionOrigin, productionFailure } from "../../../../server/pr
 import { requireRequestUser } from "../../../../server/request-user";
 import { getStudioContentProject } from "../../../../server/studio-content-project";
 import { createHyperFramesMotionRender } from "../../../../../tools/hyperframes-render-service.mjs";
+import { localServiceUrl } from "../../../../server/local-service-urls";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const MEDIA_BASE_URL = "http://127.0.0.1:8788/api/motion/media";
+const MEDIA_BASE_URL = localServiceUrl("video", "/api/motion/media");
 
 export async function POST(request: Request) {
   try {

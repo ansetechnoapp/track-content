@@ -1,7 +1,8 @@
 import { productionFailure } from "../../../../../server/production-http";
 import { requireRequestUser } from "../../../../../server/request-user";
+import { localServiceUrl } from "../../../../../server/local-service-urls";
 
-const LOCAL_CAPCUT_URL = "http://127.0.0.1:8789/api/capcut";
+const LOCAL_CAPCUT_URL = localServiceUrl("speech", "/api/capcut");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

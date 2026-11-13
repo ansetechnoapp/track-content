@@ -1,7 +1,8 @@
+const appPort = process.env.TRACK_APP_PORT || "3100";
 const DEFAULT_ORIGINS = [
-  "http://localhost:3100",
-  "http://127.0.0.1:3100",
-  "http://[::1]:3100",
+  `http://localhost:${appPort}`,
+  `http://127.0.0.1:${appPort}`,
+  `http://[::1]:${appPort}`,
 ];
 
 /**

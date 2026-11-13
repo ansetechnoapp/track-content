@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, existsSync } from "node:fs";
 import { access, lstat, mkdir, readFile, readdir, realpath, rm, stat, statfs, unlink, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -84,7 +85,29 @@ export function resolveRuntime({
 export function resolveDesktopDataRoot(env = process.env) {
   let expected;
   try {
-    expected = path.resolve(desktopDataRoot({ USERPROFILE: env.USERPROFILE }));
+    const userProfile = env.USERPROFILE || env.HOME || os.homedir();
+    const primary = path.resolve(desktopDataRoot({ USERPROFILE: userProfile }));
+    const configured = String(env.TRACK_CONTENT_DESKTOP_DATA_DIR || "").trim();
+    expected = primary;
+    const configuredIsPrimary = configured && path.resolve(configured).toLowerCase() === primary.toLowerCase();
+    if (env.TRACK_WORKTREE_IS_PRIMARY === "0" && configuredIsPrimary) {
+      throw new Error("Un worktree secondaire doit utiliser son profil Desktop isolé.");
+    }
+    if (env.TRACK_WORKTREE_IS_PRIMARY === "1" && configured && !configuredIsPrimary) {
+      throw new Error("Le worktree principal doit utiliser son profil Desktop configuré.");
+    }
+    if (configured && !configuredIsPrimary) {
+      const worktreeRoot = path.join(userProfile, ".track-content", "worktrees");
+      const relative = path.relative(worktreeRoot, path.resolve(configured));
+      const parts = relative.split(path.sep);
+      const validSecondary = parts.length === 3
+        && /^[0-9a-f]{16}$/iu.test(parts[0])
+        && parts[1] === "TrackContent"
+        && parts[2] === "Desktop"
+        && (!env.TRACK_WORKTREE_ID || parts[0].toLowerCase() === String(env.TRACK_WORKTREE_ID).toLowerCase());
+      if (!validSecondary) throw new Error(`Le dossier de données partagé doit être le profil primaire ${primary} ou un profil isolé de worktree.`);
+      expected = path.resolve(configured);
+    }
   } catch (error) {
     return { path: "", ready: false, reason: error instanceof Error ? error.message : String(error) };
   }

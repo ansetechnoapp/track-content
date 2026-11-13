@@ -39,3 +39,16 @@ test("rejects a production, outdated, ownerless, or non-durable session", () => 
     assert.equal(isCompatibleDesktopSession({ ...compatibleSession, ...patch }), false);
   }
 });
+
+test("rejects a local session owned by another worktree", () => {
+  const previous = process.env.TRACK_WORKTREE_ID;
+  process.env.TRACK_WORKTREE_ID = "current-worktree";
+  try {
+    assert.equal(isCompatibleDesktopSession({ ...compatibleSession, worktree_id: "current-worktree" }), true);
+    assert.equal(isCompatibleDesktopSession({ ...compatibleSession, worktree_id: "other-worktree" }), false);
+    assert.equal(isCompatibleDesktopSession(compatibleSession), false);
+  } finally {
+    if (previous === undefined) delete process.env.TRACK_WORKTREE_ID;
+    else process.env.TRACK_WORKTREE_ID = previous;
+  }
+});

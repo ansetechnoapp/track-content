@@ -3,6 +3,7 @@ import { requireRequestUser } from "../../../server/request-user";
 import { getContentProductionProject } from "../../../server/content-production-project-service";
 import { createProductionIntent } from "../../../domain/production-intent";
 import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "Un titre exact de 1 à 120 caractères est requis." }, { status: 422 });
     }
     if (input.productionIntent) input.productionIntent = createProductionIntent(input.productionIntent as Parameters<typeof createProductionIntent>[0]);
-    const response = await fetch("http://127.0.0.1:8790/registry/create", {
+    const response = await fetch(localServiceUrl("dossier", "/registry/create"), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
       signal: AbortSignal.timeout(300_000),
     });

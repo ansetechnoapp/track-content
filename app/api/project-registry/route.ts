@@ -1,5 +1,6 @@
 import { isLocalDesktopHost } from "../../../tools/desktop-session-protocol.mjs";
 import { isUnauthorized, requireRequestUser } from "../../server/request-user";
+import { localServiceUrl } from "../../server/local-service-urls";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const response = await fetch("http://127.0.0.1:8790/registry/audit", { signal: AbortSignal.timeout(30000), cache: "no-store" });
+    const response = await fetch(localServiceUrl("dossier", "/registry/audit"), { signal: AbortSignal.timeout(30000), cache: "no-store" });
     if (!response.ok) throw new Error("Service du registre indisponible.");
     const report = await response.json();
     return Response.json(report, { headers: { "Cache-Control": "no-store" } });

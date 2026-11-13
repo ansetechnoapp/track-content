@@ -368,8 +368,7 @@ fn verify_projection_matches_material(
 fn verify_scheduler_lease() -> Result<(), String> {
     let lease_json = std::env::var("TRACK_CONTENT_RESOURCE_LEASE")
         .map_err(|_| "La projection exige le bail du scheduler partagé.".to_owned())?;
-    let scheduler_dir = std::env::var("TRACK_RESOURCE_SCHEDULER_DIR")
-        .map_err(|_| "Le répertoire du scheduler partagé est absent.".to_owned())?;
+    let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
     let inherited: LeaseRecord = serde_json::from_str(&lease_json)
         .map_err(|error| format!("Le bail scheduler hérité est invalide : {error}"))?;
     if !inherited
@@ -380,7 +379,7 @@ fn verify_scheduler_lease() -> Result<(), String> {
     {
         return Err("Le bail scheduler ne détient pas project-registry-write.".to_owned());
     }
-    let lease_path = PathBuf::from(scheduler_dir)
+    let lease_path = scheduler_dir
         .join("leases")
         .join(format!("{}.json", inherited.id));
     let mut persisted = None;

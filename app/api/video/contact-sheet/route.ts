@@ -1,10 +1,11 @@
 import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
 import { assertProductionOrigin } from "../../../server/production-http";
+import { localServiceUrl } from "../../../server/local-service-urls";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-const LOCAL_RENDERER_URL = "http://127.0.0.1:8788/api/video/contact-sheet";
+const LOCAL_RENDERER_URL = localServiceUrl("video", "/api/video/contact-sheet");
 
 export async function POST(request: Request) {
   try {

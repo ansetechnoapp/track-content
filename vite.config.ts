@@ -93,6 +93,7 @@ const ignoredWatchGlobs = [
 ];
 
 const serverConfig = {
+  strictPort: true,
   watch: {
     ignored: [
       ignoreRootWorkspaceDirectory,
