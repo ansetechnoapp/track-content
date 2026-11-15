@@ -148,11 +148,14 @@ fn validate_test_profile() -> Result<(), String> {
     let data = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR")
         .ok_or("Dossier Desktop de test explicite obligatoire.")?;
     let data = fs::canonicalize(data).map_err(|error| error.to_string())?;
-    if local == temp
-        || !local.starts_with(&temp)
-        || data != local.join("TrackContent").join("Desktop")
+    let has_desktop_suffix = data.file_name().is_some_and(|name| name == "Desktop")
+        && data
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .is_some_and(|name| name == "TrackContent");
+    if local == temp || !local.starts_with(&temp) || !data.starts_with(&temp) || !has_desktop_suffix
     {
-        return Err("Le diagnostic exige un profil LOCALAPPDATA isolé sous TEMP et son dossier TrackContent/Desktop.".into());
+        return Err("Le diagnostic exige un profil LOCALAPPDATA et un dossier TrackContent/Desktop isolés sous TEMP.".into());
     }
     Ok(())
 }

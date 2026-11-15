@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content-ressources-timeline\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 780
+  },
+  "projectState": "active",
+  "projectTitle": "Audit Visuels — fixture synthétique r6",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "de07cf3d5a41acd8fbc93587e0319554a77f1f1225da4fdab716ea648efbff18",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-u1XLFk",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-in-memory-script-visuals-document-and-independent-timeline; generated PNG in temporary profile; no user script, media, or composition data",
+  "studioFixture": "script-visuals",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-script-visuals-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content-ressources-timeline\\design\\native-desktop-mockups\\studio-visuels-workbench-2026-11-14\\implementation-reviewed-2026-11-15-r6\\980x780\\editing-studio-script-visuals-compact.png",
+      "sha256": "7343ace6bf05a0a4c0ab0c3748ad7a53f61d65be98f41f0f1bdedb4bf450e818",
+      "width": 980,
+      "height": 780
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

@@ -9,8 +9,8 @@ use super::{
     media::hash_file,
     script_visuals::{
         ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPlacement,
-        ScriptVisualVoiceReference, VisualCandidateKind, VisualTimingBasis, is_sha256, now_ms,
-        script_sha256,
+        ScriptVisualPlacementReviewState, ScriptVisualVoiceReference, VisualCandidateKind,
+        VisualTimingBasis, is_sha256, now_ms, script_sha256,
     },
     script_visuals_store::{
         SCRIPT_VISUAL_TRANSFER_OPERATION_SCHEMA_VERSION,
@@ -225,6 +225,7 @@ pub fn transfer_script_visual_placement_with_operation_id(
                 .into(),
         );
     }
+    ensure_visual_placement_approved(placement)?;
     let candidate = document
         .candidate(&placement.candidate_id)
         .ok_or("Le candidat lié au placement n’existe plus.")?;
@@ -598,6 +599,19 @@ pub fn transfer_script_visual_placement_with_operation_id(
         claim_guard.disarm();
     }
     result
+}
+
+fn ensure_visual_placement_approved(placement: &ScriptVisualPlacement) -> Result<(), String> {
+    match placement.review_state {
+        ScriptVisualPlacementReviewState::Approved => Ok(()),
+        ScriptVisualPlacementReviewState::Proposed => {
+            Err("Valide d’abord la proposition dans Visuels avant de la transférer.".into())
+        }
+        ScriptVisualPlacementReviewState::Reserved => Err(
+            "Ce plan est en réserve. Remets-le sur la timeline et valide-le avant le transfert."
+                .into(),
+        ),
+    }
 }
 
 pub fn resume_script_visual_transfer_operation(
@@ -1839,4 +1853,72 @@ fn verify_source_snapshot(
         return Err("Le script du montage source a changé depuis son import. Crée une nouvelle copie à jour avant de transférer.".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod placement_review_tests {
+    use super::*;
+
+    fn placement(review_state: &str) -> ScriptVisualPlacement {
+        serde_json::from_value(serde_json::json!({
+            "placement_id": "00000000-0000-0000-0000-000000000001",
+            "candidate_id": "00000000-0000-0000-0000-000000000002",
+            "review_state": review_state,
+            "start_us": 0,
+            "end_us": 1,
+            "timing_basis": "manual"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_approved_visual_placements_can_transfer() {
+        assert!(ensure_visual_placement_approved(&placement("approved")).is_ok());
+        assert!(ensure_visual_placement_approved(&placement("proposed")).is_err());
+        assert!(ensure_visual_placement_approved(&placement("reserved")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod frame_snap_tests {
+    use super::{snap_script_visual_time_to_frame, snap_time_to_frame_checked};
+
+    #[test]
+    fn snaps_to_exact_integer_and_rational_frame_rates() {
+        assert_eq!(
+            snap_script_visual_time_to_frame(1_000_000, 25, 1),
+            1_000_000
+        );
+        assert_eq!(
+            snap_script_visual_time_to_frame(1_000_000, 30_000, 1_001),
+            1_001_000
+        );
+        assert_eq!(snap_script_visual_time_to_frame(0, 30_000, 1_001), 0);
+    }
+
+    #[test]
+    fn half_frame_rounding_is_deterministic_and_has_no_cumulative_drift() {
+        assert_eq!(snap_script_visual_time_to_frame(20_000, 25, 1), 40_000);
+
+        let fps_num = 30_000_u32;
+        let fps_den = 1_001_u32;
+        let frame_duration_numerator = i128::from(fps_den) * 1_000_000;
+        for frame in [1_i128, 30, 900, 1_800, 18_000, 90_000] {
+            let frame_time_us = ((frame * frame_duration_numerator + i128::from(fps_num) / 2)
+                / i128::from(fps_num)) as i64;
+            assert_eq!(
+                snap_time_to_frame_checked(frame_time_us, fps_num, fps_den),
+                Ok(frame_time_us),
+                "frame {frame} should remain on the same rational grid"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_negative_time_and_invalid_frame_rates() {
+        assert!(snap_time_to_frame_checked(-1, 25, 1).is_err());
+        assert!(snap_time_to_frame_checked(1, 0, 1).is_err());
+        assert!(snap_time_to_frame_checked(1, 25, 0).is_err());
+        assert_eq!(snap_script_visual_time_to_frame(-1, 25, 1), i64::MAX);
+    }
 }

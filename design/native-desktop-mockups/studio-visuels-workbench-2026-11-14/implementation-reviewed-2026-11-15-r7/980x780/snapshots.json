@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content-ressources-timeline\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 780
+  },
+  "projectState": "active",
+  "projectTitle": "Audit Visuels — fixture synthétique r7",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "e40e0190169c51ae84d0ad5ee8e2f508d51dfd88e7bbd95c09227679a7fde03c",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-OWA4IX",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-in-memory-script-visuals-document-and-independent-timeline; generated PNG in temporary profile; no user script, media, or composition data",
+  "studioFixture": "script-visuals",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-script-visuals-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content-ressources-timeline\\design\\native-desktop-mockups\\studio-visuels-workbench-2026-11-14\\implementation-reviewed-2026-11-15-r7\\980x780\\editing-studio-script-visuals-compact.png",
+      "sha256": "d2d14ceaf7e95944da0b5cc85ba168236cc226c67cf8fd7ad0b011514d5d74b0",
+      "width": 980,
+      "height": 780
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "visualInspectionNotes": "Tous les contrôles Zoom sont visibles; aucune coupe ni collision. Aperçu inspecteur sous la ligne de flottaison, panneau défilant."
+}

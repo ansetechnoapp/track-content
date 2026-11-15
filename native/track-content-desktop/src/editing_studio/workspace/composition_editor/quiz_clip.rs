@@ -322,6 +322,9 @@ impl CompositionEditorState {
                 track_id: clue_track.clone(),
                 start_us: clue_start,
                 duration_us: clue_duration,
+                design_frame_id: None,
+                scene_id: None,
+                auto_timing: false,
             });
             group_ids.push(clue_id.clone());
             keyframe_targets.push((clue_id.clone(), clue_start_local));

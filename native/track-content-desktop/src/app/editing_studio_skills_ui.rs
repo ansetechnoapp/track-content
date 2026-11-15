@@ -2549,7 +2549,7 @@ mod tests {
         let video_skills = video_montage_skills_catalog();
 
         assert_eq!(text_skills.len(), 5);
-        assert_eq!(video_skills.len(), 7);
+        assert_eq!(video_skills.len(), 6);
 
         let text_ids: std::collections::BTreeSet<_> = text_skills.iter().map(|s| &s.id).collect();
         let video_ids: std::collections::BTreeSet<_> = video_skills.iter().map(|s| &s.id).collect();

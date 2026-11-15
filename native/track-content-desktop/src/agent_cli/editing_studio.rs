@@ -5,10 +5,11 @@ use crate::editing_studio::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs, path::Path, time::Duration};
+use std::{fs, io::Read, path::Path, time::Duration};
 
 mod creative_proposals;
 mod quiz;
+mod script_visuals;
 mod text_audio;
 mod timeline;
 pub use creative_proposals::{
@@ -17,6 +18,7 @@ pub use creative_proposals::{
     show as text_audio_proposal_show,
 };
 pub use quiz::apply as quiz_apply;
+pub use script_visuals::import as script_visuals_import;
 pub use text_audio::{
     capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
     preview as text_audio_preview, review as text_audio_review, show as text_audio_show,
@@ -118,6 +120,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio apply-proposal <set-id> <proposal-id>",
     "editing-studio text-audio retain-proposal <set-id> <proposal-id>",
     "editing-studio text-audio discard-proposal <set-id>",
+    "editing-studio script-visuals import <request.json>",
 ];
 
 pub fn catalog() -> Result<serde_json::Value, String> {
@@ -186,6 +189,7 @@ pub fn catalog() -> Result<serde_json::Value, String> {
             "operation_catalogue": text_audio::catalogue(),
             "creative_proposals": creative_proposals::capabilities()?,
         },
+        "script_visuals": script_visuals::capabilities(),
         "library_routing": [
             {"library":"Catalogue médias du projet","use":"Choisir les vidéos, images et sons à placer dans Timeline.","commands":["media list <project-id>","media search <project-id> <query>","editing-studio timeline insert-media <request.json>"]},
             {"library":"Rendus","use":"Lire et comparer les versions déjà exportées; ce n’est pas le bac des médias à insérer.","commands":["editing-studio renders <project-id> <offset> <limit>","editing-studio versions <project-id> <render-id> <offset> <limit>"]},
@@ -485,19 +489,54 @@ fn page(offset: &str, limit: &str) -> Result<(u32, u32), String> {
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &str, max_bytes: u64) -> Result<T, String> {
-    let metadata = fs::metadata(Path::new(path)).map_err(|error| {
-        format!(
-            "Impossible de lire la requête {} : {error}",
-            Path::new(path).display()
-        )
+    let path = Path::new(path);
+    let mut input = fs::File::open(path)
+        .map_err(|error| format!("Impossible de lire la requête {} : {error}", path.display()))?;
+    let metadata = input.metadata().map_err(|error| {
+        format!("Impossible de lire les métadonnées de la requête JSON : {error}")
     })?;
     if metadata.len() > max_bytes {
         return Err(format!(
             "Le fichier JSON dépasse la limite de {max_bytes} octets."
         ));
     }
-    let bytes =
-        fs::read(path).map_err(|error| format!("Impossible de lire la requête JSON : {error}"))?;
+    let bytes = read_bounded(&mut input, max_bytes)
+        .map_err(|error| format!("Impossible de lire la requête JSON : {error}"))?;
     serde_json::from_slice(&bytes)
         .map_err(|error| format!("La requête JSON est invalide : {error}"))
+}
+
+fn read_bounded(reader: &mut impl Read, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let capacity = usize::try_from(max_bytes.min(1024 * 1024)).unwrap_or(usize::MAX);
+    let mut bytes = Vec::with_capacity(capacity);
+    reader
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Échec de lecture : {error}"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
+        return Err(format!("Le flux dépasse la limite de {max_bytes} octets."));
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod script_visual_bounded_json_tests {
+    use super::read_bounded;
+    use std::io::Cursor;
+
+    #[test]
+    fn bounded_reader_rejects_growth_past_configured_limit() {
+        let mut reader = Cursor::new(b"12345678");
+        let error = read_bounded(&mut reader, 7).unwrap_err();
+
+        assert!(error.contains("dépasse la limite de 7 octets"));
+        assert_eq!(reader.position(), 8);
+    }
+
+    #[test]
+    fn bounded_reader_accepts_exact_limit() {
+        let mut reader = Cursor::new(b"1234567");
+
+        assert_eq!(read_bounded(&mut reader, 7).unwrap(), b"1234567");
+    }
 }

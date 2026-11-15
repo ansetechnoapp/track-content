@@ -614,6 +614,35 @@ pub(super) struct ScriptVisualFileStatusMessage {
     pub(super) result: Result<(), String>,
 }
 
+pub(super) struct ScriptVisualExternalRevisionMessage {
+    pub(super) project_id: String,
+    pub(super) generation: u64,
+    pub(super) identity: Result<Option<(String, u64)>, String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ScriptVisualsSection {
+    #[default]
+    Visuals,
+    ScriptPassages,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScriptVisualTimelineDragMode {
+    Move,
+    TrimStart,
+    TrimEnd,
+}
+
+#[derive(Clone)]
+pub(super) struct ScriptVisualTimelineDragState {
+    pub(super) placement_id: String,
+    pub(super) original_start_us: i64,
+    pub(super) original_end_us: i64,
+    pub(super) original_source_in_us: i64,
+    pub(super) mode: ScriptVisualTimelineDragMode,
+}
+
 pub(super) struct ScriptVisualsUiState {
     pub(super) project_id: String,
     pub(super) loaded: bool,
@@ -636,6 +665,24 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) preview_key: Option<ScriptVisualPreviewKey>,
     pub(super) preview_texture: Option<(ScriptVisualPreviewKey, egui::TextureHandle)>,
     pub(super) preview_error: Option<(ScriptVisualPreviewKey, String)>,
+    pub(super) gallery: super::editing_studio_script_visuals_ui::gallery::GalleryState,
+    pub(super) candidate_video_preview:
+        super::editing_studio_script_visuals_ui::candidate_video_preview::CandidateVideoPreviewState,
+    pub(super) section: ScriptVisualsSection,
+    pub(super) timeline_playhead_us: i64,
+    pub(super) timeline_drag: Option<ScriptVisualTimelineDragState>,
+    pub(super) dragging_candidate_id: Option<String>,
+    pub(super) observed_document_identity: Option<(String, u64)>,
+    pub(super) external_revision_rx: Option<Receiver<ScriptVisualExternalRevisionMessage>>,
+    pub(super) external_revision_generation: u64,
+    pub(super) external_revision_due: Option<Instant>,
+    pub(super) external_revision_pending: bool,
+    pub(super) batch_transfer_queue: std::collections::VecDeque<String>,
+    pub(super) batch_transfer_current: Option<String>,
+    pub(super) batch_transfer_failures: Vec<(String, String)>,
+    pub(super) batch_transfer_running: bool,
+    pub(super) batch_transfer_mapping_confirmed: bool,
+    pub(super) batch_transfer_total: usize,
     pub(super) document: Option<crate::editing_studio::ScriptVisualDocument>,
     pub(super) compositions: Vec<crate::editing_studio::Composition>,
     pub(super) transfer_receipts:
@@ -676,6 +723,7 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) transfer_target_mapping_confirmed: bool,
     pub(super) destination_composition_id: String,
     pub(super) destination_track_id: String,
+    pub(super) timeline_pixels_per_second: f32,
     pub(super) panel: Option<ScriptVisualsPanel>,
 }
 
@@ -702,6 +750,23 @@ impl Default for ScriptVisualsUiState {
             preview_key: None,
             preview_texture: None,
             preview_error: None,
+            gallery: Default::default(),
+            candidate_video_preview: Default::default(),
+            section: ScriptVisualsSection::Visuals,
+            timeline_playhead_us: 0,
+            timeline_drag: None,
+            dragging_candidate_id: None,
+            observed_document_identity: None,
+            external_revision_rx: None,
+            external_revision_generation: 0,
+            external_revision_due: Some(Instant::now()),
+            external_revision_pending: false,
+            batch_transfer_queue: std::collections::VecDeque::new(),
+            batch_transfer_current: None,
+            batch_transfer_failures: Vec::new(),
+            batch_transfer_running: false,
+            batch_transfer_mapping_confirmed: false,
+            batch_transfer_total: 0,
             document: None,
             compositions: Vec::new(),
             transfer_receipts: std::collections::HashMap::new(),
@@ -740,6 +805,7 @@ impl Default for ScriptVisualsUiState {
             transfer_target_mapping_confirmed: false,
             destination_composition_id: String::new(),
             destination_track_id: String::new(),
+            timeline_pixels_per_second: 72.0,
             panel: None,
         }
     }
@@ -3687,6 +3753,16 @@ impl TrackContentApp {
                 let passage_id = "c0000000-0000-4000-8000-000000000003";
                 let candidate_id = "c0000000-0000-4000-8000-000000000002";
                 let placement_id = "c0000000-0000-4000-8000-000000000004";
+                let media_path = std::env::var("TRACK_GUI_SCRIPT_VISUAL_MEDIA_PATH")
+                    .ok()
+                    .filter(|path| !path.trim().is_empty())
+                    .unwrap_or_default();
+                let has_media = !media_path.is_empty();
+                let media_sha256 = if has_media {
+                    crate::editing_studio::hash_file(&PathBuf::from(&media_path))?
+                } else {
+                    String::new()
+                };
                 let word_cues = tokens
                     .iter()
                     .filter(|token| {
@@ -3696,6 +3772,8 @@ impl TrackContentApp {
                         start_char: token.start_char,
                         end_char: token.end_char,
                         text: token.text.clone(),
+                        start_us: None,
+                        end_us: None,
                         key: matches!(token.text.as_str(), "lumière" | "ville"),
                     })
                     .collect();
@@ -3724,21 +3802,34 @@ impl TrackContentApp {
                     .candidates
                     .push(crate::editing_studio::ScriptVisualCandidate {
                         candidate_id: candidate_id.into(),
-                        kind: crate::editing_studio::VisualCandidateKind::Reference,
+                        kind: if has_media {
+                            crate::editing_studio::VisualCandidateKind::Image
+                        } else {
+                            crate::editing_studio::VisualCandidateKind::Reference
+                        },
                         title: "Rue ancienne au lever du jour".into(),
                         description: "Référence à comparer avant de choisir un média local.".into(),
+                        rationale: None,
+                        origin: crate::editing_studio::ScriptVisualOrigin::default(),
+                        recommendation_role:
+                            crate::editing_studio::ScriptVisualRecommendationRole::default(),
+                        display_duration_us: None,
                         query: "rue ancienne ville lumière aube".into(),
                         source_url: String::new(),
-                        provider: "Sites · requête à préparer".into(),
+                        provider: if has_media {
+                            "Image locale · fixture synthétique".into()
+                        } else {
+                            "Sites · requête à préparer".into()
+                        },
                         creator: String::new(),
                         license: String::new(),
                         credit: String::new(),
                         declared_use: String::new(),
-                        media_path: String::new(),
-                        media_sha256: String::new(),
+                        media_path,
+                        media_sha256,
                         media_duration_us: 0,
-                        media_width: 0,
-                        media_height: 0,
+                        media_width: if has_media { 640 } else { 0 },
+                        media_height: if has_media { 360 } else { 0 },
                         media_fps_num: 0,
                         media_fps_den: 1,
                         passage_ids: vec![passage_id.into()],
@@ -3748,6 +3839,8 @@ impl TrackContentApp {
                     .push(crate::editing_studio::ScriptVisualPlacement {
                         placement_id: placement_id.into(),
                         candidate_id: candidate_id.into(),
+                        review_state:
+                            crate::editing_studio::ScriptVisualPlacementReviewState::default(),
                         passage_ids: vec![passage_id.into()],
                         start_us: 1_000_000,
                         end_us: 4_200_000,
