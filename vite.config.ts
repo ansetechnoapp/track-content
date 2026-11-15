@@ -109,6 +109,9 @@ const serverConfig = {
 const localBindingConfig = {
   main: "./worker/index.ts",
   compatibility_flags: ["nodejs_compat"],
+  vars: process.env.TRACK_WORKTREE_ID
+    ? { TRACK_WORKTREE_ID: process.env.TRACK_WORKTREE_ID }
+    : {},
   d1_databases: d1
     ? [
         {

@@ -4,7 +4,7 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-11-07
+## État du registre — 2026-11-14
 
 | Mesure | Résultat observé |
 |---|---:|

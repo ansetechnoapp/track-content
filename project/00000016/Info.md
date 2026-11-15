@@ -9,7 +9,8 @@
 - Titre CapCut vérifié : `L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile`
 - État de la liaison : Studio ↔ CapCut vérifiée; création locale par script
 - Date de liaison connue : 2026-11-07T10:33:59.275Z
-- Dernier contrôle : 2026-11-07
+- Dernier contrôle : 2026-11-14
+- Correction contrôlée : titre des métadonnées CapCut réaligné sur le titre canonique; `projectId` et `draftId` conservés, aucune piste ni média modifié.
 
 ## Production
 

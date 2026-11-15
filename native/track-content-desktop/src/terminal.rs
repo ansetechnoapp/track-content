@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::thread;
@@ -1864,17 +1864,249 @@ fn start_managed_process(
                 })
         })
         .transpose()?;
-    let mut command = CommandBuilder::new(spec.executable.as_os_str());
-    command.args(spec.args);
-    command.cwd(spec.cwd);
-    command.env("TERM", "xterm-256color");
-    command.env("COLORTERM", "truecolor");
-    command.env("NO_COLOR", "1");
-    command.env("FORCE_COLOR", "0");
+    #[cfg(windows)]
+    {
+        let _ = (rows, columns);
+        start_managed_process_with_pipes(ctx, spec, log_file)
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = CommandBuilder::new(spec.executable.as_os_str());
+        command.args(spec.args);
+        command.cwd(spec.cwd);
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
+        command.env("NO_COLOR", "1");
+        command.env("FORCE_COLOR", "0");
+        for (key, value) in spec.env {
+            command.env(key, value);
+        }
+        start_pty_command(ctx, rows, columns, command, log_file)
+    }
+}
+
+#[cfg(windows)]
+fn start_managed_process_with_pipes(
+    ctx: egui::Context,
+    spec: ManagedProcessSpec,
+    log_file: Option<std::fs::File>,
+) -> Result<(Sender<Input>, Receiver<Output>, Arc<AtomicU32>, Option<u32>), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let mut command = Command::new(&spec.executable);
+    command
+        .args(&spec.args)
+        .current_dir(&spec.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .env("NO_COLOR", "1")
+        .env("FORCE_COLOR", "0");
     for (key, value) in spec.env {
         command.env(key, value);
     }
-    start_pty_command(ctx, rows, columns, command, log_file)
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Impossible de lancer le processus intégré : {error}"))?;
+    let process_id = Some(child.id());
+    let Some(stdin) = child.stdin.take() else {
+        terminate_managed_process_tree(&mut child);
+        let _ = child.wait();
+        return Err("Le flux d’entrée du processus intégré est indisponible.".to_owned());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        terminate_managed_process_tree(&mut child);
+        let _ = child.wait();
+        return Err("Le flux de sortie du processus intégré est indisponible.".to_owned());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        terminate_managed_process_tree(&mut child);
+        let _ = child.wait();
+        return Err("Le flux d’erreur du processus intégré est indisponible.".to_owned());
+    };
+
+    let (input_tx, input_rx) = mpsc::channel();
+    let (output_tx, output_rx) = mpsc::sync_channel(64);
+    let shared_log = log_file.map(|file| Arc::new(Mutex::new(file)));
+    let stdout_reader = match spawn_managed_pipe_reader(
+        stdout,
+        output_tx.clone(),
+        ctx.clone(),
+        shared_log.clone(),
+        "track-content-managed-stdout",
+    ) {
+        Ok(reader) => reader,
+        Err(error) => {
+            terminate_managed_process_tree(&mut child);
+            let _ = child.wait();
+            return Err(format!("Impossible de lire la sortie du processus intégré : {error}"));
+        }
+    };
+    let stderr_reader = match spawn_managed_pipe_reader(
+        stderr,
+        output_tx.clone(),
+        ctx,
+        shared_log,
+        "track-content-managed-stderr",
+    ) {
+        Ok(reader) => reader,
+        Err(error) => {
+            terminate_managed_process_tree(&mut child);
+            let _ = child.wait();
+            drop(stdout_reader);
+            return Err(format!("Impossible de lire les erreurs du processus intégré : {error}"));
+        }
+    };
+
+    let exit_code = Arc::new(AtomicU32::new(u32::MAX));
+    let thread_exit_code = exit_code.clone();
+    let child = KillOnDropManagedProcess { child };
+    thread::Builder::new()
+        .name("track-content-managed-process".to_owned())
+        .spawn(move || {
+            supervise_managed_process(
+                child,
+                stdin,
+                input_rx,
+                output_tx,
+                [stdout_reader, stderr_reader],
+                thread_exit_code,
+            )
+        })
+        .map_err(|error| format!("Impossible de surveiller le processus intégré : {error}"))?;
+
+    Ok((input_tx, output_rx, exit_code, process_id))
+}
+
+#[cfg(windows)]
+fn spawn_managed_pipe_reader<R: Read + Send + 'static>(
+    mut reader: R,
+    sender: SyncSender<Output>,
+    ctx: egui::Context,
+    log_file: Option<Arc<Mutex<std::fs::File>>>,
+    thread_name: &'static str,
+) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new().name(thread_name.to_owned()).spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => {
+                    if let Some(log_file) = log_file.as_ref()
+                        && let Ok(mut log_file) = log_file.lock()
+                    {
+                        let _ = log_file.write_all(&buffer[..count]);
+                        let _ = log_file.flush();
+                    }
+                    if sender
+                        .send(Output::Bytes(buffer[..count].to_vec()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    let _ = sender.send(Output::Failure(format!(
+                        "lecture du flux interrompue : {error}"
+                    )));
+                    break;
+                }
+            }
+        }
+    })
+}
+
+#[cfg(windows)]
+struct KillOnDropManagedProcess {
+    child: std::process::Child,
+}
+
+#[cfg(windows)]
+impl Drop for KillOnDropManagedProcess {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            terminate_managed_process_tree(&mut self.child);
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn terminate_managed_process_tree(child: &mut std::process::Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let pid = child.id().to_string();
+    let tree_terminated = Command::new("taskkill.exe")
+        .args(["/PID", pid.as_str(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !tree_terminated {
+        let _ = child.kill();
+    }
+}
+
+#[cfg(windows)]
+fn supervise_managed_process(
+    mut child: KillOnDropManagedProcess,
+    mut stdin: std::process::ChildStdin,
+    input_rx: Receiver<Input>,
+    output_tx: SyncSender<Output>,
+    _reader_threads: [thread::JoinHandle<()>; 2],
+    exit_code: Arc<AtomicU32>,
+) {
+    let exit_status = loop {
+        match input_rx.recv_timeout(Duration::from_millis(80)) {
+            Ok(Input::Write(bytes)) => {
+                if let Err(error) = stdin.write_all(&bytes).and_then(|()| stdin.flush()) {
+                    let _ = output_tx.send(Output::Failure(format!(
+                        "écriture dans le processus intégré interrompue : {error}"
+                    )));
+                    terminate_managed_process_tree(&mut child.child);
+                    break child.child.wait().ok();
+                }
+            }
+            Ok(Input::Resize { .. }) => {}
+            Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                terminate_managed_process_tree(&mut child.child);
+                break child.child.wait().ok();
+            }
+            Err(RecvTimeoutError::Timeout) => match child.child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = output_tx.send(Output::Failure(format!(
+                        "surveillance du processus intégré interrompue : {error}"
+                    )));
+                    terminate_managed_process_tree(&mut child.child);
+                    break child.child.wait().ok();
+                }
+            },
+        }
+    };
+
+    drop(stdin);
+    let code = exit_status
+        .and_then(|status| status.code())
+        .unwrap_or(1)
+        .max(0) as u32;
+    exit_code.store(code, Ordering::Release);
+    let _ = output_tx.send(Output::Exited(code));
 }
 
 fn start_pty_command(

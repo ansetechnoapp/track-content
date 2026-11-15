@@ -16,13 +16,11 @@
 
 import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 
-initializeWorktreeRuntime();
+const WORKTREE_RUNTIME = initializeWorktreeRuntime();
 
-const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const DOSSIERS = path.join(ROOT, "project");
+const DOSSIERS = WORKTREE_RUNTIME.projectRoot;
 const APP_URL = localBaseUrl(process.env.TRACK_APP_URL || "http://localhost:3100");
 const FOLDER_ID = /^\d{8,}$/;
 const CANONICAL_TYPES = [
@@ -175,6 +173,9 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (["help", "--help", "-h"].includes(options.command)) return usage();
   if (!["preview", "apply"].includes(options.command)) fail(`Commande inconnue : ${options.command}`);
+  if (options.command === "apply" && !WORKTREE_RUNTIME.isPrimary) {
+    fail("La modification des identités de projet doit être lancée depuis le worktree principal.");
+  }
 
   const folder = await readLocalFolder(options.folder);
   const studio = await jsonRequest(`/api/content-production/projects/${encodeURIComponent(folder.projectId)}`);

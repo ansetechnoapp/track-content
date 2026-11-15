@@ -242,6 +242,7 @@ export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.e
 
   const id = stableWorktreeId(checkout.root);
   const desktopDataDir = desktopDataPath(id, isPrimary, env);
+  const projectRoot = path.join(checkout.primaryRoot, "project");
   const primarySchedulerDir = readDotEnv(path.join(checkout.primaryRoot, ".env")).get("TRACK_RESOURCE_SCHEDULER_DIR");
   const configuredSchedulerDir = primarySchedulerDir || (isPrimary ? inheritedSchedulerDir : undefined);
   const schedulerDir = configuredSchedulerDir
@@ -251,6 +252,7 @@ export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.e
     TRACK_WORKTREE_ID: id,
     TRACK_WORKTREE_IS_PRIMARY: isPrimary ? "1" : "0",
     TRACK_CONTENT_DESKTOP_DATA_DIR: desktopDataDir,
+    TRACK_CONTENT_PROJECT_ROOT: projectRoot,
     TRACK_RESOURCE_SCHEDULER_DIR: schedulerDir,
     TRACK_HYPERFRAMES_PORT_OFFSET: String(offset),
     TRACK_APP_PORT: String(ports.TRACK_APP_PORT),
@@ -268,6 +270,7 @@ export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.e
     isPrimary,
     id,
     ports,
+    projectRoot,
     hyperframesPortOffset: offset,
     desktopDataDir,
     schedulerDir,
