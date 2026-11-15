@@ -2,7 +2,7 @@
 
 ## Résultat de la reprise
 
-L’intégration Quiz a été corrigée puis vérifiée dans une vraie fenêtre Desktop avec deux compositions d’essai. Le modèle, les commandes, les opérations de timeline et les contrats de layout sont couverts par les contrôles ciblés ci-dessous. L’interface a reçu des interactions réelles; le rendu vidéo final reste bloqué par l’absence de runtimes du build local.
+L’intégration Quiz a été corrigée puis vérifiée dans une vraie fenêtre Desktop avec deux compositions d’essai. Le modèle, les commandes, les opérations de timeline et les contrats de layout sont couverts par les contrôles ciblés ci-dessous. Le parcours réel a aussi produit une prévisualisation Pixi de 9 secondes; l’export final pleine définition reste à valider.
 
 ## Corrections et portée
 
@@ -10,7 +10,7 @@ L’intégration Quiz a été corrigée puis vérifiée dans une vraie fenêtre 
 - L’Inspecteur s’ouvre sur un clip Quiz sélectionné, expose le modèle, le pays, la question, A/B/C, la bonne réponse, la durée, l’indice CSS, les couleurs, le CTA dédié et la commande d’éclatement. Le panneau Quiz reste dans le panneau gauche.
 - La durée est bornée silencieusement entre 5 et 15 secondes. Le drapeau CSS est conservé comme indice par défaut et une image importée peut le remplacer.
 - Les compositions acceptent les ratios exacts 9:16 et 16:9. Le paysage utilise un split-screen; les ratios non pris en charge sont rejetés.
-- Le runner HyperFrames et le renderer Pixi gardent le calcul temporel déterministe et le nombre d’images adapté aux FPS rationnels. Les tests vérifient les contrats et la géométrie; ils ne substituent pas une inspection d’image rendue.
+- Le runner HyperFrames et le renderer Pixi gardent le calcul temporel déterministe et le nombre d’images adapté aux FPS rationnels. Les tests vérifient les contrats et la géométrie; le parcours Ghana ajoute une inspection d’images réelles du renderer Pixi.
 - L’outil `agent-control` peut piloter les gestes souris, clavier et défilement de l’interface. Le CLI `input` déduit le contexte de destination actif avant d’envoyer l’action.
 
 ## Vérifications ciblées
