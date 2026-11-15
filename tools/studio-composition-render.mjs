@@ -34,8 +34,14 @@ function fail(message) {
 
 function parseArgs(argv) {
   const values = new Map();
+  let motionCache = false;
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
+    if (key === "--motion-cache") {
+      if (motionCache) fail("Option répétée : --motion-cache.");
+      motionCache = true;
+      continue;
+    }
     if (!["--manifest", "--raw", "--output", "--report", "--run-id", "--preview-start-us", "--preview-end-us", "--preview-frame-times-us"].includes(key) || values.has(key)) {
       fail("Option du rendu de composition inconnue ou répétée : " + key);
     }
@@ -50,6 +56,7 @@ function parseArgs(argv) {
     output: values.get("--output"),
     report: values.get("--report"),
     runId: values.get("--run-id"),
+    motionCache,
     previewStartUs: values.has("--preview-start-us") ? Number(values.get("--preview-start-us")) : null,
     previewEndUs: values.has("--preview-end-us") ? Number(values.get("--preview-end-us")) : null,
     previewFrameTimesUs: values.has("--preview-frame-times-us")
@@ -68,6 +75,9 @@ function parseArgs(argv) {
     && (!Array.isArray(result.previewFrameTimesUs) || result.previewFrameTimesUs.length > 120
       || result.previewFrameTimesUs.some((time) => !Number.isSafeInteger(time)))) {
     fail("La liste des images ciblées du preview est invalide ou trop longue.");
+  }
+  if (result.motionCache && result.previewStartUs !== null) {
+    fail("Le cache motion exige un rendu complet, sans bornes de preview.");
   }
   return result;
 }
@@ -108,7 +118,7 @@ export function parseStreamFrameRate(stream) {
 }
 
 export function isSupportedCompositionSchemaVersion(schemaVersion) {
-  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(Number(schemaVersion));
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(Number(schemaVersion));
 }
 
 export function validateCompositionRenderCompatibility(composition) {
@@ -159,7 +169,18 @@ export function validateCompositionExportReadiness(composition) {
   }
 }
 
-export function validateCompositionReadiness(composition, { preview = false } = {}) {
+export function validateCompositionReadiness(composition, { preview = false, motionCache = false } = {}) {
+  if (motionCache) {
+    validateCompositionRenderCompatibility(composition);
+    const textAudio = composition.text_audio ?? composition.textAudio;
+    const motionElements = textAudio?.motion_elements ?? textAudio?.motionElements ?? [];
+    const quizClips = composition.quiz_clips ?? composition.quizClips ?? [];
+    if ((!Array.isArray(motionElements) || motionElements.length === 0)
+      && (!Array.isArray(quizClips) || quizClips.length === 0)) {
+      fail("Le mode cache de composition exige un élément motion design ou un clip Quiz.");
+    }
+    return;
+  }
   if (preview) {
     validateCompositionRenderCompatibility(composition);
     return;
@@ -249,6 +270,60 @@ export function resolveTextAudioAnchorTimeUs(composition, clipId, fallbackUs) {
   const offset = Number(anchor.offset_us ?? anchor.offsetUs ?? 0);
   if (!Number.isSafeInteger(offset) || Math.abs(offset) > 30_000_000) return fallbackUs;
   return Math.max(0, Number(target) + offset);
+}
+
+function resolveMotionElementEndUs(composition, element) {
+  const anchor = element?.anchor || {};
+  const kind = String(anchor.kind || "clip");
+  let endUs = null;
+  if (kind === "time") {
+    endUs = anchor.end_us ?? anchor.endUs;
+  } else if (kind === "clip") {
+    const clipId = String(anchor.clip_id ?? anchor.clipId ?? "");
+    const clip = ["video_clips", "image_clips", "text_clips", "quiz_clips", "audio_clips"]
+      .flatMap((key) => composition[key] || [])
+      .find((item) => String(item.clip_id ?? item.clipId ?? "") === clipId);
+    if (clip) {
+      const fallbackStartUs = Number(clip.start_us ?? clip.startUs ?? 0);
+      const isAudioClip = (composition.audio_clips || []).some((item) => String(item.clip_id ?? item.clipId ?? "") === clipId);
+      const startUs = isAudioClip
+        ? resolveTextAudioAnchorTimeUs(composition, clipId, fallbackStartUs)
+        : fallbackStartUs;
+      endUs = startUs + Number(clip.duration_us ?? clip.durationUs ?? 0);
+    }
+  } else if (kind === "passage") {
+    const passageId = String(anchor.passage_id ?? anchor.passageId ?? "");
+    const passage = (composition.text_audio?.passages ?? composition.textAudio?.passages ?? [])
+      .find((item) => String(item.passage_id ?? item.passageId ?? item.id ?? "") === passageId);
+    if (passage) endUs = passage.end_us ?? passage.endUs;
+  } else if (kind === "token") {
+    const tokenId = String(anchor.token_id ?? anchor.tokenId ?? "");
+    for (const passage of composition.text_audio?.passages ?? composition.textAudio?.passages ?? []) {
+      const token = (passage.tokens || []).find((item) => String(item.token_id ?? item.tokenId ?? item.id ?? "") === tokenId);
+      if (token) { endUs = token.end_us ?? token.endUs; break; }
+    }
+  }
+  const offset = Number(anchor.offset_us ?? anchor.offsetUs ?? 0);
+  const resolvedEnd = Number(endUs);
+  return Number.isSafeInteger(resolvedEnd) && Number.isSafeInteger(offset) && resolvedEnd > 0
+    ? Math.max(0, resolvedEnd + offset)
+    : 0;
+}
+
+export function calculateCompositionDurationUs(composition) {
+  const audioClipIds = new Set((composition.audio_clips || []).map((clip) => String(clip.clip_id)));
+  const clipDuration = ["video_clips", "image_clips", "text_clips", "quiz_clips", "audio_clips"]
+    .flatMap((key) => composition[key] || [])
+    .reduce((duration, clip) => {
+      const startUs = audioClipIds.has(String(clip.clip_id))
+        ? resolveTextAudioAnchorTimeUs(composition, clip.clip_id, Number(clip.start_us))
+        : Number(clip.start_us);
+      return Math.max(duration, startUs + Number(clip.duration_us));
+    }, 0);
+  const textAudio = composition.text_audio ?? composition.textAudio ?? {};
+  const motionDuration = (textAudio.motion_elements ?? textAudio.motionElements ?? [])
+    .reduce((duration, element) => Math.max(duration, resolveMotionElementEndUs(composition, element)), 0);
+  return Math.max(clipDuration, motionDuration);
 }
 
 export function validateVideoTrackOverlaps(composition) {
@@ -487,7 +562,7 @@ async function prepare(args, runtime, desktop) {
   const manifestBytes = await readFile(manifestFile);
   const composition = JSON.parse(manifestBytes.toString("utf8"));
   const isPreview = args.previewStartUs !== null;
-  validateCompositionReadiness(composition, { preview: isPreview });
+  validateCompositionReadiness(composition, { preview: isPreview, motionCache: args.motionCache });
   const projectId = safeComponent(composition.project_id, "L’identifiant du projet");
   const compositionId = safeComponent(composition.composition_id, "L’identifiant du montage");
   const renderRoot = await realpath(path.join(desktop.path, "editing-studio"));
@@ -504,6 +579,16 @@ async function prepare(args, runtime, desktop) {
     assertInside(compositionRoot, parent, "La sortie du rendu");
     resolvedPaths[key] = path.join(parent, path.basename(candidate));
   }
+  if (args.motionCache) {
+    const expectedDirectory = path.join(compositionRoot, ".cache", "motion");
+    const expectedStem = /^[0-9a-f]{64}$/iu;
+    if (path.resolve(path.dirname(resolvedPaths.output)).toLowerCase() !== expectedDirectory.toLowerCase()
+      || !expectedStem.test(path.basename(resolvedPaths.output, ".mp4"))
+      || path.basename(resolvedPaths.raw, ".h264") !== path.basename(resolvedPaths.output, ".mp4")
+      || path.basename(resolvedPaths.report).replace(/\.report\.json$/iu, "") !== path.basename(resolvedPaths.output, ".mp4")) {
+      fail("Le mode cache motion exige des sorties SHA-256 dans .cache/motion du montage.");
+    }
+  }
   for (const output of [resolvedPaths.raw, resolvedPaths.output, resolvedPaths.report]) {
     try {
       await access(output);
@@ -517,13 +602,7 @@ async function prepare(args, runtime, desktop) {
   const fpsNum = Number(composition.fps_num), fpsDen = Number(composition.fps_den);
   const fps = fpsNum / fpsDen;
   const clips = ["video_clips", "image_clips", "text_clips", "quiz_clips", "audio_clips"].flatMap((key) => composition[key] || []);
-  const audioClipIds = new Set((composition.audio_clips || []).map((clip) => String(clip.clip_id)));
-  const durationUs = clips.reduce((duration, clip) => {
-    const startUs = audioClipIds.has(String(clip.clip_id))
-      ? resolveTextAudioAnchorTimeUs(composition, clip.clip_id, Number(clip.start_us))
-      : Number(clip.start_us);
-    return Math.max(duration, startUs + Number(clip.duration_us));
-  }, 0);
+  const durationUs = calculateCompositionDurationUs(composition);
   try { validateRenderSourceDimensions(width, height); }
   catch (error) { fail(error instanceof Error ? error.message : "Les dimensions source du montage sont invalides."); }
   if (!isPreview && (width < 360 || height < 360)) {
@@ -618,6 +697,7 @@ async function prepare(args, runtime, desktop) {
     width: output.width, height: output.height, sourceWidth: width, sourceHeight: height,
     renderScale: output.scale, fpsNum, fpsDen, fps, durationUs, durationSeconds, frameCount, expectedVideoBytes, targetFrameBytes,
     range: frameRange, isPreview, previewShortSidePx,
+    motionCache: args.motionCache,
     renderRoot,
   };
 }
@@ -811,7 +891,7 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
     "-movflags", "+faststart",
     "-metadata", "encoder=Track Content Studio · PixiJS 8 / WebGL 2 / WebCodecs H.264 Annex B",
     "-metadata", "comment=Composition " + composition.composition_id + " revision " + composition.revision + "; WebCodecs H.264 stream copy",
-    "-threads", "2",
+    "-threads", prepared.motionCache ? "1" : "2",
     paths.output,
   );
   emit("progress", { progress: "Assemblage de la vidéo et mixage audio…" });
@@ -854,14 +934,20 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
   emit("progress", { progress: "Vérification complète du décodage audio et vidéo…" });
   await writeCanvasRendererDiagnostic("studio_render_full_decode_started", { run_id: runId });
   await runTool(runtime.ffmpeg, [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-i", paths.output, "-f", "null", "-",
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror",
+    "-threads", prepared.motionCache ? "1" : "2",
+    "-filter_threads", prepared.motionCache ? "1" : "2",
+    "-i", paths.output, "-f", "null", "-",
   ], { signal, timeoutMs: 15 * 60_000, maxOutput: 1_000_000 });
   await writeCanvasRendererDiagnostic("studio_render_full_decode_completed", { run_id: runId });
   let audioAnalysis = null;
   if (audioTracks.length) {
     emit("progress", { progress: "Mesure du mix audio encodé…" });
     const analysis = await runTool(runtime.ffmpeg, [
-      "-hide_banner", "-nostats", "-nostdin", "-i", paths.output,
+      "-hide_banner", "-nostats", "-nostdin",
+      "-threads", prepared.motionCache ? "1" : "2",
+      "-filter_threads", prepared.motionCache ? "1" : "2",
+      "-i", paths.output,
       "-filter_complex", "ebur128=peak=true", "-f", "null", "-",
     ], { signal, timeoutMs: 15 * 60_000, maxOutput: 1_000_000 });
     audioAnalysis = parseAudioAnalysis(analysis.stderr);
@@ -1011,7 +1097,7 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  cleanupPaths = [args.output, args.report, args.raw];
+  cleanupPaths = [];
   const desktop = resolveDesktopDataRoot();
   if (!desktop.ready) fail(desktop.reason || "Stockage Desktop indisponible.");
   const runtime = resolveRuntime();
@@ -1020,12 +1106,18 @@ async function main() {
   const runId = args.runId;
   const composition = JSON.parse(await readFile(args.manifest, "utf8"));
   const memoryMiB = Number(composition.width) * Number(composition.height) > 2_073_600 ? 3072 : 2048;
-  const resources = { profile: "render", memoryMiB, cpuThreads: 2, locks: ["heavy-render"] };
+  const resources = {
+    profile: args.motionCache ? "motion-cache" : "render",
+    memoryMiB,
+    cpuThreads: args.motionCache ? 1 : 2,
+    locks: ["heavy-render"],
+  };
   try {
     await withResourceLease(resources, async () => {
     try {
       await writeCanvasRendererDiagnostic("studio_render_prepare_started", { run_id: runId, width: composition.width, height: composition.height });
       const prepared = await prepare(args, runtime, desktop);
+      cleanupPaths = [prepared.paths.output, prepared.paths.report, prepared.paths.h264];
       await writeCanvasRendererDiagnostic("studio_render_prepare_completed", { run_id: runId, frame_count: prepared.frameCount, assets: prepared.assets.size, width: prepared.width, height: prepared.height });
       await writeCanvasRendererDiagnostic("studio_render_audio_scan_started", { run_id: runId });
       const audioTracks = await collectAudioTracks(prepared, runtime, controller.signal);

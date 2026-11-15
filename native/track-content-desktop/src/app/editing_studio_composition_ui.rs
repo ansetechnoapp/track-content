@@ -3385,11 +3385,15 @@ pub(super) fn preview_panel(
                     !composition.video_clips.is_empty()
                         || !composition.image_clips.is_empty()
                         || !composition.text_clips.is_empty()
+                        || !composition.quiz_clips.is_empty()
                         || !composition.audio_clips.is_empty()
+                        || !composition.text_audio.motion_elements.is_empty()
                 });
         let media_loading = workspace.player.composition_media_loading();
         let player_error = workspace.reader_error();
-        let status_height = if composition_has_content && (media_loading || player_error.is_some())
+        let cache_status = workspace.player.motion_cache_status();
+        let status_height = if composition_has_content
+            && (media_loading || player_error.is_some() || cache_status.is_some())
         {
             ui.spacing().interact_size.y
         } else {
@@ -3440,6 +3444,15 @@ pub(super) fn preview_panel(
                     egui::CornerRadius::same(RADIUS_CLIP),
                     PLAYER_BG,
                 );
+                if let Some(composition) = workspace.composition.active.as_ref() {
+                    workspace.player.paint_composition(
+                        ui.painter(),
+                        video_rect,
+                        composition,
+                        workspace.composition.playhead_us,
+                        workspace.composition.temporary_solo_track_id(),
+                    );
+                }
                 ui.painter().rect_stroke(
                     video_rect,
                     egui::CornerRadius::same(RADIUS_CLIP),
@@ -3457,6 +3470,9 @@ pub(super) fn preview_panel(
                 });
             } else if let Some(error) = player_error {
                 ui.colored_label(ERROR, error);
+            }
+            if let Some(status) = workspace.player.motion_cache_status() {
+                ui.small(status);
             }
         } else {
             ui.painter().rect_filled(

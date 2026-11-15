@@ -10,6 +10,43 @@ use std::{
 
 use super::store::{PresentRequest, StudioStore, Version};
 
+#[derive(Clone, Copy)]
+pub(super) struct ImageMediaFormat {
+    pub(super) extensions: &'static [&'static str],
+    pub(super) ffprobe_codecs: &'static [&'static str],
+}
+
+const IMAGE_MEDIA_FORMATS: &[ImageMediaFormat] = &[
+    ImageMediaFormat {
+        extensions: &["jpg", "jpeg"],
+        ffprobe_codecs: &["mjpeg"],
+    },
+    ImageMediaFormat {
+        extensions: &["png"],
+        ffprobe_codecs: &["png"],
+    },
+    ImageMediaFormat {
+        extensions: &["webp"],
+        ffprobe_codecs: &["webp"],
+    },
+];
+
+pub(super) fn image_media_format(extension: &str) -> Option<&'static ImageMediaFormat> {
+    IMAGE_MEDIA_FORMATS.iter().find(|format| {
+        format
+            .extensions
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+    })
+}
+
+pub(super) fn supported_image_extensions() -> Vec<&'static str> {
+    IMAGE_MEDIA_FORMATS
+        .iter()
+        .flat_map(|format| format.extensions.iter().copied())
+        .collect()
+}
+
 const MAX_INDEXED_FRAMES: u64 = 2_000_000;
 const MAX_PROOF_BYTES: usize = 48 * 1024 * 1024;
 const MAX_FFPROBE_JSON_BYTES: usize = 8 * 1024 * 1024;

@@ -231,6 +231,7 @@ pub(super) fn reader_ui(
             egui::Color32::WHITE,
         );
     }
+    workspace.player.paint_review(ui.painter(), video_rect);
     ui.painter().rect_stroke(
         video_rect,
         egui::CornerRadius::same(5),

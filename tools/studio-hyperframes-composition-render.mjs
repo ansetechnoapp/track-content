@@ -217,7 +217,7 @@ export function validateVideoFitModes(videoFitModes, videoClips) {
 }
 
 function validateUnsupportedFeatures(composition) {
-  if (![8, 9, 10].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 à 10.");
+  if (![8, 9, 10, 11].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 à 11.");
   if (composition?.render_engine !== "hyperframes") {
     fail("Le manifeste ne demande pas le moteur HyperFrames; aucun remplacement de moteur n’est effectué.");
   }
@@ -245,11 +245,12 @@ function validateUnsupportedFeatures(composition) {
   for (const key of ["passages", "treatments", "decorations", "animations", "audio", "motion_elements"]) {
     if (!Array.isArray(textAudio[key] ?? [])) fail("La liste text_audio." + key + " du manifeste est invalide.");
   }
+  const motionElements = textAudio.motion_elements ?? [];
   if (composition.image_clips.length + composition.video_clips.length
-    + composition.text_clips.length + composition.quiz_clips.length === 0) {
+    + composition.text_clips.length + composition.quiz_clips.length === 0
+    && motionElements.length === 0) {
     fail("La composition ne contient aucun élément visuel à rendre.");
   }
-  const motionElements = textAudio.motion_elements ?? [];
   if (motionElements.length > MAX_HYPERFRAMES_MOTION_ELEMENTS) {
     fail("L’adaptateur HyperFrames accepte au plus 128 éléments créatifs par rendu.");
   }
@@ -1332,7 +1333,7 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
     completedAt: new Date().toISOString(),
     status: "completed",
     supportedFeatures: [
-      "schema 8, 9 and 10", "images", "video clips at native speed", "per-clip video effects", "text", "text treatments", "text decorations",
+      "schema 8 to 11", "images", "video clips at native speed", "per-clip video effects", "text", "text treatments", "text decorations",
       "motion elements", "composition keyframes", "audio clips", "audio gain and fades", "audio envelopes",
       "audio ducking", "token timing", "visible and muted tracks", "preview frame extraction",
     ],

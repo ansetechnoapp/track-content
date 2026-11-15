@@ -4411,7 +4411,7 @@ impl CompositionEditorState {
                     ImportIntent::Image => dialog
                         .add_filter(
                             "Images fixes",
-                            &super::super::media_server::supported_image_extensions(),
+                            &super::super::media::supported_image_extensions(),
                         )
                         .pick_file(),
                     ImportIntent::Video => {

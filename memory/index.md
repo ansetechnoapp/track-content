@@ -744,3 +744,4 @@ Chaque compte rendu doit rester factuel et suivre cette structure :
 - Ne pas marquer une solution comme validée sans preuve reproductible.
 - Les nouvelles notes doivent utiliser un nom descriptif en minuscules avec des tirets.
 - 2026-11-11 — [L15c/C7 — Audit et plan de réforme des workers Studio/Voix](2026-11-11/rust-quality-c7-plan.md) : risques de reprise TTS, tailles de données, quotas UI, annulation et historique recensés; sous-lots C7.a à C7.d ordonnés. Audit seulement, aucune sous-étape C7 validée.
+- 2026-11-15 — [Audit correctif du lecteur natif et du cache motion](2026-11-15/native-studio-player-cache-audit.md) : commandes de lecture, mix audio, annulation de cache, textures et invalidation revus/corrigés; cargo check, 8 tests Rust ciblés et 35 tests Node réussis. Rendu réel, capture Desktop et mesures GPU/audio restent ouverts.
