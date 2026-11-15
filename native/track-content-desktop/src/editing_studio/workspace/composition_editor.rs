@@ -22,6 +22,7 @@ use crate::editing_studio::{
 
 const MAX_UNDO_STEPS: usize = 100;
 const DEFAULT_TEXT_DURATION_US: i64 = 3_000_000;
+const MIN_DESIGN_CLIP_DURATION_US: i64 = 10_000;
 const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
 const MEDIA_PATH_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 const MEDIA_PATH_CHECK_RETRY_DELAY: Duration = Duration::from_secs(60);
@@ -2951,6 +2952,9 @@ impl CompositionEditorState {
                     track_id: track_id.clone(),
                     start_us,
                     duration_us: clip_duration_us,
+                    design_frame_id: None,
+                    scene_id: None,
+                    auto_timing: false,
                 });
             }
             CompositionAssetKind::Video => {
@@ -3005,6 +3009,171 @@ impl CompositionEditorState {
     pub fn set_playhead_us(&mut self, playhead_us: i64) {
         let duration_us = self.active.as_ref().map_or(0, Composition::duration_us);
         self.playhead_us = playhead_us.clamp(0, duration_us.max(0));
+    }
+
+    /// Changes a linked design frame's duration and ripples later V1 frames by
+    /// the same amount so the composition remains the timeline authority.
+    pub fn trim_design_clip_with_ripple(
+        &mut self,
+        clip_id: &str,
+        requested_duration_us: i64,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(mut updated) = self.active.clone() else {
+            return false;
+        };
+        let Some(target_index) = updated.image_clips.iter().position(|clip| {
+            clip.clip_id == clip_id
+                && clip.track_id == "track-v1"
+                && clip.design_frame_id.is_some()
+        }) else {
+            self.error = Some("La frame sélectionnée n’est plus présente sur V1.".into());
+            return false;
+        };
+        if updated.track_is_locked("track-v1") {
+            self.error = Some("La piste V1 est verrouillée.".into());
+            return false;
+        }
+
+        let target = &updated.image_clips[target_index];
+        let original_start_us = target.start_us;
+        let original_duration_us = target.duration_us;
+        let original_end_us = original_start_us.saturating_add(original_duration_us);
+        let target_scene_id = target.scene_id.clone();
+        let latest_v1_end_us = updated
+            .image_clips
+            .iter()
+            .filter(|clip| clip.track_id == "track-v1")
+            .map(|clip| clip.start_us.saturating_add(clip.duration_us))
+            .max()
+            .unwrap_or(original_end_us);
+        let positive_ripple_limit_us = crate::editing_studio::MAX_COMPOSITION_DURATION_US
+            .saturating_sub(latest_v1_end_us);
+        let maximum_duration_us = original_duration_us
+            .saturating_add(positive_ripple_limit_us)
+            .max(MIN_DESIGN_CLIP_DURATION_US);
+        let next_duration_us = requested_duration_us
+            .clamp(MIN_DESIGN_CLIP_DURATION_US, maximum_duration_us);
+        let delta_us = next_duration_us.saturating_sub(original_duration_us);
+        if delta_us == 0 {
+            return false;
+        }
+
+        updated.image_clips[target_index].duration_us = next_duration_us;
+        updated.image_clips[target_index].auto_timing = false;
+        for clip in &mut updated.image_clips {
+            if clip.clip_id == clip_id || clip.track_id != "track-v1" {
+                continue;
+            }
+            if clip.start_us >= original_end_us {
+                clip.start_us = clip.start_us.saturating_add(delta_us);
+            }
+            if target_scene_id
+                .as_deref()
+                .is_some_and(|scene_id| clip.scene_id.as_deref() == Some(scene_id))
+            {
+                clip.auto_timing = false;
+            }
+        }
+        if let Err(error) = updated.validate() {
+            self.error = Some(error);
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.mark_changed();
+        true
+    }
+
+    /// Trims the left edge of a linked frame while keeping its end fixed. When
+    /// V1 is contiguous, the preceding frame absorbs the opposite duration
+    /// change so the cut remains gapless.
+    pub fn trim_design_clip_start_with_roll(
+        &mut self,
+        clip_id: &str,
+        requested_start_us: i64,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(mut updated) = self.active.clone() else {
+            return false;
+        };
+        let Some(target_index) = updated.image_clips.iter().position(|clip| {
+            clip.clip_id == clip_id
+                && clip.track_id == "track-v1"
+                && clip.design_frame_id.is_some()
+        }) else {
+            self.error = Some("La frame sélectionnée n’est plus présente sur V1.".into());
+            return false;
+        };
+        if updated.track_is_locked("track-v1") {
+            self.error = Some("La piste V1 est verrouillée.".into());
+            return false;
+        }
+
+        let target = &updated.image_clips[target_index];
+        let original_start_us = target.start_us;
+        let original_duration_us = target.duration_us;
+        let target_scene_id = target.scene_id.clone();
+        let previous_index = updated
+            .image_clips
+            .iter()
+            .enumerate()
+            .filter(|(index, clip)| {
+                *index != target_index
+                    && clip.track_id == "track-v1"
+                    && clip.start_us.saturating_add(clip.duration_us) == original_start_us
+            })
+            .map(|(index, _)| index)
+            .next();
+        let mut minimum_delta_us = -original_start_us;
+        let mut maximum_delta_us = original_duration_us - MIN_DESIGN_CLIP_DURATION_US;
+        if let Some(previous_index) = previous_index {
+            minimum_delta_us = minimum_delta_us.max(
+                MIN_DESIGN_CLIP_DURATION_US
+                    .saturating_sub(updated.image_clips[previous_index].duration_us),
+            );
+        } else {
+            maximum_delta_us = maximum_delta_us.min(0);
+        }
+        let delta_us = requested_start_us
+            .saturating_sub(original_start_us)
+            .clamp(minimum_delta_us, maximum_delta_us);
+        if delta_us == 0 {
+            return false;
+        }
+
+        updated.image_clips[target_index].start_us = original_start_us.saturating_add(delta_us);
+        updated.image_clips[target_index].duration_us = original_duration_us - delta_us;
+        if let Some(previous_index) = previous_index {
+            updated.image_clips[previous_index].duration_us = updated.image_clips[previous_index]
+                .duration_us
+                .saturating_add(delta_us);
+        }
+        for clip in &mut updated.image_clips {
+            if clip.clip_id == clip_id
+                || target_scene_id
+                    .as_deref()
+                    .is_some_and(|scene_id| clip.scene_id.as_deref() == Some(scene_id))
+            {
+                clip.auto_timing = false;
+            }
+        }
+        if let Err(error) = updated.validate() {
+            self.error = Some(error);
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(updated);
+        self.mark_changed();
+        true
     }
 
     pub fn begin_timeline_drag(&mut self, clip_id: &str, mode: TimelineDragMode) {
@@ -4874,6 +5043,7 @@ impl TimelineMutableClip for ImageClip {
     fn set_timeline_values(&mut self, start_us: i64, _source_in_us: i64, duration_us: i64) {
         self.start_us = start_us;
         self.duration_us = duration_us;
+        self.auto_timing = false;
     }
 }
 
@@ -5437,6 +5607,9 @@ fn build_imported_asset_composition(
                 track_id: insertion_track_id.clone(),
                 start_us,
                 duration_us,
+                design_frame_id: None,
+                scene_id: None,
+                auto_timing: false,
             });
         }
         ImportIntent::Video | ImportIntent::OpenToonzAnimation => {
@@ -5658,6 +5831,73 @@ mod tests {
         // Undo restores both clips
         editor.undo();
         assert_eq!(editor.active.as_ref().unwrap().text_clips.len(), 3);
+    }
+
+    #[test]
+    fn design_frame_ripple_trim_persists_the_clip_duration_and_shifts_following_v1_frames() {
+        let mut composition = Composition::blank("frame-ripple-proj", "Timeline");
+        composition.tracks.push(crate::editing_studio::CompositionTrack {
+            track_id: "track-v1".into(),
+            name: "V1 · Frames".into(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        composition.assets.push(CompositionAsset {
+            asset_id: "frame-image".into(),
+            kind: CompositionAssetKind::Image,
+            name: "frame.png".into(),
+            path: std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            sha256: "a".repeat(64),
+            duration_us: 8_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        composition.image_clips = (0..4)
+            .map(|index| ImageClip {
+                clip_id: format!("frame-clip-{index}"),
+                asset_id: "frame-image".into(),
+                track_id: "track-v1".into(),
+                start_us: index * 2_000_000,
+                duration_us: 2_000_000,
+                design_frame_id: Some(format!("design-frame-{index}")),
+                scene_id: Some(if index < 3 { "scene-1" } else { "scene-2" }.into()),
+                auto_timing: true,
+            })
+            .collect();
+
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+
+        assert!(editor.trim_design_clip_with_ripple("frame-clip-1", 2_500_000));
+        let updated = editor.active.as_ref().unwrap();
+        assert_eq!(updated.image_clips[1].duration_us, 2_500_000);
+        assert_eq!(updated.image_clips[2].start_us, 4_500_000);
+        assert_eq!(updated.image_clips[3].start_us, 6_500_000);
+        assert!(!updated.image_clips[0].auto_timing);
+        assert!(!updated.image_clips[1].auto_timing);
+        assert!(!updated.image_clips[2].auto_timing);
+        assert!(updated.image_clips[3].auto_timing);
+
+        editor.undo();
+        let restored = editor.active.as_ref().unwrap();
+        assert_eq!(restored.image_clips[1].duration_us, 2_000_000);
+        assert_eq!(restored.image_clips[2].start_us, 4_000_000);
+        assert_eq!(restored.image_clips[3].start_us, 6_000_000);
+
+        assert!(editor.trim_design_clip_start_with_roll("frame-clip-1", 2_300_000));
+        let updated = editor.active.as_ref().unwrap();
+        assert_eq!(updated.image_clips[0].duration_us, 2_300_000);
+        assert_eq!(updated.image_clips[1].start_us, 2_300_000);
+        assert_eq!(updated.image_clips[1].duration_us, 1_700_000);
+        assert!(!updated.image_clips[2].auto_timing);
+        assert!(updated.image_clips[3].auto_timing);
     }
 
     #[test]

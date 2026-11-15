@@ -19,6 +19,7 @@ const SNAP_THRESHOLD_PX: f32 = 6.0;
 const ZOOM_MIN: f32 = 0.25;
 const ZOOM_MAX: f32 = 8.0;
 const RULER_HEIGHT: f32 = 22.0;
+const FRAME_REFERENCE_HEIGHT: f32 = 26.0;
 const HEADER_WIDTH: f32 = 120.0;
 
 const ROW_HEIGHT_STEPS: [f32; 3] = [32.0, 42.0, 56.0];
@@ -78,7 +79,8 @@ pub(super) fn audio_timeline_panel(
         egui::vec2(ui.available_width(), controls_height),
         egui::Sense::hover(),
     );
-    let timeline_height = (height - controls_height).max(RULER_HEIGHT + 4.0 * 16.0);
+    let timeline_height = (height - controls_height)
+        .max(FRAME_REFERENCE_HEIGHT + RULER_HEIGHT + 4.0 * 16.0);
     let (timeline_rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), timeline_height),
         egui::Sense::hover(),
@@ -164,14 +166,34 @@ pub(super) fn audio_timeline_panel(
     };
 
     // Les 4 rangées doivent tenir dans la hauteur visible, scrollbar comprise.
-    let row_height = get_row_height(ui)
-        .min(((timeline_height - RULER_HEIGHT - estimated_scrollbar_height) / 4.0).max(16.0));
+    let row_height = get_row_height(ui).min(
+        ((timeline_height - FRAME_REFERENCE_HEIGHT - RULER_HEIGHT - estimated_scrollbar_height)
+            / 4.0)
+            .max(16.0),
+    );
 
-    let canvas_top = timeline_rect.top() + RULER_HEIGHT;
+    let frame_reference_rect = egui::Rect::from_min_size(
+        timeline_rect.min,
+        egui::vec2(HEADER_WIDTH, FRAME_REFERENCE_HEIGHT),
+    );
+    ui.painter_at(frame_reference_rect)
+        .rect_filled(frame_reference_rect, egui::CornerRadius::ZERO, PANEL_HEADER);
+    ui.painter_at(frame_reference_rect).text(
+        egui::pos2(frame_reference_rect.left() + 6.0, frame_reference_rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "V1 · Frames",
+        ui_font(ctx, TEXT_SMALL),
+        ACCENT,
+    );
+
+    let canvas_top = timeline_rect.top() + FRAME_REFERENCE_HEIGHT + RULER_HEIGHT;
 
     // ── Coin supérieur gauche (PANEL_HEADER) ────────────────────────────
     let corner_rect =
-        egui::Rect::from_min_size(timeline_rect.min, egui::vec2(HEADER_WIDTH, RULER_HEIGHT));
+        egui::Rect::from_min_size(
+            egui::pos2(timeline_rect.left(), timeline_rect.top() + FRAME_REFERENCE_HEIGHT),
+            egui::vec2(HEADER_WIDTH, RULER_HEIGHT),
+        );
     ui.painter_at(corner_rect)
         .rect_filled(corner_rect, egui::CornerRadius::ZERO, PANEL_HEADER);
 
@@ -179,7 +201,7 @@ pub(super) fn audio_timeline_panel(
     draw_row_height_control(ui, ctx, corner_rect);
 
     // ── En-têtes de ligne (colonne gauche) ──────────────────────────────
-    // Correction S1 : les en-têtes commencent à timeline_rect.top() + RULER_HEIGHT
+    // Les en-têtes commencent sous la rangée V1 et la règle.
     // pour s'aligner avec les rangées du canvas.
     let row_states = get_row_states(workspace);
 
@@ -243,9 +265,15 @@ pub(super) fn audio_timeline_panel(
         ui.set_min_width(wide);
         let canvas_left = canvas_viewport_rect.left() - viewport.min.x;
 
+        let frame_row = egui::Rect::from_min_size(
+            egui::pos2(canvas_left, timeline_rect.top()),
+            egui::vec2(wide, FRAME_REFERENCE_HEIGHT),
+        );
+        draw_composition_frame_reference(ui, workspace, frame_row, pixels_per_second);
+
         // ── Règle (ruler) ───────────────────────────────────────────────
         let ruler_rect = egui::Rect::from_min_size(
-            egui::pos2(canvas_left, timeline_rect.top()),
+            egui::pos2(canvas_left, timeline_rect.top() + FRAME_REFERENCE_HEIGHT),
             egui::vec2(wide, RULER_HEIGHT),
         );
         draw_ruler(
@@ -275,7 +303,7 @@ pub(super) fn audio_timeline_panel(
         // ── Ligne de playhead verticale ─────────────────────────────────
         if playhead_x >= ruler_rect.left() && playhead_x <= ruler_rect.right() {
             let full_line_rect = egui::Rect::from_min_max(
-                egui::pos2(playhead_x - 0.75, ruler_rect.bottom()),
+                egui::pos2(playhead_x - 0.75, frame_row.top()),
                 egui::pos2(playhead_x + 0.75, timeline_rect.bottom()),
             );
             ui.painter_at(full_line_rect).rect_filled(
@@ -519,6 +547,145 @@ pub(super) fn audio_timeline_panel(
             }
         }
     });
+}
+
+// ── Référence visuelle des frames de V1 ────────────────────────────────────
+
+fn draw_composition_frame_reference(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    row: egui::Rect,
+    pixels_per_second: f32,
+) {
+    let painter = ui.painter_at(row);
+    painter.rect_filled(row, egui::CornerRadius::ZERO, GUTTER);
+    painter.line_segment(
+        [row.left_bottom(), row.right_bottom()],
+        egui::Stroke::new(0.5, SEPARATOR),
+    );
+    let frame_items = {
+        let board = workspace
+            .design
+            .board
+            .as_ref()
+            .filter(|board| board.project_id == workspace.project_id);
+        workspace
+            .composition
+            .active
+            .as_ref()
+            .map(|composition| {
+                composition
+                    .image_clips
+                    .iter()
+                    .filter(|clip| clip.track_id == "track-v1")
+                    .map(|clip| {
+                        let frame = clip.design_frame_id.as_deref().and_then(|frame_id| {
+                            board?
+                                .scenes
+                                .iter()
+                                .flat_map(|scene| &scene.frames)
+                                .find(|frame| frame.frame_id == frame_id)
+                        });
+                        (
+                            clip.clip_id.clone(),
+                            clip.start_us,
+                            clip.duration_us,
+                            frame.map(|frame| frame.sequence),
+                            frame.map(|frame| frame.current.revision_id.clone()),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+
+    if frame_items.is_empty() {
+        painter.text(
+            row.center(),
+            egui::Align2::CENTER_CENTER,
+            "Aucune frame V1 liée",
+            ui_font(ui.ctx(), TEXT_TINY),
+            TEXT_MUTED,
+        );
+        return;
+    }
+
+    for (clip_id, start_us, duration_us, sequence, revision_id) in frame_items {
+        let clip_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                row.left() + start_us.max(0) as f32 / 1_000_000.0 * pixels_per_second,
+                row.top() + 2.0,
+            ),
+            egui::vec2(
+                (duration_us.max(0) as f32 / 1_000_000.0 * pixels_per_second).max(4.0),
+                (row.height() - 4.0).max(0.0),
+            ),
+        );
+        if !clip_rect.intersects(ui.clip_rect()) {
+            continue;
+        }
+        painter.rect_filled(clip_rect, egui::CornerRadius::same(3), CLIP_IMAGE_BODY);
+        if let Some(revision_id) = &revision_id {
+            let key = (revision_id.clone(), 320);
+            if !workspace.design.texture_cache.contains_key(&key) {
+                workspace.queue_design_texture(revision_id, 320);
+            }
+            if let Some(texture) = workspace.design.texture_cache.get(&key) {
+                let thumbnail_width = clip_rect.width().min(clip_rect.height() * 16.0 / 9.0);
+                let thumbnail = egui::Rect::from_min_size(
+                    egui::pos2(clip_rect.left() + 2.0, clip_rect.top() + 2.0),
+                    egui::vec2(thumbnail_width.max(0.0), (clip_rect.height() - 4.0).max(0.0)),
+                );
+                painter.image(
+                    texture.id(),
+                    thumbnail,
+                    reference_crop_uv(texture.size(), thumbnail.width() / thumbnail.height().max(1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
+        let label = sequence.map_or_else(|| "F".to_owned(), |sequence| format!("F{sequence:02}"));
+        painter.text(
+            egui::pos2(clip_rect.left() + clip_rect.width().min(45.0) + 4.0, clip_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            ui_font(ui.ctx(), TEXT_TINY),
+            TEXT,
+        );
+        let selected = workspace.composition.is_clip_selected(&clip_id);
+        if selected {
+            painter.rect_stroke(
+                clip_rect,
+                egui::CornerRadius::same(3),
+                egui::Stroke::new(1.2, ACCENT),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let response = ui.interact(
+            clip_rect,
+            ui.id().with(("audio-frame-reference", &clip_id)),
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            workspace.composition.select_clip(Some(clip_id));
+            super::super::editing_studio_text_audio_ui::set_playhead(workspace, start_us);
+            if let Some(revision_id) = revision_id {
+                workspace.select_design_revision(&revision_id);
+            }
+        }
+    }
+}
+
+fn reference_crop_uv(texture_size: [usize; 2], target_aspect: f32) -> egui::Rect {
+    let source_aspect = texture_size[0].max(1) as f32 / texture_size[1].max(1) as f32;
+    let target_aspect = target_aspect.max(0.01);
+    if source_aspect > target_aspect {
+        let inset = (1.0 - target_aspect / source_aspect) * 0.5;
+        egui::Rect::from_min_max(egui::pos2(inset, 0.0), egui::pos2(1.0 - inset, 1.0))
+    } else {
+        let inset = (1.0 - source_aspect / target_aspect) * 0.5;
+        egui::Rect::from_min_max(egui::pos2(0.0, inset), egui::pos2(1.0, 1.0 - inset))
+    }
 }
 
 // ── Construction des items ──────────────────────────────────────────────────

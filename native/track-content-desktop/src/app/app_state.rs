@@ -673,7 +673,6 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) transfer_target_mapping_confirmed: bool,
     pub(super) destination_composition_id: String,
     pub(super) destination_track_id: String,
-    pub(super) timeline_pixels_per_second: f32,
     pub(super) panel: Option<ScriptVisualsPanel>,
 }
 
@@ -738,7 +737,6 @@ impl Default for ScriptVisualsUiState {
             transfer_target_mapping_confirmed: false,
             destination_composition_id: String::new(),
             destination_track_id: String::new(),
-            timeline_pixels_per_second: 72.0,
             panel: None,
         }
     }
@@ -814,6 +812,27 @@ impl DesignBoardColumns {
 }
 
 #[derive(Default)]
+pub(super) struct DesignTimelineUiState {
+    pub(super) project_id: String,
+    pub(super) zoom: f32,
+    pub(super) horizontal_scroll_offset_override: Option<f32>,
+    pub(super) scrub_preview_revision_id: Option<String>,
+    pub(super) reveal_revision_id: Option<String>,
+    pub(super) board_selection_revision_id: Option<String>,
+    pub(super) trim_drag: Option<DesignTimelineTrimDrag>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct DesignTimelineTrimDrag {
+    pub(super) clip_id: String,
+    pub(super) right_edge: bool,
+    pub(super) original_start_us: i64,
+    pub(super) original_duration_us: i64,
+    pub(super) preview_duration_us: i64,
+    pub(super) pointer_origin_x: f32,
+}
+
+#[derive(Default)]
 pub(super) struct EditingStudioUiState {
     pub(super) context_share: super::agent_context_share::ContextShareUiState,
     pub(super) library_tab: EditingStudioLibraryTab,
@@ -827,6 +846,8 @@ pub(super) struct EditingStudioUiState {
     pub(super) timeline_inspector_width_override: Option<f32>,
     pub(super) frame_review_board_width_override: Option<f32>,
     pub(super) frame_review_comments_width_override: Option<f32>,
+    pub(super) frame_review_timeline_height_override: Option<f32>,
+    pub(super) design_timeline: DesignTimelineUiState,
     pub(super) video_review_list_width_override: Option<f32>,
     pub(super) view: EditingStudioView,
     pub(super) studio_view_visibility_overrides:
@@ -2803,6 +2824,9 @@ impl TrackContentApp {
                         track_id: "track-1".into(),
                         start_us: 4_000_000,
                         duration_us: 4_000_000,
+                        design_frame_id: None,
+                        scene_id: None,
+                        auto_timing: false,
                     });
                 composition
                     .text_clips

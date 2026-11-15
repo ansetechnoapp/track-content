@@ -349,6 +349,8 @@ impl TrackContentApp {
                     | super::app_state::EditingStudioView::Timeline
                     | super::app_state::EditingStudioView::TextAudioWorkshop
                     | super::app_state::EditingStudioView::AudioWorkshop
+                    | super::app_state::EditingStudioView::FrameReview
+                    | super::app_state::EditingStudioView::ScriptVisuals
             );
         if workspace.composition_preview_active != composition_preview_active {
             workspace.player_error = None;
@@ -359,7 +361,18 @@ impl TrackContentApp {
                 .composition
                 .ensure_loaded(&workspace.project_id, ctx);
         }
-        workspace.poll_workers(ctx);
+        let design_timeline_visible = !editor_ui.design_board_open
+            && matches!(
+                editor_ui.view,
+                super::app_state::EditingStudioView::FrameReview
+                    | super::app_state::EditingStudioView::ScriptVisuals
+            );
+        if !design_timeline_visible {
+            editor_ui.design_timeline.trim_drag = None;
+        }
+        let design_timeline_trim_active =
+            design_timeline_visible && editor_ui.design_timeline.trim_drag.is_some();
+        workspace.poll_workers(ctx, design_timeline_trim_active);
         workspace.poll_review_reads(ctx);
         workspace.refresh(false);
         if workspace.project_id.is_empty()

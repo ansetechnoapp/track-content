@@ -29,148 +29,9 @@ use crate::editing_studio::{
 
 const WORDS_PER_PAGE: usize = 90;
 const SCRIPT_PREVIEW_HEIGHT: f32 = 220.0;
-const MIN_SCRIPT_VISUALS_TIMELINE_ZOOM: f32 = 0.1;
-const MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND: f32 = 180.0;
-
-fn independent_timeline_min_scale(end_seconds: f32, visible_plot_width: f32) -> f32 {
-    (visible_plot_width.max(1.0) / end_seconds.max(10.0) * MIN_SCRIPT_VISUALS_TIMELINE_ZOOM).clamp(
-        f32::MIN_POSITIVE,
-        MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND,
-    )
-}
-
-fn independent_timeline_needs_horizontal_scroll(
-    end_seconds: f32,
-    pixels_per_second: f32,
-    visible_plot_width: f32,
-) -> bool {
-    end_seconds.max(10.0)
-        * pixels_per_second.clamp(
-            independent_timeline_min_scale(end_seconds, visible_plot_width),
-            MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND,
-        )
-        > visible_plot_width
-}
-
-fn independent_timeline_ruler_end_seconds(
-    end_seconds: f32,
-    pixels_per_second: f32,
-    visible_plot_width: f32,
-) -> f32 {
-    end_seconds.max(visible_plot_width.max(1.0) / pixels_per_second.max(f32::MIN_POSITIVE))
-}
-
-fn independent_timeline_tick_step(pixels_per_second: f32) -> i64 {
-    let desired_step_seconds = 60.0 / pixels_per_second.max(f32::MIN_POSITIVE);
-    [
-        1_i64, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1_800, 3_600, 7_200, 14_400, 28_800,
-    ]
-    .into_iter()
-    .find(|step| *step as f32 >= desired_step_seconds)
-    .unwrap_or_else(|| {
-        let magnitude = 10.0_f32.powf(desired_step_seconds.log10().floor());
-        [1.0, 2.0, 5.0, 10.0]
-            .into_iter()
-            .map(|factor| factor * magnitude)
-            .find(|step| *step >= desired_step_seconds)
-            .unwrap_or(desired_step_seconds)
-            .ceil() as i64
-    })
-}
-
-fn independent_timeline_end_seconds(
-    document: &ScriptVisualDocument,
-    compositions: &[Composition],
-) -> f32 {
-    let mut end_us = 10_000_000_i64;
-    for passage in &document.passages {
-        if let Some(end) = passage.end_us {
-            end_us = end_us.max(end);
-        }
-    }
-    if let Some(voice) = &document.voice_reference {
-        end_us = end_us.max(voice.end_us);
-    }
-    for placement in &document.placements {
-        end_us = end_us.max(placement.end_us);
-    }
-    for comp in compositions {
-        let comp_dur = comp.duration_us();
-        if comp_dur > 0 {
-            end_us = end_us.max(comp_dur);
-        }
-    }
-    (end_us as f32 / 1_000_000.0).max(10.0)
-}
-
 #[cfg(test)]
-mod independent_timeline_zoom_tests {
+mod tests {
     use super::*;
-
-    #[test]
-    fn minimum_zoom_shows_ten_times_the_full_duration_without_scrolling() {
-        let duration_seconds = 600.0;
-        let visible_plot_width = 1_200.0;
-        let minimum_scale = independent_timeline_min_scale(duration_seconds, visible_plot_width);
-
-        assert!((minimum_scale - 0.2).abs() < f32::EPSILON);
-        assert!(!independent_timeline_needs_horizontal_scroll(
-            duration_seconds,
-            minimum_scale,
-            visible_plot_width,
-        ));
-        assert!(independent_timeline_needs_horizontal_scroll(
-            duration_seconds,
-            72.0,
-            visible_plot_width,
-        ));
-        assert_eq!(
-            independent_timeline_ruler_end_seconds(
-                duration_seconds,
-                minimum_scale,
-                visible_plot_width,
-            ),
-            6_000.0,
-        );
-        assert_eq!(independent_timeline_tick_step(minimum_scale), 300);
-        assert_eq!(independent_timeline_tick_step(0.00001), 10_000_000);
-    }
-
-    #[test]
-    fn independent_timeline_end_seconds_respects_compositions_and_passages() {
-        let mut document = ScriptVisualDocument::new("proj1");
-        assert_eq!(independent_timeline_end_seconds(&document, &[]), 10.0);
-
-        let mut comp = Composition::blank("proj1", "Montage 1");
-        comp.video_clips.push(crate::editing_studio::VideoClip {
-            clip_id: "clip1".into(),
-            asset_id: "asset1".into(),
-            track_id: "track1".into(),
-            start_us: 0,
-            source_in_us: 0,
-            duration_us: 480_000_000,
-        });
-        assert_eq!(independent_timeline_end_seconds(&document, &[comp]), 480.0);
-
-        document.passages.push(ScriptVisualPassage {
-            passage_id: "pass1".into(),
-            start_char: 0,
-            end_char: 5,
-            text: "Hello".into(),
-            meaning: String::new(),
-            intent: String::new(),
-            script_sha256: String::new(),
-            word_cues: Vec::new(),
-            start_us: Some(0),
-            end_us: Some(600_000_000),
-            timing_basis: None,
-            decision: VisualDecision::Unresolved,
-            needs_review: false,
-            timing_needs_review: false,
-            linked_text_passage_id: None,
-        });
-        assert_eq!(independent_timeline_end_seconds(&document, &[]), 600.0);
-    }
 
     #[test]
     fn candidate_import_result_requires_the_current_project_and_generation() {
@@ -211,7 +72,7 @@ mod independent_timeline_zoom_tests {
 pub(super) fn script_visuals_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
-    workspace: &StudioWorkspace,
+    workspace: &mut StudioWorkspace,
     editor_ui: &mut super::app_state::EditingStudioUiState,
     sites_workspace: &mut crate::sites::Workspace,
     project_title: &str,
@@ -302,6 +163,7 @@ pub(super) fn script_visuals_ui(
     }
 
     let state = &mut editor_ui.script_visuals;
+    let timeline_state = &mut editor_ui.design_timeline;
     let view = &mut editor_ui.view;
     let pending_open_composition_id = &mut editor_ui.script_visuals_pending_open_composition_id;
 
@@ -334,7 +196,13 @@ pub(super) fn script_visuals_ui(
     }
     if state.document.is_none() {
         render_first_document_ui(ui, state, &project_id, ctx);
-        render_empty_independent_timeline(ui);
+        super::editing_studio_design_timeline_ui::design_timeline_panel_ui(
+            ui,
+            ctx,
+            workspace,
+            timeline_state,
+            190.0,
+        );
         return;
     }
 
@@ -368,19 +236,29 @@ pub(super) fn script_visuals_ui(
             match state.panel.unwrap_or(ScriptVisualsPanel::Script) {
                 ScriptVisualsPanel::Script => {
                     render_script_panel(ui, state, view);
-                    render_compact_timeline_overview(ui, state);
+                    render_compact_timeline_overview(ui, workspace, timeline_state, ctx);
                 }
                 ScriptVisualsPanel::Research => {
                     render_research_panel(ui, state, sites_workspace, ctx);
-                    render_compact_timeline_overview(ui, state);
+                    render_compact_timeline_overview(ui, workspace, timeline_state, ctx);
                 }
                 ScriptVisualsPanel::Timeline => {
-                    render_timeline_and_transfer(ui, state, view, pending_open_composition_id, ctx)
+                    render_timeline_and_transfer(
+                        ui,
+                        state,
+                        view,
+                        pending_open_composition_id,
+                        workspace,
+                        timeline_state,
+                        ctx,
+                    )
                 }
             }
         } else {
             render_workbench_3columns(
                 ui,
+                workspace,
+                timeline_state,
                 state,
                 sites_workspace,
                 view,
@@ -414,74 +292,6 @@ fn empty_project_ui(ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.heading("Visuels du script");
             ui.label("Sélectionne un projet pour créer son document de recherche visuelle.");
-        });
-}
-
-fn render_empty_independent_timeline(ui: &mut egui::Ui) {
-    ui.add_space(8.0);
-    egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .inner_margin(egui::Margin::symmetric(18, 14))
-        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("TIMELINE DÉDIÉE (BAC À SABLE)")
-                        .strong()
-                        .color(TEXT),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "· Indépendante : aucun impact sur le montage officiel avant validation",
-                    )
-                    .small()
-                    .color(TEXT_MUTED),
-                );
-            });
-            ui.add_space(8.0);
-
-            let tracks = [
-                (
-                    "1 · Passages",
-                    "Sera actif dès la création de votre premier passage de texte",
-                ),
-                (
-                    "2 · Voix repère",
-                    "Calé sur la piste voix importée ou temps personnalisés",
-                ),
-                (
-                    "3 · Visuels",
-                    "Affiche vos médias associés et leur plage temporelle",
-                ),
-                (
-                    "4 · À explorer",
-                    "Conserve vos idées conceptuelles et références en attente",
-                ),
-            ];
-
-            for (index, (label, desc)) in tracks.iter().enumerate() {
-                egui::Frame::NONE
-                    .fill(if index % 2 == 0 {
-                        egui::Color32::from_rgb(28, 34, 44)
-                    } else {
-                        egui::Color32::from_rgb(24, 30, 39)
-                    })
-                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 46, 58)))
-                    .inner_margin(egui::Margin::symmetric(12, 6))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(*label).color(TEXT).strong().small());
-                            ui.label(
-                                egui::RichText::new(format!("— {desc}"))
-                                    .small()
-                                    .color(TEXT_MUTED),
-                            );
-                        });
-                    });
-                ui.add_space(3.0);
-            }
         });
 }
 
@@ -1123,7 +933,7 @@ fn render_script_panel(
                     }
                 });
                 if !current {
-                    ui.label(egui::RichText::new("Les anciens temps restent visibles dans la timeline dédiée jusqu’à actualisation ou détachement.").small().color(TEXT_MUTED));
+                    ui.label(egui::RichText::new("Les anciens temps restent visibles dans les placements de transfert jusqu’à actualisation ou détachement.").small().color(TEXT_MUTED));
                 }
             }
             if document.is_source_read_only() {
@@ -2549,41 +2359,22 @@ fn render_timeline_and_transfer(
     state: &mut ScriptVisualsUiState,
     view: &mut EditingStudioView,
     pending_open_composition_id: &mut Option<String>,
+    workspace: &mut StudioWorkspace,
+    timeline_state: &mut super::app_state::DesignTimelineUiState,
     ctx: &egui::Context,
 ) {
     let Some(mut document) = state.document.take() else {
         return;
     };
     ui.add_space(6.0);
-    let end_seconds = independent_timeline_end_seconds(&document, &state.compositions);
-    let visible_plot_width = (ui.available_width() - 122.0 - 28.0).max(1.0);
-    let minimum_scale = independent_timeline_min_scale(end_seconds, visible_plot_width);
-    state.timeline_pixels_per_second = state
-        .timeline_pixels_per_second
-        .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
-    ui.horizontal_wrapped(|ui| {
-        ui.heading("Timeline dédiée");
-        ui.label(egui::RichText::new("Cette timeline reste séparée du Montage vidéo, de Timeline et de Frames de conception.").small().color(TEXT_MUTED));
-        ui.label("Zoom");
-        ui.add(
-            egui::Slider::new(
-                &mut state.timeline_pixels_per_second,
-                minimum_scale..=MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND,
-            )
-            .logarithmic(true)
-            .show_value(false),
-        );
-        if ui
-            .small_button("Tout voir")
-            .on_hover_text("Ajuster le zoom pour afficher toute la durée du projet")
-            .clicked()
-        {
-            let fit_scale = (visible_plot_width / end_seconds.max(1.0))
-                .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
-            state.timeline_pixels_per_second = fit_scale;
-        }
-    });
-    draw_independent_timeline(ui, &document, state);
+    ui.heading("Timeline de la composition");
+    super::editing_studio_design_timeline_ui::design_timeline_panel_ui(
+        ui,
+        ctx,
+        workspace,
+        timeline_state,
+        190.0,
+    );
     render_placement_and_transfer(
         ui,
         state,
@@ -2595,21 +2386,26 @@ fn render_timeline_and_transfer(
     state.document = Some(document);
 }
 
-fn render_compact_timeline_overview(ui: &mut egui::Ui, state: &mut ScriptVisualsUiState) {
-    let Some(document) = state.document.take() else {
-        return;
-    };
+fn render_compact_timeline_overview(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    timeline_state: &mut super::app_state::DesignTimelineUiState,
+    ctx: &egui::Context,
+) {
     ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.heading("Repère temporel indépendant");
-        ui.label(egui::RichText::new("La timeline reste visible pendant la préparation; ouvre son onglet pour le transfert.").small().color(TEXT_MUTED));
-    });
-    draw_independent_timeline(ui, &document, state);
-    state.document = Some(document);
+    super::editing_studio_design_timeline_ui::design_timeline_panel_ui(
+        ui,
+        ctx,
+        workspace,
+        timeline_state,
+        190.0,
+    );
 }
 
 fn render_workbench_3columns(
     ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    timeline_state: &mut super::app_state::DesignTimelineUiState,
     state: &mut ScriptVisualsUiState,
     sites_workspace: &mut crate::sites::Workspace,
     view: &mut EditingStudioView,
@@ -2621,7 +2417,7 @@ fn render_workbench_3columns(
     };
 
     let total_h = ui.available_height();
-    let needed_timeline_h = 272.0_f32;
+    let needed_timeline_h = 204.0_f32;
     let workbench_h = (total_h - needed_timeline_h - 14.0).max(250.0);
 
     let col_spacing = 6.0;
@@ -2693,7 +2489,7 @@ fn render_workbench_3columns(
             );
 
             ui.add_space(8.0);
-            render_workbench_bottom_timeline(ui, state, &document);
+            render_workbench_bottom_timeline(ui, workspace, timeline_state, ctx);
         });
 
     state.document = Some(document);
@@ -2701,62 +2497,17 @@ fn render_workbench_3columns(
 
 fn render_workbench_bottom_timeline(
     ui: &mut egui::Ui,
-    state: &mut ScriptVisualsUiState,
-    document: &ScriptVisualDocument,
+    workspace: &mut StudioWorkspace,
+    timeline_state: &mut super::app_state::DesignTimelineUiState,
+    ctx: &egui::Context,
 ) {
-    let end_seconds = independent_timeline_end_seconds(document, &state.compositions);
-    egui::Frame::group(ui.style())
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new("TIMELINE DÉDIÉE (BAC À SABLE)")
-                        .strong()
-                        .color(TEXT),
-                );
-                let badge = if ui.available_width() > 460.0 {
-                    "✓ Indépendante : aucun impact sur le montage avant transfert"
-                } else {
-                    "✓ Indépendante (bac à sable)"
-                };
-                ui.label(
-                    egui::RichText::new(badge)
-                        .small()
-                        .color(egui::Color32::from_rgb(52, 211, 153)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let visible_plot_width = (ui.available_width() - 170.0).max(1.0);
-                    let minimum_scale =
-                        independent_timeline_min_scale(end_seconds, visible_plot_width);
-                    state.timeline_pixels_per_second = state
-                        .timeline_pixels_per_second
-                        .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
-                    ui.add(
-                        egui::Slider::new(
-                            &mut state.timeline_pixels_per_second,
-                            minimum_scale..=MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND,
-                        )
-                        .logarithmic(true)
-                        .show_value(false),
-                    );
-                    ui.label(egui::RichText::new("Zoom").small().color(TEXT_MUTED));
-                    if ui
-                        .small_button("Tout voir")
-                        .on_hover_text("Ajuster le zoom pour afficher toute la durée du projet")
-                        .clicked()
-                    {
-                        let fit_scale = (visible_plot_width / end_seconds.max(1.0))
-                            .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
-                        state.timeline_pixels_per_second = fit_scale;
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            draw_independent_timeline(ui, document, state);
-        });
+    super::editing_studio_design_timeline_ui::design_timeline_panel_ui(
+        ui,
+        ctx,
+        workspace,
+        timeline_state,
+        190.0,
+    );
 }
 
 fn render_col1_script_passages(
@@ -3409,7 +3160,7 @@ fn render_col3_inspector_transfer(
                                 });
                                 ui.add_space(8.0);
 
-                                if ui.button("+ Ajouter ce visuel à la timeline dédiée").clicked() {
+                                if ui.button("+ Préparer le placement de transfert").clicked() {
                                     let placement = ScriptVisualPlacement {
                                         placement_id: uuid::Uuid::new_v4().to_string(),
                                         candidate_id: candidate.candidate_id.clone(),
@@ -3771,7 +3522,7 @@ fn render_placement_and_transfer(
                             && state.selected_candidate_id.as_deref()
                                 .is_some_and(|id| document.candidate(id).is_some())
                             && state.placement_end_seconds > state.placement_start_seconds,
-                        egui::Button::new("Ajouter à la timeline dédiée"),
+                        egui::Button::new("Préparer le placement de transfert"),
                     )
                     .clicked()
                 {
@@ -4918,427 +4669,6 @@ fn render_destination_selector(ui: &mut egui::Ui, state: &mut ScriptVisualsUiSta
             }
         }
     });
-}
-
-fn draw_independent_timeline(
-    ui: &mut egui::Ui,
-    document: &ScriptVisualDocument,
-    state: &mut ScriptVisualsUiState,
-) {
-    let voice_reference_stale = document
-        .voice_reference
-        .as_ref()
-        .is_some_and(|voice| !voice_reference_is_current(voice, &state.compositions));
-    let placed_candidates = document
-        .placements
-        .iter()
-        .map(|placement| placement.candidate_id.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    let untimed_candidates = document
-        .candidates
-        .iter()
-        .filter(|candidate| !placed_candidates.contains(candidate.candidate_id.as_str()))
-        .filter(|candidate| {
-            !candidate.passage_ids.iter().any(|id| {
-                document
-                    .passage(id)
-                    .is_some_and(|passage| passage.start_us.is_some() && passage.end_us.is_some())
-            })
-        })
-        .collect::<Vec<_>>();
-    let end_seconds = independent_timeline_end_seconds(document, &state.compositions);
-    let row_height = 42.0;
-    let label_width = 122.0;
-    let visible_plot_width = (ui.available_width() - label_width - 28.0).max(0.0);
-    let minimum_scale = independent_timeline_min_scale(end_seconds, visible_plot_width);
-    let scale = state
-        .timeline_pixels_per_second
-        .clamp(minimum_scale, MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND);
-    let needs_horizontal_scroll =
-        independent_timeline_needs_horizontal_scroll(end_seconds, scale, visible_plot_width);
-    let ruler_end_seconds =
-        independent_timeline_ruler_end_seconds(end_seconds, scale, visible_plot_width);
-    let time_width = (ruler_end_seconds * scale)
-        .max(ui.available_width() - label_width)
-        .max(380.0);
-    let content_width = label_width + time_width + 8.0;
-    if needs_horizontal_scroll {
-        ui.label(
-            egui::RichText::new("Fais défiler horizontalement pour voir toute la plage.")
-                .small()
-                .color(TEXT_MUTED),
-        );
-    }
-    egui::Frame::group(ui.style())
-        .fill(egui::Color32::from_rgb(22, 27, 36))
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .show(ui, |ui| {
-            egui::ScrollArea::horizontal()
-                .id_salt("script-visuals-independent-timeline-scroll")
-                .scroll_bar_visibility(if needs_horizontal_scroll {
-                    egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible
-                } else {
-                    egui::containers::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
-                })
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.set_min_width(content_width);
-                    let height = 28.0 + row_height * 4.0 + 8.0;
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(content_width, height),
-                        egui::Sense::hover(),
-                    );
-                    let painter = ui.painter_at(rect);
-                    let plot_left = rect.left() + label_width;
-                    let plot_right = rect.right() - 8.0;
-                    let plot_width = plot_right - plot_left;
-                    let tick_step = independent_timeline_tick_step(scale);
-                    let mut tick = 0_i64;
-                    while (tick as f32) < ruler_end_seconds + 0.5 {
-                        let x = plot_left + tick as f32 * scale;
-                        painter.line_segment(
-                            [
-                                egui::pos2(x, rect.top() + 22.0),
-                                egui::pos2(x, rect.bottom() - 4.0),
-                            ],
-                            egui::Stroke::new(1.0, egui::Color32::from_rgb(47, 56, 70)),
-                        );
-                        painter.text(
-                            egui::pos2(x + 3.0, rect.top() + 7.0),
-                            egui::Align2::LEFT_CENTER,
-                            format_time(tick),
-                            egui::FontId::proportional(11.0),
-                            TEXT_MUTED,
-                        );
-                        tick += tick_step;
-                    }
-                    let voice_label = if voice_reference_stale {
-                        "Voix repère · à actualiser"
-                    } else {
-                        "Voix repère"
-                    };
-                    let row_names = ["Passages", voice_label, "Visuels", "À explorer"];
-                    for (index, label) in row_names.iter().enumerate() {
-                        let top = rect.top() + 26.0 + row_height * index as f32;
-                        let row_rect = egui::Rect::from_min_size(
-                            egui::pos2(rect.left() + 4.0, top),
-                            egui::vec2(content_width - 12.0, row_height - 2.0),
-                        );
-                        painter.rect_filled(
-                            row_rect,
-                            4.0,
-                            if index % 2 == 0 {
-                                egui::Color32::from_rgb(28, 34, 44)
-                            } else {
-                                egui::Color32::from_rgb(24, 30, 39)
-                            },
-                        );
-                        painter.text(
-                            egui::pos2(rect.left() + 12.0, top + 18.0),
-                            egui::Align2::LEFT_CENTER,
-                            *label,
-                            egui::FontId::proportional(12.0),
-                            if index == 1 && voice_reference_stale {
-                                WARNING
-                            } else {
-                                TEXT_MUTED
-                            },
-                        );
-                    }
-                    for passage in &document.passages {
-                        let (Some(start), Some(end)) = (passage.start_us, passage.end_us) else {
-                            continue;
-                        };
-                        let row_top = rect.top() + 26.0;
-                        let segment = segment_rect(
-                            plot_left, row_top, plot_width, scale, start, end, row_height,
-                        );
-                        let selected = state.selected_passage_id.as_deref()
-                            == Some(passage.passage_id.as_str());
-                        painter.rect_filled(
-                            segment,
-                            4.0,
-                            if selected {
-                                ACCENT
-                            } else {
-                                egui::Color32::from_rgb(74, 105, 156)
-                            },
-                        );
-                        let font_id = egui::FontId::proportional(11.0);
-                        let label = fit_timeline_label(
-                            &painter,
-                            &passage.text,
-                            segment.width() - 12.0,
-                            font_id.clone(),
-                            egui::Color32::WHITE,
-                        );
-                        painter.text(
-                            segment.center(),
-                            egui::Align2::CENTER_CENTER,
-                            label,
-                            font_id,
-                            egui::Color32::WHITE,
-                        );
-                        let response = ui
-                            .interact(
-                                segment,
-                                egui::Id::new(("script-visual-passage", &passage.passage_id)),
-                                egui::Sense::click(),
-                            )
-                            .on_hover_text(format!(
-                                "{} · {:.3}–{:.3} s",
-                                passage.text,
-                                start as f64 / 1_000_000.0,
-                                end as f64 / 1_000_000.0,
-                            ));
-                        if response.clicked() {
-                            state.selected_passage_id = Some(passage.passage_id.clone());
-                        }
-                    }
-                    if let Some(voice) = &document.voice_reference {
-                        let top = rect.top() + 26.0 + row_height;
-                        let segment = segment_rect(
-                            plot_left,
-                            top,
-                            plot_width,
-                            scale,
-                            voice.start_us,
-                            voice.end_us,
-                            row_height,
-                        );
-                        painter.rect_filled(segment, 4.0, egui::Color32::from_rgb(65, 126, 112));
-                        let font_id = egui::FontId::proportional(11.0);
-                        let label = fit_timeline_label(
-                            &painter,
-                            &voice.label,
-                            segment.width() - 12.0,
-                            font_id.clone(),
-                            egui::Color32::WHITE,
-                        );
-                        painter.text(
-                            segment.center(),
-                            egui::Align2::CENTER_CENTER,
-                            label,
-                            font_id,
-                            egui::Color32::WHITE,
-                        );
-                        let _ = ui
-                            .interact(
-                                segment,
-                                egui::Id::new("script-visual-voice-reference"),
-                                egui::Sense::hover(),
-                            )
-                            .on_hover_text(format!(
-                                "{} · {:.3}–{:.3} s",
-                                voice.label,
-                                voice.start_us as f64 / 1_000_000.0,
-                                voice.end_us as f64 / 1_000_000.0,
-                            ));
-                    }
-                    for placement in &document.placements {
-                        let top = rect.top() + 26.0 + row_height * 2.0;
-                        let segment = segment_rect(
-                            plot_left,
-                            top,
-                            plot_width,
-                            scale,
-                            placement.start_us,
-                            placement.end_us,
-                            row_height,
-                        );
-                        let selected = state.selected_placement_id.as_deref()
-                            == Some(placement.placement_id.as_str());
-                        painter.rect_filled(
-                            segment,
-                            4.0,
-                            if selected {
-                                ACCENT
-                            } else {
-                                egui::Color32::from_rgb(128, 86, 153)
-                            },
-                        );
-                        let label = document
-                            .candidate(&placement.candidate_id)
-                            .map(|candidate| candidate.title.as_str())
-                            .unwrap_or("Candidat absent");
-                        let font_id = egui::FontId::proportional(11.0);
-                        let fitted_label = fit_timeline_label(
-                            &painter,
-                            label,
-                            segment.width() - 12.0,
-                            font_id.clone(),
-                            egui::Color32::WHITE,
-                        );
-                        painter.text(
-                            segment.center(),
-                            egui::Align2::CENTER_CENTER,
-                            fitted_label,
-                            font_id,
-                            egui::Color32::WHITE,
-                        );
-                        let response = ui
-                            .interact(
-                                segment,
-                                egui::Id::new(("script-visual-placement", &placement.placement_id)),
-                                egui::Sense::click(),
-                            )
-                            .on_hover_text(format!(
-                                "{} · {:.3}–{:.3} s",
-                                label,
-                                placement.start_us as f64 / 1_000_000.0,
-                                placement.end_us as f64 / 1_000_000.0,
-                            ));
-                        if response.clicked() {
-                            state.selected_placement_id = Some(placement.placement_id.clone());
-                            state.selected_candidate_id = Some(placement.candidate_id.clone());
-                        }
-                    }
-                    let top = rect.top() + 26.0 + row_height * 3.0;
-                    for candidate in document.candidates.iter().filter(|candidate| {
-                        !placed_candidates.contains(candidate.candidate_id.as_str())
-                    }) {
-                        let Some((start_us, end_us)) = candidate
-                            .passage_ids
-                            .iter()
-                            .filter_map(|id| document.passage(id))
-                            .find_map(|passage| Some((passage.start_us?, passage.end_us?)))
-                        else {
-                            continue;
-                        };
-                        let segment = segment_rect(
-                            plot_left, top, plot_width, scale, start_us, end_us, row_height,
-                        );
-                        let segment = if segment.width() < 52.0 {
-                            egui::Rect::from_min_max(
-                                segment.min,
-                                egui::pos2(segment.left() + 52.0, segment.bottom()),
-                            )
-                        } else {
-                            segment
-                        };
-                        let selected = state.selected_candidate_id.as_deref()
-                            == Some(candidate.candidate_id.as_str());
-                        painter.rect_filled(
-                            segment,
-                            4.0,
-                            if selected {
-                                ACCENT
-                            } else {
-                                egui::Color32::from_rgb(77, 83, 94)
-                            },
-                        );
-                        let font_id = egui::FontId::proportional(11.0);
-                        let label = fit_timeline_label(
-                            &painter,
-                            &candidate.title,
-                            segment.width() - 12.0,
-                            font_id.clone(),
-                            egui::Color32::WHITE,
-                        );
-                        painter.text(
-                            segment.center(),
-                            egui::Align2::CENTER_CENTER,
-                            label,
-                            font_id,
-                            egui::Color32::WHITE,
-                        );
-                        let response = ui
-                            .interact(
-                                segment,
-                                egui::Id::new(("script-visual-candidate", &candidate.candidate_id)),
-                                egui::Sense::click(),
-                            )
-                            .on_hover_text(format!(
-                                "{} · {:.3}–{:.3} s",
-                                candidate.title,
-                                start_us as f64 / 1_000_000.0,
-                                end_us as f64 / 1_000_000.0,
-                            ));
-                        if response.clicked() {
-                            state.selected_candidate_id = Some(candidate.candidate_id.clone());
-                        }
-                    }
-                });
-        });
-    if !untimed_candidates.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new("À explorer sans repère temporel")
-                    .small()
-                    .color(TEXT_MUTED),
-            );
-            for candidate in untimed_candidates {
-                if ui
-                    .selectable_label(
-                        state.selected_candidate_id.as_deref()
-                            == Some(candidate.candidate_id.as_str()),
-                        &candidate.title,
-                    )
-                    .clicked()
-                {
-                    state.selected_candidate_id = Some(candidate.candidate_id.clone());
-                }
-            }
-        });
-    }
-}
-
-fn fit_timeline_label(
-    painter: &egui::Painter,
-    text: &str,
-    max_width: f32,
-    font_id: egui::FontId,
-    color: egui::Color32,
-) -> String {
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.is_empty() || max_width <= 0.0 {
-        return String::new();
-    }
-
-    let width = |value: String| {
-        painter
-            .layout_no_wrap(value, font_id.clone(), color)
-            .size()
-            .x
-    };
-    if width(normalized.clone()) <= max_width {
-        return normalized;
-    }
-    if width("…".to_owned()) > max_width {
-        return String::new();
-    }
-
-    let characters = normalized.chars().collect::<Vec<_>>();
-    let (mut low, mut high) = (0, characters.len());
-    while low < high {
-        let middle = (low + high + 1) / 2;
-        let prefix = characters[..middle].iter().collect::<String>();
-        if width(format!("{prefix}…")) <= max_width {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    let prefix = characters[..low].iter().collect::<String>();
-    format!("{prefix}…")
-}
-
-fn segment_rect(
-    plot_left: f32,
-    row_top: f32,
-    plot_width: f32,
-    scale: f32,
-    start_us: i64,
-    end_us: i64,
-    row_height: f32,
-) -> egui::Rect {
-    let start = (start_us.max(0) as f32 / 1_000_000.0 * scale).clamp(0.0, plot_width);
-    let end = (end_us.max(start_us + 1) as f32 / 1_000_000.0 * scale)
-        .clamp(start + 24.0, plot_width.max(start + 24.0));
-    egui::Rect::from_min_max(
-        egui::pos2(plot_left + start, row_top + 5.0),
-        egui::pos2(plot_left + end, row_top + row_height - 7.0),
-    )
 }
 
 fn format_time(seconds: i64) -> String {

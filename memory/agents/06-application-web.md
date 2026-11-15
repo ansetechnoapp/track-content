@@ -7,6 +7,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 ### État partagé
 
 - Les règles de cette section s’appliquent au client web React actuel. Elles n’imposent ni React ni Redux au logiciel natif du `memory/agents/07-logiciel-de-bureau.md`.
+- La règle **Composition comme source temporelle unique** décrite dans les consignes Desktop du fichier 07 concerne uniquement le Studio natif Rust/egui. Elle ne fusionne pas l’état Redux, les stores web, les bases D1/IndexedDB, les brouillons CapCut ni le playhead de l’application web.
 - Le projet utilise React et Redux Toolkit (`@reduxjs/toolkit` et `react-redux`).
 - Utiliser Redux Toolkit pour l’état partagé, la logique métier réutilisable, les slices, les middleware et la gestion ou le cache des données serveur avec RTK Query lorsque c’est pertinent.
 - Garder dans `useState` uniquement l’état strictement local et temporaire d’un composant, par exemple l’ouverture d’un panneau ou la valeur momentanée d’un champ.

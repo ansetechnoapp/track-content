@@ -239,6 +239,76 @@ pub(super) fn vertical_panel_resize_handle(
         .then(|| ctx.input(|input| input.pointer.delta().x))
 }
 
+pub(super) fn horizontal_panel_resize_handle(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    id: &'static str,
+    accessible_name: &'static str,
+    tooltip: &'static str,
+) -> Option<f32> {
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), SPLITTER_WIDTH));
+    let hit_rect = rect.expand2(egui::vec2(0.0, 3.0));
+    let response = ui
+        .interact(hit_rect, ui.id().with(id), egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessible_name)
+    });
+    let response = response.on_hover_text(tooltip);
+    if response.clicked() {
+        response.request_focus();
+    }
+
+    let active = response.hovered() || response.dragged() || response.has_focus();
+    let keyboard_delta = if response.has_focus() {
+        ctx.input(|input| {
+            if input.key_pressed(egui::Key::ArrowDown) {
+                8.0
+            } else if input.key_pressed(egui::Key::ArrowUp) {
+                -8.0
+            } else {
+                0.0
+            }
+        })
+    } else {
+        0.0
+    };
+
+    if response.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    let center_y = rect.center().y;
+    if active {
+        let grip_color = if response.dragged() || response.has_focus() {
+            editing_studio_theme::ACCENT_HOVER
+        } else {
+            editing_studio_theme::ACCENT
+        };
+        let line_rect = egui::Rect::from_x_y_ranges(
+            (rect.left() + 4.0)..=(rect.right() - 4.0),
+            (center_y - 1.0)..=(center_y + 1.0),
+        );
+        ui.painter()
+            .rect_filled(line_rect, egui::CornerRadius::same(1), grip_color);
+    } else {
+        ui.painter().line_segment(
+            [
+                egui::pos2(rect.left(), center_y),
+                egui::pos2(rect.right(), center_y),
+            ],
+            egui::Stroke::new(1.0, editing_studio_theme::SEPARATOR),
+        );
+    }
+
+    if keyboard_delta != 0.0 {
+        Some(keyboard_delta)
+    } else {
+        response
+            .dragged()
+            .then(|| ctx.input(|input| input.pointer.delta().y))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

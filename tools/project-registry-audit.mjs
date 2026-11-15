@@ -3,7 +3,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { localServiceUrl } from "./local-service-urls.mjs";
-import { fileURLToPath } from "node:url";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
@@ -15,10 +14,9 @@ import {
   validateCapcutInventoryResponse,
 } from "./project-registry-audit-api.mjs";
 
-initializeWorktreeRuntime();
+const WORKTREE_RUNTIME = initializeWorktreeRuntime();
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SOURCE_PROJECTS = path.join(ROOT, "project");
+const SOURCE_PROJECTS = WORKTREE_RUNTIME.projectRoot;
 const DEFAULT_APP_URL = process.env.TRACK_APP_URL || `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}`;
 const parsedAppUrl = new URL(DEFAULT_APP_URL);
 if (parsedAppUrl.protocol !== "http:" || !new Set(["localhost", "127.0.0.1", "[::1]", "::1"]).has(parsedAppUrl.hostname.toLowerCase())) {

@@ -1103,6 +1103,7 @@ mod tests {
         StudioStore {
             database: crate::storage::Database { connection },
             desktop_root: root.to_path_buf(),
+            canonical_project_root: None,
         }
     }
 

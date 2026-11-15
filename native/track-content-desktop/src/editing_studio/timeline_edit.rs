@@ -1093,6 +1093,9 @@ impl Composition {
                     track_id: track_id.to_owned(),
                     start_us,
                     duration_us,
+                    design_frame_id: None,
+                    scene_id: None,
+                    auto_timing: false,
                 });
             }
             CompositionAssetKind::Audio => {
@@ -2345,6 +2348,8 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
         second.clip_id = uuid::Uuid::new_v4().to_string();
         second.start_us = at_us;
         second.duration_us = first.duration_us - offset;
+        second.design_frame_id = None;
+        second.auto_timing = false;
         split_keyframes(composition, clip_id, &second.clip_id, offset);
         composition.image_clips[index].duration_us = offset;
         composition.image_clips.push(second.clone());

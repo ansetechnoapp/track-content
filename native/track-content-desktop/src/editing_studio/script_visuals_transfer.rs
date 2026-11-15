@@ -443,6 +443,9 @@ pub fn transfer_script_visual_placement_with_operation_id(
             track_id: request.track_id.clone(),
             start_us: operation.applied_start_us,
             duration_us,
+            design_frame_id: None,
+            scene_id: None,
+            auto_timing: false,
         }),
         VisualCandidateKind::Video => composition.video_clips.push(super::VideoClip {
             clip_id: clip_id.clone(),

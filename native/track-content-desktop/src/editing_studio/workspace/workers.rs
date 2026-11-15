@@ -18,10 +18,12 @@ fn index_result_is_current(
 }
 
 impl Workspace {
-    pub fn poll_workers(&mut self, ctx: &egui::Context) {
+    pub fn poll_workers(&mut self, ctx: &egui::Context, design_timeline_trim_active: bool) {
         self.poll_render_mutation(ctx);
         self.poll_design_workers(ctx);
+        self.refresh_design_for_timeline();
         self.composition.poll_workers(ctx);
+        self.poll_design_composition_sync(ctx, design_timeline_trim_active);
         self.poll_composition_speech(ctx);
         self.poll_composition_silence(ctx);
         if let Some(rx) = &self.index_rx {
@@ -228,6 +230,17 @@ impl Workspace {
             self.start_draft_save();
         }
         self.poll_player();
+    }
+
+    fn poll_design_composition_sync(
+        &mut self,
+        ctx: &egui::Context,
+        design_timeline_trim_active: bool,
+    ) {
+        let mut sync = std::mem::take(&mut self.design_composition_sync);
+        sync.poll(self, ctx, design_timeline_trim_active);
+        sync.start(self, ctx, design_timeline_trim_active);
+        self.design_composition_sync = sync;
     }
     fn start_draft_save(&mut self) {
         let Some(draft) = self.comment_draft_for_current_state() else {

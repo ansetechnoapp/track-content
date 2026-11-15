@@ -303,6 +303,18 @@ impl Workspace {
         self.refresh_design(true);
     }
 
+    pub(super) fn refresh_design_for_timeline(&mut self) {
+        let board_loaded_for_project = self
+            .design
+            .board
+            .as_ref()
+            .is_some_and(|board| board.project_id == self.project_id);
+        if board_loaded_for_project && !self.design.loading && self.design.error.is_none() {
+            self.design.availability_probe = true;
+            self.refresh_design(false);
+        }
+    }
+
     pub fn design_availability_pending(&self) -> bool {
         self.design.draft_dirty
             || self.design.draft_save_rx.is_some()
@@ -399,6 +411,7 @@ impl Workspace {
 
     pub fn select_design_revision(&mut self, revision_id: &str) {
         if self.design.selected_revision_id == revision_id {
+            self.sync_composition_to_design_revision(revision_id);
             return;
         }
         if self.design.stale_cache {
@@ -430,6 +443,7 @@ impl Workspace {
             self.design.compare = false;
             self.design.image_rect = None;
             self.design.error = None;
+            self.sync_composition_to_design_revision(revision_id);
             self.refresh_design(true);
             return;
         }
@@ -449,7 +463,60 @@ impl Workspace {
         self.design.pan = egui::Vec2::ZERO;
         self.design.compare = false;
         self.design.image_rect = None;
+        self.sync_composition_to_design_revision(revision_id);
         self.refresh_design(true);
+    }
+
+    /// Selects the frame under the shared playhead without snapping the
+    /// playhead back to the beginning of that frame.
+    pub fn select_design_revision_from_timeline(&mut self, revision_id: &str) {
+        let playhead_us = self.composition.playhead_us;
+        self.select_design_revision(revision_id);
+        self.composition.set_playhead_us(playhead_us);
+        self.current_time_seconds = self.composition.playhead_us as f64 / 1_000_000.0;
+        let _ = self.player.command("seek", Some(self.current_time_seconds));
+    }
+
+    fn sync_composition_to_design_revision(&mut self, revision_id: &str) {
+        let Some(frame_id) = self
+            .design
+            .board
+            .as_ref()
+            .filter(|board| board.project_id == self.project_id)
+            .and_then(|board| {
+                board
+                    .scenes
+                    .iter()
+                    .flat_map(|scene| &scene.frames)
+                    .find(|frame| {
+                        frame
+                            .revisions
+                            .iter()
+                            .any(|revision| revision.revision_id == revision_id)
+                    })
+                    .map(|frame| frame.frame_id.clone())
+            })
+        else {
+            return;
+        };
+        let Some((clip_id, start_us)) = self
+            .composition
+            .active
+            .as_ref()
+            .and_then(|composition| {
+                composition
+                    .image_clips
+                    .iter()
+                    .find(|clip| clip.design_frame_id.as_deref() == Some(frame_id.as_str()))
+                    .map(|clip| (clip.clip_id.clone(), clip.start_us))
+            })
+        else {
+            return;
+        };
+        self.composition.select_clip(Some(clip_id));
+        self.composition.set_playhead_us(start_us);
+        self.current_time_seconds = self.composition.playhead_us as f64 / 1_000_000.0;
+        let _ = self.player.command("seek", Some(self.current_time_seconds));
     }
 
     pub fn mark_design_draft_changed(&mut self) {
@@ -679,7 +746,9 @@ impl Workspace {
         let generation = self.design.mutation_generation;
         let (tx, rx) = mpsc::sync_channel(1);
         self.design.mutation_rx = Some(rx);
-        std::thread::spawn(move || {
+        let spawn_result = std::thread::Builder::new()
+            .name("studio-design-mutation".into())
+            .spawn(move || {
             let result = run_design_mutation(&request);
             let _ = tx.send(DesignMutationResult {
                 project_id: request.project_id,
@@ -690,6 +759,12 @@ impl Workspace {
                 result,
             });
         });
+        if let Err(error) = spawn_result {
+            self.design.mutation_rx = None;
+            let error = format!("Impossible de lancer le worker de conception : {error}");
+            self.design.mutation_error = Some(error.clone());
+            self.design.error = Some(error);
+        }
     }
 
     fn poll_design_mutation(&mut self, ctx: &egui::Context) {
