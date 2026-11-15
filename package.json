@@ -13,6 +13,7 @@
     "video:server": "node --env-file-if-exists=.env tools/video-render-server.mjs",
     "video:contact-sheets": "node tools/contact-sheet-native-runner.mjs",
     "video:media-research": "node tools/media-research-review.mjs",
+    "media:hub-migrate": "node tools/migrate-media-hub.mjs",
     "video:gimp-image-treatment": "node tools/agent-script-manager.mjs",
     "video:broll-browser": "node native/track-content-desktop/agent-control.mjs",
     "video:openverse-search": "node tools/openverse-image-search.mjs",

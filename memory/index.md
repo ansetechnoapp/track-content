@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-15 — [Hub média partagé et migration Chevaline](2026-11-15/media-hub-shared-migration.md) : résolveur partagé Node/Rust et consommateurs de production mis à jour; 23 fichiers (96 900 406 octets) migrés avec SHA-256, manifestes canonique et suivi Git, zéro référence CapCut à relier; cache JPEG régénérable nettoyé. Tests ciblés Node 20/20 et Rust passés; le smoke B-roll utilise une réponse simulée et le téléchargement réel a expiré. L’audit reste en divergence parce que SQLite Desktop est vide et que les services Desktop/D1/CapCut sont indisponibles.
+
 - 2026-11-15 — [Audit et preuves du Studio Quiz](2026-11-15/quiz-studio-audit.md) : 19 tests Rust Quiz, 3 contrats Node, build Desktop et parcours réel dans la fenêtre pour les compositions 9:16 et 16:9; déplacement et défilement vérifiés. La suite Rust complète conserve quatre échecs antérieurs hors Quiz; CEF/HyperFrames manquants, rendu, scrubbing, éclatement et export restent à valider.
 
 - 2026-11-13 — [Rang d’usage d’HyperFrames et Pixi](2026-11-13/hyperframes-pixijs-same-usage-rank.md) : HyperFrames a une importance au moins égale à PixiJS et occupe le même rang d’utilisation; la combinaison de référence est **HyperFrames + PixiJS 8 + WebGL 2 + WebCodecs**. L’ancienne formulation qui plaçait HyperFrames en alternative est corrigée dans la consigne propriétaire.

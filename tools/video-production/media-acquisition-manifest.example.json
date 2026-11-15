@@ -18,7 +18,8 @@
       "licenseCheckedAt": "2026-10-12",
       "urlObservedAt": "2026-10-12",
       "usage": "production_candidate",
-      "localPath": "media/pexels-randonneurs-6318894.mp4"
+      "mediaStorage": "media-hub",
+      "localPath": "00000013/01_sources/b-roll/SC00_BROLL_pexels-randonneurs-6318894_raw.mp4"
     }
   ],
   "transcripts": []

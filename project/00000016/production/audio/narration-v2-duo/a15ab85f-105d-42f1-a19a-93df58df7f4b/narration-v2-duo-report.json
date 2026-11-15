@@ -494,7 +494,7 @@
     }
   ],
   "files": {
-    "audio": "narration-v2-duo.mp3",
+    "audio": "GLOBAL_VOIX_narration-duo_v2.mp3",
     "turn_subtitles": "narration-v2-duo-turns.srt"
   },
   "started_at": "2026-11-12T17:00:14.166Z",

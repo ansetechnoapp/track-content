@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, rename, rm } from 'node:fs/promises';
+import { open, realpath, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 const HOSTS = {
@@ -20,7 +20,7 @@ export function confinedPath(root, value) {
   return resolved;
 }
 
-export function validateAsset(asset, root) {
+export function validateAsset(asset, root, { mediaRoot } = {}) {
   if (!/^[a-z0-9][a-z0-9._-]{0,100}$/i.test(asset.id || '')) throw new Error('Identifiant média invalide.');
   if (!HOSTS[asset.provider]) throw new Error('Fournisseur sans parcours public documenté.');
   if (!['video', 'image'].includes(asset.kind)) throw new Error('Type média invalide.');
@@ -59,7 +59,54 @@ export function validateAsset(asset, root) {
   for (const key of ['title', 'creator', 'licenseName', 'licenseCheckedAt', 'urlObservedAt']) {
     if (typeof asset[key] !== 'string' || !asset[key].trim()) throw new Error('Provenance incomplète : ' + key);
   }
+  if (asset.mediaStorage === "media-hub") {
+    if (!mediaRoot || path.isAbsolute(asset.localPath)) throw new Error("Un média du hub exige un chemin relatif et sa racine médias.");
+    const resolved = path.resolve(mediaRoot, asset.localPath);
+    const relative = path.relative(path.resolve(mediaRoot), resolved);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Chemin de média hors du hub partagé.");
+    return resolved;
+  }
+  if (asset.mediaStorage && asset.mediaStorage !== "project") throw new Error("Stockage média non pris en charge.");
   return confinedPath(root, asset.localPath);
+}
+
+export function normalizeMediaHubAsset(asset, folderId) {
+  const localPath = String(asset?.localPath || "").replaceAll("\\", "/").replace(/^\.\//u, "");
+  let normalizedPath = localPath;
+  if (normalizedPath.startsWith(`hub/${folderId}/`)) normalizedPath = normalizedPath.slice("hub/".length);
+  if (normalizedPath.startsWith(`medias/${folderId}/`)) normalizedPath = normalizedPath.slice("medias/".length);
+  const hasProjectHubPrefix = normalizedPath.startsWith(`${folderId}/`);
+  if (asset?.mediaStorage !== "media-hub" && !hasProjectHubPrefix) return asset;
+  if (!/^[0-9]{8,}$/u.test(folderId) || !hasProjectHubPrefix) {
+    throw new Error("Le média du hub doit rester sous le dossier du projet indiqué.");
+  }
+  return { ...asset, mediaStorage: "media-hub", localPath: normalizedPath };
+}
+
+export function resolveMediaHubAssetPath(asset, folderId, root, mediaRoot) {
+  const normalized = normalizeMediaHubAsset(asset, folderId);
+  if (normalized?.mediaStorage !== "media-hub") return null;
+  const resolved = validateAsset(normalized, root, { mediaRoot });
+  const expectedCategory = normalized.kind === "video" ? "01_sources/b-roll" : "01_sources/images";
+  const categoryRoot = path.resolve(mediaRoot, folderId, expectedCategory);
+  const relative = path.relative(categoryRoot, resolved);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("Le média du hub doit rester dans sa catégorie B-roll ou image.");
+  }
+  return resolved;
+}
+
+export async function verifyMediaHubAssetPath(filePath, folderId, mediaRoot, asset) {
+  const realPath = await realpath(filePath);
+  const metadata = await stat(realPath);
+  if (!metadata.isFile()) throw new Error("Le média du hub ne désigne pas un fichier régulier.");
+  const projectRoot = path.resolve(mediaRoot, folderId);
+  const categoryRoot = path.resolve(projectRoot, asset.kind === "video" ? "01_sources/b-roll" : "01_sources/images");
+  const relative = path.relative(categoryRoot, realPath);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("Le média résolu sort de sa catégorie B-roll ou image.");
+  }
+  return realPath;
 }
 
 export async function sha256File(file) {

@@ -18,11 +18,12 @@
     "textHash": "ffc25f9762f3e9fe453fbd60f49e55dc748938f7aee532c423181a3c06949a31"
   },
   "audio": {
-    "path": "production/audio/narration-v2-duo/a15ab85f-105d-42f1-a19a-93df58df7f4b/narration-v2-duo.mp3",
+    "path": "GLOBAL_VOIX_narration-duo_v2.mp3",
     "mimeType": "audio/mpeg",
     "byteCount": 11947101,
     "durationSeconds": 942.97,
-    "sha256": "c70444e50be94863d32979cb32722023a038099aaba6fb45b45790adca2f01fe"
+    "sha256": "c70444e50be94863d32979cb32722023a038099aaba6fb45b45790adca2f01fe",
+    "storage": "media-hub"
   },
   "reportPath": "production/audio/narration-v2-duo/a15ab85f-105d-42f1-a19a-93df58df7f4b/narration-v2-duo-report.json",
   "turnSubtitlesPath": "production/audio/narration-v2-duo/a15ab85f-105d-42f1-a19a-93df58df7f4b/narration-v2-duo-turns.srt",

@@ -18,7 +18,7 @@
       "licenseCheckedAt": "2026-11-12",
       "urlObservedAt": "2026-11-12",
       "usage": "timeline_inserted",
-      "localPath": "pixabay-vallee-305242.mp4",
+      "localPath": "00000016/01_sources/b-roll/SC01_BROLL_pixabay-vallee-305242_raw.mp4",
       "technicalCheck": {
         "checkedAt": "2026-11-12",
         "containerCodec": "h264",
@@ -28,7 +28,8 @@
         "durationUs": 12700000,
         "bytes": 40195924,
         "sha256": "c9c1baf885da678537ace35d7443a687a313e6e1b523e14df56fc2a911920bee"
-      }
+      },
+      "mediaStorage": "media-hub"
     },
     {
       "id": "pixabay-route-7476477",
@@ -43,7 +44,7 @@
       "licenseCheckedAt": "2026-11-12",
       "urlObservedAt": "2026-11-12",
       "usage": "timeline_inserted",
-      "localPath": "pixabay-route-7476477.jpg",
+      "localPath": "00000016/01_sources/images/GLOBAL_IMG_pixabay-route-7476477_raw.jpg",
       "technicalCheck": {
         "checkedAt": "2026-11-12",
         "containerCodec": "mjpeg",
@@ -53,7 +54,8 @@
         "durationUs": null,
         "bytes": 546408,
         "sha256": "3c282df568f73425e9f068b8f62a1092161a9e55760097e59a55a0d0af3c4680"
-      }
+      },
+      "mediaStorage": "media-hub"
     },
     {
       "id": "pixabay-foret-7294111",
@@ -68,7 +70,7 @@
       "licenseCheckedAt": "2026-11-12",
       "urlObservedAt": "2026-11-12",
       "usage": "timeline_inserted",
-      "localPath": "pixabay-foret-7294111.jpg",
+      "localPath": "00000016/01_sources/images/GLOBAL_IMG_pixabay-foret-7294111_raw.jpg",
       "technicalCheck": {
         "checkedAt": "2026-11-12",
         "containerCodec": "mjpeg",
@@ -78,7 +80,8 @@
         "durationUs": null,
         "bytes": 452414,
         "sha256": "784a323e4f5d92e68eb6c6c466eb48b2a7705e5a9962e43dafaf36ba90c7db83"
-      }
+      },
+      "mediaStorage": "media-hub"
     },
     {
       "id": "pixabay-montagne-4553017",
@@ -93,7 +96,7 @@
       "licenseCheckedAt": "2026-11-12",
       "urlObservedAt": "2026-11-12",
       "usage": "timeline_inserted",
-      "localPath": "pixabay-montagne-4553017.jpg",
+      "localPath": "00000016/01_sources/images/GLOBAL_IMG_pixabay-montagne-4553017_raw.jpg",
       "technicalCheck": {
         "checkedAt": "2026-11-12",
         "containerCodec": "mjpeg",
@@ -103,7 +106,8 @@
         "durationUs": null,
         "bytes": 313139,
         "sha256": "79523a431d1f53621fabc3b7499b0bd7d375c7ab0e17549398d6e30dae612aa2"
-      }
+      },
+      "mediaStorage": "media-hub"
     },
     {
       "id": "pixabay-vallee-5995923",
@@ -118,7 +122,7 @@
       "licenseCheckedAt": "2026-11-12",
       "urlObservedAt": "2026-11-12",
       "usage": "timeline_inserted",
-      "localPath": "pixabay-vallee-5995923.jpg",
+      "localPath": "00000016/01_sources/images/GLOBAL_IMG_pixabay-vallee-5995923_raw.jpg",
       "technicalCheck": {
         "checkedAt": "2026-11-12",
         "containerCodec": "mjpeg",
@@ -128,7 +132,8 @@
         "durationUs": null,
         "bytes": 210441,
         "sha256": "1474283ff7468f5b2c1f7233ece3a697dbc044b36d1ec228f9b1674cbfd9bc2a"
-      }
+      },
+      "mediaStorage": "media-hub"
     },
     {
       "id": "openverse-lac-annecy-c83a16bc",
@@ -144,7 +149,7 @@
       "licenseCheckedAt": "2026-11-12",
       "urlObservedAt": "2026-11-12",
       "usage": "timeline_inserted",
-      "localPath": "openverse-lac-annecy-c83a16bc.jpg",
+      "localPath": "00000016/01_sources/images/GLOBAL_IMG_openverse-lac-annecy-c83a16bc_raw.jpg",
       "technicalCheck": {
         "checkedAt": "2026-11-12",
         "containerCodec": "mjpeg",
@@ -154,7 +159,8 @@
         "durationUs": null,
         "bytes": 170497,
         "sha256": "9611e9e276d0b269cff47fa1e7ab3244a479972577c4bc12a692391070f34ecf"
-      }
+      },
+      "mediaStorage": "media-hub"
     }
   ],
   "transcripts": []

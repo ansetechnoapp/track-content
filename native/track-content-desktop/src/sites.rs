@@ -1,4 +1,5 @@
 use crate::storage::{ArtifactRecord, Database, OperationRecord};
+use crate::project_media_paths::{ProjectMediaCategory, ProjectMediaPaths};
 use crate::webview_host::{EmbeddedWebViewHost, Surface};
 use eframe::egui;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -77,12 +78,6 @@ pub(crate) enum BrowserSurface {
     Navigator,
     Tools,
     HyperframesStudio,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MediaSearchType {
-    Images,
-    Videos,
 }
 
 pub(crate) fn browser_workspace_surface_picker(
@@ -1158,17 +1153,24 @@ fn preflight(request: &SiteRequest, database: &Database) -> Result<Value, String
         ));
     }
     if let ValidatedAction::Download(params) = &action {
-        if let Err(error) = read_search_result(
+        match read_search_result(
             database,
             &request.project_id,
             &request.provider,
             &params.source_request_id,
             &params.media_id,
         ) {
-            blockers.push(error);
-        }
-        if let Err(error) = check_download_destination(&request.project_id) {
-            blockers.push(error);
+            Ok(item) => match media_category_for_mime(
+                item.get("mime_type").and_then(Value::as_str).unwrap_or(""),
+            ) {
+                Ok(category) => {
+                    if let Err(error) = check_download_destination(&request.project_id, category) {
+                        blockers.push(error);
+                    }
+                }
+                Err(error) => blockers.push(error),
+            },
+            Err(error) => blockers.push(error),
         }
     }
     match (&action, request.provider.as_str()) {
@@ -1926,6 +1928,71 @@ fn safe_filename(raw: &str, extension: &str) -> String {
     format!("{stem}.{extension}")
 }
 
+fn media_category_for_mime(mime: &str) -> Result<ProjectMediaCategory, String> {
+    let normalized = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if normalized.starts_with("video/") {
+        Ok(ProjectMediaCategory::Broll)
+    } else if normalized.starts_with("image/") {
+        Ok(ProjectMediaCategory::Images)
+    } else {
+        Err(format!("Type média Sites non pris en charge pour le hub : {mime}"))
+    }
+}
+
+fn safe_media_id(value: &str) -> String {
+    let mut changed = false;
+    let mut safe = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                character
+            } else {
+                changed = true;
+                '-'
+            }
+        })
+        .collect::<String>();
+    if safe.len() > 64 {
+        safe.truncate(64);
+        changed = true;
+    }
+    let trimmed = safe.trim_matches(['.', '-']).to_owned();
+    changed |= trimmed != safe;
+    safe = trimmed;
+    if safe.is_empty() {
+        safe = "media".to_owned();
+        changed |= !value.is_empty();
+    }
+    if changed {
+        let digest = format!("{:x}", Sha256::digest(value.as_bytes()));
+        safe.push('-');
+        safe.push_str(&digest[..12]);
+    }
+    safe
+}
+
+fn site_media_filename(
+    provider: &str,
+    media_id: &str,
+    category: ProjectMediaCategory,
+    extension: &str,
+) -> String {
+    let prefix = if category == ProjectMediaCategory::Broll {
+        "GLOBAL_BROLL"
+    } else {
+        "GLOBAL_IMG"
+    };
+    format!(
+        "{prefix}_{provider}-{}_raw.{extension}",
+        safe_media_id(media_id)
+    )
+}
+
 fn extension_for(mime: &str) -> Result<&'static str, String> {
     match mime
         .split(';')
@@ -2144,42 +2211,14 @@ fn hash_existing_download(path: &Path) -> Result<(u64, String), String> {
     Ok((count, format!("{:x}", sha.finalize())))
 }
 
-fn result_root(project_id: &str, job_id: &str) -> Result<PathBuf, String> {
-    let local_app_data = crate::desktop_data::local_root_os()
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible d’enregistrer le résultat Sites.".to_owned()
-        })?;
-    let project_hash = format!("{:x}", Sha256::digest(project_id.as_bytes()));
-    let root = local_app_data
-        .join("TrackContent")
-        .join("Desktop")
-        .join("artifacts")
-        .join("sites")
-        .join(&project_hash[..24])
-        .join(job_id);
-    fs::create_dir_all(&root).map_err(|error| {
-        format!("Impossible de préparer le dossier de résultats Sites : {error}")
-    })?;
-    Ok(root)
-}
-
-fn check_download_destination(project_id: &str) -> Result<(), String> {
-    let local_app_data = crate::desktop_data::local_root_os()
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le dossier de résultats Sites n’est pas disponible.".to_owned()
-        })?;
-    let project_hash = format!("{:x}", Sha256::digest(project_id.as_bytes()));
-    let parent = local_app_data
-        .join("TrackContent")
-        .join("Desktop")
-        .join("artifacts")
-        .join("sites")
-        .join(&project_hash[..24]);
-    fs::create_dir_all(&parent)
-        .map_err(|error| format!("Destination de résultats Sites indisponible : {error}"))?;
-    let probe = parent.join(format!(".preflight-{}.tmp", uuid::Uuid::new_v4().simple()));
+fn check_download_destination(
+    project_id: &str,
+    category: ProjectMediaCategory,
+) -> Result<(), String> {
+    let paths = ProjectMediaPaths::for_project_id(project_id)?;
+    paths.ensure_standard_tree()?;
+    let destination = paths.ensure_category_directory(category)?;
+    let probe = destination.join(format!(".preflight-{}.tmp", uuid::Uuid::new_v4().simple()));
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2188,7 +2227,7 @@ fn check_download_destination(project_id: &str) -> Result<(), String> {
             drop(file);
             fs::remove_file(&probe)
         })
-        .map_err(|error| format!("La destination du média n’est pas inscriptible : {error}"))
+        .map_err(|error| format!("La destination du média dans medias/ n’est pas inscriptible : {error}"))
 }
 
 fn operation_for_job(
@@ -2265,19 +2304,20 @@ fn execute_download(
         .ok_or_else(|| "URL du média absente des résultats officiels.".to_owned())?;
     let mime_hint = item.get("mime_type").and_then(Value::as_str).unwrap_or("");
     let ext_hint = extension_for(mime_hint)?;
-    let root = result_root(&request.project_id, &job.job_id)?;
-    let file_name = safe_filename(
-        &format!("{}-{}", request.provider, params.media_id),
-        ext_hint,
-    );
+    let category = media_category_for_mime(mime_hint)?;
+    let paths = ProjectMediaPaths::for_project_id(&request.project_id)?;
+    paths.ensure_standard_tree()?;
+    let root = paths.ensure_category_directory(category)?;
+    let staging_root = paths.ensure_staging_directory(category, &job.job_id)?;
+    let file_name = site_media_filename(&request.provider, &params.media_id, category, ext_hint);
     let destination = root.join(&file_name);
-    cleanup_partial_downloads(&root)?;
-    let resumed_verified_file = destination.exists();
+    cleanup_partial_downloads(&staging_root)?;
+    let mut resumed_verified_file = destination.exists();
     let (size, sha256, mime) = if resumed_verified_file {
         let (size, sha256) = hash_existing_download(&destination)?;
         (size, sha256, mime_hint.to_owned())
     } else {
-        let staging = root.join(format!(".download-{}.part", uuid::Uuid::new_v4().simple()));
+        let staging = staging_root.join(format!(".download-{}.part", uuid::Uuid::new_v4().simple()));
         let mut last_progress_bytes = 0_u64;
         let mut last_progress_at = std::time::Instant::now();
         let (size, sha256, mime) = download_to_staging(
@@ -2319,20 +2359,31 @@ fn execute_download(
             },
         )?;
         let extension = extension_for(&mime)?;
-        if extension != ext_hint {
+        if extension != ext_hint || media_category_for_mime(&mime)? != category {
             return Err(cleanup_after_failure(
                 "download_failed: type MIME reçu différent du type annoncé dans le résultat de recherche.".to_owned(),
                 "Nettoyage du téléchargement temporaire impossible.",
                 fs::remove_file(&staging),
             ));
         }
-        fs::rename(&staging, &destination).map_err(|error| {
-            cleanup_after_failure(
-                format!("Finalisation du téléchargement média impossible : {error}"),
-                "Nettoyage du téléchargement temporaire impossible.",
-                fs::remove_file(&staging),
-            )
-        })?;
+        if let Err(error) = fs::rename(&staging, &destination) {
+            let matching_existing = destination.exists()
+                && hash_existing_download(&destination).is_ok_and(
+                    |(existing_size, existing_sha)| existing_size == size && existing_sha == sha256,
+                );
+            if matching_existing {
+                resumed_verified_file = true;
+                fs::remove_file(&staging).map_err(|cleanup| {
+                    format!("Le média partagé est valide, mais le fichier temporaire ne peut être nettoyé : {cleanup}")
+                })?;
+            } else {
+                return Err(cleanup_after_failure(
+                    format!("Finalisation du téléchargement média impossible : {error}"),
+                    "Nettoyage du téléchargement temporaire impossible.",
+                    fs::remove_file(&staging),
+                ));
+            }
+        }
         (size, sha256, mime)
     };
     let completed_at = now_ms();
@@ -2357,7 +2408,7 @@ fn execute_download(
         storage_ref: destination.display().to_string(),
         sha256: sha256.clone(),
         prompt: None,
-        metadata: json!({"operationId":operation.operation_id,"provider":job.provider,"sourceRequestId":params.source_request_id,"mediaId":params.media_id,"sourceUrl":item["source_url"],"sizeBytes":size,"downloadQuality":download_quality,"original":download_quality == "original"}),
+        metadata: json!({"operationId":operation.operation_id,"provider":job.provider,"sourceRequestId":params.source_request_id,"mediaId":params.media_id,"sourceUrl":item["source_url"],"sizeBytes":size,"downloadQuality":download_quality,"original":download_quality == "original","storage":"media-hub"}),
         created_at_ms: completed_at,
         updated_at_ms: completed_at,
     };
@@ -3992,24 +4043,6 @@ impl Workspace {
 
     pub fn take_sites_screen_request(&mut self) -> bool {
         std::mem::take(&mut self.sites_screen_requested)
-    }
-
-    pub(crate) fn prepare_media_search(
-        &mut self,
-        query: impl Into<String>,
-        media_type: MediaSearchType,
-    ) {
-        self.search_query = query.into();
-        self.search_media_type = match media_type {
-            MediaSearchType::Images => "photos",
-            MediaSearchType::Videos => "videos",
-        }
-        .to_owned();
-        if !matches!(self.selected_provider.as_str(), "pexels" | "pixabay") {
-            self.selected_provider = "pexels".to_owned();
-            self.api_key_input.clear();
-        }
-        self.sites_screen_requested = true;
     }
 
     fn browser_panel_header_ui(
@@ -5859,7 +5892,7 @@ fn self_dummy_browser_event(
 mod tests {
     use super::{
         BrowserErrorMessage, BrowserErrorPersistence, BrowserErrorSource,
-        IntegratedBrowserErrorSource, SiteJobFailureCode, SiteRequest, SitesPollResult,
+        IntegratedBrowserErrorSource, ProjectMediaCategory, SiteJobFailureCode, SiteRequest, SitesPollResult,
         SupervisorFailurePersist, ValidatedAction, Workspace, blocked_navigation_message,
         claim_next_job, classify_supervisor_failure_row, cleanup_after_failure,
         cleanup_partial_downloads, clear_recovered_flow_poll_error, combine_secondary_error,
@@ -5868,7 +5901,7 @@ mod tests {
         reset_jobs_for_project_change, row_to_site_job, runtime_status, safe_media_url,
         safe_url_label, should_show_browser_retry, site_project_exists, sites_job_claim_allowed,
         sites_poll_matches_project, supervisor_failure_is_recorded, transition_job_in_database,
-        validate_action, write_stream_to_staging,
+        media_category_for_mime, site_media_filename, validate_action, write_stream_to_staging,
     };
     use crate::storage::Database;
     use serde_json::json;
@@ -5878,6 +5911,29 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct FailingReader;
+
+    #[test]
+    fn provider_media_names_and_categories_follow_the_hub_contract() {
+        assert_eq!(media_category_for_mime("video/mp4").unwrap(), ProjectMediaCategory::Broll);
+        assert_eq!(media_category_for_mime("image/jpeg; charset=binary").unwrap(), ProjectMediaCategory::Images);
+        assert!(media_category_for_mime("application/octet-stream").is_err());
+        assert_eq!(
+            site_media_filename("pexels", "123", ProjectMediaCategory::Broll, "mp4"),
+            "GLOBAL_BROLL_pexels-123_raw.mp4"
+        );
+        let unsafe_media_id_hash = format!("{:x}", Sha256::digest("1028:unsafe"));
+        assert_eq!(
+            site_media_filename("pixabay", "1028:unsafe", ProjectMediaCategory::Images, "jpg"),
+            format!(
+                "GLOBAL_IMG_pixabay-1028-unsafe-{}_raw.jpg",
+                &unsafe_media_id_hash[..12]
+            )
+        );
+        assert_ne!(
+            site_media_filename("pixabay", "1028:unsafe", ProjectMediaCategory::Images, "jpg"),
+            site_media_filename("pixabay", "1028/unsafe", ProjectMediaCategory::Images, "jpg")
+        );
+    }
 
     #[test]
     fn integrated_surface_feedback_keeps_source_and_resolution_semantics() {

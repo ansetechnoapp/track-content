@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 import { probeVideo } from "./video-media-probe.mjs";
 import { assertNoSymlinkPath } from "./project-path-guards.mjs";
 import { verifyResourceLease } from "./resource-scheduler.mjs";
+import { ensureProjectMediaTree, getMediaRoot } from "./media-path-resolver.mjs";
+import { resolvePrimaryWorktreeRoot } from "./worktree-runtime.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const PROJECTS_ROOT = path.join(ROOT, "project");
+const PROJECTS_ROOT = path.join(resolvePrimaryWorktreeRoot(ROOT), "project");
 
 function argValue(args, name, fallback = "") {
   const index = args.indexOf(name);
@@ -34,7 +36,7 @@ function identityFromInfo(text) {
 async function createManifest(args) {
   const localProjectId = argValue(args, "--project");
   const studioProjectId = argValue(args, "--studio-project-id");
-  if (!/^\d{8,}$/.test(localProjectId) || !studioProjectId) throw new Error("Utilisation : pnpm run agent:scripts -- approve-run video.capcut-manifest --project-id <projectId> --input projectId=<projectId> --input localProjectId=<dossier> --input mediaDirectory=production/capcut-media --input format=<9:16|16:9> --input trackName=<nom>");
+  if (!/^\d{8,}$/.test(localProjectId) || !studioProjectId) throw new Error("Utilisation : pnpm run agent:scripts -- approve-run video.capcut-manifest --project-id <projectId> --input projectId=<projectId> --input localProjectId=<dossier> --input mediaDirectory=04_rendus/master_1080p --input format=<9:16|16:9> --input trackName=<nom>");
   const projectLockKey = studioProjectId.replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 100);
   await verifyResourceLease({ profile: "write", memoryMiB: 512, cpuThreads: 1, locks: [`project-write:${projectLockKey}`] });
   const format = argValue(args, "--format", "9:16");
@@ -56,8 +58,14 @@ async function createManifest(args) {
     throw new Error("Info.md doit contenir le titre exact, les identifiants Studio/CapCut et un titre CapCut identique.");
   }
 
-  const mediaDirectory = path.resolve(projectDirectory, argValue(args, "--media-dir", "production/capcut-media"));
-  const realMediaDirectory = await assertNoSymlinkPath(realProjectDirectory, mediaDirectory, "directory", "Dossier média");
+  const dryRun = args.includes("--dry-run");
+  if (!dryRun) await ensureProjectMediaTree(localProjectId);
+  const mediaRoot = getMediaRoot();
+  const projectMediaRoot = path.resolve(mediaRoot, localProjectId);
+  const mediaInput = argValue(args, "--media-dir", "04_rendus/master_1080p");
+  const mediaDirectory = path.isAbsolute(mediaInput) ? path.resolve(mediaInput) : path.resolve(projectMediaRoot, mediaInput);
+  if (!inside(projectMediaRoot, mediaDirectory)) throw new Error("Le dossier MP4 doit rester sous medias/<folderId>.");
+  const realMediaDirectory = await assertNoSymlinkPath(projectMediaRoot, mediaDirectory, "directory", "Dossier média du hub");
   const files = (await readdir(mediaDirectory, { withFileTypes: true }))
     .filter((entry) => entry.isFile() && path.extname(entry.name).toLowerCase() === ".mp4")
     .map((entry) => path.join(realMediaDirectory, entry.name))
@@ -75,7 +83,7 @@ async function createManifest(args) {
       title: path.basename(filePath, path.extname(filePath)),
       durationSeconds: Number(details.durationSeconds.toFixed(3)),
       sourceDurationSeconds: Number(details.durationSeconds.toFixed(3)),
-      file: path.relative(projectDirectory, filePath).replaceAll("\\", "/"),
+      file: path.relative(mediaRoot, filePath).replaceAll("\\", "/"),
       fileName: path.basename(filePath),
       width: details.width,
       height: details.height,
@@ -89,7 +97,6 @@ async function createManifest(args) {
   const manifestPath = path.join(productionDirectory, "capcut-manifest.json");
   const realManifestPath = path.join(realProductionDirectory, path.basename(manifestPath));
   const replace = args.includes("--replace");
-  const dryRun = args.includes("--dry-run");
   if (!replace && !dryRun && await lstat(realManifestPath).catch(() => null)) {
     throw new Error(`Le manifeste existe déjà : ${manifestPath}. Relance avec --replace après avoir vérifié que tu veux le régénérer.`);
   }
@@ -101,6 +108,7 @@ async function createManifest(args) {
     projectId: identity.projectId,
     draftId: identity.draftId,
     title: identity.title,
+    mediaStorage: "media-hub",
     trackName,
     format,
     width: canvas.width,

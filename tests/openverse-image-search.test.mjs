@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { buildSearchUrl, toOpenverseAsset } from '../tools/openverse-image-search.mjs';
-import { validateAsset } from '../tools/media-research-core.mjs';
+import { normalizeMediaHubAsset, resolveMediaHubAssetPath, validateAsset, verifyMediaHubAssetPath } from '../tools/media-research-core.mjs';
 
 const id = '1e49f93c-3bd9-499c-8340-9f19c7b54fd0';
 const sample = () => ({
@@ -58,6 +58,84 @@ test('acquisition accepts only the full-size Openverse image proxy and compatibl
     assert.throws(() => validateAsset({ ...asset, downloadUrl: asset.downloadUrl + '&api_key=secret' }, root), /proxy image pleine taille/);
     assert.throws(() => validateAsset({ ...asset, kind: 'video' }, root), /pas des B-rolls vidéo/);
     assert.throws(() => validateAsset({ ...asset, licenseCode: 'by-nc' }, root), /Licence Openverse non autorisée/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('media-research manifests can resolve local sources from the shared media hub only', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'track-openverse-hub-'));
+  try {
+    const mediaRoot = path.join(root, 'medias');
+    const asset = {
+      ...toOpenverseAsset(sample(), { checkedAt: '2026-10-13' }),
+      mediaStorage: 'media-hub',
+      localPath: '00000016/01_sources/images/GLOBAL_IMG_openverse-lake_raw.jpg',
+    };
+    assert.equal(validateAsset(asset, root, { mediaRoot }), path.join(mediaRoot, asset.localPath));
+    assert.throws(() => validateAsset({ ...asset, localPath: '../outside.jpg' }, root, { mediaRoot }), /hors du hub/);
+    assert.throws(() => validateAsset({ ...asset, localPath: path.join(mediaRoot, '00000016', 'image.jpg') }, root, { mediaRoot }), /chemin relatif/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('media-research reuses migrated hub paths and rejects cross-category references', () => {
+  const root = path.resolve(os.tmpdir(), 'track-media-hub-review');
+  const mediaRoot = path.join(root, 'medias');
+  const base = {
+    id: 'pixabay-vallee-305242',
+    title: 'Vallée alpine',
+    creator: 'tham_ms',
+    sourceUrl: 'https://pixabay.com/videos/id-305242/',
+    downloadUrl: 'https://cdn.pixabay.com/video/2025/09/20/305242_large.mp4',
+    licenseName: 'Pixabay Content License',
+    licenseUrl: 'https://pixabay.com/service/license-summary/',
+    licenseCheckedAt: '2026-10-13',
+    urlObservedAt: '2026-10-13',
+    kind: 'video',
+    provider: 'pixabay',
+    usage: 'production_candidate',
+    mediaStorage: 'media-hub',
+    localPath: 'medias/00000016/01_sources/b-roll/SC01_BROLL_pixabay-vallee-305242_raw.mp4',
+  };
+  const normalized = normalizeMediaHubAsset(base, '00000016');
+  assert.equal(normalized.localPath, '00000016/01_sources/b-roll/SC01_BROLL_pixabay-vallee-305242_raw.mp4');
+  assert.equal(
+    resolveMediaHubAssetPath(normalized, '00000016', root, mediaRoot),
+    path.join(mediaRoot, '00000016', '01_sources', 'b-roll', 'SC01_BROLL_pixabay-vallee-305242_raw.mp4'),
+  );
+  assert.throws(
+    () => resolveMediaHubAssetPath({ ...normalized, localPath: '00000016/01_sources/images/image.jpg' }, '00000016', root, mediaRoot),
+    /catégorie B-roll ou image/u,
+  );
+  assert.throws(
+    () => normalizeMediaHubAsset({ ...base, localPath: 'medias/00000017/01_sources/b-roll/other.mp4' }, '00000016'),
+    /dossier du projet indiqué/u,
+  );
+});
+
+test('media-research rejects a hub symlink that crosses the expected category', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('File symlink creation requires elevated Windows permissions on this host.');
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), 'track-media-hub-symlink-'));
+  try {
+    const mediaRoot = path.join(root, 'medias');
+    const projectRoot = path.join(mediaRoot, '00000016');
+    const broll = path.join(projectRoot, '01_sources', 'b-roll');
+    const images = path.join(projectRoot, '01_sources', 'images');
+    await mkdir(broll, { recursive: true });
+    await mkdir(images, { recursive: true });
+    const image = path.join(images, 'GLOBAL_IMG_photo_raw.jpg');
+    const linkedVideo = path.join(broll, 'SC01_BROLL_photo_raw.mp4');
+    await writeFile(image, 'image fixture');
+    await symlink(image, linkedVideo);
+    await assert.rejects(
+      verifyMediaHubAssetPath(linkedVideo, '00000016', mediaRoot, { kind: 'video' }),
+      /catégorie B-roll ou image/u,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

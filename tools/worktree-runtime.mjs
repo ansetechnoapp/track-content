@@ -18,6 +18,7 @@ const REQUIRED_SECONDARY_KEYS = [...PORT_KEYS, "TRACK_HYPERFRAMES_PORT_OFFSET"];
 const WORKTREE_ENV_KEYS = [
   ...REQUIRED_SECONDARY_KEYS,
   "TRACK_CONTENT_DESKTOP_DATA_DIR",
+  "TRACK_CONTENT_MEDIA_ROOT",
 ];
 
 function normalizePath(value) {
@@ -101,6 +102,10 @@ function checkoutContext(cwd) {
   if (!entries.some((entry) => samePath(entry.path, root))) entries.push({ path: root, prunable: false });
   const primaryRoot = path.resolve(entries[0]?.path || root);
   return { root, primaryRoot, entries };
+}
+
+export function resolvePrimaryWorktreeRoot(cwd = process.cwd()) {
+  return checkoutContext(cwd).primaryRoot;
 }
 
 function stableWorktreeId(root) {
@@ -221,6 +226,25 @@ function desktopDataPath(id, isPrimary, env) {
   return desktopDataRoot({ ...env, TRACK_CONTENT_DESKTOP_DATA_DIR: path.join(home, ".track-content", "worktrees", id, "TrackContent", "Desktop") });
 }
 
+function canonicalSharedMediaRoot(checkout, env, isPrimary) {
+  const primaryConfigured = String(readDotEnv(path.join(checkout.primaryRoot, ".env")).get("TRACK_CONTENT_MEDIA_ROOT") || "").trim();
+  const currentConfigured = String(env.TRACK_CONTENT_MEDIA_ROOT || "").trim();
+  const canonicalConfigured = primaryConfigured || (isPrimary ? currentConfigured : "");
+  if (canonicalConfigured && !path.isAbsolute(canonicalConfigured)) {
+    throw new Error("TRACK_CONTENT_MEDIA_ROOT du worktree principal doit être un chemin absolu partagé.");
+  }
+  const mediaRoot = path.resolve(canonicalConfigured || path.join(checkout.primaryRoot, "medias"));
+  if (currentConfigured) {
+    if (!path.isAbsolute(currentConfigured)) {
+      throw new Error("TRACK_CONTENT_MEDIA_ROOT doit être un chemin absolu identique dans tous les worktrees.");
+    }
+    if (!samePath(path.resolve(currentConfigured), mediaRoot)) {
+      throw new Error("TRACK_CONTENT_MEDIA_ROOT doit utiliser la même racine partagée que le worktree principal.");
+    }
+  }
+  return mediaRoot;
+}
+
 export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.env } = {}) {
   const checkout = checkoutContext(cwd);
   const inheritedSchedulerDir = env.TRACK_RESOURCE_SCHEDULER_DIR;
@@ -243,6 +267,7 @@ export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.e
   const id = stableWorktreeId(checkout.root);
   const desktopDataDir = desktopDataPath(id, isPrimary, env);
   const projectRoot = path.join(checkout.primaryRoot, "project");
+  const mediaRoot = canonicalSharedMediaRoot(checkout, env, isPrimary);
   const primarySchedulerDir = readDotEnv(path.join(checkout.primaryRoot, ".env")).get("TRACK_RESOURCE_SCHEDULER_DIR");
   const configuredSchedulerDir = primarySchedulerDir || (isPrimary ? inheritedSchedulerDir : undefined);
   const schedulerDir = configuredSchedulerDir
@@ -253,6 +278,7 @@ export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.e
     TRACK_WORKTREE_IS_PRIMARY: isPrimary ? "1" : "0",
     TRACK_CONTENT_DESKTOP_DATA_DIR: desktopDataDir,
     TRACK_CONTENT_PROJECT_ROOT: projectRoot,
+    TRACK_CONTENT_MEDIA_ROOT: mediaRoot,
     TRACK_RESOURCE_SCHEDULER_DIR: schedulerDir,
     TRACK_HYPERFRAMES_PORT_OFFSET: String(offset),
     TRACK_APP_PORT: String(ports.TRACK_APP_PORT),
@@ -271,6 +297,7 @@ export function initializeWorktreeRuntime({ cwd = process.cwd(), env = process.e
     id,
     ports,
     projectRoot,
+    mediaRoot,
     hyperframesPortOffset: offset,
     desktopDataDir,
     schedulerDir,

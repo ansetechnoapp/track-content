@@ -1,18 +1,100 @@
 import { access, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runLocalCommand } from './local-process.mjs';
-import { acquireAsset, confinedPath, parseSrt, planCuts, sha256File, validateAsset } from './media-research-core.mjs';
+import { acquireAsset, confinedPath, normalizeMediaHubAsset, parseSrt, planCuts, resolveMediaHubAssetPath, sha256File, validateAsset, verifyMediaHubAssetPath } from './media-research-core.mjs';
+import { ensureProjectMediaTree, getMediaRoot, getProjectMediaDir } from './media-path-resolver.mjs';
+import { resolvePrimaryWorktreeRoot } from './worktree-runtime.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
+const primaryRoot = resolvePrimaryWorktreeRoot(repo);
+const projectRoot = path.resolve(process.env.TRACK_CONTENT_PROJECT_ROOT || path.join(primaryRoot, 'project'));
+if (!path.isAbsolute(projectRoot) || path.basename(projectRoot).toLowerCase() !== 'project') throw new Error('TRACK_CONTENT_PROJECT_ROOT doit désigner le dossier project/ canonique.');
+function inside(parent, child) {
+  const relative = path.relative(path.resolve(parent), path.resolve(child));
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+}
+function resolveManifestInput(value) {
+  let requested = path.isAbsolute(value) ? path.resolve(value) : path.resolve(repo, value);
+  if (inside(repo, requested)) {
+    const branchProjectRoot = path.join(repo, 'project');
+    if (inside(branchProjectRoot, requested)) return path.join(projectRoot, path.relative(branchProjectRoot, requested));
+    return requested;
+  }
+  if (inside(projectRoot, requested)) return requested;
+  throw new Error('Le manifeste doit rester dans le worktree courant ou le dossier project/ canonique.');
+}
+
+function slugify(value) {
+  return String(value).normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
+    .replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 90) || 'asset';
+}
+
+function assetCategory(asset) {
+  return asset.kind === 'video' ? '01_sources/b-roll' : '01_sources/images';
+}
+
+function assetPath(asset, folderId, root, mediaRoot) {
+  const existingHubPath = resolveMediaHubAssetPath(asset, folderId, root, mediaRoot);
+  if (existingHubPath) return existingHubPath;
+  const extension = path.extname(asset.localPath || '').toLowerCase() || (asset.kind === 'video' ? '.mp4' : '.jpg');
+  const prefix = asset.kind === 'video' ? 'SC00_BROLL' : 'GLOBAL_IMG';
+  const fileName = `${prefix}_${slugify(asset.id)}_raw${extension}`;
+  return path.join(getProjectMediaDir(folderId, assetCategory(asset)), fileName);
+}
+
+function updateAssetPath(asset, filePath, mediaRoot) {
+  asset.mediaStorage = 'media-hub';
+  asset.localPath = path.relative(mediaRoot, filePath).replaceAll('\\', '/');
+}
+
+async function writeManifest(filePath, manifest) {
+  const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
+  const { rename, rm } = await import('node:fs/promises');
+  try { await rename(temporary, filePath); }
+  catch (error) { await rm(temporary, { force: true }).catch(() => {}); throw error; }
+}
+
+async function writeReceipt(asset, folderId, filePath, mediaRoot, receipt) {
+  const directory = path.join(projectRoot, folderId, 'production', 'media', 'receipts');
+  await mkdir(directory, { recursive: true });
+  const body = {
+    assetId: asset.id,
+    sourceUrl: asset.sourceUrl,
+    storage: 'media-hub',
+    localPath: path.relative(mediaRoot, filePath).replaceAll('\\', '/'),
+    ...receipt,
+  };
+  await writeFile(path.join(directory, `${asset.id}.receipt.json`), `${JSON.stringify(body, null, 2)}\n`, { flag: 'wx' });
+}
+
+function cryptoRandomId() {
+  return randomUUID().slice(0, 8);
+}
+
+async function verifyMediaFile(filePath, folderId, mediaRoot, asset) {
+  return verifyMediaHubAssetPath(filePath, folderId, mediaRoot, asset);
+}
+
 const args = process.argv.slice(2);
 const argument = key => args[args.indexOf(key) + 1];
 if (!args.includes('--manifest')) throw new Error('Utilisation : --manifest <recherche.json> [--acquire]');
-const manifestPath = confinedPath(repo, argument('--manifest'));
+const manifestPath = resolveManifestInput(argument('--manifest'));
 const realManifest = await realpath(manifestPath);
-confinedPath(repo, realManifest);
+if (!inside(projectRoot, realManifest) && !inside(repo, realManifest)) throw new Error('Le manifeste sort des dossiers autorisés après résolution des chemins.');
 const root = path.dirname(realManifest);
 const manifest = JSON.parse(await readFile(realManifest, 'utf8'));
+const inferredProjectId = path.relative(projectRoot, realManifest).split(path.sep)[0];
+const localProjectId = argument('--local-project-id') || (/^\d{8,}$/u.test(inferredProjectId) ? inferredProjectId : '');
+if (!/^\d{8,}$/u.test(localProjectId)) throw new Error('--local-project-id <folderId> est requis lorsque le manifeste n’est pas dans project/<folderId>/.');
+const projectDirectory = path.join(projectRoot, localProjectId);
+const info = await readFile(path.join(projectDirectory, 'Info.md'), 'utf8');
+if (!new RegExp("^- Identifiant local du dossier\\s*:\\s*`" + localProjectId + "`", 'mu').test(info)) throw new Error('Info.md ne confirme pas le dossier-projet indiqué.');
+manifest.localProjectId = localProjectId;
+manifest.mediaStorage = 'media-hub';
+const mediaRoot = getMediaRoot();
 const acquire = args.includes('--acquire') || (args.includes('--mode') && argument('--mode') === 'acquire');
 const acquireOnly = args.includes('--acquire-only');
 if (args.includes('--mode') && !['review', 'acquire'].includes(argument('--mode'))) throw new Error('Mode review ou acquire requis.');
@@ -21,28 +103,32 @@ if (manifest.format !== 'track-content-media-acquisition-v1' || manifest.schemaV
 const ids = new Set();
 // Validate every entry before any acquisition or output.
 for (const asset of manifest.assets) {
-  validateAsset(asset, root);
+  Object.assign(asset, normalizeMediaHubAsset(asset, localProjectId));
+  validateAsset(asset, root, { mediaRoot });
   if (ids.has(asset.id)) throw new Error('Identifiant média dupliqué.');
   ids.add(asset.id);
 }
+await ensureProjectMediaTree(localProjectId);
 if (acquireOnly) {
   const acquired = [];
   for (const asset of manifest.assets) {
-    const local = validateAsset(asset, root);
+    validateAsset(asset, root, { mediaRoot });
+    const local = assetPath(asset, localProjectId, root, mediaRoot);
     let receipt = null;
     try { await access(local); }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
       await mkdir(path.dirname(local), { recursive: true });
-      confinedPath(root, path.join(await realpath(path.dirname(local)), '.media-research-path-check'));
       receipt = await acquireAsset(asset, local);
-      await writeFile(local + '.receipt.json', JSON.stringify({ assetId: asset.id, sourceUrl: asset.sourceUrl, ...receipt }, null, 2), { flag: 'wx' });
+      await writeReceipt(asset, localProjectId, local, mediaRoot, receipt);
     }
-    confinedPath(root, await realpath(local));
+    await verifyMediaFile(local, localProjectId, mediaRoot, asset);
     const digest = await sha256File(local);
     if (asset.sha256 && asset.sha256 !== digest) throw new Error('Empreinte différente : ' + asset.id);
-    acquired.push({ id: asset.id, localPath: path.relative(root, local).replaceAll('\\', '/'), bytes: (await stat(local)).size, sha256: digest, ...(receipt || {}) });
+    updateAssetPath(asset, local, mediaRoot);
+    acquired.push({ id: asset.id, localPath: asset.localPath, storage: 'media-hub', bytes: (await stat(local)).size, sha256: digest, ...(receipt || {}) });
   }
+  await writeManifest(realManifest, manifest);
   console.log(JSON.stringify({ acquisitionOnly: true, manifest: path.relative(repo, realManifest).replaceAll('\\', '/'), assets: acquired }));
   process.exit(0);
 }
@@ -54,29 +140,30 @@ const output = path.join(root, 'review');
 await mkdir(output, { recursive: true });
 const reviewed = [];
 for (const asset of manifest.assets) {
-  const local = validateAsset(asset, root);
+  validateAsset(asset, root, { mediaRoot });
+  const local = assetPath(asset, localProjectId, root, mediaRoot);
   let receipt = null;
   try { await access(local); }
   catch (error) {
     if (error.code !== 'ENOENT' || !acquire) throw error;
     await mkdir(path.dirname(local), { recursive: true });
-    confinedPath(root, path.join(await realpath(path.dirname(local)), '.media-research-path-check'));
     receipt = await acquireAsset(asset, local);
-    // Persist receipt before inspection so an interrupted run remains traceable.
-    await writeFile(local + '.receipt.json', JSON.stringify({ assetId: asset.id, sourceUrl: asset.sourceUrl, ...receipt }, null, 2), { flag: 'wx' });
+    await writeReceipt(asset, localProjectId, local, mediaRoot, receipt);
   }
-  confinedPath(root, await realpath(local));
+  await verifyMediaFile(local, localProjectId, mediaRoot, asset);
   const digest = await sha256File(local);
   if (asset.sha256 && asset.sha256 !== digest) throw new Error('Empreinte différente : ' + asset.id);
   const probe = await runLocalCommand(ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate', '-of', 'json', local], { timeoutMs: 15000 });
   if (probe.code) throw new Error(probe.stderr);
   const metadata = JSON.parse(probe.stdout);
   if (!metadata.streams?.some(stream => stream.codec_type === 'video')) throw new Error('Aucune image décodable : ' + asset.id);
-  const preview = path.join(output, asset.id + '.jpg');
+  const preview = path.join(getProjectMediaDir(localProjectId, '04_rendus/previews_360p'), `REVUE_IMG_media-research-${slugify(asset.id)}-${cryptoRandomId()}_360p.jpg`);
   const snapshot = await runLocalCommand(ffmpeg, ['-hide_banner', '-y', ...(asset.kind === 'video' ? ['-ss', '0'] : []), '-threads', '2', '-i', local, '-frames:v', '1', '-vf', 'scale=640:-2', '-threads', '2', preview], { timeoutMs: 30000, resources: { profile: 'render', memoryMiB: 512, cpuThreads: 2, locks: ['heavy-render'] } });
   if (snapshot.code) throw new Error(snapshot.stderr);
-  reviewed.push({ ...asset, ...receipt, bytes: (await stat(local)).size, sha256: digest, probe: metadata, preview: path.relative(root, preview).replaceAll('\\', '/') });
+  updateAssetPath(asset, local, mediaRoot);
+  reviewed.push({ ...asset, ...receipt, mediaStorage: 'media-hub', localPath: `hub/${asset.localPath}`, bytes: (await stat(local)).size, sha256: digest, probe: metadata, preview: `hub/${path.relative(mediaRoot, preview).replaceAll('\\', '/')}` });
 }
+await writeManifest(realManifest, manifest);
 const transcriptResults = [];
 for (const transcript of manifest.transcripts || []) {
   const source = confinedPath(root, transcript.localPath);

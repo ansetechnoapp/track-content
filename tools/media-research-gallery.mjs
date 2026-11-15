@@ -5,19 +5,55 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { confinedPath } from './media-research-core.mjs';
 import { withResourceLease } from './resource-scheduler.mjs';
+import { getMediaRoot } from './media-path-resolver.mjs';
+import { resolvePrimaryWorktreeRoot } from './worktree-runtime.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
+const projectRoot = path.resolve(process.env.TRACK_CONTENT_PROJECT_ROOT || path.join(resolvePrimaryWorktreeRoot(repo), 'project'));
+function resolveManifestInput(value) {
+  const requested = path.isAbsolute(value) ? path.resolve(value) : path.resolve(repo, value);
+  const inside = (parent, child) => {
+    const relative = path.relative(path.resolve(parent), path.resolve(child));
+    return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+  };
+  if (inside(repo, requested)) {
+    const branchProjectRoot = path.join(repo, 'project');
+    if (inside(branchProjectRoot, requested)) return path.join(projectRoot, path.relative(branchProjectRoot, requested));
+    return requested;
+  }
+  if (inside(projectRoot, requested)) return requested;
+  throw new Error('Le manifeste doit rester dans le worktree courant ou le dossier project/ canonique.');
+}
 const index = process.argv.indexOf('--manifest');
 if (index < 0 || !process.argv[index + 1]) throw new Error('--manifest <recherche.json> requis.');
-const manifest = await realpath(confinedPath(repo, process.argv[index + 1]));
-confinedPath(repo, manifest);
+const manifest = await realpath(resolveManifestInput(process.argv[index + 1]));
 const root = path.dirname(manifest);
 const report = JSON.parse(await readFile(path.join(root, 'review/report.json'), 'utf8'));
+const mediaRoot = getMediaRoot();
+const projectMediaRoot = path.resolve(mediaRoot, String(report.localProjectId || ''));
 const allowed = new Set(['review/gallery.html', 'review/report.json']);
 for (const asset of report.assets) { allowed.add(asset.localPath); allowed.add(asset.preview); }
 for (const transcript of report.transcripts || []) allowed.add(transcript.localPath);
 if (report.youtubeTranscript) allowed.add(report.youtubeTranscript);
 const mime = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.srt': 'text/plain; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4' };
+function inside(parent, child) {
+  const relative = path.relative(path.resolve(parent), path.resolve(child));
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+}
+async function resolveGalleryFile(name) {
+  if (!name.startsWith('hub/')) {
+    const file = await realpath(confinedPath(root, name));
+    confinedPath(root, file);
+    return file;
+  }
+  if (!/^\d{8,}$/u.test(String(report.localProjectId || '')) || !inside(mediaRoot, projectMediaRoot)) throw new Error('Identité du hub absente du rapport.');
+  const relative = name.slice('hub/'.length);
+  const filePath = path.resolve(mediaRoot, relative);
+  if (!inside(projectMediaRoot, filePath)) throw new Error('Fichier hors du dossier média du projet.');
+  const file = await realpath(filePath);
+  if (!inside(projectMediaRoot, file)) throw new Error('Le fichier sort du hub après résolution des liens.');
+  return file;
+}
 const server = createServer(async (request, response) => {
   try {
     if (!['GET', 'HEAD'].includes(request.method)) { response.writeHead(405); response.end(); return; }
@@ -26,8 +62,7 @@ const server = createServer(async (request, response) => {
     let name = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname).slice(1);
     if (!name) name = 'review/gallery.html';
     if (!allowed.has(name)) { response.writeHead(404); response.end(); return; }
-    const file = await realpath(confinedPath(root, name));
-    confinedPath(root, file);
+    const file = await resolveGalleryFile(name);
     const size = (await stat(file)).size;
     let start = 0, end = size - 1;
     const range = request.headers.range;

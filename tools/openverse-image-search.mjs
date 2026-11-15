@@ -122,7 +122,7 @@ function printHelp() {
   console.log('Recherche d’images ouvertes Openverse (aucune clé requise).\n');
   console.log('  node tools/openverse-image-search.mjs --query "montagnes au lever du soleil" [--license cc0,pdm] [--limit 8]');
   console.log('  node tools/openverse-image-search.mjs --query "..." --pick <uuid> --manifest work/media-research-tests/2026-10-13/openverse.json');
-  console.log('Puis : pnpm run video:media-research --manifest <manifeste> --acquire');
+  console.log('Puis : pnpm run video:media-research --manifest <manifeste> --local-project-id <folderId> --acquire');
 }
 
 async function main() {
