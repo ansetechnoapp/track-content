@@ -537,13 +537,6 @@ pub(super) enum TextAudioCompactPanel {
     Inspector,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ScriptVisualsPanel {
-    Script,
-    Research,
-    Timeline,
-}
-
 pub(super) struct ScriptVisualsLoadMessage {
     pub(super) project_id: String,
     pub(super) result: Result<
@@ -707,12 +700,6 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) passage_start_seconds: f64,
     pub(super) passage_end_seconds: f64,
     pub(super) passage_timing_basis: crate::editing_studio::VisualTimingBasis,
-    pub(super) candidate_kind: crate::editing_studio::VisualCandidateKind,
-    pub(super) candidate_title: String,
-    pub(super) candidate_description: String,
-    pub(super) candidate_query: String,
-    pub(super) candidate_source_url: String,
-    pub(super) candidate_provider: String,
     pub(super) placement_start_seconds: f64,
     pub(super) placement_end_seconds: f64,
     pub(super) placement_source_in_seconds: f64,
@@ -724,7 +711,6 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) destination_composition_id: String,
     pub(super) destination_track_id: String,
     pub(super) timeline_pixels_per_second: f32,
-    pub(super) panel: Option<ScriptVisualsPanel>,
 }
 
 impl Default for ScriptVisualsUiState {
@@ -789,12 +775,6 @@ impl Default for ScriptVisualsUiState {
             passage_start_seconds: 0.0,
             passage_end_seconds: 3.0,
             passage_timing_basis: crate::editing_studio::VisualTimingBasis::Manual,
-            candidate_kind: crate::editing_studio::VisualCandidateKind::Idea,
-            candidate_title: String::new(),
-            candidate_description: String::new(),
-            candidate_query: String::new(),
-            candidate_source_url: String::new(),
-            candidate_provider: String::new(),
             placement_start_seconds: 0.0,
             placement_end_seconds: 3.0,
             placement_source_in_seconds: 0.0,
@@ -806,7 +786,6 @@ impl Default for ScriptVisualsUiState {
             destination_composition_id: String::new(),
             destination_track_id: String::new(),
             timeline_pixels_per_second: 72.0,
-            panel: None,
         }
     }
 }
@@ -3866,15 +3845,6 @@ impl TrackContentApp {
                 visuals.cached_script_sha256 = crate::editing_studio::script_sha256(script);
                 visuals.word_range_start = 1;
                 visuals.word_range_end = visuals.script_tokens.len().min(7) as u32;
-                match surface {
-                    "editing-studio-script-visuals-compact" => {
-                        visuals.panel = Some(ScriptVisualsPanel::Timeline);
-                    }
-                    "editing-studio-script-visuals-research" => {
-                        visuals.panel = Some(ScriptVisualsPanel::Research);
-                    }
-                    _ => {}
-                }
             }
         }
         app.shell.screen = match surface {

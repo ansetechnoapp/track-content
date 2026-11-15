@@ -144,13 +144,6 @@ fn read_log_tail(path: &Path, max_bytes: u64) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn append_session_log(path: &Path, message: &str) {
-    if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(path) {
-        let _ = writeln!(log, "[desktop-probe] {message}");
-    }
-}
-
-#[cfg(windows)]
 fn append_session_diagnostic(path: &Path, diagnostic: &SessionDiagnostic) {
     if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(path) {
         let _ = writeln!(log, "{}", diagnostic.log_line());

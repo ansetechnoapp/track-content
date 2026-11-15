@@ -77,7 +77,7 @@ pub(super) fn render_project_audio_results(
             } else {
                 editor_ui.audio_tts_duo.pending_result_request_id = None;
                 editor_ui.audio_tts_error = Some(
-                    "La génération est terminée, mais son reçu local n’apparaît pas dans Sources. Actualise la liste et vérifie le dossier production/audio du projet.".to_owned(),
+                    "La génération est terminée, mais son reçu local n’apparaît pas dans Sources. Vérifie le reçu sous project/<folderId>/production/audio/ et le MP3 sous medias/<folderId>/02_generations/voix/.".to_owned(),
                 );
             }
         }
