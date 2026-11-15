@@ -12,6 +12,10 @@ La règle du 14 novembre qui séparait le storyboard de la composition est rempl
 
 [Capture de référence, proposition, contrat et état de vérification](audio-timeline-candidate-2026-11-14/README.md) : Edge TTS et Gemini déposent un clip candidat avec waveform sur la piste Voix, sélectionné au point libre proche de la tête de lecture. Le clip garde sa provenance, se valide ou se rejette avec l’historique d’annulation, et expose les mêmes actions dans Audio et Montage vidéo.
 
+## Studio Quiz — panneau gauche et inspecteur — 15 novembre 2026
+
+[Captures baseline isolées, maquettes large/compacte et cas Desktop live](quiz-template-studio-2026-11-15/README.md) : catalogue Quiz dans le panneau gauche, inspecteur du clip dans l’Inspecteur existant; compositions 9:16 et 16:9 implémentées et testées dans l’interface. Le rendu et l’export vidéo restent à qualifier sans CEF 154/CLI HyperFrames.
+
 ## Studio Audio — réception et validation des rendus du projet — 12 novembre 2026
 
 [Capture live, proposition de file d’écoute dans Sources et fenêtre de validation](studio-audio-project-result-review-2026-11-12/README.md) : les rendus vocaux locaux sont repris et écoutés dans le Studio, puis insérés à la demande après validation.

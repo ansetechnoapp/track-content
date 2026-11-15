@@ -583,6 +583,7 @@ fn apply_sequenced_list(
             y_percent: row_y.clamp(12.0, 88.0),
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         };
         let mut treatment = TextTreatment::neutral_for_clip(&clip.clip_id);
         treatment.max_width_percent = 84.0;
@@ -803,6 +804,7 @@ fn build_clip(
         y_percent,
         alignment: TextAlignment::Center,
         bold: true,
+        box_style: None,
     })
 }
 

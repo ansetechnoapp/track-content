@@ -115,6 +115,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::timeline_insert_media(request_path)
         }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "quiz" && action == "apply" =>
+        {
+            editing_studio::quiz_apply(request_path)
+        }
         [command, group, action]
             if command == "editing-studio" && group == "text-audio" && action == "capabilities" =>
         {
@@ -812,6 +817,7 @@ fn print_help() {
          editing-studio timeline create <request.json>\n\
          editing-studio timeline edit <request.json>\n\
          editing-studio timeline insert-media <request.json>\n\
+         editing-studio quiz apply <request.json>\n\
          editing-studio comments <project-id> <version-id> <offset> <limit>\n\
          editing-studio corrections list <project-id> <offset> <limit>\n\
          editing-studio corrections show <project-id> <batch-id>\n\

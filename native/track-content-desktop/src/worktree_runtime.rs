@@ -454,6 +454,33 @@ pub fn app_origin() -> Result<String, String> {
 }
 
 pub fn desktop_data_dir() -> Result<PathBuf, String> {
+    #[cfg(feature = "gui-diagnostics")]
+    if let Some(value) = std::env::var_os("TRACK_GUI_SNAPSHOT_DESKTOP_DATA_DIR") {
+        let root = PathBuf::from(value);
+        if !root.is_absolute()
+            || root.file_name().is_none_or(|name| name != "Desktop")
+            || root
+                .parent()
+                .and_then(Path::file_name)
+                .is_none_or(|name| name != "TrackContent")
+        {
+            return Err("TRACK_GUI_SNAPSHOT_DESKTOP_DATA_DIR doit être absolu et finir par TrackContent/Desktop.".to_owned());
+        }
+        return Ok(root);
+    }
+    if let Some(value) = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR") {
+        let root = PathBuf::from(value);
+        if !root.is_absolute()
+            || root.file_name().is_none_or(|name| name != "Desktop")
+            || root
+                .parent()
+                .and_then(Path::file_name)
+                .is_none_or(|name| name != "TrackContent")
+        {
+            return Err("TRACK_CONTENT_DESKTOP_DATA_DIR doit être absolu et finir par TrackContent/Desktop.".to_owned());
+        }
+        return Ok(root);
+    }
     let context = checkout_context()?;
     let is_primary = context
         .worktrees

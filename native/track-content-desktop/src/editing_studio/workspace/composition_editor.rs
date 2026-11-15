@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod quiz_clip;
+
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
 use eframe::egui;
 
@@ -17,8 +19,8 @@ use crate::editing_studio::composition::{
 };
 use crate::editing_studio::{
     AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-    CompositionAssetKind, ImageClip, ReviewedSpeechInterval, SpeechClassificationTracks,
-    StudioStore, TextAlignment, TextClip, TimelineEdit, Version, VideoClip,
+    CompositionAssetKind, ImageClip, QuizClip, ReviewedSpeechInterval, SpeechClassificationTracks,
+    StudioStore, TextAlignment, TextClip, TextClipBoxStyle, TimelineEdit, Version, VideoClip,
     import_composition_asset,
 };
 
@@ -136,6 +138,7 @@ enum TimelineClipData {
     Video(VideoClip),
     Image(ImageClip),
     Text(TextClip),
+    Quiz(QuizClip),
     Audio(AudioClip),
 }
 
@@ -2042,6 +2045,7 @@ impl CompositionEditorState {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         });
         if let Err(error) = candidate.validate() {
             self.error = Some(error);
@@ -2074,13 +2078,17 @@ impl CompositionEditorState {
         };
         !targets.is_empty()
             && targets.iter().all(|clip_id| {
-                composition.clip_timing_on_track(clip_id).is_some_and(
-                    |(start, duration, track_id)| {
-                        !composition.track_is_locked(track_id)
-                            && self.playhead_us > start
-                            && self.playhead_us < start.saturating_add(duration)
-                    },
-                )
+                !composition
+                    .quiz_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == *clip_id)
+                    && composition.clip_timing_on_track(clip_id).is_some_and(
+                        |(start, duration, track_id)| {
+                            !composition.track_is_locked(track_id)
+                                && self.playhead_us > start
+                                && self.playhead_us < start.saturating_add(duration)
+                        },
+                    )
             })
     }
 
@@ -2680,6 +2688,22 @@ impl CompositionEditorState {
         } else {
             return false;
         };
+        if self.active.as_ref().is_some_and(|composition| {
+            targets.iter().any(|clip_id| {
+                composition
+                    .quiz_clips
+                    .iter()
+                    .any(|clip| clip.clip_id == *clip_id)
+            })
+        }) {
+            self.error = Some(
+                "Un clip Quiz est atomique; éclate-le en calques natifs avant de le couper.".into(),
+            );
+            return false;
+        }
+        if !self.can_split_selected() {
+            return false;
+        }
         let edits: Vec<TimelineEdit> = targets
             .into_iter()
             .map(|clip_id| TimelineEdit::Split {
@@ -3686,6 +3710,24 @@ impl CompositionEditorState {
                 TimelineClipData::Text(original) => {
                     if let Some(clip) = active
                         .text_clips
+                        .iter_mut()
+                        .find(|clip| clip.clip_id == drag.clip_id)
+                    {
+                        apply_timeline_change(
+                            clip,
+                            original.start_us,
+                            0,
+                            original.duration_us,
+                            drag.mode,
+                            delta_us,
+                            None,
+                            minimum_duration_us,
+                        );
+                    }
+                }
+                TimelineClipData::Quiz(original) => {
+                    if let Some(clip) = active
+                        .quiz_clips
                         .iter_mut()
                         .find(|clip| clip.clip_id == drag.clip_id)
                     {
@@ -4924,6 +4966,14 @@ fn timeline_clip_data(composition: &Composition, clip_id: &str) -> Option<Timeli
         })
         .or_else(|| {
             composition
+                .quiz_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .cloned()
+                .map(TimelineClipData::Quiz)
+        })
+        .or_else(|| {
+            composition
                 .audio_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
@@ -4937,6 +4987,7 @@ fn timeline_clip_track_id(clip: &TimelineClipData) -> &str {
         TimelineClipData::Video(clip) => &clip.track_id,
         TimelineClipData::Image(clip) => &clip.track_id,
         TimelineClipData::Text(clip) => &clip.track_id,
+        TimelineClipData::Quiz(clip) => &clip.track_id,
         TimelineClipData::Audio(clip) => &clip.track_id,
     }
 }
@@ -4946,6 +4997,7 @@ fn timeline_clip_id(clip: &TimelineClipData) -> &str {
         TimelineClipData::Video(clip) => &clip.clip_id,
         TimelineClipData::Image(clip) => &clip.clip_id,
         TimelineClipData::Text(clip) => &clip.clip_id,
+        TimelineClipData::Quiz(clip) => &clip.clip_id,
         TimelineClipData::Audio(clip) => &clip.clip_id,
     }
 }
@@ -4955,6 +5007,7 @@ fn timeline_clip_bounds(clip: &TimelineClipData) -> (i64, i64) {
         TimelineClipData::Video(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Image(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Text(clip) => (clip.start_us, clip.duration_us),
+        TimelineClipData::Quiz(clip) => (clip.start_us, clip.duration_us),
         TimelineClipData::Audio(clip) => (clip.start_us, clip.duration_us),
     }
 }
@@ -5043,6 +5096,24 @@ fn timeline_drag_range_overlaps_sequence(
             }
         }
         TimelineClipData::Text(clip) => {
+            let original = clip.clone();
+            apply_timeline_change(
+                clip,
+                original.start_us,
+                0,
+                original.duration_us,
+                drag.mode,
+                delta_us,
+                None,
+                minimum_duration_us,
+            );
+            if matches!(drag.mode, TimelineDragMode::Move)
+                && let Some(target_track_id) = target_track_id
+            {
+                clip.track_id = target_track_id.to_owned();
+            }
+        }
+        TimelineClipData::Quiz(clip) => {
             let original = clip.clone();
             apply_timeline_change(
                 clip,
@@ -5221,6 +5292,12 @@ fn move_linked_group(
         {
             clip.start_us = new_start_us;
         } else if let Some(clip) = composition
+            .quiz_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == clip_id)
+        {
+            clip.start_us = new_start_us;
+        } else if let Some(clip) = composition
             .audio_clips
             .iter_mut()
             .find(|clip| clip.clip_id == clip_id)
@@ -5394,11 +5471,27 @@ fn quantize_delta_to_frame(delta_us: i64, fps_num: u32, fps_den: u32) -> i64 {
 }
 
 trait TimelineMutableClip {
-    fn set_timeline_values(&mut self, start_us: i64, source_in_us: i64, duration_us: i64);
+    fn set_timeline_values(
+        &mut self,
+        start_us: i64,
+        source_in_us: i64,
+        duration_us: i64,
+        mode: TimelineDragMode,
+        original_start_us: i64,
+        original_duration_us: i64,
+    );
 }
 
 impl TimelineMutableClip for VideoClip {
-    fn set_timeline_values(&mut self, start_us: i64, source_in_us: i64, duration_us: i64) {
+    fn set_timeline_values(
+        &mut self,
+        start_us: i64,
+        source_in_us: i64,
+        duration_us: i64,
+        _mode: TimelineDragMode,
+        _original_start_us: i64,
+        _original_duration_us: i64,
+    ) {
         self.start_us = start_us;
         self.source_in_us = source_in_us;
         self.duration_us = duration_us;
@@ -5406,14 +5499,30 @@ impl TimelineMutableClip for VideoClip {
 }
 
 impl TimelineMutableClip for TextClip {
-    fn set_timeline_values(&mut self, start_us: i64, _source_in_us: i64, duration_us: i64) {
+    fn set_timeline_values(
+        &mut self,
+        start_us: i64,
+        _source_in_us: i64,
+        duration_us: i64,
+        _mode: TimelineDragMode,
+        _original_start_us: i64,
+        _original_duration_us: i64,
+    ) {
         self.start_us = start_us;
         self.duration_us = duration_us;
     }
 }
 
 impl TimelineMutableClip for AudioClip {
-    fn set_timeline_values(&mut self, start_us: i64, source_in_us: i64, duration_us: i64) {
+    fn set_timeline_values(
+        &mut self,
+        start_us: i64,
+        source_in_us: i64,
+        duration_us: i64,
+        _mode: TimelineDragMode,
+        _original_start_us: i64,
+        _original_duration_us: i64,
+    ) {
         self.start_us = start_us;
         self.source_in_us = source_in_us;
         self.duration_us = duration_us;
@@ -5421,10 +5530,52 @@ impl TimelineMutableClip for AudioClip {
 }
 
 impl TimelineMutableClip for ImageClip {
-    fn set_timeline_values(&mut self, start_us: i64, _source_in_us: i64, duration_us: i64) {
+    fn set_timeline_values(
+        &mut self,
+        start_us: i64,
+        _source_in_us: i64,
+        duration_us: i64,
+        _mode: TimelineDragMode,
+        _original_start_us: i64,
+        _original_duration_us: i64,
+    ) {
         self.start_us = start_us;
         self.duration_us = duration_us;
         self.auto_timing = false;
+    }
+}
+
+impl TimelineMutableClip for QuizClip {
+    fn set_timeline_values(
+        &mut self,
+        start_us: i64,
+        _source_in_us: i64,
+        duration_us: i64,
+        mode: TimelineDragMode,
+        original_start_us: i64,
+        original_duration_us: i64,
+    ) {
+        let mut seconds = (duration_us.max(0) + 500_000) / 1_000_000;
+        if matches!(mode, TimelineDragMode::TrimStart) {
+            let original_end_us = original_start_us.saturating_add(original_duration_us);
+            let maximum_seconds = original_end_us / 1_000_000;
+            seconds = seconds.min(maximum_seconds.max(1));
+            self.start_us = original_end_us.saturating_sub(seconds * 1_000_000);
+        } else {
+            self.start_us = start_us;
+            if matches!(mode, TimelineDragMode::TrimEnd) {
+                let maximum_seconds =
+                    crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US
+                        .saturating_sub(original_start_us)
+                        / 1_000_000;
+                seconds = seconds.min(maximum_seconds.max(1));
+            }
+        }
+        let seconds = seconds.clamp(
+            i64::from(crate::quiz_video::MIN_DURATION_SECONDS),
+            i64::from(crate::quiz_video::MAX_DURATION_SECONDS),
+        ) as u32;
+        self.set_duration_seconds(seconds);
     }
 }
 
@@ -5493,7 +5644,14 @@ fn apply_timeline_change<T: TimelineMutableClip>(
             (original_start_us, original_source_in_us, duration_us)
         }
     };
-    clip.set_timeline_values(start_us, source_in_us, duration_us);
+    clip.set_timeline_values(
+        start_us,
+        source_in_us,
+        duration_us,
+        mode,
+        original_start_us,
+        original_duration_us,
+    );
 }
 
 fn apply_video_timeline_change(
@@ -5520,7 +5678,14 @@ fn apply_video_timeline_change(
             else {
                 return false;
             };
-            clip.set_timeline_values(start_us, original.source_in_us, original.duration_us);
+            clip.set_timeline_values(
+                start_us,
+                original.source_in_us,
+                original.duration_us,
+                mode,
+                original.start_us,
+                original.duration_us,
+            );
             true
         }
         TimelineDragMode::TrimStart => {
@@ -5548,6 +5713,9 @@ fn apply_video_timeline_change(
                 start_us,
                 source_in_us,
                 original_end_us.saturating_sub(start_us),
+                mode,
+                original.start_us,
+                original.duration_us,
             );
             true
         }
@@ -5575,7 +5743,14 @@ fn apply_video_timeline_change(
             } else {
                 original.duration_us
             };
-            clip.set_timeline_values(original.start_us, original.source_in_us, duration_us);
+            clip.set_timeline_values(
+                original.start_us,
+                original.source_in_us,
+                duration_us,
+                mode,
+                original.start_us,
+                original.duration_us,
+            );
             true
         }
     }
@@ -6315,6 +6490,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             },
             TextClip {
                 clip_id: "text-2".into(),
@@ -6328,6 +6504,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             },
             TextClip {
                 clip_id: "text-3".into(),
@@ -6341,6 +6518,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             },
         ];
         let mut editor = CompositionEditorState::default();
@@ -6456,6 +6634,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             },
             TextClip {
                 clip_id: "secondary".into(),
@@ -6469,6 +6648,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             },
         ];
 
@@ -6515,6 +6695,39 @@ mod tests {
     }
 
     #[test]
+    fn quiz_clip_is_atomic_until_it_is_unpacked() {
+        let mut composition = Composition::blank("quiz-split", "Test Quiz");
+        composition.set_aspect_ratio(crate::editing_studio::CompositionAspectRatio::Portrait9x16);
+        composition.quiz_clips.push(QuizClip::from_draft(
+            "quiz-clip".into(),
+            "track-1".into(),
+            0,
+            crate::quiz_video::Draft::default(),
+        ));
+        let original = composition.clone();
+
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.select_clip(Some("quiz-clip".into()));
+        editor.playhead_us = 4_000_000;
+
+        assert!(!editor.can_split_selected());
+        assert!(!editor.can_delete_selected_side());
+        assert!(!editor.split_selected());
+        assert!(editor.error.as_deref().unwrap().contains("éclate-le"));
+        assert!(!editor.delete_left_of_playhead());
+        assert!(!editor.delete_right_of_playhead());
+        assert_eq!(editor.active.as_ref(), Some(&original));
+
+        assert!(!editor.apply_edit(TimelineEdit::Split {
+            clip_id: "quiz-clip".into(),
+            at_us: 4_000_000,
+        }));
+        assert_eq!(editor.active.as_ref(), Some(&original));
+        assert!(editor.error.as_deref().unwrap().contains("éclate-le"));
+    }
+
+    #[test]
     fn selected_clip_on_locked_track_can_be_deleted_and_undone() {
         let mut composition = Composition::blank("locked-delete-proj", "Test");
         let second_track_id = composition.add_track().unwrap();
@@ -6531,6 +6744,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             },
             TextClip {
                 clip_id: "locked-text".into(),
@@ -6544,6 +6758,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             },
         ];
         for track in &mut composition.tracks {
@@ -6586,6 +6801,7 @@ mod tests {
                 x_percent: 50.0,
                 y_percent: 50.0,
                 bold: false,
+                box_style: None,
             }
         }
 
@@ -6827,6 +7043,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition.audio_clips.push(AudioClip {
             clip_id: "voice".into(),
@@ -6885,6 +7102,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         let mut editor = CompositionEditorState::default();
         editor.active = Some(composition);
@@ -7031,6 +7249,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         editor.project_id = "project".into();
         editor.set_active_after_load(Some(original.clone()));
@@ -7194,6 +7413,7 @@ mod tests {
             y_percent: 50.0,
             alignment: crate::editing_studio::TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         editor.undo.push(before);
         editor.active = Some(edited);
@@ -7679,6 +7899,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition.link_clips("moving", "linked-title").unwrap();
         let before = composition.clone();
@@ -7895,6 +8116,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition.link_clips("moving", "linked-title").unwrap();
         let mut editor = CompositionEditorState::default();
@@ -8053,6 +8275,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition
             .sequences
@@ -8259,6 +8482,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         let mut editor = CompositionEditorState::default();
         editor.active = Some(composition);
@@ -8303,6 +8527,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition.link_clips("video", "title").unwrap();
         let mut editor = CompositionEditorState::default();

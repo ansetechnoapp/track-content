@@ -1152,6 +1152,7 @@ mod tests {
             y_percent: 20.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         }
     }
 

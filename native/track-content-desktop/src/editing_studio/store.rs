@@ -138,8 +138,7 @@ impl StudioStore {
     pub fn open() -> Result<Self, String> {
         let database = Database::open()?;
         let desktop_root = desktop_data::root()?;
-        let canonical_project_root =
-            Some(crate::project_root::discover_canonical_project_root()?);
+let canonical_project_root = Some(crate::project_root::discover_canonical_project_root()?);
         let studio_root = desktop_root.join("editing-studio");
         fs::create_dir_all(&studio_root).map_err(|error| {
             format!("Impossible de préparer le dossier Desktop du Studio : {error}")
@@ -1110,7 +1109,7 @@ mod tests {
         assert_eq!(project.folder_id, "00000001");
         assert_eq!(project.title, "Fixture");
         assert_eq!(project.link_status, "unverified");
-        assert!(store.list_renders("studio-fixture", 0, 10).unwrap().is_empty());
+assert!(store.list_renders("studio-fixture", 0, 10).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(root);
     }

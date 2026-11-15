@@ -116,6 +116,16 @@ export function validateCompositionRenderCompatibility(composition) {
     fail("Cette version de composition n’est pas prise en charge par le moteur de rendu.");
   }
 
+  const quizClips = composition?.quiz_clips ?? composition?.quizClips ?? [];
+  const width = Number(composition?.width), height = Number(composition?.height);
+  const portraitQuizFormat = Number.isSafeInteger(width) && Number.isSafeInteger(height)
+    && width > 0 && height > 0 && width * 16 === height * 9;
+  const landscapeQuizFormat = Number.isSafeInteger(width) && Number.isSafeInteger(height)
+    && width > 0 && height > 0 && width * 9 === height * 16;
+  if (Array.isArray(quizClips) && quizClips.length > 0 && !portraitQuizFormat && !landscapeQuizFormat) {
+    fail("Un clip Quiz exige une composition au format exact 9:16 vertical ou 16:9 paysage.");
+  }
+
   const engineKey = Object.hasOwn(composition, "render_engine")
     ? "render_engine"
     : Object.hasOwn(composition, "renderEngine")
@@ -341,6 +351,12 @@ export function collectReferencedAssets(composition) {
     if (byId.has(id) && byId.get(id) !== "image") fail("Un identifiant de média est partagé entre plusieurs types incompatibles.");
     byId.set(id, "image");
   }
+  for (const clip of composition.quiz_clips || []) {
+    if (!clip.clue_asset_id) continue;
+    const id = String(clip.clue_asset_id || "");
+    if (byId.has(id) && byId.get(id) !== "image") fail("L’indice d’un quiz référence un média d’un type incompatible.");
+    byId.set(id, "image");
+  }
   for (const clip of composition.audio_clips || []) {
     const id = String(clip.asset_id || "");
     if (byId.has(id) && byId.get(id) !== "audio") fail("Un identifiant de média est partagé entre plusieurs types incompatibles.");
@@ -500,7 +516,7 @@ async function prepare(args, runtime, desktop) {
   const width = Number(composition.width), height = Number(composition.height);
   const fpsNum = Number(composition.fps_num), fpsDen = Number(composition.fps_den);
   const fps = fpsNum / fpsDen;
-  const clips = ["video_clips", "image_clips", "text_clips", "audio_clips"].flatMap((key) => composition[key] || []);
+  const clips = ["video_clips", "image_clips", "text_clips", "quiz_clips", "audio_clips"].flatMap((key) => composition[key] || []);
   const audioClipIds = new Set((composition.audio_clips || []).map((clip) => String(clip.clip_id)));
   const durationUs = clips.reduce((duration, clip) => {
     const startUs = audioClipIds.has(String(clip.clip_id))
@@ -560,6 +576,25 @@ async function prepare(args, runtime, desktop) {
   for (const clip of composition.text_clips || []) {
     if (Number(clip.start_us) < 0 || Number(clip.duration_us) <= 0 || typeof clip.text !== "string") {
       fail("Les bornes d’un clip texte sont invalides.");
+    }
+  }
+  for (const clip of composition.quiz_clips || []) {
+    const startUs = Number(clip.start_us), durationUs = Number(clip.duration_us);
+    const draft = clip.draft || {};
+    const draftDuration = Number(draft.durationSeconds ?? draft.duration_seconds);
+    const correctIndex = Number(draft.correctIndex ?? draft.correct_index);
+    if (!Number.isSafeInteger(startUs) || startUs < 0 || !Number.isSafeInteger(durationUs)
+      || durationUs !== draftDuration * 1_000_000 || draftDuration < 5 || draftDuration > 15
+      || typeof draft.question !== "string" || !Array.isArray(draft.options) || draft.options.length !== 3
+      || !Number.isSafeInteger(correctIndex) || correctIndex < 0 || correctIndex > 2
+      || !/^#[0-9a-f]{6}$/iu.test(String(clip.background_color || ""))
+      || !/^#[0-9a-f]{6}$/iu.test(String(clip.accent_color || ""))
+      || !/^#[0-9a-f]{6}$/iu.test(String(clip.secondary_color || ""))) {
+      fail("Les paramètres ou la durée du clip quiz sont invalides.");
+    }
+    if (clip.clue_asset_id) {
+      const clue = assets.get(String(clip.clue_asset_id));
+      if (!clue || clue.kind !== "image") fail("L’indice du quiz ne référence pas une image importée.");
     }
   }
   for (const clip of composition.audio_clips || []) {

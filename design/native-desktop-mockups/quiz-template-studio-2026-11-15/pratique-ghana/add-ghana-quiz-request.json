@@ -1,0 +1,26 @@
+{
+  "project_id": "projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa",
+  "composition_id": "f7eefc4b-7fce-4401-ba30-348b7cf6d1ce",
+  "expected_revision": 1,
+  "operations": [
+    {
+      "action": "add",
+      "clip_id": "quiz-ghana",
+      "start_us": 8000000,
+      "cta_text": "Tu avais bon ? Commente A, B ou C",
+      "draft": {
+        "version": 1,
+        "templateId": "africa-flags-scanner",
+        "countryId": "ghana",
+        "title": "Quiz drapeaux d’Afrique · Ghana",
+        "hook": "Tu reconnais ce drapeau ?",
+        "question": "Quel pays correspond à ce drapeau ?",
+        "options": ["Ghana", "Éthiopie", "Sénégal"],
+        "correctIndex": 0,
+        "explanation": "Le Ghana se reconnaît à ses bandes rouge, jaune et verte, avec une étoile noire.",
+        "durationSeconds": 9,
+        "updatedAt": "2026-11-15T13:45:00.000Z"
+      }
+    }
+  ]
+}

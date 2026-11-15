@@ -26,6 +26,23 @@ pub mod video_capture;
 mod video_montage_skills;
 mod workspace;
 
+pub(crate) fn unpack_quiz_clip_in_composition(
+    composition: &mut Composition,
+    clip_id: &str,
+) -> Result<(), String> {
+    let mut editor = workspace::CompositionEditorState::default();
+    editor.active = Some(composition.clone());
+    if !editor.unpack_quiz_clip_to_layers(clip_id) {
+        return Err(editor
+            .error
+            .unwrap_or_else(|| "Le clip Quiz n’a pas pu être éclaté.".to_owned()));
+    }
+    *composition = editor
+        .active
+        .ok_or("Le montage a disparu pendant l’éclatement du Quiz.")?;
+    Ok(())
+}
+
 pub use animation::{
     AnimationProperty, CompositionKeyframe, KeyframeInterpolation, evaluate_property, frame_to_us,
     max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
@@ -43,10 +60,10 @@ pub use composition::{
     AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
     CompositionAssetKind, CompositionClipEffect, CompositionClipEffectKind,
     CompositionRenderEngine, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
-    MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip, TimelineMarker, VideoClip,
-    VoiceoverCandidateStatus, VoiceoverGenerationMetadata, VoiceoverProvider,
-    composition_canvas_size, composition_frame_rate, import_composition_asset, parse_color,
-    scale_video_time_us, validate_video_playback_rate,
+    MAX_COMPOSITION_TRACKS, MediaFitMode, QuizClip, TextAlignment, TextClip, TextClipBoxStyle,
+    TimelineMarker, VideoClip, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
+    VoiceoverProvider, composition_canvas_size, composition_frame_rate, import_composition_asset,
+    parse_color, scale_video_time_us, validate_video_playback_rate,
 };
 #[cfg(test)]
 pub use creative_system::MotionAnchor;

@@ -542,6 +542,77 @@ pub fn rebase_keyframes_for_clip(
     }
 }
 
+/// Copies a clip's animation onto another visual clip, rebasing the source
+/// animation after an optional removed prefix. This is used when a compound
+/// quiz is unpacked into independent, but linked, visual layers.
+pub fn duplicate_keyframes_for_clip(
+    composition: &mut Composition,
+    source_clip_id: &str,
+    target_clip_id: &str,
+    removed_prefix_us: i64,
+) {
+    let removed_prefix_us = removed_prefix_us.max(0);
+    let properties = composition
+        .keyframes
+        .iter()
+        .filter(|key| key.clip_id == source_clip_id)
+        .map(|key| key.property)
+        .collect::<HashSet<_>>();
+
+    for property in properties {
+        let mut keys = composition
+            .keyframes
+            .iter()
+            .filter(|key| key.clip_id == source_clip_id && key.property == property)
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.sort_by_key(|key| key.frame);
+        let has_prior = keys
+            .iter()
+            .any(|key| frame_to_us(composition, key.frame) < removed_prefix_us);
+        let has_exact = keys
+            .iter()
+            .any(|key| frame_to_us(composition, key.frame) == removed_prefix_us);
+        let boundary_value =
+            evaluate_property(composition, source_clip_id, property, removed_prefix_us);
+        let mut rebased = Vec::new();
+        let minimum_frame = if has_prior && !has_exact { 1 } else { 0 };
+        let mut last_frame: Option<u32> = None;
+        for mut key in keys
+            .into_iter()
+            .filter(|key| frame_to_us(composition, key.frame) >= removed_prefix_us)
+        {
+            let local_time_us =
+                frame_to_us(composition, key.frame).saturating_sub(removed_prefix_us);
+            let mut local_frame = us_to_frame(composition, local_time_us).max(minimum_frame);
+            if let Some(previous) = last_frame {
+                local_frame = local_frame.max(previous.saturating_add(1));
+            }
+            key.keyframe_id = uuid::Uuid::new_v4().to_string();
+            key.clip_id = target_clip_id.to_owned();
+            key.frame = local_frame;
+            last_frame = Some(local_frame);
+            rebased.push(key);
+        }
+        if has_prior && !has_exact {
+            rebased.push(CompositionKeyframe {
+                keyframe_id: uuid::Uuid::new_v4().to_string(),
+                clip_id: target_clip_id.to_owned(),
+                property,
+                frame: 0,
+                value: boundary_value,
+                interpolation: interpolation_after_frame(
+                    composition,
+                    source_clip_id,
+                    property,
+                    frame_at_time_us(composition, removed_prefix_us),
+                ),
+            });
+        }
+        composition.keyframes.extend(rebased);
+    }
+}
+
 pub fn frame_to_us(composition: &Composition, frame: u32) -> i64 {
     let numerator = i128::from(frame) * 1_000_000 * i128::from(composition.fps_den.max(1));
     let denominator = i128::from(composition.fps_num.max(1));
@@ -593,6 +664,13 @@ fn clip_animation_range(composition: &Composition, clip_id: &str) -> Option<(i64
         .or_else(|| {
             composition
                 .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| (clip.duration_us, false))
+        })
+        .or_else(|| {
+            composition
+                .quiz_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
                 .map(|clip| (clip.duration_us, false))

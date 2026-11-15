@@ -234,11 +234,19 @@
       applyPendingSource();
     };
     window.tcSetComposition=(manifest,time,shouldPlay,nextGeneration)=>{
-      generation=nextGeneration;composition=window.TCCompositionRenderer.normalizeComposition(manifest);compositionPlaying=Boolean(shouldPlay);
-      compositionCursor=Math.max(0,Math.min(composition.durationUs,Number(time)*1000000||0));
-      if(compositionPlaying)resumeAudio();
-      if(renderer)renderer.setComposition(composition,compositionCursor);
-      lastTick=performance.now();syncComposition(compositionCursor,compositionPlaying);
+      generation=nextGeneration;
+      const previous={composition,compositionCursor,compositionPlaying};
+      try{
+        composition=window.TCCompositionRenderer.normalizeComposition(manifest);compositionPlaying=Boolean(shouldPlay);
+        compositionCursor=Math.max(0,Math.min(composition.durationUs,Number(time)*1000000||0));
+        if(renderer)renderer.setComposition(composition,compositionCursor);
+        if(compositionPlaying)resumeAudio();
+        lastTick=performance.now();syncComposition(compositionCursor,compositionPlaying);
+      }catch(error){
+        composition=previous.composition;compositionCursor=previous.compositionCursor;compositionPlaying=previous.compositionPlaying;
+        try{if(renderer&&composition)renderer.setComposition(composition,compositionCursor);syncComposition(compositionCursor,compositionPlaying)}catch(_){}
+        post({type:'error',code:0,message:String(error?.message||error)});
+      }
     };
     window.tcClearSource=(nextGeneration)=>{
       generation=nextGeneration;composition=null;compositionPlaying=false;clearAudio();

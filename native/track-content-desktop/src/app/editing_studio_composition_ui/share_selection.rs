@@ -744,6 +744,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         editor.active = Some(composition.clone());
         let edit_revision = editor.edit_revision();

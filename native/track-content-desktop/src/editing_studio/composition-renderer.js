@@ -6,6 +6,69 @@
     return value === undefined ? fallback : value;
   }
 
+  function isQuizPortraitFormat(width, height) {
+    return Number.isSafeInteger(width) && Number.isSafeInteger(height)
+      && width > 0 && height > 0 && width * 16 === height * 9;
+  }
+
+  function isQuizLandscapeFormat(width, height) {
+    return Number.isSafeInteger(width) && Number.isSafeInteger(height)
+      && width > 0 && height > 0 && width * 9 === height * 16;
+  }
+
+  function isQuizSupportedFormat(width, height) {
+    return isQuizPortraitFormat(width, height) || isQuizLandscapeFormat(width, height);
+  }
+
+  function quizPortraitFormatError() {
+    return "Le quiz nécessite une composition au format exact 9:16 vertical ou 16:9 paysage.";
+  }
+
+  function resolveQuizLayout(width, height) {
+    if (!isQuizSupportedFormat(width, height)) throw new Error(quizPortraitFormatError());
+    if (isQuizLandscapeFormat(width, height)) {
+      const panelLeft = width * 0.52;
+      const panelWidth = width * 0.43;
+      const scale = Math.min(panelWidth / 928, height / 1080 * 0.9);
+      return {
+        orientation: "landscape",
+        scale,
+        mapX: (value) => panelLeft + (value - 76) * scale,
+        mapY: (value) => value * height / 1920,
+        clue: { x: width * 0.06, y: height * 0.2, width: width * 0.4, height: height * 0.58 },
+        instructionX: panelLeft + panelWidth / 2,
+        instructionY: height * 0.23,
+        choiceY: (index) => height * (0.3 + index * 0.09),
+        choiceHeight: height * 0.08,
+        timerY: height * 0.62,
+        bottomCardY: height * 0.7,
+        bottomCardHeight: height * 0.14,
+        ctaY: height * 0.92,
+      };
+    }
+
+    const scale = Math.min(width / 1080, height / 1920);
+    const offsetX = (width - 1080 * scale) / 2;
+    const offsetY = (height - 1920 * scale) / 2;
+    const mapX = (value) => offsetX + value * scale;
+    const mapY = (value) => offsetY + value * scale;
+    return {
+      orientation: "portrait",
+      scale,
+      mapX,
+      mapY,
+      clue: { x: mapX(130), y: mapY(390), width: 820 * scale, height: 430 * scale },
+      instructionX: mapX(540),
+      instructionY: mapY(850),
+      choiceY: (index) => mapY(930 + index * 124),
+      choiceHeight: 108 * scale,
+      timerY: mapY(1370),
+      bottomCardY: mapY(1540),
+      bottomCardHeight: 164 * scale,
+      ctaY: mapY(1810),
+    };
+  }
+
   function cubicBezier(t, p1, p2) {
     const inverse = 1 - t;
     return 3 * inverse * inverse * t * p1 + 3 * inverse * t * t * p2 + t * t * t;
@@ -146,6 +209,21 @@
         yPercent: Number(first(clip, "yPercent", "y_percent", 50)),
         alignment: clip.alignment || "center",
         bold: Boolean(clip.bold),
+        boxStyle: normalizeTextBoxStyle(clip),
+      })),
+      quizClips: (first(source, "quizClips", "quiz_clips", []) || []).map((clip) => ({
+        id: first(clip, "id", "clip_id", ""),
+        startUs: Number(first(clip, "startUs", "start_us", 0)),
+        durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
+        ...trackState(clip),
+        draft: first(clip, "draft", "draft", {}),
+        subject: first(clip, "subject", "subject", "DRAPEAUX D’AFRIQUE"),
+        backgroundColor: first(clip, "backgroundColor", "background_color", "#12182d"),
+        accentColor: first(clip, "accentColor", "accent_color", "#f8c84e"),
+        secondaryColor: first(clip, "secondaryColor", "secondary_color", "#ee5b4d"),
+        clueAssetId: first(clip, "clueAssetId", "clue_asset_id", null),
+        clueUrl: first(clip, "clueUrl", "clue_url", ""),
+        ctaText: first(clip, "ctaText", "cta_text", "Tu avais bon ? Commente A, B ou C"),
       })),
       audioClips: (first(source, "audioClips", "audio_clips", []) || []).map((clip) => ({
         id: first(clip, "id", "clip_id", ""),
@@ -277,6 +355,22 @@
     };
   }
 
+  function normalizeTextBoxStyle(clip) {
+    const source = first(clip, "boxStyle", "box_style", null);
+    if (!source) return null;
+    return {
+      widthPercent: first(source, "widthPercent", "width_percent", null),
+      heightPercent: first(source, "heightPercent", "height_percent", null),
+      backgroundColor: first(source, "backgroundColor", "background_color_hex", null),
+      borderColor: first(source, "borderColor", "border_color_hex", null),
+      borderWidthPx: first(source, "borderWidthPx", "border_width_px", null),
+      cornerRadiusPx: first(source, "cornerRadiusPx", "corner_radius_px", null),
+      paddingXPx: first(source, "paddingXPx", "padding_x_px", null),
+      paddingYPx: first(source, "paddingYPx", "padding_y_px", null),
+      proceduralFlagPattern: first(source, "proceduralFlagPattern", "procedural_flag_pattern", null),
+    };
+  }
+
   function activeVideoClipsAt(clips, timeUs) {
     return clips
       .filter((clip) => timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs)
@@ -293,6 +387,10 @@
     });
     for (const item of sortedActive) {
       const clip = item.clip || item;
+      if (clip.boxStyle) {
+        visibleRuntimes.add(item);
+        continue;
+      }
       const trackKey = clip.trackIndex ?? 0;
       if (!trackOwner.has(trackKey)) {
         trackOwner.set(trackKey, item);
@@ -456,6 +554,7 @@
     let renderWidth = 1920;
     let renderHeight = 1080;
     let textSprites = [];
+    let quizRuntimes = [];
     const imageSprites = new Map();
     const imageAssetOperations = new Map();
     const pendingImageReleases = new Map();
@@ -590,6 +689,386 @@
         runtime.wrapper.destroy({ children: true });
       }
       textSprites = [];
+    }
+
+    function quizVideoTiming(durationSeconds, fps) {
+      const rate = Math.max(1, Number(fps) || 30);
+      const exactFrames = Math.max(0, durationSeconds) * rate;
+      const duration = Math.max(1, Math.round(exactFrames)) / rate;
+      const frameCount = Math.max(1, Math.ceil(exactFrames));
+      const extended = duration >= 8;
+      const revealStart = extended ? Math.max(5.8, duration - 3.2) : Math.max(3.45, duration - 1.55);
+      const revealEnd = Math.min(duration - 0.65, revealStart + 0.85);
+      const explanationStart = Math.min(revealEnd - 0.15, revealStart + 0.58);
+      const ctaStart = extended
+        ? Math.max(explanationStart + 0.75, duration - 1.15)
+        : Math.max(explanationStart + 0.3, duration - 0.55);
+      return {
+        duration,
+        frameCount,
+        fps: rate,
+        introStart: 0,
+        introEnd: 0.8,
+        flagStart: 0.55,
+        flagEnd: 1.35,
+        optionsStart: 1.35,
+        optionsEnd: extended ? 2.25 : 2.1,
+        revealStart,
+        revealEnd,
+        explanationStart,
+        explanationEnd: Math.min(duration - 0.3, explanationStart + 0.7),
+        ctaStart,
+        ctaEnd: Math.max(ctaStart + 0.2, duration - 0.15),
+        timerStart: extended ? 2.25 : 2.1,
+      };
+    }
+
+    function quizText(parent, value, x, y, size, color, options = {}) {
+      const node = new PIXI.Text({
+        text: String(value ?? ""),
+        style: new PIXI.TextStyle({
+          fontFamily: "Arial, Helvetica, sans-serif",
+          fontSize: size,
+          fontWeight: String(options.weight || 700),
+          fill: color,
+          align: options.align || "left",
+          wordWrap: options.wrap !== false,
+          wordWrapWidth: options.maxWidth || 900,
+          lineHeight: options.lineHeight || Math.round(size * 1.08),
+          letterSpacing: options.letterSpacing || 0,
+        }),
+      });
+      node.anchor.set(options.anchorX ?? 0, options.anchorY ?? 0);
+      node.position.set(x, y);
+      parent.addChild(node);
+      return node;
+    }
+
+    function drawQuizCard(graphic, x, y, width, height, fill, stroke, strokeWidth = 2, radius = 24) {
+      graphic.clear();
+      graphic.roundRect(x, y, width, height, radius).fill(fill);
+      graphic.roundRect(x, y, width, height, radius).stroke({ color: stroke, width: strokeWidth });
+    }
+
+    function buildQuizRuntime(clip) {
+      const layout = resolveQuizLayout(composition.width, composition.height);
+      const landscape = layout.orientation === "landscape";
+      const draft = clip.draft || {};
+      const options = Array.isArray(draft.options) ? draft.options.slice(0, 3) : [];
+      while (options.length < 3) options.push(`Option ${String.fromCharCode(65 + options.length)}`);
+      const correctIndex = Math.max(0, Math.min(2, Math.round(Number(draft.correctIndex ?? draft.correct_index) || 0)));
+      const durationSeconds = Math.max(5, Math.min(15, Number(draft.durationSeconds ?? draft.duration_seconds) || clip.durationUs / 1_000_000));
+      const timing = quizVideoTiming(durationSeconds, composition.fpsNum / Math.max(1, composition.fpsDen));
+      const scale = layout.scale;
+      const sx = layout.mapX;
+      const sy = layout.mapY;
+      const root = new PIXI.Container();
+      root.pivot.set(composition.width / 2, composition.height / 2);
+      root.position.set(composition.width / 2, composition.height / 2);
+      root.zIndex = trackLayerZ(clip.trackIndex, 3);
+      stage.addChild(root);
+      const background = new PIXI.Graphics();
+      background.rect(0, 0, composition.width, composition.height).fill(clip.backgroundColor);
+      background.circle(landscape ? composition.width * 0.96 : sx(1070), landscape ? composition.height * 0.04 : sy(30), 360 * scale)
+        .fill({ color: clip.accentColor, alpha: 0.075 });
+      background.circle(landscape ? composition.width * 0.04 : sx(40), landscape ? composition.height * 0.96 : sy(1920), 310 * scale)
+        .fill({ color: clip.secondaryColor, alpha: 0.07 });
+      root.addChild(background);
+      const grid = new PIXI.Graphics();
+      if (landscape) {
+        const gridStep = 72 * scale;
+        for (let x = 0; x <= composition.width; x += gridStep) {
+          grid.moveTo(x, 0).lineTo(x, composition.height)
+            .stroke({ color: clip.accentColor, width: Math.max(1, scale), alpha: 0.1 });
+        }
+        for (let y = 0; y <= composition.height; y += gridStep) {
+          grid.moveTo(0, y).lineTo(composition.width, y)
+            .stroke({ color: clip.accentColor, width: Math.max(1, scale), alpha: 0.1 });
+        }
+      } else {
+        for (let x = 0; x <= 1080; x += 72) {
+          grid.moveTo(sx(x), sy(0)).lineTo(sx(x), sy(1920))
+            .stroke({ color: clip.accentColor, width: Math.max(1, scale), alpha: 0.1 });
+        }
+        for (let y = 0; y <= 1920; y += 72) {
+          grid.moveTo(sx(0), sy(y)).lineTo(sx(1080), sy(y))
+            .stroke({ color: clip.accentColor, width: Math.max(1, scale), alpha: 0.1 });
+        }
+      }
+      root.addChild(grid);
+
+      const header = new PIXI.Container();
+      root.addChild(header);
+      const dot = new PIXI.Graphics().circle(sx(78), sy(91), 8 * scale).fill(clip.accentColor);
+      header.addChild(dot);
+      quizText(header, "QUIZ EXPRESS", sx(101), sy(78), 21 * scale, clip.accentColor, { weight: 900, letterSpacing: 2.2 * scale });
+      const badge = new PIXI.Graphics();
+      badge.roundRect(sx(850), sy(70), 154 * scale, 42 * scale, 21 * scale).fill({ color: clip.backgroundColor, alpha: 0.65 });
+      badge.roundRect(sx(850), sy(70), 154 * scale, 42 * scale, 21 * scale).stroke({ color: "#f7fbff", alpha: 0.2, width: 1.5 * scale });
+      header.addChild(badge);
+      quizText(header, "01 / 01", sx(927), sy(79), 17 * scale, "#9ab0c4", { weight: 850, anchorX: 0.5, maxWidth: 140 * scale });
+
+      const question = new PIXI.Container();
+      root.addChild(question);
+      quizText(question, clip.subject || "DRAPEAUX D’AFRIQUE", sx(76), sy(150), 18 * scale, clip.accentColor, { weight: 900, letterSpacing: 1.8 * scale });
+      quizText(question, draft.question || "Quel pays correspond à ce drapeau ?", sx(76), sy(184), 61 * scale, "#f7fbff", {
+        weight: 900,
+        maxWidth: 928 * scale,
+        lineHeight: 65 * scale,
+      });
+
+      const clue = new PIXI.Container();
+      root.addChild(clue);
+      const { x: clueX, y: clueY, width: clueWidth, height: clueHeight } = layout.clue;
+      const clueMask = new PIXI.Graphics();
+      clueMask.roundRect(clueX, clueY, clueWidth, clueHeight, 34 * scale).fill("#ffffff");
+      clueMask.renderable = false;
+      const flagContent = new PIXI.Container();
+      flagContent.mask = clueMask;
+      clue.addChild(flagContent, clueMask);
+      flagContent.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth, clueHeight).fill("#f7f7f2"));
+      const proceduralFlag = new PIXI.Container();
+      flagContent.addChild(proceduralFlag);
+      const flagPattern = String(draft.countryId ?? draft.country_id ?? "ghana").toLowerCase();
+      if (flagPattern === "ghana") {
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth, clueHeight / 3).fill("#d64a51"));
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY + clueHeight / 3, clueWidth, clueHeight / 3).fill("#f3c84b"));
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY + clueHeight * 2 / 3, clueWidth, clueHeight / 3).fill("#3caa6d"));
+      } else if (flagPattern === "senegal") {
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth / 3, clueHeight).fill("#158447"));
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth / 3, clueY, clueWidth / 3, clueHeight).fill("#f4d83d"));
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth * 2 / 3, clueY, clueWidth / 3, clueHeight).fill("#d9474f"));
+      } else {
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth / 3, clueHeight).fill("#16834b"));
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth / 3, clueY, clueWidth / 3, clueHeight).fill("#f7f7ef"));
+        proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth * 2 / 3, clueY, clueWidth / 3, clueHeight).fill("#16834b"));
+      }
+      if (flagPattern !== "nigeria") {
+        const star = new PIXI.Graphics();
+        const centerX = clueX + clueWidth / 2, centerY = clueY + clueHeight / 2;
+        const outer = 54 * scale, inner = outer * 0.42, points = [];
+        for (let index = 0; index < 10; index += 1) {
+          const radius = index % 2 === 0 ? outer : inner;
+          const angle = -Math.PI / 2 + index * Math.PI / 5;
+          points.push(centerX + Math.cos(angle) * radius, centerY + Math.sin(angle) * radius);
+        }
+        star.poly(points).fill(flagPattern === "ghana" ? "#182033" : "#158447");
+        proceduralFlag.addChild(star);
+      }
+      const flagOutline = new PIXI.Graphics();
+      flagOutline.roundRect(clueX, clueY, clueWidth, clueHeight, 34 * scale).stroke({ color: clip.accentColor, alpha: 0.55, width: 3 * scale });
+      clue.addChild(flagOutline);
+      const revealOutline = new PIXI.Graphics();
+      revealOutline.roundRect(clueX, clueY, clueWidth, clueHeight, 34 * scale).stroke({ color: "#48d597", width: 7 * scale });
+      clue.addChild(revealOutline);
+      quizText(clue, "INDICE VISUEL", clueX + 24 * scale, clueY + 22 * scale, 17 * scale, "#f7fbff", { weight: 900, letterSpacing: 1.5 * scale });
+
+      const instruction = quizText(
+        root,
+        "Observe les couleurs et choisis une réponse",
+        layout.instructionX,
+        layout.instructionY,
+        21 * scale,
+        "#9ab0c4",
+        { weight: 700, anchorX: 0.5, maxWidth: 920 * scale },
+      );
+      const choiceCards = [];
+      for (let index = 0; index < 3; index += 1) {
+        const card = new PIXI.Container();
+        const cardX = sx(76);
+        const cardY = layout.choiceY(index);
+        const cardWidth = 928 * scale;
+        const cardHeight = layout.choiceHeight;
+        const cardBackground = new PIXI.Graphics();
+        card.addChild(cardBackground);
+        const letterBack = new PIXI.Graphics().roundRect(cardX + 20 * scale, cardY + 24 * scale, 58 * scale, 58 * scale, 16 * scale).fill("#14263a");
+        card.addChild(letterBack);
+        quizText(card, String.fromCharCode(65 + index), cardX + 49 * scale, cardY + 39 * scale, 29 * scale, "#f7fbff", { weight: 900, anchorX: 0.5, maxWidth: 56 * scale });
+        quizText(card, options[index], cardX + 106 * scale, cardY + 30 * scale, 31 * scale, "#f7fbff", { weight: 850, maxWidth: 710 * scale });
+        const check = quizText(card, "", cardX + cardWidth - 42 * scale, cardY + 34 * scale, 34 * scale, "#48d597", { weight: 900, anchorX: 0.5, maxWidth: 48 * scale });
+        card.pivot.set(cardX + cardWidth / 2, cardY + cardHeight / 2);
+        card.position.set(card.pivot.x, card.pivot.y);
+        root.addChild(card);
+        choiceCards.push({ card, cardBackground, letterBack, check, index, x: cardX, y: cardY, width: cardWidth, height: cardHeight, pivotX: card.pivot.x, pivotY: card.pivot.y });
+      }
+
+      const timer = new PIXI.Container();
+      root.addChild(timer);
+      const timerX = sx(76);
+      const timerY = layout.timerY;
+      const timerWidth = 928 * scale;
+      const timerTrack = new PIXI.Graphics().roundRect(timerX, timerY, timerWidth, 12 * scale, 6 * scale).fill({ color: "#ffffff", alpha: 0.12 });
+      timer.addChild(timerTrack);
+      const timerFill = new PIXI.Graphics();
+      timer.addChild(timerFill);
+      const countdown = quizText(timer, "03", timerX + timerWidth + 20 * scale, timerY - 10 * scale, 22 * scale, clip.accentColor, { weight: 900 });
+
+      const waitCard = new PIXI.Container();
+      const bottomCardY = layout.bottomCardY;
+      const bottomCardHeight = layout.bottomCardHeight;
+      const waitBackground = new PIXI.Graphics().roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).fill({ color: "#101d2f", alpha: 0.82 });
+      waitBackground.roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).stroke({ color: "#f7fbff", alpha: 0.13, width: 2 * scale });
+      waitCard.addChild(waitBackground);
+      const waitTextY = landscape ? bottomCardY + bottomCardHeight * 0.4 : sy(1585);
+      quizText(waitCard, "Ta réponse ?", sx(104), waitTextY, 22 * scale, "#9ab0c4", { weight: 700 });
+      quizText(waitCard, "Le résultat arrive ensuite", sx(975), waitTextY, 20 * scale, clip.accentColor, { weight: 900, anchorX: 1, maxWidth: 480 * scale });
+      root.addChild(waitCard);
+
+      const answerCard = new PIXI.Container();
+      const answerBackground = new PIXI.Graphics().roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).fill({ color: "#48d597", alpha: 0.08 });
+      answerBackground.roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).stroke({ color: "#48d597", width: 2 * scale });
+      answerCard.addChild(answerBackground);
+      const answerTitleY = landscape ? bottomCardY + bottomCardHeight * 0.16 : sy(1570);
+      const explanationY = landscape ? bottomCardY + bottomCardHeight * 0.45 : sy(1610);
+      quizText(answerCard, `BONNE RÉPONSE · ${options[correctIndex]}`.toUpperCase(), sx(104), answerTitleY, 20 * scale, "#48d597", { weight: 900, letterSpacing: 1.4 * scale, maxWidth: 850 * scale });
+      const explanation = quizText(answerCard, draft.explanation || "La réponse correcte est révélée.", sx(104), explanationY, 23 * scale, "#f7fbff", { weight: 700, maxWidth: 850 * scale, lineHeight: 29 * scale });
+      root.addChild(answerCard);
+
+      clue.pivot.set(clueX + clueWidth / 2, clueY + clueHeight / 2);
+      clue.position.set(clue.pivot.x, clue.pivot.y);
+
+      const cta = new PIXI.Container();
+      root.addChild(cta);
+      const ctaY = layout.ctaY;
+      const ctaTrack = new PIXI.Graphics().roundRect(sx(76), ctaY, 350 * scale, 7 * scale, 4 * scale).fill({ color: "#ffffff", alpha: 0.12 });
+      const ctaFill = new PIXI.Graphics().roundRect(sx(76), ctaY, 1, 7 * scale, 4 * scale).fill(clip.accentColor);
+      cta.addChild(ctaTrack, ctaFill);
+      const ctaLabel = quizText(cta, clip.ctaText || "Tu avais bon ? Commente A, B ou C", sx(450), landscape ? ctaY - 23 * scale : sy(1790), 20 * scale, "#9ab0c4", { weight: 850, maxWidth: 560 * scale });
+
+      const runtime = {
+        clip, root, timing, variant: String(draft.templateId ?? draft.template_id ?? "").includes("scanner")
+          ? "scanner-reveal"
+          : String(draft.templateId ?? draft.template_id ?? "").includes("scoreboard") ? "score-punch" : "mosaic-pop",
+        header, question, clue, revealOutline, instruction, choiceCards, timer, timerFill, countdown,
+        grid, waitCard, answerCard, explanation, cta, ctaFill, ctaLabel, proceduralFlag,
+        clueX, clueY, clueWidth, clueHeight, scale, options, correctIndex,
+        clueMask, flagContent, clueLoadPromise: null, clueImage: null,
+        clueBaseX: clue.pivot.x, clueBaseY: clue.pivot.y, timerX: sx(76), timerY: sy(1370),
+        ctaX: sx(76), ctaY, ctaWidth: 350 * scale,
+      };
+      if (clip.clueUrl) {
+        runtime.clueLoadPromise = PIXI.Assets.load(clip.clueUrl).then(
+          (texture) => ({ texture }),
+          (error) => ({ error }),
+        );
+      }
+      return runtime;
+    }
+
+    async function loadQuizClue(runtime) {
+      if (!runtime.clip.clueUrl || runtime.clueImage) return;
+      const result = await runtime.clueLoadPromise;
+      if (disposed || !quizRuntimes.includes(runtime)) return;
+      const texture = result?.texture;
+      if (result?.error || !texture || texture.destroyed || !texture.source
+        || texture.source.destroyed || !(texture.width > 0) || !(texture.height > 0)) {
+        throw new Error("L’image d’indice du Quiz n’a pas pu être chargée ou décodée.", {
+          cause: result?.error,
+        });
+      }
+      const image = new PIXI.Sprite(texture);
+      image.anchor.set(0.5);
+      image.scale.set(Math.min(runtime.clueWidth / texture.width, runtime.clueHeight / texture.height));
+      image.position.set(
+        runtime.clueX + runtime.clueWidth / 2,
+        runtime.clueY + runtime.clueHeight / 2,
+      );
+      image.mask = runtime.clueMask;
+      runtime.flagContent.addChild(image);
+      runtime.proceduralFlag.visible = false;
+      runtime.clueImage = image;
+    }
+
+    async function updateQuizClues(timeUs) {
+      const currentComposition = composition;
+      const active = quizRuntimes.filter((runtime) => runtime.clip.visible !== false
+        && timeUs >= runtime.clip.startUs
+        && timeUs < runtime.clip.startUs + runtime.clip.durationUs
+        && runtime.clip.clueUrl);
+      await Promise.all(active.map(loadQuizClue));
+      if (composition !== currentComposition || disposed) return;
+    }
+
+    function clearQuizRuntimes() {
+      for (const runtime of quizRuntimes) {
+        stage.removeChild(runtime.root);
+        runtime.root.destroy({ children: true });
+      }
+      quizRuntimes = [];
+    }
+
+    function updateQuizzes(timeUs) {
+      for (const runtime of quizRuntimes) {
+        const { clip, root, timing, scale } = runtime;
+        const localUs = timeUs - clip.startUs;
+        const visible = clip.visible !== false && localUs >= 0 && localUs < clip.durationUs;
+        root.visible = visible;
+        if (!visible) continue;
+        applyAnimatedTransform(root, clip, timeUs, composition.width / 2, composition.height / 2, 1, 1);
+        const frame = Math.max(0, Math.min(timing.frameCount - 1, Math.round(Math.max(0, localUs / 1_000_000) * timing.fps)));
+        const time = frame / timing.fps;
+        const clamp = (value, minimum = 0, maximum = 1) => Math.min(maximum, Math.max(minimum, value));
+        const ease = (value, start, end) => 1 - Math.pow(1 - clamp((value - start) / Math.max(0.001, end - start)), 3);
+        const spring = (delay) => {
+          const seconds = Math.max(0, frame - Math.round(timing.fps * delay)) / timing.fps;
+          const stiffness = 145, mass = 0.8, damping = 15;
+          const omega = Math.sqrt(stiffness / mass), zeta = damping / (2 * Math.sqrt(stiffness * mass));
+          const damped = omega * Math.sqrt(Math.max(0.001, 1 - zeta * zeta));
+          return clamp(1 - Math.exp(-zeta * omega * seconds) * (Math.cos(damped * seconds) + (zeta * omega / damped) * Math.sin(damped * seconds)), 0, 1.08);
+        };
+        const intro = ease(time, 0, 0.8), flagIn = ease(time, 0.55, 1.35);
+        const options = ease(time, 1.35, timing.optionsEnd), reveal = ease(time, timing.revealStart, timing.revealEnd);
+        const explanationIn = ease(time, timing.explanationStart, timing.explanationEnd);
+        const ctaIn = ease(time, timing.ctaStart, timing.ctaEnd);
+        const timerProgress = clamp((time - timing.timerStart) / Math.max(0.001, timing.revealStart - timing.timerStart));
+        const count = Math.max(1, Math.min(3, 3 - Math.floor(timerProgress * 3)));
+        const answerSpring = spring(timing.revealStart + 0.05);
+        const optionsVisible = Math.max(options, reveal);
+        const bottomVisible = Math.max(options, reveal, explanationIn, ctaIn);
+        const revealShown = reveal > 0.05;
+        runtime.header.alpha = intro;
+        runtime.header.y = (1 - intro) * -18 * scale;
+        runtime.question.alpha = intro;
+        runtime.question.y = (1 - intro) * 28 * scale;
+        runtime.clue.alpha = flagIn;
+        runtime.clue.position.set(runtime.clueBaseX, runtime.clueBaseY + (1 - flagIn) * 24 * scale);
+        runtime.clue.scale.set(0.96 + reveal * 0.04);
+        runtime.revealOutline.alpha = reveal > 0.15 ? reveal : 0;
+        runtime.instruction.alpha = Math.min(1, options * 1.4);
+        runtime.grid.position.set((1 - intro) * 12 * scale, (1 - intro) * -12 * scale);
+        runtime.timer.alpha = Math.max(options, 1 - reveal);
+        runtime.timerFill.clear();
+        runtime.timerFill.roundRect(runtime.timerX, runtime.timerY, 928 * scale * timerProgress, 12 * scale, 6 * scale)
+          .fill({ color: runtime.clip.accentColor, alpha: 0.9 });
+        runtime.countdown.text = reveal > 0.05 ? "RÉPONSE" : String(count).padStart(2, "0");
+        runtime.choiceCards.forEach((item, index) => {
+          const delay = index * 0.1;
+          const local = clamp((options - delay) / Math.max(0.01, 1 - delay));
+          const isCorrect = index === runtime.correctIndex, revealed = reveal > 0.1;
+          const wrong = revealed && !isCorrect;
+          const correct = revealed && isCorrect;
+          item.card.alpha = (wrong ? 0.52 : 1) * local;
+          item.card.position.set(item.pivotX, item.pivotY + (1 - local) * (runtime.variant === "scanner-reveal" ? 42 : 26) * scale);
+          item.card.scale.set(0.96 + local * 0.04);
+          drawQuizCard(item.cardBackground, item.x, item.y, item.width, item.height,
+            correct ? { color: "#48d597", alpha: 0.11 } : wrong ? { color: "#ff6f68", alpha: 0.04 } : "#101d2f",
+            correct ? "#48d597" : wrong ? "#ff6f68" : "#f7fbff", correct ? 2.5 * scale : 2 * scale, 24 * scale);
+          item.letterBack.clear().roundRect(item.x + 20 * scale, item.y + 24 * scale, 58 * scale, 58 * scale, 16 * scale)
+            .fill(correct ? "#48d597" : wrong ? { color: "#ff6f68", alpha: 0.5 } : "#14263a");
+          item.check.text = correct ? "✓" : "";
+          item.check.style.fill = correct ? "#08111f" : "#f7fbff";
+        });
+        runtime.waitCard.visible = !revealShown;
+        runtime.waitCard.alpha = bottomVisible * (revealShown ? 0 : 1);
+        runtime.waitCard.y = (1 - bottomVisible) * 24 * scale;
+        runtime.answerCard.visible = revealShown;
+        runtime.answerCard.alpha = bottomVisible * (revealShown ? Math.max(reveal, explanationIn) : 0);
+        runtime.answerCard.y = (1 - bottomVisible) * 24 * scale;
+        runtime.explanation.scale.set(0.97 + answerSpring * 0.03);
+        runtime.cta.alpha = Math.max(ctaIn, reveal);
+        runtime.ctaFill.clear().roundRect(runtime.ctaX, runtime.ctaY, runtime.ctaWidth * frame / Math.max(1, timing.frameCount - 1), 7 * scale, 4 * scale).fill(runtime.clip.accentColor);
+        runtime.ctaLabel.alpha = Math.max(ctaIn, reveal);
+      }
     }
 
     function evaluateTextAnimation(animation, clip, property, timeUs, fallback) {
@@ -821,16 +1300,57 @@
       const bounds = content.getLocalBounds();
       const background = treatment?.background;
       const frame = treatment?.frame;
-      if (background || frame) {
+      const boxStyle = clip.boxStyle;
+      if (background || frame || boxStyle) {
         const shape = new PIXI.Graphics();
-        const paddingX = Number(background?.paddingXPx ?? frame?.paddingPx ?? 0);
-        const paddingY = Number(background?.paddingYPx ?? frame?.paddingPx ?? 0);
-        const x = bounds.x - paddingX;
-        const y = bounds.y - paddingY;
-        const width = bounds.width + paddingX * 2;
-        const height = bounds.height + paddingY * 2;
-        const radius = Number(background?.radiusPx ?? frame?.radiusPx ?? 0);
+        const paddingX = Number(boxStyle?.paddingXPx ?? background?.paddingXPx ?? frame?.paddingPx ?? 0);
+        const paddingY = Number(boxStyle?.paddingYPx ?? background?.paddingYPx ?? frame?.paddingPx ?? 0);
+        const explicitWidth = Number(boxStyle?.widthPercent);
+        const explicitHeight = Number(boxStyle?.heightPercent);
+        const width = Number.isFinite(explicitWidth) && explicitWidth > 0
+          ? composition.width * explicitWidth / 100
+          : bounds.width + paddingX * 2;
+        const height = Number.isFinite(explicitHeight) && explicitHeight > 0
+          ? composition.height * explicitHeight / 100
+          : bounds.height + paddingY * 2;
+        const x = Number.isFinite(explicitWidth) && explicitWidth > 0 ? -width / 2 : bounds.x - paddingX;
+        const y = Number.isFinite(explicitHeight) && explicitHeight > 0 ? -height / 2 : bounds.y - paddingY;
+        const radius = Number(boxStyle?.cornerRadiusPx ?? background?.radiusPx ?? frame?.radiusPx ?? 0);
+        const flagPattern = boxStyle?.proceduralFlagPattern;
+        if (flagPattern === "ghana") {
+          shape.rect(x, y, width, height / 3).fill("#d64a51");
+          shape.rect(x, y + height / 3, width, height / 3).fill("#f3c84b");
+          shape.rect(x, y + height * 2 / 3, width, height / 3).fill("#3caa6d");
+        } else if (flagPattern === "senegal") {
+          shape.rect(x, y, width / 3, height).fill("#158447");
+          shape.rect(x + width / 3, y, width / 3, height).fill("#f4d83d");
+          shape.rect(x + width * 2 / 3, y, width / 3, height).fill("#d9474f");
+        } else if (flagPattern === "nigeria") {
+          shape.rect(x, y, width / 3, height).fill("#16834b");
+          shape.rect(x + width / 3, y, width / 3, height).fill("#f7f7ef");
+          shape.rect(x + width * 2 / 3, y, width / 3, height).fill("#16834b");
+        } else if (boxStyle?.backgroundColor) {
+          shape.roundRect(x, y, width, height, radius).fill(boxStyle.backgroundColor);
+        }
         if (background) shape.roundRect(x, y, width, height, radius).fill(background.colorHex);
+        const borderColor = boxStyle?.borderColor || frame?.colorHex;
+        const borderWidth = Number(boxStyle?.borderWidthPx ?? frame?.widthPx ?? 0);
+        if (borderColor && borderWidth > 0) {
+          shape.roundRect(x, y, width, height, radius).stroke({ color: borderColor, width: borderWidth });
+        }
+        if (flagPattern && flagPattern !== "nigeria") {
+          const star = new PIXI.Graphics();
+          const centerX = x + width / 2, centerY = y + height / 2;
+          const outer = Math.min(width, height) * 0.18, inner = outer * 0.42;
+          const points = [];
+          for (let index = 0; index < 10; index += 1) {
+            const radiusValue = index % 2 === 0 ? outer : inner;
+            const angle = -Math.PI / 2 + index * Math.PI / 5;
+            points.push(centerX + Math.cos(angle) * radiusValue, centerY + Math.sin(angle) * radiusValue);
+          }
+          star.poly(points).fill(flagPattern === "ghana" ? "#182033" : "#158447");
+          content.addChildAt(star, 1);
+        }
         if (frame) shape.roundRect(x, y, width, height, Number(frame.radiusPx || radius)).stroke({ color: frame.colorHex, width: Number(frame.widthPx || 1) });
         content.addChildAt(shape, 0);
       }
@@ -996,6 +1516,25 @@
 
     function setComposition(source, timeUs = lastTimeUs, renderOptions = {}) {
       const nextComposition = normalizeComposition(source);
+      if (!Number.isInteger(nextComposition.width) || !Number.isInteger(nextComposition.height)
+        || nextComposition.width < 1 || nextComposition.height < 1) {
+        throw new Error("La résolution du montage est invalide.");
+      }
+      if (nextComposition.quizClips.length
+        && !isQuizSupportedFormat(nextComposition.width, nextComposition.height)) {
+        throw new Error(quizPortraitFormatError());
+      }
+      const outputWidth = renderOptions.width ?? nextComposition.width;
+      const outputHeight = renderOptions.height ?? nextComposition.height;
+      const expectedScale = Math.min(outputWidth / nextComposition.width, outputHeight / nextComposition.height);
+      const outputScale = renderOptions.scale ?? expectedScale;
+      if (!Number.isSafeInteger(outputWidth) || !Number.isSafeInteger(outputHeight)
+        || outputWidth < 1 || outputHeight < 1
+        || outputWidth > nextComposition.width || outputHeight > nextComposition.height
+        || !Number.isFinite(outputScale) || outputScale <= 0 || outputScale > 1
+        || Math.abs(outputScale - expectedScale) > 0.000001) {
+        throw new Error("La résolution réduite du rendu est invalide.");
+      }
       previewGeneration += 1;
       previewShouldPlay = false;
       pendingPreview = null;
@@ -1011,21 +1550,6 @@
         .filter((clip) => clip.visible !== false
           && nextTimeUs >= clip.startUs && nextTimeUs < clip.startUs + clip.durationUs)
         .map((clip) => clip.id)));
-      if (!Number.isInteger(composition.width) || !Number.isInteger(composition.height)
-        || composition.width < 1 || composition.height < 1) {
-        throw new Error("La résolution du montage est invalide.");
-      }
-      const outputWidth = renderOptions.width ?? composition.width;
-      const outputHeight = renderOptions.height ?? composition.height;
-      const expectedScale = Math.min(outputWidth / composition.width, outputHeight / composition.height);
-      const outputScale = renderOptions.scale ?? expectedScale;
-      if (!Number.isSafeInteger(outputWidth) || !Number.isSafeInteger(outputHeight)
-        || outputWidth < 1 || outputHeight < 1
-        || outputWidth > composition.width || outputHeight > composition.height
-        || !Number.isFinite(outputScale) || outputScale <= 0 || outputScale > 1
-        || Math.abs(outputScale - expectedScale) > 0.000001) {
-        throw new Error("La résolution réduite du rendu est invalide.");
-      }
       renderWidth = outputWidth;
       renderHeight = outputHeight;
       app.renderer.resize(renderWidth, renderHeight);
@@ -1036,7 +1560,9 @@
       if (typeof stage.position?.set === "function") stage.position.set(offsetX, offsetY);
       else if (offsetX !== 0 || offsetY !== 0) throw new Error("Le stage PixiJS ne peut pas centrer la prévisualisation.");
       clearText();
+      clearQuizRuntimes();
       textSprites = composition.textClips.map(buildTextRuntime);
+      quizRuntimes = composition.quizClips.map(buildQuizRuntime).filter(Boolean);
     }
 
     async function loadVideo(clip) {
@@ -1117,7 +1643,7 @@
     function updateText(timeUs) {
       const activeClips = textSprites.filter((r) => {
         const { clip } = r;
-        return clip.visible !== false && Boolean(clip.text)
+        return clip.visible !== false && (Boolean(clip.text) || Boolean(clip.boxStyle))
           && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
       });
 
@@ -1152,8 +1678,10 @@
 
     async function renderPreviewFrame(timeUs) {
       await updateImages(timeUs);
+      await updateQuizClues(timeUs);
       const activeVideos = activeVideoClips(timeUs);
       updateText(timeUs);
+      updateQuizzes(timeUs);
       for (const clip of activeVideos) {
         const runtime = videoRuntimes.get(clip.id);
         if (!runtime?.sprite) continue;
@@ -1296,8 +1824,10 @@
         }
       }
       await updateImages(lastTimeUs);
+      await updateQuizClues(lastTimeUs);
       for (const { clip, runtime } of loaded) updateVideoTransform(runtime, clip, lastTimeUs);
       updateText(lastTimeUs);
+      updateQuizzes(lastTimeUs);
       creativeMotion?.update(lastTimeUs);
       stage.sortChildren();
       app.renderer.render(stage);
@@ -1333,6 +1863,7 @@
         videoRuntimes.clear();
         creativeMotion?.destroy();
         clearText();
+        clearQuizRuntimes();
         clearImages();
         app.destroy(true);
       },
@@ -1398,6 +1929,10 @@
       throw new Error("VideoEncoder H.264 et VideoFrame WebCodecs doivent être disponibles dans la surface CEF Outils web.");
     }
     const composition = normalizeComposition(source);
+    if (composition.quizClips.length
+      && !isQuizSupportedFormat(composition.width, composition.height)) {
+      throw new Error(quizPortraitFormatError());
+    }
     const fps = composition.fpsNum / composition.fpsDen;
     const requestedStartUs = Number.isSafeInteger(options.startUs) ? options.startUs : 0;
     const requestedEndUs = Number.isSafeInteger(options.endUs) ? options.endUs : composition.durationUs;
@@ -1561,5 +2096,6 @@
     resolveVisibleTextClips,
     videoSourceAudioMuted,
     measureTokenPrefixWidth,
+    resolveQuizLayout,
   };
 })(window);

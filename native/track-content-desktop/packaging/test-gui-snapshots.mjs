@@ -126,7 +126,7 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
   "- Identifiant Studio (`projectId`) : `gui-fixture`",
   "",
 ].join("\n"), "utf8");
-const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), USERPROFILE: profile, HOME: profile, TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), USERPROFILE: profile, HOME: profile, TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_GUI_SNAPSHOT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
   ...(studioFixture === "audio-sources" ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" } : {}),
   ...(studioFixture === "audio-candidate" ? {
@@ -142,6 +142,8 @@ const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roamin
   ...(process.env.TRACK_GUI_SHARE_SELECTION_FIXTURE === "1" ? { TRACK_GUI_SHARE_SELECTION_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_STUDIO_SELECTED_KIND ? { TRACK_GUI_STUDIO_SELECTED_KIND: process.env.TRACK_GUI_STUDIO_SELECTED_KIND } : {}),
   ...(process.env.TRACK_GUI_STUDIO_EFFECTS_FIXTURE === "1" ? { TRACK_GUI_STUDIO_EFFECTS_FIXTURE: "1" } : {}),
+  ...(process.env.TRACK_GUI_STUDIO_QUIZ_FIXTURE === "1" ? { TRACK_GUI_STUDIO_QUIZ_FIXTURE: "1" } : {}),
+  ...(process.env.TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE === "1" ? { TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
 const run = (args, overrides = {}) => runLocalCommand(executable, args, { cwd, additionalEnv,
   resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, waitTimeoutMs: 30_000, maxStdoutBytes: 2 * 1024 * 1024,

@@ -224,13 +224,20 @@ function validateUnsupportedFeatures(composition) {
   if (!Number.isSafeInteger(Number(composition.revision)) || Number(composition.revision) < 0) {
     fail("La révision de la composition est invalide.");
   }
-  for (const key of ["assets", "tracks", "image_clips", "video_clips", "text_clips", "audio_clips", "keyframes"]) {
+  if (composition.quiz_clips === undefined) composition.quiz_clips = [];
+  for (const key of ["assets", "tracks", "image_clips", "video_clips", "text_clips", "quiz_clips", "audio_clips", "keyframes"]) {
     if (!Array.isArray(composition[key])) fail("La liste " + key + " du manifeste est invalide.");
+  }
+  const width = Number(composition.width), height = Number(composition.height);
+  const portrait = width * 16 === height * 9;
+  const landscape = width * 9 === height * 16;
+  if (composition.quiz_clips.length > 0 && !portrait && !landscape) {
+    fail("Un clip Quiz exige une composition au format exact 9:16 vertical ou 16:9 paysage.");
   }
   validateVideoFitModes(composition.video_fit_modes, composition.video_clips);
   validateClipEffects(composition.clip_effects, composition.video_clips, composition.image_clips);
   if (composition.image_clips.length + composition.video_clips.length
-    + composition.text_clips.length + composition.audio_clips.length > 10_000) {
+    + composition.text_clips.length + composition.quiz_clips.length + composition.audio_clips.length > 10_000) {
     fail("La composition dépasse la limite de 10 000 clips.");
   }
   const textAudio = composition.text_audio ?? {};
@@ -239,7 +246,7 @@ function validateUnsupportedFeatures(composition) {
     if (!Array.isArray(textAudio[key] ?? [])) fail("La liste text_audio." + key + " du manifeste est invalide.");
   }
   if (composition.image_clips.length + composition.video_clips.length
-    + composition.text_clips.length === 0) {
+    + composition.text_clips.length + composition.quiz_clips.length === 0) {
     fail("La composition ne contient aucun élément visuel à rendre.");
   }
   const motionElements = textAudio.motion_elements ?? [];
@@ -390,7 +397,7 @@ function motionAnchorRange(composition, anchor) {
   let endUs;
   if (anchor.kind === "clip") {
     const clipId = String(anchor.clip_id || "");
-    const clip = [...composition.video_clips, ...composition.image_clips, ...composition.text_clips, ...composition.audio_clips]
+    const clip = [...composition.video_clips, ...composition.image_clips, ...composition.text_clips, ...composition.quiz_clips, ...composition.audio_clips]
       .find((item) => item.clip_id === clipId);
     if (!clip) fail("Un élément créatif référence un clip absent.");
     startUs = Number(clip.start_us);
@@ -669,6 +676,26 @@ async function prepare(args, desktop) {
       || String(clip.text || "").length > 20_000) {
       fail("Le style d’un clip texte est invalide ou dépasse les limites HyperFrames.");
     }
+    const boxStyle = clip.box_style ?? null;
+    if (boxStyle) {
+      const widthPercent = boxStyle.width_percent === undefined || boxStyle.width_percent === null
+        ? null : Number(boxStyle.width_percent);
+      const heightPercent = boxStyle.height_percent === undefined || boxStyle.height_percent === null
+        ? null : Number(boxStyle.height_percent);
+      const borderWidthPx = boxStyle.border_width_px === undefined || boxStyle.border_width_px === null
+        ? null : Number(boxStyle.border_width_px);
+      const cornerRadiusPx = boxStyle.corner_radius_px === undefined || boxStyle.corner_radius_px === null
+        ? null : Number(boxStyle.corner_radius_px);
+      if ((widthPercent !== null && (!Number.isFinite(widthPercent) || widthPercent <= 0 || widthPercent > 100))
+        || (heightPercent !== null && (!Number.isFinite(heightPercent) || heightPercent <= 0 || heightPercent > 100))
+        || (borderWidthPx !== null && (!Number.isFinite(borderWidthPx) || borderWidthPx < 0 || borderWidthPx > 64))
+        || (cornerRadiusPx !== null && (!Number.isFinite(cornerRadiusPx) || cornerRadiusPx < 0 || cornerRadiusPx > 512))
+        || (boxStyle.background_color_hex && !/^#[0-9a-f]{6}$/iu.test(String(boxStyle.background_color_hex)))
+        || (boxStyle.border_color_hex && !/^#[0-9a-f]{6}$/iu.test(String(boxStyle.border_color_hex)))
+        || (boxStyle.procedural_flag_pattern && !["ghana", "senegal", "nigeria"].includes(String(boxStyle.procedural_flag_pattern)))) {
+        fail("Le style de cadre ou le motif de drapeau du clip texte est invalide.");
+      }
+    }
     if (clipAnimations.some((animation) => ["word_reveal", "word_emphasis", "group_reveal"].includes(animation.recipe))
       && clipTokens.length === 0) {
       fail("Les recettes mot/groupe HyperFrames exigent des mots minutés liés au clip texte.");
@@ -688,11 +715,67 @@ async function prepare(args, desktop) {
       color,
       alignment,
       bold: clip.bold === true,
+      boxStyle: boxStyle ? {
+        widthPercent: boxStyle.width_percent,
+        heightPercent: boxStyle.height_percent,
+        backgroundColor: boxStyle.background_color_hex,
+        borderColor: boxStyle.border_color_hex,
+        borderWidthPx: boxStyle.border_width_px,
+        cornerRadiusPx: boxStyle.corner_radius_px,
+        paddingXPx: boxStyle.padding_x_px,
+        paddingYPx: boxStyle.padding_y_px,
+        proceduralFlagPattern: boxStyle.procedural_flag_pattern,
+      } : null,
       treatment: treatments.get(clipId) || null,
       decorations: decorationsByClip.get(clipId) || [],
       animations: clipAnimations,
       keyframes: keyframesByClip.get(clipId) || [],
       tokens: clipTokens,
+    });
+  }
+
+  for (const [index, clip] of composition.quiz_clips.entries()) {
+    const clipId = String(clip.clip_id || "");
+    if (!clipId || allClipIds.has(clipId)) fail("Les identifiants de clip doivent être uniques.");
+    allClipIds.add(clipId);
+    const timing = clipDuration(clip, "d’un clip quiz");
+    const track = trackFor(clip.track_id);
+    const draft = clip.draft && typeof clip.draft === "object" ? clip.draft : {};
+    const durationSeconds = Number(draft.durationSeconds ?? draft.duration_seconds);
+    const options = draft.options;
+    const correctIndex = Number(draft.correctIndex ?? draft.correct_index);
+    if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 15
+      || timing.endUs - timing.startUs !== durationSeconds * 1_000_000
+      || !Array.isArray(options) || options.length !== 3
+      || !Number.isSafeInteger(correctIndex) || correctIndex < 0 || correctIndex > 2
+      || typeof draft.question !== "string" || draft.question.length > 2_000
+      || typeof draft.explanation !== "string" || draft.explanation.length > 2_000
+      || !/^#[0-9a-f]{6}$/iu.test(String(clip.background_color || ""))
+      || !/^#[0-9a-f]{6}$/iu.test(String(clip.accent_color || ""))
+      || !/^#[0-9a-f]{6}$/iu.test(String(clip.secondary_color || ""))) {
+      fail("Les paramètres ou la durée du clip quiz sont invalides.");
+    }
+    let clueAssetId = null;
+    if (clip.clue_asset_id) {
+      clueAssetId = String(clip.clue_asset_id);
+      await registerAsset(clueAssetId, "image");
+    }
+    layers.push({
+      kind: "quiz",
+      clipId,
+      draft,
+      subject: String(clip.subject || "DRAPEAUX D’AFRIQUE"),
+      backgroundColor: String(clip.background_color),
+      accentColor: String(clip.accent_color),
+      secondaryColor: String(clip.secondary_color),
+      clueAssetId,
+      ctaText: String(clip.cta_text || "Tu avais bon ? Commente A, B ou C"),
+      startUs: timing.startUs,
+      endUs: timing.endUs,
+      trackIndex: track.index,
+      visible: track.visible,
+      order: index,
+      keyframes: keyframesByClip.get(clipId) || [],
     });
   }
 

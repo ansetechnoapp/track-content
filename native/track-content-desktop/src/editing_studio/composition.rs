@@ -78,6 +78,10 @@ pub enum CompositionAspectRatio {
 impl CompositionAspectRatio {
     pub const ALL: [Self; 2] = [Self::Landscape16x9, Self::Portrait9x16];
 
+    pub fn supports_quiz_layout(width: u32, height: u32) -> bool {
+        Self::from_dimensions(width, height).is_some()
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Landscape16x9 => "16:9 · Paysage",
@@ -291,6 +295,85 @@ pub struct TextClip {
     pub y_percent: f32,
     pub alignment: TextAlignment,
     pub bold: bool,
+    /// Optional card styling for native text layers. Missing values preserve the legacy plain-text appearance.
+    #[serde(default)]
+    pub box_style: Option<TextClipBoxStyle>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TextClipBoxStyle {
+    pub width_percent: Option<f32>,
+    pub height_percent: Option<f32>,
+    pub background_color_hex: Option<String>,
+    pub border_color_hex: Option<String>,
+    pub border_width_px: Option<f32>,
+    pub corner_radius_px: Option<f32>,
+    pub padding_x_px: Option<f32>,
+    pub padding_y_px: Option<f32>,
+    /// Optional native CSS-style flag primitive used by exploded quiz layers.
+    pub procedural_flag_pattern: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct QuizClip {
+    pub clip_id: String,
+    #[serde(default)]
+    pub track_id: String,
+    pub start_us: i64,
+    pub duration_us: i64,
+    pub draft: crate::quiz_video::Draft,
+    #[serde(default)]
+    pub background_color: String,
+    #[serde(default)]
+    pub accent_color: String,
+    #[serde(default)]
+    pub secondary_color: String,
+    #[serde(default)]
+    pub clue_asset_id: Option<String>,
+    #[serde(default)]
+    pub cta_text: String,
+    #[serde(default)]
+    pub customized: bool,
+}
+
+impl QuizClip {
+    pub fn from_draft(
+        clip_id: String,
+        track_id: String,
+        start_us: i64,
+        draft: crate::quiz_video::Draft,
+    ) -> Self {
+        let template = draft.template();
+        let duration_seconds = draft.duration_seconds.clamp(
+            crate::quiz_video::MIN_DURATION_SECONDS,
+            crate::quiz_video::MAX_DURATION_SECONDS,
+        );
+        let mut draft = draft;
+        draft.duration_seconds = duration_seconds;
+        Self {
+            clip_id,
+            track_id,
+            start_us,
+            duration_us: i64::from(duration_seconds) * 1_000_000,
+            background_color: template.background_color.to_owned(),
+            accent_color: template.accent_color.to_owned(),
+            secondary_color: template.secondary_color.to_owned(),
+            clue_asset_id: None,
+            cta_text: "Tu avais bon ? Commente A, B ou C".to_owned(),
+            customized: false,
+            draft,
+        }
+    }
+
+    pub fn set_duration_seconds(&mut self, requested_seconds: u32) {
+        let seconds = requested_seconds.clamp(
+            crate::quiz_video::MIN_DURATION_SECONDS,
+            crate::quiz_video::MAX_DURATION_SECONDS,
+        );
+        self.draft.duration_seconds = seconds;
+        self.duration_us = i64::from(seconds) * 1_000_000;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -400,6 +483,8 @@ pub struct Composition {
     #[serde(default)]
     pub image_clips: Vec<ImageClip>,
     pub text_clips: Vec<TextClip>,
+    #[serde(default)]
+    pub quiz_clips: Vec<QuizClip>,
     pub audio_clips: Vec<AudioClip>,
     #[serde(default)]
     pub keyframes: Vec<CompositionKeyframe>,
@@ -414,6 +499,7 @@ impl Composition {
         self.video_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.image_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.text_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self.quiz_clips.iter().any(|clip| clip.clip_id == clip_id)
             || self.audio_clips.iter().any(|clip| clip.clip_id == clip_id)
     }
 
@@ -446,6 +532,12 @@ impl Composition {
                         )
                     })
             })
+            .or_else(|| {
+                self.quiz_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
+            })
     }
 
     /// Validates sequence identities and their non-owning clip references.
@@ -471,6 +563,7 @@ impl Composition {
             self.video_clips.len()
                 + self.image_clips.len()
                 + self.text_clips.len()
+                + self.quiz_clips.len()
                 + self.audio_clips.len(),
         );
         for clip in &self.video_clips {
@@ -486,6 +579,12 @@ impl Composition {
             );
         }
         for clip in &self.text_clips {
+            clip_layouts.insert(
+                clip.clip_id.as_str(),
+                (clip.start_us, clip.duration_us, clip.track_id.as_str()),
+            );
+        }
+        for clip in &self.quiz_clips {
             clip_layouts.insert(
                 clip.clip_id.as_str(),
                 (clip.start_us, clip.duration_us, clip.track_id.as_str()),
@@ -691,6 +790,25 @@ impl Composition {
         Ok(())
     }
 
+    pub fn link_clip_group(&mut self, ids: Vec<String>) -> Result<(), String> {
+        if ids.len() < 2 {
+            return Err("Un groupe lié doit contenir au moins deux clips.".into());
+        }
+        let unique_ids = ids.iter().collect::<HashSet<_>>();
+        if unique_ids.len() != ids.len() {
+            return Err("Un groupe lié ne peut pas contenir deux fois le même clip.".into());
+        }
+        if ids.iter().any(|clip_id| !self.clip_exists(clip_id)) {
+            return Err("Un des clips du groupe n’existe plus dans ce montage.".into());
+        }
+        let mut candidate = self.clone();
+        for clip_id in &ids[1..] {
+            candidate.link_clips(&ids[0], clip_id)?;
+        }
+        self.linked_clip_groups = candidate.linked_clip_groups;
+        Ok(())
+    }
+
     pub fn unlink_clip(&mut self, clip_id: &str) -> bool {
         let Some(group) = self
             .linked_clip_groups
@@ -779,6 +897,7 @@ impl Composition {
             video_clips: Vec::new(),
             image_clips: Vec::new(),
             text_clips: Vec::new(),
+            quiz_clips: Vec::new(),
             audio_clips: Vec::new(),
             keyframes: Vec::new(),
             text_audio: super::TextAudioStudio::default(),
@@ -860,6 +979,7 @@ impl Composition {
             && self.height == 1080
             && self.video_clips.is_empty()
             && self.image_clips.is_empty()
+            && self.quiz_clips.is_empty()
     }
 
     pub fn video_fit_mode(&self, clip_id: &str) -> MediaFitMode {
@@ -1008,6 +1128,7 @@ impl Composition {
                 .iter()
                 .any(|clip| clip.track_id == track_id)
             || self.text_clips.iter().any(|clip| clip.track_id == track_id)
+            || self.quiz_clips.iter().any(|clip| clip.track_id == track_id)
             || self
                 .audio_clips
                 .iter()
@@ -1037,6 +1158,12 @@ impl Composition {
                     .find(|clip| clip.clip_id == clip_id)
                     .map(|clip| clip.track_id.as_str())
             })
+            .or_else(|| {
+                self.quiz_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
     }
 
     pub fn duration_us(&self) -> i64 {
@@ -1050,6 +1177,11 @@ impl Composition {
             )
             .chain(
                 self.text_clips
+                    .iter()
+                    .map(|clip| clip.start_us.saturating_add(clip.duration_us)),
+            )
+            .chain(
+                self.quiz_clips
                     .iter()
                     .map(|clip| clip.start_us.saturating_add(clip.duration_us)),
             )
@@ -1128,6 +1260,7 @@ impl Composition {
             || self.video_clips.len()
                 + self.image_clips.len()
                 + self.text_clips.len()
+                + self.quiz_clips.len()
                 + self.audio_clips.len()
                 > MAX_CLIPS
         {
@@ -1320,6 +1453,106 @@ impl Composition {
                 || !(0.0..=100.0).contains(&clip.y_percent)
             {
                 return Err("La position du texte doit rester dans l’image.".into());
+            }
+            if let Some(style) = &clip.box_style {
+                if style.width_percent.is_some_and(|value| {
+                    !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
+                }) || style.height_percent.is_some_and(|value| {
+                    !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0
+                }) {
+                    return Err("Les dimensions du cadre texte doivent être comprises entre 0 et 100 % et être positives.".into());
+                }
+                if style
+                    .border_width_px
+                    .is_some_and(|value| !value.is_finite() || !(0.0..=64.0).contains(&value))
+                    || style
+                        .corner_radius_px
+                        .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+                    || style
+                        .padding_x_px
+                        .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+                    || style
+                        .padding_y_px
+                        .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+                {
+                    return Err(
+                        "Le cadre texte contient une bordure, un rayon ou un retrait invalide."
+                            .into(),
+                    );
+                }
+                for color in [
+                    style.background_color_hex.as_deref(),
+                    style.border_color_hex.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if parse_color(color).is_none() {
+                        return Err(
+                            "Les couleurs du cadre texte doivent utiliser le format #RRGGBB."
+                                .into(),
+                        );
+                    }
+                }
+                if style
+                    .procedural_flag_pattern
+                    .as_deref()
+                    .is_some_and(|pattern| !matches!(pattern, "ghana" | "senegal" | "nigeria"))
+                {
+                    return Err(
+                        "Le motif du drapeau du cadre texte n’est pas pris en charge.".into(),
+                    );
+                }
+            }
+        }
+        for clip in &self.quiz_clips {
+            if !CompositionAspectRatio::supports_quiz_layout(self.width, self.height) {
+                return Err(
+                    "Un clip Quiz exige une composition au format 9:16 vertical ou 16:9 paysage."
+                        .into(),
+                );
+            }
+            check_clip_id(&mut clip_ids, &clip.clip_id)?;
+            check_track(&track_ids, &clip.track_id)?;
+            if clip.start_us < 0
+                || clip.duration_us <= 0
+                || clip.start_us.saturating_add(clip.duration_us) > MAX_COMPOSITION_DURATION_US
+            {
+                return Err("Les bornes de durée du quiz sont invalides.".into());
+            }
+            if !(crate::quiz_video::MIN_DURATION_SECONDS..=crate::quiz_video::MAX_DURATION_SECONDS)
+                .contains(&clip.draft.duration_seconds)
+            {
+                return Err("La durée du quiz doit être comprise entre 5 et 15 secondes.".into());
+            }
+            let expected_duration_us = i64::from(clip.draft.duration_seconds) * 1_000_000;
+            if clip.duration_us != expected_duration_us {
+                return Err(
+                    "La durée du clip quiz doit correspondre à sa durée éditoriale.".into(),
+                );
+            }
+            if clip.cta_text.chars().count() > 300 {
+                return Err(
+                    "L’appel à l’action du quiz dépasse sa limite de 300 caractères.".into(),
+                );
+            }
+            for color in [
+                clip.background_color.as_str(),
+                clip.accent_color.as_str(),
+                clip.secondary_color.as_str(),
+            ] {
+                if parse_color(color).is_none() {
+                    return Err("Les couleurs du quiz doivent utiliser le format #RRGGBB.".into());
+                }
+            }
+            if let Some(asset_id) = &clip.clue_asset_id {
+                check_asset(
+                    &self.assets,
+                    asset_id,
+                    CompositionAssetKind::Image,
+                    0,
+                    clip.duration_us,
+                )?;
             }
         }
         for clip in &self.audio_clips {
@@ -1876,8 +2109,8 @@ pub fn parse_color(hex: &str) -> Option<[u8; 3]> {
 mod tests {
     use super::{
         AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-        CompositionAssetKind, CompositionSequence, ImageClip, TextAlignment, TextClip, VideoClip,
-        composition_canvas_size, composition_frame_rate,
+        CompositionAssetKind, CompositionSequence, ImageClip, QuizClip, TextAlignment, TextClip,
+        VideoClip, composition_canvas_size, composition_frame_rate,
     };
 
     #[test]
@@ -1981,6 +2214,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition.audio_clips.push(AudioClip {
             clip_id: "audio-clip".into(),
@@ -2006,6 +2240,35 @@ mod tests {
     }
 
     #[test]
+    fn quiz_clips_support_exact_portrait_and_landscape_dimensions() {
+        let mut composition = Composition::blank("quiz-format", "Quiz");
+        composition.quiz_clips.push(QuizClip::from_draft(
+            "quiz-clip".into(),
+            "track-1".into(),
+            0,
+            crate::quiz_video::Draft::default(),
+        ));
+
+        assert!(composition.validate().is_ok());
+        composition.width = 1080;
+        composition.height = 1920;
+        composition.aspect_ratio = Some(CompositionAspectRatio::Portrait9x16);
+        assert!(composition.validate().is_ok());
+        composition.width = 1080;
+        composition.height = 1080;
+        composition.aspect_ratio = None;
+        assert!(
+            composition
+                .validate()
+                .unwrap_err()
+                .contains("9:16 vertical ou 16:9 paysage")
+        );
+
+        composition.set_aspect_ratio(CompositionAspectRatio::Portrait9x16);
+        assert!(composition.validate().is_ok());
+    }
+
+    #[test]
     fn linked_groups_merge_mixed_clip_types_and_unlink_members() {
         let mut composition = Composition::blank("project", "Timeline");
         composition.video_clips.push(VideoClip {
@@ -2028,6 +2291,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
 
         composition.link_clips("video", "title").unwrap();
@@ -2101,6 +2365,7 @@ mod tests {
                 y_percent: 50.0,
                 alignment: TextAlignment::Center,
                 bold: false,
+                box_style: None,
             },
             TextClip {
                 clip_id: "title-b".into(),
@@ -2114,6 +2379,7 @@ mod tests {
                 y_percent: 50.0,
                 alignment: TextAlignment::Center,
                 bold: false,
+                box_style: None,
             },
         ];
         let mut value = serde_json::to_value(composition).unwrap();

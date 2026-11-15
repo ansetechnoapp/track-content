@@ -366,6 +366,7 @@ mod tests {
             y_percent: 20.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         }
     }
 
@@ -531,6 +532,7 @@ mod tests {
             y_percent: 20.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         });
         let (start, end) = preview_window_for_passage(&short, 1_000_000, 2_000_000);
         assert_eq!((start, end), (0, 3_000_000));
@@ -548,6 +550,7 @@ mod tests {
             y_percent: 20.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         }];
         let (start, end) = preview_window_for_passage(&long, 30_000_000, 31_000_000);
         assert_eq!((start, end), (26_500_000, 34_500_000));
