@@ -125,6 +125,7 @@ tools/.codex-temp-*
 *.opus
 
 # Generated native desktop runtimes, packages, and rebuild stages
+/runtime/
 /native/track-content-desktop/runtime/
 /native/track-content-desktop/runtime.staging-*/
 /native/track-content-desktop/runtime.backup-*/
