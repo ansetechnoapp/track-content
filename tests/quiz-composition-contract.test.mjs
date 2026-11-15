@@ -105,3 +105,11 @@ test("Pixi quiz layout keeps the clue and response column inside a 16:9 frame", 
   assert.equal(portrait.clue.width, 820);
   assert.throws(() => renderer.resolveQuizLayout(1080, 1080), /9:16 vertical ou 16:9 paysage/u);
 });
+
+test("Pixi places the rounded clue mask before its procedural flag content", () => {
+  const maskAssignment = pixiRendererSource.indexOf("flagContent.mask = clueMask;");
+  const displayListOrder = pixiRendererSource.indexOf("clue.addChild(clueMask, flagContent);", maskAssignment);
+  assert.ok(maskAssignment >= 0);
+  assert.ok(displayListOrder > maskAssignment);
+  assert.doesNotMatch(pixiRendererSource, /clueMask\.renderable\s*=\s*false/u);
+});

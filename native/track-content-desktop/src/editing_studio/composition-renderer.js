@@ -822,10 +822,10 @@
       const { x: clueX, y: clueY, width: clueWidth, height: clueHeight } = layout.clue;
       const clueMask = new PIXI.Graphics();
       clueMask.roundRect(clueX, clueY, clueWidth, clueHeight, 34 * scale).fill("#ffffff");
-      clueMask.renderable = false;
       const flagContent = new PIXI.Container();
       flagContent.mask = clueMask;
-      clue.addChild(flagContent, clueMask);
+      // In Pixi v8 the graphics mask must be on the display list before its masked content.
+      clue.addChild(clueMask, flagContent);
       flagContent.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth, clueHeight).fill("#f7f7f2"));
       const proceduralFlag = new PIXI.Container();
       flagContent.addChild(proceduralFlag);

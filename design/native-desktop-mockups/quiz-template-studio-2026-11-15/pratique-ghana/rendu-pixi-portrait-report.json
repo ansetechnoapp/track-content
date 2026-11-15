@@ -1,0 +1,125 @@
+{
+  "format": "track-content-studio-pixi-render",
+  "schemaVersion": 1,
+  "runId": "fad16bc9-2b0d-44ad-89a2-21507349581a",
+  "projectId": "projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa",
+  "compositionId": "0b187c76-a387-45db-8afd-a4eefb2da3e7",
+  "compositionRevision": 7,
+  "compositionName": "Cas pratique Quiz Ghana — UI corrigée",
+  "manifestSha256": "79f8f558dc5f83c19c403008ae2131690fd21703370d368df0e50ffc06f80ad0",
+  "sourceAssets": [],
+  "resolution": {
+    "width": 450,
+    "height": 800,
+    "sourceWidth": 1080,
+    "sourceHeight": 1920,
+    "renderScale": 0.4166666666666667
+  },
+  "frameRate": {
+    "numerator": 30,
+    "denominator": 1
+  },
+  "color": {
+    "primaries": "bt709",
+    "transfer": "bt709",
+    "matrix": "bt709",
+    "range": "limited"
+  },
+  "frameCount": 270,
+  "durationSeconds": 9,
+  "requestedRange": {
+    "startUs": 8000000,
+    "endUs": 17000000,
+    "renderedStartUs": 8000000,
+    "renderedEndUs": 17000000
+  },
+  "targetFrames": [
+    {
+      "timeUs": 9500000,
+      "frameIndex": 45,
+      "path": "C:\\Users\\kevin\\.track-content\\worktrees\\a54cd902a1e72c36\\TrackContent\\Desktop\\editing-studio\\projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa\\compositions\\0b187c76-a387-45db-8afd-a4eefb2da3e7\\previews\\fad16bc9-2b0d-44ad-89a2-21507349581a\\frames\\frame-001.png",
+      "sizeBytes": 86127,
+      "sha256": "ce16fb7f871e608969c99b4ec8cdfc9d35ac5e1270bd61ae6eae8a1eb249c921"
+    },
+    {
+      "timeUs": 12500000,
+      "frameIndex": 135,
+      "path": "C:\\Users\\kevin\\.track-content\\worktrees\\a54cd902a1e72c36\\TrackContent\\Desktop\\editing-studio\\projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa\\compositions\\0b187c76-a387-45db-8afd-a4eefb2da3e7\\previews\\fad16bc9-2b0d-44ad-89a2-21507349581a\\frames\\frame-002.png",
+      "sizeBytes": 90046,
+      "sha256": "d1dbc8a4e3492eb80e9f421c88c2690398ca667d622de983520da34588a5dddb"
+    },
+    {
+      "timeUs": 16500000,
+      "frameIndex": 255,
+      "path": "C:\\Users\\kevin\\.track-content\\worktrees\\a54cd902a1e72c36\\TrackContent\\Desktop\\editing-studio\\projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa\\compositions\\0b187c76-a387-45db-8afd-a4eefb2da3e7\\previews\\fad16bc9-2b0d-44ad-89a2-21507349581a\\frames\\frame-003.png",
+      "sizeBytes": 92129,
+      "sha256": "e07cad805b67d0931ad0c870501a6c522ac25c0791cb34f5b10a5140aa19a0c1"
+    }
+  ],
+  "engine": {
+    "id": "pixi_webcodecs",
+    "version": "PixiJS 8.19.0 / WebCodecs avc1.42001f",
+    "renderer": "WebGL 2",
+    "codec": "h264",
+    "bitstreamFormat": "annexb"
+  },
+  "renderEngine": "PixiJS 8.19.0 / WebGL 2; WebCodecs H.264 Baseline Annex B",
+  "renderSurface": "canvas_renderer_cef",
+  "renderMode": "cef_osr",
+  "renderTargetId": "4EFAEF97D10D69B0E5C5941AB20D281C",
+  "rendererHostTargetId": "F4F46E003821096E3FFBEAD96486D578",
+  "rendererVisibilityState": "visible",
+  "pixiVersion": "8.19.0",
+  "webglBackend": "webgl2",
+  "rendererEncoder": {
+    "codec": "h264",
+    "config": {
+      "alpha": "discard",
+      "avc": {
+        "format": "annexb"
+      },
+      "bitrate": 2592000,
+      "bitrateMode": "variable",
+      "codec": "avc1.42001f",
+      "contentHint": "",
+      "framerate": 30,
+      "hardwareAcceleration": "prefer-hardware",
+      "height": 800,
+      "latencyMode": "realtime",
+      "width": 450
+    },
+    "hardwareAccelerationRequested": "prefer-hardware",
+    "hardwareAccelerationSelected": "non communiqué par WebCodecs"
+  },
+  "encoder": {
+    "codec": "h264",
+    "backend": "WebCodecs",
+    "profile": "avc1.42001f",
+    "bitstreamFormat": "annexb",
+    "targetBitrate": 2592000,
+    "hardwareAccelerationRequested": "prefer-hardware",
+    "hardwareAccelerationSelected": "non communiqué par WebCodecs",
+    "videoMuxMode": "copy"
+  },
+  "audioTracks": [],
+  "audioAnalysis": null,
+  "renderedVideo": {
+    "path": "C:\\Users\\kevin\\.track-content\\worktrees\\a54cd902a1e72c36\\TrackContent\\Desktop\\editing-studio\\projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa\\compositions\\0b187c76-a387-45db-8afd-a4eefb2da3e7\\previews\\fad16bc9-2b0d-44ad-89a2-21507349581a\\preview.mp4",
+    "sizeBytes": 715267,
+    "sha256": "a5b7362ab85d0d222073223cb011df54f17208128ab3595c3d115e79ada104a2",
+    "codec": "h264",
+    "pixelFormat": "yuv420p",
+    "frameRate": "30/1"
+  },
+  "rawH264": {
+    "sizeBytes": 712658,
+    "sha256": "2b778a9a4554eb5978411c3f4bfd9feb2430f8cc5ff86c2d464c9abcec9e4d00",
+    "codec": "h264",
+    "bitstreamFormat": "annexb",
+    "profile": "avc1.42001f"
+  },
+  "ffprobeVersion": "ffprobe version n8.1.2-34-g9b6c8969e0-20260731 Copyright (c) 2007-2026 the FFmpeg developers",
+  "startedAt": "2026-11-15T17:17:26.331Z",
+  "completedAt": "2026-11-15T17:18:01.611Z",
+  "status": "completed"
+}

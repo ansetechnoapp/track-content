@@ -1,0 +1,13 @@
+{
+  "composition_id": "0b187c76-a387-45db-8afd-a4eefb2da3e7",
+  "expected_revision": 7,
+  "end_us": 17000000,
+  "start_us": 8000000,
+  "frame_times_us": [
+    9500000,
+    12500000,
+    16500000
+  ],
+  "schema_version": 4,
+  "project_id": "projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa"
+}
