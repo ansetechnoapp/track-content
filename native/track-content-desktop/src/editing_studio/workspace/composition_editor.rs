@@ -12,7 +12,9 @@ use std::{
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
 use eframe::egui;
 
-use crate::editing_studio::composition::DEFAULT_TRACK_ID;
+use crate::editing_studio::composition::{
+    DEFAULT_TRACK_ID, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
+};
 use crate::editing_studio::{
     AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
     CompositionAssetKind, ImageClip, ReviewedSpeechInterval, SpeechClassificationTracks,
@@ -60,6 +62,10 @@ pub struct CompositionEditorState {
     pending_new_composition_aspect_ratio: Option<CompositionAspectRatio>,
     import_rx: Option<Receiver<AssetImportMessage>>,
     gemini_import_expected_sha256: Option<String>,
+    pending_voiceover_generation: Option<VoiceoverGenerationMetadata>,
+    pending_voiceover_replace_clip_id: Option<String>,
+    pending_voiceover_track_to_create: Option<crate::editing_studio::CompositionTrack>,
+    temporary_soloed_voiceover_clip_id: Option<String>,
     missing_asset_removal_rx: Option<Receiver<MissingAssetRemovalMessage>>,
     pending_missing_asset_removal: Option<String>,
     saving_revision: Option<u64>,
@@ -223,6 +229,9 @@ struct AssetImportMessage {
     replacement_source: Option<ReplacementSourceIdentity>,
     replacement_source_check: Option<AssetPathCheck>,
     imported_asset_fingerprint: Option<AssetPathFingerprint>,
+    voiceover_generation: Option<VoiceoverGenerationMetadata>,
+    replace_candidate_clip_id: Option<String>,
+    voiceover_track_to_create: Option<crate::editing_studio::CompositionTrack>,
     result: Result<CompositionAsset, String>,
 }
 
@@ -257,6 +266,10 @@ impl Default for CompositionEditorState {
             pending_new_composition_aspect_ratio: None,
             import_rx: None,
             gemini_import_expected_sha256: None,
+            pending_voiceover_generation: None,
+            pending_voiceover_replace_clip_id: None,
+            pending_voiceover_track_to_create: None,
+            temporary_soloed_voiceover_clip_id: None,
             missing_asset_removal_rx: None,
             pending_missing_asset_removal: None,
             saving_revision: None,
@@ -435,6 +448,279 @@ impl CompositionEditorState {
         Ok(())
     }
 
+    /// Imports generated speech directly as an editable candidate on the Voice track.
+    /// The target identity is checked both before and after the asynchronous import.
+    pub fn import_voiceover_candidate(
+        &mut self,
+        path: PathBuf,
+        expected_project_id: &str,
+        expected_composition_id: &str,
+        mut generation: VoiceoverGenerationMetadata,
+        replace_candidate_clip_id: Option<String>,
+        expected_sha256: Option<&str>,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()));
+        }
+        if self.loading || self.saving || self.media_import_pending() {
+            let error =
+                "Attends la fin du chargement, de l’enregistrement ou de l’import en cours.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+        if expected_project_id.trim().is_empty()
+            || expected_composition_id.trim().is_empty()
+            || self.project_id != expected_project_id
+        {
+            let error =
+                "Le projet attendu n’est plus le projet actif; l’import de la voix est annulé.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+        if expected_sha256
+            .is_some_and(|sha| sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            let error = "L’empreinte du rendu vocal est invalide.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+
+        let Some(composition) = self.active.as_ref() else {
+            let error = "Aucune composition active ne correspond à la voix générée.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        };
+        if composition.project_id != expected_project_id
+            || composition.composition_id != expected_composition_id
+        {
+            let error = "Le projet ou la composition a changé; l’import de la voix est annulé.";
+            self.error = Some(error.into());
+            return Err(error.into());
+        }
+        let (track_id, insert_start_us, voiceover_track_to_create) = if let Some(clip_id) =
+            &replace_candidate_clip_id
+        {
+            let Some(clip) = composition.audio_clips.iter().find(|clip| {
+                clip.clip_id == *clip_id
+                    && clip.kind == AudioClipKind::Voiceover
+                    && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                        metadata.status == VoiceoverCandidateStatus::Candidate
+                    })
+            }) else {
+                let error = "La prise candidate à régénérer n’existe plus ou a déjà été validée.";
+                self.error = Some(error.into());
+                return Err(error.into());
+            };
+            let Some(track) = composition
+                .tracks
+                .iter()
+                .find(|track| track.track_id == clip.track_id)
+            else {
+                let error = "La piste de la prise candidate n’existe plus.";
+                self.error = Some(error.into());
+                return Err(error.into());
+            };
+            if track.locked {
+                let error = "La piste de la prise candidate est verrouillée.";
+                self.error = Some(error.into());
+                return Err(error.into());
+            }
+            (clip.track_id.clone(), clip.start_us, None)
+        } else {
+            let voice_tracks = composition
+                .tracks
+                .iter()
+                .filter(|track| {
+                    let name = track.name.to_lowercase();
+                    name.contains("voix") || name.contains("voice")
+                })
+                .collect::<Vec<_>>();
+            match voice_tracks.as_slice() {
+                [] => {
+                    let mut staged = composition.clone();
+                    let Some(track_id) = staged.add_track() else {
+                        let error = "Le montage a atteint sa limite de pistes; la piste Voix ne peut pas être créée.";
+                        self.error = Some(error.into());
+                        return Err(error.into());
+                    };
+                    let Some(mut track) = staged
+                        .tracks
+                        .iter()
+                        .find(|track| track.track_id == track_id)
+                        .cloned()
+                    else {
+                        let error = "La piste Voix n’a pas pu être préparée.";
+                        self.error = Some(error.into());
+                        return Err(error.into());
+                    };
+                    track.name = "Voix".into();
+                    (track_id, self.playhead_us, Some(track))
+                }
+                [track] if !track.locked => (track.track_id.clone(), self.playhead_us, None),
+                [_] => {
+                    let error = "La piste Voix est verrouillée. Déverrouille-la pour insérer.";
+                    self.error = Some(error.into());
+                    return Err(error.into());
+                }
+                _ => {
+                    let error = "Plusieurs pistes Voix correspondent; l’import est annulé.";
+                    self.error = Some(error.into());
+                    return Err(error.into());
+                }
+            }
+        };
+
+        generation.status = VoiceoverCandidateStatus::Candidate;
+        generation.source_text = generation.source_text.trim().to_owned();
+        self.pending_voiceover_generation = Some(generation);
+        self.pending_voiceover_replace_clip_id = replace_candidate_clip_id;
+        self.pending_voiceover_track_to_create = voiceover_track_to_create;
+        self.gemini_import_expected_sha256 = expected_sha256.map(str::to_ascii_lowercase);
+        self.error = None;
+        self.start_asset_import_at(
+            path,
+            ImportIntent::Audio(AudioClipKind::Voiceover),
+            Some(insert_start_us),
+            Some(track_id),
+            false,
+            None,
+            ctx,
+        );
+        if self.import_rx.is_some() {
+            Ok(())
+        } else {
+            self.pending_voiceover_generation = None;
+            self.pending_voiceover_replace_clip_id = None;
+            self.pending_voiceover_track_to_create = None;
+            self.gemini_import_expected_sha256 = None;
+            Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| "L’import de la voix n’a pas pu démarrer.".into()))
+        }
+    }
+
+    pub fn validate_voiceover_candidate(&mut self, clip_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(clip) = self.active.as_ref().and_then(|composition| {
+            composition
+                .audio_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+        }) else {
+            return false;
+        };
+        if clip.kind != AudioClipKind::Voiceover
+            || clip
+                .voiceover_generation
+                .as_ref()
+                .is_none_or(|metadata| metadata.status != VoiceoverCandidateStatus::Candidate)
+        {
+            return false;
+        }
+        self.snapshot_undo();
+        if let Some(clip) = self.active.as_mut().and_then(|composition| {
+            composition
+                .audio_clips
+                .iter_mut()
+                .find(|clip| clip.clip_id == clip_id)
+        }) {
+            if let Some(metadata) = clip.voiceover_generation.as_mut() {
+                metadata.status = VoiceoverCandidateStatus::Validated;
+            }
+        }
+        if self.temporary_soloed_voiceover_clip_id.as_deref() == Some(clip_id) {
+            self.temporary_soloed_voiceover_clip_id = None;
+        }
+        self.selected_clip_id = Some(clip_id.to_owned());
+        self.mark_changed();
+        self.notice = Some("Voix off validée sur la timeline.".into());
+        true
+    }
+
+    pub fn toggle_temporary_voiceover_solo(&mut self, clip_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(clip) = self.active.as_ref().and_then(|composition| {
+            composition.audio_clips.iter().find(|clip| {
+                clip.clip_id == clip_id
+                    && clip.kind == AudioClipKind::Voiceover
+                    && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                        metadata.status == VoiceoverCandidateStatus::Candidate
+                    })
+            })
+        }) else {
+            return false;
+        };
+        let track_id = clip.track_id.clone();
+        let already_soloed_track = self.temporary_solo_track_id() == Some(track_id.as_str());
+        self.temporary_soloed_voiceover_clip_id =
+            (!already_soloed_track).then(|| clip_id.to_owned());
+        self.selected_clip_id = Some(clip_id.to_owned());
+        self.selected_track_id = Some(track_id);
+        self.notice = Some(if self.temporary_soloed_voiceover_clip_id.is_some() {
+            "Écoute solo de la piste Voix activée.".into()
+        } else {
+            "Écoute solo désactivée.".into()
+        });
+        true
+    }
+
+    pub fn temporary_soloed_voiceover_clip_id(&self) -> Option<&str> {
+        let clip_id = self.temporary_soloed_voiceover_clip_id.as_deref()?;
+        self.active
+            .as_ref()?
+            .audio_clips
+            .iter()
+            .find(|clip| {
+                clip.clip_id == clip_id
+                    && clip.kind == AudioClipKind::Voiceover
+                    && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                        metadata.status == VoiceoverCandidateStatus::Candidate
+                    })
+            })
+            .map(|clip| clip.clip_id.as_str())
+    }
+
+    pub fn temporary_solo_track_id(&self) -> Option<&str> {
+        let clip_id = self.temporary_soloed_voiceover_clip_id()?;
+        self.active
+            .as_ref()?
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .map(|clip| clip.track_id.as_str())
+    }
+
+    pub fn voiceover_candidate_track_is_soloed(&self, clip_id: &str) -> bool {
+        let Some(track_id) = self.active.as_ref().and_then(|composition| {
+            composition
+                .audio_clips
+                .iter()
+                .find(|clip| {
+                    clip.clip_id == clip_id
+                        && clip.kind == AudioClipKind::Voiceover
+                        && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                            metadata.status == VoiceoverCandidateStatus::Candidate
+                        })
+                })
+                .map(|clip| clip.track_id.as_str())
+        }) else {
+            return false;
+        };
+        self.temporary_solo_track_id() == Some(track_id)
+    }
+
     pub(crate) fn reject_proposal_preview_edit(&mut self) {
         self.error = Some(
             "Le preview d’une variante est en cours; l’édition du montage est temporairement désactivée."
@@ -529,6 +815,14 @@ impl CompositionEditorState {
         self.pending_missing_asset_removal = None;
         self.import_rx = None;
         self.gemini_import_expected_sha256 = None;
+        self.pending_voiceover_generation = None;
+        self.pending_voiceover_replace_clip_id = None;
+        self.pending_voiceover_track_to_create = None;
+        self.temporary_soloed_voiceover_clip_id = None;
+        self.pending_voiceover_generation = None;
+        self.pending_voiceover_replace_clip_id = None;
+        self.pending_voiceover_track_to_create = None;
+        self.temporary_soloed_voiceover_clip_id = None;
         self.saving_revision = None;
         self.undo.clear();
         self.redo.clear();
@@ -2407,6 +2701,10 @@ impl CompositionEditorState {
         } else {
             return false;
         };
+        let clears_temporary_solo = self
+            .temporary_soloed_voiceover_clip_id
+            .as_deref()
+            .is_some_and(|soloed_id| targets.iter().any(|target| target == soloed_id));
         let main_track_id = self
             .active
             .as_ref()
@@ -2437,6 +2735,9 @@ impl CompositionEditorState {
             .collect();
         let success = self.apply_edits(&edits);
         if success {
+            if clears_temporary_solo {
+                self.temporary_soloed_voiceover_clip_id = None;
+            }
             self.selected_clip_ids.clear();
             self.selected_clip_id = None;
         }
@@ -2981,6 +3282,7 @@ impl CompositionEditorState {
                 fade_in_us: 0,
                 fade_out_us: 0,
                 narration_text: String::new(),
+                voiceover_generation: None,
             }),
         }
         if let Err(error) = candidate.validate() {
@@ -4013,6 +4315,9 @@ impl CompositionEditorState {
         let composition_id = composition.composition_id.clone();
         let worker_project_id = project_id.clone();
         let worker_composition_id = composition_id.clone();
+        let voiceover_generation = self.pending_voiceover_generation.take();
+        let replace_candidate_clip_id = self.pending_voiceover_replace_clip_id.take();
+        let voiceover_track_to_create = self.pending_voiceover_track_to_create.take();
         let kind = match intent {
             ImportIntent::Image => CompositionAssetKind::Image,
             ImportIntent::Video | ImportIntent::OpenToonzAnimation => CompositionAssetKind::Video,
@@ -4046,6 +4351,9 @@ impl CompositionEditorState {
                     replacement_source,
                     replacement_source_check,
                     imported_asset_fingerprint,
+                    voiceover_generation,
+                    replace_candidate_clip_id,
+                    voiceover_track_to_create,
                     result,
                 }) {
                     if let Ok(asset) = message.result {
@@ -4131,6 +4439,9 @@ impl CompositionEditorState {
                     replacement_source,
                     replacement_source_check,
                     imported_asset_fingerprint,
+                    voiceover_generation,
+                    replace_candidate_clip_id,
+                    voiceover_track_to_create,
                     result,
                 } = message;
                 if let (Some(expected), Ok(asset)) = (&expected_gemini_sha256, &result) {
@@ -4139,7 +4450,7 @@ impl CompositionEditorState {
                             remove_imported_asset(asset);
                         }
                         self.error = Some(
-                            "Le WAV importé diffère de la narration approuvée ; insertion annulée."
+                            "Le rendu importé diffère de la génération vocale attendue ; insertion annulée."
                                 .into(),
                         );
                         ctx.request_repaint();
@@ -4191,13 +4502,60 @@ impl CompositionEditorState {
                             target_track_id.unwrap_or_else(|| DEFAULT_TRACK_ID.to_owned());
                         let requested_start_us = insert_start_us.unwrap_or(self.playhead_us);
                         let insertion = self.active.as_ref().map(|active| {
-                            build_imported_asset_composition(
-                                active,
-                                &asset,
-                                intent,
-                                &track_id,
-                                requested_start_us,
-                            )
+                            if let Some(generation) = voiceover_generation.as_ref() {
+                                if let Some(clip_id) = replace_candidate_clip_id.as_deref() {
+                                    build_replaced_voiceover_candidate(
+                                        active,
+                                        &asset,
+                                        clip_id,
+                                        generation,
+                                    )
+                                } else {
+                                    let mut insertion_base = active.clone();
+                                    let track_result =
+                                        if let Some(track) = voiceover_track_to_create.as_ref() {
+                                            if insertion_base.track_index(&track.track_id).is_some() {
+                                                Err(
+                                                    "La piste Voix préparée existe déjà; l’import est annulé."
+                                                        .to_owned(),
+                                                )
+                                            } else {
+                                                insertion_base.tracks.push(track.clone());
+                                                insertion_base.validate()
+                                            }
+                                        } else {
+                                            Ok(())
+                                        };
+                                    track_result.and_then(|()| {
+                                        build_imported_asset_composition(
+                                            &insertion_base,
+                                            &asset,
+                                            intent,
+                                            &track_id,
+                                            requested_start_us,
+                                        )
+                                    })
+                                    .map(|(mut candidate, clip_id, start_us, shifted)| {
+                                        if let Some(clip) = candidate
+                                            .audio_clips
+                                            .iter_mut()
+                                            .find(|clip| clip.clip_id == clip_id)
+                                        {
+                                            clip.narration_text = generation.source_text.clone();
+                                            clip.voiceover_generation = Some(generation.clone());
+                                        }
+                                        (candidate, clip_id, start_us, shifted)
+                                    })
+                                }
+                            } else {
+                                build_imported_asset_composition(
+                                    active,
+                                    &asset,
+                                    intent,
+                                    &track_id,
+                                    requested_start_us,
+                                )
+                            }
                         });
                         match insertion {
                             Some(Ok((candidate, selected_clip_id, inserted_start_us, shifted))) => {
@@ -4223,7 +4581,24 @@ impl CompositionEditorState {
                                 self.selected_track_id = Some(inserted_track_id);
                                 self.selected_clip_id = Some(selected_clip_id);
                                 self.mark_changed();
-                                self.notice = Some(if shifted {
+                                self.notice = Some(if replace_candidate_clip_id.is_some() {
+                                    if shifted {
+                                        format!(
+                                            "Prise régénérée et déplacée dans un intervalle libre à {:.3} s.",
+                                            inserted_start_us as f64 / 1_000_000.0
+                                        )
+                                    } else {
+                                        "Prise candidate remplacée par la nouvelle génération."
+                                            .into()
+                                    }
+                                } else if voiceover_generation.is_some() && shifted {
+                                    format!(
+                                        "Prise candidate ajoutée dans un intervalle libre à {:.3} s.",
+                                        inserted_start_us as f64 / 1_000_000.0
+                                    )
+                                } else if voiceover_generation.is_some() {
+                                    "Prise candidate ajoutée à la timeline.".into()
+                                } else if shifted {
                                     format!(
                                         "Le média a été placé dans un intervalle libre à {:.3} s sur cette piste.",
                                         inserted_start_us as f64 / 1_000_000.0
@@ -4264,6 +4639,8 @@ impl CompositionEditorState {
             Err(TryRecvError::Disconnected) => {
                 self.import_rx = None;
                 self.gemini_import_expected_sha256 = None;
+                self.pending_voiceover_generation = None;
+                self.pending_voiceover_replace_clip_id = None;
                 self.error = Some("L’import du média s’est interrompu.".into());
                 ctx.request_repaint();
             }
@@ -4288,6 +4665,10 @@ impl CompositionEditorState {
         self.timeline_drag = None;
         self.timeline_drag_history = None;
         self.pending_missing_asset_removal = None;
+        self.pending_voiceover_generation = None;
+        self.pending_voiceover_replace_clip_id = None;
+        self.pending_voiceover_track_to_create = None;
+        self.temporary_soloed_voiceover_clip_id = None;
         self.cancel_track_rename();
         self.active = composition;
         self.selected_clip_id = None;
@@ -5411,13 +5792,24 @@ fn build_imported_asset_composition(
     } else {
         bounded_request
     };
-    let Some(start_us) = nearest_track_insert_start(
-        &candidate,
-        &insertion_track_id,
-        normalized_request,
-        duration_us,
-        intent.is_video(),
-    ) else {
+    let start_us = if matches!(intent, ImportIntent::Audio(AudioClipKind::Voiceover)) {
+        nearest_voiceover_candidate_start(
+            &candidate,
+            &insertion_track_id,
+            normalized_request,
+            duration_us,
+            None,
+        )
+    } else {
+        nearest_track_insert_start(
+            &candidate,
+            &insertion_track_id,
+            normalized_request,
+            duration_us,
+            intent.is_video(),
+        )
+    };
+    let Some(start_us) = start_us else {
         return Err(
             "Aucun intervalle libre sur cette piste ne peut accueillir le média dans les six heures autorisées.".into(),
         );
@@ -5471,11 +5863,158 @@ fn build_imported_asset_composition(
             fade_in_us: 0,
             fade_out_us: 0,
             narration_text: String::new(),
+            voiceover_generation: None,
         }),
     }
     candidate.validate()?;
 
     Ok((candidate, clip_id, start_us, start_us != normalized_request))
+}
+
+fn build_replaced_voiceover_candidate(
+    composition: &Composition,
+    asset: &CompositionAsset,
+    clip_id: &str,
+    generation: &VoiceoverGenerationMetadata,
+) -> Result<(Composition, String, i64, bool), String> {
+    use crate::editing_studio::composition::MAX_COMPOSITION_DURATION_US;
+
+    if asset.duration_us <= 0 || asset.duration_us > MAX_COMPOSITION_DURATION_US {
+        return Err("La durée de la nouvelle voix dépasse les six heures autorisées.".into());
+    }
+    let Some(original) = composition
+        .audio_clips
+        .iter()
+        .find(|clip| clip.clip_id == clip_id)
+    else {
+        return Err("La prise candidate à régénérer n’existe plus.".into());
+    };
+    if original.kind != AudioClipKind::Voiceover
+        || original
+            .voiceover_generation
+            .as_ref()
+            .is_none_or(|metadata| metadata.status != VoiceoverCandidateStatus::Candidate)
+    {
+        return Err("La prise a été validée ou n’est plus une voix off candidate.".into());
+    }
+    if composition.track_index(&original.track_id).is_none() {
+        return Err("La piste Voix n’existe plus; la régénération est annulée.".into());
+    }
+    if composition.track_is_locked(&original.track_id) {
+        return Err("La piste Voix est verrouillée; la régénération est annulée.".into());
+    }
+
+    let requested_start_us =
+        composition.effective_audio_clip_start_us(&original.clip_id, original.start_us);
+    let duration_us = asset.duration_us;
+    let Some(start_us) = nearest_voiceover_candidate_start(
+        composition,
+        &original.track_id,
+        requested_start_us,
+        duration_us,
+        Some(clip_id),
+    ) else {
+        return Err(
+            "Aucun intervalle libre sur la piste Voix ne peut accueillir la nouvelle prise.".into(),
+        );
+    };
+    let mut candidate = composition.clone();
+    candidate.assets.push(asset.clone());
+    if start_us != requested_start_us {
+        let shift_us = start_us.saturating_sub(requested_start_us);
+        if let Some(anchor) = candidate
+            .text_audio
+            .audio
+            .iter_mut()
+            .find(|treatment| treatment.clip_id == clip_id)
+            .and_then(|treatment| treatment.anchor.as_mut())
+        {
+            anchor.offset_us = anchor.offset_us.saturating_add(shift_us);
+        }
+    }
+    let Some(replaced) = candidate
+        .audio_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    else {
+        return Err("La prise candidate a disparu pendant la régénération.".into());
+    };
+    replaced.asset_id = asset.asset_id.clone();
+    replaced.start_us = start_us;
+    replaced.source_in_us = 0;
+    replaced.duration_us = duration_us;
+    replaced.fade_in_us = replaced.fade_in_us.min(duration_us);
+    replaced.fade_out_us = replaced.fade_out_us.min(duration_us);
+    replaced.narration_text = generation.source_text.clone();
+    replaced.voiceover_generation = Some(generation.clone());
+    candidate.validate()?;
+    Ok((
+        candidate,
+        clip_id.to_owned(),
+        start_us,
+        start_us != requested_start_us,
+    ))
+}
+
+fn nearest_voiceover_candidate_start(
+    composition: &Composition,
+    track_id: &str,
+    requested_us: i64,
+    duration_us: i64,
+    excluded_clip_id: Option<&str>,
+) -> Option<i64> {
+    let mut blockers = Vec::new();
+    blockers.extend(
+        composition
+            .audio_clips
+            .iter()
+            .filter(|clip| {
+                Some(clip.clip_id.as_str()) != excluded_clip_id
+                    && (clip.track_id == track_id || clip.kind == AudioClipKind::Voiceover)
+            })
+            .map(|clip| {
+                let start_us =
+                    composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+                (start_us, start_us.saturating_add(clip.duration_us))
+            }),
+    );
+    blockers.extend(
+        composition
+            .video_clips
+            .iter()
+            .filter(|clip| clip.track_id == track_id)
+            .map(|clip| {
+                (
+                    clip.start_us,
+                    clip.start_us.saturating_add(clip.duration_us),
+                )
+            }),
+    );
+    blockers.extend(
+        composition
+            .image_clips
+            .iter()
+            .filter(|clip| clip.track_id == track_id)
+            .map(|clip| {
+                (
+                    clip.start_us,
+                    clip.start_us.saturating_add(clip.duration_us),
+                )
+            }),
+    );
+    blockers.extend(
+        composition
+            .text_clips
+            .iter()
+            .filter(|clip| clip.track_id == track_id)
+            .map(|clip| {
+                (
+                    clip.start_us,
+                    clip.start_us.saturating_add(clip.duration_us),
+                )
+            }),
+    );
+    nearest_unblocked_start(&blockers, requested_us, duration_us)
 }
 
 fn remove_imported_asset(asset: CompositionAsset) {
@@ -6061,6 +6600,7 @@ mod tests {
             fade_in_us: 0,
             fade_out_us: 0,
             narration_text: String::new(),
+            voiceover_generation: None,
         });
         let mut editor = CompositionEditorState::default();
         editor.active = Some(composition);
@@ -6484,6 +7024,9 @@ mod tests {
                     replacement_source: None,
                     replacement_source_check: None,
                     imported_asset_fingerprint: None,
+                    voiceover_generation: None,
+                    replace_candidate_clip_id: None,
+                    voiceover_track_to_create: None,
                     result: Ok(asset),
                 })
                 .is_ok()
@@ -6683,6 +7226,7 @@ mod tests {
             fade_in_us: 0,
             fade_out_us: 0,
             narration_text: String::new(),
+            voiceover_generation: None,
         };
         let (start_us, source_in_us, duration_us) =
             (clip.start_us, clip.source_in_us, clip.duration_us);
@@ -6717,6 +7261,7 @@ mod tests {
             fade_in_us: 0,
             fade_out_us: 0,
             narration_text: String::new(),
+            voiceover_generation: None,
         };
         let (start_us, source_in_us, duration_us) =
             (clip.start_us, clip.source_in_us, clip.duration_us);
@@ -7192,6 +7737,7 @@ mod tests {
             fade_in_us: 0,
             fade_out_us: 0,
             narration_text: String::new(),
+            voiceover_generation: None,
         };
 
         apply_timeline_change(
@@ -7812,5 +8358,298 @@ mod tests {
             composition, before,
             "l'échec ne doit ni supprimer ni régénérer l'audio"
         );
+    }
+
+    #[test]
+    fn voiceover_candidate_validation_is_undoable_and_clears_its_solo() {
+        let mut composition = Composition::blank("candidate-project", "Voix off");
+        composition.assets.push(CompositionAsset {
+            asset_id: "candidate-asset".into(),
+            kind: CompositionAssetKind::Audio,
+            name: "candidate.wav".into(),
+            path: "C:/fixture/candidate.wav".into(),
+            sha256: "a".repeat(64),
+            duration_us: 2_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        composition.audio_clips.push(AudioClip {
+            clip_id: "candidate-clip".into(),
+            asset_id: "candidate-asset".into(),
+            track_id: DEFAULT_TRACK_ID.into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: "Texte de la prise".into(),
+            voiceover_generation: Some(VoiceoverGenerationMetadata {
+                status: VoiceoverCandidateStatus::Candidate,
+                provider: crate::editing_studio::VoiceoverProvider::EdgeTts,
+                source_text: "Texte de la prise".into(),
+                voice: "fr-FR-DeniseNeural".into(),
+                language: "fr".into(),
+                take: 1,
+                generation_id: "edge-take-1".into(),
+                settings: serde_json::json!({}),
+            }),
+        });
+        let mut other_candidate = composition.audio_clips[0].clone();
+        other_candidate.clip_id = "candidate-clip-2".into();
+        other_candidate.start_us = 2_000_000;
+        composition.audio_clips.push(other_candidate);
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+
+        assert!(editor.toggle_temporary_voiceover_solo("candidate-clip"));
+        assert_eq!(editor.temporary_solo_track_id(), Some(DEFAULT_TRACK_ID));
+        assert!(editor.toggle_temporary_voiceover_solo("candidate-clip-2"));
+        assert_eq!(editor.temporary_solo_track_id(), None);
+        assert!(editor.toggle_temporary_voiceover_solo("candidate-clip"));
+        assert!(editor.validate_voiceover_candidate("candidate-clip"));
+        assert_eq!(editor.temporary_solo_track_id(), None);
+        assert_eq!(
+            editor.active.as_ref().unwrap().audio_clips[0]
+                .voiceover_generation
+                .as_ref()
+                .unwrap()
+                .status,
+            VoiceoverCandidateStatus::Validated
+        );
+
+        editor.undo();
+        assert_eq!(
+            editor.active.as_ref().unwrap().audio_clips[0]
+                .voiceover_generation
+                .as_ref()
+                .unwrap()
+                .status,
+            VoiceoverCandidateStatus::Candidate
+        );
+
+        assert!(editor.toggle_temporary_voiceover_solo("candidate-clip"));
+        editor.select_clip(Some("candidate-clip".into()));
+        assert!(editor.remove_selected());
+        assert_eq!(editor.temporary_solo_track_id(), None);
+        editor.undo();
+        assert_eq!(editor.temporary_solo_track_id(), None);
+        assert_eq!(
+            editor.active.as_ref().unwrap().audio_clips[0]
+                .voiceover_generation
+                .as_ref()
+                .unwrap()
+                .status,
+            VoiceoverCandidateStatus::Candidate
+        );
+    }
+
+    #[test]
+    fn candidate_collision_search_uses_effective_anchored_audio_position() {
+        let mut composition = Composition::blank("anchor-project", "Voix ancrée");
+        composition.audio_clips.push(AudioClip {
+            clip_id: "anchored-voice".into(),
+            asset_id: "anchored-asset".into(),
+            track_id: "voice-track".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 4_000_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: "Voix déjà ancrée".into(),
+            voiceover_generation: None,
+        });
+        composition
+            .text_audio
+            .audio
+            .push(crate::editing_studio::AudioTreatment {
+                clip_id: "anchored-voice".into(),
+                envelope: Vec::new(),
+                anchor: Some(crate::editing_studio::AudioAnchor {
+                    kind: crate::editing_studio::AudioAnchorKind::Time,
+                    passage_id: None,
+                    token_id: None,
+                    event: None,
+                    time_us: Some(5_000_000),
+                    offset_us: 0,
+                }),
+                ducking: None,
+                muted: false,
+                solo: false,
+                locked: false,
+            });
+
+        let start_us = nearest_voiceover_candidate_start(
+            &composition,
+            "new-voice-track",
+            6_000_000,
+            2_000_000,
+            None,
+        )
+        .expect("un intervalle doit rester disponible");
+
+        assert!(start_us + 2_000_000 <= 5_000_000 || start_us >= 9_000_000);
+    }
+
+    #[test]
+    fn generated_candidate_moves_after_existing_voiceover_on_another_track() {
+        let mut composition = Composition::blank("collision-project", "Marché");
+        composition.audio_clips.push(AudioClip {
+            clip_id: "existing-voice".into(),
+            asset_id: "existing-voice-asset".into(),
+            track_id: "existing-voice-track".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 6_000_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: "Voix déjà présente".into(),
+            voiceover_generation: None,
+        });
+
+        let start_us = nearest_voiceover_candidate_start(
+            &composition,
+            "new-voice-track",
+            1_275_000,
+            8_280_000,
+            None,
+        )
+        .expect("la prise doit se décaler après la voix existante");
+
+        assert_eq!(start_us, 6_000_000);
+    }
+
+    #[test]
+    fn regeneration_shifts_an_anchored_candidate_when_the_new_take_would_overlap() {
+        let mut composition = Composition::blank("anchor-project", "Voix ancrée");
+        for (asset_id, name, duration_us, checksum) in [
+            ("candidate-audio", "candidate.wav", 2_000_000, 'b'),
+            ("blocking-audio", "blocking.wav", 4_000_000, 'c'),
+        ] {
+            composition.assets.push(CompositionAsset {
+                asset_id: asset_id.into(),
+                kind: CompositionAssetKind::Audio,
+                name: name.into(),
+                path: format!("C:/fixture/{name}"),
+                sha256: checksum.to_string().repeat(64),
+                duration_us,
+                width: 0,
+                height: 0,
+                fps_num: 0,
+                fps_den: 1,
+                waveform_path: None,
+            });
+        }
+        let candidate_metadata = VoiceoverGenerationMetadata {
+            status: VoiceoverCandidateStatus::Candidate,
+            provider: crate::editing_studio::VoiceoverProvider::EdgeTts,
+            source_text: "Prise actuelle".into(),
+            voice: "fr-FR-DeniseNeural".into(),
+            language: "fr".into(),
+            take: 1,
+            generation_id: "edge-take-1".into(),
+            settings: serde_json::json!({}),
+        };
+        composition.audio_clips.extend([
+            AudioClip {
+                clip_id: "candidate".into(),
+                asset_id: "candidate-audio".into(),
+                track_id: DEFAULT_TRACK_ID.into(),
+                kind: AudioClipKind::Voiceover,
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 2_000_000,
+                gain: 1.0,
+                fade_in_us: 0,
+                fade_out_us: 0,
+                narration_text: "Prise actuelle".into(),
+                voiceover_generation: Some(candidate_metadata),
+            },
+            AudioClip {
+                clip_id: "blocker".into(),
+                asset_id: "blocking-audio".into(),
+                track_id: DEFAULT_TRACK_ID.into(),
+                kind: AudioClipKind::Voiceover,
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 4_000_000,
+                gain: 1.0,
+                fade_in_us: 0,
+                fade_out_us: 0,
+                narration_text: "Voix voisine".into(),
+                voiceover_generation: None,
+            },
+        ]);
+        for (clip_id, time_us) in [("candidate", 5_000_000), ("blocker", 8_000_000)] {
+            composition
+                .text_audio
+                .audio
+                .push(crate::editing_studio::AudioTreatment {
+                    clip_id: clip_id.into(),
+                    envelope: Vec::new(),
+                    anchor: Some(crate::editing_studio::AudioAnchor {
+                        kind: crate::editing_studio::AudioAnchorKind::Time,
+                        passage_id: None,
+                        token_id: None,
+                        event: None,
+                        time_us: Some(time_us),
+                        offset_us: 0,
+                    }),
+                    ducking: None,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                });
+        }
+        let regenerated_asset = CompositionAsset {
+            asset_id: "regenerated-audio".into(),
+            kind: CompositionAssetKind::Audio,
+            name: "regenerated.wav".into(),
+            path: "C:/fixture/regenerated.wav".into(),
+            sha256: "d".repeat(64),
+            duration_us: 4_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let regenerated_metadata = VoiceoverGenerationMetadata {
+            status: VoiceoverCandidateStatus::Candidate,
+            provider: crate::editing_studio::VoiceoverProvider::EdgeTts,
+            source_text: "Prise régénérée".into(),
+            voice: "fr-FR-DeniseNeural".into(),
+            language: "fr".into(),
+            take: 2,
+            generation_id: "edge-take-2".into(),
+            settings: serde_json::json!({}),
+        };
+
+        let (regenerated, candidate_id, start_us, shifted) = build_replaced_voiceover_candidate(
+            &composition,
+            &regenerated_asset,
+            "candidate",
+            &regenerated_metadata,
+        )
+        .expect("la régénération doit trouver un placement libre");
+        assert!(shifted);
+        assert_eq!(start_us, 4_000_000);
+        let regenerated_clip = regenerated
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == candidate_id)
+            .unwrap();
+        let effective_start_us = regenerated
+            .effective_audio_clip_start_us(&regenerated_clip.clip_id, regenerated_clip.start_us);
+        assert_eq!(effective_start_us, start_us);
+        assert!(effective_start_us + regenerated_clip.duration_us <= 8_000_000);
     }
 }

@@ -44,6 +44,7 @@ pub use composition::{
     CompositionAssetKind, CompositionClipEffect, CompositionClipEffectKind,
     CompositionRenderEngine, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
     MAX_COMPOSITION_TRACKS, MediaFitMode, TextAlignment, TextClip, TimelineMarker, VideoClip,
+    VoiceoverCandidateStatus, VoiceoverGenerationMetadata, VoiceoverProvider,
     composition_canvas_size, composition_frame_rate, import_composition_asset, parse_color,
     scale_video_time_us, validate_video_playback_rate,
 };

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createTtsBatchReceipt, createVoiceTtsReport, createVoiceTtsResult, generateTtsBatch, normalizeTtsBatchRequest, normalizeTtsPayload, normalizeTtsRequest } from "../tools/native-tts-runner.mjs";
+import { createTtsBatchReceipt, createVoiceTtsReport, createVoiceTtsResult, generateTtsBatch, isCompatibleEdgeTtsVersion, normalizeTtsBatchRequest, normalizeTtsPayload, normalizeTtsRequest } from "../tools/native-tts-runner.mjs";
 import { getAgentScript, resolveAgentCommand, validateAgentScriptInputs } from "../tools/agent-script-registry.mjs";
 import { startAgentScript } from "../tools/agent-script-runner.mjs";
 
@@ -48,6 +48,13 @@ const validBatch = (overrides = {}) => ({
     settings,
   })),
   ...overrides,
+});
+
+test("Edge TTS preflight requires the version that supports the current Microsoft handshake", () => {
+  assert.equal(isCompatibleEdgeTtsVersion("edge-tts 7.3.0"), true);
+  assert.equal(isCompatibleEdgeTtsVersion("edge-tts 7.3.1"), true);
+  assert.equal(isCompatibleEdgeTtsVersion("edge-tts 7.2.8"), false);
+  assert.equal(isCompatibleEdgeTtsVersion("edge-tts unavailable"), false);
 });
 
 test("native Edge TTS requests resolve a declared voice and preserve bounded settings", () => {
@@ -156,6 +163,21 @@ test("batch generation removes earlier output folders if a later profile fails",
 test("full narration requests must carry a Desktop audition reference", () => {
   assert.throws(() => normalizeTtsRequest(validRequest({ approved_audition_request_id: undefined })), /référencer une audition validée/);
   assert.throws(() => normalizeTtsRequest(validRequest({ approved_audition_request_id: "bad-id" })), /référencer une audition validée/);
+});
+
+test("direct candidate narration is explicit and can skip the audition approval gate", () => {
+  const candidate = normalizeTtsRequest(validRequest({
+    approved_audition_request_id: undefined,
+    candidate_mode: true,
+  }));
+  assert.equal(candidate.candidate_mode, true);
+  assert.equal(candidate.approved_audition_request_id, null);
+  assert.throws(() => normalizeTtsRequest(validRequest({
+    purpose: "audition",
+    approved_audition_request_id: undefined,
+    candidate_mode: true,
+  })), /réservé aux narrations candidates/);
+  assert.throws(() => normalizeTtsRequest(validRequest({ candidate_mode: "true" })), /booléen/);
 });
 
 test("native Edge TTS requests reject unknown fields, forbidden voices, and project mismatch", () => {

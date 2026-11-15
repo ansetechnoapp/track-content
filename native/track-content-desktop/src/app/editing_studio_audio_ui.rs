@@ -20,12 +20,13 @@ mod voice_generator_modal;
 mod widgets;
 
 use super::{app_state::EditingStudioUiState, editing_studio_composition_ui, egui, panel_resize};
-use crate::editing_studio::Workspace as StudioWorkspace;
+use crate::editing_studio::{AudioClipKind, Workspace as StudioWorkspace};
 
 use super::editing_studio_theme::*;
 
 pub(super) use gemini_generation::GeminiPanelState;
 use inspector::audio_inspector_panel;
+pub(super) use inspector::voiceover_candidate_actions;
 pub(super) use project_results::ProjectAudioResultsState;
 use sources::audio_sources_panel;
 use timeline::audio_timeline_panel;
@@ -56,6 +57,7 @@ pub(super) fn open_audio_voice_generator(
     editor_ui: &mut EditingStudioUiState,
     provider: AudioVoiceGeneratorProvider,
 ) {
+    editor_ui.audio_tts_candidate_replace_clip_id = None;
     voice_generator_modal::open(ctx, editor_ui, provider);
 }
 
@@ -65,6 +67,160 @@ pub(super) fn open_tts_generation_modal(ctx: &egui::Context, editor_ui: &mut Edi
 
 pub(super) fn close_audio_voice_generator(editor_ui: &mut EditingStudioUiState) {
     voice_generator_modal::close(editor_ui);
+}
+
+pub(super) fn render_audio_voice_generator(
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    studio_bounds: egui::Rect,
+) {
+    if editor_ui.audio_voice_generator.open {
+        voice_generator_modal::render(ctx, workspace, editor_ui, studio_bounds);
+    }
+}
+
+pub(super) fn start_voiceover_regeneration(
+    workspace: &StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    clip_id: &str,
+    ctx: &egui::Context,
+) {
+    let Some(clip) = workspace
+        .composition
+        .active
+        .as_ref()
+        .and_then(|composition| {
+            composition.audio_clips.iter().find(|clip| {
+                clip.clip_id == clip_id
+                    && clip.kind == crate::editing_studio::AudioClipKind::Voiceover
+                    && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                        metadata.status
+                            == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                    })
+            })
+        })
+        .cloned()
+    else {
+        return;
+    };
+    let Some(metadata) = clip.voiceover_generation.clone() else {
+        return;
+    };
+    let target_composition_id = workspace
+        .composition
+        .active
+        .as_ref()
+        .filter(|composition| composition.project_id == workspace.project_id)
+        .map(|composition| composition.composition_id.clone());
+    let Some(target_composition_id) = target_composition_id else {
+        editor_ui.audio_tts_error = Some("Le montage de cette prise n’est plus actif.".into());
+        return;
+    };
+    let candidate_draft = editor_ui
+        .voiceover_candidate_drafts
+        .get(&clip.clip_id)
+        .filter(|draft| draft.generation_id == metadata.generation_id);
+    let source_text = candidate_draft.map_or_else(
+        || metadata.source_text.clone(),
+        |draft| draft.source_text.clone(),
+    );
+    let edge_rate = candidate_draft.map(|draft| draft.edge_rate);
+    if matches!(
+        editor_ui.audio_tts_status,
+        super::app_state::AudioTtsStatus::Preflight | super::app_state::AudioTtsStatus::Generating
+    ) || gemini_voiceover_is_busy(editor_ui)
+        || workspace.composition.media_import_pending()
+    {
+        editor_ui.audio_tts_error = Some("Une synthèse vocale est déjà en cours.".into());
+        return;
+    }
+    editor_ui.audio_tts_candidate_mode = true;
+    editor_ui.audio_tts_candidate_replace_clip_id = Some(clip.clip_id.clone());
+    editor_ui.audio_tts_project_result = None;
+    editor_ui.audio_tts_project_id = workspace.project_id.clone();
+    editor_ui.audio_tts_composition_id = target_composition_id;
+    editor_ui.audio_tts_result_path = None;
+    editor_ui.audio_tts_result_text = None;
+    editor_ui.audio_tts_result_request_id = None;
+    editor_ui.audio_tts_result_approved = false;
+    editor_ui.audio_tts_insert_requested = false;
+    editor_ui.audio_tts_status = super::app_state::AudioTtsStatus::Idle;
+    editor_ui.audio_tts_error = None;
+    editor_ui.audio_tts_notice = None;
+
+    match metadata.provider {
+        crate::editing_studio::VoiceoverProvider::EdgeTts => {
+            editor_ui.audio_tts_text = source_text.clone();
+            editor_ui.audio_tts_voice = metadata.voice.clone();
+            if !metadata.language.trim().is_empty() {
+                editor_ui.audio_tts_language = metadata.language.clone();
+            }
+            if let Some(profile) = metadata
+                .settings
+                .get("profile")
+                .and_then(serde_json::Value::as_str)
+            {
+                editor_ui.audio_tts_profile = profile.to_owned();
+            }
+            if let Some(values) = metadata
+                .settings
+                .get("values")
+                .and_then(serde_json::Value::as_object)
+            {
+                editor_ui.audio_tts_settings = values
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        value.as_i64().map(|value| (key.clone(), value as i32))
+                    })
+                    .collect();
+            }
+            if let Some(edge_rate) = edge_rate {
+                editor_ui
+                    .audio_tts_settings
+                    .insert("rate".to_owned(), edge_rate);
+            }
+            voice_generator_modal::open(ctx, editor_ui, AudioVoiceGeneratorProvider::EdgeTts);
+        }
+        crate::editing_studio::VoiceoverProvider::Gemini => {
+            let state = &mut editor_ui.gemini_voiceover;
+            *state = Default::default();
+            state.text = source_text;
+            state.voice = metadata.voice.clone();
+            state.project_id = workspace.project_id.clone();
+            state.composition_id = workspace
+                .composition
+                .active
+                .as_ref()
+                .map_or_else(String::new, |composition| {
+                    composition.composition_id.clone()
+                });
+            if let Some(value) = metadata
+                .settings
+                .get("style")
+                .and_then(serde_json::Value::as_str)
+            {
+                state.style = value.to_owned();
+            }
+            if let Some(value) = metadata
+                .settings
+                .get("model")
+                .and_then(serde_json::Value::as_str)
+            {
+                state.model = value.to_owned();
+            }
+            if let Some(value) = metadata
+                .settings
+                .get("maxCharsPerChunk")
+                .and_then(serde_json::Value::as_u64)
+            {
+                state.max_chars_per_chunk = value as usize;
+            }
+            state.authorization = "demande-explicite".into();
+            editor_ui.gemini_voiceover_ui = Default::default();
+            voice_generator_modal::open(ctx, editor_ui, AudioVoiceGeneratorProvider::Gemini);
+        }
+    }
 }
 
 pub(super) fn gemini_voiceover_is_busy(editor_ui: &EditingStudioUiState) -> bool {
@@ -116,6 +272,8 @@ pub(super) fn audio_workbench_ui(
     project_title: &str,
     studio_bounds: egui::Rect,
 ) -> Option<egui::Rect> {
+    handle_audio_workbench_shortcuts(ctx, workspace);
+
     if editor_ui.text_audio_ui_project_id != workspace.project_id {
         editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
         editor_ui.text_audio_compact_panel = None;
@@ -256,6 +414,82 @@ pub(super) fn audio_workbench_ui(
         audio_workbench_compact(ui, ctx, workspace, editor_ui, project_title, studio_bounds)
     } else {
         audio_workbench_full(ui, ctx, workspace, editor_ui, project_title, studio_bounds)
+    }
+}
+
+fn handle_audio_workbench_shortcuts(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
+    if ctx.wants_keyboard_input() {
+        return;
+    }
+
+    let (undo, redo, space, validate, reject) = ctx.input(|input| {
+        (
+            input.modifiers.command && input.key_pressed(egui::Key::Z) && !input.modifiers.shift,
+            input.modifiers.command
+                && (input.key_pressed(egui::Key::Y)
+                    || (input.key_pressed(egui::Key::Z) && input.modifiers.shift)),
+            input.key_pressed(egui::Key::Space),
+            input.key_pressed(egui::Key::Enter),
+            input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace),
+        )
+    });
+
+    if undo {
+        workspace.composition.undo();
+        ctx.request_repaint();
+        return;
+    }
+    if redo {
+        workspace.composition.redo();
+        ctx.request_repaint();
+        return;
+    }
+
+    let Some(clip_id) = workspace.composition.selected_clip_id.clone() else {
+        return;
+    };
+    let is_candidate = workspace
+        .composition
+        .active
+        .as_ref()
+        .and_then(|composition| {
+            composition
+                .audio_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+        })
+        .is_some_and(|clip| {
+            clip.kind == AudioClipKind::Voiceover
+                && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                    metadata.status == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                })
+        });
+    if !is_candidate {
+        return;
+    }
+
+    if validate {
+        workspace.composition.validate_voiceover_candidate(&clip_id);
+    } else if reject {
+        workspace.composition.select_clip(Some(clip_id));
+        workspace.composition.remove_selected();
+    } else if space {
+        workspace.is_playing = !workspace.is_playing;
+    } else {
+        return;
+    }
+    ctx.request_repaint();
+}
+
+fn native_preview_rect(
+    editor_ui: &EditingStudioUiState,
+    preview_rect: Option<egui::Rect>,
+) -> Option<egui::Rect> {
+    // The reader is a native child window and can paint above egui modals.
+    if editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_voice_generator.open {
+        None
+    } else {
+        preview_rect
     }
 }
 
@@ -461,12 +695,10 @@ fn audio_workbench_full(
     if editor_ui.audio_skill_guide_open.is_some() {
         super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
     }
-    let modal_open =
-        editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_voice_generator.open;
     if editor_ui.audio_voice_generator.open {
         voice_generator_modal::render(ctx, workspace, editor_ui, studio_bounds);
     }
-    if modal_open { None } else { preview_rect }
+    native_preview_rect(editor_ui, preview_rect)
 }
 
 fn audio_workbench_compact(
@@ -597,10 +829,26 @@ fn audio_workbench_compact(
     if editor_ui.audio_skill_guide_open.is_some() {
         super::editing_studio_skills_ui::audio_skill_guide_modal(ui, ctx, workspace, editor_ui);
     }
-    let modal_open =
-        editor_ui.audio_skill_guide_open.is_some() || editor_ui.audio_voice_generator.open;
     if editor_ui.audio_voice_generator.open {
         voice_generator_modal::render(ctx, workspace, editor_ui, studio_bounds);
     }
-    if modal_open { None } else { preview_rect }
+    native_preview_rect(editor_ui, preview_rect)
+}
+
+#[cfg(test)]
+mod native_preview_tests {
+    use super::*;
+
+    #[test]
+    fn tts_modal_suppresses_the_native_preview_rect() {
+        let mut editor_ui = EditingStudioUiState::default();
+        let preview_rect = Some(egui::Rect::from_min_size(
+            egui::pos2(12.0, 34.0),
+            egui::vec2(640.0, 360.0),
+        ));
+
+        assert_eq!(native_preview_rect(&editor_ui, preview_rect), preview_rect);
+        editor_ui.audio_voice_generator.open = true;
+        assert_eq!(native_preview_rect(&editor_ui, preview_rect), None);
+    }
 }

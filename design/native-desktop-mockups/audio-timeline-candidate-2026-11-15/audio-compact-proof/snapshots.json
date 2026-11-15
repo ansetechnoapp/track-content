@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content-audio-timeline\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 720
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic natif — fixture synthétique",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "abdc06d2115f65025db1a5ac19988edbd4e2dbefc7855400d0f69df03ed38d0d",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-WkTmNL",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic selected Edge TTS candidate with provenance and waveform on the Voice track; no generated or user media",
+  "studioFixture": "audio-candidate",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-audio-compact",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content-audio-timeline\\design\\native-desktop-mockups\\audio-timeline-candidate-2026-11-15\\audio-compact-proof\\editing-studio-audio-compact.png",
+      "sha256": "bf85f1c74063c4d825c66b285a729f365c7317ecbac33b82faa58fb2923947f3",
+      "width": 1280,
+      "height": 720
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

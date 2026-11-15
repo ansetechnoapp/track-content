@@ -663,11 +663,64 @@ impl TrackContentApp {
     }
 
     fn handle_studio_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.workspaces.editing_studio_ui.audio_voice_generator.open
-            || self.workspaces.panel.terminal.has_focus()
+        if self.workspaces.panel.terminal.has_focus()
             || ctx.memory(|memory| memory.focused().is_some())
         {
             return;
+        }
+        let candidate_id = self
+            .workspaces
+            .editing_studio
+            .composition
+            .selected_clip_id
+            .as_deref()
+            .and_then(|selected_id| {
+                self.workspaces
+                    .editing_studio
+                    .composition
+                    .active
+                    .as_ref()?
+                    .audio_clips
+                    .iter()
+                    .find(|clip| {
+                        clip.clip_id == selected_id
+                            && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                                metadata.status
+                                    == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                            })
+                    })
+                    .map(|clip| clip.clip_id.clone())
+            });
+        if let Some(candidate_id) = candidate_id {
+            let action = ctx.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                    Some(true)
+                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                    || input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+                {
+                    Some(false)
+                } else {
+                    None
+                }
+            });
+            match action {
+                Some(true) => {
+                    self.workspaces
+                        .editing_studio
+                        .composition
+                        .validate_voiceover_candidate(&candidate_id);
+                    ctx.request_repaint();
+                    return;
+                }
+                Some(false) => {
+                    let composition = &mut self.workspaces.editing_studio.composition;
+                    composition.select_clip(Some(candidate_id));
+                    composition.remove_selected();
+                    ctx.request_repaint();
+                    return;
+                }
+                None => {}
+            }
         }
         let mut action = None;
         ctx.input_mut(|input| {
@@ -760,8 +813,19 @@ impl TrackContentApp {
                 return;
             }
             let project_id = self.shell.project_id.clone();
-            let (request_project_id, purpose, text, language, voice, profile, settings) = {
+            let (
+                request_project_id,
+                purpose,
+                text,
+                language,
+                voice,
+                profile,
+                settings,
+                candidate_mode,
+            ) = {
                 let editor = &self.workspaces.editing_studio_ui;
+                let candidate_mode =
+                    editor.audio_tts_candidate_mode && editor.audio_tts_project_result.is_none();
                 (
                     editor.audio_tts_project_id.clone(),
                     editor.audio_tts_purpose.clone(),
@@ -770,6 +834,7 @@ impl TrackContentApp {
                     editor.audio_tts_voice.clone(),
                     editor.audio_tts_profile.clone(),
                     super::editing_studio_audio_ui::effective_tts_settings(editor),
+                    candidate_mode,
                 )
             };
             if project_id != request_project_id {
@@ -807,6 +872,7 @@ impl TrackContentApp {
                 .audio_tts_approved_voice
                 .as_ref();
             if purpose == "narration"
+                && !candidate_mode
                 && !approved_voice.is_some_and(|approval| {
                     approval.matches(&project_id, &voice, &language, &profile, &settings)
                         && self.voice.tts_approved_audition_request_id.as_deref()
@@ -862,7 +928,7 @@ impl TrackContentApp {
                 self.voice.tts_approved_audition_request_id = None;
                 self.workspaces.editing_studio_ui.audio_tts_approved_voice = None;
             }
-            self.prepare_voice_tts_request();
+            self.prepare_voice_tts_request(candidate_mode && purpose == "narration");
             if let Some(err) = self.voice.tts_error.clone() {
                 let editor = &mut self.workspaces.editing_studio_ui;
                 editor.audio_tts_status = AudioTtsStatus::Error;
@@ -1044,7 +1110,7 @@ impl TrackContentApp {
         }
 
         if std::mem::take(&mut self.workspaces.editing_studio_ui.audio_tts_insert_requested) {
-            self.insert_audio_tts_into_timeline();
+            self.insert_audio_tts_into_timeline(ctx);
         }
 
         let editor_status = self.workspaces.editing_studio_ui.audio_tts_status.clone();
@@ -2161,14 +2227,25 @@ impl TrackContentApp {
                     editor.audio_tts_status = AudioTtsStatus::Ready;
                     editor.audio_tts_run = None;
                     editor.audio_tts_workflow.receipt_wait_started_at = None;
-                    editor.audio_tts_notice = Some(
-                        if editor.audio_tts_result_purpose == "audition" {
+                    if editor.audio_tts_candidate_mode
+                        && editor.audio_tts_result_purpose == "narration"
+                    {
+                        editor.audio_tts_result_approved = true;
+                        editor.audio_tts_insert_requested = true;
+                        editor.audio_tts_notice = Some(
+                            "Génération terminée · dépôt de la prise candidate sur la timeline…"
+                                .to_owned(),
+                        );
+                    } else {
+                        editor.audio_tts_notice = Some(
+                            if editor.audio_tts_result_purpose == "audition" {
                             "Quatre auditions générées. Compare-les, écoute ton choix en entier puis valide la voix."
-                        } else {
+                            } else {
                             "Narration générée. Écoute-la en entier puis valide-la pour l’insérer."
-                        }
-                        .to_owned(),
-                    );
+                            }
+                            .to_owned(),
+                        );
+                    }
                 } else {
                     editor.audio_tts_status = AudioTtsStatus::Error;
                     editor.audio_tts_notice = None;
@@ -2216,9 +2293,14 @@ impl TrackContentApp {
         serde_json::Value::Object(map)
     }
 
-    fn insert_audio_tts_into_timeline(&mut self) {
+    fn insert_audio_tts_into_timeline(&mut self, ctx: &egui::Context) {
         use super::app_state::AudioTtsStatus;
         use crate::editing_studio::import_composition_asset;
+
+        if self.workspaces.editing_studio_ui.audio_tts_candidate_mode {
+            self.insert_edge_tts_candidate(ctx);
+            return;
+        }
 
         let project_result = self
             .workspaces
@@ -2433,6 +2515,122 @@ impl TrackContentApp {
                 let editor = &mut self.workspaces.editing_studio_ui;
                 editor.audio_tts_error = Some(msg);
             }
+        }
+    }
+
+    fn insert_edge_tts_candidate(&mut self, ctx: &egui::Context) {
+        use super::app_state::AudioTtsStatus;
+
+        let editor_ui = &self.workspaces.editing_studio_ui;
+        if editor_ui.audio_tts_status != AudioTtsStatus::Ready
+            || !editor_ui.audio_tts_result_matches_request()
+            || editor_ui.audio_tts_result_text.as_deref() != Some(editor_ui.audio_tts_text.as_str())
+            || editor_ui.audio_tts_project_id != self.shell.project_id
+        {
+            self.workspaces.editing_studio_ui.audio_tts_error = Some(
+                "La génération a changé depuis le résultat; la prise candidate n’a pas été déposée."
+                    .into(),
+            );
+            return;
+        }
+        let Some(path) = editor_ui
+            .audio_tts_result_path
+            .as_deref()
+            .map(std::path::PathBuf::from)
+        else {
+            self.workspaces.editing_studio_ui.audio_tts_error =
+                Some("Le fichier généré est introuvable.".into());
+            return;
+        };
+        let Some(generation_id) = editor_ui.audio_tts_result_request_id.clone() else {
+            self.workspaces.editing_studio_ui.audio_tts_error =
+                Some("La génération Edge TTS n’a pas d’identifiant de prise.".into());
+            return;
+        };
+        let project_id = self.shell.project_id.clone();
+        let Some(composition_id) = self
+            .workspaces
+            .editing_studio
+            .composition
+            .active
+            .as_ref()
+            .filter(|composition| composition.project_id == project_id)
+            .map(|composition| composition.composition_id.clone())
+        else {
+            self.workspaces.editing_studio_ui.audio_tts_error =
+                Some("Aucun montage actif dans le projet courant.".into());
+            return;
+        };
+        if composition_id != editor_ui.audio_tts_composition_id {
+            let editor = &mut self.workspaces.editing_studio_ui;
+            editor.audio_tts_insert_requested = false;
+            editor.audio_tts_error = Some(
+                "Le montage actif a changé pendant la synthèse. La prise n’a pas été déplacée dans un autre montage.".into(),
+            );
+            return;
+        }
+        let replace_candidate_clip_id = editor_ui.audio_tts_candidate_replace_clip_id.clone();
+        let take = replace_candidate_clip_id
+            .as_deref()
+            .and_then(|clip_id| {
+                self.workspaces
+                    .editing_studio
+                    .composition
+                    .active
+                    .as_ref()?
+                    .audio_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == clip_id)?
+                    .voiceover_generation
+                    .as_ref()
+                    .map(|metadata| metadata.take.saturating_add(1))
+            })
+            .unwrap_or(1);
+        let metadata = crate::editing_studio::VoiceoverGenerationMetadata {
+            status: crate::editing_studio::VoiceoverCandidateStatus::Candidate,
+            provider: crate::editing_studio::VoiceoverProvider::EdgeTts,
+            source_text: editor_ui.audio_tts_text.clone(),
+            voice: editor_ui.audio_tts_voice.clone(),
+            language: editor_ui.audio_tts_language.clone(),
+            take,
+            generation_id,
+            settings: serde_json::json!({
+                "profile": editor_ui.audio_tts_profile,
+                "values": super::editing_studio_audio_ui::effective_tts_settings(editor_ui),
+            }),
+        };
+        let result = self
+            .workspaces
+            .editing_studio
+            .composition
+            .import_voiceover_candidate(
+                path,
+                &project_id,
+                &composition_id,
+                metadata,
+                replace_candidate_clip_id,
+                None,
+                ctx,
+            );
+        match result {
+            Ok(()) => {
+                super::editing_studio_audio_ui::close_audio_voice_generator(
+                    &mut self.workspaces.editing_studio_ui,
+                );
+                let editor = &mut self.workspaces.editing_studio_ui;
+                editor.audio_tts_candidate_replace_clip_id = None;
+                editor.audio_tts_insert_requested = false;
+                editor.audio_tts_status = AudioTtsStatus::Idle;
+                editor.audio_tts_result_path = None;
+                editor.audio_tts_result_text = None;
+                editor.audio_tts_result_request_id = None;
+                editor.audio_tts_result_approved = false;
+                editor.audio_tts_inserted_clip_id = None;
+                editor.audio_tts_error = None;
+                editor.audio_tts_notice =
+                    Some("Prise candidate déposée sur la timeline avec sa forme d’onde.".into());
+            }
+            Err(error) => self.workspaces.editing_studio_ui.audio_tts_error = Some(error),
         }
     }
 }

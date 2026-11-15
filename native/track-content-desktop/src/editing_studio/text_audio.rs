@@ -4029,6 +4029,7 @@ mod tests {
                 fade_in_us: 0,
                 fade_out_us: 0,
                 narration_text: String::new(),
+                voiceover_generation: None,
             });
         composition.text_audio.audio.push(AudioTreatment {
             clip_id: "sfx".into(),
@@ -4324,6 +4325,7 @@ mod tests {
                 fade_in_us: 0,
                 fade_out_us: 0,
                 narration_text: narration_text.into(),
+                voiceover_generation: None,
             });
     }
 

@@ -386,6 +386,7 @@ pub(super) struct VoiceTtsState {
     pub(super) tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState,
     pub(super) tts_text: String,
     pub(super) tts_purpose: String,
+    pub(super) tts_candidate_mode: bool,
     pub(super) tts_approved_audition_request_id: Option<String>,
     pub(super) tts_language: String,
     pub(super) tts_voice: String,
@@ -814,6 +815,13 @@ impl DesignBoardColumns {
 }
 
 #[derive(Default)]
+pub(super) struct VoiceoverCandidateDraft {
+    pub(super) generation_id: String,
+    pub(super) source_text: String,
+    pub(super) edge_rate: i32,
+}
+
+#[derive(Default)]
 pub(super) struct EditingStudioUiState {
     pub(super) context_share: super::agent_context_share::ContextShareUiState,
     pub(super) library_tab: EditingStudioLibraryTab,
@@ -945,6 +953,9 @@ pub(super) struct EditingStudioUiState {
     pub(super) audio_tts_notice: Option<String>,
     pub(super) audio_tts_prepare_requested: bool,
     pub(super) audio_tts_insert_requested: bool,
+    pub(super) audio_tts_candidate_mode: bool,
+    pub(super) audio_tts_candidate_replace_clip_id: Option<String>,
+    pub(super) voiceover_candidate_drafts: BTreeMap<String, VoiceoverCandidateDraft>,
     pub(super) audio_tts_workflow: AudioTtsWorkflow,
 }
 
@@ -1625,6 +1636,7 @@ impl TrackContentApp {
                     tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState::default(),
                     tts_text: String::new(),
                     tts_purpose: "audition".to_owned(),
+                    tts_candidate_mode: false,
                     tts_approved_audition_request_id: None,
                     tts_language: "auto".to_owned(),
                     tts_voice: VOICE_TTS_DEFAULT_VOICE.to_owned(),
@@ -2080,6 +2092,7 @@ impl TrackContentApp {
                     tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState::default(),
                     tts_text: String::new(),
                     tts_purpose: "audition".to_owned(),
+                    tts_candidate_mode: false,
                     tts_approved_audition_request_id: None,
                     tts_language: "auto".to_owned(),
                     tts_voice: VOICE_TTS_DEFAULT_VOICE.to_owned(),
@@ -2841,6 +2854,7 @@ impl TrackContentApp {
                         fade_in_us: 0,
                         fade_out_us: 0,
                         narration_text: String::new(),
+                        voiceover_generation: None,
                     });
                 composition
                     .sequences
@@ -2995,13 +3009,52 @@ impl TrackContentApp {
                     | "editing-studio-text-audio-compact"
                     | "editing-studio-audio"
                     | "editing-studio-audio-compact"
-            ) {
+            ) || (surface == "editing-studio-montage-video"
+                && std::env::var("TRACK_GUI_AUDIO_CANDIDATE_FIXTURE").as_deref() == Ok("1"))
+            {
                 let mut composition = crate::editing_studio::Composition::blank(
                     "gui-fixture",
                     "Texte et audio — fixture",
                 );
                 composition.composition_id = "c0000000-0000-4000-8000-000000000001".to_owned();
                 composition.revision = 1;
+                let audio_empty_fixture = std::env::var("TRACK_GUI_AUDIO_EMPTY_FIXTURE").as_deref()
+                    == Ok("1")
+                    && matches!(
+                        surface,
+                        "editing-studio-audio" | "editing-studio-audio-compact"
+                    );
+                let audio_candidate_fixture =
+                    std::env::var("TRACK_GUI_AUDIO_CANDIDATE_FIXTURE").as_deref() == Ok("1")
+                        && matches!(
+                            surface,
+                            "editing-studio-audio"
+                                | "editing-studio-audio-compact"
+                                | "editing-studio-montage-video"
+                        );
+                const AUDIO_CANDIDATE_SOURCE_TEXT: &str = "Un détail change tout. Prenez le temps de l’écouter dans le montage, puis validez ou retouchez le texte avant de refaire la prise.";
+                let audio_sources_fixture =
+                    std::env::var("TRACK_GUI_AUDIO_SOURCES_FIXTURE").as_deref() == Ok("1")
+                        && matches!(
+                            surface,
+                            "editing-studio-audio" | "editing-studio-audio-compact"
+                        );
+                let candidate_voice_track_id = if audio_candidate_fixture {
+                    let track_id = composition
+                        .add_track()
+                        .ok_or("La fixture candidate ne peut pas créer la piste Voix.")?;
+                    let Some(track) = composition
+                        .tracks
+                        .iter_mut()
+                        .find(|track| track.track_id == track_id)
+                    else {
+                        return Err("La piste Voix de la fixture est introuvable.".to_owned());
+                    };
+                    track.name = "Voix".to_owned();
+                    track_id
+                } else {
+                    "track-1".to_owned()
+                };
                 composition.text_clips = vec![
                     crate::editing_studio::TextClip {
                         clip_id: "fixture-narration".into(),
@@ -3376,24 +3429,11 @@ impl TrackContentApp {
                         _ => {}
                     }
                 }
-                if std::env::var("TRACK_GUI_AUDIO_SOURCES_FIXTURE").as_deref() == Ok("1")
-                    && matches!(
-                        surface,
-                        "editing-studio-audio" | "editing-studio-audio-compact"
-                    )
-                {
+                if audio_sources_fixture || audio_candidate_fixture {
                     for (asset_id, name, duration_us) in [
                         ("fixture-voice-1", "narration.mp3", 6_200_000),
-                        (
-                            "fixture-voice-2",
-                            "narration-partition-1.wav",
-                            29_400_000,
-                        ),
-                        (
-                            "fixture-voice-3",
-                            "narration-partition-2.wav",
-                            29_400_000,
-                        ),
+                        ("fixture-voice-2", "narration-partition-1.wav", 29_400_000),
+                        ("fixture-voice-3", "narration-partition-2.wav", 29_400_000),
                     ] {
                         composition
                             .assets
@@ -3408,24 +3448,90 @@ impl TrackContentApp {
                                 height: 0,
                                 fps_num: 0,
                                 fps_den: 1,
-                                waveform_path: None,
+                                waveform_path: if audio_candidate_fixture
+                                    && asset_id == "fixture-voice-2"
+                                {
+                                    std::env::var("TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH").ok()
+                                } else {
+                                    None
+                                },
                             });
                         composition
                             .audio_clips
                             .push(crate::editing_studio::AudioClip {
                                 clip_id: format!("{asset_id}-clip"),
                                 asset_id: asset_id.to_owned(),
-                                track_id: "track-1".to_owned(),
+                                track_id: if audio_candidate_fixture
+                                    && asset_id == "fixture-voice-2"
+                                {
+                                    candidate_voice_track_id.clone()
+                                } else {
+                                    "track-1".to_owned()
+                                },
                                 kind: crate::editing_studio::AudioClipKind::Voiceover,
-                                start_us: 0,
+                                start_us: if audio_candidate_fixture
+                                    && asset_id == "fixture-voice-2"
+                                {
+                                    3_000_000
+                                } else {
+                                    0
+                                },
                                 source_in_us: 0,
-                                duration_us,
+                                duration_us: if audio_candidate_fixture
+                                    && asset_id == "fixture-voice-1"
+                                {
+                                    2_500_000
+                                } else if audio_candidate_fixture
+                                    && asset_id == "fixture-voice-2"
+                                {
+                                    6_200_000
+                                } else {
+                                    duration_us
+                                },
                                 gain: 1.0,
                                 fade_in_us: 0,
                                 fade_out_us: 0,
-                                narration_text: String::new(),
+                                narration_text: if audio_candidate_fixture
+                                    && asset_id == "fixture-voice-2"
+                                {
+                                    AUDIO_CANDIDATE_SOURCE_TEXT.to_owned()
+                                } else {
+                                    String::new()
+                                },
+                                voiceover_generation: if audio_candidate_fixture
+                                    && asset_id == "fixture-voice-2"
+                                {
+                                    Some(crate::editing_studio::VoiceoverGenerationMetadata {
+                                        status: crate::editing_studio::VoiceoverCandidateStatus::Candidate,
+                                        provider: crate::editing_studio::VoiceoverProvider::EdgeTts,
+                                        source_text: AUDIO_CANDIDATE_SOURCE_TEXT.to_owned(),
+                                        voice: "fr-FR-DeniseNeural".to_owned(),
+                                        language: "fr".to_owned(),
+                                        take: 2,
+                                        generation_id: "fixture-edge-take-002".to_owned(),
+                                        settings: serde_json::json!({
+                                            "profile": "standard",
+                                            "values": { "rate": 0, "pitch": 0, "volume": 0 }
+                                        }),
+                                    })
+                                } else {
+                                    None
+                                },
                             });
                     }
+                    if audio_candidate_fixture {
+                        composition
+                            .audio_clips
+                            .retain(|clip| clip.clip_id != "fixture-voice-3-clip");
+                    }
+                }
+                if audio_empty_fixture {
+                    composition = crate::editing_studio::Composition::blank(
+                        "gui-fixture",
+                        "Audio — composition vide",
+                    );
+                    composition.composition_id = "c0000000-0000-4000-8000-000000000001".to_owned();
+                    composition.revision = 1;
                 }
                 workspace
                     .composition
@@ -3437,10 +3543,14 @@ impl TrackContentApp {
                 } else {
                     String::new()
                 };
-                let fixture_clip_id = if matches!(
-                    script_source_scenario.as_str(),
-                    "empty" | "states" | "stress"
-                ) {
+                let fixture_clip_id = if audio_candidate_fixture {
+                    Some("fixture-voice-2-clip".into())
+                } else if audio_empty_fixture
+                    || matches!(
+                        script_source_scenario.as_str(),
+                        "empty" | "states" | "stress"
+                    )
+                {
                     None
                 } else {
                     Some("fixture-graphic".into())
@@ -3448,30 +3558,39 @@ impl TrackContentApp {
                 workspace.composition.select_clip(fixture_clip_id);
                 workspace
                     .composition
-                    .set_playhead_us(match script_source_scenario.as_str() {
-                        "tiny" => 1_000,
-                        "endpoint" => 30_000_000,
-                        _ => 3_000_000,
-                    });
-                editor_ui.text_audio_selected_passage = match script_source_scenario.as_str() {
-                    "empty" => None,
-                    "states" => Some("state-prepare".to_owned()),
-                    "tiny" => Some("tiny-range".to_owned()),
-                    "stress" => Some("stress-passage".to_owned()),
-                    _ => Some(
-                        if script_source_snapshot {
-                            "fixture-passage-1"
-                        } else {
-                            "fixture-passage"
+                    .set_playhead_us(if audio_empty_fixture {
+                        0
+                    } else {
+                        match script_source_scenario.as_str() {
+                            "tiny" => 1_000,
+                            "endpoint" => 30_000_000,
+                            _ => 3_000_000,
                         }
-                        .to_owned(),
-                    ),
-                };
-                editor_ui.text_audio_selected_token = if script_source_snapshot {
+                    });
+                editor_ui.text_audio_selected_passage = if audio_empty_fixture {
                     None
                 } else {
-                    Some("fixture-token-detail".into())
+                    match script_source_scenario.as_str() {
+                        "empty" => None,
+                        "states" => Some("state-prepare".to_owned()),
+                        "tiny" => Some("tiny-range".to_owned()),
+                        "stress" => Some("stress-passage".to_owned()),
+                        _ => Some(
+                            if script_source_snapshot {
+                                "fixture-passage-1"
+                            } else {
+                                "fixture-passage"
+                            }
+                            .to_owned(),
+                        ),
+                    }
                 };
+                editor_ui.text_audio_selected_token =
+                    if audio_empty_fixture || script_source_snapshot {
+                        None
+                    } else {
+                        Some("fixture-token-detail".into())
+                    };
                 if surface == "editing-studio-text-audio-compact" {
                     editor_ui.text_audio_ui_project_id = workspace.project_id.clone();
                     editor_ui.text_audio_compact_panel = Some(if script_source_snapshot {

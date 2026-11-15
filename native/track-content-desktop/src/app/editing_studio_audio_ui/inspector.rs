@@ -79,6 +79,159 @@ fn kind_badge_color(kind: AudioClipKind) -> egui::Color32 {
     }
 }
 
+pub(in crate::app) fn voiceover_candidate_actions(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    clip: &crate::editing_studio::AudioClip,
+) {
+    let Some(metadata) = clip.voiceover_generation.as_ref().filter(|metadata| {
+        metadata.status == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+    }) else {
+        return;
+    };
+    let original_edge_rate = metadata
+        .settings
+        .get("values")
+        .and_then(|values| values.get("rate"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0)
+        .clamp(-30, 30) as i32;
+    {
+        let draft = editor_ui
+            .voiceover_candidate_drafts
+            .entry(clip.clip_id.clone())
+            .or_default();
+        if draft.generation_id != metadata.generation_id {
+            draft.generation_id = metadata.generation_id.clone();
+            draft.source_text = metadata.source_text.clone();
+            draft.edge_rate = original_edge_rate;
+        }
+    }
+    let amber = egui::Color32::from_rgb(236, 181, 91);
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgb(49, 39, 25))
+        .stroke(egui::Stroke::new(1.0, amber))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(7, 6))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("À VALIDER").strong().color(amber));
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(format!("Prise {}", metadata.take))
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            });
+            let mut validate = false;
+            let mut regenerate = false;
+            let mut reject = false;
+            let mut solo = false;
+            ui.horizontal_wrapped(|ui| {
+                validate = ui
+                    .button(egui::RichText::new("Valider la prise").color(amber))
+                    .clicked();
+                regenerate = ui.button("Régénérer…").clicked();
+                reject = ui
+                    .button(egui::RichText::new("Rejeter").color(ERROR))
+                    .clicked();
+                solo = ui
+                    .button(
+                        if workspace.composition.temporary_solo_track_id()
+                            == Some(clip.track_id.as_str())
+                        {
+                            "Arrêter solo Voix"
+                        } else {
+                            "Solo piste Voix"
+                        },
+                    )
+                    .clicked();
+            });
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} · {}",
+                    match metadata.provider {
+                        crate::editing_studio::VoiceoverProvider::EdgeTts => "Edge TTS",
+                        crate::editing_studio::VoiceoverProvider::Gemini => "Google Gemini",
+                    },
+                    metadata.voice
+                ))
+                .small()
+                .color(TEXT),
+            );
+
+            ui.small("La prise actuelle garde ses réglages d’origine. Ces retouches s’appliqueront à la prochaine génération.");
+            let mut source_text = editor_ui
+                .voiceover_candidate_drafts
+                .get(&clip.clip_id)
+                .map_or_else(String::new, |draft| draft.source_text.clone());
+            let changed = ui
+                .add(
+                    egui::TextEdit::multiline(&mut source_text)
+                        .desired_rows(3)
+                        .hint_text("Texte à utiliser pour la prochaine prise"),
+                )
+                .changed();
+            if changed {
+                if let Some(draft) = editor_ui.voiceover_candidate_drafts.get_mut(&clip.clip_id) {
+                    draft.source_text = source_text;
+                }
+            }
+
+            if metadata.provider == crate::editing_studio::VoiceoverProvider::EdgeTts {
+                let mut rate = editor_ui
+                    .voiceover_candidate_drafts
+                    .get(&clip.clip_id)
+                    .map_or(original_edge_rate, |draft| draft.edge_rate);
+                if ui
+                    .add(
+                        egui::Slider::new(&mut rate, -30..=30)
+                            .text("Cadence Edge")
+                            .suffix("%"),
+                    )
+                    .changed()
+                {
+                    if let Some(draft) = editor_ui.voiceover_candidate_drafts.get_mut(&clip.clip_id) {
+                        draft.edge_rate = rate;
+                    }
+                }
+            }
+            let draft_text_differs = editor_ui
+                .voiceover_candidate_drafts
+                .get(&clip.clip_id)
+                .is_some_and(|draft| draft.source_text != metadata.source_text);
+            let draft_rate_differs = metadata.provider
+                == crate::editing_studio::VoiceoverProvider::EdgeTts
+                && editor_ui
+                    .voiceover_candidate_drafts
+                    .get(&clip.clip_id)
+                    .is_some_and(|draft| draft.edge_rate != original_edge_rate);
+            if draft_text_differs || draft_rate_differs {
+                ui.small("Retouches prêtes · Régénérer crée la prise correspondante ; Valider conserve le son actuel.");
+            }
+
+            if validate {
+                workspace
+                    .composition
+                    .validate_voiceover_candidate(&clip.clip_id);
+            } else if regenerate {
+                super::start_voiceover_regeneration(workspace, editor_ui, &clip.clip_id, ui.ctx());
+            } else if reject {
+                workspace
+                    .composition
+                    .select_clip(Some(clip.clip_id.clone()));
+                workspace.composition.remove_selected();
+            } else if solo {
+                workspace
+                    .composition
+                    .toggle_temporary_voiceover_solo(&clip.clip_id);
+            }
+        });
+    ui.add_space(5.0);
+}
+
 fn reset_button(ui: &mut egui::Ui) -> bool {
     ui.add(
         egui::Button::new(egui::RichText::new("\u{21ba}").small().color(TEXT_MUTED))
@@ -171,6 +324,7 @@ fn clip_summary_card(
                                 );
                             });
 
+                        ui.add_space(6.0);
                         ui.add(
                             egui::Label::new(egui::RichText::new(asset_name).small().color(TEXT))
                                 .truncate(),
@@ -204,6 +358,7 @@ pub(super) fn audio_inspector_panel(
                         if let Some(ref c) = clip {
                             clip_summary_card(ui, c, workspace);
                             ui.add_space(3.0);
+                            voiceover_candidate_actions(ui, workspace, editor_ui, c);
                         }
 
                         audio_mixing_section(ui, workspace);

@@ -4114,6 +4114,30 @@ fn inspector_panel(
             .id_salt("studio-composition-inspector")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let candidate_clip = workspace
+                    .composition
+                    .active
+                    .as_ref()
+                    .and_then(|composition| {
+                        selected.as_deref().and_then(|clip_id| {
+                            composition.audio_clips.iter().find(|clip| {
+                                clip.clip_id == clip_id
+                                    && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                                        metadata.status
+                                            == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                                    })
+                            })
+                        })
+                    })
+                    .cloned();
+                if let Some(candidate_clip) = candidate_clip.as_ref() {
+                    super::editing_studio_audio_ui::voiceover_candidate_actions(
+                        ui,
+                        workspace,
+                        editor_ui,
+                        candidate_clip,
+                    );
+                }
                 if editor_ui.view == EditingStudioView::MontageVideo
                     && matches!(clip_kind, Some(InspectorKind::Video | InspectorKind::Image))
                 {
@@ -5130,6 +5154,7 @@ fn draw_timeline_panel(
                 rows_ui,
                 ctx,
                 workspace,
+                editor_ui,
                 rect,
                 &background_response,
                 max_duration_seconds,
@@ -5139,7 +5164,6 @@ fn draw_timeline_panel(
                 create_track_drop_active,
                 tracks_scrollable,
                 expanded,
-                &mut editor_ui.video_ab_assembly,
             );
             if create_track_drop_active
                 && let Some(position) = ctx.input(|input| input.pointer.hover_pos())
@@ -5574,6 +5598,7 @@ fn paint_timeline(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
     rect: egui::Rect,
     background_response: &egui::Response,
     duration_seconds: f64,
@@ -5583,13 +5608,12 @@ fn paint_timeline(
     create_track_drop_active: bool,
     tracks_scrollable: bool,
     composition_layers: bool,
-    ab_assembly: &mut super::app_state::VideoAbAssemblyUiState,
 ) {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, egui::CornerRadius::ZERO, CANVAS);
     let scale = timeline_time_scale(rect, workspace, duration_seconds);
     let share_mode = workspace.composition.timeline_share_selection().enabled();
-    let ab_mode = ab_assembly.active;
+    let ab_mode = editor_ui.video_ab_assembly.active;
     let sequence_clip_drag_cancelled = ctx.data(|data| {
         data.get_temp::<bool>(egui::Id::new(SEQUENCE_CLIP_DRAG_CANCELLED_ID))
             .unwrap_or(false)
@@ -6071,12 +6095,23 @@ fn paint_timeline(
                     start_us: clip.start_us,
                     duration_us: clip.duration_us,
                     row: track_row(track_layout, &clip.track_id),
-                    fill: CLIP_AUDIO_BODY,
+                    fill: if clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                        metadata.status
+                            == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                    }) {
+                        egui::Color32::from_rgb(113, 81, 39)
+                    } else {
+                        CLIP_AUDIO_BODY
+                    },
                     kind: TimelineClipKind::Audio,
                     effect_count: 0,
                     media: asset.map(|asset| TimelineClipMedia::Audio {
                         asset_id: asset.asset_id.clone(),
                         waveform_path: asset.waveform_path.clone(),
+                        is_candidate: clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                            metadata.status
+                                == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                        }),
                     }),
                 }
             }));
@@ -6123,6 +6158,13 @@ fn paint_timeline(
             )
         });
         let id = egui::Id::new(("studio-composition-clip", clip.id.as_str()));
+        let is_voiceover_candidate = matches!(
+            &clip.media,
+            Some(TimelineClipMedia::Audio {
+                is_candidate: true,
+                ..
+            })
+        );
         let sequence_drag_blocked = narrative_sequence.is_some()
             && (workspace.composition.read_only()
                 || track_layout.get(clip.row).is_some_and(|track| track.locked));
@@ -6135,6 +6177,48 @@ fn paint_timeline(
                 egui::Sense::click_and_drag()
             },
         );
+        if is_voiceover_candidate && response.secondary_clicked() {
+            workspace.composition.select_timeline_clip(&clip.id);
+            any_clip_interacted = true;
+        }
+        if is_voiceover_candidate {
+            response.clone().context_menu(|menu| {
+                if menu.button("Valider la prise").clicked() {
+                    workspace.composition.validate_voiceover_candidate(&clip.id);
+                    menu.close();
+                }
+                if menu.button("Régénérer…").clicked() {
+                    super::editing_studio_audio_ui::start_voiceover_regeneration(
+                        workspace, editor_ui, &clip.id, ctx,
+                    );
+                    menu.close();
+                }
+                if menu
+                    .button(
+                        if workspace
+                            .composition
+                            .voiceover_candidate_track_is_soloed(&clip.id)
+                        {
+                            "Arrêter le solo de la piste Voix"
+                        } else {
+                            "Écoute solo de la piste Voix"
+                        },
+                    )
+                    .clicked()
+                {
+                    workspace
+                        .composition
+                        .toggle_temporary_voiceover_solo(&clip.id);
+                    menu.close();
+                }
+                menu.separator();
+                if menu.button("Rejeter / supprimer").clicked() {
+                    workspace.composition.select_timeline_clip(&clip.id);
+                    workspace.composition.remove_selected();
+                    menu.close();
+                }
+            });
+        }
         if response.clicked() || response.drag_started() || response.dragged() {
             any_clip_interacted = true;
         }
@@ -6173,11 +6257,15 @@ fn paint_timeline(
             clip_rect.left_top(),
             egui::pos2(clip_rect.right(), clip_rect.top() + head_height),
         );
-        let head_fill = match clip.kind {
-            TimelineClipKind::Video => CLIP_VIDEO_HEAD,
-            TimelineClipKind::Image => CLIP_IMAGE_HEAD,
-            TimelineClipKind::Text => CLIP_TEXT_HEAD,
-            TimelineClipKind::Audio => CLIP_AUDIO_HEAD,
+        let head_fill = if is_voiceover_candidate {
+            egui::Color32::from_rgb(229, 174, 87)
+        } else {
+            match clip.kind {
+                TimelineClipKind::Video => CLIP_VIDEO_HEAD,
+                TimelineClipKind::Image => CLIP_IMAGE_HEAD,
+                TimelineClipKind::Text => CLIP_TEXT_HEAD,
+                TimelineClipKind::Audio => CLIP_AUDIO_HEAD,
+            }
         };
         if timeline_drop_preview_clip_id.as_deref() == Some(clip.id.as_str()) {
             let preview_top =
@@ -6258,6 +6346,7 @@ fn paint_timeline(
             Some(TimelineClipMedia::Audio {
                 asset_id,
                 waveform_path: Some(path),
+                ..
             }) => {
                 workspace
                     .composition
@@ -6294,7 +6383,11 @@ fn paint_timeline(
                         texture.id(),
                         inner_rect,
                         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                        CLIP_AUDIO_HEAD,
+                        if is_voiceover_candidate {
+                            egui::Color32::from_rgb(255, 210, 132)
+                        } else {
+                            CLIP_AUDIO_HEAD
+                        },
                     );
                 }
                 TimelineClipKind::Text => {}
@@ -6370,20 +6463,30 @@ fn paint_timeline(
             egui::CornerRadius::ZERO,
             egui::Color32::from_rgba_unmultiplied(7, 15, 18, 220),
         );
-        let effect_badge =
-            (clip.effect_count > 0 && share_target_index.is_none() && clip_rect.width() >= 50.0)
-                .then(|| {
-                    egui::Rect::from_min_size(
-                        egui::pos2(clip_rect.right() - 43.0, clip_rect.top() + 5.0),
-                        egui::vec2(40.0, 15.0),
-                    )
-                });
-        let label_clip = effect_badge.map_or(label_band, |badge| {
-            egui::Rect::from_min_max(
-                label_band.min,
-                egui::pos2(badge.left() - 2.0, label_band.bottom()),
+        let candidate_badge = (is_voiceover_candidate && clip_rect.width() >= 78.0).then(|| {
+            egui::Rect::from_min_size(
+                egui::pos2(clip_rect.right() - 70.0, clip_rect.top() + 5.0),
+                egui::vec2(66.0, 14.0),
             )
         });
+        let effect_badge = (!is_voiceover_candidate
+            && clip.effect_count > 0
+            && share_target_index.is_none()
+            && clip_rect.width() >= 50.0)
+            .then(|| {
+                egui::Rect::from_min_size(
+                    egui::pos2(clip_rect.right() - 43.0, clip_rect.top() + 5.0),
+                    egui::vec2(40.0, 15.0),
+                )
+            });
+        let label_clip = candidate_badge
+            .or(effect_badge)
+            .map_or(label_band, |badge| {
+                egui::Rect::from_min_max(
+                    label_band.min,
+                    egui::pos2(badge.left() - 2.0, label_band.bottom()),
+                )
+            });
         clip_painter.with_clip_rect(label_clip).text(
             label_band.left_top() + egui::vec2(5.0, 2.0),
             egui::Align2::LEFT_TOP,
@@ -6391,6 +6494,26 @@ fn paint_timeline(
             ui_font(ui.ctx(), TEXT_SMALL),
             if track_visible { TEXT } else { TEXT_MUTED },
         );
+        if let Some(badge_rect) = candidate_badge {
+            clip_painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(2),
+                egui::Color32::from_rgb(64, 46, 24),
+            );
+            clip_painter.rect_stroke(
+                badge_rect,
+                egui::CornerRadius::same(2),
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(229, 174, 87)),
+                egui::StrokeKind::Inside,
+            );
+            clip_painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "À VALIDER",
+                egui::FontId::proportional(8.5),
+                egui::Color32::from_rgb(255, 218, 156),
+            );
+        }
         if let Some(badge_rect) = effect_badge {
             clip_painter.rect_filled(
                 badge_rect,
@@ -6444,6 +6567,13 @@ fn paint_timeline(
             ),
             egui::StrokeKind::Inside,
         );
+        if is_voiceover_candidate {
+            paint_dashed_outline(
+                &painter,
+                clip_rect.shrink(1.0),
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(229, 174, 87)),
+            );
+        }
         if share_mode {
             if response.clicked() {
                 share_selection::clear_share_selection_notice(&mut workspace.composition);
@@ -6474,7 +6604,11 @@ fn paint_timeline(
             if let Some(track) = track_layout.get(clip.row) {
                 workspace.composition.select_track(&track.track_id);
             }
-            super::editing_studio_ab_ui::select_timeline_clip(ab_assembly, workspace, &clip.id);
+            super::editing_studio_ab_ui::select_timeline_clip(
+                &mut editor_ui.video_ab_assembly,
+                workspace,
+                &clip.id,
+            );
         } else if response.clicked() {
             let ctrl_held = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
             let shift_held = ui.input(|i| i.modifiers.shift);
@@ -7185,6 +7319,7 @@ enum TimelineClipMedia {
     Audio {
         asset_id: String,
         waveform_path: Option<String>,
+        is_candidate: bool,
     },
 }
 
@@ -7192,7 +7327,7 @@ fn handle_shortcuts(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
     if ctx.wants_keyboard_input() {
         return;
     }
-    let (space, delete, undo, redo) = ctx.input(|input| {
+    let (space, delete, undo, redo, validate_candidate) = ctx.input(|input| {
         (
             input.key_pressed(egui::Key::Space),
             input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace),
@@ -7200,8 +7335,33 @@ fn handle_shortcuts(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
             input.modifiers.command
                 && (input.key_pressed(egui::Key::Y)
                     || (input.key_pressed(egui::Key::Z) && input.modifiers.shift)),
+            input.key_pressed(egui::Key::Enter),
         )
     });
+    if validate_candidate {
+        let candidate_id = workspace
+            .composition
+            .active
+            .as_ref()
+            .and_then(|composition| {
+                let clip_id = workspace.composition.selected_clip_id.as_deref()?;
+                composition.audio_clips.iter().find(|clip| {
+                    clip.clip_id == clip_id
+                        && clip.kind == AudioClipKind::Voiceover
+                        && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                            metadata.status
+                                == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                        })
+                })
+            })
+            .map(|clip| clip.clip_id.clone());
+        if let Some(candidate_id) = candidate_id {
+            workspace
+                .composition
+                .validate_voiceover_candidate(&candidate_id);
+            ctx.request_repaint();
+        }
+    }
     if space {
         workspace.is_playing = !workspace.is_playing;
     }
@@ -7432,6 +7592,7 @@ mod sequence_drag_tests {
                             &mut columns[1],
                             ctx,
                             workspace,
+                            editor_ui,
                             rect,
                             &background_response,
                             duration_seconds,
@@ -7441,7 +7602,6 @@ mod sequence_drag_tests {
                             create_track_drop_active,
                             false,
                             false,
-                            &mut editor_ui.video_ab_assembly,
                         );
                     });
                 });

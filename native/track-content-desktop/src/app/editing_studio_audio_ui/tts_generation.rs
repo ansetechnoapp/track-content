@@ -15,10 +15,10 @@ use crate::editing_studio::{
     tts_voices_for_language,
 };
 
-const TTS_MODAL_MAX_WIDTH: f32 = 580.0;
-const TTS_MODAL_MAX_HEIGHT: f32 = 730.0;
-const TTS_MODAL_SCOPE_GUTTER: f32 = 16.0;
-const TTS_MODAL_FIXED_HEIGHT_RESERVE: f32 = 160.0;
+const TTS_PANEL_MAX_WIDTH: f32 = 480.0;
+const TTS_PANEL_MAX_HEIGHT: f32 = 540.0;
+const TTS_PANEL_SCOPE_GUTTER: f32 = 16.0;
+const TTS_PANEL_FIXED_HEIGHT_RESERVE: f32 = 128.0;
 
 pub(super) fn render_tts_generation_modal(
     ctx: &egui::Context,
@@ -28,6 +28,7 @@ pub(super) fn render_tts_generation_modal(
 ) {
     let opened_this_frame = super::voice_generator_modal::take_opened_this_frame(ctx);
     let reviewing_project_result = editor_ui.audio_tts_project_result.is_some();
+    let candidate_mode = editor_ui.audio_tts_candidate_mode && !reviewing_project_result;
     let mut provider = editor_ui.audio_voice_generator.provider;
     let previous_provider = provider;
 
@@ -59,7 +60,7 @@ pub(super) fn render_tts_generation_modal(
     let mut should_insert = false;
     let mut request_changed = false;
 
-    // This flow owns the Studio CentralPanel; egui::Modal would shade the full context.
+    // The generator is modal within the Studio surface; the sibling dock stays uncovered.
     let overlay_bounds = studio_bounds.intersect(ctx.content_rect());
     if !overlay_bounds.is_positive() {
         return;
@@ -84,22 +85,22 @@ pub(super) fn render_tts_generation_modal(
                 ui.allocate_exact_size(overlay_bounds.size(), egui::Sense::click());
             });
     }
-    let modal_width = (overlay_bounds.width() - TTS_MODAL_SCOPE_GUTTER * 2.0)
-        .min(TTS_MODAL_MAX_WIDTH)
+    let panel_width = (overlay_bounds.width() - TTS_PANEL_SCOPE_GUTTER * 2.0)
+        .min(TTS_PANEL_MAX_WIDTH)
         .max(0.0);
-    let max_modal_height = (overlay_bounds.height() - TTS_MODAL_SCOPE_GUTTER * 2.0)
-        .min(TTS_MODAL_MAX_HEIGHT)
+    let max_panel_height = (overlay_bounds.height() - TTS_PANEL_SCOPE_GUTTER * 2.0)
+        .min(TTS_PANEL_MAX_HEIGHT)
         .max(0.0);
-    let scroll_max_height = (max_modal_height - TTS_MODAL_FIXED_HEIGHT_RESERVE).max(0.0);
+    let scroll_max_height = (max_panel_height - TTS_PANEL_FIXED_HEIGHT_RESERVE).max(0.0);
 
-    let panel_response = egui::Area::new(egui::Id::new("audio-voice-generator-panel"))
+    let panel_response = egui::Area::new(egui::Id::new("audio-voice-generator-modal"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .constrain_to(overlay_bounds)
-        .default_width(modal_width)
+        .default_width(panel_width)
         .show(ctx, |area_ui| {
-            area_ui.set_max_width(modal_width);
-            area_ui.set_max_height(max_modal_height);
+            area_ui.set_max_width(panel_width);
+            area_ui.set_max_height(max_panel_height);
             egui::Frame::new()
                 .fill(PANEL)
                 .stroke(egui::Stroke::new(1.0, SEPARATOR))
@@ -210,7 +211,7 @@ pub(super) fn render_tts_generation_modal(
                             ctx,
                             workspace,
                             editor_ui,
-                            (max_modal_height - 140.0).max(0.0),
+                            scroll_max_height,
                             other_provider_busy,
                             &mut should_close,
                         );
@@ -234,21 +235,32 @@ pub(super) fn render_tts_generation_modal(
                         .max_height(scroll_max_height)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            render_workflow_section(
-                                ui,
-                                voice_approved,
-                                &editor_ui.audio_tts_result_purpose,
-                                editor_ui.audio_tts_result_approved
-                                    && editor_ui.audio_tts_result_path.is_some()
-                                    && editor_ui.audio_tts_result_request_id.is_some()
-                                    && editor_ui.audio_tts_result_text.as_deref()
-                                        == Some(editor_ui.audio_tts_text.as_str()),
-                                editor_ui.audio_tts_inserted_clip_id.is_some(),
-                            );
-                            ui.add_space(10.0);
+                            if !candidate_mode {
+                                render_workflow_section(
+                                    ui,
+                                    voice_approved,
+                                    &editor_ui.audio_tts_result_purpose,
+                                    editor_ui.audio_tts_result_approved
+                                        && editor_ui.audio_tts_result_path.is_some()
+                                        && editor_ui.audio_tts_result_request_id.is_some()
+                                        && editor_ui.audio_tts_result_text.as_deref()
+                                            == Some(editor_ui.audio_tts_text.as_str()),
+                                    editor_ui.audio_tts_inserted_clip_id.is_some(),
+                                );
+                                ui.add_space(10.0);
+                            } else {
+                                ui.label(
+                                    egui::RichText::new("Chaque rendu sera déposé comme prise candidate sur la piste Voix.")
+                                        .small()
+                                        .color(TEXT_MUTED),
+                                );
+                                ui.add_space(6.0);
+                            }
                             request_changed |= render_text_section(ui, editor_ui, busy);
-                            ui.add_space(4.0);
-                            request_changed |= render_audition_section(ui, editor_ui, busy);
+                            if !candidate_mode {
+                                ui.add_space(4.0);
+                                request_changed |= render_audition_section(ui, editor_ui, busy);
+                            }
                             ui.add_space(6.0);
                             request_changed |= render_voice_section(
                                 ui,
@@ -289,21 +301,55 @@ pub(super) fn render_tts_generation_modal(
                         && project_ready
                         && narration_count > 0
                         && narration_count <= 20_000
-                        && voice_approved;
+                        && (voice_approved || candidate_mode);
 
                     // Target track verification
-                    let (target_track_valid, _target_track_locked, track_reason) = match &workspace.composition.active {
-                        Some(comp) => {
-                            let track = comp.tracks.iter().find(|t| {
-                                super::is_voice_track_name(&t.name)
-                            });
-                            match track {
-                                Some(t) if t.locked => (false, true, Some("La piste Voix est verrouillée. Déverrouille-la pour insérer.")),
-                                Some(_) => (true, false, None),
-                                None => (false, false, Some("La composition ne possède aucune piste Voix.")),
+                    let (
+                        target_track_valid,
+                        _target_track_locked,
+                        track_reason,
+                        candidate_track_valid,
+                    ) = match &workspace.composition.active {
+                        Some(comp) if comp.project_id == workspace.project_id => {
+                            let voice_tracks = comp
+                                .tracks
+                                .iter()
+                                .filter(|track| super::is_voice_track_name(&track.name))
+                                .collect::<Vec<_>>();
+                            match voice_tracks.as_slice() {
+                                [] => (
+                                    false,
+                                    false,
+                                    Some("La prise créera une piste Voix à l’import."),
+                                    true,
+                                ),
+                                [track] if track.locked => (
+                                    false,
+                                    true,
+                                    Some("La piste Voix est verrouillée. Déverrouille-la pour insérer."),
+                                    false,
+                                ),
+                                [_] => (true, false, None, true),
+                                _ => (
+                                    false,
+                                    false,
+                                    Some("Plusieurs pistes Voix correspondent."),
+                                    false,
+                                ),
                             }
                         }
-                        None => (false, false, Some("Aucune composition active pour insérer l’audio.")),
+                        Some(_) => (
+                            false,
+                            false,
+                            Some("Le montage actif n’appartient pas au projet courant."),
+                            false,
+                        ),
+                        None => (
+                            false,
+                            false,
+                            Some("Aucune composition active pour insérer l’audio."),
+                            false,
+                        ),
                     };
 
                     let already_inserted = editor_ui.audio_tts_inserted_clip_id.as_ref().is_some_and(|inserted_id| {
@@ -313,6 +359,7 @@ pub(super) fn render_tts_generation_modal(
                     });
 
                     let can_insert = editor_ui.audio_tts_status == AudioTtsStatus::Ready
+                        && !candidate_mode
                         && editor_ui.audio_tts_purpose == "narration"
                         && editor_ui.audio_tts_result_purpose == "narration"
                         && editor_ui.audio_tts_result_path.is_some()
@@ -334,6 +381,7 @@ pub(super) fn render_tts_generation_modal(
                             should_close = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if !candidate_mode {
                             let insert_text =
                                 egui::RichText::new("Insérer dans la timeline").strong().color(
                                     if can_insert { ON_ACCENT } else { TEXT_DISABLED },
@@ -349,6 +397,7 @@ pub(super) fn render_tts_generation_modal(
                             {
                                 should_insert = true;
                             }
+                            }
 
                             let narration_approved = editor_ui.audio_tts_result_purpose == "narration"
                                 && editor_ui.audio_tts_result_approved
@@ -358,7 +407,17 @@ pub(super) fn render_tts_generation_modal(
                                     == editor_ui.audio_tts_request_id
                                 && editor_ui.audio_tts_result_text.as_deref()
                                     == Some(editor_ui.audio_tts_text.as_str());
-                            let (button_label, can_generate, purpose) = if voice_approved {
+                            let (button_label, can_generate, purpose) = if candidate_mode {
+                                (
+                                    if editor_ui.audio_tts_candidate_replace_clip_id.is_some() {
+                                        "Régénérer la prise candidate"
+                                    } else {
+                                        "Générer une prise candidate"
+                                    },
+                                    can_generate_narration && candidate_track_valid,
+                                    "narration",
+                                )
+                            } else if voice_approved {
                                 (
                                     if editor_ui.audio_tts_result_purpose == "narration"
                                         && editor_ui.audio_tts_status == AudioTtsStatus::Ready
@@ -404,7 +463,7 @@ pub(super) fn render_tts_generation_modal(
                     if !project_ready {
                         ui.colored_label(WARNING, "Sélectionne un projet Desktop avant de générer une voix.");
                     }
-                    if !voice_approved && audition_count > 1_500 {
+                    if !candidate_mode && !voice_approved && audition_count > 1_500 {
                         ui.colored_label(
                             WARNING,
                             "Réduis l’extrait d’essai sous 1 500 caractères.",
@@ -416,7 +475,11 @@ pub(super) fn render_tts_generation_modal(
                             "La narration complète doit rester sous 20 000 caractères.",
                         );
                     }
-                    if editor_ui.audio_tts_status == AudioTtsStatus::Ready && !can_insert && !already_inserted {
+                    if !candidate_mode
+                        && editor_ui.audio_tts_status == AudioTtsStatus::Ready
+                        && !can_insert
+                        && !already_inserted
+                    {
                         if editor_ui.audio_tts_result_purpose == "audition" {
                             ui.colored_label(
                                 TEXT_MUTED,
@@ -431,14 +494,7 @@ pub(super) fn render_tts_generation_modal(
                 });
         });
 
-    let escape_pressed = !egui::Popup::is_any_open(ctx)
-        && ctx.memory(|memory| memory.top_modal_layer().is_none())
-        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-    if request_changed && editor_ui.audio_tts_status == AudioTtsStatus::Ready {
-        invalidate_tts_result(editor_ui, true);
-    }
-    let backdrop_clicked = provider == super::AudioVoiceGeneratorProvider::EdgeTts
-        && !opened_this_frame
+    let backdrop_clicked = !opened_this_frame
         && ctx.input(|input| {
             input.pointer.button_released(egui::PointerButton::Primary)
                 && input
@@ -447,6 +503,12 @@ pub(super) fn render_tts_generation_modal(
                     .is_some_and(|position| overlay_bounds.contains(position))
         })
         && !panel_response.response.contains_pointer();
+    let escape_pressed = !egui::Popup::is_any_open(ctx)
+        && ctx.memory(|memory| memory.top_modal_layer().is_none())
+        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if request_changed && editor_ui.audio_tts_status == AudioTtsStatus::Ready {
+        invalidate_tts_result(editor_ui, true);
+    }
     if provider != previous_provider {
         match previous_provider {
             super::AudioVoiceGeneratorProvider::EdgeTts => {
@@ -466,7 +528,18 @@ pub(super) fn render_tts_generation_modal(
         editor_ui.audio_tts_purpose = purpose.to_owned();
         editor_ui.audio_tts_result_purpose = purpose.to_owned();
         editor_ui.audio_tts_project_id = workspace.project_id.clone();
-        editor_ui.audio_tts_composition_id.clear();
+        editor_ui.audio_tts_composition_id = if candidate_mode {
+            workspace
+                .composition
+                .active
+                .as_ref()
+                .filter(|composition| composition.project_id == workspace.project_id)
+                .map_or_else(String::new, |composition| {
+                    composition.composition_id.clone()
+                })
+        } else {
+            String::new()
+        };
         editor_ui.audio_tts_project_result = None;
         editor_ui.audio_tts_request_text = if purpose == "audition" {
             editor_ui.resolved_audio_tts_test_excerpt()

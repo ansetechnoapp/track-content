@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content-audio-timeline\\work\\tts-modal-audit-bin\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "active",
+  "projectTitle": "Essai voix off — Marché de Porto-Novo",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "321458389c3262f6013741afdded8d00d2f9a057c0935cb7952accc04b170396",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-CDcw26",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic selected Edge TTS candidate with provenance and waveform on the Voice track; no generated or user media",
+  "studioFixture": "audio-candidate",
+  "modalProvider": "Google Gemini",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "visualInspectionNotes": "Manual inspection of the 1280x820 framebuffer confirms the Google Gemini TTS modal is centered in the Studio, the dark translucent backdrop is visible, all form fields are unobscured, and no native video preview overlays the modal.",
+  "snapshots": [
+    {
+      "surface": "editing-studio-audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content-audio-timeline\\design\\native-desktop-mockups\\studio-audio-tts-modal-center-2026-11-15\\post-audit-gemini-1280x820\\editing-studio-audio.png",
+      "sha256": "18e98c870ef8080845600c428be8cff184d00a553a78314584aee3a5f7b510d4",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

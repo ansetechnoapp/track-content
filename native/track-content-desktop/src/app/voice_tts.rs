@@ -613,8 +613,9 @@ impl TrackContentApp {
         self.voice.tts_error = None;
     }
 
-    pub(super) fn prepare_voice_tts_request(&mut self) {
+    pub(super) fn prepare_voice_tts_request(&mut self, candidate_mode: bool) {
         self.voice.tts_error = None;
+        self.voice.tts_candidate_mode = candidate_mode;
 
         if self.voice.tts_loaded_project_id != self.shell.project_id {
             self.voice.tts_error = Some(
@@ -679,6 +680,7 @@ impl TrackContentApp {
             return;
         }
         if self.voice.tts_purpose != "audition"
+            && !candidate_mode
             && (self.voice.tts_approved_audition_request_id.is_none()
                 || self.voice.tts_approved_signature.is_none())
         {
@@ -755,8 +757,11 @@ impl TrackContentApp {
             })
         };
         if self.voice.tts_purpose == "narration" {
-            request["approved_audition_request_id"] =
-                json!(self.voice.tts_approved_audition_request_id.as_deref());
+            request["candidate_mode"] = json!(candidate_mode);
+            if !candidate_mode {
+                request["approved_audition_request_id"] =
+                    json!(self.voice.tts_approved_audition_request_id.as_deref());
+            }
         }
         let request_bytes = match serde_json::to_vec_pretty(&request) {
             Ok(bytes) => bytes,
@@ -807,7 +812,7 @@ impl TrackContentApp {
             self.voice.tts_error = Some("Prépare une nouvelle demande puis termine son précontrôle avant de lancer Edge TTS.".to_owned());
             return;
         }
-        if self.voice.tts_purpose == "narration" {
+        if self.voice.tts_purpose == "narration" && !self.voice.tts_candidate_mode {
             let approved = self.voice.tts_approved_signature.as_deref();
             let current = self
                 .voice
@@ -883,11 +888,19 @@ impl TrackContentApp {
                 != Some(self.voice.tts_request_sha256.as_str())
             || preflight.get("purpose").and_then(Value::as_str)
                 != Some(self.voice.tts_purpose.as_str())
+            || preflight
+                .get("candidateMode")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                != self.voice.tts_candidate_mode
         {
             return false;
         }
         if self.voice.tts_purpose == "audition" {
             return true;
+        }
+        if self.voice.tts_candidate_mode {
+            return voice_tts_signature(&self.shell.project_id, preflight).is_some();
         }
         let Some(approved) = self.voice.tts_approved_signature.as_deref() else {
             return false;

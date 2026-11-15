@@ -198,6 +198,55 @@ impl Default for GeminiVoiceoverBridgeState {
     }
 }
 
+fn validate_gemini_voice_track_target(
+    composition: &crate::editing_studio::Composition,
+    candidate_mode: bool,
+    replacement_candidate_clip_id: Option<&str>,
+) -> Result<(), String> {
+    if let (true, Some(clip_id)) = (candidate_mode, replacement_candidate_clip_id) {
+        let Some(clip) = composition.audio_clips.iter().find(|clip| {
+            clip.clip_id == clip_id
+                && clip.kind == crate::editing_studio::AudioClipKind::Voiceover
+                && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                    metadata.status == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                })
+        }) else {
+            return Err(
+                "La prise candidate à régénérer n’existe plus ou a déjà été validée.".to_owned(),
+            );
+        };
+        let Some(track) = composition
+            .tracks
+            .iter()
+            .find(|track| track.track_id == clip.track_id)
+        else {
+            return Err("La piste de la prise candidate n’existe plus.".to_owned());
+        };
+        if track.locked {
+            return Err("La piste de la prise candidate est verrouillée.".to_owned());
+        }
+        return Ok(());
+    }
+
+    let voice_tracks = composition
+        .tracks
+        .iter()
+        .filter(|track| {
+            let name = track.name.to_lowercase();
+            name.contains("voix") || name.contains("voice")
+        })
+        .collect::<Vec<_>>();
+    match voice_tracks.as_slice() {
+        [] if candidate_mode => Ok(()),
+        [] => Err("La composition ne possède aucune piste Voix.".to_owned()),
+        [track] if track.locked => {
+            Err("La piste Voix est verrouillée. Déverrouille-la pour insérer.".to_owned())
+        }
+        [_] => Ok(()),
+        _ => Err("Plusieurs pistes Voix correspondent; l’insertion est bloquée.".to_owned()),
+    }
+}
+
 impl TrackContentApp {
     pub(in crate::app) fn process_gemini_voiceover_requests(&mut self, ctx: &egui::Context) {
         self.consume_gemini_voiceover_action(ctx);
@@ -393,7 +442,14 @@ impl TrackContentApp {
             );
             return;
         }
+        let direct_candidate_mode = self.workspaces.editing_studio_ui.audio_tts_candidate_mode
+            && self
+                .workspaces
+                .editing_studio_ui
+                .audio_tts_project_result
+                .is_none();
         if purpose == GeminiVoiceoverPurpose::Narration
+            && !direct_candidate_mode
             && !self.gemini_voiceover_test_approval_matches(&signature)
         {
             self.fail_gemini_voiceover(
@@ -755,22 +811,49 @@ impl TrackContentApp {
         let Some(composition) = workspace.active.as_ref() else {
             return Err("Aucune composition active n’est sélectionnée.".to_owned());
         };
-        let tracks = composition
-            .tracks
-            .iter()
-            .filter(|track| {
-                let name = track.name.to_lowercase();
-                name.contains("voix") || name.contains("voice")
-            })
-            .collect::<Vec<_>>();
-        match tracks.as_slice() {
-            [] => Err("La composition ne possède aucune piste Voix.".to_owned()),
-            [track] if track.locked => {
-                Err("La piste Voix est verrouillée. Déverrouille-la pour insérer.".to_owned())
+        let candidate_mode = self.workspaces.editing_studio_ui.audio_tts_candidate_mode
+            && self
+                .workspaces
+                .editing_studio_ui
+                .audio_tts_project_result
+                .is_none();
+        let replacement_candidate_clip_id = self
+            .workspaces
+            .editing_studio_ui
+            .audio_tts_candidate_replace_clip_id
+            .as_deref();
+        if candidate_mode && replacement_candidate_clip_id.is_some() {
+            let clip_id = replacement_candidate_clip_id.expect("checked above");
+            let Some(clip) = composition.audio_clips.iter().find(|clip| {
+                clip.clip_id == clip_id
+                    && clip.kind == crate::editing_studio::AudioClipKind::Voiceover
+                    && clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                        metadata.status
+                            == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                    })
+            }) else {
+                return Err(
+                    "La prise candidate à régénérer n’existe plus ou a déjà été validée."
+                        .to_owned(),
+                );
+            };
+            let Some(track) = composition
+                .tracks
+                .iter()
+                .find(|track| track.track_id == clip.track_id)
+            else {
+                return Err("La piste de la prise candidate n’existe plus.".to_owned());
+            };
+            if track.locked {
+                return Err("La piste de la prise candidate est verrouillée.".to_owned());
             }
-            [_] => Ok(()),
-            _ => Err("Plusieurs pistes Voix correspondent; l’insertion est bloquée.".to_owned()),
+            return Ok(());
         }
+        validate_gemini_voice_track_target(
+            composition,
+            candidate_mode,
+            replacement_candidate_clip_id,
+        )
     }
 
     fn gemini_voiceover_test_approval_matches(&self, signature: &str) -> bool {
@@ -1224,8 +1307,14 @@ impl TrackContentApp {
                 state.phase_due = None;
                 state.notice = Some(match result.purpose {
                     GeminiVoiceoverPurpose::Test => "Essai prêt à écouter. Valide-le après écoute pour autoriser la narration complète.".to_owned(),
+                    GeminiVoiceoverPurpose::Narration if self.workspaces.editing_studio_ui.audio_tts_candidate_mode => "Narration vérifiée. Dépôt de la prise candidate sur la timeline…".to_owned(),
                     GeminiVoiceoverPurpose::Narration => "Narration prête à écouter. Valide son insertion après écoute complète.".to_owned(),
                 });
+                if result.purpose == GeminiVoiceoverPurpose::Narration
+                    && self.workspaces.editing_studio_ui.audio_tts_candidate_mode
+                {
+                    state.action = Some(GeminiVoiceoverAction::Insert);
+                }
                 state.error = None;
                 state.input_path = None;
             }
@@ -1254,6 +1343,95 @@ impl TrackContentApp {
             );
             return;
         };
+        let candidate_mode = self.workspaces.editing_studio_ui.audio_tts_candidate_mode
+            && self
+                .workspaces
+                .editing_studio_ui
+                .audio_tts_project_result
+                .is_none();
+        if candidate_mode {
+            if state.result_purpose != Some(GeminiVoiceoverPurpose::Narration)
+                || state.result_signature != signature
+                || result.signature != signature
+                || state.status != GeminiVoiceoverStatus::ReadyToInsert
+            {
+                self.fail_gemini_voiceover(
+                    "La narration Gemini ne correspond plus à la demande de génération.".to_owned(),
+                );
+                return;
+            }
+            if state.phase != GeminiVoiceoverBridgePhase::Idle || state.verification_rx.is_some() {
+                return;
+            }
+            let replacement_clip_id = self
+                .workspaces
+                .editing_studio_ui
+                .audio_tts_candidate_replace_clip_id
+                .clone();
+            let take = replacement_clip_id
+                .as_deref()
+                .and_then(|clip_id| {
+                    self.workspaces
+                        .editing_studio
+                        .composition
+                        .active
+                        .as_ref()?
+                        .audio_clips
+                        .iter()
+                        .find(|clip| clip.clip_id == clip_id)?
+                        .voiceover_generation
+                        .as_ref()
+                        .map(|metadata| metadata.take.saturating_add(1))
+                })
+                .unwrap_or(1);
+            let metadata = crate::editing_studio::VoiceoverGenerationMetadata {
+                status: crate::editing_studio::VoiceoverCandidateStatus::Candidate,
+                provider: crate::editing_studio::VoiceoverProvider::Gemini,
+                source_text: state.text.clone(),
+                voice: state.voice.clone(),
+                language: "auto".into(),
+                take,
+                generation_id: result.request_id.clone(),
+                settings: json!({
+                    "model": state.model,
+                    "style": state.style,
+                    "language": "auto",
+                    "maxCharsPerChunk": state.max_chars_per_chunk,
+                    "authorization": state.authorization,
+                }),
+            };
+            let previous_selected_clip_id = self
+                .workspaces
+                .editing_studio
+                .composition
+                .selected_clip_id
+                .clone();
+            match self
+                .workspaces
+                .editing_studio
+                .composition
+                .import_voiceover_candidate(
+                    result.path.clone(),
+                    &state.project_id,
+                    &state.composition_id,
+                    metadata,
+                    replacement_clip_id,
+                    Some(&result.output_sha256),
+                    ctx,
+                ) {
+                Ok(()) => {
+                    state.phase = GeminiVoiceoverBridgePhase::AwaitingImport;
+                    state.status = GeminiVoiceoverStatus::Importing;
+                    state.import_previous_selected_clip_id = previous_selected_clip_id;
+                    state.notice = Some(
+                        "Vérification de l’empreinte et dépôt de la prise candidate…".to_owned(),
+                    );
+                    state.error = None;
+                }
+                Err(error) => self.fail_gemini_voiceover(error),
+            }
+            return;
+        }
         if state.result_purpose != Some(GeminiVoiceoverPurpose::Narration)
             || state.result_signature != signature
             || result.signature != signature
@@ -1347,13 +1525,14 @@ impl TrackContentApp {
             ctx.request_repaint_after(Duration::from_millis(80));
             return;
         }
-        let previous = self
-            .workspaces
-            .editing_studio_ui
-            .gemini_voiceover
-            .import_previous_selected_clip_id
-            .clone();
         let state = &self.workspaces.editing_studio_ui.gemini_voiceover;
+        let previous = state.import_previous_selected_clip_id.as_deref();
+        let candidate_mode = self.workspaces.editing_studio_ui.audio_tts_candidate_mode
+            && self
+                .workspaces
+                .editing_studio_ui
+                .audio_tts_project_result
+                .is_none();
         let expected_sha = state
             .narration_result
             .as_ref()
@@ -1362,10 +1541,19 @@ impl TrackContentApp {
             active.project_id == state.project_id
                 && active.composition_id == state.composition_id
                 && composition.selected_clip_id.as_ref().is_some_and(|id| {
-                    Some(id) != previous.as_ref()
-                        && active.audio_clips.iter().any(|clip| {
+                    active.audio_clips.iter().any(|clip| {
                             &clip.clip_id == id
                                 && clip.kind == crate::editing_studio::AudioClipKind::Voiceover
+                                && if candidate_mode {
+                                    clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                                        metadata.status == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                                            && state.narration_result.as_ref().is_some_and(|result| {
+                                                metadata.generation_id == result.request_id
+                                            })
+                                    })
+                                } else {
+                                    Some(id.as_str()) != previous
+                                }
                                 && active.asset(&clip.asset_id).is_some_and(|asset| {
                                     Some(asset.sha256.as_str()) == expected_sha
                                 })
@@ -1377,9 +1565,14 @@ impl TrackContentApp {
             state.phase = GeminiVoiceoverBridgePhase::Idle;
             state.status = GeminiVoiceoverStatus::Completed;
             state.import_previous_selected_clip_id = None;
-            state.notice =
-                Some("Voix Gemini insérée sur la piste Voix de la composition.".to_owned());
+            state.notice = Some("Prise candidate Gemini déposée sur la piste Voix.".to_owned());
             state.error = None;
+            self.workspaces
+                .editing_studio_ui
+                .audio_tts_candidate_replace_clip_id = None;
+            crate::app::editing_studio_audio_ui::close_audio_voice_generator(
+                &mut self.workspaces.editing_studio_ui,
+            );
         } else if let Some(error) = composition.error.clone() {
             self.fail_gemini_voiceover(error);
         } else {
@@ -1689,6 +1882,29 @@ fn hash_and_validate_wav(path: &std::path::Path, expected_sha256: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_gemini_candidate_can_create_the_missing_voice_track() {
+        let composition = crate::editing_studio::Composition::blank("project", "Fixture");
+
+        assert!(validate_gemini_voice_track_target(&composition, true, None).is_ok());
+        assert_eq!(
+            validate_gemini_voice_track_target(&composition, false, None),
+            Err("La composition ne possède aucune piste Voix.".to_owned())
+        );
+    }
+
+    #[test]
+    fn gemini_candidate_still_rejects_a_locked_voice_track() {
+        let mut composition = crate::editing_studio::Composition::blank("project", "Fixture");
+        composition.tracks[0].name = "Voix".to_owned();
+        composition.tracks[0].locked = true;
+
+        assert_eq!(
+            validate_gemini_voice_track_target(&composition, true, None),
+            Err("La piste Voix est verrouillée. Déverrouille-la pour insérer.".to_owned())
+        );
+    }
 
     #[test]
     fn gemini_report_requires_matching_dry_run_stage() {

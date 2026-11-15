@@ -1114,6 +1114,7 @@ impl Composition {
                     fade_in_us: 0,
                     fade_out_us: 0,
                     narration_text: String::new(),
+                    voiceover_generation: None,
                 });
             }
         }
@@ -3324,6 +3325,7 @@ mod tests {
             fade_in_us: 250_000,
             fade_out_us: 250_000,
             narration_text: String::new(),
+            voiceover_generation: None,
         });
         composition.text_clips.push(TextClip {
             clip_id: "text-a".into(),

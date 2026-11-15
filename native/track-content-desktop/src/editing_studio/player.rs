@@ -41,6 +41,7 @@ pub enum PlayerMedia<'a> {
         edit_revision: u64,
         playhead_us: i64,
         playing: bool,
+        solo_track_id: Option<&'a str>,
     },
 }
 
@@ -116,6 +117,7 @@ pub struct Player {
     composition_stamp: Option<(String, u64, i64)>,
     composition_edit_revision: Option<u64>,
     composition_playback_state: Option<bool>,
+    composition_solo_track_id: Option<String>,
     composition_registration_rx: Option<Receiver<CompositionRegistrationMessage>>,
     composition_registration_stamp: Option<(String, u64, i64)>,
     composition_failed_stamp: Option<(String, u64, i64)>,
@@ -151,6 +153,7 @@ impl Default for Player {
             composition_stamp: None,
             composition_edit_revision: None,
             composition_playback_state: None,
+            composition_solo_track_id: None,
             composition_registration_rx: None,
             composition_registration_stamp: None,
             composition_failed_stamp: None,
@@ -198,6 +201,7 @@ impl Player {
         self.composition_stamp = None;
         self.composition_edit_revision = None;
         self.composition_playback_state = None;
+        self.composition_solo_track_id = None;
         self.composition_registration_rx = None;
         self.composition_registration_stamp = None;
         self.composition_failed_stamp = None;
@@ -226,6 +230,7 @@ impl Player {
         edit_revision: u64,
         playhead_us: i64,
         playing: bool,
+        solo_track_id: Option<&str>,
     ) -> Result<(), String> {
         let _server = self
             .server
@@ -266,6 +271,7 @@ impl Player {
             self.composition_stamp = None;
             self.composition_edit_revision = None;
             self.composition_playback_state = None;
+            self.composition_solo_track_id = None;
             self.composition_failed_stamp = None;
             self.composition_registration_rx = None;
             self.composition_registration_stamp = None;
@@ -338,6 +344,7 @@ impl Player {
         }
         if self.composition_stamp.as_ref() == Some(&stamp)
             && self.composition_edit_revision == Some(edit_revision)
+            && self.composition_solo_track_id.as_deref() == solo_track_id
         {
             if self.composition_playback_state != Some(playing) {
                 self.command(if playing { "play" } else { "pause" }, None)?;
@@ -368,7 +375,7 @@ impl Player {
                 "id": track.track_id,
                 "locked": track.locked,
                 "visible": track.visible,
-                "muted": track.muted
+                "muted": solo_track_id.map_or(track.muted, |solo_id| solo_id != track.track_id.as_str())
             })).collect::<Vec<_>>(),
             "keyframes": &composition.keyframes,
             "textAudio": &composition.text_audio,
@@ -381,7 +388,8 @@ impl Player {
                     "sourceInUs": clip.source_in_us,
                     "durationUs": clip.duration_us,
                     "playbackRate": composition.video_playback_rate(&clip.clip_id),
-                    "sourceAudioMuted": composition.source_audio_is_muted(&clip.clip_id),
+                    "sourceAudioMuted": composition.source_audio_is_muted(&clip.clip_id)
+                        || solo_track_id.is_some_and(|solo_id| solo_id != clip.track_id.as_str()),
                     "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default(),
                     "sourceFpsNum": asset.fps_num,
                     "sourceFpsDen": asset.fps_den
@@ -408,11 +416,15 @@ impl Player {
                 let asset = composition.asset(&clip.asset_id)?;
                 // Mute explicite, ou solo actif sur un autre clip.
                 let treatments = &composition.text_audio.audio;
-                let any_solo = treatments.iter().any(|t| t.solo);
-                let muted = treatments
-                    .iter()
-                    .find(|t| t.clip_id == clip.clip_id)
-                    .map_or(any_solo, |t| t.muted || (any_solo && !t.solo));
+                let muted = if solo_track_id.is_some() {
+                    solo_track_id.is_some_and(|track_id| track_id != clip.track_id.as_str())
+                } else {
+                    let any_solo = treatments.iter().any(|t| t.solo);
+                    treatments
+                        .iter()
+                        .find(|t| t.clip_id == clip.clip_id)
+                        .map_or(any_solo, |t| t.muted || (any_solo && !t.solo))
+                };
                 Some(serde_json::json!({
                     "id": clip.clip_id,
                     "url": asset_url(asset)?,
@@ -462,6 +474,7 @@ impl Player {
         self.media_composition_id = Some(composition.composition_id.clone());
         self.composition_stamp = Some(stamp);
         self.composition_edit_revision = Some(edit_revision);
+        self.composition_solo_track_id = solo_track_id.map(str::to_owned);
         self.composition_playback_state = Some(playing);
         self.error = None;
         Ok(())
@@ -868,7 +881,14 @@ impl Player {
                 edit_revision,
                 playhead_us,
                 playing,
-            } => self.set_composition(composition, edit_revision, playhead_us, playing),
+                solo_track_id,
+            } => self.set_composition(
+                composition,
+                edit_revision,
+                playhead_us,
+                playing,
+                solo_track_id,
+            ),
         };
         if let Err(error) = result {
             self.error = Some(error)
