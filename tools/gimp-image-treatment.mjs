@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { terminateProcessTree } from "./local-process.mjs";
+import { getMediaRoot, getProjectMediaDir } from "./media-path-resolver.mjs";
+import { resolvePrimaryWorktreeRoot } from "./worktree-runtime.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const MANIFEST_FORMAT = "track-content-gimp-image-treatment";
@@ -45,12 +47,68 @@ function isWithin(root, target) {
   return relative !== "" && !relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative);
 }
 
+function isAtOrWithin(root, target) {
+  const relative = path.relative(path.resolve(root), path.resolve(target));
+  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
+}
+
 function resolveRelative(root, relative, label) {
-  if (typeof relative !== "string" || !relative.trim() || path.isAbsolute(relative)) fail(`${label} doit être un chemin relatif.`);
-  if (relative.split(/[\\/]/).some((part) => part === "..")) fail(`${label} ne peut pas sortir du dossier du projet.`);
+  if (typeof relative !== "string" || !relative.trim() || path.isAbsolute(relative) || path.win32.isAbsolute(relative)) fail(`${label} doit être un chemin relatif.`);
+  if (relative.split(/[\\/]/).some((part) => part === "..")) fail(`${label} ne peut pas sortir de son dossier autorisé.`);
   const resolved = path.resolve(root, relative);
-  if (!isWithin(root, resolved)) fail(`${label} doit rester dans le dossier du projet.`);
+  if (!isWithin(root, resolved)) fail(`${label} doit rester dans son dossier autorisé.`);
   return resolved;
+}
+
+function isReservedWindowsName(value) {
+  return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value);
+}
+
+function requireRunDirectory(value) {
+  const name = requireText(value, "outputDirectory", 1);
+  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(name) || isReservedWindowsName(name)) {
+    fail("outputDirectory doit être un nom de run simple en minuscules, sans séparateur ni nom réservé Windows.");
+  }
+  return name;
+}
+
+function canonicalRoots({ env = process.env, cwd = ROOT, primaryWorktreeRoot } = {}) {
+  const configuredProjectRoot = String(env.TRACK_CONTENT_PROJECT_ROOT || "").trim();
+  if (configuredProjectRoot && !path.isAbsolute(configuredProjectRoot)) {
+    fail("TRACK_CONTENT_PROJECT_ROOT doit désigner le dossier project/ canonique avec un chemin absolu.");
+  }
+  const primaryRoot = primaryWorktreeRoot || (configuredProjectRoot ? undefined : resolvePrimaryWorktreeRoot(cwd));
+  const projectRoot = configuredProjectRoot
+    ? path.resolve(configuredProjectRoot)
+    : path.join(primaryRoot, "project");
+  if (!path.isAbsolute(projectRoot) || path.basename(projectRoot).toLowerCase() !== "project") {
+    fail("TRACK_CONTENT_PROJECT_ROOT doit désigner le dossier project/ canonique avec un chemin absolu.");
+  }
+  const resolverOptions = { env, cwd, primaryWorktreeRoot: primaryRoot };
+  const mediaRoot = getMediaRoot(resolverOptions);
+  return { projectRoot, repositoryRoot: path.dirname(projectRoot), mediaRoot, resolverOptions };
+}
+
+function assertSeparateRoots(projectRoot, mediaRoot, repositoryRoot) {
+  if (isAtOrWithin(projectRoot, mediaRoot) || isAtOrWithin(mediaRoot, projectRoot)) {
+    fail("La racine médias doit rester séparée de project/ pour éviter tout passage entre les deux racines.");
+  }
+  for (const name of ["project", "work", "analysis", "public"]) {
+    const blockedRoot = path.join(repositoryRoot, name);
+    if (isAtOrWithin(blockedRoot, mediaRoot)) {
+      fail(`TRACK_CONTENT_MEDIA_ROOT ne peut pas placer les binaires sous ${name}/.`);
+    }
+  }
+}
+
+async function pathEntryExists(target) {
+  try {
+    await lstat(target);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 function requireText(value, label, minimum = 3) {
@@ -167,24 +225,26 @@ function toProjectRelative(projectRoot, absolute) {
   return path.relative(projectRoot, absolute).split(path.sep).join("/");
 }
 
-async function existingFile(projectRoot, relative, label) {
-  const candidate = resolveRelative(projectRoot, relative, label);
+async function existingFile(root, relative, label) {
+  const candidate = resolveRelative(root, relative, label);
   const real = await realpath(candidate);
-  if (!isWithin(projectRoot, real)) fail(`${label} sort du dossier réel du projet via un lien symbolique.`);
+  if (!isWithin(root, real)) fail(`${label} sort de son dossier canonique via un lien symbolique.`);
   const info = await stat(real);
   if (!info.isFile()) fail(`${label} n’est pas un fichier.`);
   return real;
 }
 
-async function verifyExistingAncestors(projectRoot, target) {
-  if (!isWithin(projectRoot, target)) fail("Le chemin de sortie doit rester dans le projet.");
-  const relative = path.relative(projectRoot, target);
-  let current = projectRoot;
+async function verifyExistingAncestors(root, target, label = "Le chemin") {
+  if (!isWithin(root, target)) fail(`${label} doit rester dans sa racine canonique.`);
+  const relative = path.relative(root, target);
+  let current = root;
   for (const segment of relative.split(path.sep).filter(Boolean)) {
     current = path.join(current, segment);
     try {
       const real = await realpath(current);
-      if (!isWithin(projectRoot, real)) fail("Un lien symbolique du chemin de sortie sort du projet.");
+      if (!isWithin(root, real)) fail(`${label} traverse un lien symbolique qui sort de sa racine canonique.`);
+      const info = await stat(real);
+      if (!info.isDirectory()) fail(`${label} traverse un fichier qui n’est pas un dossier.`);
     } catch (error) {
       if (error?.code === "ENOENT") return;
       throw error;
@@ -192,19 +252,59 @@ async function verifyExistingAncestors(projectRoot, target) {
   }
 }
 
-async function loadManifest(args) {
+async function ensureDirectoryWithin(root, target, label) {
+  await verifyExistingAncestors(root, target, label);
+  let current = root;
+  for (const segment of path.relative(root, target).split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    await mkdir(current).catch((error) => {
+      if (error?.code !== "EEXIST") throw error;
+    });
+    const real = await realpath(current);
+    if (!isWithin(root, real)) fail(`${label} traverse un lien symbolique qui sort de sa racine canonique.`);
+    const info = await stat(real);
+    if (!info.isDirectory()) fail(`${label} contient un élément qui n’est pas un dossier.`);
+  }
+}
+
+async function requireDirectory(target, label, parentRoot = null, { rejectSymlink = false } = {}) {
+  const entry = await lstat(target);
+  if (rejectSymlink && entry.isSymbolicLink()) fail(`${label} ne peut pas être un lien symbolique.`);
+  const real = await realpath(target);
+  const info = await stat(real);
+  if (!info.isDirectory()) fail(`${label} n’est pas un dossier.`);
+  if (parentRoot && !isWithin(parentRoot, real)) fail(`${label} sort de sa racine canonique via un lien symbolique.`);
+  return real;
+}
+
+export async function loadManifest(args, options = {}) {
   if (!/^\d{8}$/.test(args.localProjectId)) fail("local-project-id doit être le numéro à huit chiffres du dossier project/.");
   if (!/^projet-[a-z0-9-]+$/i.test(args.projectId)) fail("project-id doit être l’identifiant Studio de Info.md.");
-  const projectRoot = path.resolve(ROOT, "project", args.localProjectId);
-  const projectReal = await realpath(projectRoot);
-  const manifestFile = await realpath(resolveRelative(ROOT, args.manifestPath, "manifest"));
-  if (!isWithin(projectReal, manifestFile)) fail("Le manifeste doit se trouver dans le dossier du projet demandé.");
+  const roots = canonicalRoots(options);
+  const projectRegistryRoot = await requireDirectory(roots.projectRoot, "TRACK_CONTENT_PROJECT_ROOT");
+  const repositoryRoot = path.dirname(projectRegistryRoot);
+  const mediaRoot = await requireDirectory(roots.mediaRoot, "TRACK_CONTENT_MEDIA_ROOT");
+  assertSeparateRoots(projectRegistryRoot, mediaRoot, repositoryRoot);
+
+  const projectDirectory = path.join(projectRegistryRoot, args.localProjectId);
+  const projectEntry = await lstat(projectDirectory).catch((error) => {
+    if (error?.code === "ENOENT") fail(`Dossier project/${args.localProjectId} introuvable dans le registre canonique.`);
+    throw error;
+  });
+  if (projectEntry.isSymbolicLink() || !projectEntry.isDirectory()) fail(`project/${args.localProjectId} doit être un dossier canonique sans lien symbolique.`);
+  const projectReal = await requireDirectory(projectDirectory, `project/${args.localProjectId}`, projectRegistryRoot);
+  const productionRoot = await requireDirectory(path.join(projectReal, "production"), "production/", projectReal);
+  const manifestCandidate = resolveRelative(repositoryRoot, args.manifestPath, "manifest");
+  const manifestFile = await realpath(manifestCandidate);
+  if (!isWithin(productionRoot, manifestFile)) fail("Le manifeste doit se trouver sous production/ du projet canonique demandé.");
+  if (!(await stat(manifestFile)).isFile()) fail("Le manifeste n’est pas un fichier.");
   const manifestBytes = await readFile(manifestFile);
   let manifest;
   try { manifest = JSON.parse(manifestBytes.toString("utf8")); } catch { fail("Le manifeste JSON est invalide."); }
   if (manifest?.format !== MANIFEST_FORMAT || manifest?.schemaVersion !== 1) fail(`Le manifeste doit utiliser ${MANIFEST_FORMAT}, schemaVersion 1.`);
   if (manifest.localProjectId !== args.localProjectId || manifest.projectId !== args.projectId) fail("Les identifiants du manifeste ne correspondent pas au projet sélectionné.");
-  const info = await readFile(path.join(projectReal, "Info.md"), "utf8");
+  const infoPath = await existingFile(projectReal, "Info.md", "Info.md");
+  const info = await readFile(infoPath, "utf8");
   const registeredId = info.match(/Identifiant Studio[^\r\n]*?:\s*`([^`]+)`/i)?.[1];
   if (registeredId !== args.projectId) fail("project-id ne correspond pas à l’identifiant Studio inscrit dans Info.md.");
 
@@ -219,7 +319,9 @@ async function loadManifest(args) {
   const documentPaths = [];
   for (const [index, item] of context.documentsRead.entries()) {
     const file = requireText(item, `context.documentsRead[${index}]`);
-    documentPaths.push({ relative: file, absolute: await existingFile(projectReal, file, `context.documentsRead[${index}]`) });
+    const absolute = await existingFile(projectReal, file, `context.documentsRead[${index}]`);
+    const sha256 = createHash("sha256").update(await readFile(absolute)).digest("hex");
+    documentPaths.push({ relative: file, absolute, sha256 });
   }
   const documents = new Set(documentPaths.map(({ relative }) => relative.replaceAll("\\", "/")));
   for (const required of ["Info.md", "plan.md"]) {
@@ -238,6 +340,24 @@ async function loadManifest(args) {
   if (!Array.isArray(manifest.assets) || manifest.assets.length < 1 || manifest.assets.length > MAX_ASSETS) {
     fail(`assets doit contenir de 1 à ${MAX_ASSETS} images.`);
   }
+  const mediaProjectDirectory = path.join(mediaRoot, args.localProjectId);
+  const mediaProjectEntry = await lstat(mediaProjectDirectory).catch((error) => {
+    if (error?.code === "ENOENT") fail(`Le dossier medias/${args.localProjectId} est introuvable.`);
+    throw error;
+  });
+  if (mediaProjectEntry.isSymbolicLink() || !mediaProjectEntry.isDirectory()) fail(`medias/${args.localProjectId} doit être un dossier réel, sans lien symbolique.`);
+  const mediaProjectRoot = await requireDirectory(mediaProjectDirectory, `medias/${args.localProjectId}`, mediaRoot);
+  const mediaImagePath = getProjectMediaDir(args.localProjectId, "01_sources/images", roots.resolverOptions);
+  const mediaImageRoot = await requireDirectory(mediaImagePath, `medias/${args.localProjectId}/01_sources/images/`, mediaProjectRoot);
+  const mediaOutputPath = getProjectMediaDir(args.localProjectId, "02_generations/retouches_gimp", roots.resolverOptions);
+  const outputBase = path.join(mediaRoot, args.localProjectId, "02_generations", "retouches_gimp");
+  const resolverMediaRoot = path.resolve(roots.mediaRoot);
+  if (!isWithin(resolverMediaRoot, mediaImagePath)
+    || !isWithin(resolverMediaRoot, mediaOutputPath)
+    || !isWithin(mediaProjectRoot, outputBase)
+    || path.resolve(mediaOutputPath) === path.resolve(mediaImagePath)) {
+    fail("Les chemins d’entrée et de sortie GIMP doivent rester dans leurs catégories dédiées du hub média.");
+  }
   const assets = [];
   const ids = new Set();
   const signatureNames = new Set();
@@ -254,7 +374,7 @@ async function loadManifest(args) {
       if (treatmentFingerprints.has(fingerprint)) fail(`${asset.id} reprend à l’identique une intervention d’une autre image; varie son intention, sa géométrie ou sa couleur.`);
       treatmentFingerprints.add(fingerprint);
     }
-    const sourcePath = await existingFile(projectReal, rawAsset.source, `${asset.id}.source`);
+    const sourcePath = await existingFile(mediaImageRoot, rawAsset.source, `${asset.id}.source`);
     const extension = path.extname(sourcePath).toLowerCase();
     if (!IMAGE_EXTENSIONS.has(extension)) fail(`${asset.id}.source doit être une image PNG, JPEG ou GIF.`);
     const sourceBytes = await readFile(sourcePath);
@@ -263,19 +383,21 @@ async function loadManifest(args) {
     assets.push({
       ...asset,
       sourceAbsolute: sourcePath,
-      sourceRelative: toProjectRelative(projectReal, sourcePath),
+      sourceRelative: `medias/${toProjectRelative(mediaRoot, sourcePath)}`,
       sourceSha256: createHash("sha256").update(sourceBytes).digest("hex"),
       requiresRgbConversion: asset.signature.effects.length > 0 && ![2, 6].includes(size.colorType),
       ...size,
     });
   }
 
-  const outputDirectory = requireText(manifest.outputDirectory, "outputDirectory");
-  const normalizedOutput = outputDirectory.replaceAll("\\", "/");
-  if (!normalizedOutput.startsWith("production/gimp-image-treatment/")) fail("outputDirectory doit rester sous production/gimp-image-treatment/.");
-  const outputAbsolute = resolveRelative(projectReal, normalizedOutput, "outputDirectory");
-  const productionRoot = path.join(projectReal, "production");
-  if (!isWithin(productionRoot, outputAbsolute)) fail("outputDirectory doit rester dans production/.");
+  const runDirectory = requireRunDirectory(manifest.outputDirectory);
+  const outputAbsolute = path.join(outputBase, runDirectory);
+  const outputRelative = `medias/${toProjectRelative(mediaRoot, outputAbsolute)}`;
+  const reportBase = path.join(productionRoot, "gimp-image-treatment");
+  const reportAbsolute = path.join(reportBase, runDirectory);
+  const reportRelative = toProjectRelative(projectReal, reportAbsolute);
+  await verifyExistingAncestors(mediaProjectRoot, path.dirname(outputAbsolute), "Le dossier des exports PNG/XCF");
+  await verifyExistingAncestors(productionRoot, reportBase, "Le dossier des rapports");
   const manifestHash = createHash("sha256").update(manifestBytes).digest("hex");
   return {
     manifest,
@@ -283,9 +405,20 @@ async function loadManifest(args) {
     manifestRelative: toProjectRelative(projectReal, manifestFile),
     manifestHash,
     projectRoot: projectReal,
+    productionRoot,
+    mediaRoot,
+    mediaProjectRoot,
+    mediaImageRoot,
     outputAbsolute,
-    outputRelative: toProjectRelative(projectReal, outputAbsolute),
+    outputRelative,
+    reportAbsolute,
+    reportRelative,
     contextDocuments: documentPaths.map(({ relative }) => relative.replaceAll("\\", "/")),
+    contextDocumentFingerprints: documentPaths.map(({ relative, absolute, sha256 }) => ({
+      path: relative.replaceAll("\\", "/"),
+      resolvedPath: toProjectRelative(projectReal, absolute),
+      sha256,
+    })),
     assets,
   };
 }
@@ -398,8 +531,16 @@ function runProcess(executable, args, timeoutMs = 20 * 60 * 1000) {
   });
 }
 
-async function verifyPng(file, expected) {
-  const bytes = await readFile(file);
+async function readRegularFileWithin(root, file, label) {
+  const entry = await lstat(file);
+  if (entry.isSymbolicLink() || !entry.isFile()) fail(`${label} doit être un fichier régulier, sans lien symbolique.`);
+  const real = await realpath(file);
+  if (!isWithin(root, real)) fail(`${label} sort de sa racine canonique via un lien symbolique.`);
+  return readFile(real);
+}
+
+async function verifyPng(root, file, expected) {
+  const bytes = await readRegularFileWithin(root, file, path.basename(file));
   const actual = readImageSize(bytes, ".png");
   if (bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" || actual.width !== expected.width || actual.height !== expected.height) {
     fail(`PNG produit invalide ou dimensions modifiées : ${path.basename(file)}.`);
@@ -410,12 +551,10 @@ async function verifyPng(file, expected) {
 async function preflight(args) {
   const loaded = await loadManifest(args);
   const gimp = await findGimp();
-  const exists = await stat(loaded.outputAbsolute).then(() => true).catch((error) => {
-    if (error?.code === "ENOENT") return false;
-    throw error;
-  });
-  if (exists) fail(`Le dossier de sortie existe déjà : ${loaded.outputRelative}. Choisis un nouveau outputDirectory.`);
-  await verifyExistingAncestors(loaded.projectRoot, path.dirname(loaded.outputAbsolute));
+  if (await pathEntryExists(loaded.outputAbsolute)) fail(`Le dossier de sortie existe déjà : ${loaded.outputRelative}. Choisis un nouveau outputDirectory.`);
+  if (await pathEntryExists(loaded.reportAbsolute)) fail(`Le dossier de rapport existe déjà : ${loaded.reportRelative}. Choisis un nouveau outputDirectory.`);
+  await verifyExistingAncestors(loaded.mediaProjectRoot, path.dirname(loaded.outputAbsolute), "Le dossier des exports PNG/XCF");
+  await verifyExistingAncestors(loaded.productionRoot, path.dirname(loaded.reportAbsolute), "Le dossier des rapports");
   if (!gimp) fail("GIMP 3 est introuvable. Installe GIMP 3 ou renseigne GIMP_CONSOLE_EXE; aucun traitement de remplacement n’est lancé.");
   return {
     action: "preflight",
@@ -424,7 +563,9 @@ async function preflight(args) {
     contextDocuments: loaded.contextDocuments,
     manifest: loaded.manifestRelative,
     manifestSha256: loaded.manifestHash,
+    contextDocumentFingerprints: loaded.contextDocumentFingerprints,
     outputDirectory: loaded.outputRelative,
+    reportDirectory: loaded.reportRelative,
     assets: loaded.assets.map((asset) => ({ id: asset.id, source: asset.sourceRelative, sourceSha256: asset.sourceSha256, width: asset.width, height: asset.height, rgbConversionInGimp: asset.requiresRgbConversion, strategy: asset.signature.strategy, intervention: asset.signature.name })),
   };
 }
@@ -433,28 +574,44 @@ async function apply(args) {
   const plan = await preflight(args);
   const loaded = await loadManifest(args);
   if (loaded.manifestHash !== plan.manifestSha256) fail("Le manifeste a changé entre le préflight et le lancement; relance le précontrôle.");
-  const plannedAssets = new Map(plan.assets.map((asset) => [asset.id, asset.sourceSha256]));
+  if (JSON.stringify(loaded.contextDocumentFingerprints) !== JSON.stringify(plan.contextDocumentFingerprints)) {
+    fail("Un document de contexte a changé entre le préflight et le lancement; relance le précontrôle.");
+  }
+  const plannedAssets = new Map(plan.assets.map((asset) => [asset.id, { source: asset.source, sha256: asset.sourceSha256 }]));
   for (const asset of loaded.assets) {
-    if (plannedAssets.get(asset.id) !== asset.sourceSha256) fail(`La source ${asset.id} a changé entre le préflight et le lancement; relance le précontrôle.`);
+    const planned = plannedAssets.get(asset.id);
+    if (!planned || planned.source !== asset.sourceRelative || planned.sha256 !== asset.sourceSha256) {
+      fail(`La source ${asset.id} a changé entre le préflight et le lancement; relance le précontrôle.`);
+    }
   }
   const gimp = await findGimp();
   const parent = path.dirname(loaded.outputAbsolute);
-  await verifyExistingAncestors(loaded.projectRoot, parent);
-  await mkdir(parent, { recursive: true });
-  const parentReal = await realpath(parent);
-  if (!isWithin(loaded.projectRoot, parentReal)) fail("Le dossier de sortie réel sort du projet.");
-  const stagingDirectory = path.join(parentReal, `.gimp-image-treatment-${randomUUID()}.staging`);
-  await mkdir(path.join(stagingDirectory, "layers"), { recursive: true });
+  const reportParent = path.dirname(loaded.reportAbsolute);
+  await ensureDirectoryWithin(loaded.mediaProjectRoot, parent, "Le dossier des exports PNG/XCF");
+  await ensureDirectoryWithin(loaded.productionRoot, reportParent, "Le dossier des rapports");
+  const stagingDirectory = path.join(parent, `.gimp-image-treatment-${randomUUID()}.staging`);
+  const reportStagingDirectory = path.join(reportParent, `.gimp-image-treatment-${randomUUID()}.staging`);
   let scriptPath = "";
   try {
+    await mkdir(stagingDirectory);
+    await mkdir(path.join(stagingDirectory, "layers"));
+    await mkdir(path.join(stagingDirectory, "sources"));
+    await mkdir(reportStagingDirectory);
+    const gimpAssets = [];
     for (const asset of loaded.assets) {
+      const sourceSnapshot = path.join(stagingDirectory, "sources", `${asset.id}${path.extname(asset.sourceAbsolute).toLowerCase()}`);
+      await copyFile(asset.sourceAbsolute, sourceSnapshot);
+      const sourceSnapshotBytes = await readRegularFileWithin(stagingDirectory, sourceSnapshot, `copie temporaire de ${asset.id}`);
+      const snapshotSha256 = createHash("sha256").update(sourceSnapshotBytes).digest("hex");
+      if (snapshotSha256 !== asset.sourceSha256) fail(`La source ${asset.id} a changé après le préflight; relance le précontrôle.`);
+      gimpAssets.push({ ...asset, sourceAbsolute: sourceSnapshot });
       for (const [index, effect] of asset.signature.effects.entries()) {
         const svgPath = path.join(stagingDirectory, "layers", `${asset.id}-${String(index + 1).padStart(2, "0")}.svg`);
         await writeFile(svgPath, svgForEffect(effect, asset.width, asset.height), "utf8");
       }
     }
     scriptPath = path.join(stagingDirectory, "batch.scm");
-    await writeFile(scriptPath, buildScript(loaded.assets, stagingDirectory), "utf8");
+    await writeFile(scriptPath, buildScript(gimpAssets, stagingDirectory), "utf8");
     const batch = `(load ${schemePath(scriptPath)})`;
     const result = await runProcess(gimp.executable, [
       "--new-instance",
@@ -469,14 +626,26 @@ async function apply(args) {
       fail(`La passe GIMP n’a pas confirmé sa fin (code ${result.code}).\n${result.stderr || result.stdout}`);
     }
 
+    const afterGimp = await loadManifest(args);
+    if (afterGimp.manifestHash !== loaded.manifestHash) fail("Le manifeste a changé pendant la passe GIMP; les exports ne seront pas publiés.");
+    if (JSON.stringify(afterGimp.contextDocumentFingerprints) !== JSON.stringify(loaded.contextDocumentFingerprints)) {
+      fail("Un document de contexte a changé pendant la passe GIMP; les exports ne seront pas publiés.");
+    }
+    const afterGimpAssets = new Map(afterGimp.assets.map((asset) => [asset.id, asset]));
+    await requireDirectory(stagingDirectory, "Le dossier temporaire des exports", loaded.mediaProjectRoot, { rejectSymlink: true });
+    await requireDirectory(reportStagingDirectory, "Le dossier temporaire des rapports", loaded.productionRoot, { rejectSymlink: true });
     const reportAssets = [];
     for (const asset of loaded.assets) {
-      const sourceSha256After = createHash("sha256").update(await readFile(asset.sourceAbsolute)).digest("hex");
-      if (sourceSha256After !== asset.sourceSha256) fail(`La source ${asset.id} a changé pendant la passe GIMP.`);
+      const sourceAfter = afterGimpAssets.get(asset.id);
+      if (!sourceAfter || path.resolve(sourceAfter.sourceAbsolute) !== path.resolve(asset.sourceAbsolute)
+        || sourceAfter.sourceSha256 !== asset.sourceSha256) {
+        fail(`La source ${asset.id} a changé ou traverse un lien symbolique différent pendant la passe GIMP.`);
+      }
+      const sourceSha256After = sourceAfter.sourceSha256;
       const pngPath = path.join(stagingDirectory, `${asset.id}.png`);
       const xcfPath = path.join(stagingDirectory, `${asset.id}.xcf`);
-      const pngSha256 = await verifyPng(pngPath, asset);
-      const xcfBytes = await readFile(xcfPath);
+      const pngSha256 = await verifyPng(stagingDirectory, pngPath, asset);
+      const xcfBytes = await readRegularFileWithin(stagingDirectory, xcfPath, `${asset.id}.xcf`);
       if (xcfBytes.length < 8 || !xcfBytes.toString("ascii", 0, 8).startsWith("gimp xcf")) fail(`XCF GIMP manquant ou invalide : ${asset.id}.xcf.`);
       reportAssets.push({
         id: asset.id,
@@ -484,9 +653,9 @@ async function apply(args) {
         sourcePath: asset.sourceRelative,
         sourceSha256: asset.sourceSha256,
         sourceSha256After,
-        pngPath: `${asset.id}.png`,
+        pngPath: `${loaded.outputRelative}/${asset.id}.png`,
         pngSha256,
-        xcfPath: `${asset.id}.xcf`,
+        xcfPath: `${loaded.outputRelative}/${asset.id}.xcf`,
         xcfSha256: createHash("sha256").update(xcfBytes).digest("hex"),
         dimensions: { width: asset.width, height: asset.height },
         rgbConversionInGimp: asset.requiresRgbConversion,
@@ -520,12 +689,29 @@ async function apply(args) {
         checklist: ["Comparer original et export à taille native", "Vérifier sujet, identité, texte, logos et détails protégés", "Contrôler la cohérence avec les scènes voisines", "Confirmer que l’intervention renforce le beat sans ressembler à un preset répété"],
       },
     };
-    await writeFile(path.join(stagingDirectory, "gimp-image-treatment-report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8");
-    await writeFile(path.join(stagingDirectory, "manifest.snapshot.json"), `${JSON.stringify(loaded.manifest, null, 2)}\n`, "utf8");
+    await rm(path.join(stagingDirectory, "sources"), { recursive: true, force: true });
+    const reportFile = path.join(reportStagingDirectory, "gimp-image-treatment-report.json");
+    const snapshotFile = path.join(reportStagingDirectory, "manifest.snapshot.json");
+    await writeFile(reportFile, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+    await writeFile(snapshotFile, `${JSON.stringify(loaded.manifest, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
     await rename(stagingDirectory, loaded.outputAbsolute);
-    return { ...plan, action: "apply", status: report.status, report: `${loaded.outputRelative}/gimp-image-treatment-report.json`, assets: reportAssets.map(({ id, pngPath, xcfPath, pngSha256 }) => ({ id, pngPath: `${loaded.outputRelative}/${pngPath}`, xcfPath: `${loaded.outputRelative}/${xcfPath}`, pngSha256 })), review: report.review };
+    try {
+      await rename(reportStagingDirectory, loaded.reportAbsolute);
+    } catch (error) {
+      await rm(loaded.outputAbsolute, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
+    return {
+      ...plan,
+      action: "apply",
+      status: report.status,
+      report: `${loaded.reportRelative}/gimp-image-treatment-report.json`,
+      assets: reportAssets.map(({ id, pngPath, xcfPath, pngSha256 }) => ({ id, pngPath, xcfPath, pngSha256 })),
+      review: report.review,
+    };
   } catch (error) {
     await rm(stagingDirectory, { recursive: true, force: true }).catch(() => undefined);
+    await rm(reportStagingDirectory, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   }
 }
@@ -536,7 +722,11 @@ async function main() {
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-});
+export { main };
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}

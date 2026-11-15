@@ -10,8 +10,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { countTtsWords } from "./tts-text-audit.mjs";
 import { resolveTtsVoice } from "./tts-voice-catalog.mjs";
 import { auditNarrationText, parseDuoNarration, turnsToSrt, wordCuesToSrt } from "./voice-duo-script.mjs";
+import { ensureProjectMediaTree, getMediaRoot, getProjectMediaDir } from "./media-path-resolver.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const PROJECT_ROOT = path.resolve(process.env.TRACK_CONTENT_PROJECT_ROOT || path.join(ROOT, "project"));
 const SPEECH_SERVER = String(process.env.TRACK_TTS_SERVER_URL || localServiceOrigin("speech")).replace(/\/+$/u, "");
 const DESKTOP_SESSION_URL = localAppUrl("/api/desktop/session");
 const TTS_MAX_CHARACTERS = 20_000;
@@ -47,15 +49,21 @@ function sha256(value) {
 }
 
 function resolveProjectManifest(input) {
-  const manifestPath = path.resolve(ROOT, input);
-  const relative = path.relative(ROOT, manifestPath);
-  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new Error("Le manifeste doit rester dans le dossier du projet.");
+  const inputPath = path.isAbsolute(input) ? path.resolve(input) : path.resolve(ROOT, input);
+  let relative = path.relative(PROJECT_ROOT, inputPath);
+  if (relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    const repositoryRelative = path.relative(ROOT, inputPath).replaceAll("\\", "/");
+    const match = repositoryRelative.match(/^project\/(\d+)\/production\/([^/]+\.json)$/iu);
+    if (match) relative = path.join(match[1], "production", match[2]);
   }
   const normalized = relative.replaceAll("\\", "/");
-  const match = normalized.match(/^project\/(\d+)\/production\/([^/]+\.json)$/iu);
-  if (!match) throw new Error("Le manifeste doit être un JSON sous project/<id>/production/.");
-  return { path: manifestPath, folderId: match[1], projectFolder: path.join(ROOT, "project", match[1]) };
+  const match = normalized.match(/^(?:project\/)?(\d+)\/production\/([^/]+\.json)$/iu);
+  if (!match || normalized.startsWith("../") || path.isAbsolute(relative)) {
+    throw new Error("Le manifeste doit être un JSON sous le dossier project/<id>/production/ canonique.");
+  }
+  const folderId = match[1];
+  const projectFolder = path.join(PROJECT_ROOT, folderId);
+  return { path: path.join(projectFolder, "production", match[2]), folderId, projectFolder };
 }
 
 async function requiredJson(response, label) {
@@ -436,7 +444,7 @@ async function main() {
   const startedAt = new Date().toISOString();
   const sourceScriptHash = sha256(Buffer.from(sourceText, "utf8"));
   const cacheKey = sha256(JSON.stringify({ projectId, manifest, sourceScriptHash, segmentation: "french-sentence-75-balanced-final-v2" }));
-  const cacheDirectory = path.join(ROOT, "work", "voice-duo-cache", cacheKey);
+  const cacheDirectory = path.join(os.tmpdir(), "track-content-voice-duo-cache", cacheKey);
   await mkdir(cacheDirectory, { recursive: true });
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "track-content-voice-duo-"));
   let cachePreserved = true;
@@ -493,7 +501,11 @@ async function main() {
     const projectDirectory = path.join(manifestSource.projectFolder, "production", "audio", "narration-v2-duo", requestId);
     await mkdir(projectDirectory, { recursive: true });
 
-    const audioName = "narration-v2-duo.mp3";
+    const mediaRoot = getMediaRoot();
+    await ensureProjectMediaTree(manifestSource.folderId);
+    const voiceDirectory = getProjectMediaDir(manifestSource.folderId, "02_generations/voix");
+    await mkdir(voiceDirectory, { recursive: true });
+    const audioName = `GLOBAL_VOIX_narration-duo-${requestId}_v2.mp3`;
     const wordSubtitleName = "narration-v2-duo-words.srt";
     const turnSubtitleName = "narration-v2-duo-turns.srt";
     const reportName = "narration-v2-duo-report.json";
@@ -502,7 +514,7 @@ async function main() {
     const wordTimingWarning = wordTimingStatus === "complete"
       ? ""
       : `${timeline.wordCues.length} repères mot à mot conservés pour ${spoken.audit.wordCount} mots; le SRT disponible est synchronisé par réplique.`;
-    const projectAudioPath = path.join(projectDirectory, audioName);
+    const projectAudioPath = path.join(voiceDirectory, audioName);
     const projectWordSrtPath = path.join(projectDirectory, wordSubtitleName);
     const projectTurnSrtPath = path.join(projectDirectory, turnSubtitleName);
     const projectReportPath = path.join(projectDirectory, reportName);
@@ -602,7 +614,8 @@ async function main() {
       textSha256: spoken.audit.textHash,
       textAudit: spoken.audit,
       audio: {
-        path: projectRelative(projectAudioPath),
+        storage: "media-hub",
+        path: audioName,
         mimeType: "audio/mpeg",
         byteCount: audioAudit.byteCount,
         durationSeconds: audioAudit.durationSeconds,
@@ -640,6 +653,7 @@ async function main() {
       word_timing_status: wordTimingStatus,
       ...(wordTimingWarning ? { word_timing_warning: wordTimingWarning } : {}),
       audio_path: projectAudioPath,
+      media_root: mediaRoot,
       receipt_path: projectStudioReceiptPath,
       word_subtitle_path: wordTimingStatus === "complete" ? projectWordSrtPath : null,
       turn_subtitle_path: projectTurnSrtPath,

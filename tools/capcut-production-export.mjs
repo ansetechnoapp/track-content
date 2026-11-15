@@ -12,9 +12,11 @@ import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-ser
 import { verifyResourceLease } from "./resource-scheduler.mjs";
 import { probeVideo } from "./video-media-probe.mjs";
 import { assertNoSymlinkPath } from "./project-path-guards.mjs";
+import { getMediaRoot } from "./media-path-resolver.mjs";
+import { resolvePrimaryWorktreeRoot } from "./worktree-runtime.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const PROJECTS_ROOT = path.join(ROOT, "project");
+const PROJECTS_ROOT = path.join(resolvePrimaryWorktreeRoot(ROOT), "project");
 const SUPPORTED_SCHEMA = 360000;
 const MEDIA_DIRECTORY = "track-content-production";
 const TIMELINE_NAMES = new Set(["draft_content.json", "template-2.tmp"]);
@@ -150,12 +152,26 @@ function validateManifest(manifest, manifestPath, projectDirectory) {
     if (clip?.sourceDurationSeconds !== undefined && (!Number.isFinite(Number(clip.sourceDurationSeconds)) || Number(clip.sourceDurationSeconds) < durationSeconds)) {
       throw new Error(`La durée source déclarée du clip ${expectedScene} est invalide ou plus courte que son segment.`);
     }
-    const mediaPath = path.resolve(projectDirectory, String(clip?.file || ""));
-    if (!inside(projectDirectory, mediaPath) || path.extname(mediaPath).toLowerCase() !== ".mp4") {
-      throw new Error(`Chemin MP4 de la scène ${expectedScene} invalide ou extérieur au dossier de production.`);
+    const file = String(clip?.file || "");
+    let mediaRoot;
+    let mediaPath;
+    if (manifest.mediaStorage === "media-hub") {
+      mediaRoot = getMediaRoot();
+      if (path.isAbsolute(file)) throw new Error(`Le chemin MP4 de la scène ${expectedScene} doit être relatif au hub partagé.`);
+      mediaPath = path.resolve(mediaRoot, file);
+      if (!inside(path.join(mediaRoot, String(manifest.localProjectId)), mediaPath)) {
+        throw new Error(`Le chemin MP4 de la scène ${expectedScene} sort de medias/${manifest.localProjectId}.`);
+      }
+    } else if (!manifest.mediaStorage || manifest.mediaStorage === "project") {
+      mediaRoot = projectDirectory;
+      mediaPath = path.resolve(projectDirectory, file);
+      if (!inside(projectDirectory, mediaPath)) throw new Error(`Chemin MP4 de la scène ${expectedScene} invalide ou extérieur au dossier de production.`);
+    } else {
+      throw new Error(`Stockage média non pris en charge : ${manifest.mediaStorage}.`);
     }
+    if (path.extname(mediaPath).toLowerCase() !== ".mp4") throw new Error(`Le fichier de la scène ${expectedScene} doit être un MP4.`);
     totalSeconds += durationSeconds;
-    return { ...clip, durationSeconds, mediaPath };
+    return { ...clip, durationSeconds, mediaPath, mediaRoot };
   });
   if (!Number.isFinite(Number(manifest.durationSeconds)) || Math.abs(totalSeconds - Number(manifest.durationSeconds)) > 0.01) {
     throw new Error("La durée totale du manifeste ne correspond pas à la somme des durées des clips.");
@@ -362,6 +378,16 @@ async function resolveCanonicalProject(projectId) {
   return canonical;
 }
 
+function resolveCanonicalManifestPath(inputPath, canonical) {
+  const requested = path.resolve(inputPath);
+  if (inside(canonical.projectDirectory, requested)) return requested;
+  const branchProjectDirectory = path.join(ROOT, "project", canonical.localProjectId);
+  if (inside(branchProjectDirectory, requested)) {
+    return path.join(canonical.projectDirectory, path.relative(branchProjectDirectory, requested));
+  }
+  throw new Error("Le manifeste doit rester sous le dossier de production du projet canonique.");
+}
+
 async function exportProduction(manifestPath, projectId) {
   if (process.env.TRACK_AGENT_SCRIPT_PROJECT_ID && process.env.TRACK_AGENT_SCRIPT_PROJECT_ID !== projectId) {
     throw new Error("Le projectId transmis à l’export ne correspond pas au projet de l’approbation.");
@@ -369,8 +395,9 @@ async function exportProduction(manifestPath, projectId) {
   const lockKey = String(projectId).replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 100);
   await verifyResourceLease({ profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write", `project-write:${lockKey}`] });
   const canonical = await resolveCanonicalProject(projectId);
+  const canonicalManifestPath = resolveCanonicalManifestPath(manifestPath, canonical);
   const productionDirectory = await assertNoSymlinkPath(canonical.realProjectDirectory, path.join(canonical.realProjectDirectory, "production"), "directory", "Dossier production");
-  const realManifestPath = await assertNoSymlinkPath(productionDirectory, manifestPath, "file", "Manifeste de production");
+  const realManifestPath = await assertNoSymlinkPath(productionDirectory, canonicalManifestPath, "file", "Manifeste de production");
   const manifest = await readJson(realManifestPath);
   if (!manifest) throw new Error("Le manifeste de production est illisible.");
   if (manifest.localProjectId !== canonical.localProjectId) throw new Error("Le manifeste vise un autre dossier-projet que le projectId Studio autorisé.");
@@ -380,7 +407,10 @@ async function exportProduction(manifestPath, projectId) {
     throw new Error("Le titre ou les identifiants du manifeste ne correspondent pas exactement au dossier Studio/CapCut.");
   }
   for (const clip of clips) {
-    const realMediaPath = await assertNoSymlinkPath(canonical.realProjectDirectory, clip.mediaPath, "file", `MP4 de la scène ${clip.scene}`);
+    const mediaRoot = clip.mediaRoot === canonical.realProjectDirectory
+      ? canonical.realProjectDirectory
+      : clip.mediaRoot;
+    const realMediaPath = await assertNoSymlinkPath(mediaRoot, clip.mediaPath, "file", `MP4 de la scène ${clip.scene}`);
     const mediaInfo = await stat(realMediaPath);
     if (mediaInfo.size < 8_000) throw new Error(`Le MP4 du clip ${clip.scene} est incomplet.`);
     clip.mediaPath = realMediaPath;

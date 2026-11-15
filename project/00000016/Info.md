@@ -33,9 +33,9 @@
 - Promesse : Décrypter l'énigme de Chevaline sous l'angle d'une autopsie de dossier d'instruction et en tirer 3 leçons criminologiques
 - Voix interdites dans le projet : `02` (Henri), `05` (Éloïse), `07` (Fabrice), `09` (Gérard)
 - Voix autorisées et déployées dans le projet :
-  - Voix 1 (Le Conteur) : `production/audio/voix1-conteur-vivienne.mp3` (385.25 s, ~6,4 min, Vivienne)
-  - Voix 2 (L'Enquêteur) : `production/audio/voix2-enqueteur-remy.mp3` (Rémy · masculine dynamique)
-  - Master Duo Alterné : `production/audio/narration-complete-duo-25min.mp3` (assemblage chronologique complet des 49 répliques Vivienne + Rémy)
+  - Voix 1 (Le Conteur) : `medias/00000016/02_generations/voix/GLOBAL_VOIX_conteur-vivienne_v1.mp3` (385.25 s, ~6,4 min, Vivienne)
+  - Voix 2 (L'Enquêteur) : `medias/00000016/02_generations/voix/GLOBAL_VOIX_enqueteur-remy_v1.mp3` (Rémy · masculine dynamique)
+  - Master Duo Alterné : `medias/00000016/02_generations/voix/GLOBAL_VOIX_narration-complete-duo-25min_v1.mp3` (assemblage chronologique complet des 49 répliques Vivienne + Rémy)
 - Plan et références : [plan.md](./plan.md) et [storyboard.md](./production/storyboard.md)
 - Prompt pack : [Prompts.md](./Prompts.md)
 - Avis de l’utilisateur : [users.md](./users.md)

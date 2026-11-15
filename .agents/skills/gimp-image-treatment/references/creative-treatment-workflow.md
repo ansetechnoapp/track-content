@@ -41,9 +41,11 @@ Le modèle exécutable est [`gimp-image-treatment-manifest.example.json`](../../
 - un chemin d’original relatif au dossier du projet et un identifiant stable par image;
 - `storyFunction`, `visualFocus`, `protectedDetails` et un point focal normalisé de 0 à 1;
 - `signature.name`, `signature.rationale`, `strategy` et les paramètres bornés des couches;
-- un nouveau dossier de sortie sous `production/gimp-image-treatment/`.
+- les sources sous `medias/<folderId>/01_sources/images/`, désignées par leur chemin relatif à ce dossier;
+- un nom de passe neuf pour les PNG/XCF sous `medias/<folderId>/02_generations/retouches_gimp/`;
+- les rapports et l’instantané du manifeste dans `project/<folderId>/production/gimp-image-treatment/<passe>/`.
 
-Ne mets jamais de texte Scheme, Python, shell, filtre libre ou chemin absolu dans le manifeste. Le runner n’accepte que trois types de couche (`focal-light`, `directional-wash`, `edge-vignette`) et traduit les paramètres en SVG qu’il ouvre comme couches dans GIMP. Le `.xcf` garde ces couches séparées et le `.png` sert aux opérations ultérieures.
+Ne mets jamais de texte Scheme, Python, shell, filtre libre ou chemin absolu dans le manifeste. Le runner n’accepte que trois types de couche (`focal-light`, `directional-wash`, `edge-vignette`) et traduit les paramètres en SVG qu’il ouvre comme couches dans GIMP. Le `.xcf` garde ces couches séparées et le `.png` sert aux opérations ultérieures. Les deux binaires restent dans le hub partagé; le rapport textuel reste sous `project/<folderId>/production/`.
 
 Lance d’abord le préflight; il est en lecture seule. Il vérifie l’identité dans `Info.md`, la présence des documents, les types et dimensions des fichiers, les empreintes et la disponibilité de GIMP 3. Si le préflight échoue, corrige la cause avant de demander le traitement.
 

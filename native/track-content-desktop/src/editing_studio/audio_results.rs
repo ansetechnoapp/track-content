@@ -65,6 +65,8 @@ pub struct ProjectAudioTextAudit {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectAudioFile {
+    #[serde(default)]
+    pub storage: Option<String>,
     pub path: String,
     pub mime_type: String,
     pub byte_count: u64,
@@ -103,7 +105,8 @@ pub fn load_project_audio_results(project_id: &str) -> Result<Vec<ProjectAudioRe
         .find(|project| project.project_id == project_id && !project.archived)
         .ok_or_else(|| format!("Le projet actif {project_id} est absent du registre canonique."))?;
     let root = crate::project_root::discover_canonical_project_root()?;
-    let project_folder = root.join(&project.folder_id);
+    let folder_id = project.folder_id.clone();
+    let project_folder = root.join(&folder_id);
     let project_folder = canonical_regular_directory(&project_folder, &root)?;
     let audio_root = project_folder.join("production").join("audio");
     let mut receipt_paths = Vec::new();
@@ -119,7 +122,7 @@ pub fn load_project_audio_results(project_id: &str) -> Result<Vec<ProjectAudioRe
 
     let mut results = Vec::with_capacity(receipt_paths.len());
     for receipt_path in receipt_paths {
-        match load_one_result(&receipt_path, &project_folder, project_id) {
+        match load_one_result(&receipt_path, &project_folder, project_id, &folder_id) {
             Ok(mut result) => {
                 apply_latest_review(&mut result)?;
                 if result.review_status.as_deref() != Some("rejected") {
@@ -152,8 +155,13 @@ pub fn record_project_audio_approval(
         .ok_or_else(|| {
             "Le projet du reçu n’est plus actif dans le registre canonique.".to_owned()
         })?;
-    let project_folder = canonical_regular_directory(&root.join(project.folder_id), &root)?;
-    let current = load_one_result(&result.receipt_path, &project_folder, project_id)?;
+    let project_folder = canonical_regular_directory(&root.join(&project.folder_id), &root)?;
+    let current = load_one_result(
+        &result.receipt_path,
+        &project_folder,
+        project_id,
+        &project.folder_id,
+    )?;
     if current.request_id != result.request_id || current.audio.sha256 != result.audio.sha256 {
         return Err(
             "Le reçu ou le fichier audio a changé depuis l’ouverture de l’écoute.".to_owned(),
@@ -195,8 +203,13 @@ pub fn verify_project_audio_approval(
         .ok_or_else(|| {
             "Le projet du reçu n’est plus actif dans le registre canonique.".to_owned()
         })?;
-    let project_folder = canonical_regular_directory(&root.join(project.folder_id), &root)?;
-    let current = load_one_result(&result.receipt_path, &project_folder, project_id)?;
+    let project_folder = canonical_regular_directory(&root.join(&project.folder_id), &root)?;
+    let current = load_one_result(
+        &result.receipt_path,
+        &project_folder,
+        project_id,
+        &project.folder_id,
+    )?;
     if current.request_id != result.request_id || current.audio.sha256 != result.audio.sha256 {
         return Err(
             "Le rendu a changé depuis son écoute; actualise la liste et écoute-le à nouveau."
@@ -292,6 +305,7 @@ fn load_one_result(
     receipt_path: &Path,
     project_folder: &Path,
     expected_project_id: &str,
+    expected_folder_id: &str,
 ) -> Result<ProjectAudioResult, String> {
     ensure_path_inside(receipt_path, project_folder)?;
     let receipt_bytes = read_bounded_regular_file(receipt_path, MAX_RECEIPT_BYTES)?;
@@ -334,7 +348,24 @@ fn load_one_result(
     if !source_sha256.eq_ignore_ascii_case(&result.source_script_sha256) {
         return Err("Le script source du rendu a changé depuis la génération.".to_owned());
     }
-    let audio_path = safe_project_file(project_folder, &result.audio.path)?;
+    let audio_path = match result.audio.storage.as_deref() {
+        None => safe_project_file(project_folder, &result.audio.path)?,
+        Some("media-hub") => {
+            let media_paths = crate::project_media_paths::ProjectMediaPaths::for_project_id(
+                expected_project_id,
+            )?;
+            if media_paths.folder_id != expected_folder_id {
+                return Err("Le reçu audio et le hub média ne pointent pas vers le même dossier canonique.".to_owned());
+            }
+            media_paths.resolve_existing_file(
+                crate::project_media_paths::ProjectMediaCategory::GeneratedVoice,
+                &result.audio.path,
+            )?
+        }
+        Some(storage) => {
+            return Err(format!("Mode de stockage audio inconnu dans le reçu : {storage}"));
+        }
+    };
     let audio_meta = fs::metadata(&audio_path)
         .map_err(|error| format!("Fichier audio absent ou illisible : {error}"))?;
     if !audio_meta.is_file() || audio_meta.len() != result.audio.byte_count {
@@ -529,4 +560,34 @@ fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Str
 
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProjectAudioFile;
+
+    #[test]
+    fn audio_receipt_storage_is_optional_for_legacy_receipts() {
+        let legacy: ProjectAudioFile = serde_json::from_value(serde_json::json!({
+            "path": "narration.mp3",
+            "mimeType": "audio/mpeg",
+            "byteCount": 12,
+            "durationSeconds": 1.25,
+            "sha256": "a".repeat(64)
+        }))
+        .unwrap();
+        assert_eq!(legacy.storage, None);
+        assert_eq!(legacy.path, "narration.mp3");
+
+        let hub: ProjectAudioFile = serde_json::from_value(serde_json::json!({
+            "storage": "media-hub",
+            "path": "narration.mp3",
+            "mimeType": "audio/mpeg",
+            "byteCount": 12,
+            "durationSeconds": 1.25,
+            "sha256": "a".repeat(64)
+        }))
+        .unwrap();
+        assert_eq!(hub.storage.as_deref(), Some("media-hub"));
+    }
 }

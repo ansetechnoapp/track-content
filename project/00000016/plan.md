@@ -52,7 +52,7 @@
 - [x] 2. Création du dossier `00000016`, liaison Studio (`projet-93c33ff9-7199-4c6b-9bac-4342b2502069`) et CapCut (`0A6785C7-AD27-4875-83E4-18B98475B878`).
 - [x] 3. Classification opérationnelle et validation des 6 chapitres d'investigation (20–25 min).
 - [x] 4. Rédaction du script Master synchronisé et découpage en deux fichiers audio dédiés (Voix 1 Conteur + Voix 2 Enquêteur).
-- [x] 5. Génération du duo de voix TTS (Vivienne & Henri) et assemblage du Master Duo dans `production/audio/`.
+- [x] 5. Génération du duo de voix TTS (Vivienne & Henri) et assemblage du Master Duo sous `medias/00000016/02_generations/voix/` (rapports et SRT sous `production/audio/`).
 - [x] 6. Conception du storyboard étendu et de la partition seconde par seconde (`production/storyboard.md`).
 - [ ] 7. Préparation des éléments visuels (B-rolls, fiches d'indices, cartes motion).
 - [ ] 8. Montage et calage final dans CapCut.

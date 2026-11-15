@@ -1,5 +1,6 @@
 //! Bounded media ingestion and project receipts; never stores browser credentials.
 use crate::storage::{ArtifactRecord, Database, OperationRecord};
+use crate::project_media_paths::{ProjectMediaCategory, ProjectMediaPaths};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -203,9 +204,81 @@ fn available_bytes(path: &Path) -> Result<u64, String> {
     Ok(available)
 }
 
+fn persist_image_in_hub(
+    source: &Path,
+    destination_directory: &Path,
+    staging_directory: &Path,
+    hash: &str,
+    extension: &str,
+    expected_bytes: u64,
+) -> Result<PathBuf, String> {
+    let destination = destination_directory.join(format!("{hash}.{extension}"));
+    if destination.exists() {
+        if !file_matches_hash(&destination, hash, expected_bytes)? {
+            return Err("Une image existe dans le hub sous cette empreinte, mais son contenu diffère.".to_owned());
+        }
+        return Ok(destination);
+    }
+
+    let staging = staging_directory.join(format!(
+        "{hash}-{}.part",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let copy_result = (|| -> Result<(), String> {
+        let mut input = File::open(source)
+            .map_err(|error| format!("Image temporaire illisible avant son import au hub : {error}"))?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staging)
+            .map_err(|error| format!("Staging de l’image dans le hub impossible : {error}"))?;
+        std::io::copy(&mut input, &mut output)
+            .map_err(|error| format!("Copie de l’image vers le hub interrompue : {error}"))?;
+        output
+            .sync_all()
+            .map_err(|error| format!("Synchronisation de l’image dans le hub impossible : {error}"))?;
+        drop(output);
+        if !file_matches_hash(&staging, hash, expected_bytes)? {
+            return Err("La copie de l’image dans le hub ne correspond pas à son empreinte.".to_owned());
+        }
+        Ok(())
+    })();
+    if let Err(error) = copy_result {
+        let _ = fs::remove_file(&staging);
+        return Err(error);
+    }
+
+    if let Err(error) = fs::rename(&staging, &destination) {
+        let matching_existing = destination.exists()
+            && file_matches_hash(&destination, hash, expected_bytes).unwrap_or(false);
+        if matching_existing {
+            fs::remove_file(&staging)
+                .map_err(|cleanup| format!("Image existante vérifiée, mais staging impossible à nettoyer : {cleanup}"))?;
+            return Ok(destination);
+        }
+        let _ = fs::remove_file(&staging);
+        return Err(format!("Finalisation de l’image dans le hub impossible : {error}"));
+    }
+    Ok(destination)
+}
+
+fn file_matches_hash(path: &Path, expected_hash: &str, expected_bytes: u64) -> Result<bool, String> {
+    let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err("La référence d’image du hub n’est pas un fichier régulier.".to_owned());
+    }
+    if metadata.len() != expected_bytes {
+        return Ok(false);
+    }
+    let actual_hash = crate::editing_studio::hash_file(path)?;
+    Ok(actual_hash.eq_ignore_ascii_case(expected_hash))
+}
+
 pub(super) struct Batch {
     project: Project,
     directory: PathBuf,
+    hub_images_directory: PathBuf,
+    hub_staging_directory: PathBuf,
     operation_id: String,
     page: String,
     quality: &'static str,
@@ -266,9 +339,17 @@ impl Batch {
             .join(&operation_id);
         fs::create_dir_all(&directory)
             .map_err(|error| format!("Stockage des médias indisponible : {error}"))?;
+        let media_paths = ProjectMediaPaths::for_project_id(&project.project_id)?;
+        media_paths.ensure_standard_tree()?;
+        let hub_images_directory =
+            media_paths.ensure_category_directory(ProjectMediaCategory::FlowImages)?;
+        let hub_staging_directory =
+            media_paths.ensure_staging_directory(ProjectMediaCategory::FlowImages, &operation_id)?;
         Ok(Self {
             project,
             directory,
+            hub_images_directory,
+            hub_staging_directory,
             operation_id,
             page: clean_url(page),
             quality,
@@ -356,6 +437,7 @@ impl Batch {
         let (stored_artifact_bytes, largest_artifact_bytes) = Self::receipt_artifact_byte_totals(
             &receipt.artifacts,
             &batch.directory,
+            &batch.hub_images_directory,
             &batch.project.project_id,
         )?;
         if previous.deduplicated_count > 0
@@ -406,11 +488,15 @@ impl Batch {
     fn receipt_artifact_byte_totals(
         artifacts: &[ArtifactRecord],
         directory: &Path,
+        hub_directory: &Path,
         project_id: &str,
     ) -> Result<(u64, u64), String> {
         let canonical_directory = directory
             .canonicalize()
             .map_err(|error| format!("Dossier du reçu de reprise illisible : {error}"))?;
+        let canonical_hub_directory = hub_directory
+            .canonicalize()
+            .map_err(|error| format!("Dossier du hub média illisible : {error}"))?;
         let mut total = 0_u64;
         let mut largest = 0_u64;
         for artifact in artifacts {
@@ -426,7 +512,10 @@ impl Batch {
             let canonical_path = path
                 .canonicalize()
                 .map_err(|error| format!("Fichier conservé du reçu illisible : {error}"))?;
-            if canonical_path.parent() != Some(canonical_directory.as_path()) {
+            let in_operation = canonical_path.parent() == Some(canonical_directory.as_path());
+            let in_image_hub = canonical_path.parent() == Some(canonical_hub_directory.as_path())
+                && artifact.kind == "image";
+            if !in_operation && !in_image_hub {
                 return Err("Le reçu de reprise référence un fichier hors de son lot.".to_owned());
             }
             let bytes = metadata.len();
@@ -572,10 +661,13 @@ impl Batch {
             if length > MAX_FILE_BYTES || self.bytes + length > MAX_BATCH_BYTES {
                 return Err("Import limité à 1 Gio par fichier et 2 Gio par lot.".to_owned());
             }
-            if length % (8 * 1024 * 1024) < count as u64
-                && available_bytes(&self.directory)? < count as u64 + 256 * 1024 * 1024
-            {
-                return Err("Espace disque insuffisant pour poursuivre l’import.".to_owned());
+            if length % (8 * 1024 * 1024) < count as u64 {
+                let required = count as u64 + 256 * 1024 * 1024;
+                if available_bytes(&self.directory)? < required
+                    || available_bytes(&self.hub_images_directory)? < required
+                {
+                    return Err("Espace disque insuffisant pour poursuivre l’import dans le dossier temporaire ou le hub média.".to_owned());
+                }
             }
             if header.len() < 64 {
                 header.extend_from_slice(&buffer[..count.min(64 - header.len())]);
@@ -599,14 +691,26 @@ impl Batch {
             .sync_all()
             .map_err(|error| format!("Enregistrement du média échoué : {error}"))?;
         drop(output);
-        let final_path = self.directory.join(format!("{hash}.{extension}"));
-        if final_path.exists() {
-            // Only this batch writes this directory. Identical entries keep one file.
-            fs::remove_file(temporary).map_err(|error| error.to_string())?;
+        let final_path = if kind == "image" {
+            let path = persist_image_in_hub(
+                &temporary,
+                &self.hub_images_directory,
+                &self.hub_staging_directory,
+                &hash,
+                extension,
+                length,
+            )?;
+            path
         } else {
-            fs::rename(temporary, &final_path)
-                .map_err(|error| format!("Finalisation du média échouée : {error}"))?;
-        }
+            let path = self.directory.join(format!("{hash}.{extension}"));
+            if path.exists() {
+                fs::remove_file(&temporary).map_err(|error| error.to_string())?;
+            } else {
+                fs::rename(&temporary, &path)
+                    .map_err(|error| format!("Finalisation du média échouée : {error}"))?;
+            }
+            path
+        };
         self.bytes += length;
         let name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
         let name = if name.trim().is_empty() {
@@ -625,7 +729,8 @@ impl Batch {
             sha256: hash,
             prompt: None,
             metadata: json!({"source_page": self.page,"quality":self.quality,"bytes":length,
-                "import_method":"native_browser","project_revision":self.project.revision}),
+                "import_method":"native_browser","project_revision":self.project.revision,
+                "storage": if kind == "image" { "media-hub" } else { "desktop-artifact" }}),
             created_at_ms: now_ms(),
             updated_at_ms: now_ms(),
         }))
@@ -796,6 +901,10 @@ impl Batch {
             .directory
             .canonicalize()
             .map_err(|error| format!("Relecture du dossier d’import impossible : {error}"))?;
+        let canonical_hub_directory = self
+            .hub_images_directory
+            .canonicalize()
+            .map_err(|error| format!("Relecture du dossier hub média impossible : {error}"))?;
         for artifact in &self.artifacts {
             let database_reference_matches = database_artifacts.iter().any(|saved| {
                 saved.artifact_id == artifact.artifact_id
@@ -805,8 +914,12 @@ impl Batch {
                     && saved.storage_ref == artifact.storage_ref
             }) && attached_operation
                 .is_some_and(|saved| operation_contains_artifact(saved, &artifact.artifact_id));
-            let verification =
-                verify_artifact(artifact, &canonical_directory, database_reference_matches);
+            let verification = verify_artifact(
+                artifact,
+                &canonical_directory,
+                &canonical_hub_directory,
+                database_reference_matches,
+            );
             if !is_verified(&verification) {
                 report.failed_count += 1;
                 report.failures.push(ImportFailure {
@@ -908,6 +1021,10 @@ impl Batch {
             .directory
             .canonicalize()
             .map_err(|error| error.to_string())?;
+        let hub_directory = self
+            .hub_images_directory
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
         let mut report = receipt.report.unwrap_or(ImportReport {
             operation_id: receipt.operation.operation_id.clone(),
             project_id: receipt.operation.project_id.clone(),
@@ -948,7 +1065,7 @@ impl Batch {
                     || !artifact
                         .artifact_id
                         .starts_with(&format!("{}-", self.operation_id))
-                    || !is_verified(&verify_artifact(artifact, &directory, true))
+                    || !is_verified(&verify_artifact(artifact, &directory, &hub_directory, true))
                 {
                     return Err("Le reçu ne contient pas des médias valides de ce projet; fichiers conservés.".to_owned());
                 }
@@ -1002,7 +1119,12 @@ impl Batch {
             }) && stored_operation.as_ref().is_some_and(
                 |operation| operation_contains_artifact(operation, &artifact.artifact_id),
             );
-            let verification = verify_artifact(artifact, &directory, database_reference_matches);
+            let verification = verify_artifact(
+                artifact,
+                &directory,
+                &hub_directory,
+                database_reference_matches,
+            );
             if !is_verified(&verification) {
                 report.failed_count += 1;
                 report.failures.push(ImportFailure {
@@ -1219,6 +1341,7 @@ pub(super) fn replace_file(source: &Path, destination: &Path) -> std::io::Result
 fn verify_artifact(
     artifact: &ArtifactRecord,
     directory: &Path,
+    hub_directory: &Path,
     project_reference_matches: bool,
 ) -> FileVerification {
     let path = Path::new(&artifact.storage_ref);
@@ -1241,8 +1364,10 @@ fn verify_artifact(
             return Err("La référence ne désigne pas un fichier ordinaire.".to_owned());
         }
         let canonical = path.canonicalize().map_err(|error| error.to_string())?;
-        if canonical.parent() != Some(directory) {
-            return Err("Le fichier n’est pas dans le dossier de cette opération.".to_owned());
+        let in_operation = canonical.parent() == Some(directory);
+        let in_image_hub = canonical.parent() == Some(hub_directory) && artifact.kind == "image";
+        if !in_operation && !in_image_hub {
+            return Err("Le fichier n’est ni dans le dossier de cette opération ni dans son dossier hub autorisé.".to_owned());
         }
         if metadata.len() > MAX_FILE_BYTES {
             return Err("Le fichier dépasse la limite de vérification de 1 Gio.".to_owned());
@@ -1390,6 +1515,10 @@ mod tests {
     }
 
     fn page_stream_finalization_batch(directory: PathBuf) -> Batch {
+        fs::create_dir_all(&directory).unwrap();
+        let hub_images_directory = directory.join("hub-images");
+        let hub_staging_directory = hub_images_directory.join(".staging");
+        fs::create_dir_all(&hub_staging_directory).unwrap();
         Batch {
             project: Project {
                 project_id: "project-test".to_owned(),
@@ -1398,6 +1527,8 @@ mod tests {
                 draft_id: None,
             },
             directory,
+            hub_images_directory,
+            hub_staging_directory,
             operation_id: "browser-test-page-stream-finalization".to_owned(),
             page: "https://example.test/".to_owned(),
             quality: "displayed_source",
@@ -1473,7 +1604,7 @@ mod tests {
             updated_at_ms: 1,
         };
 
-        let verified = verify_artifact(&artifact, &canonical_directory, true);
+        let verified = verify_artifact(&artifact, &canonical_directory, &canonical_directory, true);
         assert!(is_verified(&verified));
         assert_eq!(verified.bytes, Some(contents.len() as u64));
         assert!(verified.hash_matches);
@@ -1481,10 +1612,49 @@ mod tests {
         assert!(!is_verified(&verify_artifact(
             &artifact,
             &canonical_directory,
+            &canonical_directory,
             false
         )));
 
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn flow_image_staging_publishes_hash_named_asset_in_hub() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-flow-hub-image-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let expected_hash = format!("{:x}", Sha256::digest(&png));
+        let mut batch = page_stream_finalization_batch(directory.join("operation"));
+        let artifact = batch
+            .stage(
+                std::io::Cursor::new(&png),
+                "Flow generated image.png",
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .unwrap();
+        let stored_path = PathBuf::from(&artifact.storage_ref);
+        assert_eq!(stored_path.parent(), Some(batch.hub_images_directory.as_path()));
+        assert_eq!(
+            stored_path.file_name().unwrap().to_string_lossy(),
+            format!("{expected_hash}.png")
+        );
+        assert_eq!(artifact.metadata["storage"], "media-hub");
+        let verified = verify_artifact(
+            &artifact,
+            &batch.directory.canonicalize().unwrap(),
+            &batch.hub_images_directory.canonicalize().unwrap(),
+            true,
+        );
+        assert!(is_verified(&verified));
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
@@ -1505,7 +1675,7 @@ mod tests {
         fs::write(&path, &valid_png).unwrap();
         let canonical_directory = directory.canonicalize().unwrap();
         let valid_artifact = image_artifact(&path, &valid_png);
-        let valid = verify_artifact(&valid_artifact, &canonical_directory, true);
+        let valid = verify_artifact(&valid_artifact, &canonical_directory, &canonical_directory, true);
         assert!(is_verified(&valid));
         assert_eq!(valid.dimensions, Some((2, 2)));
         assert_eq!(valid.preview_supported, Some(true));
@@ -1515,7 +1685,7 @@ mod tests {
         let truncated_png = &valid_png[..33];
         fs::write(&path, truncated_png).unwrap();
         let truncated_artifact = image_artifact(&path, truncated_png);
-        let truncated = verify_artifact(&truncated_artifact, &canonical_directory, true);
+        let truncated = verify_artifact(&truncated_artifact, &canonical_directory, &canonical_directory, true);
         assert!(!is_verified(&truncated));
         assert!(truncated.hash_matches);
         assert!(truncated.error.is_some());
@@ -1548,6 +1718,9 @@ mod tests {
             uuid::Uuid::new_v4().simple()
         ));
         fs::create_dir(&directory).unwrap();
+        let hub_images_directory = directory.join("hub-images");
+        let hub_staging_directory = hub_images_directory.join(".staging");
+        fs::create_dir_all(&hub_staging_directory).unwrap();
         let mut png = Vec::new();
         image::DynamicImage::new_rgba8(1, 1)
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -1560,6 +1733,8 @@ mod tests {
                 draft_id: None,
             },
             directory: directory.clone(),
+            hub_images_directory,
+            hub_staging_directory,
             operation_id: "browser-test-short-body".to_owned(),
             page: "https://example.test/".to_owned(),
             quality: "displayed_source",
@@ -1582,7 +1757,9 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("Téléchargement incomplet"));
         assert_eq!(batch.bytes, 0);
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+        assert!(!fs::read_dir(&directory)
+            .unwrap()
+            .any(|entry| entry.unwrap().path().is_file()));
 
         fs::remove_dir_all(directory).unwrap();
     }
@@ -1684,6 +1861,9 @@ mod tests {
             uuid::Uuid::new_v4().simple()
         ));
         fs::create_dir(&directory).unwrap();
+        let hub_images_directory = directory.join("hub-images");
+        let hub_staging_directory = hub_images_directory.join(".staging");
+        fs::create_dir_all(&hub_staging_directory).unwrap();
         let mut batch = Batch {
             project: Project {
                 project_id: "project-test".to_owned(),
@@ -1692,6 +1872,8 @@ mod tests {
                 draft_id: None,
             },
             directory: directory.clone(),
+            hub_images_directory,
+            hub_staging_directory,
             operation_id: "browser-test-invalid-media".to_owned(),
             page: "https://example.test/".to_owned(),
             quality: "displayed_source",

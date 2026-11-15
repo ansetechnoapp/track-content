@@ -31,6 +31,7 @@ mod motion_templates;
 mod offscreen_renderer_contract;
 mod planner;
 mod project_coordinator;
+mod project_media_paths;
 mod project_registry_sync;
 mod project_root;
 mod quiz_video;

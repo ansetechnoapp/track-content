@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "localProjectId": "00000013",
   "projectId": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-  "outputDirectory": "production/gimp-image-treatment/storyboard-pass-01",
+  "outputDirectory": "storyboard-pass-01",
   "context": {
     "documentsRead": [
       "Info.md",
@@ -19,7 +19,7 @@
     {
       "id": "frame-01",
       "sceneId": "scene-01",
-      "source": "production/source-frames/frame-01.png",
+      "source": "frame-01.png",
       "assetClass": "illustration",
       "storyFunction": "Présenter l’atelier et l’apprentie avant le début de la perturbation.",
       "visualFocus": "Les mains de l’apprentie et le pain en préparation.",
@@ -37,7 +37,7 @@
     {
       "id": "frame-02",
       "sceneId": "scene-02",
-      "source": "production/source-frames/frame-02.png",
+      "source": "frame-02.png",
       "assetClass": "illustration",
       "storyFunction": "Passer du geste de préparation au premier signe de danger.",
       "visualFocus": "La porte et l’extérieur plus froid au-delà.",

@@ -1,0 +1,155 @@
+{
+  "format": "track-content-media-hub-migration-v1",
+  "schemaVersion": 1,
+  "folderId": "00000016",
+  "projectId": "projet-93c33ff9-7199-4c6b-9bac-4342b2502069",
+  "draftId": "0A6785C7-AD27-4875-83E4-18B98475B878",
+  "title": "L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile",
+  "mediaRoot": "C:\\Users\\kevin\\Allproject\\track_content\\medias",
+  "migratedAt": "2026-11-15T22:34:45.877Z",
+  "capcut": {
+    "draftId": "0A6785C7-AD27-4875-83E4-18B98475B878",
+    "relinkedReferences": 0,
+    "backups": []
+  },
+  "assets": [
+    {
+      "sourceRelative": "production/audio/narration-complete-duo-25min.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_narration-complete-duo-25min_v1.mp3",
+      "bytes": 21913485,
+      "sha256": "ec91552568fe6ccc1701bd4c611d010a8d60b1aa6daaae5531a16137c06d9df0"
+    },
+    {
+      "sourceRelative": "production/audio/narration-v2-duo/a15ab85f-105d-42f1-a19a-93df58df7f4b/narration-v2-duo.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_narration-duo_v2.mp3",
+      "bytes": 11947101,
+      "sha256": "c70444e50be94863d32979cb32722023a038099aaba6fb45b45790adca2f01fe"
+    },
+    {
+      "sourceRelative": "production/audio/voicebooking-guy-partition-a.wav",
+      "targetRelative": "00000016/01_sources/audio/GLOBAL_VOIX_voicebooking-guy-partition-a_raw.wav",
+      "bytes": 1409324,
+      "sha256": "aadfe34064692abf0ada7740a712f30d80e6ab2f4782153eaec5a83bf7e66b2f"
+    },
+    {
+      "sourceRelative": "production/audio/voicebooking-lucile-partition-b.wav",
+      "targetRelative": "00000016/01_sources/audio/GLOBAL_VOIX_voicebooking-lucile-partition-b_raw.wav",
+      "bytes": 1580204,
+      "sha256": "4d51610cbdbf0ca7ba933db3930553c4e52e44b7451e39e696e75086c1f2cc04"
+    },
+    {
+      "sourceRelative": "production/audio/voix1-conteur-vivienne.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_conteur-vivienne_v1.mp3",
+      "bytes": 2311488,
+      "sha256": "cc9a8d03baa02debe706e9a143e5b22f5e252c0d39b9fe9cbc63790e1eadbd5a"
+    },
+    {
+      "sourceRelative": "production/audio/voix2-enqueteur-remy.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_enqueteur-remy_v1.mp3",
+      "bytes": 13867245,
+      "sha256": "f0ac0afcee3ad86fc8f00d25ca260780d1f183a85d5c50c9d9019426fa71eb90"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/01-Vivienne-feminin-naturel-fr-FR.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_01-vivienne-feminin-naturel-fr-fr_v1.mp3",
+      "bytes": 152064,
+      "sha256": "f839656cbbc685b192f9b3707f469267d7bcbeaeac22de916753b8157898fda0"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/02-Henri-masculin-enquete-fr-FR.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_02-henri-masculin-enquete-fr-fr_v1.mp3",
+      "bytes": 174816,
+      "sha256": "5167b3f1f10d92c8db1e60427145b5d80b6cb05b762fbf5ae0bb685bf112ddce"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/03-Remy-masculin-dynamique-fr-FR.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_03-remy-masculin-dynamique-fr-fr_v1.mp3",
+      "bytes": 166608,
+      "sha256": "6137ef52252b6716d48c5462dbdb49944403e0f06a7826a02cab123a170482be"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/04-Denise-feminin-radio-fr-FR.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_04-denise-feminin-radio-fr-fr_v1.mp3",
+      "bytes": 186192,
+      "sha256": "088446e8beccdee68fb4ffee25c3ca0f1c95fca4844a08a73505da877fbcd4eb"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/05-Eloise-feminin-jeune-fr-FR.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_05-eloise-feminin-jeune-fr-fr_v1.mp3",
+      "bytes": 191952,
+      "sha256": "137c9943918dd104e73030abc45f56975f7001cb64b9173cbf1831b8cdaab2d0"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/06-Ariane-feminin-suisse-fr-CH.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_06-ariane-feminin-suisse-fr-ch_v1.mp3",
+      "bytes": 172944,
+      "sha256": "f6b81b45a09a4ef282f8df902477543ad6d3c5493b100b3ab27d9eddb877a0ba"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/07-Fabrice-masculin-suisse-fr-CH.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_07-fabrice-masculin-suisse-fr-ch_v1.mp3",
+      "bytes": 165744,
+      "sha256": "2fb8320cc980ae3ae8b6b7d5505e3c12fe13ad74a96bc64c1be25119fdadf3bf"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/08-Charline-feminin-belgique-fr-BE.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_08-charline-feminin-belgique-fr-be_v1.mp3",
+      "bytes": 179280,
+      "sha256": "a164d0758295120cb3ab3db9a341372b29b3fdd24b5f5ffa2cf857daab6d1806"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/09-Gerard-masculin-belgique-fr-BE.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_09-gerard-masculin-belgique-fr-be_v1.mp3",
+      "bytes": 179280,
+      "sha256": "96a9e6f5458c17b33fc9c841badc8fa87e149ff89acfd5b7990f6126a0880e16"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/10-Ava-feminin-us-en-US.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_10-ava-feminin-us-en-us_v1.mp3",
+      "bytes": 207648,
+      "sha256": "270c77998a8685a550fb83ee27064ff29a23aa461eda53752b7c06fcd7214c6a"
+    },
+    {
+      "sourceRelative": "production/auditions-voix/11-Andrew-masculin-us-en-US.mp3",
+      "targetRelative": "00000016/02_generations/voix/GLOBAL_VOIX_11-andrew-masculin-us-en-us_v1.mp3",
+      "bytes": 206208,
+      "sha256": "f9190a69e7df35b8541cf3436dfe011444964cdef18452747c33b3ef451c7062"
+    },
+    {
+      "sourceRelative": "production/media/openverse-lac-annecy-c83a16bc.jpg",
+      "targetRelative": "00000016/01_sources/images/GLOBAL_IMG_openverse-lac-annecy-c83a16bc_raw.jpg",
+      "bytes": 170497,
+      "sha256": "9611e9e276d0b269cff47fa1e7ab3244a479972577c4bc12a692391070f34ecf"
+    },
+    {
+      "sourceRelative": "production/media/pixabay-foret-7294111.jpg",
+      "targetRelative": "00000016/01_sources/images/GLOBAL_IMG_pixabay-foret-7294111_raw.jpg",
+      "bytes": 452414,
+      "sha256": "784a323e4f5d92e68eb6c6c466eb48b2a7705e5a9962e43dafaf36ba90c7db83"
+    },
+    {
+      "sourceRelative": "production/media/pixabay-montagne-4553017.jpg",
+      "targetRelative": "00000016/01_sources/images/GLOBAL_IMG_pixabay-montagne-4553017_raw.jpg",
+      "bytes": 313139,
+      "sha256": "79523a431d1f53621fabc3b7499b0bd7d375c7ab0e17549398d6e30dae612aa2"
+    },
+    {
+      "sourceRelative": "production/media/pixabay-route-7476477.jpg",
+      "targetRelative": "00000016/01_sources/images/GLOBAL_IMG_pixabay-route-7476477_raw.jpg",
+      "bytes": 546408,
+      "sha256": "3c282df568f73425e9f068b8f62a1092161a9e55760097e59a55a0d0af3c4680"
+    },
+    {
+      "sourceRelative": "production/media/pixabay-vallee-305242.mp4",
+      "targetRelative": "00000016/01_sources/b-roll/SC01_BROLL_pixabay-vallee-305242_raw.mp4",
+      "bytes": 40195924,
+      "sha256": "c9c1baf885da678537ace35d7443a687a313e6e1b523e14df56fc2a911920bee"
+    },
+    {
+      "sourceRelative": "production/media/pixabay-vallee-5995923.jpg",
+      "targetRelative": "00000016/01_sources/images/GLOBAL_IMG_pixabay-vallee-5995923_raw.jpg",
+      "bytes": 210441,
+      "sha256": "1474283ff7468f5b2c1f7233ece3a697dbc044b36d1ec228f9b1674cbfd9bc2a"
+    }
+  ]
+}
