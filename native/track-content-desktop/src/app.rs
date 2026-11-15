@@ -1472,6 +1472,7 @@ struct LocalVoiceTtsRequestMetadata {
     voice: String,
     language: String,
     purpose: String,
+    candidate_mode: bool,
     approved_audition_id: Option<String>,
     request_sha256: String,
     profile: LocalVoiceTtsProfile,
@@ -1525,11 +1526,25 @@ fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsReque
     if !matches!(purpose, "audition" | "narration") {
         return None;
     }
+    if value
+        .get("candidate_mode")
+        .is_some_and(|candidate_mode| !candidate_mode.is_boolean())
+    {
+        return None;
+    }
+    let candidate_mode = value
+        .get("candidate_mode")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if candidate_mode && purpose != "narration" {
+        return None;
+    }
     let approved_audition_id = value
         .get("approved_audition_request_id")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    if (purpose == "narration") != approved_audition_id.is_some()
+    if (purpose == "audition" && approved_audition_id.is_some())
+        || (purpose == "narration" && !candidate_mode && approved_audition_id.is_none())
         || approved_audition_id
             .as_deref()
             .is_some_and(|id| !is_uuid_v4_identifier(id))
@@ -1558,6 +1573,7 @@ fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsReque
         voice,
         language,
         purpose: purpose.to_owned(),
+        candidate_mode,
         approved_audition_id,
         request_sha256,
         profile_request_ids: vec![request_id.clone()],
@@ -1624,6 +1640,7 @@ fn local_voice_batch_request_metadata(
         voice,
         language,
         purpose: "audition".to_owned(),
+        candidate_mode: false,
         approved_audition_id: None,
         request_sha256: format!("{:x}", sha2::Sha256::digest(bytes)),
         profile,
@@ -1733,6 +1750,11 @@ fn voice_tts_preflight_matches(
                         && individual.get("requestSha256").and_then(Value::as_str)
                             == Some(metadata.request_sha256.as_str())
                         && individual.get("purpose").and_then(Value::as_str) == Some("audition")
+                        && individual
+                            .get("candidateMode")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                            == metadata.candidate_mode
                         && individual.get("profile").and_then(Value::as_str)
                             == Some(profile.profile.as_str())
                         && individual.get("settings") == Some(&json!(profile.settings))
@@ -1747,6 +1769,11 @@ fn voice_tts_preflight_matches(
         && preflight.get("requestSha256").and_then(Value::as_str)
             == Some(metadata.request_sha256.as_str())
         && preflight.get("purpose").and_then(Value::as_str) == Some(metadata.purpose.as_str())
+        && preflight
+            .get("candidateMode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            == metadata.candidate_mode
         && preflight
             .get("approvedAuditionRequestId")
             .and_then(Value::as_str)
@@ -1779,6 +1806,7 @@ fn voice_tts_batch_result_artifacts(
             .is_some_and(|hash| hash.eq_ignore_ascii_case(&metadata.request_sha256))
         || receipt.get("purpose").and_then(Value::as_str) != Some("audition")
         || metadata.purpose != "audition"
+        || metadata.candidate_mode
         || metadata.approved_audition_id.is_some()
         || results.len() != metadata.profile_request_ids.len()
     {
@@ -1809,6 +1837,7 @@ fn voice_tts_batch_result_artifacts(
             &metadata.voice,
             &metadata.language,
             "audition",
+            false,
             None,
             local_app_data,
             created_at_ms,
@@ -1826,6 +1855,7 @@ fn voice_tts_result_artifacts(
     expected_voice: &str,
     expected_language: &str,
     purpose: &str,
+    candidate_mode: bool,
     approved_audition_id: Option<&str>,
     local_app_data: &std::path::Path,
     created_at_ms: i64,
@@ -1845,6 +1875,11 @@ fn voice_tts_result_artifacts(
             .and_then(Value::as_str)
             .is_some_and(|hash| hash.eq_ignore_ascii_case(request_sha256))
         || result.get("purpose").and_then(Value::as_str) != Some(purpose)
+        || result
+            .get("candidateMode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            != candidate_mode
         || result
             .get("approvedAuditionRequestId")
             .and_then(Value::as_str)
@@ -3152,7 +3187,10 @@ impl eframe::App for TrackContentApp {
         if self.shell.screen != Screen::EditingStudio
             || self.workspaces.editing_studio_ui.view != app_state::EditingStudioView::AudioWorkshop
         {
-            self.workspaces.editing_studio_ui.gemini_voiceover_ui.suspend_preview();
+            self.workspaces
+                .editing_studio_ui
+                .gemini_voiceover_ui
+                .suspend_preview();
         }
         self.poll_artifact_jobs(ctx);
         self.workspaces.panel.terminal.poll(ctx);
@@ -3656,6 +3694,7 @@ impl eframe::App for TrackContentApp {
                         edit_revision: workspace.composition.edit_revision(),
                         playhead_us: workspace.composition.playhead_us,
                         playing: workspace.is_playing,
+                        solo_track_id: workspace.composition.temporary_solo_track_id(),
                     },
                 )
         } else {

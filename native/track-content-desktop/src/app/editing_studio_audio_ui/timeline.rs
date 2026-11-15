@@ -47,6 +47,7 @@ pub(super) struct AudioTimelineItem {
     pub asset_id: String,
     pub fade_in_us: i64,
     pub fade_out_us: i64,
+    pub is_candidate: bool,
     #[allow(dead_code)]
     pub clip_kind: AudioClipKind,
 }
@@ -63,14 +64,13 @@ pub(super) fn audio_timeline_panel(
     let Some(composition) = workspace.composition.active.as_ref() else {
         return;
     };
-    let duration_us = composition.duration_us();
-    if duration_us <= 0 {
-        return;
-    }
-    let duration_seconds = duration_us as f64 / 1_000_000.0;
 
     // ── Zoom ────────────────────────────────────────────────────────────
-    let mut zoom = editor_ui.text_audio_timeline_zoom.unwrap_or(1.0);
+    let mut zoom = editor_ui
+        .text_audio_timeline_zoom
+        .unwrap_or(1.0)
+        .clamp(ZOOM_MIN, ZOOM_MAX);
+    let duration_us = composition.duration_us().max(0);
 
     // ── Allocation : barre de zoom puis timeline ────────────────────────
     let controls_height = 24.0;
@@ -151,9 +151,20 @@ pub(super) fn audio_timeline_panel(
 
     // « Ajuster » : toute la durée dans la largeur visible du canvas.
     let canvas_visible_width = (timeline_rect.width() - HEADER_WIDTH).max(1.0);
-    let fit_zoom = (canvas_visible_width as f64 / (duration_seconds * 80.0).max(1.0)) as f32;
+    let fit_zoom = if duration_us > 0 {
+        (canvas_visible_width as f64 / (duration_us as f64 / 1_000_000.0 * 80.0).max(1.0)) as f32
+    } else {
+        1.0
+    };
     draw_zoom_controls(ui, ctx, controls_rect, &mut zoom, fit_zoom, editor_ui);
 
+    // Sans clip temporisé, la règle couvre le viewport au zoom courant au
+    // lieu de disparaître avec la durée nulle de la composition.
+    let duration_seconds = if duration_us > 0 {
+        duration_us as f64 / 1_000_000.0
+    } else {
+        canvas_visible_width as f64 / (80.0 * zoom as f64)
+    };
     let pixels_per_second = 80.0 * zoom;
     let content_width = (duration_seconds * pixels_per_second as f64) as f32;
     let wide = content_width.max(canvas_width);
@@ -330,6 +341,14 @@ pub(super) fn audio_timeline_panel(
                         row_rect.bottom() - inset,
                     ),
                 );
+                let candidate_color = egui::Color32::from_rgb(202, 145, 55);
+                if item.is_candidate {
+                    ui.painter_at(item_rect).rect_filled(
+                        item_rect,
+                        egui::CornerRadius::same(RADIUS_CLIP),
+                        egui::Color32::from_rgb(109, 77, 35),
+                    );
+                }
 
                 // ── Forme d'onde ou bloc coloré ─────────────────────────
                 let mut waveform_drawn = false;
@@ -353,7 +372,11 @@ pub(super) fn audio_timeline_panel(
                             texture.id(),
                             item_rect,
                             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 153),
+                            if item.is_candidate {
+                                egui::Color32::from_rgba_unmultiplied(255, 211, 128, 200)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 153)
+                            },
                         );
                         waveform_drawn = true;
                     }
@@ -363,18 +386,31 @@ pub(super) fn audio_timeline_panel(
                     ui.painter_at(item_rect).rect_filled(
                         item_rect,
                         egui::CornerRadius::same(RADIUS_CLIP),
-                        item.color,
+                        if item.is_candidate {
+                            candidate_color
+                        } else {
+                            item.color
+                        },
                     );
                 } else {
                     // Bordure subtile quand la waveform est affichée
-                    ui.painter_at(item_rect).rect_stroke(
-                        item_rect,
-                        egui::CornerRadius::same(RADIUS_CLIP),
-                        egui::Stroke::new(
-                            0.5,
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 40),
-                        ),
-                        egui::StrokeKind::Inside,
+                    if !item.is_candidate {
+                        ui.painter_at(item_rect).rect_stroke(
+                            item_rect,
+                            egui::CornerRadius::same(RADIUS_CLIP),
+                            egui::Stroke::new(
+                                0.5,
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 40),
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                if item.is_candidate {
+                    paint_dotted_border(
+                        &ui.painter_at(item_rect),
+                        item_rect.shrink(1.0),
+                        egui::Stroke::new(1.5, candidate_color),
                     );
                 }
 
@@ -401,13 +437,50 @@ pub(super) fn audio_timeline_panel(
                 } else {
                     TEXT
                 };
-                ui.painter_at(item_rect).text(
-                    egui::pos2(item_rect.left() + 4.0, item_rect.center().y),
+                let label_painter = ui.painter_at(item_rect);
+                let label_position = egui::pos2(item_rect.left() + 6.0, item_rect.center().y);
+                let label_font = ui_font(ctx, TEXT_SMALL);
+                if item.is_candidate {
+                    let label_galley = label_painter.layout_no_wrap(
+                        item.label.clone(),
+                        label_font.clone(),
+                        label_color,
+                    );
+                    let label_background = egui::Rect::from_center_size(
+                        label_position + egui::vec2(label_galley.size().x * 0.5, 0.0),
+                        label_galley.size() + egui::vec2(8.0, 4.0),
+                    );
+                    label_painter.rect_filled(
+                        label_background,
+                        egui::CornerRadius::same(2),
+                        egui::Color32::from_rgba_unmultiplied(59, 43, 25, 230),
+                    );
+                }
+                label_painter.text(
+                    label_position,
                     egui::Align2::LEFT_CENTER,
                     &item.label,
-                    ui_font(ctx, TEXT_SMALL),
+                    label_font,
                     label_color,
                 );
+                if item.is_candidate && item_rect.width() >= 80.0 {
+                    let badge_rect = egui::Rect::from_center_size(
+                        egui::pos2(item_rect.right() - 38.0, item_rect.top() + 13.0),
+                        egui::vec2(70.0, 15.0),
+                    );
+                    ui.painter_at(item_rect).rect_filled(
+                        badge_rect,
+                        egui::CornerRadius::same(3),
+                        egui::Color32::from_rgb(72, 52, 27),
+                    );
+                    ui.painter_at(item_rect).text(
+                        badge_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "À VALIDER",
+                        ui_font(ctx, 9.0),
+                        egui::Color32::from_rgb(255, 215, 145),
+                    );
+                }
 
                 // ── Icône d'ancrage ─────────────────────────────────────
                 if item.show_anchor_icon {
@@ -454,6 +527,9 @@ pub(super) fn audio_timeline_panel(
                 let interact = ui.interact(item_rect, clip_id, sense);
 
                 if interact.clicked() {
+                    workspace.composition.select_clip(Some(item.id.clone()));
+                }
+                if item.is_candidate && interact.secondary_clicked() {
                     workspace.composition.select_clip(Some(item.id.clone()));
                 }
 
@@ -516,6 +592,44 @@ pub(super) fn audio_timeline_panel(
                         ui.data_mut(|d| d.remove_temp::<f64>(raw_id));
                     }
                 }
+                if item.is_candidate {
+                    interact.context_menu(|menu| {
+                        if menu.button("Valider la prise").clicked() {
+                            workspace.composition.validate_voiceover_candidate(&item.id);
+                            menu.close();
+                        }
+                        if menu.button("Régénérer…").clicked() {
+                            super::start_voiceover_regeneration(
+                                workspace, editor_ui, &item.id, ctx,
+                            );
+                            menu.close();
+                        }
+                        if menu
+                            .button(
+                                if workspace
+                                    .composition
+                                    .voiceover_candidate_track_is_soloed(&item.id)
+                                {
+                                    "Arrêter le solo de la piste Voix"
+                                } else {
+                                    "Écoute solo de la piste Voix"
+                                },
+                            )
+                            .clicked()
+                        {
+                            workspace
+                                .composition
+                                .toggle_temporary_voiceover_solo(&item.id);
+                            menu.close();
+                        }
+                        menu.separator();
+                        if menu.button("Rejeter / supprimer").clicked() {
+                            workspace.composition.select_clip(Some(item.id.clone()));
+                            workspace.composition.remove_selected();
+                            menu.close();
+                        }
+                    });
+                }
             }
         }
     });
@@ -543,6 +657,7 @@ fn audio_timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<AudioTim
                     fade_in_us: 0,
                     fade_out_us: 0,
                     clip_kind: AudioClipKind::Voiceover,
+                    is_candidate: false,
                 });
             }
         }
@@ -584,6 +699,10 @@ fn audio_timeline_items(workspace: &StudioWorkspace, row: usize) -> Vec<AudioTim
                     fade_in_us: clip.fade_in_us,
                     fade_out_us: clip.fade_out_us,
                     clip_kind: clip.kind,
+                    is_candidate: clip.voiceover_generation.as_ref().is_some_and(|metadata| {
+                        metadata.status
+                            == crate::editing_studio::VoiceoverCandidateStatus::Candidate
+                    }),
                 });
             }
         }
@@ -896,6 +1015,40 @@ fn draw_fades(
                 egui::Stroke::NONE,
             ));
         }
+    }
+}
+
+fn paint_dotted_border(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
+    let dash = 4.0;
+    let step = 7.0;
+    let mut x = rect.left();
+    while x < rect.right() {
+        let end_x = (x + dash).min(rect.right());
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(end_x, rect.top())],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(x, rect.bottom()),
+                egui::pos2(end_x, rect.bottom()),
+            ],
+            stroke,
+        );
+        x += step;
+    }
+    let mut y = rect.top();
+    while y < rect.bottom() {
+        let end_y = (y + dash).min(rect.bottom());
+        painter.line_segment(
+            [egui::pos2(rect.left(), y), egui::pos2(rect.left(), end_y)],
+            stroke,
+        );
+        painter.line_segment(
+            [egui::pos2(rect.right(), y), egui::pos2(rect.right(), end_y)],
+            stroke,
+        );
+        y += step;
     }
 }
 

@@ -673,6 +673,15 @@ pub(super) fn render_editor_workspace(
             });
     }
 
+    if editor_ui.audio_voice_generator.open && editor_ui.view != EditingStudioView::AudioWorkshop {
+        super::editing_studio_audio_ui::render_audio_voice_generator(
+            ctx,
+            workspace,
+            editor_ui,
+            studio_bounds,
+        );
+    }
+
     if editor_ui.library_drawer_open {
         add_render_requested |= library_drawer(ctx, workspace, editor_ui, studio_rect);
     }

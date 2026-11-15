@@ -302,6 +302,34 @@ impl AudioClipKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceoverCandidateStatus {
+    Candidate,
+    Validated,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceoverProvider {
+    EdgeTts,
+    Gemini,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct VoiceoverGenerationMetadata {
+    pub status: VoiceoverCandidateStatus,
+    pub provider: VoiceoverProvider,
+    pub source_text: String,
+    pub voice: String,
+    #[serde(default)]
+    pub language: String,
+    pub take: u32,
+    pub generation_id: String,
+    #[serde(default)]
+    pub settings: serde_json::Value,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AudioClip {
     pub clip_id: String,
@@ -317,6 +345,8 @@ pub struct AudioClip {
     pub fade_out_us: i64,
     #[serde(default)]
     pub narration_text: String,
+    #[serde(default)]
+    pub voiceover_generation: Option<VoiceoverGenerationMetadata>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -1934,6 +1964,7 @@ mod tests {
             fade_in_us: 0,
             fade_out_us: 0,
             narration_text: String::new(),
+            voiceover_generation: None,
         });
 
         assert!(composition.validate().is_ok());

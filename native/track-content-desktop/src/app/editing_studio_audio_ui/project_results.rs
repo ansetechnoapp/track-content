@@ -18,6 +18,7 @@ pub(crate) struct ProjectAudioResultsState {
     loading: bool,
     error: Option<String>,
     receiver: Option<Receiver<ProjectAudioResultsMessage>>,
+    expanded: bool,
 }
 
 impl Default for ProjectAudioResultsState {
@@ -28,6 +29,7 @@ impl Default for ProjectAudioResultsState {
             loading: false,
             error: None,
             receiver: None,
+            expanded: false,
         }
     }
 }
@@ -83,12 +85,14 @@ pub(super) fn render_project_audio_results(
 
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Rendus à écouter et valider")
-                .small()
-                .strong()
-                .color(TEXT),
-        );
+        let count = editor_ui.project_audio_results.results.len();
+        let disclosure = if editor_ui.project_audio_results.expanded { "▾" } else { "▸" };
+        if ui
+            .small_button(format!("{disclosure} Rendus de production · {count}"))
+            .clicked()
+        {
+            editor_ui.project_audio_results.expanded = !editor_ui.project_audio_results.expanded;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let refresh = ui.add_enabled(
                 !editor_ui.project_audio_results.loading,
@@ -99,6 +103,10 @@ pub(super) fn render_project_audio_results(
             }
         });
     });
+
+    if !editor_ui.project_audio_results.expanded {
+        return;
+    }
 
     if editor_ui.project_audio_results.loading {
         ui.label(

@@ -34,6 +34,7 @@ pub(super) fn open(
 
     editor_ui.audio_voice_generator.open = true;
     editor_ui.audio_voice_generator.provider = provider;
+    editor_ui.audio_tts_candidate_mode = editor_ui.audio_tts_project_result.is_none();
     ctx.data_mut(|data| {
         data.insert_temp(egui::Id::new(OPENED_FRAME_ID), true);
     });

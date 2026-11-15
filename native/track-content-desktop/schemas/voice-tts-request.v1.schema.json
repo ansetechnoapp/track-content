@@ -9,8 +9,9 @@
     "schema_version": { "const": 1 },
     "request_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
     "project_id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
-    "purpose": { "description": "Omettre revient à audition pour les demandes historiques; narration exige une validation d’audition dans Desktop.", "enum": ["audition", "narration"] },
+    "purpose": { "description": "Omettre revient à audition pour les demandes historiques; narration classique exige une validation d’audition dans Desktop.", "enum": ["audition", "narration"] },
     "approved_audition_request_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
+    "candidate_mode": { "description": "Autorise une narration candidate explicite à être générée sans audition préalable.", "type": "boolean", "default": false },
     "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
     "language": { "enum": ["auto", "fr", "en", "es", "it", "de", "pt"] },
     "voice": { "enum": ["male", "female", "denise", "ariane", "charline"] },
@@ -31,8 +32,16 @@
   },
   "allOf": [
     {
-      "if": { "properties": { "purpose": { "const": "narration" } }, "required": ["purpose"] },
+      "if": {
+        "properties": { "purpose": { "const": "narration" } },
+        "required": ["purpose"],
+        "not": { "properties": { "candidate_mode": { "const": true } }, "required": ["candidate_mode"] }
+      },
       "then": { "required": ["approved_audition_request_id"] }
+    },
+    {
+      "if": { "properties": { "candidate_mode": { "const": true } }, "required": ["candidate_mode"] },
+      "then": { "properties": { "purpose": { "const": "narration" } }, "required": ["purpose"] }
     }
   ]
 }

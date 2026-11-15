@@ -1,5 +1,13 @@
 # Maquettes de Track Content Desktop
 
+## Studio Audio — restaurer le modal centré — 15 novembre 2026
+
+[Captures utilisateur, contrat de portée/centrage et état de validation](studio-audio-tts-modal-center-2026-11-15/README.md) : rétablir le voile sombre limité au Studio et centrer **Générer une voix** dans son viewport adaptatif; les captures de référence ont un build non identifié.
+
+## Voix off candidate directement sur la timeline — 14 novembre 2026
+
+[Capture de référence, proposition, contrat et état de vérification](audio-timeline-candidate-2026-11-14/README.md) : Edge TTS et Gemini déposent un clip candidat avec waveform sur la piste Voix, sélectionné au point libre proche de la tête de lecture. Le clip garde sa provenance, se valide ou se rejette avec l’historique d’annulation, et expose les mêmes actions dans Audio et Montage vidéo.
+
 ## Studio Audio — réception et validation des rendus du projet — 12 novembre 2026
 
 [Capture live, proposition de file d’écoute dans Sources et fenêtre de validation](studio-audio-project-result-review-2026-11-12/README.md) : les rendus vocaux locaux sont repris et écoutés dans le Studio, puis insérés à la demande après validation.
@@ -917,6 +925,10 @@ La [fiche, la proposition pré-code et les captures diagnostiques post-build](st
 ## Studio Audio — unification du parcours TTS — 10 novembre 2026
 
 La [fiche d’analyse, les quatre états de maquette et les limites de vérification](audio-tts-generation-2026-11-09/README.md#9-unification-du-parcours-tts--demande-du-10-novembre-2026) remplacent les deux étapes visibles par un formulaire unique : texte complet, extrait de test facultatif, choix de voix et réglages partagés. Les validations distinctes sont conservées; une audition approuvée débloque la narration complète, qui doit être écoutée et approuvée avant insertion. Le résultat d’un test vocal est explicitement exclu de l’insertion timeline.
+
+## Studio Audio — rushs candidats directement sur la timeline — 15 novembre 2026
+
+La [fiche d’audit, les corrections, les vérifications et les quatre captures diagnostiques](audio-timeline-candidate-2026-11-15/README.md) documentent l’insertion automatique des voix Edge/Gemini comme rushs candidats sur la piste **Voix** commune à Audio et Montage vidéo. Les clips ont une waveform, un style ambre, des actions de validation/régénération/rejet/solo et des métadonnées de production. Les captures sont synthétiques; les interactions réelles et les appels fournisseurs ne sont pas couverts.
 
 ## Studio de montage — retrait confirmé de la rangée globale — 11 novembre 2026
 

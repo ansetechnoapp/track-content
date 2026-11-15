@@ -19,6 +19,9 @@ const MAX_REQUEST_BYTES = 512 * 1024;
 const MAX_TTS_CHARACTERS = 20_000;
 const MIN_FREE_SPACE_MIB = 96;
 const LOCKS = ["voice-tts"];
+const EDGE_TTS_MINIMUM_VERSION = [7, 3, 0];
+const PYTHON_VERSION_CHECK_TIMEOUT_MS = 30_000;
+const FFMPEG_VERSION_CHECK_TIMEOUT_MS = 5_000;
 const PROFILE_IDS = new Set(["natural", "warm", "clear", "dynamic"]);
 const PROFILE_ORDER = ["natural", "warm", "clear", "dynamic"];
 const LANGUAGE_IDS = new Set(["auto", "fr", "en", "es", "it", "de", "pt"]);
@@ -50,15 +53,21 @@ function validId(value, label) {
 }
 
 export function normalizeTtsRequest(value, expectedProjectId = "") {
-  strictKeys(value, ["schema_version", "request_id", "project_id", "purpose", "approved_audition_request_id", "text", "language", "voice", "profile", "settings"], "Demande de narration");
+  strictKeys(value, ["schema_version", "request_id", "project_id", "purpose", "approved_audition_request_id", "candidate_mode", "text", "language", "voice", "profile", "settings"], "Demande de narration");
   if (value.schema_version !== 1) throw new Error("schema_version doit être égal à 1.");
   if (typeof value.request_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.request_id)) throw new Error("request_id doit être un UUID v4.");
   validId(value.project_id, "project_id");
   if (expectedProjectId && value.project_id !== expectedProjectId) throw new Error("project_id ne correspond pas au projet approuvé par le pont Desktop.");
   const purpose = value.purpose ?? "audition";
   if (!new Set(["audition", "narration"]).has(purpose)) throw new Error("purpose doit être audition ou narration.");
+  const candidateMode = value.candidate_mode ?? false;
+  if (typeof candidateMode !== "boolean") throw new Error("candidate_mode doit être booléen.");
+  if (candidateMode && purpose !== "narration") throw new Error("candidate_mode est réservé aux narrations candidates.");
   const approvedAuditionRequestId = value.approved_audition_request_id;
-  if (purpose === "narration" && (typeof approvedAuditionRequestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvedAuditionRequestId))) {
+  const hasApprovedAuditionId = typeof approvedAuditionRequestId === "string"
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvedAuditionRequestId);
+  if (purpose === "narration" && ((!candidateMode && !hasApprovedAuditionId)
+    || (candidateMode && approvedAuditionRequestId != null && !hasApprovedAuditionId))) {
     throw new Error("La narration doit référencer une audition validée dans Track Content Desktop.");
   }
   if (purpose === "audition" && approvedAuditionRequestId !== undefined) throw new Error("Une audition ne peut pas référencer une audition antérieure.");
@@ -77,7 +86,7 @@ export function normalizeTtsRequest(value, expectedProjectId = "") {
   const settings = resolveTtsSettings({ ...defaults, ...value.settings });
   const selectedVoice = resolveTtsVoice(value.voice, value.language, text);
   if (TTS_FORBIDDEN_VOICE_IDS.has(selectedVoice.id)) throw new Error("Cette voix est interdite en production.");
-  return { ...value, purpose, approved_audition_request_id: approvedAuditionRequestId || null, text, settings, selectedVoice };
+  return { ...value, purpose, candidate_mode: candidateMode, approved_audition_request_id: approvedAuditionRequestId || null, text, settings, selectedVoice };
 }
 
 export function normalizeTtsPayload(value, expectedProjectId = "") {
@@ -175,14 +184,26 @@ function requireVoiceLease() {
   return { id: lease.id, resources };
 }
 
-function runVersionCheck(command, args) {
-  const result = spawnSync(command, args, { cwd: PROJECT_ROOT, encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 512 * 1024 });
+function runVersionCheck(command, args, timeoutMs) {
+  const result = spawnSync(command, args, { cwd: PROJECT_ROOT, encoding: "utf8", windowsHide: true, timeout: timeoutMs, maxBuffer: 512 * 1024 });
   if (result.error || result.status !== 0) return null;
   return String(result.stdout || result.stderr || "").trim().split(/\r?\n/, 1)[0];
 }
 
+export function isCompatibleEdgeTtsVersion(version) {
+  const match = String(version ?? "").match(/\b(\d+)\.(\d+)\.(\d+)\b/u);
+  if (!match) return false;
+  const installed = match.slice(1).map(Number);
+  for (let index = 0; index < EDGE_TTS_MINIMUM_VERSION.length; index += 1) {
+    if (installed[index] > EDGE_TTS_MINIMUM_VERSION[index]) return true;
+    if (installed[index] < EDGE_TTS_MINIMUM_VERSION[index]) return false;
+  }
+  return true;
+}
+
 function resolvePython() {
   const candidates = [];
+  let firstIncompatible = null;
   if (process.env.TTS_PYTHON) candidates.push({ command: process.env.TTS_PYTHON, prefix: [] });
   candidates.push(
     { command: path.join(PROJECT_ROOT, ".venv-tts", "Scripts", "python.exe"), prefix: [] },
@@ -192,13 +213,16 @@ function resolvePython() {
   );
   for (const candidate of candidates) {
     if (path.isAbsolute(candidate.command) && !existsSync(candidate.command)) continue;
-    const version = runVersionCheck(candidate.command, [...candidate.prefix, "-m", "edge_tts", "--version"]);
-    if (version) return { ...candidate, version };
+    const version = runVersionCheck(candidate.command, [...candidate.prefix, "-c", "import importlib.metadata as m; print('edge-tts ' + m.version('edge-tts'))"], PYTHON_VERSION_CHECK_TIMEOUT_MS);
+    if (!version) continue;
+    const resolved = { ...candidate, version };
+    if (isCompatibleEdgeTtsVersion(version)) return resolved;
+    firstIncompatible ||= resolved;
   }
-  return null;
+  return firstIncompatible;
 }
 
-const EDGE_VOICE_CATALOG_TIMEOUT_MS = 45_000;
+const EDGE_VOICE_CATALOG_TIMEOUT_MS = 90_000;
 
 function describeCatalogFailure(result) {
   if (result.error?.code === "ETIMEDOUT") {
@@ -234,12 +258,15 @@ function ffmpegCommand() {
 async function verifyTtsDependencies(request) {
   const lease = requireVoiceLease();
   const python = resolvePython();
-  if (!python) throw new Error("Edge TTS est indisponible : Python doit trouver le paquet edge-tts. Aucun autre moteur vocal ne sera lancé.");
+  if (!python) throw new Error("Edge TTS est indisponible : aucun interpréteur Python n’a confirmé edge-tts (paquet absent, commande indisponible ou délai dépassé). Aucun autre moteur vocal ne sera lancé.");
+  if (!isCompatibleEdgeTtsVersion(python.version)) {
+    throw new Error(`Version Edge TTS insuffisante (${python.version}); 7.3.0 ou plus est requis pour le handshake Microsoft actuel. Aucun texte n’a été transmis.`);
+  }
   const serviceVoiceCount = queryEdgeTtsVoiceCatalog(python, request.selectedVoice.id);
   const script = path.join(PROJECT_ROOT, "tools", "edge-tts-word-sync.py");
   await access(script).catch(() => { throw new Error("Le script Edge TTS avec repères mot par mot est absent de cette installation."); });
   const ffmpeg = ffmpegCommand();
-  const ffmpegVersion = runVersionCheck(ffmpeg, ["-version"]);
+  const ffmpegVersion = runVersionCheck(ffmpeg, ["-version"], FFMPEG_VERSION_CHECK_TIMEOUT_MS);
   if (!ffmpegVersion) throw new Error("FFmpeg est indisponible; aucune synthèse n’a commencé.");
   return { lease, python, serviceVoiceCount, ffmpegVersion };
 }
@@ -273,6 +300,7 @@ async function makePreflight(request, root, requestHash, dependencies = null) {
     language: request.selectedVoice.language,
     profile: request.profile,
     purpose: request.purpose,
+    candidateMode: request.candidate_mode,
     approvedAuditionRequestId: request.approved_audition_request_id,
     settings: request.settings,
     outputDir,
@@ -325,6 +353,7 @@ export function createVoiceTtsReport({ request, requestHash, audioBytes, cues, d
     voice: request.selectedVoice,
     profile: request.profile,
     purpose: request.purpose,
+    candidateMode: request.candidate_mode,
     approvedAuditionRequestId: request.approved_audition_request_id,
     settings: request.settings,
     textAudit: audit,
@@ -352,6 +381,7 @@ export function createVoiceTtsResult({ request, requestHash, outputDir, duration
     voiceLabel: request.selectedVoice.label,
     profile: request.profile,
     purpose: request.purpose,
+    candidateMode: request.candidate_mode,
     approvedAuditionRequestId: request.approved_audition_request_id,
     settings: request.settings,
     outputDir,
@@ -365,7 +395,10 @@ export function createVoiceTtsResult({ request, requestHash, outputDir, duration
 }
 
 async function generate(request, preflight, root, requestHash) {
-  if (preflight.requestSha256 !== requestHash.toLowerCase()) throw new Error("La demande a changé entre le précontrôle et la génération.");
+  if (preflight.requestSha256 !== requestHash.toLowerCase()
+      || preflight.candidateMode !== request.candidate_mode) {
+    throw new Error("La demande a changé entre le précontrôle et la génération.");
+  }
   const startedAt = new Date().toISOString();
   const python = resolvePython();
   if (!python) throw new Error("Edge TTS est devenu indisponible après le précontrôle. Aucun moteur de remplacement ne sera lancé.");

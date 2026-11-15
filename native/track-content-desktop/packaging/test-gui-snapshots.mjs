@@ -3,7 +3,61 @@ import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { deflateSync } from "node:zlib";
 import { runLocalCommand } from "../../../tools/local-process.mjs";
+
+const pngCrcTable = Uint32Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  return value >>> 0;
+});
+
+function pngCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = pngCrcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const name = Buffer.from(type, "ascii");
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(pngCrc32(Buffer.concat([name, data])));
+  return Buffer.concat([length, name, data, checksum]);
+}
+
+function syntheticVoiceoverWaveformPng(width = 768, height = 64) {
+  const stride = width * 4 + 1;
+  const pixels = Buffer.alloc(stride * height);
+  const center = (height - 1) / 2;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * stride;
+    pixels[row] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const carrier = Math.abs(Math.sin(x * 0.093) * 0.52 + Math.sin(x * 0.021 + 0.8) * 0.31 + Math.sin(x * 0.31) * 0.17);
+      const envelope = 5 + 22 * (0.25 + 0.75 * Math.abs(Math.sin(x * 0.013)));
+      if (Math.abs(y - center) > Math.max(2, carrier * envelope)) continue;
+      const offset = row + 1 + x * 4;
+      pixels[offset] = 229;
+      pixels[offset + 1] = 174;
+      pixels[offset + 2] = 87;
+      pixels[offset + 3] = 230;
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([
+    signature,
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(pixels)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
 
 const values = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
@@ -17,7 +71,7 @@ const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition", "creative", "missing-media", "script-visuals", "script-source", "audio-sources"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, script-visuals, script-source ou audio-sources.");
+if (!["empty", "review", "composition", "creative", "missing-media", "script-visuals", "script-source", "audio-sources", "audio-empty", "audio-candidate"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, script-visuals, script-source, audio-sources, audio-empty ou audio-candidate.");
 const voiceGeneratorProvider = process.env.TRACK_GUI_VOICE_GENERATOR_PROVIDER;
 if (voiceGeneratorProvider && !["edge_tts", "gemini"].includes(voiceGeneratorProvider)) throw new Error("Moteurs de voix diagnostiques pris en charge : edge_tts ou gemini.");
 const scriptSourceScenario = process.env.TRACK_GUI_SCRIPT_SOURCE_SCENARIO;
@@ -29,6 +83,8 @@ if (studioFixture === "missing-media" && values.get("--surface") !== "editing-st
 if (studioFixture === "script-visuals" && !["editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-script-visuals-research"].includes(values.get("--surface"))) throw new Error("La fixture script-visuals exige une surface Visuels du script.");
 if (studioFixture === "script-source" && !["editing-studio-text-audio", "editing-studio-text-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture script-source exige une surface Texte & audio.");
 if (studioFixture === "audio-sources" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-sources exige une surface Audio.");
+if (studioFixture === "audio-empty" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-empty exige une surface Audio.");
+if (studioFixture === "audio-candidate" && !["editing-studio-audio", "editing-studio-audio-compact", "editing-studio-montage-video"].includes(values.get("--surface"))) throw new Error("La fixture audio-candidate exige une surface Audio ou Montage vidéo.");
 if (![executable, outputDir, cwd].every((value) => value && path.isAbsolute(value))) throw new Error("Trois chemins absolus sont requis.");
 const projectTitle = values.get("--project-title")?.trim() || "Diagnostic natif — fixture synthétique";
 if (projectTitle.length > 200 || /[\r\n\u0000-\u001f]/u.test(projectTitle)) throw new Error("Le titre du projet doit tenir sur une ligne et faire 200 caractères au plus.");
@@ -37,12 +93,28 @@ if (!/^(?:track-content-desktop|TrackContentDesktop)\.exe$/iu.test(path.basename
 await stat(executable);
 await stat(cwd);
 const profile = await mkdtemp(path.join(os.tmpdir(), "track-native-gui-test-"));
-const local = path.join(profile, "LocalAppData");
+const normalizedWorktreeRoot = path.resolve(cwd)
+  .replaceAll("/", "\\")
+  .replace(/^\\\\\?\\/u, "")
+  .replace(/\\+$/u, "")
+  .toLowerCase();
+let worktreeHash = 0xcbf29ce484222325n;
+for (const byte of Buffer.from(normalizedWorktreeRoot, "utf8")) {
+  worktreeHash ^= BigInt(byte);
+  worktreeHash = BigInt.asUintN(64, worktreeHash * 0x100000001b3n);
+}
+const worktreeId = worktreeHash.toString(16).padStart(16, "0");
+const local = path.join(profile, ".track-content", "worktrees", worktreeId);
 const data = path.join(local, "TrackContent/Desktop");
+const candidateWaveformPath = path.join(data, "editing-studio", "voiceover-candidate-waveform.png");
 const canonicalProjectRoot = path.join(profile, "canonical-projects");
 const canonicalProjectId = "00000099";
 const canonicalProject = path.join(canonicalProjectRoot, canonicalProjectId);
 await mkdir(data, { recursive: true });
+if (studioFixture === "audio-candidate") {
+  await mkdir(path.dirname(candidateWaveformPath), { recursive: true });
+  await writeFile(candidateWaveformPath, syntheticVoiceoverWaveformPng());
+}
 await mkdir(canonicalProject, { recursive: true });
 await writeFile(path.join(canonicalProjectRoot, "AGENTS.md"), "# Registre synthétique de diagnostic\n", "utf8");
 await writeFile(path.join(canonicalProjectRoot, "Index.md"), "# Projets synthétiques\n", "utf8");
@@ -54,9 +126,14 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
   "- Identifiant Studio (`projectId`) : `gui-fixture`",
   "",
 ].join("\n"), "utf8");
-const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), USERPROFILE: profile, HOME: profile, TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
   ...(studioFixture === "audio-sources" ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" } : {}),
+  ...(studioFixture === "audio-candidate" ? {
+    TRACK_GUI_AUDIO_CANDIDATE_FIXTURE: "1",
+    TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH: candidateWaveformPath,
+  } : {}),
+  ...(studioFixture === "audio-empty" ? { TRACK_GUI_AUDIO_EMPTY_FIXTURE: "1" } : {}),
   ...(voiceGeneratorProvider ? { TRACK_GUI_VOICE_GENERATOR_PROVIDER: voiceGeneratorProvider } : {}),
   ...(studioFixture === "script-source" || process.env.TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT === "1" ? { TRACK_GUI_SCRIPT_SOURCE_SNAPSHOT: "1" } : {}),
   ...(process.env.TRACK_GUI_SCRIPT_SOURCE_COMPACT === "1" ? { TRACK_GUI_SCRIPT_SOURCE_COMPACT: "1" } : {}),
@@ -67,7 +144,7 @@ const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roamin
   ...(process.env.TRACK_GUI_STUDIO_EFFECTS_FIXTURE === "1" ? { TRACK_GUI_STUDIO_EFFECTS_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_SNAPSHOT_DELAY_MS ? { TRACK_GUI_SNAPSHOT_DELAY_MS: process.env.TRACK_GUI_SNAPSHOT_DELAY_MS } : {}) };
 const run = (args, overrides = {}) => runLocalCommand(executable, args, { cwd, additionalEnv,
-  resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024,
+  resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, waitTimeoutMs: 30_000, maxStdoutBytes: 2 * 1024 * 1024,
   ...overrides });
 const cleanupDiagnosticBrowserProcesses = async () => {
   const result = await runLocalCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
@@ -75,6 +152,7 @@ const cleanupDiagnosticBrowserProcesses = async () => {
     cwd,
     additionalEnv: { TRACK_CAPTURE_DATA_ROOT: data },
     timeoutMs: 15_000,
+    waitTimeoutMs: 15_000,
     resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native-gui-diagnostic"] },
   });
   if (result.code !== 0) throw new Error("Impossible de fermer le navigateur de la fixture diagnostique isolée.");
@@ -313,7 +391,7 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
   scriptSourceSelectedClipId,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
-  fixture: studioFixture === "script-source" ? `synthetic-script-source-panel-scenario-${scriptSourceScenario || "default"}; no saved user project data` : studioFixture === "script-visuals" ? "synthetic-in-memory-script-visuals-document-and-independent-timeline; no user script, media, or composition data" : studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : studioFixture === "creative" ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed" : studioFixture === "missing-media" ? "synthetic-composition-with-missing-media; no user files" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
+  fixture: studioFixture === "audio-empty" ? "active blank audio composition with no video, text, audio clips, or passages; synthetic data only" : studioFixture === "audio-candidate" ? "synthetic selected Edge TTS candidate with provenance and waveform on the Voice track; no generated or user media" : studioFixture === "script-source" ? `synthetic-script-source-panel-scenario-${scriptSourceScenario || "default"}; no saved user project data` : studioFixture === "script-visuals" ? "synthetic-in-memory-script-visuals-document-and-independent-timeline; no user script, media, or composition data" : studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : studioFixture === "creative" ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed" : studioFixture === "missing-media" ? "synthetic-composition-with-missing-media; no user files" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);
@@ -321,13 +399,13 @@ for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   let result;
   try {
     result = await run(["--gui-snapshot", surface, destination, String(width), String(height)], {
-      stdio: ["ignore", "ignore", "ignore"],
+      stdio: ["ignore", "inherit", "inherit"],
       additionalEnv: { ...additionalEnv, TRACK_GUI_SNAPSHOT_SURFACE: surface },
     });
   } finally {
     await cleanupDiagnosticBrowserProcesses();
   }
-  if (result.code !== 0) throw new Error(`Capture ${surface} échouée : ${result.stderr}`);
+  if (result.code !== 0) throw new Error(`Capture ${surface} échouée : ${result.stderr || result.stdout || `code ${result.code} sans diagnostic.`}`);
   const bytes = await readFile(destination);
   if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error("Signature PNG absente.");
   if (bytes.readUInt32BE(16) < 980 || bytes.readUInt32BE(20) < 680) throw new Error("Viewport natif trop petit.");

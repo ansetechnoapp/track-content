@@ -57,6 +57,7 @@ pub(super) fn render_content(
     other_provider_busy: bool,
     close_requested: &mut bool,
 ) {
+    let candidate_mode = editor.audio_tts_candidate_mode && editor.audio_tts_project_result.is_none();
     let state = &mut editor.gemini_voiceover;
     let panel = &mut editor.gemini_voiceover_ui;
     if state.voice.is_empty() {
@@ -101,7 +102,7 @@ pub(super) fn render_content(
         .id_salt("gemini-voiceover-scroll")
         .max_height(scroll_max_height)
         .show(ui, |ui| {
-                    ui.label(egui::RichText::new("1  Essai     ›     2  Narration     ›     3  Timeline").color(ACCENT));
+                    ui.label(egui::RichText::new(if candidate_mode { "Génération directe · dépôt sur la timeline comme prise candidate" } else { "1  Essai     ›     2  Narration     ›     3  Timeline" }).color(ACCENT));
                     if other_provider_busy {
                         ui.colored_label(
                             WARNING,
@@ -141,7 +142,6 @@ pub(super) fn render_content(
                     changed |= ui.add_enabled(!busy && context_valid, egui::TextEdit::multiline(&mut state.style).desired_rows(2).desired_width(f32::INFINITY).hint_text("calm and documentary")).changed();
                     ui.small(format!("{} / 500 caractères", state.style.chars().count()));
                     ui.small("Pas de clé à coller ici : le moteur lit la variable Windows GEMINI_API_KEY.");
-                    ui.small("Utilise un projet AI Studio en offre gratuite. Le texte est envoyé à Google : les entrées et sorties peuvent servir à améliorer ses produits et être examinées par des personnes. Tester ou générer autorise cet envoi. Aucun repère mot à mot n’est fourni.");
                     if let Some(error) = &state.error { ui.colored_label(ERROR, error); }
                     if let Some(notice) = &state.notice { ui.label(notice); }
                     if busy {
@@ -160,6 +160,10 @@ pub(super) fn render_content(
         state.approved_result_purpose = None;
         state.action = Some(Action::Reset);
     }
+    ui.colored_label(
+        WARNING,
+        "Projet AI Studio en offre gratuite uniquement. Le texte est envoyé à Google; les entrées et sorties peuvent servir à améliorer ses produits et être examinées par des personnes. Générer autorise cet envoi.",
+    );
     ui.horizontal_wrapped(|ui| {
         if ui.button(if busy { "Masquer" } else { "Fermer" }).clicked() {
             *close_requested = true;
@@ -167,18 +171,36 @@ pub(super) fn render_content(
         let text_valid = !state.text.trim().is_empty()
             && state.text.chars().count() <= 20_000
             && state.style.chars().count() <= 500;
-        if ui
-            .add_enabled(
-                !busy && !other_provider_busy && context_valid && text_valid && !changed,
-                egui::Button::new("Tester la voix"),
-            )
-            .clicked()
+        if !candidate_mode
+            && ui
+                .add_enabled(
+                    !busy && !other_provider_busy && context_valid && text_valid && !changed,
+                    egui::Button::new("Tester la voix"),
+                )
+                .clicked()
         {
             panel.test_approved = false;
             panel.narration_approved = false;
             state.action = Some(Action::GenerateTest);
         }
-        if state.result_purpose == Some(Purpose::Test)
+        if candidate_mode
+            && ui
+                .add_enabled(
+                    !busy && !other_provider_busy && context_valid && text_valid && !changed,
+                    egui::Button::new(if editor.audio_tts_candidate_replace_clip_id.is_some() {
+                        "Régénérer la prise candidate"
+                    } else {
+                        "Générer une prise candidate"
+                    })
+                    .fill(ACCENT),
+                )
+                .clicked()
+        {
+            panel.narration_approved = false;
+            state.action = Some(Action::GenerateNarration);
+        }
+        if !candidate_mode
+            && state.result_purpose == Some(Purpose::Test)
             && panel.preview.listened
             && !panel.test_approved
             && !busy
@@ -189,7 +211,8 @@ pub(super) fn render_content(
                 state.approved_result_purpose = Some(Purpose::Test);
             }
         }
-        if panel.test_approved
+        if !candidate_mode
+            && panel.test_approved
             && state.approved_result_purpose == Some(Purpose::Test)
             && !panel.narration_approved
             && ui
@@ -208,7 +231,7 @@ pub(super) fn render_content(
             && context_valid
             && !changed
             && state.result_path.is_some();
-        if can_approve && !panel.narration_approved && ui.button("Valider la narration").clicked() {
+        if !candidate_mode && can_approve && !panel.narration_approved && ui.button("Valider la narration").clicked() {
             state.approved_result_signature = state.result_signature.clone();
             state.approved_result_purpose = Some(Purpose::Narration);
             panel.narration_approved = true;
@@ -218,7 +241,7 @@ pub(super) fn render_content(
             && state.status == Status::ReadyToInsert
             && context_valid
             && !changed;
-        if ui
+        if !candidate_mode && ui
             .add_enabled(
                 can_insert,
                 egui::Button::new("Insérer dans la timeline").fill(if can_insert {

@@ -1712,6 +1712,7 @@ fn process_voice_tts_run(
                             &metadata.voice,
                             &metadata.language,
                             &metadata.purpose,
+                            metadata.candidate_mode,
                             metadata.approved_audition_id.as_deref(),
                             &local_app_data,
                             created_at_ms,

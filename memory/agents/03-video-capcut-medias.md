@@ -77,7 +77,7 @@ Le cas de reprise de la v3 vers la v4 est consigné dans [la mémoire du 18 octo
 
 ### Voix de synthèse
 
-- Edge TTS est le moteur par défaut pour les générations demandées dans le Studio. En cas d’erreur réseau, vérifier le service, effectuer au plus une nouvelle tentative Edge TTS si aucune donnée audio n’a encore été reçue, puis signaler l’échec si Edge reste indisponible.
+- Edge TTS est le moteur par défaut pour les générations demandées dans le Studio; le paquet `edge-tts` doit être en version **7.3.0 ou plus** pour le handshake Microsoft actuel. En cas d’erreur réseau, vérifier le service, effectuer au plus une nouvelle tentative Edge TTS si aucune donnée audio n’a encore été reçue, puis signaler l’échec si Edge reste indisponible. Une version plus ancienne doit échouer au précontrôle avant transmission du texte.
 - **Voix par défaut** : quand rien ne précise la voix, l’agent utilise la voix féminine française Edge TTS `fr-FR-VivienneMultilingualNeural`, c’est-à-dire la clé `female` du catalogue. Ordre de priorité, du plus fort au plus faible : voix demandée par l’utilisateur dans la conversation, voix et profils inscrits dans le manifeste du duo ou validés dans le générateur natif, voix consignée dans le dossier de production, puis Vivienne. Une voix marquée `rejected` ou `interdit` ne peut jamais devenir un défaut.
 - **Voix strictement interdites (projet actuel et projets futurs)** : suite à la décision explicite de l’utilisateur, les voix `02, 05, 07, 09` sont formellement bannies de toute production actuelle et future :
   - `02` : Henri (`fr-FR-HenriNeural` / clé `henri`)
