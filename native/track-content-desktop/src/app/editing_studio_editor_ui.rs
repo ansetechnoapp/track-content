@@ -25,6 +25,11 @@ const REVIEW_SPLITTER_WIDTH: f32 = panel_resize::SPLITTER_WIDTH;
 const REVIEW_PANEL_MIN_WIDTH: f32 = 220.0;
 const FRAME_REVIEW_STAGE_MIN_WIDTH: f32 = 294.0;
 const VIDEO_REVIEW_STAGE_MIN_WIDTH: f32 = 250.0;
+const FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT: f32 = 190.0;
+const FRAME_REVIEW_TIMELINE_MIN_HEIGHT: f32 = 140.0;
+const FRAME_REVIEW_TIMELINE_MAX_HEIGHT: f32 = 280.0;
+const FRAME_REVIEW_STAGE_MIN_HEIGHT: f32 = 320.0;
+const FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT: f32 = 160.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewAvailability {
@@ -933,7 +938,149 @@ fn frame_review_layout(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) {
+    let width = studio_content_width(ui, ctx);
+    let available_height = ui.available_height();
+    let splitter_height = panel_resize::SPLITTER_WIDTH;
+    let fits_vertical_split = available_height
+        >= FRAME_REVIEW_STAGE_MIN_HEIGHT
+            + splitter_height
+            + FRAME_REVIEW_TIMELINE_MIN_HEIGHT;
+
+    let timeline_delta = if fits_vertical_split {
+        let max_timeline_height = (available_height
+            - FRAME_REVIEW_STAGE_MIN_HEIGHT
+            - splitter_height)
+            .min(FRAME_REVIEW_TIMELINE_MAX_HEIGHT)
+            .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT);
+        let timeline_height = editor_ui
+            .frame_review_timeline_height_override
+            .unwrap_or(FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT)
+            .clamp(FRAME_REVIEW_TIMELINE_MIN_HEIGHT, max_timeline_height);
+        let stage_height = (available_height - timeline_height - splitter_height)
+            .max(FRAME_REVIEW_STAGE_MIN_HEIGHT);
+        Some(frame_review_timeline_split(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+            width,
+            stage_height,
+            timeline_height,
+        ))
+    } else {
+        let max_timeline_height = (available_height
+            - splitter_height
+            - FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT)
+            .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT)
+            .min(FRAME_REVIEW_TIMELINE_MAX_HEIGHT);
+        let timeline_height = editor_ui
+            .frame_review_timeline_height_override
+            .unwrap_or(FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT)
+            .clamp(FRAME_REVIEW_TIMELINE_MIN_HEIGHT, max_timeline_height);
+        let visible_stage_height =
+            (available_height - splitter_height - timeline_height).max(0.0);
+        egui::ScrollArea::vertical()
+            .id_salt((
+                "editing-studio-frame-review-stage-scroll",
+                workspace.project_id.clone(),
+            ))
+            .auto_shrink([false, false])
+            .max_height(visible_stage_height)
+            .show(ui, |ui| {
+                ui.set_width(width);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, FRAME_REVIEW_STAGE_MIN_HEIGHT),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| frame_review_panels_layout(ui, ctx, workspace, editor_ui),
+                );
+            });
+        Some(frame_review_timeline_panel(
+            ui,
+            ctx,
+            workspace,
+            editor_ui,
+            width,
+            timeline_height,
+        ))
+    };
+
+    if let Some(Some(delta)) = timeline_delta {
+        let minimum_stage_height = if fits_vertical_split {
+            FRAME_REVIEW_STAGE_MIN_HEIGHT
+        } else {
+            FRAME_REVIEW_STAGE_SCROLL_MIN_HEIGHT
+        };
+        let available_for_timeline = (available_height
+            - minimum_stage_height
+            - splitter_height)
+            .max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT);
+        let maximum = FRAME_REVIEW_TIMELINE_MAX_HEIGHT.min(available_for_timeline);
+        let current = editor_ui
+            .frame_review_timeline_height_override
+            .unwrap_or(FRAME_REVIEW_TIMELINE_DEFAULT_HEIGHT);
+        editor_ui.frame_review_timeline_height_override = Some(
+            (current + delta).clamp(FRAME_REVIEW_TIMELINE_MIN_HEIGHT, maximum.max(FRAME_REVIEW_TIMELINE_MIN_HEIGHT)),
+        );
+        ctx.request_repaint();
+    }
+}
+
+fn frame_review_timeline_split(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    width: f32,
+    stage_height: f32,
+    timeline_height: f32,
+) -> Option<f32> {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, stage_height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| frame_review_panels_layout(ui, ctx, workspace, editor_ui),
+    );
+    frame_review_timeline_panel(ui, ctx, workspace, editor_ui, width, timeline_height)
+}
+
+fn frame_review_timeline_panel(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    width: f32,
+    timeline_height: f32,
+) -> Option<f32> {
+    let delta = panel_resize::horizontal_panel_resize_handle(
+        ui,
+        ctx,
+        "frame-review-timeline-resize-handle",
+        "Redimensionner la hauteur de la timeline de conception",
+        "Glisser vers le bas agrandit la timeline; les flèches haut/bas l’ajustent par pas.",
+    );
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, timeline_height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            super::editing_studio_design_timeline_ui::design_timeline_panel_ui(
+                ui,
+                ctx,
+                workspace,
+                &mut editor_ui.design_timeline,
+                timeline_height,
+            );
+        },
+    );
+    delta
+}
+
+fn frame_review_panels_layout(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) {
     let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
+    let scrub_preview_active = editor_ui.design_timeline.scrub_preview_revision_id.is_some();
     let columns_fit = available.x
         >= FRAME_REVIEW_STAGE_MIN_WIDTH + REVIEW_PANEL_MIN_WIDTH + REVIEW_SPLITTER_WIDTH;
     if columns_fit {
@@ -966,7 +1113,13 @@ fn frame_review_layout(
                 "Redimensionner la largeur des commentaires de Frame sélectionnée",
                 "Glisser vers la droite réduit les commentaires; vers la gauche, les élargit.",
             );
-            frame_review_comments_panel(ui, workspace, inspector_width, available.y);
+            frame_review_comments_panel(
+                ui,
+                workspace,
+                inspector_width,
+                available.y,
+                scrub_preview_active,
+            );
         });
         if let Some(delta) = review_delta {
             editor_ui.frame_review_comments_width_override = Some(
@@ -985,7 +1138,13 @@ fn frame_review_layout(
                 ui.set_width(available.x);
                 ui.spacing_mut().item_spacing.y = REVIEW_COLUMN_GAP;
                 frame_review_stage_panel(ui, ctx, workspace, editor_ui, available.x, stage_height);
-                frame_review_comments_panel(ui, workspace, available.x, comments_height);
+                frame_review_comments_panel(
+                    ui,
+                    workspace,
+                    available.x,
+                    comments_height,
+                    scrub_preview_active,
+                );
             });
         workspace.design.image_rect = workspace
             .design
@@ -1003,6 +1162,10 @@ fn frame_review_stage_panel(
     width: f32,
     height: f32,
 ) {
+    let preview_revision_id = editor_ui
+        .design_timeline
+        .scrub_preview_revision_id
+        .clone();
     let stage_inner_width = (width - 34.0).max(180.0);
     let stage_inner_height = (height - 34.0).max(200.0);
     let layout = match editor_ui.frame_review_board_width_override {
@@ -1031,7 +1194,15 @@ fn frame_review_stage_panel(
                             ui.allocate_ui_with_layout(
                                 egui::vec2(layout.preview_width, stage_inner_height),
                                 egui::Layout::top_down(egui::Align::Min),
-                                |ui| frame_panel_ui(ui, ctx, workspace, stage_inner_height),
+                                |ui| {
+                                    frame_panel_ui(
+                                        ui,
+                                        ctx,
+                                        workspace,
+                                        stage_inner_height,
+                                        preview_revision_id.as_deref(),
+                                    )
+                                },
                             );
                             board_resize_delta = panel_resize::vertical_panel_resize_handle(
                                 ui,
@@ -1064,6 +1235,7 @@ fn frame_review_stage_panel(
                                             ctx,
                                             workspace,
                                             layout.stacked_preview_height,
+                                            preview_revision_id.as_deref(),
                                         )
                                     },
                                 );
@@ -1094,6 +1266,7 @@ fn frame_review_comments_panel(
     workspace: &mut StudioWorkspace,
     width: f32,
     height: f32,
+    scrub_preview_active: bool,
 ) {
     ui.allocate_ui_with_layout(
         egui::vec2(width, height),
@@ -1104,7 +1277,18 @@ fn frame_review_comments_panel(
                 .stroke(egui::Stroke::new(1.0, SEPARATOR))
                 .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(14))
-                .show(ui, |ui| comments_panel_ui(ui, workspace));
+                .show(ui, |ui| {
+                    if scrub_preview_active {
+                        ui.label(egui::RichText::new("Commentaires").strong().color(TEXT));
+                        ui.add_space(8.0);
+                        ui.colored_label(
+                            ACCENT,
+                            "Relâche le curseur pour synchroniser les remarques avec cette frame.",
+                        );
+                    } else {
+                        comments_panel_ui(ui, workspace);
+                    }
+                });
         },
     );
 }
@@ -1136,6 +1320,8 @@ fn board_inline_panel_ui(
                         &mut editor_ui.view,
                         &mut editor_ui.design_board_open,
                         &mut editor_ui.design_board_columns,
+                        &mut editor_ui.design_timeline.reveal_revision_id,
+                        &mut editor_ui.design_timeline.board_selection_revision_id,
                     );
                 });
         },
@@ -1195,6 +1381,7 @@ fn design_board_modal(
                         &mut editor_ui.view,
                         &mut editor_ui.design_board_open,
                         &mut editor_ui.design_board_columns,
+                        &mut editor_ui.design_timeline.board_selection_revision_id,
                     );
                 });
         });

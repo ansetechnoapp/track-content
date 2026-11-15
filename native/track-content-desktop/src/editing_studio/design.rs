@@ -207,6 +207,11 @@ pub struct DesignRevision {
 pub struct DesignFrame {
     pub frame_id: String,
     pub sequence: u32,
+    #[serde(default)]
+    pub duration_us: Option<i64>,
+    /// Composition clip currently representing this frame, mirrored from ImageClip.design_frame_id.
+    #[serde(default)]
+    pub clip_id: Option<String>,
     pub revisions: Vec<DesignRevision>,
     pub current: DesignRevision,
     pub pending_corrections: u32,
@@ -447,23 +452,31 @@ impl DesignStore {
                 .studio
                 .database
                 .connection
-                .prepare("SELECT frame_id,sequence FROM studio_design_frames WHERE scene_id=?1 AND project_id=?2 ORDER BY sequence,frame_id")
+                .prepare("SELECT frame_id,sequence,duration_us,clip_id FROM studio_design_frames WHERE scene_id=?1 AND project_id=?2 ORDER BY sequence,frame_id")
                 .map_err(|error| format!("Impossible de lire les images de conception : {error}"))?;
             let frame_rows = frame_statement
                 .query_map(params![scene_id, project_id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, u32>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
                 })
                 .map_err(|error| {
                     format!("Impossible de parcourir les images de conception : {error}")
                 })?;
             let mut frames = Vec::new();
             for frame_row in frame_rows {
-                let (frame_id, frame_sequence) = frame_row.map_err(|error| error.to_string())?;
+                let (frame_id, frame_sequence, duration_us, clip_id) =
+                    frame_row.map_err(|error| error.to_string())?;
                 let revisions = self.revisions_for_frame(project_id, &frame_id, &folder)?;
                 if let Some(current) = revisions.last().cloned() {
                     frames.push(DesignFrame {
                         frame_id,
                         sequence: frame_sequence,
+                        duration_us,
+                        clip_id,
                         revisions,
                         current,
                         pending_corrections: 0,

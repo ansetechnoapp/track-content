@@ -1,10 +1,42 @@
 # Référence UI/UX — Track Content Desktop
 
+## Timeline unifiée — Composition SSOT — 15 novembre 2026
+
+**Décision active :** il n’existe qu’une autorité temporelle dans le Studio natif : `Composition`. Les timelines de **Montage vidéo**, **Frame sélectionnée**, **Timeline**, **Audio** et **Visuels du script** sont des vues éditables de la même composition et partagent `CompositionEditorState.playhead_us`. Cette règle est propre au Desktop Rust/egui; l’application web, les brouillons CapCut et leurs états ne sont pas fusionnés.
+
+**Liaison et import automatiques :** chaque `ImageClip` généré depuis une `DesignFrame` porte `design_frame_id`, `scene_id` et `auto_timing`; le miroir `studio_design_frames.clip_id` est sauvegardé dans la même transaction SQLite que la composition. Les nouvelles frames disponibles sont importées sur V1. Les durées miroir sont lues depuis `ImageClip`. Les frames d’une scène encore automatique se distribuent sur l’intervalle de voix associé, avec aimantation sur les pauses détectées à moins de 25 % du rythme nominal; sans pause, les clips restent contigus. Si le nombre de clips voix et de scènes diffère, le code ne fabrique plus de bornes par proportion et garde le placement contigu par défaut. Le modèle n’associe toutefois pas encore explicitement un `AudioClip` à un `scene_id`; quand les nombres concordent, l’association par ordre temporel reste une hypothèse.
+
+**Frame sélectionnée :** hauteur initiale 190 px, redimensionnable entre 140 et 280 px. La règle partage le playhead; V1 montre les frames avec miniatures et poignées, T1 les `TextClip`, A1 l’image waveform en cache, et V2 les visuels de piste secondaire lorsqu’ils existent. Cliquer une frame sélectionne sa révision et son `ImageClip`, puis place le playhead sur son début. Les poignées gauche et droite sont interactives. Le trim droit met à jour la durée et décale tous les clips suivants de V1 du même delta; le trim gauche conserve la fin du clip. Ces trims marquent la scène modifiée en manuel, laissent automatiques les scènes suivantes déplacées, et s’annulent avec l’historique. Le worker attend la fin d’un trim actif avant d’appliquer une synchronisation.
+
+**Audit et corrections — 15 novembre 2026 :** le nouvel import d’une frame dans une scène manuelle l’ajoute après la fin de la scène et ne l’étiquette pas automatique. Les trims gauche et droite rendent toute la scène touchée manuelle; le ripple conserve l’automatisation des scènes suivantes. Le worker ne remplace pas la composition pendant un geste de trim. La poignée gauche reçoit maintenant les événements de glissement, et la waveform audio utilise l’ancrage temporel effectif du clip. Les scènes ne reçoivent plus de bornes de voix globales devinées quand le nombre de clips voix ne correspond pas au nombre de scènes.
+
+**Validation :** `cargo fmt --check`, `git diff --check`, `cargo check --locked --offline --jobs 1 --features gui-diagnostics` et neuf tests ciblés passent : six sur distribution, snapping, placement et correspondance des scènes, un sur la waveform ancrée, un sur le lien SQLite et un sur le ripple trim/undo. Le seul avertissement de build reste le `append_session_log` préexistant dans `tools_web_workspace.rs`. L’audio n’a pas encore de champ `scene_id`; si les nombres clips/scènes concordent, la correspondance chronologique est encore une hypothèse. Les silences sont détectés depuis une image waveform FFmpeg de 1400 px; la résolution ne garantit pas la détection de pauses de 80 ms au-delà d’environ 112 s par asset. `agent-control status` répond `running: false` : aucune capture live post-build ni mesure 60 fps n’est revendiquée.
+
+**Historique du 14 novembre :** la proposition précédente décrivait une timeline de storyboard avec ses propres durées, son propre playhead et aucun son. Cette décision a été remplacée par Composition SSOT; ses captures et audits restent archivés dans la [fiche du prototype](../../../design/native-desktop-mockups/studio-storyboard-timeline-2026-11-14/README.md). La [spécification complète](file:///C:/Users/kevin/.gemini/antigravity/brain/d39871a0-6056-44fa-b743-b732966da0a3/cahier-des-charges-timeline-synchronisee.md) détaille la recette.
+
 ## Timeline Audio visible à vide — 14 novembre 2026
 
 Dans la section **Audio**, la règle et les quatre pistes restent visibles quand une composition active ne contient aucun clip et n'a donc aucune durée. Sans durée, la règle remplit le viewport au zoom courant; **Ajuster** revient à l'échelle par défaut. Avec une composition temporisée, la timeline conserve la durée réelle du montage. Aucun clip ou donnée de composition n'est créé par ce rendu. Le panneau reste masqué tant qu'aucune composition n'est active. Le rendu est dans `src/app/editing_studio_audio_ui/timeline.rs::audio_timeline_panel`.
 
 **Validation :** le code et le build diagnostique sont vérifiés; la capture native de la fixture vide n'a pas été obtenue dans cette session. L'apparence à l'écran reste donc à confirmer visuellement.
+
+## Historique — prototype de timeline de conception — 14 novembre 2026
+
+> La section ci-dessous consigne la maquette, l’état et la validation du prototype précédent. Ses règles de temps séparé ne sont plus actives.
+
+**État live et code/capture :** Desktop est observé dans **Frame sélectionnée** à 1280 × 820 points, pixels_per_point=1. La capture [baseline live](../../../design/native-desktop-mockups/studio-storyboard-timeline-2026-11-14/baseline/frame-selected-live-1280x820.png) montre l’aperçu et la planche vides, ainsi qu’une erreur de projet dans Commentaires. frame_panel_ui, board_inline_ui et comments_panel_ui dans editing_studio_design_ui.rs déclarent les mêmes états et contrôles; aucun écart n’a été observé dans ces panneaux. La capture identifie le build target/debug/track-content-desktop.exe, SHA-256 901DF90591DBA15EB1C33192F42EBFB10A15899041602432C74B893098E9026A. La fenêtre et ses données n’ont pas été modifiées.
+
+**Constat de modèle :** DesignFrame et DesignScene portent leurs identifiants, ordres, titres, révisions et décisions, sans timecodes. ScriptTimelineProjection expose des intervalles texte/voix, mais aucun lien vers une frame. Les clips de composition possèdent des temps sans référence à DesignFrame. Le code ne justifie donc pas un placement automatique des images dans la composition.
+
+**Conception :** ajouter une timeline de storyboard pleine largeur sous l’aperçu, la planche et les commentaires. Elle montre une rangée de scènes et une rangée de frames, avec durée explicite par frame et débuts calculés par cumul. Une durée absente reste « À caler » et rend inconnues les positions des frames suivantes. Clic et scrubbing synchronisent la frame active, l’aperçu et les commentaires; le rognage ajuste les durées. La règle ne contient ni pistes audio, ni clips de composition, ni waveform.
+
+Le modèle livré est `duration_us: Option<i64>` sur les frames de conception, sans modifier le JSON de composition. La migration locale v13 ajoute la colonne nullable aux bases v12; les frames préexistantes restent sans durée. L’alignement sur Script/voix et la liaison à un ImageClip restent des phases séparées après définition d’une association explicite.
+
+Les vues large/compacte et le détail de l’état « À caler » restent des maquettes synthétiques; elles ne sont pas des captures de la nouvelle interface. Le panneau réel, les contrats et les décisions appliquées figurent dans la [fiche de conception](../../../design/native-desktop-mockups/studio-storyboard-timeline-2026-11-14/README.md) et son [plan détaillé](../../../design/native-desktop-mockups/studio-storyboard-timeline-2026-11-14/implementation-plan.md).
+
+**Fonctions livrées :** clic sur une carte minutée place le playhead au début de sa frame; une frame après un trou reste sélectionnable sans déplacement du playhead. `Ctrl` + molette zoome autour du pointeur; Annuler/Rétablir s’appliquent uniquement aux durées du storyboard. En hauteur compacte, le stage défile au-dessus d’une timeline maintenue visible.
+
+**État :** `cargo fmt --check` et `cargo check` passent. Le build signale un avertissement préexistant sur `append_session_log` dans `tools_web_workspace.rs`. Les tests automatisés et la capture Desktop post-build restent à réaliser; la baseline ci-dessus documente uniquement l’état observé avant implémentation.
 
 ## Audit de la barre timeline — 12 novembre 2026
 

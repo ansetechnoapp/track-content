@@ -1,5 +1,9 @@
 # Maquettes de Track Content Desktop
 
+## Timeline unifiée Composition — 15 novembre 2026
+
+La règle du 14 novembre qui séparait le storyboard de la composition est remplacée. **Composition** porte maintenant les timecodes et les durées; Frames, Montage vidéo, Timeline, Audio et Visuels du script en affichent des projections synchronisées. Voir le [cahier des charges](file:///C:/Users/kevin/.gemini/antigravity/brain/d39871a0-6056-44fa-b743-b732966da0a3/cahier-des-charges-timeline-synchronisee.md), la [maquette proposée](studio-storyboard-timeline-2026-11-14/unified-timeline-proposed.png) et la [fiche historique du 14 novembre](studio-storyboard-timeline-2026-11-14/README.md).
+
 ## Studio Audio — restaurer le modal centré — 15 novembre 2026
 
 [Captures utilisateur, contrat de portée/centrage et état de validation](studio-audio-tts-modal-center-2026-11-15/README.md) : rétablir le voile sombre limité au Studio et centrer **Générer une voix** dans son viewport adaptatif; les captures de référence ont un build non identifié.

@@ -14,6 +14,7 @@ mod composition_silence;
 mod composition_speech;
 mod creative_proposals;
 mod design_review;
+mod design_composition_sync;
 mod playback;
 mod render_review;
 mod timeline_tools;
@@ -24,6 +25,7 @@ pub use composition_silence::CompositionSilenceState;
 pub use composition_speech::{CompositionSpeechJobState, CompositionSpeechState};
 pub use creative_proposals::AppliedProposal;
 pub use design_review::{DesignAnchorTool, DesignUiState};
+use design_composition_sync::DesignCompositionSyncState;
 pub use timeline_tools::{
     TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, timeline_share_target_label,
 };
@@ -35,6 +37,7 @@ pub struct Workspace {
     pub composition_render: CompositionRenderState,
     pub composition_speech: CompositionSpeechState,
     pub composition_silence: CompositionSilenceState,
+    design_composition_sync: DesignCompositionSyncState,
     pub video_capture: super::video_capture::VideoCaptureState,
     pub project_id: String,
     project_generation: u64,
@@ -278,6 +281,7 @@ impl Default for Workspace {
             composition_render: CompositionRenderState::default(),
             composition_speech: CompositionSpeechState::default(),
             composition_silence: CompositionSilenceState::default(),
+            design_composition_sync: DesignCompositionSyncState::default(),
             video_capture: super::video_capture::VideoCaptureState::default(),
             project_id: String::new(),
             project_generation: 0,

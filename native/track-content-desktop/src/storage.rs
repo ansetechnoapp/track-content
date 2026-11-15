@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 mod browser_media;
 mod project_revisions;
 
-const CURRENT_SCHEMA_VERSION: i64 = 12;
+const CURRENT_SCHEMA_VERSION: i64 = 14;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -244,7 +244,7 @@ impl Database {
         if !database_path.exists() && legacy_path.is_file() {
             copy_legacy_database(&legacy_path, &database_path, "Migration NativePrototype")?;
         }
-        let connection = Connection::open(&database_path)
+        let mut connection = Connection::open(&database_path)
             .map_err(|error| format!("Impossible d’ouvrir la base locale Desktop : {error}"))?;
         connection
             .busy_timeout(std::time::Duration::from_secs(10))
@@ -970,6 +970,82 @@ impl Database {
                 .map_err(|error| {
                     format!("Impossible de préparer les transferts actifs de Visuels du script : {error}")
                 })?;
+        }
+        if current_schema_version < 13 {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| {
+                    format!("Impossible de préparer la migration des durées de frames : {error}")
+                })?;
+            let duration_column_exists: bool = transaction
+                .query_row(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM pragma_table_info('studio_design_frames')
+                       WHERE name = 'duration_us'
+                     )",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|error| {
+                    format!("Impossible de vérifier la colonne de durée des frames : {error}")
+                })?;
+            if !duration_column_exists {
+                transaction
+                    .execute_batch(
+                        "ALTER TABLE studio_design_frames
+                           ADD COLUMN duration_us INTEGER
+                           CHECK (duration_us IS NULL OR (duration_us >= 10000 AND duration_us <= 21600000000));",
+                    )
+                    .map_err(|error| {
+                        format!("Impossible d’ajouter les durées aux frames de conception : {error}")
+                    })?;
+            }
+            transaction
+                .pragma_update(None, "user_version", 13)
+                .map_err(|error| {
+                    format!("Impossible de versionner le schéma des durées de frames : {error}")
+                })?;
+            transaction.commit().map_err(|error| {
+                format!("Impossible de terminer la migration des durées de frames : {error}")
+            })?;
+        }
+        if current_schema_version < 14 {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| {
+                    format!("Impossible de préparer la liaison des frames aux clips : {error}")
+                })?;
+            let clip_id_column_exists: bool = transaction
+                .query_row(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM pragma_table_info('studio_design_frames')
+                       WHERE name = 'clip_id'
+                     )",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|error| {
+                    format!("Impossible de vérifier la colonne de liaison des frames : {error}")
+                })?;
+            if !clip_id_column_exists {
+                transaction
+                    .execute_batch(
+                        "ALTER TABLE studio_design_frames
+                           ADD COLUMN clip_id TEXT
+                           CHECK (clip_id IS NULL OR length(trim(clip_id)) > 0);",
+                    )
+                    .map_err(|error| {
+                        format!("Impossible d’ajouter la liaison clip aux frames : {error}")
+                    })?;
+            }
+            transaction
+                .pragma_update(None, "user_version", 14)
+                .map_err(|error| {
+                    format!("Impossible de versionner la liaison des frames aux clips : {error}")
+                })?;
+            transaction.commit().map_err(|error| {
+                format!("Impossible de terminer la migration des liaisons de frames : {error}")
+            })?;
         }
 
         Ok(Self { connection })
@@ -3808,6 +3884,87 @@ mod tests {
         assert_eq!(sentinel, "preserve me");
         assert_eq!(runs_table_count, 0);
         drop(connection);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn design_frame_duration_migration_preserves_legacy_rows_as_unassigned() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-design-duration-migration-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let data_dir = root.join("TrackContent").join("Desktop");
+        fs::create_dir_all(&data_dir).unwrap();
+        let database_path = data_dir.join("track-content.db");
+        {
+            let connection = Connection::open(&database_path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE studio_design_frames (
+                       frame_id TEXT PRIMARY KEY,
+                       project_id TEXT NOT NULL,
+                       scene_id TEXT NOT NULL,
+                       sequence INTEGER NOT NULL CHECK(sequence > 0),
+                       created_at_ms INTEGER NOT NULL,
+                       UNIQUE(scene_id,sequence)
+                     );
+                     INSERT INTO studio_design_frames(frame_id,project_id,scene_id,sequence,created_at_ms)
+                       VALUES('legacy-frame','legacy-project','legacy-scene',1,1);
+                     PRAGMA user_version = 12;",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open_at(&root).unwrap();
+        let version: i64 = database
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let legacy_duration: Option<i64> = database
+            .connection
+            .query_row(
+                "SELECT duration_us FROM studio_design_frames WHERE frame_id='legacy-frame'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 14);
+        assert_eq!(legacy_duration, None);
+        let legacy_clip_id: Option<String> = database
+            .connection
+            .query_row(
+                "SELECT clip_id FROM studio_design_frames WHERE frame_id='legacy-frame'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_clip_id, None);
+
+        database
+            .connection
+            .execute(
+                "UPDATE studio_design_frames SET duration_us=?1 WHERE frame_id='legacy-frame'",
+                [10_000_i64],
+            )
+            .unwrap();
+        for invalid_duration in [9_999_i64, 21_600_000_001_i64] {
+            assert!(database
+                .connection
+                .execute(
+                    "UPDATE studio_design_frames SET duration_us=?1 WHERE frame_id='legacy-frame'",
+                    [invalid_duration],
+                )
+                .is_err());
+        }
+        database
+            .connection
+            .execute(
+                "UPDATE studio_design_frames SET duration_us=NULL WHERE frame_id='legacy-frame'",
+                [],
+            )
+            .unwrap();
+
+        drop(database);
         fs::remove_dir_all(root).unwrap();
     }
 

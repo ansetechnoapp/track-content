@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 10;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 11;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
@@ -210,6 +210,15 @@ pub struct ImageClip {
     pub track_id: String,
     pub start_us: i64,
     pub duration_us: i64,
+    /// Optional storyboard identity for an image occurrence projected from a design frame.
+    #[serde(default)]
+    pub design_frame_id: Option<String>,
+    /// Optional scene identity, used to group frame timing with its narration.
+    #[serde(default)]
+    pub scene_id: Option<String>,
+    /// True while timing is still owned by the automatic scene layout.
+    #[serde(default)]
+    pub auto_timing: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -929,7 +938,7 @@ impl Composition {
                 // No narrative order is inferred from legacy timeline positions.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => {
+            2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => {
                 // `sequences` defaults to empty during serde deserialization. Existing
                 // overlaps, linked groups, and passage references are not enough to
                 // infer a safe narrative ordering. Newer composition fields default
@@ -1180,6 +1189,7 @@ impl Composition {
         }
 
         let mut clip_ids = HashSet::new();
+        let mut design_frame_ids = HashSet::new();
         for (clip_id, rate) in &self.video_playback_rates {
             if !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id) {
                 return Err("Une vitesse de lecture pointe vers un clip vidéo absent.".into());
@@ -1255,6 +1265,23 @@ impl Composition {
         for clip in &self.image_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
             check_track(&track_ids, &clip.track_id)?;
+            if let Some(frame_id) = clip.design_frame_id.as_deref() {
+                if frame_id.trim().is_empty() || !design_frame_ids.insert(frame_id) {
+                    return Err(
+                        "Chaque frame de conception ne peut pointer que vers un seul clip image par composition."
+                            .into(),
+                    );
+                }
+                if clip.duration_us < 10_000 {
+                    return Err(
+                        "Une frame liée doit durer au moins 10 ms pour rester synchronisée avec la planche."
+                            .into(),
+                    );
+                }
+            }
+            if clip.scene_id.as_deref().is_some_and(|scene_id| scene_id.trim().is_empty()) {
+                return Err("L’identifiant de scène d’un clip image ne peut pas être vide.".into());
+            }
             if clip.start_us < 0
                 || clip.duration_us <= 0
                 || clip.start_us.saturating_add(clip.duration_us) > MAX_COMPOSITION_DURATION_US
@@ -1938,6 +1965,9 @@ mod tests {
             track_id: "track-1".into(),
             start_us: 3_000_000,
             duration_us: 3_000_000,
+            design_frame_id: None,
+            scene_id: None,
+            auto_timing: false,
         });
         composition.text_clips.push(TextClip {
             clip_id: "text-clip".into(),

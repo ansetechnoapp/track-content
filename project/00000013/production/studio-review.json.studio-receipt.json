@@ -3,8 +3,8 @@
   "schemaVersion": 1,
   "status": "in_review",
   "projectId": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-  "manifestSha256": "8a506b898ca8a4d724e431f81444ab2bcd96e78655742171b3be2f5ede70648d",
-  "inputFingerprint": "a16efa706746b429ef9c7dc38dcefbeef55904bd4327aec77e05960fe3a14f9a",
+  "manifestSha256": "3716b6ace5ce015d3e2a7086c725a2ddc5b7e5bd1f1d9ab501ad5ad7ffbe5228",
+  "inputFingerprint": "f267f57b12a12855f4623fa4afe812889027cec6352475adb6218f2689a2e159",
   "sceneCount": 1,
   "frameCount": 12,
   "videoCount": 0,
@@ -14,17 +14,17 @@
   "receipts": [
     {
       "key": "plan",
-      "request_id": "3f25ceeb-ce4d-4991-bac0-5101bfa0cbca",
+      "request_id": "99e39d95-8f30-4bd8-b5e4-911f1d807504",
       "result": {
         "plan": {
           "board_revision": 1,
           "planned": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "3f25ceeb-ce4d-4991-bac0-5101bfa0cbca",
+          "request_id": "99e39d95-8f30-4bd8-b5e4-911f1d807504",
           "scenes": [
             {
               "frames": [],
-              "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+              "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
               "sequence": 1,
               "state": "preparing",
               "title": "La fournée interrompue — 24 secondes"
@@ -36,20 +36,20 @@
     },
     {
       "key": "scene-1-frame-1",
-      "request_id": "6e3cea99-296b-4b90-b7cf-dc83f51f032e",
+      "request_id": "9bc1720d-f148-456e-9273-199094c24fc3",
       "result": {
         "receipt": {
           "board_revision": 2,
-          "frame_id": "592df215-105e-44ea-824e-40d20774a12a",
+          "frame_id": "bd33e081-91b6-46f2-bde4-fcef5abd1588",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "6e3cea99-296b-4b90-b7cf-dc83f51f032e",
+          "request_id": "9bc1720d-f148-456e-9273-199094c24fc3",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974680629,
+            "created_at_ms": 1794725024955,
             "decision_status": "proposed",
-            "frame_id": "592df215-105e-44ea-824e-40d20774a12a",
+            "frame_id": "bd33e081-91b6-46f2-bde4-fcef5abd1588",
             "height": 941,
             "image_available": true,
             "intent": "Beat 01 — Situer le lieu, le travail et le point de vue fictif. Texte proposé : « POV : tu aides à la boulangerie. (repère : Pompéi · 79 apr. J.-C.) »",
@@ -57,16 +57,16 @@
             "motion_plan": "00:00–00:02 : rapprochement lent de 2 % vers la meule; le carton se stabilise tôt et reste immobile.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/592df215-105e-44ea-824e-40d20774a12a/c7ee9c80-838a-420c-ac8f-88fc4339088f.png",
+            "relative_path": "production/design-frames/bd33e081-91b6-46f2-bde4-fcef5abd1588/b02bf93d-aef8-4427-b809-b27739407d77.png",
             "response_explanation": null,
-            "revision_id": "c7ee9c80-838a-420c-ac8f-88fc4339088f",
+            "revision_id": "b02bf93d-aef8-4427-b809-b27739407d77",
             "revision_number": 1,
             "sha256": "4eef5fb30a5c7348f1016debf07219c9c6af844776a82d010e9212fcd95570f3",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\592df215-105e-44ea-824e-40d20774a12a\\c7ee9c80-838a-420c-ac8f-88fc4339088f.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\bd33e081-91b6-46f2-bde4-fcef5abd1588\\b02bf93d-aef8-4427-b809-b27739407d77.png",
             "visual_rationale": "La meule, le four et l’apprentie sont réunis dans un plan d’ensemble; le repère temporel reste prudent.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -74,20 +74,20 @@
     },
     {
       "key": "scene-1-frame-2",
-      "request_id": "ebb746df-bbc0-4d2f-aaa9-c88f0f17e61b",
+      "request_id": "7192ffeb-d7d4-4650-a0bf-d9715563ae08",
       "result": {
         "receipt": {
           "board_revision": 3,
-          "frame_id": "500892f2-a803-4c3f-9e35-754c805866d8",
+          "frame_id": "ec4720ee-3afb-4ab9-9347-b4c40be9874a",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "ebb746df-bbc0-4d2f-aaa9-c88f0f17e61b",
+          "request_id": "7192ffeb-d7d4-4650-a0bf-d9715563ae08",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974684882,
+            "created_at_ms": 1794725030023,
             "decision_status": "proposed",
-            "frame_id": "500892f2-a803-4c3f-9e35-754c805866d8",
+            "frame_id": "ec4720ee-3afb-4ab9-9347-b4c40be9874a",
             "height": 941,
             "image_available": true,
             "intent": "Beat 02 — Montrer la tâche répétitive de la meule. Texte proposé : « Tu fais tourner la meule. »",
@@ -95,16 +95,16 @@
             "motion_plan": "00:02–00:04 : glissement court le long du grain; raccord de forme par le cercle de la meule.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/500892f2-a803-4c3f-9e35-754c805866d8/98ed6152-5fc2-413f-b8de-c67e7de4eb10.png",
+            "relative_path": "production/design-frames/ec4720ee-3afb-4ab9-9347-b4c40be9874a/8ee42b39-466c-4429-a9e0-04118ce862b9.png",
             "response_explanation": null,
-            "revision_id": "98ed6152-5fc2-413f-b8de-c67e7de4eb10",
+            "revision_id": "8ee42b39-466c-4429-a9e0-04118ce862b9",
             "revision_number": 1,
             "sha256": "25346f5e3a56857545279b579562d8fd79c14a6b51d1cf7f21fed0c8e5a0a83b",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\500892f2-a803-4c3f-9e35-754c805866d8\\98ed6152-5fc2-413f-b8de-c67e7de4eb10.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\ec4720ee-3afb-4ab9-9347-b4c40be9874a\\8ee42b39-466c-4429-a9e0-04118ce862b9.png",
             "visual_rationale": "Le grain au premier plan donne un foyer lisible et conduit vers la pierre tournante.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -112,20 +112,20 @@
     },
     {
       "key": "scene-1-frame-3",
-      "request_id": "ee1a1ded-3c97-438f-8270-a4bbcf9ecb62",
+      "request_id": "6654e7ca-2736-4444-ba15-a21c9f0fed0c",
       "result": {
         "receipt": {
           "board_revision": 4,
-          "frame_id": "c89b3886-3dea-491a-ab74-27042b32f646",
+          "frame_id": "38220d0d-109d-4034-b8b7-42d8e313f8a7",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "ee1a1ded-3c97-438f-8270-a4bbcf9ecb62",
+          "request_id": "6654e7ca-2736-4444-ba15-a21c9f0fed0c",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974687985,
+            "created_at_ms": 1794725034831,
             "decision_status": "proposed",
-            "frame_id": "c89b3886-3dea-491a-ab74-27042b32f646",
+            "frame_id": "38220d0d-109d-4034-b8b7-42d8e313f8a7",
             "height": 941,
             "image_available": true,
             "intent": "Beat 03 — Faire sentir le travail des mains. Texte proposé : « Tu pétris. Tu enfournes. »",
@@ -133,16 +133,16 @@
             "motion_plan": "00:04–00:06 : pan latéral lent des mains à la pâte; texte fixe pendant sa lecture.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/c89b3886-3dea-491a-ab74-27042b32f646/ae80619d-d11e-4065-b3bb-d21c501735d1.png",
+            "relative_path": "production/design-frames/38220d0d-109d-4034-b8b7-42d8e313f8a7/1aeb8c0f-d86b-4bd7-82e2-e84ebda83cf7.png",
             "response_explanation": null,
-            "revision_id": "ae80619d-d11e-4065-b3bb-d21c501735d1",
+            "revision_id": "1aeb8c0f-d86b-4bd7-82e2-e84ebda83cf7",
             "revision_number": 1,
             "sha256": "3dfb10a5c1278c18c7bcfc0975769200911aba4e026ec0444e2680275a0f9ccc",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\c89b3886-3dea-491a-ab74-27042b32f646\\ae80619d-d11e-4065-b3bb-d21c501735d1.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\38220d0d-109d-4034-b8b7-42d8e313f8a7\\1aeb8c0f-d86b-4bd7-82e2-e84ebda83cf7.png",
             "visual_rationale": "Mains, pâte et pains sont les seuls éléments dominants.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -150,20 +150,20 @@
     },
     {
       "key": "scene-1-frame-4",
-      "request_id": "82c4de3b-7167-40e5-9ff7-56a63d16ed1d",
+      "request_id": "2f775dee-4fbe-49a0-b906-e4877758f227",
       "result": {
         "receipt": {
           "board_revision": 5,
-          "frame_id": "acf14c10-4511-4e6a-906d-542e7b848e29",
+          "frame_id": "5fbcb5e7-69f2-4b42-8844-97e249955c23",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "82c4de3b-7167-40e5-9ff7-56a63d16ed1d",
+          "request_id": "2f775dee-4fbe-49a0-b906-e4877758f227",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974692815,
+            "created_at_ms": 1794725040712,
             "decision_status": "proposed",
-            "frame_id": "acf14c10-4511-4e6a-906d-542e7b848e29",
+            "frame_id": "5fbcb5e7-69f2-4b42-8844-97e249955c23",
             "height": 941,
             "image_available": true,
             "intent": "Beat 04 — Installer la fournée avant le changement. Texte proposé : « La fournée est presque prête. »",
@@ -171,16 +171,16 @@
             "motion_plan": "00:06–00:08 : avancer doucement le long de la pelle puis maintenir sur les pains.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/acf14c10-4511-4e6a-906d-542e7b848e29/9beb0bf0-74ce-425c-8068-d7c6e4a5080a.png",
+            "relative_path": "production/design-frames/5fbcb5e7-69f2-4b42-8844-97e249955c23/c50c8f8d-0471-4720-a42b-84147de8f165.png",
             "response_explanation": null,
-            "revision_id": "9beb0bf0-74ce-425c-8068-d7c6e4a5080a",
+            "revision_id": "c50c8f8d-0471-4720-a42b-84147de8f165",
             "revision_number": 1,
             "sha256": "a1412cd85f44a890024e97c2bad9585895968da0fdeea21fff0a0fbe1d3b917b",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\acf14c10-4511-4e6a-906d-542e7b848e29\\9beb0bf0-74ce-425c-8068-d7c6e4a5080a.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\5fbcb5e7-69f2-4b42-8844-97e249955c23\\c50c8f8d-0471-4720-a42b-84147de8f165.png",
             "visual_rationale": "La pelle forme une diagonale simple entre l’apprentie, le pain et le four.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -188,20 +188,20 @@
     },
     {
       "key": "scene-1-frame-5",
-      "request_id": "7c5d9907-b960-402b-9ebd-1bdd0a308ba3",
+      "request_id": "6ca0b93d-cf2f-48d0-902c-b55db47e4825",
       "result": {
         "receipt": {
           "board_revision": 6,
-          "frame_id": "1f58fa3f-c69f-4be8-b717-83dd116efb29",
+          "frame_id": "a4bced8b-6d70-4d6a-932e-fac110950c3f",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "7c5d9907-b960-402b-9ebd-1bdd0a308ba3",
+          "request_id": "6ca0b93d-cf2f-48d0-902c-b55db47e4825",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974697044,
+            "created_at_ms": 1794725044481,
             "decision_status": "proposed",
-            "frame_id": "1f58fa3f-c69f-4be8-b717-83dd116efb29",
+            "frame_id": "a4bced8b-6d70-4d6a-932e-fac110950c3f",
             "height": 941,
             "image_available": true,
             "intent": "Beat 05 — Signaler le premier trouble. Texte proposé : « Puis, le sol tremble. »",
@@ -209,16 +209,16 @@
             "motion_plan": "00:08–00:10 : secousse mesurée au début, amortie avant la fin du beat; aucun mouvement sous le texte tenu.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/1f58fa3f-c69f-4be8-b717-83dd116efb29/cc76963a-1e6c-460b-ad3e-ea96bbeef387.png",
+            "relative_path": "production/design-frames/a4bced8b-6d70-4d6a-932e-fac110950c3f/2fe7aa2b-05a9-4066-bc9f-877d109b5859.png",
             "response_explanation": null,
-            "revision_id": "cc76963a-1e6c-460b-ad3e-ea96bbeef387",
+            "revision_id": "2fe7aa2b-05a9-4066-bc9f-877d109b5859",
             "revision_number": 1,
             "sha256": "64c177584c8cacecec858caef268e7731a2999bf53d2fc0b30a80095f2093d7e",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\1f58fa3f-c69f-4be8-b717-83dd116efb29\\cc76963a-1e6c-460b-ad3e-ea96bbeef387.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\a4bced8b-6d70-4d6a-932e-fac110950c3f\\2fe7aa2b-05a9-4066-bc9f-877d109b5859.png",
             "visual_rationale": "Les ustensiles qui oscillent et la farine renversée montrent le tremblement sans montrer une destruction.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -226,20 +226,20 @@
     },
     {
       "key": "scene-1-frame-6",
-      "request_id": "a4f405a5-2c62-4cf7-9bbc-79e207943e52",
+      "request_id": "028a82c7-5777-4ee0-8313-812a814b6311",
       "result": {
         "receipt": {
           "board_revision": 7,
-          "frame_id": "d77e8995-7397-4722-aaf4-994513c52813",
+          "frame_id": "25dfbe8c-62f0-4ac7-bdc5-8c59325c62b4",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "a4f405a5-2c62-4cf7-9bbc-79e207943e52",
+          "request_id": "028a82c7-5777-4ee0-8313-812a814b6311",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974702029,
+            "created_at_ms": 1794725049700,
             "decision_status": "proposed",
-            "frame_id": "d77e8995-7397-4722-aaf4-994513c52813",
+            "frame_id": "25dfbe8c-62f0-4ac7-bdc5-8c59325c62b4",
             "height": 941,
             "image_available": true,
             "intent": "Beat 06 — Révéler le volcan depuis le point de vue de l’apprentie. Texte proposé : « Le Vésuve entre en éruption. »",
@@ -247,16 +247,16 @@
             "motion_plan": "00:10–00:12 : coupe nette puis rapprochement léger du Vésuve; garder la taille du panache crédible.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/d77e8995-7397-4722-aaf4-994513c52813/7af295af-e4ca-40e3-ac5e-89bd39eca202.png",
+            "relative_path": "production/design-frames/25dfbe8c-62f0-4ac7-bdc5-8c59325c62b4/bb034f29-dad4-465f-87e5-15d88912cefa.png",
             "response_explanation": null,
-            "revision_id": "7af295af-e4ca-40e3-ac5e-89bd39eca202",
+            "revision_id": "bb034f29-dad4-465f-87e5-15d88912cefa",
             "revision_number": 1,
             "sha256": "e7dc88bed6deb2851dcd19b920129c0c3c17b30fc16a6789cc36ba551f50e8d0",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\d77e8995-7397-4722-aaf4-994513c52813\\7af295af-e4ca-40e3-ac5e-89bd39eca202.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\25dfbe8c-62f0-4ac7-bdc5-8c59325c62b4\\bb034f29-dad4-465f-87e5-15d88912cefa.png",
             "visual_rationale": "Le profil et l’embrasure relient le personnage au panache lointain.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -264,20 +264,20 @@
     },
     {
       "key": "scene-1-frame-7",
-      "request_id": "995933ec-f7e6-4f43-8545-166de4d93e00",
+      "request_id": "ce9bcaf3-e1fd-4263-aede-74c4b0ac7d94",
       "result": {
         "receipt": {
           "board_revision": 8,
-          "frame_id": "4bb194b2-a163-4426-972f-f0e6cf2679ec",
+          "frame_id": "9b72b5a3-bd85-4228-8b9a-6074ec51978b",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "995933ec-f7e6-4f43-8545-166de4d93e00",
+          "request_id": "ce9bcaf3-e1fd-4263-aede-74c4b0ac7d94",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974705693,
+            "created_at_ms": 1794725052929,
             "decision_status": "proposed",
-            "frame_id": "4bb194b2-a163-4426-972f-f0e6cf2679ec",
+            "frame_id": "9b72b5a3-bd85-4228-8b9a-6074ec51978b",
             "height": 941,
             "image_available": true,
             "intent": "Beat 07 — Montrer les premières chutes claires. Texte proposé : « La pierre ponce tombe. »",
@@ -285,16 +285,16 @@
             "motion_plan": "00:12–00:14 : faire apparaître quelques pierres en cascade courte; maintenir l’image pour la lecture.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/4bb194b2-a163-4426-972f-f0e6cf2679ec/b452af51-c0dc-48b8-9f46-16e4db736635.png",
+            "relative_path": "production/design-frames/9b72b5a3-bd85-4228-8b9a-6074ec51978b/12fe4404-cfee-45b7-bb4e-5b1417e9c3e6.png",
             "response_explanation": null,
-            "revision_id": "b452af51-c0dc-48b8-9f46-16e4db736635",
+            "revision_id": "12fe4404-cfee-45b7-bb4e-5b1417e9c3e6",
             "revision_number": 1,
             "sha256": "1b3492876ae9bb377bdaeeef70f0027fef4e7cb421c1a1bc11e41de8a53c0534",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\4bb194b2-a163-4426-972f-f0e6cf2679ec\\b452af51-c0dc-48b8-9f46-16e4db736635.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\9b72b5a3-bd85-4228-8b9a-6074ec51978b\\12fe4404-cfee-45b7-bb4e-5b1417e9c3e6.png",
             "visual_rationale": "Quelques pierres sur le seuil distinguent la pierre ponce d’un nuage de cendres uniforme.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -302,20 +302,20 @@
     },
     {
       "key": "scene-1-frame-8",
-      "request_id": "02042bc8-cda2-49a0-b26a-5adbe3269251",
+      "request_id": "c8548b4c-cedc-4fd6-805c-c7dc649bfbae",
       "result": {
         "receipt": {
           "board_revision": 9,
-          "frame_id": "73ef5417-76a3-4d34-9340-25e9b4e6f62b",
+          "frame_id": "dc8db3f8-cb36-4eaf-95d0-de7eff55df77",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "02042bc8-cda2-49a0-b26a-5adbe3269251",
+          "request_id": "c8548b4c-cedc-4fd6-805c-c7dc649bfbae",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974710577,
+            "created_at_ms": 1794725055628,
             "decision_status": "proposed",
-            "frame_id": "73ef5417-76a3-4d34-9340-25e9b4e6f62b",
+            "frame_id": "dc8db3f8-cb36-4eaf-95d0-de7eff55df77",
             "height": 941,
             "image_available": true,
             "intent": "Beat 08 — Faire comprendre l’accumulation sur les toits. Texte proposé : « Les lapilli gagnent les toits. »",
@@ -323,16 +323,16 @@
             "motion_plan": "00:14–00:16 : pan lent sur les tuiles; mouvement des pierres discret et orienté vers le bas.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/73ef5417-76a3-4d34-9340-25e9b4e6f62b/64141e22-e0ad-40b2-9e74-6b8f36c449c5.png",
+            "relative_path": "production/design-frames/dc8db3f8-cb36-4eaf-95d0-de7eff55df77/1c773d05-f83b-469e-8d81-435be9b01847.png",
             "response_explanation": null,
-            "revision_id": "64141e22-e0ad-40b2-9e74-6b8f36c449c5",
+            "revision_id": "1c773d05-f83b-469e-8d81-435be9b01847",
             "revision_number": 1,
             "sha256": "3f208dca8aa8aea0a12ea532b3e60bb3fa8164a56acf4aee7b5d785bd9d4f28b",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\73ef5417-76a3-4d34-9340-25e9b4e6f62b\\64141e22-e0ad-40b2-9e74-6b8f36c449c5.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\dc8db3f8-cb36-4eaf-95d0-de7eff55df77\\1c773d05-f83b-469e-8d81-435be9b01847.png",
             "visual_rationale": "Les lignes de toiture et les habitants donnent l’échelle à la chute.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -340,20 +340,20 @@
     },
     {
       "key": "scene-1-frame-9",
-      "request_id": "e4678d23-813e-476f-983f-0a0739f71fa0",
+      "request_id": "0a740fc0-0e6b-45e3-bbd0-f126a1cb8552",
       "result": {
         "receipt": {
           "board_revision": 10,
-          "frame_id": "99bb8882-53ee-4c35-82e0-9a62cc89983f",
+          "frame_id": "3f85522d-c4ac-4764-a9a1-5f57d2a66b2d",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "e4678d23-813e-476f-983f-0a0739f71fa0",
+          "request_id": "0a740fc0-0e6b-45e3-bbd0-f126a1cb8552",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974717013,
+            "created_at_ms": 1794725058439,
             "decision_status": "proposed",
-            "frame_id": "99bb8882-53ee-4c35-82e0-9a62cc89983f",
+            "frame_id": "3f85522d-c4ac-4764-a9a1-5f57d2a66b2d",
             "height": 941,
             "image_available": true,
             "intent": "Beat 09 — Montrer la contrainte du poids. Texte proposé : « Leur poids fait céder les toits. »",
@@ -361,16 +361,16 @@
             "motion_plan": "00:16–00:18 : incliner doucement vers la poutre; un seul filet de poussière, pas d’effondrement complet.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/99bb8882-53ee-4c35-82e0-9a62cc89983f/577238b3-4aaf-45ff-8e94-68aaeea2c0c3.png",
+            "relative_path": "production/design-frames/3f85522d-c4ac-4764-a9a1-5f57d2a66b2d/f2ec560d-a191-4102-a1ee-16b87dd676ff.png",
             "response_explanation": null,
-            "revision_id": "577238b3-4aaf-45ff-8e94-68aaeea2c0c3",
+            "revision_id": "f2ec560d-a191-4102-a1ee-16b87dd676ff",
             "revision_number": 1,
             "sha256": "dfdd6c2cb142e110bd52690f7fd1543f6a374a97c43183200debb4916bc46995",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\99bb8882-53ee-4c35-82e0-9a62cc89983f\\577238b3-4aaf-45ff-8e94-68aaeea2c0c3.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\3f85522d-c4ac-4764-a9a1-5f57d2a66b2d\\f2ec560d-a191-4102-a1ee-16b87dd676ff.png",
             "visual_rationale": "La poutre fléchie et la poussière rendent la pression visible sans montrer une victime.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -378,20 +378,20 @@
     },
     {
       "key": "scene-1-frame-10",
-      "request_id": "28cf5104-e95e-427c-9e0f-6426b58c19f0",
+      "request_id": "8df58966-023f-4d6e-ab3f-cae8cade214a",
       "result": {
         "receipt": {
           "board_revision": 11,
-          "frame_id": "156e92f6-6ee7-4720-a598-ebc726369d86",
+          "frame_id": "cec656f3-89b0-4086-8ab1-7c83192ffb7a",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "28cf5104-e95e-427c-9e0f-6426b58c19f0",
+          "request_id": "8df58966-023f-4d6e-ab3f-cae8cade214a",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974721354,
+            "created_at_ms": 1794725061729,
             "decision_status": "proposed",
-            "frame_id": "156e92f6-6ee7-4720-a598-ebc726369d86",
+            "frame_id": "cec656f3-89b0-4086-8ab1-7c83192ffb7a",
             "height": 941,
             "image_available": true,
             "intent": "Beat 10 — Ouvrir la boulangerie vers la rue. Texte proposé : « Tu quittes l'atelier. »",
@@ -399,16 +399,16 @@
             "motion_plan": "00:18–00:20 : léger recul qui accompagne le pas vers la rue; garder le sens de déplacement.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/156e92f6-6ee7-4720-a598-ebc726369d86/3367a177-7f51-464f-99b7-0b139d565623.png",
+            "relative_path": "production/design-frames/cec656f3-89b0-4086-8ab1-7c83192ffb7a/ea4f8ebf-d6e8-4e93-a977-2ff27c86c873.png",
             "response_explanation": null,
-            "revision_id": "3367a177-7f51-464f-99b7-0b139d565623",
+            "revision_id": "ea4f8ebf-d6e8-4e93-a977-2ff27c86c873",
             "revision_number": 1,
             "sha256": "f587c1fc12e96bf7ba1409009c3b3a6e3bbee2a53e955b71ee1e81826ccfa21c",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\156e92f6-6ee7-4720-a598-ebc726369d86\\3367a177-7f51-464f-99b7-0b139d565623.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\cec656f3-89b0-4086-8ab1-7c83192ffb7a\\ea4f8ebf-d6e8-4e93-a977-2ff27c86c873.png",
             "visual_rationale": "Le seuil cadre le passage de l’atelier vers les autres habitants.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -416,20 +416,20 @@
     },
     {
       "key": "scene-1-frame-11",
-      "request_id": "d78d027e-585b-443a-9be7-e9e42ddbcd33",
+      "request_id": "653524da-e501-417e-9bd4-77cfa120b119",
       "result": {
         "receipt": {
           "board_revision": 12,
-          "frame_id": "ff0dba82-972f-4140-8f14-7ed824345e47",
+          "frame_id": "5a04854e-f875-4061-ac38-e27b732d6662",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "d78d027e-585b-443a-9be7-e9e42ddbcd33",
+          "request_id": "653524da-e501-417e-9bd4-77cfa120b119",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974726217,
+            "created_at_ms": 1794725064888,
             "decision_status": "proposed",
-            "frame_id": "ff0dba82-972f-4140-8f14-7ed824345e47",
+            "frame_id": "5a04854e-f875-4061-ac38-e27b732d6662",
             "height": 941,
             "image_available": true,
             "intent": "Beat 11 — Créer une pause et relier pain et pierre ponce. Texte proposé : « Sans texte : pause visuelle. »",
@@ -437,16 +437,16 @@
             "motion_plan": "00:20–00:22 : rapprochement très lent de 2–3 % puis maintien; aucun carton ni accent sonore.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/ff0dba82-972f-4140-8f14-7ed824345e47/3b127b4d-9214-4727-b0ab-80b121847017.png",
+            "relative_path": "production/design-frames/5a04854e-f875-4061-ac38-e27b732d6662/5c06d391-bdad-4c3f-a656-1c7b41073578.png",
             "response_explanation": null,
-            "revision_id": "3b127b4d-9214-4727-b0ab-80b121847017",
+            "revision_id": "5c06d391-bdad-4c3f-a656-1c7b41073578",
             "revision_number": 1,
             "sha256": "59d3e212fdc51bda6d33bc3ace4bbc810dc8deea43437be404d0934d71db14bc",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\ff0dba82-972f-4140-8f14-7ed824345e47\\3b127b4d-9214-4727-b0ab-80b121847017.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\5a04854e-f875-4061-ac38-e27b732d6662\\5c06d391-bdad-4c3f-a656-1c7b41073578.png",
             "visual_rationale": "Les formes rondes sont comparables; aucune phrase ne concurrence l’image.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -454,20 +454,20 @@
     },
     {
       "key": "scene-1-frame-12",
-      "request_id": "e4a9479f-bce8-43bc-94d3-659e264ea162",
+      "request_id": "e70ba264-5c2b-417c-81a2-42fc4fe1805b",
       "result": {
         "receipt": {
           "board_revision": 13,
-          "frame_id": "fa9bd271-74cb-476d-b6d8-9b84f418ae0f",
+          "frame_id": "9067aa83-ad63-47bf-964d-cef8870fad2f",
           "presented": true,
           "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "request_id": "e4a9479f-bce8-43bc-94d3-659e264ea162",
+          "request_id": "e70ba264-5c2b-417c-81a2-42fc4fe1805b",
           "revision": {
             "agent_id": "codex-track-content",
             "claim_id": null,
-            "created_at_ms": 1792974731317,
+            "created_at_ms": 1794725069071,
             "decision_status": "proposed",
-            "frame_id": "fa9bd271-74cb-476d-b6d8-9b84f418ae0f",
+            "frame_id": "9067aa83-ad63-47bf-964d-cef8870fad2f",
             "height": 941,
             "image_available": true,
             "intent": "Beat 12 — Terminer en distinguant la fiction du fait. Texte proposé : « Personnage fictif · éruption réelle. »",
@@ -475,16 +475,16 @@
             "motion_plan": "00:22–00:24 : élargissement léger puis maintien final; fin sans fondu sonore.",
             "origin": "agent",
             "previous_revision_id": null,
-            "relative_path": "production/design-frames/fa9bd271-74cb-476d-b6d8-9b84f418ae0f/966b5524-7bf2-45df-b4b1-5db5717e7768.png",
+            "relative_path": "production/design-frames/9067aa83-ad63-47bf-964d-cef8870fad2f/37c470d7-8f4c-4f19-a79c-865f34bb8d7d.png",
             "response_explanation": null,
-            "revision_id": "966b5524-7bf2-45df-b4b1-5db5717e7768",
+            "revision_id": "37c470d7-8f4c-4f19-a79c-865f34bb8d7d",
             "revision_number": 1,
             "sha256": "78a2dfc4a3ce571a7e4b1490798c6d2f0d34a71cfd37d854a1baefcf2b7e417d",
-            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\fa9bd271-74cb-476d-b6d8-9b84f418ae0f\\966b5524-7bf2-45df-b4b1-5db5717e7768.png",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000013\\production\\design-frames\\9067aa83-ad63-47bf-964d-cef8870fad2f\\37c470d7-8f4c-4f19-a79c-865f34bb8d7d.png",
             "visual_rationale": "Le plan large revient à la ville et au volcan; la silhouette reste anonyme.",
             "width": 1672
           },
-          "scene_id": "231cc2fc-f8ba-4c0e-bf1c-6f4afa7e1610",
+          "scene_id": "f6154d64-d05c-4f3f-b926-0163baa3d6e4",
           "treated_comment_ids": []
         },
         "schema_version": 1
@@ -492,228 +492,9 @@
     }
   ],
   "reveal": {
-    "completed_at_ms": 1792974733252,
-    "effect_verification_required": false,
-    "expires_at_ms": 1792974747741,
-    "request_id": "8333ddfd-d03a-40a2-ab63-5c3776a6f1d4",
-    "requested_at_ms": 1792974732741,
-    "result": {
-      "ok": true,
-      "value": {
-        "disposition": "applied",
-        "state": {
-          "browser_discovery": "browser cdp",
-          "browser_profiles": {
-            "active_session_id": "default",
-            "runtime": {
-              "active_page_id": 6,
-              "active_target_id": null,
-              "attempt_log_directory": "C:\\Users\\kevin\\.track-content\\TrackContent\\Desktop\\cef-browser\\profile\\attempt-logs\\1792973901913-8f187e05-2664-4c02-8229-f37bda117db1",
-              "background_ready": true,
-              "background_requested": true,
-              "closing_error": null,
-              "controlled": false,
-              "controller_connected": false,
-              "controller_error": null,
-              "controller_target_id": null,
-              "error": null,
-              "generation": 1,
-              "ipc_connected": true,
-              "page_view_attached": true,
-              "pages": [
-                {
-                  "page_id": 1,
-                  "session_id": "default",
-                  "target_id": null,
-                  "title": "Google"
-                },
-                {
-                  "page_id": 2,
-                  "session_id": "5414d39d-440f-4b6f-a661-9483465e1ad3",
-                  "target_id": null,
-                  "title": "Google"
-                },
-                {
-                  "page_id": 3,
-                  "session_id": "8039679e-14b2-4fe4-80ce-341fbb6e70af",
-                  "target_id": null,
-                  "title": "Google"
-                },
-                {
-                  "page_id": 4,
-                  "session_id": "8039679e-14b2-4fe4-80ce-341fbb6e70af",
-                  "target_id": null,
-                  "title": "Google"
-                },
-                {
-                  "page_id": 5,
-                  "session_id": "default",
-                  "target_id": null,
-                  "title": "Google"
-                },
-                {
-                  "page_id": 6,
-                  "session_id": "default",
-                  "target_id": null,
-                  "title": "Pourquoi c'est l'enfer d'être une esclave romaine (achetée pour faire des enfants) - YouTube"
-                }
-              ],
-              "pending_open": false,
-              "pending_snapshot_load": false,
-              "pending_startup_pages": 0,
-              "presentation_evidence": "native_window_state_only",
-              "presentation_phase": "hidden",
-              "presentation_revision": 4,
-              "process_alive": true,
-              "process_id": 37728,
-              "restore_on_next_open": false,
-              "restore_tabs_enabled": true,
-              "restoring": false,
-              "retry_available": false,
-              "runtime_identity": {
-                "cef": "154.0.34",
-                "chromium": "154.0.8037.98",
-                "files": {
-                  "libcef.dll": "66397adf92e7a9265e50d89e14d16fdf00f34b96bec35aca8099e16658e80534",
-                  "track-content-browser.dll": "65fc249312e44a5e5ccba41fdb8f40b73bf89ede5390f4318d4e8446985508b5",
-                  "track-content-browser.exe": "cddab4dccb6c4d0ac01416864a9db5a021341514bb66570fa9716ce0a56a935c"
-                },
-                "protocol_version": 6,
-                "root": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\968a41f8a2b10eb8666fedcd5b2e060d867d52810df2c5961b9d3bbe6bc56aff\\runtime\\cef\\154.0.34"
-              },
-              "runtime_identity_validation": "verified",
-              "snapshot_restore_generation": null,
-              "startup_generation": null,
-              "state": "running",
-              "status": "Navigateur intégré · ouvre Flow, puis clique sur Sélectionner les médias.",
-              "tab_actions_locked": false,
-              "tab_lock_reasons": [],
-              "view_created": true,
-              "viewport_visible": false,
-              "workspace_active": false
-            },
-            "sessions": [
-              {
-                "id": "default",
-                "name": "Personnel"
-              },
-              {
-                "id": "5414d39d-440f-4b6f-a661-9483465e1ad3",
-                "name": "Recherche B-roll"
-              },
-              {
-                "id": "8039679e-14b2-4fe4-80ce-341fbb6e70af",
-                "name": "test"
-              }
-            ],
-            "startup_request": {
-              "address_edited": false,
-              "flow_mode": true,
-              "open_requested": false,
-              "pending_navigation": false,
-              "restore_snapshot_requested": false,
-              "restore_tabs_enabled": true
-            }
-          },
-          "browser_surface": null,
-          "browser_workspaces": {
-            "hyperframes_studio": {
-              "checking": false,
-              "connected": true,
-              "error": null,
-              "project_id": "projet-777d310e-93ff-4e7c-b546-838c5ce79553",
-              "starting": false,
-              "url": "http://localhost:13014/#project/hyperframes?v=1&t=0&tab=design&rc=0"
-            },
-            "hyperframes_target_id": "480BE15AA87C9D8C3736E5B354913E54",
-            "tools": {
-              "document_loaded": true,
-              "project_context_resolved": true,
-              "session_probe": null,
-              "session_ready": true,
-              "status": "Le projet global est confirmé dans les Outils web.",
-              "url": "http://127.0.0.1:3100/tools?projectId=projet-777d310e-93ff-4e7c-b546-838c5ce79553&tool=reuse"
-            },
-            "tools_target_id": "F28BB35AA487688D5BEECF3A648AF566"
-          },
-          "business_catalog": "agent capabilities",
-          "conversation_controls": null,
-          "destination": "editing-studio",
-          "draft_id": "65883386-9ACC-498E-9364-946278D1B06F",
-          "error": null,
-          "live_contract_revision": 1,
-          "media_import_busy": false,
-          "module_id": null,
-          "notice": "Projet actif : Pourquoi c’est l’enfer d’être apprentie boulangère à Pompéi · liaison CapCut vérifiée.",
-          "panel": {
-            "dock": "right",
-            "tab": "browser",
-            "visible": false
-          },
-          "pending_browser_surface": null,
-          "pending_destination": null,
-          "primary_section_popup_open": false,
-          "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-          "project_title": "Pourquoi c’est l’enfer d’être apprentie boulangère à Pompéi",
-          "reference_id": null,
-          "screen": "editing-studio",
-          "studio": {
-            "approval_current": false,
-            "board_revision": null,
-            "design_board_columns": 6,
-            "design_board_open": true,
-            "design_revision_id": "",
-            "main_view": "frame",
-            "project_id": "projet-f51d50ce-4c24-470f-b11e-9aeceff8e95f",
-            "render_id": "",
-            "version_id": "",
-            "view": "design"
-          },
-          "tabs": [
-            {
-              "browser_surface": null,
-              "module_id": null,
-              "reference_id": null,
-              "screen": "editing-studio"
-            },
-            {
-              "browser_surface": null,
-              "module_id": null,
-              "reference_id": null,
-              "screen": "home"
-            },
-            {
-              "browser_surface": "navigator",
-              "module_id": null,
-              "reference_id": null,
-              "screen": "browser"
-            }
-          ],
-          "timeline": {
-            "composition_id": null,
-            "dirty": false,
-            "playhead_us": 0,
-            "revision": null,
-            "saving": false,
-            "selected_clip_id": null,
-            "start_seconds": 0,
-            "zoom": 1
-          },
-          "viewport": {
-            "height_points": 1032,
-            "pixels_per_point": 1,
-            "width_points": 1920
-          },
-          "worker_active": false
-        }
-      }
-    },
-    "result_state": "completed",
-    "schema_version": 1,
-    "session_id": "1a50c033-db72-40e6-abd6-564af965343c",
-    "session_live": true,
-    "started_at_ms": 1792974732953,
-    "status": "completed"
+    "status": "not_revealed",
+    "reason": "Plusieurs fenêtres sont ouvertes; fournir --session-id.",
+    "published": true
   },
-  "completedAt": "2026-10-26T00:32:14.314Z"
+  "completedAt": "2026-11-15T06:44:30.492Z"
 }

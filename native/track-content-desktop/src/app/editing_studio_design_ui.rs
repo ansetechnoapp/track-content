@@ -72,6 +72,7 @@ pub(super) fn frame_panel_ui(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     height: f32,
+    preview_revision_id: Option<&str>,
 ) -> Option<egui::Rect> {
     if workspace.video_capture.active {
         return super::editing_studio_video_capture_ui::video_capture_preview_ui(
@@ -79,7 +80,10 @@ pub(super) fn frame_panel_ui(
         );
     }
     workspace.refresh_design(false);
-    let selected = workspace.design.selected_revision_id.clone();
+    let selected = preview_revision_id
+        .filter(|revision_id| !revision_id.is_empty())
+        .unwrap_or(&workspace.design.selected_revision_id)
+        .to_owned();
     let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
 
     if ui.available_width() < 760.0 {
@@ -740,6 +744,7 @@ pub(super) fn board_strip_ui(
     view: &mut EditingStudioView,
     board_open: &mut bool,
     columns: &mut DesignBoardColumns,
+    board_selection_revision_id: &mut Option<String>,
 ) {
     workspace.refresh_design(false);
     let board_snapshot = workspace.design.board.clone();
@@ -873,7 +878,17 @@ pub(super) fn board_strip_ui(
         .max_height((height - 108.0).max(120.0))
         .show(ui, |ui| {
             for scene in &board.scenes {
-                scene_lane(ui, workspace, scene, view, board_open, *columns, true);
+                scene_lane(
+                    ui,
+                    workspace,
+                    scene,
+                    view,
+                    board_open,
+                    board_selection_revision_id,
+                    *columns,
+                    true,
+                    None,
+                );
                 ui.add_space(10.0);
             }
         });
@@ -885,6 +900,8 @@ pub(super) fn board_inline_ui(
     view: &mut EditingStudioView,
     board_open: &mut bool,
     columns: &mut DesignBoardColumns,
+    reveal_revision_id: &mut Option<String>,
+    board_selection_revision_id: &mut Option<String>,
 ) {
     ui.horizontal(|ui| {
         let is_board = !workspace.video_capture.active;
@@ -980,16 +997,39 @@ pub(super) fn board_inline_ui(
         return;
     }
 
+    let reveal_target = reveal_revision_id
+        .as_deref()
+        .filter(|revision_id| {
+            board.scenes.iter().any(|scene| {
+                scene.frames.iter().any(|frame| {
+                    frame.revisions.iter().any(|revision| revision.revision_id == *revision_id)
+                })
+            })
+        })
+        .map(str::to_owned);
     egui::ScrollArea::vertical()
-        .id_salt("editing-studio-design-board-inline-scroll")
+        .id_salt(("editing-studio-design-board-inline-scroll", workspace.project_id.clone()))
         .auto_shrink([false, false])
         .max_height(ui.available_height())
         .show(ui, |ui| {
             for scene in &board.scenes {
-                scene_lane(ui, workspace, scene, view, board_open, *columns, false);
+                scene_lane(
+                    ui,
+                    workspace,
+                    scene,
+                    view,
+                    board_open,
+                    board_selection_revision_id,
+                    *columns,
+                    false,
+                    reveal_target.as_deref(),
+                );
                 ui.add_space(8.0);
             }
         });
+    if reveal_revision_id.is_some() {
+        *reveal_revision_id = None;
+    }
 }
 
 fn scene_lane(
@@ -998,8 +1038,10 @@ fn scene_lane(
     scene: &DesignScene,
     view: &mut EditingStudioView,
     board_open: &mut bool,
+    board_selection_revision_id: &mut Option<String>,
     requested_columns: DesignBoardColumns,
     close_board_on_selection: bool,
+    reveal_revision_id: Option<&str>,
 ) {
     egui::Frame::new()
         .fill(PANEL)
@@ -1074,7 +1116,7 @@ fn scene_lane(
                 ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                 ui.horizontal_wrapped(|ui| {
                     for frame in &scene.frames {
-                        frame_card(
+                        let frame_rect = frame_card(
                             ui,
                             workspace,
                             frame,
@@ -1084,7 +1126,14 @@ fn scene_lane(
                             card_width,
                             horizontal_layout,
                             close_board_on_selection,
+                            board_selection_revision_id,
                         );
+                        if reveal_revision_id.is_some_and(|revision_id| {
+                            frame.revisions.iter().any(|revision| revision.revision_id == revision_id)
+                        }) && !ui.clip_rect().contains_rect(frame_rect)
+                        {
+                            ui.scroll_to_rect(frame_rect, Some(egui::Align::Center));
+                        }
                     }
                 });
             }
@@ -1101,7 +1150,8 @@ fn frame_card(
     card_width: f32,
     horizontal_layout: bool,
     close_board_on_selection: bool,
-) {
+    board_selection_revision_id: &mut Option<String>,
+) -> egui::Rect {
     let selected = frame
         .revisions
         .iter()
@@ -1130,7 +1180,7 @@ fn frame_card(
             + if card_width < 190.0 { 118.0 } else { 100.0 }
             + if frame.revisions.len() > 1 { 22.0 } else { 0.0 }
     };
-    ui.allocate_ui_with_layout(
+    let response = ui.allocate_ui_with_layout(
         egui::vec2(card_width, card_height),
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
@@ -1147,8 +1197,13 @@ fn frame_card(
                     let select_revision =
                         |workspace: &mut StudioWorkspace,
                          view: &mut EditingStudioView,
-                         board_open: &mut bool| {
+                         board_open: &mut bool,
+                         board_selection_revision_id: &mut Option<String>| {
                             workspace.select_design_revision(&current.revision_id);
+                            if workspace.design.selected_revision_id != current.revision_id {
+                                return;
+                            }
+                            *board_selection_revision_id = Some(current.revision_id.clone());
                             *view = EditingStudioView::FrameReview;
                             if close_board_on_selection {
                                 *board_open = false;
@@ -1190,7 +1245,12 @@ fn frame_card(
                             let response =
                                 draw_thumbnail(ui, egui::vec2(thumb_width, thumb_height));
                             if response.clicked() {
-                                select_revision(workspace, view, board_open);
+                                select_revision(
+                                    workspace,
+                                    view,
+                                    board_open,
+                                    board_selection_revision_id,
+                                );
                             }
                             ui.add_space(8.0);
                             ui.vertical(|ui| {
@@ -1222,6 +1282,7 @@ fn frame_card(
                                     view,
                                     board_open,
                                     close_board_on_selection,
+                                    board_selection_revision_id,
                                 );
                             });
                         });
@@ -1229,7 +1290,12 @@ fn frame_card(
                         let response =
                             draw_thumbnail(ui, egui::vec2(inner_card_width, thumb_height));
                         if response.clicked() {
-                            select_revision(workspace, view, board_open);
+                            select_revision(
+                                workspace,
+                                view,
+                                board_open,
+                                board_selection_revision_id,
+                            );
                         }
                         ui.horizontal(|ui| {
                             ui.label(
@@ -1276,11 +1342,13 @@ fn frame_card(
                             view,
                             board_open,
                             close_board_on_selection,
+                            board_selection_revision_id,
                         );
                     }
                 });
         },
     );
+    response.response.rect
 }
 
 fn draw_frame_versions(
@@ -1290,6 +1358,7 @@ fn draw_frame_versions(
     view: &mut EditingStudioView,
     board_open: &mut bool,
     close_board_on_selection: bool,
+    board_selection_revision_id: &mut Option<String>,
 ) {
     if frame.revisions.len() <= 1 {
         return;
@@ -1300,9 +1369,12 @@ fn draw_frame_versions(
             let response = ui.small_button(format!("v{}", revision.revision_number));
             if response.clicked() {
                 workspace.select_design_revision(&revision.revision_id);
-                *view = EditingStudioView::FrameReview;
-                if close_board_on_selection {
-                    *board_open = false;
+                if workspace.design.selected_revision_id == revision.revision_id {
+                    *board_selection_revision_id = Some(revision.revision_id.clone());
+                    *view = EditingStudioView::FrameReview;
+                    if close_board_on_selection {
+                        *board_open = false;
+                    }
                 }
             }
             if response.hovered() {
