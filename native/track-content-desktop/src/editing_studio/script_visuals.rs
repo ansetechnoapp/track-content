@@ -52,6 +52,33 @@ pub enum VisualCandidateKind {
     Video,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptVisualOrigin {
+    Agent,
+    UserSubmitted,
+    #[default]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptVisualRecommendationRole {
+    #[default]
+    Unspecified,
+    Recommended,
+    Alternative,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptVisualPlacementReviewState {
+    Proposed,
+    #[default]
+    Approved,
+    Reserved,
+}
+
 impl VisualCandidateKind {
     pub fn label(self) -> &'static str {
         match self {
@@ -100,6 +127,10 @@ pub struct ScriptVisualWordCue {
     pub end_char: usize,
     pub text: String,
     #[serde(default)]
+    pub start_us: Option<i64>,
+    #[serde(default)]
+    pub end_us: Option<i64>,
+    #[serde(default)]
     pub key: bool,
 }
 
@@ -133,8 +164,21 @@ pub struct ScriptVisualCandidate {
     pub candidate_id: String,
     pub kind: VisualCandidateKind,
     pub title: String,
+    /// Correspondence notes about the source or asset.
     #[serde(default)]
     pub description: String,
+    /// Why this candidate is suitable for the associated script passages.
+    #[serde(default)]
+    pub rationale: Option<String>,
+    /// Stable provenance; the default only identifies legacy records without provenance.
+    #[serde(default)]
+    pub origin: ScriptVisualOrigin,
+    /// Mutable agent recommendation, separate from the candidate's stable provenance.
+    #[serde(default)]
+    pub recommendation_role: ScriptVisualRecommendationRole,
+    /// Suggested time on the composition timeline, independent of source media duration.
+    #[serde(default)]
+    pub display_duration_us: Option<i64>,
     #[serde(default)]
     pub query: String,
     #[serde(default)]
@@ -186,6 +230,8 @@ impl ScriptVisualCandidate {
 pub struct ScriptVisualPlacement {
     pub placement_id: String,
     pub candidate_id: String,
+    #[serde(default)]
+    pub review_state: ScriptVisualPlacementReviewState,
     #[serde(default)]
     pub passage_ids: Vec<String>,
     pub start_us: i64,
@@ -355,6 +401,7 @@ impl ScriptVisualDocument {
                 return Err("Un passage contient trop d’annotations de mots.".into());
             }
             let mut previous_cue_end = passage.start_char;
+            let mut previous_cue_start_us = None;
             for cue in &passage.word_cues {
                 if cue.start_char < passage.start_char
                     || cue.end_char > passage.end_char
@@ -367,6 +414,33 @@ impl ScriptVisualDocument {
                 {
                     return Err("Une annotation de mot sort des bornes de son passage.".into());
                 }
+                if cue.start_us.is_some() != cue.end_us.is_some() {
+                    return Err(
+                        "Une annotation de mot doit conserver ses deux temps ou aucun.".into(),
+                    );
+                }
+                validate_time_range(cue.start_us, cue.end_us)?;
+                if let Some(start_us) = cue.start_us {
+                    if previous_cue_start_us.is_some_and(|previous| start_us < previous) {
+                        return Err(
+                            "Les temps des annotations de mots doivent suivre l’ordre du texte."
+                                .into(),
+                        );
+                    }
+                    previous_cue_start_us = Some(start_us);
+                }
+                if let (Some(start_us), Some(end_us)) = (cue.start_us, cue.end_us)
+                    && (passage
+                        .start_us
+                        .is_some_and(|passage_start| start_us < passage_start)
+                        || passage
+                            .end_us
+                            .is_some_and(|passage_end| end_us > passage_end))
+                {
+                    return Err(
+                        "Le minutage d’un mot sort des limites temporelles du passage.".into(),
+                    );
+                }
                 previous_cue_end = cue.end_char;
             }
         }
@@ -378,6 +452,10 @@ impl ScriptVisualDocument {
                 || candidate.title.trim().is_empty()
                 || candidate.title.chars().count() > 240
                 || candidate.description.chars().count() > 10_000
+                || candidate
+                    .rationale
+                    .as_ref()
+                    .is_some_and(|rationale| rationale.chars().count() > 10_000)
                 || candidate.query.chars().count() > 2_000
                 || candidate.source_url.chars().count() > 8_000
                 || candidate.provider.chars().count() > 240
@@ -391,6 +469,12 @@ impl ScriptVisualDocument {
                     "Chaque candidat doit avoir un titre et un identifiant uniques.".into(),
                 );
             }
+            if candidate
+                .display_duration_us
+                .is_some_and(|duration| duration <= 0 || duration > MAX_COMPOSITION_DURATION_US)
+            {
+                return Err("La durée d’affichage suggérée du candidat est invalide.".into());
+            }
             if !candidate.media_sha256.is_empty() && !is_sha256(&candidate.media_sha256) {
                 return Err("L’empreinte du média candidat est invalide.".into());
             }
@@ -403,6 +487,15 @@ impl ScriptVisualDocument {
             }
             if candidate.kind == VisualCandidateKind::Video && candidate.media_duration_us == 0 {
                 return Err("La durée de la vidéo candidate doit être connue.".into());
+            }
+            if candidate.kind == VisualCandidateKind::Video
+                && candidate
+                    .display_duration_us
+                    .is_some_and(|duration| duration > candidate.media_duration_us)
+            {
+                return Err(
+                    "La durée d’affichage suggérée dépasse la durée de la vidéo source.".into(),
+                );
             }
             if candidate
                 .passage_ids
@@ -603,10 +696,17 @@ pub fn sync_script_visual_document_with_composition(
                 };
                 let end = (start + token.text.len()).min(text_passage.text.len());
                 word_cursor = end;
+                let has_valid_timing = token.start_us >= 0
+                    && token.start_us >= text_passage.start_us
+                    && token.end_us > token.start_us
+                    && token.end_us <= text_passage.end_us
+                    && token.end_us <= MAX_COMPOSITION_DURATION_US;
                 ScriptVisualWordCue {
                     start_char: start,
                     end_char: end,
                     text: token.text.clone(),
+                    start_us: has_valid_timing.then_some(token.start_us),
+                    end_us: has_valid_timing.then_some(token.end_us),
                     key: false,
                 }
             })
@@ -685,13 +785,19 @@ pub fn sync_composition_passages_from_script_visuals(
             tokens: visual_passage
                 .word_cues
                 .iter()
-                .map(|cue| super::TextToken {
-                    token_id: format!("tok-{}", uuid::Uuid::new_v4()),
-                    text: cue.text.clone(),
-                    start_us: 0,
-                    end_us: 0,
-                    timing_source: super::TimingSource::Estimated,
-                    group_id: None,
+                .map(|cue| {
+                    let (start_us, end_us) = match (cue.start_us, cue.end_us) {
+                        (Some(start_us), Some(end_us)) => (start_us, end_us),
+                        _ => (0, 0),
+                    };
+                    super::TextToken {
+                        token_id: format!("tok-{}", uuid::Uuid::new_v4()),
+                        text: cue.text.clone(),
+                        start_us,
+                        end_us,
+                        timing_source: super::TimingSource::Estimated,
+                        group_id: None,
+                    }
                 })
                 .collect(),
             source_outdated: false,
@@ -709,6 +815,154 @@ mod tests {
     use crate::editing_studio::{
         AudioClip, AudioClipKind, Composition, TextPassage, TextToken, TimingSource,
     };
+
+    fn valid_document_with_timed_word_cue() -> ScriptVisualDocument {
+        let script = "Bonjour";
+        let mut document = ScriptVisualDocument::new("test-proj");
+        document.document_id = "00000000-0000-0000-0000-000000000003".into();
+        document.draft_text = Some(script.into());
+        document.passages.push(ScriptVisualPassage {
+            passage_id: "00000000-0000-0000-0000-000000000004".into(),
+            start_char: 0,
+            end_char: script.chars().count(),
+            text: script.into(),
+            meaning: String::new(),
+            intent: String::new(),
+            script_sha256: script_sha256(script),
+            word_cues: vec![ScriptVisualWordCue {
+                start_char: 0,
+                end_char: script.chars().count(),
+                text: script.into(),
+                start_us: Some(1_200),
+                end_us: Some(1_800),
+                key: false,
+            }],
+            start_us: Some(1_000),
+            end_us: Some(2_000),
+            timing_basis: Some(VisualTimingBasis::Manual),
+            decision: VisualDecision::Unresolved,
+            needs_review: false,
+            timing_needs_review: false,
+            linked_text_passage_id: None,
+        });
+        document
+    }
+
+    #[test]
+    fn validate_rejects_word_cue_with_incomplete_timing() {
+        let mut document = valid_document_with_timed_word_cue();
+        assert!(document.validate().is_ok());
+
+        document.passages[0].word_cues[0].end_us = None;
+
+        assert!(document.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_word_cue_outside_passage_timing() {
+        let mut document = valid_document_with_timed_word_cue();
+        assert!(document.validate().is_ok());
+
+        document.passages[0].word_cues[0].start_us = Some(1_900);
+        document.passages[0].word_cues[0].end_us = Some(2_100);
+
+        assert!(document.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_word_cues_that_run_backwards_in_time() {
+        let mut document = valid_document_with_timed_word_cue();
+        document.passages[0].word_cues = vec![
+            ScriptVisualWordCue {
+                start_char: 0,
+                end_char: 3,
+                text: "Bon".into(),
+                start_us: Some(1_200),
+                end_us: Some(1_500),
+                key: false,
+            },
+            ScriptVisualWordCue {
+                start_char: 3,
+                end_char: 7,
+                text: "jour".into(),
+                start_us: Some(1_100),
+                end_us: Some(1_700),
+                key: false,
+            },
+        ];
+
+        assert!(document.validate().is_err());
+    }
+
+    #[test]
+    fn legacy_candidate_defaults_new_metadata_fields() {
+        let candidate: ScriptVisualCandidate = serde_json::from_value(serde_json::json!({
+            "candidate_id": "00000000-0000-0000-0000-000000000001",
+            "kind": "idea",
+            "title": "Legacy idea"
+        }))
+        .unwrap();
+
+        assert_eq!(candidate.rationale, None);
+        assert_eq!(candidate.origin, ScriptVisualOrigin::Unknown);
+        assert_eq!(
+            candidate.recommendation_role,
+            ScriptVisualRecommendationRole::Unspecified
+        );
+        assert_eq!(candidate.display_duration_us, None);
+    }
+
+    #[test]
+    fn legacy_word_cue_deserializes_without_timing() {
+        let cue: ScriptVisualWordCue = serde_json::from_value(serde_json::json!({
+            "start_char": 0,
+            "end_char": 5,
+            "text": "Parle"
+        }))
+        .unwrap();
+
+        assert_eq!(cue.start_us, None);
+        assert_eq!(cue.end_us, None);
+    }
+
+    #[test]
+    fn legacy_placement_defaults_review_state_to_approved() {
+        let placement: ScriptVisualPlacement = serde_json::from_value(serde_json::json!({
+            "placement_id": "00000000-0000-0000-0000-000000000002",
+            "candidate_id": "00000000-0000-0000-0000-000000000001",
+            "start_us": 0,
+            "end_us": 1,
+            "timing_basis": "manual"
+        }))
+        .unwrap();
+
+        assert_eq!(
+            placement.review_state,
+            ScriptVisualPlacementReviewState::Approved
+        );
+    }
+
+    #[test]
+    fn validate_rejects_out_of_range_display_duration() {
+        for duration in [0, -1, MAX_COMPOSITION_DURATION_US + 1] {
+            let mut document = ScriptVisualDocument::new("test-proj");
+            document.document_id = "00000000-0000-0000-0000-000000000003".into();
+            document.candidates.push(
+                serde_json::from_value(serde_json::json!({
+                    "candidate_id": "00000000-0000-0000-0000-000000000001",
+                    "kind": "idea",
+                    "title": "Suggested visual",
+                    "display_duration_us": duration
+                }))
+                .unwrap(),
+            );
+
+            assert!(
+                document.validate().is_err(),
+                "duration {duration} should fail"
+            );
+        }
+    }
 
     #[test]
     fn test_sync_script_visual_document_with_composition_and_preserve_decisions() {
@@ -784,6 +1038,10 @@ mod tests {
         assert_eq!(p.word_cues[1].text, "passage");
         assert_eq!(p.word_cues[1].start_char, 8);
         assert_eq!(p.word_cues[1].end_char, 15);
+        assert_eq!(p.word_cues[0].start_us, Some(1_000_000));
+        assert_eq!(p.word_cues[0].end_us, Some(1_800_000));
+        assert_eq!(p.word_cues[1].start_us, Some(1_800_000));
+        assert_eq!(p.word_cues[1].end_us, Some(2_600_000));
 
         assert!(doc.voice_reference.is_some());
         let voice = doc.voice_reference.as_ref().unwrap();

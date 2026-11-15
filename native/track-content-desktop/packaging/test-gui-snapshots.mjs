@@ -1,9 +1,92 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { runLocalCommand } from "../../../tools/local-process.mjs";
+
+const PNG_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, value) => {
+  let crc = value;
+  for (let bit = 0; bit < 8; bit += 1) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+  return crc >>> 0;
+});
+
+function pngCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = (crc >>> 8) ^ PNG_CRC_TABLE[(crc ^ byte) & 0xff];
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data = Buffer.alloc(0)) {
+  const typeBytes = Buffer.from(type, "ascii");
+  const payload = Buffer.concat([typeBytes, data]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(pngCrc32(payload), 0);
+  return Buffer.concat([length, payload, checksum]);
+}
+
+function makeVisualFixturePng() {
+  const width = 640;
+  const height = 360;
+  const scanlines = Buffer.alloc(height * (1 + width * 4));
+  const buildings = [92, 134, 105, 168, 119, 151, 98, 184, 126, 160, 112, 142, 101, 174, 130, 154];
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (1 + width * 4);
+    scanlines[row] = 0;
+    const sky = Math.min(1, y / 245);
+    const red = Math.round(35 + sky * 174);
+    const green = Math.round(57 + sky * 102);
+    const blue = Math.round(86 + sky * 58);
+    for (let x = 0; x < width; x += 1) {
+      let r = red;
+      let g = green;
+      let b = blue;
+      const sunDistance = Math.hypot(x - 452, y - 118);
+      if (sunDistance < 52) {
+        r = 255;
+        g = 218;
+        b = 154;
+      } else if (sunDistance < 75) {
+        const glow = (75 - sunDistance) / 23;
+        r = Math.round(r + (255 - r) * glow * 0.48);
+        g = Math.round(g + (193 - g) * glow * 0.42);
+        b = Math.round(b + (122 - b) * glow * 0.28);
+      }
+      const top = height - buildings[Math.floor(x / 40)] - 48;
+      if (y >= top) {
+        r = 25;
+        g = 38;
+        b = 52;
+        const withinBuilding = x % 40;
+        if (y < height - 10 && withinBuilding > 9 && withinBuilding < 14 && (y - top) % 23 < 8) {
+          r = 245;
+          g = 190;
+          b = 112;
+        }
+      }
+      const pixel = row + 1 + x * 4;
+      scanlines[pixel] = r;
+      scanlines[pixel + 1] = g;
+      scanlines[pixel + 2] = b;
+      scanlines[pixel + 3] = 255;
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(scanlines)),
+    pngChunk("IEND"),
+  ]);
+}
 
 const values = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
@@ -38,12 +121,58 @@ await stat(executable);
 await stat(cwd);
 const profile = await mkdtemp(path.join(os.tmpdir(), "track-native-gui-test-"));
 const local = path.join(profile, "LocalAppData");
-const data = path.join(local, "TrackContent/Desktop");
+const userProfile = path.join(profile, "UserProfile");
+const normalizeWorktreePath = (value) => {
+  let normalized = value.replaceAll("/", "\\").replace(/^\\\\\?\\/u, "").replace(/\\+$/u, "");
+  if (process.platform === "win32") normalized = normalized.toLowerCase();
+  return normalized;
+};
+let worktreeRoot = cwd;
+let primaryWorktreeRoot = null;
+let worktreeId = null;
+try {
+  worktreeRoot = execFileSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
+  }).trim();
+  const worktrees = execFileSync("git", ["-C", worktreeRoot, "worktree", "list", "--porcelain"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
+  }).split(/\r?\n/u).filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length));
+  primaryWorktreeRoot = worktrees[0] || null;
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(normalizeWorktreePath(worktreeRoot), "utf8")) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  }
+  worktreeId = hash.toString(16).padStart(16, "0");
+} catch {
+  // Packaged snapshots without Git metadata use the isolated temporary profile below.
+}
+const isPrimaryWorktree = primaryWorktreeRoot
+  && normalizeWorktreePath(primaryWorktreeRoot) === normalizeWorktreePath(worktreeRoot);
+if (isPrimaryWorktree) {
+  const rootEnvPath = path.join(worktreeRoot, ".env");
+  const rootEnv = await readFile(rootEnvPath, "utf8").catch(() => "");
+  if (/^\s*(?:export\s+)?TRACK_CONTENT_DESKTOP_DATA_DIR\s*=/mu.test(rootEnv)) {
+    throw new Error("La capture diagnostique refuse d’écraser le profil Desktop défini dans le .env du worktree principal.");
+  }
+}
+const data = isPrimaryWorktree || !worktreeId
+  ? path.join(userProfile, ".track-content/TrackContent/Desktop")
+  : path.join(userProfile, ".track-content/worktrees", worktreeId, "TrackContent/Desktop");
 const canonicalProjectRoot = path.join(profile, "canonical-projects");
 const canonicalProjectId = "00000099";
 const canonicalProject = path.join(canonicalProjectRoot, canonicalProjectId);
+const scriptVisualMediaPath = studioFixture === "script-visuals"
+  ? path.join(canonicalProject, "fixture-visuel.png")
+  : null;
+await mkdir(local, { recursive: true });
 await mkdir(data, { recursive: true });
 await mkdir(canonicalProject, { recursive: true });
+if (scriptVisualMediaPath) await writeFile(scriptVisualMediaPath, makeVisualFixturePng());
 await writeFile(path.join(canonicalProjectRoot, "AGENTS.md"), "# Registre synthétique de diagnostic\n", "utf8");
 await writeFile(path.join(canonicalProjectRoot, "Index.md"), "# Projets synthétiques\n", "utf8");
 await writeFile(path.join(canonicalProject, "Info.md"), [
@@ -54,7 +183,8 @@ await writeFile(path.join(canonicalProject, "Info.md"), [
   "- Identifiant Studio (`projectId`) : `gui-fixture`",
   "",
 ].join("\n"), "utf8");
-const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+const additionalEnv = { USERPROFILE: userProfile, HOME: userProfile, LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot, TRACK_GUI_SNAPSHOT_PROJECT_TITLE: projectTitle,
+  ...(scriptVisualMediaPath ? { TRACK_GUI_SCRIPT_VISUAL_MEDIA_PATH: scriptVisualMediaPath } : {}),
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
   ...(studioFixture === "audio-sources" ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" } : {}),
   ...(voiceGeneratorProvider ? { TRACK_GUI_VOICE_GENERATOR_PROVIDER: voiceGeneratorProvider } : {}),
@@ -71,10 +201,10 @@ const run = (args, overrides = {}) => runLocalCommand(executable, args, { cwd, a
   ...overrides });
 const cleanupDiagnosticBrowserProcesses = async () => {
   const result = await runLocalCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'track-content-browser.exe' -and $_.CommandLine -and $_.CommandLine.Contains($env:TRACK_CAPTURE_DATA_ROOT) } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }"], {
+    "Get-CimInstance Win32_Process -Filter \"Name = 'track-content-browser.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:TRACK_CAPTURE_DATA_ROOT) } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }"], {
     cwd,
     additionalEnv: { TRACK_CAPTURE_DATA_ROOT: data },
-    timeoutMs: 15_000,
+    timeoutMs: 60_000,
     resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native-gui-diagnostic"] },
   });
   if (result.code !== 0) throw new Error("Impossible de fermer le navigateur de la fixture diagnostique isolée.");
@@ -313,7 +443,7 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
   scriptSourceSelectedClipId,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
-  fixture: studioFixture === "script-source" ? `synthetic-script-source-panel-scenario-${scriptSourceScenario || "default"}; no saved user project data` : studioFixture === "script-visuals" ? "synthetic-in-memory-script-visuals-document-and-independent-timeline; no user script, media, or composition data" : studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : studioFixture === "creative" ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed" : studioFixture === "missing-media" ? "synthetic-composition-with-missing-media; no user files" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
+  fixture: studioFixture === "script-source" ? `synthetic-script-source-panel-scenario-${scriptSourceScenario || "default"}; no saved user project data` : studioFixture === "script-visuals" ? "synthetic-in-memory-script-visuals-document-and-independent-timeline; generated PNG in temporary profile; no user script, media, or composition data" : studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : studioFixture === "composition" ? "synthetic-project-with-persisted-composition-and-generated-voiceover" : studioFixture === "creative" ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed" : studioFixture === "missing-media" ? "synthetic-composition-with-missing-media; no user files" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);
@@ -327,7 +457,9 @@ for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   } finally {
     await cleanupDiagnosticBrowserProcesses();
   }
-  if (result.code !== 0) throw new Error(`Capture ${surface} échouée : ${result.stderr}`);
+  if (result.code !== 0) {
+    throw new Error(`Capture ${surface} échouée (${result.code}) :\n${result.stderr}${result.stdout}`);
+  }
   const bytes = await readFile(destination);
   if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error("Signature PNG absente.");
   if (bytes.readUInt32BE(16) < 980 || bytes.readUInt32BE(20) < 680) throw new Error("Viewport natif trop petit.");

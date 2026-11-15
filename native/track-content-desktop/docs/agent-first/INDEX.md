@@ -52,6 +52,7 @@ Génération d’images : charger le [skill Google Flow](../../../../.agents/ski
 |---|---|
 | Parcours, bootstrap, exemples PowerShell et reprises | [`../agent-first-cli.md`](../agent-first-cli.md) |
 | Comprendre, composer, animer, écouter et revoir un passage Texte & audio | [`../agent-first-cli.md#atelier-texte--audio`](../agent-first-cli.md#atelier-texte--audio) |
+| Importer des propositions **Visuels du script** dans le document canonique | [`../agent-first-cli.md#importer-les-recommandations-de-visuels-du-script`](../agent-first-cli.md#importer-les-recommandations-de-visuels-du-script); schéma [`script-visual-agent-import.v1.schema.json`](../../schemas/script-visual-agent-import.v1.schema.json) |
 | Commandes, capacités et statuts des modules | [`../../src/tool_catalog.rs`](../../src/tool_catalog.rs), consultable dans l’application par `tools` et `tool <module-id>` |
 | Contrats JSON v1 | [`../../schemas/`](../../schemas/) |
 | Parité, limites et portes de validation | [`../tool-parity.md`](../tool-parity.md) |

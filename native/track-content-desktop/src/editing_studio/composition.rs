@@ -191,6 +191,15 @@ pub struct CompositionAsset {
     pub waveform_path: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompositionAssetMediaMetadata {
+    pub duration_us: i64,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct VideoClip {
     pub clip_id: String,
@@ -1423,9 +1432,176 @@ pub(crate) fn import_composition_asset_with_id(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let image_format = super::media_server::image_media_format(&extension);
+    let inspected = inspect_composition_asset_media(&source_path, kind)?;
+    let CompositionAssetMediaMetadata {
+        duration_us,
+        width,
+        height,
+        fps_num,
+        fps_den,
+    } = inspected;
+
+    let desktop_root = store.desktop_root.join("editing-studio");
+    let project_dir = desktop_root.join(safe_path_component(project_id)?);
+    let composition_dir = project_dir
+        .join("compositions")
+        .join(safe_path_component(composition_id)?);
+    let assets_dir = composition_dir.join("assets");
+    std::fs::create_dir_all(&assets_dir)
+        .map_err(|error| format!("Impossible de préparer la bibliothèque du montage : {error}"))?;
+
+    let asset_id = requested_asset_id.to_owned();
+    let file_name = source_path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("media")
+        .to_owned();
+    let destination = assets_dir.join(format!("{asset_id}.{extension}"));
+    let staging = assets_dir.join(format!(".{asset_id}.{}.staging", uuid::Uuid::new_v4()));
+    let source_hash = super::media::hash_file(&source_path)?;
+    let copy_hash = if destination.is_file() {
+        let existing_hash = super::media::hash_file(&destination)?;
+        if !existing_hash.eq_ignore_ascii_case(&source_hash) {
+            return Err(
+                "Un média portant cet identifiant existe déjà avec une autre empreinte.".into(),
+            );
+        }
+        existing_hash
+    } else {
+        std::fs::copy(&source_path, &staging)
+            .map_err(|error| format!("Impossible de copier le média dans le montage : {error}"))?;
+        let staged_hash = super::media::hash_file(&staging)?;
+        if !staged_hash.eq_ignore_ascii_case(&source_hash)
+            || !super::media::hash_file(&source_path)?.eq_ignore_ascii_case(&source_hash)
+        {
+            let _ = std::fs::remove_file(&staging);
+            return Err(
+                "Le média source a changé pendant son import; la copie a été annulée.".into(),
+            );
+        }
+        match std::fs::rename(&staging, &destination) {
+            Ok(()) => staged_hash,
+            Err(_error) if destination.is_file() => {
+                let existing_hash = super::media::hash_file(&destination)?;
+                let _ = std::fs::remove_file(&staging);
+                if !existing_hash.eq_ignore_ascii_case(&source_hash) {
+                    return Err(
+                        "Un média portant cet identifiant existe déjà avec une autre empreinte."
+                            .into(),
+                    );
+                }
+                existing_hash
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&staging);
+                return Err(format!(
+                    "Impossible de finaliser la copie du média : {error}"
+                ));
+            }
+        }
+    };
+
+    let waveform_path = if kind == CompositionAssetKind::Audio {
+        generate_waveform(&destination, &assets_dir, &asset_id).ok()
+    } else {
+        None
+    };
+    Ok(CompositionAsset {
+        asset_id,
+        kind,
+        name: file_name,
+        path: destination.to_string_lossy().into_owned(),
+        sha256: copy_hash,
+        duration_us,
+        width,
+        height,
+        fps_num,
+        fps_den,
+        waveform_path,
+    })
+}
+
+fn probe_asset(path: &Path) -> Result<AssetProbe, String> {
+    const MAX_PROBE_BYTES: usize = 2 * 1024 * 1024;
+    let args = vec![
+        "-v".to_owned(),
+        "error".to_owned(),
+        "-show_streams".to_owned(),
+        "-show_format".to_owned(),
+        "-of".to_owned(),
+        "json".to_owned(),
+        path.to_string_lossy().into_owned(),
+    ];
+    let output = crate::worker::run_scheduled_media_command("ffprobe", &args, MAX_PROBE_BYTES)?;
+    if output.status != 0 {
+        return Err(format!(
+            "FFprobe n’a pas pu lire le média : {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("Les caractéristiques du média sont illisibles : {error}"))
+}
+
+fn generate_waveform(path: &Path, directory: &Path, asset_id: &str) -> Result<String, String> {
+    let output_path: PathBuf = directory.join(format!("{asset_id}-waveform.png"));
+    let filter = "showwavespic=s=1400x96:colors=#a98bee";
+    let args = vec![
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-y".to_owned(),
+        "-i".to_owned(),
+        path.to_string_lossy().into_owned(),
+        "-filter_complex".to_owned(),
+        filter.to_owned(),
+        "-frames:v".to_owned(),
+        "1".to_owned(),
+        output_path.to_string_lossy().into_owned(),
+    ];
+    let output = crate::worker::run_scheduled_media_command("ffmpeg", &args, 256 * 1024)?;
+    if output.status != 0 || !output_path.is_file() {
+        let _ = std::fs::remove_file(&output_path);
+        return Err(format!(
+            "Impossible de calculer la forme d’onde : {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output_path.to_string_lossy().into_owned())
+}
+
+pub(super) fn safe_path_component(value: &str) -> Result<String, String> {
+    if value.is_empty()
+        || value.len() > 120
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(
+            "L’identifiant du projet ou du montage ne peut pas former un chemin sûr.".into(),
+        );
+    }
+    Ok(value.to_owned())
+}
+
+fn parse_ratio(value: Option<&str>) -> Option<(u32, u32)> {
+    let (num, den) = value?.split_once('/')?;
+    Some((num.parse().ok()?, den.parse().ok()?))
+}
+
+pub(crate) fn inspect_composition_asset_media(
+    path: &Path,
+    kind: CompositionAssetKind,
+) -> Result<CompositionAssetMediaMetadata, String> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     match kind {
-        CompositionAssetKind::Image if image_format.is_none() => {
+        CompositionAssetKind::Image
+            if super::media_server::image_media_format(&extension).is_none() =>
+        {
             return Err("Formats d’image pris en charge : JPG/JPEG, PNG et WEBP.".into());
         }
         CompositionAssetKind::Video if !matches!(extension.as_str(), "mp4" | "webm") => {
@@ -1444,7 +1620,16 @@ pub(crate) fn import_composition_asset_with_id(
         _ => {}
     }
 
-    let probe = probe_asset(&source_path)?;
+    let probe = probe_asset(path)?;
+    composition_asset_metadata_from_probe(&extension, kind, &probe)
+}
+
+fn composition_asset_metadata_from_probe(
+    extension: &str,
+    kind: CompositionAssetKind,
+    probe: &AssetProbe,
+) -> Result<CompositionAssetMediaMetadata, String> {
+    let image_format = super::media_server::image_media_format(extension);
     let duration_us = if kind == CompositionAssetKind::Image {
         1_000_000
     } else {
@@ -1593,152 +1778,86 @@ pub(crate) fn import_composition_asset_with_id(
         }
     };
 
-    let desktop_root = store.desktop_root.join("editing-studio");
-    let project_dir = desktop_root.join(safe_path_component(project_id)?);
-    let composition_dir = project_dir
-        .join("compositions")
-        .join(safe_path_component(composition_id)?);
-    let assets_dir = composition_dir.join("assets");
-    std::fs::create_dir_all(&assets_dir)
-        .map_err(|error| format!("Impossible de préparer la bibliothèque du montage : {error}"))?;
-
-    let asset_id = requested_asset_id.to_owned();
-    let file_name = source_path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("media")
-        .to_owned();
-    let destination = assets_dir.join(format!("{asset_id}.{extension}"));
-    let staging = assets_dir.join(format!(".{asset_id}.{}.staging", uuid::Uuid::new_v4()));
-    let source_hash = super::media::hash_file(&source_path)?;
-    let copy_hash = if destination.is_file() {
-        let existing_hash = super::media::hash_file(&destination)?;
-        if !existing_hash.eq_ignore_ascii_case(&source_hash) {
-            return Err(
-                "Un média portant cet identifiant existe déjà avec une autre empreinte.".into(),
-            );
-        }
-        existing_hash
-    } else {
-        std::fs::copy(&source_path, &staging)
-            .map_err(|error| format!("Impossible de copier le média dans le montage : {error}"))?;
-        let staged_hash = super::media::hash_file(&staging)?;
-        if !staged_hash.eq_ignore_ascii_case(&source_hash)
-            || !super::media::hash_file(&source_path)?.eq_ignore_ascii_case(&source_hash)
-        {
-            let _ = std::fs::remove_file(&staging);
-            return Err(
-                "Le média source a changé pendant son import; la copie a été annulée.".into(),
-            );
-        }
-        match std::fs::rename(&staging, &destination) {
-            Ok(()) => staged_hash,
-            Err(_error) if destination.is_file() => {
-                let existing_hash = super::media::hash_file(&destination)?;
-                let _ = std::fs::remove_file(&staging);
-                if !existing_hash.eq_ignore_ascii_case(&source_hash) {
-                    return Err(
-                        "Un média portant cet identifiant existe déjà avec une autre empreinte."
-                            .into(),
-                    );
-                }
-                existing_hash
-            }
-            Err(error) => {
-                let _ = std::fs::remove_file(&staging);
-                return Err(format!(
-                    "Impossible de finaliser la copie du média : {error}"
-                ));
-            }
-        }
-    };
-
-    let waveform_path = if kind == CompositionAssetKind::Audio {
-        generate_waveform(&destination, &assets_dir, &asset_id).ok()
-    } else {
-        None
-    };
-    Ok(CompositionAsset {
-        asset_id,
-        kind,
-        name: file_name,
-        path: destination.to_string_lossy().into_owned(),
-        sha256: copy_hash,
+    Ok(CompositionAssetMediaMetadata {
         duration_us,
         width,
         height,
         fps_num,
         fps_den,
-        waveform_path,
     })
 }
 
-fn probe_asset(path: &Path) -> Result<AssetProbe, String> {
-    const MAX_PROBE_BYTES: usize = 2 * 1024 * 1024;
-    let args = vec![
-        "-v".to_owned(),
-        "error".to_owned(),
-        "-show_streams".to_owned(),
-        "-show_format".to_owned(),
-        "-of".to_owned(),
-        "json".to_owned(),
-        path.to_string_lossy().into_owned(),
-    ];
-    let output = crate::worker::run_scheduled_media_command("ffprobe", &args, MAX_PROBE_BYTES)?;
-    if output.status != 0 {
-        return Err(format!(
-            "FFprobe n’a pas pu lire le média : {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("Les caractéristiques du média sont illisibles : {error}"))
-}
+#[cfg(test)]
+mod composition_asset_metadata_tests {
+    use super::*;
 
-fn generate_waveform(path: &Path, directory: &Path, asset_id: &str) -> Result<String, String> {
-    let output_path: PathBuf = directory.join(format!("{asset_id}-waveform.png"));
-    let filter = "showwavespic=s=1400x96:colors=#a98bee";
-    let args = vec![
-        "-hide_banner".to_owned(),
-        "-loglevel".to_owned(),
-        "error".to_owned(),
-        "-y".to_owned(),
-        "-i".to_owned(),
-        path.to_string_lossy().into_owned(),
-        "-filter_complex".to_owned(),
-        filter.to_owned(),
-        "-frames:v".to_owned(),
-        "1".to_owned(),
-        output_path.to_string_lossy().into_owned(),
-    ];
-    let output = crate::worker::run_scheduled_media_command("ffmpeg", &args, 256 * 1024)?;
-    if output.status != 0 || !output_path.is_file() {
-        let _ = std::fs::remove_file(&output_path);
-        return Err(format!(
-            "Impossible de calculer la forme d’onde : {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+    fn synthetic_video_probe(codec_name: &str, format_name: &str) -> AssetProbe {
+        AssetProbe {
+            streams: vec![AssetProbeStream {
+                codec_type: "video".into(),
+                codec_name: Some(codec_name.into()),
+                tags: None,
+                width: Some(1_080),
+                height: Some(1_920),
+                avg_frame_rate: Some("30000/1001".into()),
+                sample_rate: None,
+            }],
+            format: AssetProbeFormat {
+                format_name: Some(format_name.into()),
+                duration: Some("2.5".into()),
+            },
+        }
     }
-    Ok(output_path.to_string_lossy().into_owned())
-}
 
-pub(super) fn safe_path_component(value: &str) -> Result<String, String> {
-    if value.is_empty()
-        || value.len() > 120
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
-        return Err(
-            "L’identifiant du projet ou du montage ne peut pas former un chemin sûr.".into(),
+    #[test]
+    fn inspected_video_metadata_keeps_rational_fps_and_portrait_dimensions() {
+        let probe = synthetic_video_probe("h264", "mov,mp4,m4a,3gp,3g2,mj2");
+
+        let metadata =
+            composition_asset_metadata_from_probe("mp4", CompositionAssetKind::Video, &probe)
+                .unwrap();
+
+        assert_eq!(metadata.duration_us, 2_500_000);
+        assert_eq!((metadata.width, metadata.height), (1_080, 1_920));
+        assert_eq!((metadata.fps_num, metadata.fps_den), (30_000, 1_001));
+    }
+
+    #[test]
+    fn inspected_video_metadata_rejects_a_codec_the_editor_cannot_transfer() {
+        let probe = synthetic_video_probe("hevc", "mov,mp4,m4a,3gp,3g2,mj2");
+
+        assert!(
+            composition_asset_metadata_from_probe("mp4", CompositionAssetKind::Video, &probe,)
+                .unwrap_err()
+                .contains("H.264")
         );
     }
-    Ok(value.to_owned())
-}
 
-fn parse_ratio(value: Option<&str>) -> Option<(u32, u32)> {
-    let (num, den) = value?.split_once('/')?;
-    Some((num.parse().ok()?, den.parse().ok()?))
+    #[test]
+    fn inspected_image_metadata_reads_dimensions_from_the_file_probe() {
+        let probe = AssetProbe {
+            streams: vec![AssetProbeStream {
+                codec_type: "video".into(),
+                codec_name: Some("png".into()),
+                tags: None,
+                width: Some(7),
+                height: Some(5),
+                avg_frame_rate: None,
+                sample_rate: None,
+            }],
+            format: AssetProbeFormat {
+                format_name: Some("png_pipe".into()),
+                duration: None,
+            },
+        };
+
+        let metadata =
+            composition_asset_metadata_from_probe("png", CompositionAssetKind::Image, &probe)
+                .unwrap();
+
+        assert_eq!((metadata.width, metadata.height), (7, 5));
+        assert_eq!(metadata.duration_us, 1_000_000);
+    }
 }
 
 fn one() -> u32 {

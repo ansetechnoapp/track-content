@@ -1,4 +1,6 @@
+use sha2::{Digest, Sha256};
 use std::{
+    io::Read,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
@@ -7,28 +9,41 @@ use std::{
 
 use super::{
     app_state::{
-        EditingStudioView, ScriptVisualCandidateImportMessage, ScriptVisualFileStatusMessage,
-        ScriptVisualPreviewKey, ScriptVisualPreviewMessage, ScriptVisualPreviewPixels,
-        ScriptVisualTransferActionMessage, ScriptVisualTransferMessage,
-        ScriptVisualTransferTargetKey, ScriptVisualsLoadMessage, ScriptVisualsPanel,
+        EditingStudioView, ScriptVisualCandidateImportMessage, ScriptVisualExternalRevisionMessage,
+        ScriptVisualFileStatusMessage, ScriptVisualPreviewKey, ScriptVisualPreviewMessage,
+        ScriptVisualPreviewPixels, ScriptVisualTransferActionMessage, ScriptVisualTransferMessage,
+        ScriptVisualTransferTargetKey, ScriptVisualsLoadMessage, ScriptVisualsSection,
         ScriptVisualsUiState,
     },
     editing_studio_theme::*,
     egui,
 };
 use crate::editing_studio::{
-    AudioClipKind, Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage,
-    ScriptVisualPlacement, ScriptVisualSource, ScriptVisualToken, ScriptVisualTransferProvenance,
-    ScriptVisualTransferReconciliation, ScriptVisualTransferRequest, ScriptVisualVoiceReference,
-    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis,
-    Workspace as StudioWorkspace, cancel_script_visual_transfer_operation, char_slice, hash_file,
+    AudioClipKind, Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin,
+    ScriptVisualPassage, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
+    ScriptVisualRecommendationRole, ScriptVisualSource, ScriptVisualToken,
+    ScriptVisualTransferProvenance, ScriptVisualTransferReconciliation,
+    ScriptVisualTransferRequest, ScriptVisualVoiceReference, StudioStore, VisualCandidateKind,
+    VisualDecision, VisualTimingBasis, Workspace as StudioWorkspace,
+    cancel_script_visual_transfer_operation, char_slice, hash_file,
     reconcile_script_visual_transfer_operation, resume_script_visual_transfer_operation,
     script_sha256, snap_script_visual_time_to_frame, sync_script_visual_document_with_composition,
     tokenize_script, transfer_script_visual_placement, undo_script_visual_transfer,
 };
 
+#[path = "editing_studio_script_visuals_ui/candidate_video_preview.rs"]
+pub(super) mod candidate_video_preview;
+#[path = "editing_studio_script_visuals_ui/gallery.rs"]
+pub(super) mod gallery;
+#[path = "editing_studio_script_visuals_ui/timeline.rs"]
+pub(super) mod timeline;
+
 const WORDS_PER_PAGE: usize = 90;
 const SCRIPT_PREVIEW_HEIGHT: f32 = 220.0;
+const MAX_LOCAL_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_LOCAL_IMAGE_PIXELS: u64 = 24_000_000;
+const MAX_LOCAL_VIDEO_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_LOCAL_REFERENCE_BYTES: u64 = 32 * 1024 * 1024;
 const MIN_SCRIPT_VISUALS_TIMELINE_ZOOM: f32 = 0.1;
 const MAX_SCRIPT_VISUALS_TIMELINE_PIXELS_PER_SECOND: f32 = 180.0;
 
@@ -103,8 +118,18 @@ fn independent_timeline_end_seconds(
     (end_us as f32 / 1_000_000.0).max(10.0)
 }
 
+fn retained_placement_selection(
+    placements: &[ScriptVisualPlacement],
+    selected_placement_id: Option<&str>,
+) -> Option<String> {
+    placements
+        .iter()
+        .find(|placement| Some(placement.placement_id.as_str()) == selected_placement_id)
+        .map(|placement| placement.placement_id.clone())
+}
+
 #[cfg(test)]
-mod independent_timeline_zoom_tests {
+mod script_visuals_ui_tests {
     use super::*;
 
     #[test]
@@ -173,6 +198,31 @@ mod independent_timeline_zoom_tests {
     }
 
     #[test]
+    fn loading_a_document_does_not_choose_an_implicit_replacement_target() {
+        let placements = [ScriptVisualPlacement {
+            placement_id: "placement-1".into(),
+            candidate_id: "candidate-1".into(),
+            review_state: ScriptVisualPlacementReviewState::Proposed,
+            passage_ids: vec!["passage-1".into()],
+            start_us: 1_000_000,
+            end_us: 2_000_000,
+            timing_basis: VisualTimingBasis::Estimated,
+            source_in_us: 0,
+            timing_needs_review: true,
+        }];
+
+        assert_eq!(retained_placement_selection(&placements, None), None);
+        assert_eq!(
+            retained_placement_selection(&placements, Some("placement-1")),
+            Some("placement-1".into())
+        );
+        assert_eq!(
+            retained_placement_selection(&placements, Some("removed")),
+            None
+        );
+    }
+
+    #[test]
     fn candidate_import_result_requires_the_current_project_and_generation() {
         assert!(candidate_import_result_is_current(
             "project-a",
@@ -206,6 +256,31 @@ mod independent_timeline_zoom_tests {
         .expect("cancellation should stop candidate inspection");
         assert!(error.contains("annulée"));
     }
+
+    #[test]
+    fn local_image_import_stores_its_dimensions_and_hash() {
+        let path = std::env::temp_dir().join(format!(
+            "track-content-script-visual-image-{}.png",
+            uuid::Uuid::new_v4()
+        ));
+        let image = image::RgbaImage::from_pixel(7, 5, image::Rgba([12, 34, 56, 255]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&path, encoded.into_inner()).unwrap();
+
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let candidate = build_local_candidate_cancellable(&path, Vec::new(), &cancelled).unwrap();
+
+        assert_eq!(candidate.media_width, 7);
+        assert_eq!(candidate.media_height, 5);
+        assert_eq!(
+            candidate.media_sha256,
+            crate::editing_studio::hash_file(&path).unwrap()
+        );
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 pub(super) fn script_visuals_ui(
@@ -213,7 +288,7 @@ pub(super) fn script_visuals_ui(
     ctx: &egui::Context,
     workspace: &StudioWorkspace,
     editor_ui: &mut super::app_state::EditingStudioUiState,
-    sites_workspace: &mut crate::sites::Workspace,
+    _sites_workspace: &mut crate::sites::Workspace,
     project_title: &str,
 ) {
     let project_id = workspace.project_id.clone();
@@ -249,6 +324,8 @@ pub(super) fn script_visuals_ui(
         poll_io(&project_id, state, ctx);
         poll_candidate_file_status(state, ctx);
         poll_candidate_preview(state, ctx);
+        poll_external_document_identity(&project_id, state, ctx);
+        advance_batch_transfer(&project_id, state, ctx);
 
         // Auto-hydrate from composition if document is none or empty but composition has script or passages
         if state.loaded {
@@ -340,53 +417,120 @@ pub(super) fn script_visuals_ui(
 
     render_pending_transfer_recovery(ui, state, view, pending_open_composition_id, ctx);
 
-    let compact = ui.available_width() < 1000.0;
     let busy = state.save_rx.is_some()
         || state.candidate_import_rx.is_some()
         || state.transfer_rx.is_some()
         || state.transfer_action_rx.is_some()
-        || state.file_picker_rx.is_some();
+        || state.file_picker_rx.is_some()
+        || state.batch_transfer_running;
     let transfer_pins_document = has_prepared_transfer_operation(state)
         || has_reconcile_transfer_operation(state)
         || state.transfer_journal_refresh_required;
-    ui.add_enabled_ui(!busy && !transfer_pins_document, |ui| {
-        if compact {
-            ui.horizontal_wrapped(|ui| {
-                for (tab, label) in [
-                    (ScriptVisualsPanel::Script, "1 · Script & Passages"),
-                    (ScriptVisualsPanel::Research, "2 · Recherche & Aperçu"),
-                    (ScriptVisualsPanel::Timeline, "3 · Timeline & Transfert"),
-                ] {
-                    if ui
-                        .selectable_label(state.panel.unwrap_or(tab) == tab, label)
-                        .clicked()
-                    {
-                        state.panel = Some(tab);
-                    }
-                }
-            });
-            match state.panel.unwrap_or(ScriptVisualsPanel::Script) {
-                ScriptVisualsPanel::Script => {
-                    render_script_panel(ui, state, view);
-                    render_compact_timeline_overview(ui, state);
-                }
-                ScriptVisualsPanel::Research => {
-                    render_research_panel(ui, state, sites_workspace, ctx);
-                    render_compact_timeline_overview(ui, state);
-                }
-                ScriptVisualsPanel::Timeline => {
-                    render_timeline_and_transfer(ui, state, view, pending_open_composition_id, ctx)
-                }
+    render_external_revision_conflict(ui, state, &project_id, ctx);
+    ui.horizontal_wrapped(|ui| {
+        for (section, label) in [
+            (ScriptVisualsSection::Visuals, "Visuels"),
+            (ScriptVisualsSection::ScriptPassages, "Script & Passages"),
+        ] {
+            if ui
+                .selectable_label(state.section == section, label)
+                .clicked()
+            {
+                state.section = section;
             }
-        } else {
-            render_workbench_3columns(
-                ui,
-                state,
-                sites_workspace,
-                view,
-                pending_open_composition_id,
-                ctx,
+        }
+        ui.label(
+            egui::RichText::new(format!(
+                "{} propositions · {} placements · {} à illustrer",
+                state
+                    .document
+                    .as_ref()
+                    .map_or(0, |document| document.candidates.len()),
+                state
+                    .document
+                    .as_ref()
+                    .map_or(0, |document| document.placements.len()),
+                state.document.as_ref().map_or(0, |document| {
+                    document
+                        .passages
+                        .iter()
+                        .filter(|passage| passage.start_us.is_some())
+                        .filter(|passage| {
+                            !document.placements.iter().any(|placement| {
+                                placement.review_state != ScriptVisualPlacementReviewState::Reserved
+                                    && placement.passage_ids.contains(&passage.passage_id)
+                            })
+                        })
+                        .count()
+                })
+            ))
+            .small()
+            .color(TEXT_MUTED),
+        );
+    });
+    ui.add_enabled_ui(!busy && !transfer_pins_document, |ui| {
+        let section_height = (ui.available_height() - 214.0).max(220.0);
+        let available_width = ui.available_width();
+        if state.section == ScriptVisualsSection::ScriptPassages {
+            ui.allocate_ui_with_layout(
+                egui::vec2(available_width, section_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| render_script_panel(ui, state, view),
             );
+        // The three-column gallery needs about 1,200 px; keep the inspector
+        // stacked until both it and the 314 px inspector can fit without overflow.
+        } else if available_width < 1_600.0 {
+            let inspector_height = ((section_height - 8.0) * 0.42).clamp(96.0, 220.0);
+            let gallery_height = (section_height - inspector_height - 8.0).max(112.0);
+            ui.vertical(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(available_width, gallery_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| render_gallery_panel(ui, state, &project_id, ctx),
+                );
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(available_width, inspector_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        render_narrative_inspector(
+                            ui,
+                            state,
+                            view,
+                            pending_open_composition_id,
+                            ctx,
+                        )
+                    },
+                );
+            });
+        } else {
+            let inspector_width = 314.0_f32.min(available_width * 0.42);
+            let gallery_width = (available_width - inspector_width - 12.0).max(280.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(gallery_width, section_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| render_gallery_panel(ui, state, &project_id, ctx),
+                );
+                ui.separator();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(inspector_width, section_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        render_narrative_inspector(
+                            ui,
+                            state,
+                            view,
+                            pending_open_composition_id,
+                            ctx,
+                        )
+                    },
+                );
+            });
+        }
+        if let Some(mut document) = state.document.take() {
+            timeline::render(ui, state, &mut document, ctx);
+            state.document = Some(document);
         }
     });
     if state.dirty
@@ -412,9 +556,603 @@ fn empty_project_ui(ui: &mut egui::Ui) {
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .inner_margin(egui::Margin::same(24))
         .show(ui, |ui| {
-            ui.heading("Visuels du script");
+            ui.heading("Visuels");
             ui.label("Sélectionne un projet pour créer son document de recherche visuelle.");
         });
+}
+
+fn render_gallery_panel(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    project_id: &str,
+    ctx: &egui::Context,
+) {
+    let Some(mut document) = state.document.take() else {
+        return;
+    };
+    egui::Frame::group(ui.style())
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            gallery::render(ui, state, &mut document, project_id, ctx)
+        });
+    state.document = Some(document);
+}
+
+fn render_narrative_inspector(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    view: &mut EditingStudioView,
+    pending_open_composition_id: &mut Option<String>,
+    ctx: &egui::Context,
+) {
+    let Some(mut document) = state.document.take() else {
+        return;
+    };
+    egui::Frame::group(ui.style())
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, SEPARATOR))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("script-visuals-narrative-inspector")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let placement = state
+                        .selected_placement_id
+                        .as_deref()
+                        .and_then(|selected| {
+                            document
+                                .placements
+                                .iter()
+                                .find(|placement| placement.placement_id == selected)
+                        })
+                        .cloned();
+                    if let Some(placement) = placement.as_ref() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.heading("Inspecteur narratif");
+                            let state_label = match placement.review_state {
+                                ScriptVisualPlacementReviewState::Proposed => "À valider",
+                                ScriptVisualPlacementReviewState::Approved => "Plan validé",
+                                ScriptVisualPlacementReviewState::Reserved => "En réserve",
+                            };
+                            ui.label(egui::RichText::new(state_label).small().color(ACCENT));
+                        });
+                        if let Some(candidate_id) = state.selected_candidate_id.as_deref()
+                            && candidate_id != placement.candidate_id
+                        {
+                            let target_title = document
+                                .candidate(&placement.candidate_id)
+                                .map_or("Visuel actuel", |candidate| candidate.title.as_str());
+                            let replacement_title = document
+                                .candidate(candidate_id)
+                                .map_or("sélection", |candidate| candidate.title.as_str());
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Cible du remplacement · {target_title} → {replacement_title}"
+                                ))
+                                .small()
+                                .color(ACCENT),
+                            );
+                        }
+                        ui.label(format!(
+                            "Plan · {:.3}–{:.3} s · {}",
+                            placement.start_us as f64 / 1_000_000.0,
+                            placement.end_us as f64 / 1_000_000.0,
+                            placement.timing_basis.label(),
+                        ));
+                        if placement.timing_needs_review {
+                            ui.colored_label(WARNING, "Minutage à vérifier avant validation ou transfert.");
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if placement.review_state != ScriptVisualPlacementReviewState::Approved
+                                && ui.button("Valider ce plan").clicked()
+                            {
+                                if let Some(current) = document
+                                    .placements
+                                    .iter_mut()
+                                    .find(|current| current.placement_id == placement.placement_id)
+                                {
+                                    current.review_state = ScriptVisualPlacementReviewState::Approved;
+                                    mark_dirty(state);
+                                }
+                            }
+                            if placement.review_state != ScriptVisualPlacementReviewState::Reserved
+                                && ui.button("Réserver").clicked()
+                            {
+                                if let Some(current) = document
+                                    .placements
+                                    .iter_mut()
+                                    .find(|current| current.placement_id == placement.placement_id)
+                                {
+                                    current.review_state = ScriptVisualPlacementReviewState::Reserved;
+                                    mark_dirty(state);
+                                }
+                            }
+                            if placement.review_state == ScriptVisualPlacementReviewState::Reserved
+                                && ui.button("Remettre dans les plans actifs").clicked()
+                            {
+                                if let Some(current) = document
+                                    .placements
+                                    .iter_mut()
+                                    .find(|current| current.placement_id == placement.placement_id)
+                                {
+                                    current.review_state = ScriptVisualPlacementReviewState::Proposed;
+                                    mark_dirty(state);
+                                }
+                            }
+                            if let Some(candidate_id) = state.selected_candidate_id.clone()
+                                && candidate_id != placement.candidate_id
+                                && ui.button("Remplacer avec la sélection").clicked()
+                            {
+                                timeline::replace_placement_candidate(
+                                    &mut document,
+                                    state,
+                                    &placement.placement_id,
+                                    &candidate_id,
+                                );
+                            }
+                        });
+                        if let Some(passage) = placement
+                            .passage_ids
+                            .first()
+                            .and_then(|passage_id| document.passage(passage_id))
+                        {
+                            render_inspector_passage(ui, passage, state.timeline_playhead_us);
+                        }
+                    } else {
+                        ui.heading("Inspecteur narratif");
+                        if let Some(candidate) = state
+                            .selected_candidate_id
+                            .as_deref()
+                            .and_then(|id| document.candidate(id))
+                        {
+                            if let Some(passage) = candidate
+                                .passage_ids
+                                .first()
+                                .and_then(|passage_id| document.passage(passage_id))
+                            {
+                                render_inspector_passage(ui, passage, state.timeline_playhead_us);
+                            }
+                            if !candidate.rationale.as_deref().unwrap_or_default().trim().is_empty() {
+                                ui.label(egui::RichText::new("Pourquoi ce visuel").strong());
+                                ui.label(candidate.rationale.as_deref().unwrap_or_default());
+                            }
+                            let candidate_id = candidate.candidate_id.clone();
+                            let candidate_passage_id = candidate.passage_ids.first().cloned();
+                            let timed_passage = candidate
+                                .passage_ids
+                                .first()
+                                .and_then(|id| document.passage(id))
+                                .and_then(|passage| Some((passage.start_us?, passage.end_us?)));
+                            if let Some((start, end)) = timed_passage
+                                && ui.button("Créer un plan depuis ce passage").clicked()
+                            {
+                                let Some(passage_id) = candidate_passage_id else {
+                                    return;
+                                };
+                                timeline::add_candidate_to_passage(
+                                    &mut document,
+                                    state,
+                                    &candidate_id,
+                                    &passage_id,
+                                    start,
+                                    end,
+                                );
+                            }
+                        } else {
+                            ui.label("Sélectionne un visuel pour lire son passage, sa source et son rôle.");
+                        }
+                    }
+
+                    if state.selected_candidate_id.is_some() {
+                        render_candidate_inspector(ui, state, &mut document, ctx);
+                    }
+                    render_placement_and_transfer(
+                        ui,
+                        state,
+                        &mut document,
+                        view,
+                        pending_open_composition_id,
+                        ctx,
+                    );
+                });
+        });
+    state.document = Some(document);
+}
+
+fn render_inspector_passage(ui: &mut egui::Ui, passage: &ScriptVisualPassage, playhead_us: i64) {
+    ui.label(egui::RichText::new("Passage lié").strong());
+    ui.label(
+        egui::RichText::new(format!(
+            "{} · {}–{} · {}",
+            passage
+                .timing_basis
+                .map_or("temps inconnus", VisualTimingBasis::label),
+            passage.start_us.map_or_else(
+                || "—".into(),
+                |value| format!("{:.3} s", value as f64 / 1_000_000.0)
+            ),
+            passage.end_us.map_or_else(
+                || "—".into(),
+                |value| format!("{:.3} s", value as f64 / 1_000_000.0)
+            ),
+            if passage.timing_needs_review
+                || passage.timing_basis == Some(VisualTimingBasis::Estimated)
+            {
+                "à vérifier"
+            } else {
+                "confirmé"
+            },
+        ))
+        .small()
+        .color(
+            if passage.timing_needs_review
+                || passage.timing_basis == Some(VisualTimingBasis::Estimated)
+            {
+                WARNING
+            } else {
+                TEXT_MUTED
+            },
+        ),
+    );
+    if !passage.meaning.trim().is_empty() {
+        ui.label(egui::RichText::new("Sens éditorial").strong());
+        ui.label(&passage.meaning);
+    }
+    if !passage.intent.trim().is_empty() {
+        ui.label(egui::RichText::new("Intention").strong());
+        ui.label(&passage.intent);
+    }
+    let chars = passage.text.chars().collect::<Vec<_>>();
+    ui.horizontal_wrapped(|ui| {
+        let mut cursor = 0usize;
+        for cue in &passage.word_cues {
+            let start = cue
+                .start_char
+                .saturating_sub(passage.start_char)
+                .min(chars.len());
+            let end = cue
+                .end_char
+                .saturating_sub(passage.start_char)
+                .min(chars.len());
+            if cursor < start {
+                ui.label(chars[cursor..start].iter().collect::<String>());
+            }
+            let timed = cue
+                .start_us
+                .zip(cue.end_us)
+                .is_some_and(|(start_us, end_us)| {
+                    !passage.needs_review
+                        && !passage.timing_needs_review
+                        && start_us >= passage.start_us.unwrap_or(0)
+                        && end_us <= passage.end_us.unwrap_or(i64::MAX)
+                });
+            let active = timed
+                && cue
+                    .start_us
+                    .zip(cue.end_us)
+                    .is_some_and(|(start_us, end_us)| (start_us..end_us).contains(&playhead_us));
+            ui.label(
+                egui::RichText::new(chars[start..end].iter().collect::<String>())
+                    .strong()
+                    .background_color(if active {
+                        egui::Color32::from_rgb(173, 125, 35)
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .color(if active {
+                        egui::Color32::WHITE
+                    } else if cue.key {
+                        ACCENT
+                    } else {
+                        ui.visuals().text_color()
+                    }),
+            );
+            cursor = end.max(cursor);
+        }
+        if cursor < chars.len() {
+            ui.label(chars[cursor..].iter().collect::<String>());
+        }
+    });
+}
+
+pub(super) fn render_global_transfer_controls(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    document: &ScriptVisualDocument,
+    ctx: &egui::Context,
+) {
+    if state.batch_transfer_running {
+        let completed = state
+            .batch_transfer_total
+            .saturating_sub(state.batch_transfer_queue.len())
+            .saturating_sub(usize::from(state.batch_transfer_current.is_some()));
+        ui.label(
+            egui::RichText::new(format!(
+                "Transferts séquentiels · {completed}/{} · {} échec(s)",
+                state.batch_transfer_total,
+                state.batch_transfer_failures.len()
+            ))
+            .small()
+            .color(ACCENT),
+        );
+        return;
+    }
+    if !state.batch_transfer_failures.is_empty() {
+        ui.collapsing(
+            format!(
+                "{} échec(s) du dernier transfert global",
+                state.batch_transfer_failures.len()
+            ),
+            |ui| {
+                for (placement_id, error) in &state.batch_transfer_failures {
+                    ui.colored_label(
+                        WARNING,
+                        format!("{} · {error}", &placement_id[..8.min(placement_id.len())]),
+                    );
+                }
+            },
+        );
+    }
+    let eligible = eligible_batch_transfer_ids(state, document);
+    if eligible.is_empty() {
+        ui.label(
+            egui::RichText::new("0 plan validé éligible")
+                .small()
+                .color(TEXT_MUTED),
+        );
+        return;
+    }
+    ui.checkbox(
+        &mut state.batch_transfer_mapping_confirmed,
+        "Reprendre ces bornes dans le montage cible",
+    );
+    if ui
+        .add_enabled(
+            state.batch_transfer_mapping_confirmed
+                && !state.dirty
+                && state.transfer_rx.is_none()
+                && !state.loading
+                && !state.transfer_journal_refresh_required,
+            egui::Button::new(format!("Tout transférer · {}", eligible.len())),
+        )
+        .clicked()
+    {
+        state.batch_transfer_queue = eligible.into();
+        state.batch_transfer_total = state.batch_transfer_queue.len();
+        state.batch_transfer_failures.clear();
+        state.batch_transfer_current = None;
+        state.batch_transfer_running = true;
+        state.batch_transfer_mapping_confirmed = false;
+        state.notice = Some(
+            "Les plans validés seront transférés un par un; chaque reçu ou échec restera visible."
+                .into(),
+        );
+        advance_batch_transfer(&document.project_id, state, ctx);
+    }
+}
+
+fn eligible_batch_transfer_ids(
+    state: &ScriptVisualsUiState,
+    document: &ScriptVisualDocument,
+) -> Vec<String> {
+    if state.dirty
+        || state.transfer_rx.is_some()
+        || state.transfer_action_rx.is_some()
+        || state.loading
+        || state.transfer_journal_refresh_required
+        || has_prepared_transfer_operation(state)
+        || has_reconcile_transfer_operation(state)
+    {
+        return Vec::new();
+    }
+    let Some(composition) = state
+        .compositions
+        .iter()
+        .find(|composition| composition.composition_id == state.destination_composition_id)
+    else {
+        return Vec::new();
+    };
+    if !composition
+        .tracks
+        .iter()
+        .any(|track| track.track_id == state.destination_track_id && track.visible && !track.locked)
+    {
+        return Vec::new();
+    }
+    document
+        .placements
+        .iter()
+        .filter(|placement| placement.review_state == ScriptVisualPlacementReviewState::Approved)
+        .filter(|placement| {
+            receipt_for_placement(state, &placement.placement_id).is_none()
+                && operation_for_placement(state, &placement.placement_id).is_none()
+                && !placement.timing_needs_review
+                && !placement_has_stale_voice_timing(document, placement, &state.compositions)
+                && !placement.passage_ids.iter().any(|id| {
+                    document.passage(id).is_some_and(|passage| {
+                        passage.needs_review
+                            || passage.timing_needs_review
+                            || passage.decision != VisualDecision::Unresolved
+                    })
+                })
+                && document
+                    .candidate(&placement.candidate_id)
+                    .is_some_and(|candidate| {
+                        candidate.kind.can_transfer()
+                            && candidate.rights_declared()
+                            && candidate.media_is_fingerprintable()
+                            && (candidate.kind != VisualCandidateKind::Video
+                                || candidate.media_duration_us
+                                    >= placement
+                                        .source_in_us
+                                        .saturating_add(placement.end_us - placement.start_us))
+                    })
+        })
+        .map(|placement| placement.placement_id.clone())
+        .collect()
+}
+
+fn advance_batch_transfer(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Context) {
+    if !state.batch_transfer_running
+        || state.batch_transfer_current.is_some()
+        || state.transfer_rx.is_some()
+        || state.transfer_action_rx.is_some()
+        || state.loading
+        || state.transfer_journal_refresh_required
+    {
+        return;
+    }
+    let Some(placement_id) = state.batch_transfer_queue.pop_front() else {
+        state.batch_transfer_running = false;
+        state.batch_transfer_mapping_confirmed = false;
+        let succeeded = state
+            .batch_transfer_total
+            .saturating_sub(state.batch_transfer_failures.len());
+        state.notice = Some(format!(
+            "Transfert global terminé · {succeeded}/{} plan(s) confirmé(s) · {} échec(s). Les reçus restent associés à leurs placements.",
+            state.batch_transfer_total,
+            state.batch_transfer_failures.len()
+        ));
+        return;
+    };
+    state.batch_transfer_current = Some(placement_id.clone());
+    let request = state
+        .document
+        .as_ref()
+        .ok_or_else(|| "Le document Visuels a disparu.".to_owned())
+        .and_then(|document| batch_transfer_request(project_id, state, document, &placement_id));
+    match request {
+        Ok(request) => {
+            start_transfer(request, state, ctx);
+            if state.transfer_rx.is_none() {
+                let error = state
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Le worker de transfert n’a pas démarré.".into());
+                state.batch_transfer_failures.push((placement_id, error));
+                state.batch_transfer_current = None;
+            }
+        }
+        Err(error) => {
+            state.batch_transfer_failures.push((placement_id, error));
+            state.batch_transfer_current = None;
+        }
+    }
+}
+
+fn batch_transfer_request(
+    project_id: &str,
+    state: &ScriptVisualsUiState,
+    document: &ScriptVisualDocument,
+    placement_id: &str,
+) -> Result<ScriptVisualTransferRequest, String> {
+    if document.project_id != project_id {
+        return Err("Le document Visuels ne correspond plus au projet actif.".into());
+    }
+    let placement = document
+        .placements
+        .iter()
+        .find(|placement| placement.placement_id == placement_id)
+        .ok_or_else(|| "Le placement a changé depuis le début du transfert global.".to_owned())?;
+    if placement.review_state != ScriptVisualPlacementReviewState::Approved {
+        return Err("Le placement n’est pas approuvé.".into());
+    }
+    let candidate = document
+        .candidate(&placement.candidate_id)
+        .ok_or_else(|| "Le candidat du placement est absent.".to_owned())?;
+    if !candidate.kind.can_transfer()
+        || !candidate.rights_declared()
+        || !candidate.media_is_fingerprintable()
+    {
+        return Err(
+            "Le type, les droits ou la source locale ne permettent pas le transfert.".into(),
+        );
+    }
+    if placement.timing_needs_review
+        || placement_has_stale_voice_timing(document, placement, &state.compositions)
+        || placement.passage_ids.iter().any(|id| {
+            document.passage(id).is_some_and(|passage| {
+                passage.needs_review
+                    || passage.timing_needs_review
+                    || passage.decision != VisualDecision::Unresolved
+            })
+        })
+    {
+        return Err("Le minutage ou le passage associé doit être revu avant le transfert.".into());
+    }
+    if receipt_for_placement(state, placement_id).is_some()
+        || operation_for_placement(state, placement_id).is_some()
+    {
+        return Err("Ce placement possède déjà un reçu ou une opération en cours.".into());
+    }
+    let composition = state
+        .compositions
+        .iter()
+        .find(|composition| composition.composition_id == state.destination_composition_id)
+        .ok_or_else(|| "Choisis un montage de destination avant le transfert global.".to_owned())?;
+    let track = composition
+        .tracks
+        .iter()
+        .find(|track| {
+            track.track_id == state.destination_track_id && track.visible && !track.locked
+        })
+        .ok_or_else(|| "La piste de destination doit être visible et déverrouillée.".to_owned())?;
+    let target_fps =
+        crate::editing_studio::composition_frame_rate(composition.fps_num, composition.fps_den);
+    let source_fps = crate::editing_studio::composition_frame_rate(
+        candidate.media_fps_num,
+        candidate.media_fps_den,
+    );
+    let target_start =
+        snap_script_visual_time_to_frame(placement.start_us, target_fps.0, target_fps.1);
+    let target_end = snap_script_visual_time_to_frame(placement.end_us, target_fps.0, target_fps.1);
+    let target_source_in = if candidate.kind == VisualCandidateKind::Video {
+        snap_script_visual_time_to_frame(placement.source_in_us, source_fps.0, source_fps.1)
+    } else {
+        0
+    };
+    if target_start < 0 || target_end <= target_start {
+        return Err(
+            "La plage de transfert devient invalide après calage à la cadence du montage.".into(),
+        );
+    }
+    if candidate.kind == VisualCandidateKind::Video
+        && target_source_in
+            .checked_add(target_end - target_start)
+            .map_or(true, |end| end > candidate.media_duration_us)
+    {
+        return Err("La plage dépasse la durée disponible dans la vidéo source.".into());
+    }
+    if candidate.kind == VisualCandidateKind::Video
+        && composition.video_clips.iter().any(|clip| {
+            clip.track_id == track.track_id
+                && target_start < clip.start_us.saturating_add(clip.duration_us)
+                && clip.start_us < target_end
+        })
+    {
+        return Err("Un clip occupe déjà cette plage sur la piste vidéo choisie.".into());
+    }
+    Ok(ScriptVisualTransferRequest {
+        project_id: document.project_id.clone(),
+        document_id: document.document_id.clone(),
+        document_revision: document.revision,
+        placement_id: placement.placement_id.clone(),
+        candidate_id: candidate.candidate_id.clone(),
+        source_sha256: candidate.media_sha256.clone(),
+        placement_start_us: placement.start_us,
+        placement_end_us: placement.end_us,
+        source_in_us: placement.source_in_us,
+        target_start_us: target_start,
+        target_end_us: target_end,
+        target_source_in_us: target_source_in,
+        timing_basis: placement.timing_basis,
+        composition_id: composition.composition_id.clone(),
+        composition_revision: composition.revision,
+        track_id: track.track_id.clone(),
+    })
 }
 
 fn render_empty_independent_timeline(ui: &mut egui::Ui) {
@@ -546,7 +1284,7 @@ fn render_header(
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
-                    ui.heading(egui::RichText::new("Visuels du script").color(TEXT));
+                    ui.heading(egui::RichText::new("Visuels").color(TEXT));
                     ui.label(
                         egui::RichText::new(format!(
                             "{project_title} · recherche, correspondance et synchronisation"
@@ -662,7 +1400,7 @@ fn render_first_document_ui(
         .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
         .show(ui, |ui| {
             ui.heading(
-                egui::RichText::new("Visuels du script — Bac à sable de recherche & synchronisation")
+                    egui::RichText::new("Visuels — Recherche et arbitrage éditorial")
                     .color(TEXT)
                     .strong(),
             );
@@ -715,6 +1453,10 @@ fn render_first_document_ui(
                     .inner_margin(egui::Margin::same(16))
                     .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                     .show(ui, |ui| {
+                        // `show` inherits the surrounding `horizontal_top`
+                        // layout. Reset each card so its copy and action stay
+                        // stacked inside the visible card bounds.
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_width(card_w);
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Option A").color(ACCENT).small().strong());
@@ -739,6 +1481,7 @@ fn render_first_document_ui(
                             start_save(project_id, state, ctx);
                         }
                     });
+                    });
 
                 ui.add_space(12.0);
 
@@ -749,6 +1492,7 @@ fn render_first_document_ui(
                     .inner_margin(egui::Margin::same(16))
                     .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
                     .show(ui, |ui| {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_width(card_w);
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Option B").color(ACCENT).small().strong());
@@ -843,6 +1587,7 @@ fn render_first_document_ui(
                                 }
                             }
                         }
+                    });
                     });
             });
 
@@ -1344,6 +2089,8 @@ fn passage_from_word_range(
             start_char: token.start_char,
             end_char: token.end_char,
             text: token.text.clone(),
+            start_us: None,
+            end_us: None,
             key: false,
         })
         .collect();
@@ -1769,6 +2516,10 @@ fn render_research_panel(
                         kind: state.candidate_kind,
                         title: std::mem::take(&mut state.candidate_title),
                         description: std::mem::take(&mut state.candidate_description),
+                        rationale: None,
+                        origin: ScriptVisualOrigin::default(),
+                        recommendation_role: ScriptVisualRecommendationRole::default(),
+                        display_duration_us: None,
                         query: std::mem::take(&mut state.candidate_query),
                         source_url: std::mem::take(&mut state.candidate_source_url),
                         provider: std::mem::take(&mut state.candidate_provider),
@@ -1916,6 +2667,54 @@ fn render_candidate_inspector(
         }
     });
     {
+        let candidate = &document.candidates[index];
+        let origin = match candidate.origin {
+            ScriptVisualOrigin::Agent => "Agent",
+            ScriptVisualOrigin::UserSubmitted => "Soumis par vous",
+            ScriptVisualOrigin::Unknown => "Origine inconnue",
+        };
+        let role = match candidate.recommendation_role {
+            ScriptVisualRecommendationRole::Recommended => "Recommandé",
+            ScriptVisualRecommendationRole::Alternative => "Alternative",
+            ScriptVisualRecommendationRole::Unspecified => "Rôle non spécifié",
+        };
+        ui.label(
+            egui::RichText::new(format!("{origin} · {role}"))
+                .small()
+                .color(ACCENT),
+        );
+        if let Some(duration) = candidate.display_duration_us {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Durée suggérée · {:.3} s",
+                    duration as f64 / 1_000_000.0
+                ))
+                .small()
+                .color(TEXT_MUTED),
+            );
+        }
+        if let Some(rationale) = candidate
+            .rationale
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            ui.label(egui::RichText::new("Pourquoi ce visuel").strong());
+            ui.label(rationale);
+        }
+        if !candidate.source_url.trim().is_empty() {
+            ui.label(
+                egui::RichText::new(format!("Source · {}", candidate.source_url))
+                    .small()
+                    .color(TEXT_MUTED),
+            );
+        }
+    }
+    if document.candidates[index].kind == VisualCandidateKind::Video {
+        candidate_video_preview::render(ui, state, &document.candidates[index], ctx);
+    } else {
+        render_candidate_media_preview(ui, state, &document.candidates[index], !locked, ctx);
+    }
+    {
         let candidate = &mut document.candidates[index];
         ui.add_enabled_ui(!locked, |ui| {
             ui.label("Titre du candidat");
@@ -2036,7 +2835,6 @@ fn render_candidate_inspector(
         !locked,
         "script-visual-candidate-passage-links",
     );
-    render_candidate_media_preview(ui, state, &document.candidates[index], !locked, ctx);
     ui.label(egui::RichText::new("La déclaration est enregistrée comme décision utilisateur; elle ne certifie pas juridiquement la licence.").small().color(TEXT_MUTED));
     let can_remove = !locked
         && !document
@@ -2411,8 +3209,6 @@ fn decode_candidate_preview(
     key: &ScriptVisualPreviewKey,
     kind: VisualCandidateKind,
 ) -> Result<ScriptVisualPreviewPixels, String> {
-    const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-    const MAX_IMAGE_PIXELS: u64 = 24_000_000;
     const MAX_VIDEO_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
     let path = Path::new(&key.media_path);
     let metadata = std::fs::metadata(path)
@@ -2420,7 +3216,7 @@ fn decode_candidate_preview(
     if !metadata.is_file() {
         return Err("Le chemin du média ne désigne pas un fichier.".into());
     }
-    if kind == VisualCandidateKind::Image && metadata.len() > MAX_IMAGE_BYTES {
+    if kind == VisualCandidateKind::Image && metadata.len() > MAX_LOCAL_IMAGE_BYTES {
         return Err("L’image dépasse la limite d’aperçu de 32 Mio.".into());
     }
     if !hash_file(path)?.eq_ignore_ascii_case(&key.media_sha256) {
@@ -2434,7 +3230,9 @@ fn decode_candidate_preview(
                 .map_err(|error| format!("Impossible d’ouvrir l’image : {error}"))?
                 .into_dimensions()
                 .map_err(|error| format!("Les dimensions de l’image sont illisibles : {error}"))?;
-            if u64::from(dimensions.0).saturating_mul(u64::from(dimensions.1)) > MAX_IMAGE_PIXELS {
+            if u64::from(dimensions.0).saturating_mul(u64::from(dimensions.1))
+                > MAX_LOCAL_IMAGE_PIXELS
+            {
                 return Err("L’image dépasse la limite d’aperçu de 24 millions de pixels.".into());
             }
             std::fs::read(path).map_err(|error| format!("Impossible de lire l’image : {error}"))?
@@ -3261,6 +4059,10 @@ fn render_col2_research_preview(
                                     kind: VisualCandidateKind::Idea,
                                     title: if state.candidate_title.trim().is_empty() { "Nouvelle idée".into() } else { std::mem::take(&mut state.candidate_title) },
                                     description: std::mem::take(&mut state.candidate_description),
+                                    rationale: None,
+                                    origin: ScriptVisualOrigin::default(),
+                                    recommendation_role: ScriptVisualRecommendationRole::default(),
+                                    display_duration_us: None,
                                     query: std::mem::take(&mut state.candidate_query),
                                     source_url: std::mem::take(&mut state.candidate_source_url),
                                     provider: std::mem::take(&mut state.candidate_provider),
@@ -3413,6 +4215,7 @@ fn render_col3_inspector_transfer(
                                     let placement = ScriptVisualPlacement {
                                         placement_id: uuid::Uuid::new_v4().to_string(),
                                         candidate_id: candidate.candidate_id.clone(),
+                                        review_state: ScriptVisualPlacementReviewState::default(),
                                         passage_ids: candidate.passage_ids.clone(),
                                         start_us: (state.placement_start_seconds * 1_000_000.0).round() as i64,
                                         end_us: (state.placement_end_seconds * 1_000_000.0).round() as i64,
@@ -3783,6 +4586,7 @@ fn render_placement_and_transfer(
                         let placement = ScriptVisualPlacement {
                             placement_id: uuid::Uuid::new_v4().to_string(),
                             candidate_id,
+                            review_state: ScriptVisualPlacementReviewState::default(),
                             passage_ids,
                             start_us: (state.placement_start_seconds * 1_000_000.0).round() as i64,
                             end_us: (state.placement_end_seconds * 1_000_000.0).round() as i64,
@@ -4389,6 +5193,12 @@ fn render_selected_placement(
     if linked_passage_needs_review {
         ui.colored_label(ERROR, "Un passage lié a changé ou porte une décision explicite. Mets-le à jour avant le transfert.");
     }
+    if placement.review_state != ScriptVisualPlacementReviewState::Approved {
+        ui.colored_label(
+            WARNING,
+            "Valide ce plan dans l’inspecteur narratif avant de le transférer.",
+        );
+    }
     if let Some(receipt) = receipt.as_ref() {
         let reconciliation = transfer_receipt_state(receipt, &state.compositions);
         ui.horizontal_wrapped(|ui| {
@@ -4762,6 +5572,7 @@ fn render_selected_placement(
         && operation.is_none()
         && placement_receipts.len() <= 1
         && candidate.rights_declared()
+        && placement.review_state == ScriptVisualPlacementReviewState::Approved
         && state.transfer_target_mapping_confirmed
         && target.is_some()
         && track_valid
@@ -5361,6 +6172,7 @@ fn busy_state(state: &ScriptVisualsUiState) -> bool {
         || state.transfer_rx.is_some()
         || state.transfer_action_rx.is_some()
         || state.file_picker_rx.is_some()
+        || state.batch_transfer_running
 }
 
 fn refresh_word_cache(state: &mut ScriptVisualsUiState, script: &str) {
@@ -5457,6 +6269,136 @@ fn mark_dirty(state: &mut ScriptVisualsUiState) {
     state.dirty = true;
     state.error = None;
     state.save_due = Some(Instant::now() + Duration::from_millis(900));
+}
+
+fn poll_external_document_identity(
+    project_id: &str,
+    state: &mut ScriptVisualsUiState,
+    ctx: &egui::Context,
+) {
+    if let Some(result) = poll_receiver(&state.external_revision_rx) {
+        state.external_revision_rx = None;
+        match result {
+            Ok(message)
+                if message.project_id == project_id
+                    && message.generation == state.external_revision_generation
+                    && state.loaded =>
+            {
+                match message.identity {
+                    Ok(identity) if identity != state.observed_document_identity => {
+                        state.observed_document_identity = identity;
+                        if state.dirty
+                            || busy_state(state)
+                            || state.loading
+                            || state.timeline_drag.is_some()
+                            || state.dragging_candidate_id.is_some()
+                            || state.candidate_video_preview.is_active()
+                            || ctx.wants_keyboard_input()
+                        {
+                            state.external_revision_pending = true;
+                        } else {
+                            state.external_revision_pending = false;
+                            state.external_revision_generation =
+                                state.external_revision_generation.wrapping_add(1);
+                            state.loaded = false;
+                            state.notice = Some(
+                                "Une nouvelle révision Visuels a été détectée; rechargement…"
+                                    .into(),
+                            );
+                            start_load(project_id, state, ctx);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        state.notice = Some(format!(
+                            "Vérification de la révision externe indisponible : {error}"
+                        ));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                state.notice = Some(format!("Le watcher de révision s’est arrêté : {error}"));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    let due = state
+        .external_revision_due
+        .map_or(true, |due| due <= Instant::now());
+    if state.loaded && state.external_revision_rx.is_none() && due {
+        let (tx, rx) = mpsc::channel();
+        let worker_project_id = project_id.to_owned();
+        let generation = state.external_revision_generation;
+        state.external_revision_rx = Some(rx);
+        state.external_revision_due = Some(Instant::now() + Duration::from_secs(2));
+        let repaint = ctx.clone();
+        let spawn = thread::Builder::new()
+            .name("studio-script-visuals-revision-watch".into())
+            .spawn(move || {
+                let identity = StudioStore::open()
+                    .and_then(|store| store.script_visual_document_identity(&worker_project_id));
+                let _ = tx.send(ScriptVisualExternalRevisionMessage {
+                    project_id: worker_project_id,
+                    generation,
+                    identity,
+                });
+                repaint.request_repaint();
+            });
+        if let Err(error) = spawn {
+            state.external_revision_rx = None;
+            state.notice = Some(format!(
+                "Impossible de lancer la vérification des révisions : {error}"
+            ));
+        }
+    }
+    if state.external_revision_rx.is_some() {
+        ctx.request_repaint_after(Duration::from_millis(300));
+    }
+}
+
+fn render_external_revision_conflict(
+    ui: &mut egui::Ui,
+    state: &mut ScriptVisualsUiState,
+    project_id: &str,
+    ctx: &egui::Context,
+) {
+    if !state.external_revision_pending {
+        return;
+    }
+    egui::Frame::group(ui.style())
+        .fill(egui::Color32::from_rgb(63, 49, 31))
+        .stroke(egui::Stroke::new(1.0, WARNING))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Une révision externe est disponible.").strong());
+                if state.dirty {
+                    ui.label("Le brouillon local est conservé.");
+                    if ui.button("Copier le brouillon et recharger").clicked() {
+                        if let Some(document) = &state.document
+                            && let Ok(snapshot) = serde_json::to_string_pretty(document)
+                        {
+                            ctx.copy_text(snapshot);
+                        }
+                        state.dirty = false;
+                        state.save_due = None;
+                        state.external_revision_pending = false;
+                        state.external_revision_generation =
+                            state.external_revision_generation.wrapping_add(1);
+                        state.loaded = false;
+                        start_load(project_id, state, ctx);
+                    }
+                } else if ui.button("Recharger la nouvelle révision").clicked() {
+                    state.external_revision_pending = false;
+                    state.external_revision_generation =
+                        state.external_revision_generation.wrapping_add(1);
+                    state.loaded = false;
+                    start_load(project_id, state, ctx);
+                }
+            });
+        });
 }
 
 fn start_file_picker(state: &mut ScriptVisualsUiState, ctx: &egui::Context) {
@@ -5570,20 +6512,46 @@ fn build_local_candidate_cancellable(
     }
     let metadata = std::fs::metadata(&path)
         .map_err(|error| format!("Impossible de lire le média sélectionné : {error}"))?;
-    if metadata.len() == 0 || metadata.len() > 8 * 1024 * 1024 * 1024 {
-        return Err("Le média doit peser entre 1 octet et 8 Gio.".into());
-    }
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let media_sha256 = crate::editing_studio::hash_file_cancellable(&path, cancelled)?;
+    let maximum_bytes = match extension.as_str() {
+        "jpg" | "jpeg" | "png" | "webp" => MAX_LOCAL_IMAGE_BYTES,
+        "mp4" => MAX_LOCAL_VIDEO_BYTES,
+        "svg" => MAX_LOCAL_REFERENCE_BYTES,
+        _ => {
+            return Err(
+                "Formats acceptés ici : MP4 H.264, JPG, PNG, WEBP et SVG de référence.".into(),
+            );
+        }
+    };
+    if metadata.len() == 0 || metadata.len() > maximum_bytes {
+        return Err(format!(
+            "Le média doit peser entre 1 octet et {} Mio.",
+            maximum_bytes / (1024 * 1024)
+        ));
+    }
+    let (media_sha256, image_width, image_height) = match extension.as_str() {
+        "jpg" | "jpeg" | "png" | "webp" => inspect_local_image_cancellable(&path, cancelled)?,
+        _ => (
+            crate::editing_studio::hash_file_cancellable(&path, cancelled)?,
+            0,
+            0,
+        ),
+    };
     let (kind, duration_us, width, height, fps_num, fps_den, description) = match extension.as_str()
     {
-        "jpg" | "jpeg" | "png" | "webp" => {
-            (VisualCandidateKind::Image, 0, 0, 0, 0, 1, String::new())
-        }
+        "jpg" | "jpeg" | "png" | "webp" => (
+            VisualCandidateKind::Image,
+            0,
+            image_width,
+            image_height,
+            0,
+            1,
+            String::new(),
+        ),
         "mp4" => {
             let (info, _) = crate::editing_studio::inspect_media_cancellable(&path, cancelled)?;
             (
@@ -5608,11 +6576,7 @@ fn build_local_candidate_cancellable(
             "SVG conservé comme référence; transfert vers un clip désactivé dans cette version."
                 .into(),
         ),
-        _ => {
-            return Err(
-                "Formats acceptés ici : MP4 H.264, JPG, PNG, WEBP et SVG de référence.".into(),
-            );
-        }
+        _ => unreachable!("extension is restricted above"),
     };
     let title = path
         .file_stem()
@@ -5625,6 +6589,10 @@ fn build_local_candidate_cancellable(
         kind,
         title,
         description,
+        rationale: None,
+        origin: ScriptVisualOrigin::UserSubmitted,
+        recommendation_role: ScriptVisualRecommendationRole::default(),
+        display_duration_us: None,
         query: String::new(),
         source_url: String::new(),
         provider: if extension == "svg" {
@@ -5646,6 +6614,59 @@ fn build_local_candidate_cancellable(
         media_fps_den: fps_den,
         passage_ids,
     })
+}
+
+fn inspect_local_image_cancellable(
+    path: &Path,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(String, u32, u32), String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("Impossible d’ouvrir l’image sélectionnée : {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("Impossible de vérifier l’image sélectionnée : {error}"))?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_LOCAL_IMAGE_BYTES {
+        return Err("L’image doit être un fichier régulier de 1 octet à 32 Mio.".into());
+    }
+
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("La vérification du média a été annulée.".into());
+        }
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("Impossible de lire l’image sélectionnée : {error}"))?;
+        if count == 0 {
+            break;
+        }
+        if bytes.len().saturating_add(count) as u64 > MAX_LOCAL_IMAGE_BYTES {
+            return Err("L’image dépasse la limite de 32 Mio.".into());
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+    if bytes.is_empty() {
+        return Err("L’image sélectionnée est vide.".into());
+    }
+
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|error| format!("Le format de l’image est illisible : {error}"))?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|error| format!("Les dimensions de l’image sont illisibles : {error}"))?;
+    if width == 0
+        || height == 0
+        || u64::from(width).saturating_mul(u64::from(height)) > MAX_LOCAL_IMAGE_PIXELS
+    {
+        return Err("L’image dépasse la limite d’aperçu de 24 millions de pixels.".into());
+    }
+    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("La vérification du média a été annulée.".into());
+    }
+    let media_sha256 = format!("{:x}", Sha256::digest(&bytes));
+    Ok((media_sha256, width, height))
 }
 
 fn candidate_import_result_is_current(
@@ -5789,6 +6810,11 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
             Ok(message) if message.project_id == project_id => match message.result {
                 Ok((document, compositions, receipts, operations)) => {
                     state.document = document;
+                    state.observed_document_identity = state
+                        .document
+                        .as_ref()
+                        .map(|document| (document.document_id.clone(), document.revision));
+                    state.external_revision_pending = false;
                     state.compositions = compositions;
                     state.transfer_receipts = receipts
                         .into_iter()
@@ -5841,21 +6867,10 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
                                 .first()
                                 .map(|candidate| candidate.candidate_id.clone());
                         }
-                        if !state
-                            .selected_placement_id
-                            .as_ref()
-                            .is_some_and(|selected| {
-                                document
-                                    .placements
-                                    .iter()
-                                    .any(|placement| &placement.placement_id == selected)
-                            })
-                        {
-                            state.selected_placement_id = document
-                                .placements
-                                .first()
-                                .map(|placement| placement.placement_id.clone());
-                        }
+                        state.selected_placement_id = retained_placement_selection(
+                            &document.placements,
+                            state.selected_placement_id.as_deref(),
+                        );
                         if let Some(source) = &document.source {
                             state.selected_source_composition_id = source.composition_id.clone();
                         }
@@ -5882,6 +6897,8 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
         state.save_rx = None;
         match result {
             Ok(Ok(document)) => {
+                state.observed_document_identity =
+                    Some((document.document_id.clone(), document.revision));
                 state.document = Some(document);
                 state.dirty = false;
                 state.save_due = None;
@@ -5998,6 +7015,7 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
         match result {
             Ok(message) if message.project_id == project_id => match message.result {
                 Ok(receipt) => {
+                    state.batch_transfer_current = None;
                     state
                         .immediate_undo_available
                         .insert(receipt.operation_id.clone());
@@ -6013,6 +7031,11 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
                     start_load(project_id, state, ctx);
                 }
                 Err(error) => {
+                    if let Some(placement_id) = state.batch_transfer_current.take() {
+                        state
+                            .batch_transfer_failures
+                            .push((placement_id, error.clone()));
+                    }
                     state.notice = Some(format!(
                         "Le transfert n’a pas abouti; son journal est rechargé pour déterminer s’il faut reprendre ou corriger la demande : {error}"
                     ));
@@ -6022,6 +7045,11 @@ fn poll_io(project_id: &str, state: &mut ScriptVisualsUiState, ctx: &egui::Conte
             },
             Ok(_) => {}
             Err(error) => {
+                if let Some(placement_id) = state.batch_transfer_current.take() {
+                    state
+                        .batch_transfer_failures
+                        .push((placement_id, error.clone()));
+                }
                 state.notice = Some(format!(
                     "Le transfert n’a pas renvoyé de résultat; son journal est rechargé : {error}"
                 ));

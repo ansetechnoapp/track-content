@@ -154,6 +154,17 @@ Si une route échoue, conserver la cause et changer uniquement cette route : fet
 8. Montrer les fichiers obtenus avec des lecteurs/aperçus, sources et téléchargements. Ne pas terminer par une liste de blocages ou de simples liens de recherche.
 9. Pour une production, ranger les médias dans le dossier canonique existant, documenter l’usage précis et revoir les raccords dans CapCut. Les tests système peuvent rester dans work/media-research-tests; ils ne créent pas de nouvelle identité de production.
 
+## Livraison des propositions visuelles dans le Studio
+
+Quand une tâche d’Agent demande des médias liés à des passages de script et à des timecodes, **Studio de montage → Visuels** est la surface de livraison. Le document Visuels garde les candidats, leur provenance, leur justification, les durées suggérées, les liens aux passages et leurs placements proposés; le chat ne devient pas une seconde galerie.
+
+1. Lire `native/track-content-desktop/docs/agent-first-cli.md` et le schéma fermé `native/track-content-desktop/schemas/script-visual-agent-import.v1.schema.json`. Utiliser `editing-studio script-visuals import <request.json>` avec le `project_id` canonique, la révision exacte du document Visuels et un UUID `request_id` neuf. Si le projet, le document ou sa révision n’est pas fourni par le contexte actif, ne pas deviner ni écrire dans un autre projet.
+2. Envoyer uniquement de nouveaux IDs et des ajouts liés au script courant. Chaque candidat Agent doit porter une justification éditoriale et le rôle `recommended` ou `alternative`; les passages, offsets Unicode et timecodes doivent être vérifiés. Les temps importés sont **estimés et à revoir**, et chaque placement créé reste **proposé** jusqu’à l’arbitrage humain.
+3. Les candidats importés ont `origin=agent`. L’Agent ne déclare pas la licence ni les droits d’usage à la place de l’utilisateur. Le nom du fournisseur, du créateur, la source observée, la licence et le crédit peuvent être renseignés lorsqu’ils sont vérifiés; l’utilisateur doit confirmer l’usage dans Visuels.
+4. Pour joindre une image ou une vidéo locale, le fichier doit déjà se trouver dans le dossier canonique du projet; l’import vérifie le chemin, le type, la taille et le SHA-256. Ne pas télécharger ou extraire une page source arbitraire pour satisfaire ce contrat. Pour les autres URL, enregistrer une référence de provenance sans prétendre qu’elle est un média local transférable.
+5. L’import est additif, borné, révisionnel et idempotent : un replay du même `request_id` et du même contenu reprend le reçu; le même ID avec un contenu différent échoue. L’Agent ne modifie ni le script ni la composition, n’approuve pas les placements et ne transfère rien vers Montage vidéo.
+6. Après un import réussi, le chat répond en une phrase de livraison, par exemple : « J’ai analysé le script et préparé 8 propositions visuelles calées sur la narration. Ouvre **Visuels** pour comparer les choix sur la timeline et les valider ou les ajuster. » Aucun inventaire de fichiers, de vignettes ou de liens de médias bruts ne suit ce résumé.
+
 ## Sites natif : contrat API
 
 Lire [sites-integration.md](../../native/track-content-desktop/docs/sites-integration.md). Le flux reste :

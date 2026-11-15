@@ -1103,6 +1103,7 @@ mod tests {
         StudioStore {
             database: crate::storage::Database { connection },
             desktop_root: root.to_path_buf(),
+            canonical_project_root: None,
         }
     }
 
@@ -1725,15 +1726,17 @@ mod tests {
                 text: "Nouveau script".into(),
             }])
             .unwrap();
-        store.save_composition(&changed).unwrap();
+        let changed = store.save_composition(&changed).unwrap();
 
         let error = store.apply_proposal("set-1", "prop-a").unwrap_err();
         assert!(error.contains("révision"));
-        // Aucune écriture partielle : ni clip ajouté, ni statut appliqué.
+        // Aucune écriture partielle : la composition reste sur sa révision avancée.
         let current = store
             .find_composition("studio-fixture", &composition.composition_id)
             .unwrap();
-        assert!(current.text_clips.is_empty());
+        assert_eq!(current.revision, changed.revision);
+        assert_eq!(current.text_clips, changed.text_clips);
+        assert_eq!(current.video_clips, changed.video_clips);
         assert!(
             store
                 .load_proposal_set("set-1")

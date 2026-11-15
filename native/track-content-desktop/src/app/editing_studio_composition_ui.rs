@@ -8505,7 +8505,7 @@ mod sequence_drag_tests {
     #[test]
     fn sequence_drop_snaps_to_the_playhead_when_snapping_is_enabled() {
         let mut workspace = drag_test_workspace(false);
-        workspace.composition.toggle_snap();
+        assert!(workspace.composition.snap_enabled());
         workspace.composition.playhead_us = 5_000_000;
         let ctx = egui::Context::default();
         let mut editor_ui = EditingStudioUiState::default();

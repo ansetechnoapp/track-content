@@ -47,6 +47,7 @@ pub use composition::{
     composition_canvas_size, composition_frame_rate, import_composition_asset, parse_color,
     scale_video_time_us, validate_video_playback_rate,
 };
+pub(crate) use composition::{CompositionAssetMediaMetadata, inspect_composition_asset_media};
 #[cfg(test)]
 pub use creative_system::MotionAnchor;
 pub use creative_system::{
@@ -68,7 +69,8 @@ pub use player::{Player, PlayerEvent, PlayerMedia};
 pub(crate) use scene_detection::detect_scene_change_times_in_range;
 pub(crate) use script_visuals::script_sha256;
 pub use script_visuals::{
-    ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage, ScriptVisualPlacement,
+    ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin, ScriptVisualPassage,
+    ScriptVisualPlacement, ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
     ScriptVisualSource, ScriptVisualToken, ScriptVisualVoiceReference, ScriptVisualWordCue,
     VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice,
     sync_script_visual_document_with_composition, tokenize_script,

@@ -107,6 +107,8 @@ track-content-desktop.exe editing-studio timeline edit <request.json>
 
 L’atelier **Texte & audio** se pilote avec `editing-studio text-audio`. Lire son catalogue puis le guide complet de compréhension, calage, composition, animation, écoute et revue dans [le guide CLI agent-first](docs/agent-first-cli.md#atelier-texte--audio). `preview` nécessite une instance Desktop ouverte sur le projet et la composition exacts; le rendu de plage et ses images ciblées restent dans un dossier temporaire de preview.
 
+Pour injecter un lot de recommandations d’agent dans **Visuels du script**, utiliser `editing-studio script-visuals import <request.json>`. Le contrat, les règles de provenance/droits et le schéma v1 sont dans [le guide CLI agent-first](docs/agent-first-cli.md#importer-les-recommandations-de-visuels-du-script) et [`schemas/script-visual-agent-import.v1.schema.json`](schemas/script-visual-agent-import.v1.schema.json). Les placements restent des propositions à revoir et ne sont jamais transférés dans la composition par cette commande.
+
 ```powershell
 track-content-desktop.exe editing-studio text-audio capabilities
 track-content-desktop.exe editing-studio text-audio show <project-id> <composition-id>

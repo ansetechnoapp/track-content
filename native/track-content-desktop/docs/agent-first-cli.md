@@ -200,6 +200,20 @@ Chaque lot est validé en mémoire puis sauvegardé avec contrôle de révision 
 
 La composition contrôlée n’a pas de script, passage d’atelier ni effet sonore distinct; elle est restée propre à la révision 54 et n’a subi aucune mutation CLI. Les diagnostics `check` y renvoient zéro erreur et zéro avertissement, avec `audio_measurement: null` parce qu’aucun export complet de cette révision n’existe. Le rapport du preview de 6 s mesure `-70 LUFS`, sans true peak exploitable; cela ne vaut ni niveau global de la composition, ni diagnostic artistique, ni validation de mix. Le scénario regroupant animation mot à mot, cadre ancré et effet synchronisé n’a pas encore été exercé de bout en bout sur une fixture isolée. Les tests ciblés couvrent séparément ces opérations et traitements.
 
+### Importer les recommandations de **Visuels du script**
+
+Un agent peut déposer un lot additif de propositions dans le document canonique d’un projet avec `editing-studio script-visuals import <request.json>`. L’import exige un document existant et sa révision exacte; il ne lit jamais la sélection de projet de la GUI. Le schéma fermé v1 se trouve dans [`schemas/script-visual-agent-import.v1.schema.json`](../schemas/script-visual-agent-import.v1.schema.json), et le catalogue natif du Studio décrit les limites et les règles de la commande.
+
+Le JSON porte `schema_version: 1`, `project_id`, `expected_revision`, un `request_id` UUID, au moins un candidat, puis éventuellement des passages et des placements. Le fichier est limité à 2 Mio, 100 candidats, 100 passages et 200 placements. Les IDs importés doivent être nouveaux. Un passage doit reprendre exactement une plage du script canonique selon ses offsets Unicode; un candidat référence uniquement des IDs de passages présents. Les temps de passage et d’annotation mot sont des microsecondes facultatives; une annotation minutée exige les deux bornes du mot et du passage. Le CLI classe tout minutage de passage importé comme estimé et à revoir. La validation finale du document contrôle aussi toutes les plages, les liens, les types de médias et les durées.
+
+L’origine de chaque candidat est fixée à `agent`; son `recommendation_role` doit être `recommended` ou `alternative`, et le lot comprend au moins une recommandation principale. L’agent ne peut pas déclarer des droits : le champ de droits reste à vérifier jusqu’à confirmation utilisateur dans le Studio. Les placements créés par le lot arrivent à l’état `proposed`, avec un minutage `estimated` à revoir. Rien n’est transféré dans la composition.
+
+Pour un média local, fournir un chemin absolu à l’intérieur du dossier canonique du projet et le SHA-256 attendu. Le CLI résout le chemin, refuse les liens qui sortent du dossier du projet, exige un fichier régulier, borne les images à 32 Mio et les vidéos à 512 Mio, puis recalcule et compare l’empreinte. Il sonde aussi le fichier local avec les mêmes contrôles de format, codec et métadonnées que l’import du montage. Les champs de dimensions, durée et cadence envoyés par l’agent sont indicatifs : les valeurs sondées deviennent celles du candidat, y compris le numérateur et le dénominateur exacts de la cadence vidéo. Ainsi, un candidat ne peut pas être approuvé avec des dimensions, une durée ou une cadence absentes ou erronées puis échouer au transfert. Un identifiant `request_id` répété avec le même contenu structuré normalisé renvoie le reçu précédent; sa réutilisation avec un autre contenu échoue. La sauvegarde du document et le reçu d’idempotence sont atomiques et protégés par la même révision optimiste.
+
+```powershell
+track-content-desktop.exe editing-studio script-visuals import '.\script-visual-recommendations.json'
+```
+
 ## Import métier D1
 
 L’import D1 migre les identités, révisions métier, historique et liaisons présents dans une base SQLite D1 vers la base Desktop du profil courant. Sa portée est globale : il n’accepte pas de filtre par projet. Il lit le fichier source en lecture seule et n’écrit pas dans `project/` ni dans CapCut.

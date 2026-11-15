@@ -131,12 +131,14 @@ pub struct CorrectionResult {
 pub struct StudioStore {
     pub(crate) database: Database,
     pub(crate) desktop_root: PathBuf,
+    pub(crate) canonical_project_root: Option<PathBuf>,
 }
 
 impl StudioStore {
     pub fn open() -> Result<Self, String> {
         let database = Database::open()?;
         let desktop_root = desktop_data::root()?;
+        let canonical_project_root = Some(crate::project_root::discover_canonical_project_root()?);
         let studio_root = desktop_root.join("editing-studio");
         fs::create_dir_all(&studio_root).map_err(|error| {
             format!("Impossible de préparer le dossier Desktop du Studio : {error}")
@@ -144,14 +146,19 @@ impl StudioStore {
         Ok(Self {
             database,
             desktop_root,
+            canonical_project_root,
         })
     }
 
     pub fn active_project(&self, project_id: &str) -> Result<ProjectRegistryProjection, String> {
-        self.database
-            .list_project_registry(false)?
+        let cached = self.database.list_project_registry(false)?;
+        let projects = match &self.canonical_project_root {
+            Some(root) => crate::project_registry_sync::read_canonical_projects_at(root, &cached)?,
+            None => cached,
+        };
+        projects
             .into_iter()
-            .find(|project| project.project_id == project_id)
+            .find(|project| project.project_id == project_id && !project.archived)
             .ok_or_else(|| {
                 format!("Le projet {project_id} n’existe pas dans le registre canonique actif.")
             })
@@ -1054,6 +1061,15 @@ mod tests {
     use rusqlite::Connection;
 
     fn test_store(root: &std::path::Path) -> StudioStore {
+        let project_root = root.join("project");
+        let project_dir = project_root.join("00000001");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(
+            project_dir.join("Info.md"),
+            "# Fixture\n\n- Identifiant local du dossier : `00000001`\n- Titre exact du projet : Fixture\n- Identifiant Studio (`projectId`) : `studio-fixture`\n- Identifiant CapCut (`draftId`) :\n- État de la liaison : non vérifiée\n- Statut du projet : actif\n",
+        )
+        .unwrap();
+        let canonical_project_root = project_root.canonicalize().unwrap();
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(
             "CREATE TABLE project_registry(folder_id TEXT,project_id TEXT,title TEXT,draft_id TEXT,archived INTEGER,link_status TEXT,observed_capcut_title TEXT,link_issue TEXT);
@@ -1071,7 +1087,36 @@ mod tests {
         StudioStore {
             database: Database { connection },
             desktop_root: root.to_path_buf(),
+            canonical_project_root: Some(canonical_project_root),
         }
+    }
+
+    #[test]
+    fn active_project_resolves_from_canonical_files_when_worktree_cache_is_empty() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-studio-canonical-project-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let store = test_store(&root);
+        store
+            .database
+            .connection
+            .execute("DELETE FROM project_registry", [])
+            .unwrap();
+
+        let project = store.active_project("studio-fixture").unwrap();
+        assert_eq!(project.folder_id, "00000001");
+        assert_eq!(project.title, "Fixture");
+        assert_eq!(project.link_status, "unverified");
+        assert!(
+            store
+                .list_renders("studio-fixture", 0, 10)
+                .unwrap()
+                .is_empty()
+        );
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn media_info() -> MediaInfo {

@@ -2450,6 +2450,7 @@ mod tests {
         let studio = StudioStore {
             database,
             desktop_root: root.join("TrackContent/Desktop"),
+            canonical_project_root: Some(projects_root.clone()),
         };
         let store = DesignStore::with_test_store(studio, projects_root.clone());
         (root, projects_root, store)
@@ -2623,6 +2624,7 @@ mod tests {
         let studio = StudioStore {
             database,
             desktop_root: root.join("TrackContent/Desktop"),
+            canonical_project_root: Some(project_root.clone()),
         };
         let mut store = DesignStore::with_test_store(studio, project_root.clone());
         let resumed_draft = store
@@ -2657,6 +2659,7 @@ mod tests {
                     .parent()
                     .unwrap()
                     .join("TrackContent/Desktop"),
+                canonical_project_root: Some(watcher_project_root.clone()),
             };
             let watcher_store = DesignStore::with_test_store(studio, watcher_project_root);
             ready_tx.send(()).unwrap();
@@ -2821,6 +2824,7 @@ mod tests {
         let studio = StudioStore {
             database,
             desktop_root: root.join("TrackContent/Desktop"),
+            canonical_project_root: Some(project_root.clone()),
         };
         let reopened_store = DesignStore::with_test_store(studio, project_root);
         assert_eq!(reopened_store.latest_event_id(PROJECT_ID).unwrap(), latest);

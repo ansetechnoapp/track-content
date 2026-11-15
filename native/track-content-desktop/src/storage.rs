@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 mod browser_media;
 mod project_revisions;
 
-const CURRENT_SCHEMA_VERSION: i64 = 12;
+const CURRENT_SCHEMA_VERSION: i64 = 13;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -969,6 +969,28 @@ impl Database {
                 )
                 .map_err(|error| {
                     format!("Impossible de préparer les transferts actifs de Visuels du script : {error}")
+                })?;
+        }
+        if current_schema_version < 13 {
+            connection
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE IF NOT EXISTS studio_script_visual_agent_imports (
+                       project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                       request_id TEXT NOT NULL,
+                       request_sha256 TEXT NOT NULL CHECK(length(request_sha256) = 64),
+                       document_id TEXT NOT NULL REFERENCES studio_script_visual_documents(document_id) ON DELETE RESTRICT,
+                       resulting_revision INTEGER NOT NULL CHECK(resulting_revision > 0),
+                       committed_at_ms INTEGER NOT NULL,
+                       PRIMARY KEY(project_id, request_id)
+                     );
+                     CREATE INDEX IF NOT EXISTS studio_script_visual_agent_imports_document
+                       ON studio_script_visual_agent_imports(project_id, document_id, committed_at_ms DESC);
+                     PRAGMA user_version = 13;
+                     COMMIT;",
+                )
+                .map_err(|error| {
+                    format!("Impossible de préparer l’idempotence des recommandations Visuels du script : {error}")
                 })?;
         }
 
@@ -3808,6 +3830,78 @@ mod tests {
         assert_eq!(sentinel, "preserve me");
         assert_eq!(runs_table_count, 0);
         drop(connection);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn schema_thirteen_adds_agent_import_receipts_and_reopens_idempotently() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-script-visual-import-migration-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database_path = root
+            .join("TrackContent")
+            .join("Desktop")
+            .join("track-content.db");
+
+        drop(Database::open_at(&root).unwrap());
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .execute_batch(
+                "DROP INDEX IF EXISTS studio_script_visual_agent_imports_document;
+                 DROP TABLE studio_script_visual_agent_imports;
+                 PRAGMA user_version = 12;",
+            )
+            .unwrap();
+        drop(connection);
+
+        let database = Database::open_at(&root).unwrap();
+        let version: i64 = database
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let columns = {
+            let mut statement = database
+                .connection
+                .prepare("PRAGMA table_info(studio_script_visual_agent_imports)")
+                .unwrap();
+            statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let document_index_count: i64 = database
+            .connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master
+                 WHERE type='index' AND name='studio_script_visual_agent_imports_document'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 13);
+        assert_eq!(
+            columns,
+            vec![
+                "project_id".to_owned(),
+                "request_id".to_owned(),
+                "request_sha256".to_owned(),
+                "document_id".to_owned(),
+                "resulting_revision".to_owned(),
+                "committed_at_ms".to_owned(),
+            ]
+        );
+        assert_eq!(document_index_count, 1);
+        drop(database);
+
+        let reopened = Database::open_at(&root).unwrap();
+        let reopened_version: i64 = reopened
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(reopened_version, 13);
+        drop(reopened);
         fs::remove_dir_all(root).unwrap();
     }
 

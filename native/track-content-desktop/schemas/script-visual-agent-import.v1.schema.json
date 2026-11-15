@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/script-visual-agent-import.v1.schema.json",
+  "title": "Script Visual Agent Import Request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "expected_revision", "request_id", "candidates"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "project_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "expected_revision": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+    "request_id": {"type": "string", "format": "uuid"},
+    "passages": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {"$ref": "#/$defs/passage"}
+    },
+    "candidates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "contains": {
+        "properties": {"recommendation_role": {"const": "recommended"}},
+        "required": ["recommendation_role"]
+      },
+      "minContains": 1,
+      "items": {"$ref": "#/$defs/candidate"}
+    },
+    "placements": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {"$ref": "#/$defs/placement"}
+    }
+  },
+  "$defs": {
+    "passage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passage_id", "start_char", "end_char", "text", "meaning", "intent"],
+      "properties": {
+        "passage_id": {"type": "string", "format": "uuid"},
+        "start_char": {"type": "integer", "minimum": 0},
+        "end_char": {"type": "integer", "minimum": 1},
+        "text": {"type": "string", "minLength": 1, "maxLength": 500000},
+        "meaning": {"type": "string", "maxLength": 4000},
+        "intent": {"type": "string", "maxLength": 4000},
+        "word_cues": {
+          "type": "array",
+          "maxItems": 50000,
+          "items": {"$ref": "#/$defs/word_cue"}
+        },
+        "start_us": {"type": "integer", "minimum": 0},
+        "end_us": {"type": "integer", "minimum": 1}
+      },
+      "dependentRequired": {"start_us": ["end_us"], "end_us": ["start_us"]},
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "word_cues": {
+                "contains": {
+                  "anyOf": [{"required": ["start_us"]}, {"required": ["end_us"]}]
+                }
+              }
+            },
+            "required": ["word_cues"]
+          },
+          "then": {"required": ["start_us", "end_us"]}
+        }
+      ]
+    },
+    "word_cue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_char", "end_char", "text"],
+      "properties": {
+        "start_char": {"type": "integer", "minimum": 0},
+        "end_char": {"type": "integer", "minimum": 1},
+        "text": {"type": "string", "minLength": 1, "maxLength": 1000},
+        "start_us": {"type": "integer", "minimum": 0},
+        "end_us": {"type": "integer", "minimum": 1},
+        "key": {"type": "boolean", "default": false}
+      },
+      "dependentRequired": {"start_us": ["end_us"], "end_us": ["start_us"]}
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidate_id", "kind", "title", "rationale", "recommendation_role"],
+      "properties": {
+        "candidate_id": {"type": "string", "format": "uuid"},
+        "kind": {"enum": ["idea", "reference", "image", "video"]},
+        "title": {"type": "string", "minLength": 1, "maxLength": 240},
+        "description": {"type": "string", "maxLength": 10000, "default": ""},
+        "rationale": {"type": "string", "minLength": 1, "maxLength": 10000},
+        "recommendation_role": {"enum": ["recommended", "alternative"]},
+        "display_duration_us": {"type": ["integer", "null"], "minimum": 1},
+        "query": {"type": "string", "maxLength": 2000, "default": ""},
+        "source_url": {"type": "string", "maxLength": 8000, "default": ""},
+        "provider": {"type": "string", "maxLength": 240, "default": ""},
+        "creator": {"type": "string", "maxLength": 500, "default": ""},
+        "license": {"type": "string", "maxLength": 2000, "default": ""},
+        "credit": {"type": "string", "maxLength": 2000, "default": ""},
+        "media_path": {"type": "string", "maxLength": 32000, "default": ""},
+        "media_sha256": {"type": "string", "pattern": "^(?:[0-9A-Fa-f]{64})?$", "default": ""},
+        "media_duration_us": {"type": "integer", "minimum": 0, "default": 0, "description": "Valeur indicative; la durée vidéo réelle est sondée et remplace ce champ à l’import."},
+        "media_width": {"type": "integer", "minimum": 0, "maximum": 4294967295, "default": 0, "description": "Valeur indicative; les dimensions sont sondées dans le fichier local."},
+        "media_height": {"type": "integer", "minimum": 0, "maximum": 4294967295, "default": 0, "description": "Valeur indicative; les dimensions sont sondées dans le fichier local."},
+        "media_fps_num": {"type": "integer", "minimum": 0, "maximum": 4294967295, "default": 0, "description": "Valeur indicative; la cadence rationnelle réelle est sondée dans le fichier local."},
+        "media_fps_den": {"type": "integer", "minimum": 1, "maximum": 4294967295, "default": 1, "description": "Valeur indicative; la cadence rationnelle réelle est sondée dans le fichier local."},
+        "passage_ids": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {"type": "string", "format": "uuid"},
+          "default": []
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"enum": ["image", "video"]}}, "required": ["kind"]},
+          "then": {
+            "required": ["media_path", "media_sha256"],
+            "properties": {
+              "media_path": {"minLength": 1},
+              "media_sha256": {"pattern": "^[0-9A-Fa-f]{64}$"}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"enum": ["idea", "reference"]}}, "required": ["kind"]},
+          "then": {"properties": {"media_path": {"maxLength": 0}, "media_sha256": {"maxLength": 0}}}
+        }
+      ]
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["placement_id", "candidate_id", "start_us", "end_us"],
+      "properties": {
+        "placement_id": {"type": "string", "format": "uuid"},
+        "candidate_id": {"type": "string", "format": "uuid"},
+        "passage_ids": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {"type": "string", "format": "uuid"},
+          "default": []
+        },
+        "start_us": {"type": "integer", "minimum": 0},
+        "end_us": {"type": "integer", "minimum": 1},
+        "source_in_us": {"type": "integer", "minimum": 0, "default": 0}
+      }
+    }
+  }
+}

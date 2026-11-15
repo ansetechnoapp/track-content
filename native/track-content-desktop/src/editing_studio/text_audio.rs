@@ -2465,9 +2465,14 @@ impl Composition {
         match edit {
             TextAudioEdit::SetVoiceoverScript { clip_id, text } => {
                 check_text_length(text, MAX_SCRIPT_CHARS, "Le texte de narration")?;
-                let Some(index) = self.audio_clips.iter().position(|clip| clip.clip_id == *clip_id)
+                let Some(index) = self
+                    .audio_clips
+                    .iter()
+                    .position(|clip| clip.clip_id == *clip_id)
                 else {
-                    return Err("Le clip voix off demandé n’existe pas dans cette composition.".into());
+                    return Err(
+                        "Le clip voix off demandé n’existe pas dans cette composition.".into(),
+                    );
                 };
                 let clip = &self.audio_clips[index];
                 if clip.kind != AudioClipKind::Voiceover {

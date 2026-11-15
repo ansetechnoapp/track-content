@@ -14,7 +14,7 @@ const worktreeRuntime = initializeWorktreeRuntime();
 const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
 const desktopManaged = process.argv.includes("--desktop-managed");
-const existingAppStartupTimeoutMs = 125_000;
+const existingAppStartupTimeoutMs = 600_000;
 const videoPort = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const speechPort = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const projectDossierPort = Number.parseInt(process.env.PROJECT_DOSSIER_PORT || "8790", 10);
@@ -134,14 +134,14 @@ async function existingAppServerIsCompatible() {
       return true;
     },
     existingAppStartupTimeoutMs,
-    () => console.log("[app] le serveur existant est encore en démarrage; nouvel essai de /tools et D1 pendant 2 min 05 max…"),
+    () => console.log("[app] le serveur existant est encore en démarrage; nouvel essai de /tools et D1 pendant 10 min max…"),
   );
   if (lockChanged || !(await appLockStillIdentifies(existing))) {
     const changed = diagnostic("APP_INSTANCE_CHANGED", "attach", true, "Le verrou ou le processus serveur a changé pendant la vérification.");
     throw diagnosticError(changed, `[app] PID ${existing.pid}. Aucun processus n’a été arrêté; relance le contrôle pour examiner la nouvelle instance.`);
   }
   if (!compatible) {
-    const expired = diagnostic("APP_ATTACH_TIMEOUT", "attach", true, "Le serveur du dépôt n’a pas confirmé le contrat /tools et D1 après 2 min 05.", {
+    const expired = diagnostic("APP_ATTACH_TIMEOUT", "attach", true, "Le serveur du dépôt n’a pas confirmé le contrat /tools et D1 après 10 minutes.", {
       cause_code: lastDiagnostic.code,
       cause_stage: lastDiagnostic.stage,
       cause: lastDiagnostic.message,
@@ -412,17 +412,17 @@ async function startOptionalServices({ speechCurrent, rendererAlreadyAvailable, 
     ? null
     : rendererPortOccupied
       ? null
-      : spawn(process.execPath, ["tools/video-render-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+      : spawn(process.execPath, ["tools/video-render-server.mjs"], { stdio: ["ignore", "inherit", "inherit"], windowsHide: true, env: serviceEnv });
   watchRequiredProcess(renderer, "video-render", !desktopManaged);
   speech = speechAlreadyAvailable
     ? null
     : speechPortOccupied
       ? null
-      : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+      : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: ["ignore", "inherit", "inherit"], windowsHide: true, env: serviceEnv });
   watchRequiredProcess(speech, "speech-remove", !desktopManaged);
   projectDossiers = projectDossierAlreadyAvailable
     ? null
-    : spawn(process.execPath, ["tools/project-dossier-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+    : spawn(process.execPath, ["tools/project-dossier-server.mjs"], { stdio: ["ignore", "inherit", "inherit"], windowsHide: true, env: serviceEnv });
   watchRequiredProcess(projectDossiers, "project-dossiers", !desktopManaged);
 
   if (rendererAlreadyAvailable) console.log(`[video-render] serveur déjà disponible sur http://127.0.0.1:${videoPort}`);
@@ -466,16 +466,23 @@ async function startOptionalServices({ speechCurrent, rendererAlreadyAvailable, 
 function launchApp() {
   if (appAlreadyAvailable) return null;
   console.log(`[app] lancement du serveur web sur 127.0.0.1:${appPortNumber}…`);
-  return process.platform === "win32"
-    // Vinext names this option `--hostname`; `--host` is silently ignored.
-    // Desktop probes and opens the fixed 127.0.0.1 origin, so keep both sides aligned.
-    ? spawn("cmd.exe", ["/d", "/s", "/c", `pnpm run dev:app -- --hostname 127.0.0.1 --port ${appPortNumber} --strictPort`], { stdio: "inherit", windowsHide: true, env: serviceEnv })
-    : spawn("pnpm", ["run", "dev:app", "--", "--hostname", "127.0.0.1", "--port", String(appPortNumber), "--strictPort"], { stdio: "inherit", env: serviceEnv });
+  // Keep the server inside the Desktop-managed Terminal process tree. Calling
+  // pnpm.cmd through cmd.exe on Windows left a console child waiting forever.
+  // Vinext names this option `--hostname`; `--host` is silently ignored.
+  return spawn(process.execPath, [
+    "--env-file-if-exists=.env",
+    "tools/dev-app.mjs",
+    "--hostname",
+    "127.0.0.1",
+    "--port",
+    String(appPortNumber),
+    "--strictPort",
+  ], { stdio: ["ignore", "inherit", "inherit"], windowsHide: true, env: serviceEnv });
 }
 
 let app = null;
 let shuttingDown = false;
-const maxAppRestarts = 2;
+const maxAppRestarts = 1;
 let appRestartCount = 0;
 let appRestarting = false;
 

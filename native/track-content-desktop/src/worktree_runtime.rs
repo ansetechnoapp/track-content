@@ -192,7 +192,7 @@ fn same_path(left: &Path, right: &Path) -> bool {
     normalized(left) == normalized(right)
 }
 
-fn primary_root() -> Result<PathBuf, String> {
+pub fn primary_root() -> Result<PathBuf, String> {
     checkout_context()?
         .worktrees
         .into_iter()

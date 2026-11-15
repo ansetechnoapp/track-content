@@ -181,7 +181,7 @@ fn studio_view_label(view: EditingStudioView) -> &'static str {
         EditingStudioView::Timeline => "Timeline",
         EditingStudioView::TextAudioWorkshop => "Texte",
         EditingStudioView::AudioWorkshop => "Audio",
-        EditingStudioView::ScriptVisuals => "Visuels du script",
+        EditingStudioView::ScriptVisuals => "Visuels",
     }
 }
 
@@ -777,7 +777,7 @@ fn render_view_navigation(
         ),
         (
             EditingStudioView::ScriptVisuals,
-            "Visuels du script",
+            "Visuels",
             "Visuels",
             "Recherche · correspondance · synchronisation",
             if compact_labels { 72.0 } else { 178.0 },

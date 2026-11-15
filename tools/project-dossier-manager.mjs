@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { makeBlankProductionProject, PRODUCTION_CONTENT_TYPES } from "../app/domain/content-production.ts";
 import { createProductionIntent } from "../app/domain/production-intent.ts";
 import { withResourceLease } from "./resource-scheduler.mjs";
@@ -16,11 +15,11 @@ import { desktopDataRoot, desktopNodeExecutable } from "./desktop-data-root.mjs"
 import { localServiceOrigin } from "./local-service-urls.mjs";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 
-initializeWorktreeRuntime();
+const WORKTREE_RUNTIME = initializeWorktreeRuntime();
 
-const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const DOSSIERS = path.join(ROOT, "project");
-const OPERATIONS = path.join(ROOT, "work", "project-dossier-operations");
+const ROOT = WORKTREE_RUNTIME.primaryRoot;
+const DOSSIERS = WORKTREE_RUNTIME.projectRoot;
+const OPERATIONS = path.join(WORKTREE_RUNTIME.primaryRoot, "work", "project-dossier-operations");
 const DEFAULT_APP_URL = process.env.TRACK_APP_URL || "http://localhost:3100";
 const CAPCUT_URL = localServiceOrigin("speech");
 const PROJECT_REGISTRY_WRITE_RESOURCES = {
@@ -765,6 +764,10 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (["help", "--help", "-h"].includes(options.command)) return usage();
+  if (!WORKTREE_RUNTIME.isPrimary
+    && (options.command === "index" || (options.command === "create" && !options.dryRun))) {
+    fail("Les écritures d’identité du registre projet doivent être lancées depuis le worktree principal. Les worktrees secondaires partagent cette source canonique en lecture seule.");
+  }
   await ensureProjectServices();
   if (options.desktopNative) {
     fail("La création native autonome est suspendue : elle produisait une identité SQLite distincte du registre project/. Utilise le parcours de projet partagé lorsqu’il sera activé après validation de la parité.");

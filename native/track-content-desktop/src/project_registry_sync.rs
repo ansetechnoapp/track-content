@@ -53,10 +53,17 @@ pub fn read_canonical_projects(
     cached: &[ProjectRegistryProjection],
 ) -> Result<Vec<ProjectRegistryProjection>, String> {
     let root = canonical_root()?;
+    read_canonical_projects_at(&root, cached)
+}
+
+pub fn read_canonical_projects_at(
+    root: &Path,
+    cached: &[ProjectRegistryProjection],
+) -> Result<Vec<ProjectRegistryProjection>, String> {
     let mut projects = Vec::new();
     let mut ids = HashSet::new();
     let mut drafts = HashSet::new();
-    for entry in fs::read_dir(&root).map_err(|error| error.to_string())? {
+    for entry in fs::read_dir(root).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let folder_id = entry.file_name().to_string_lossy().into_owned();
         if folder_id.len() < 8 || !folder_id.bytes().all(|byte| byte.is_ascii_digit()) {

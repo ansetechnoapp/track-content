@@ -14,6 +14,21 @@ use super::{
 pub const SCRIPT_VISUAL_TRANSFER_RECEIPT_SCHEMA_VERSION: u32 = 3;
 pub const SCRIPT_VISUAL_TRANSFER_OPERATION_SCHEMA_VERSION: u32 = 1;
 
+fn validate_script_visual_agent_request(
+    request_id: &str,
+    request_sha256: &str,
+) -> Result<(), String> {
+    let parsed_request_id = uuid::Uuid::parse_str(request_id)
+        .map_err(|_| "request_id doit être un UUID canonique.".to_owned())?;
+    if parsed_request_id.hyphenated().to_string() != request_id {
+        return Err("request_id doit être un UUID canonique en minuscules.".into());
+    }
+    if request_sha256.len() != 64 || !request_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("L’empreinte de la demande d’import agent doit être un SHA-256.".into());
+    }
+    Ok(())
+}
+
 static ACTIVE_LOCAL_TRANSFER_WORKERS: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
 
 fn active_local_transfer_workers() -> &'static Mutex<HashSet<(String, String)>> {
@@ -280,6 +295,32 @@ impl ScriptVisualTransferReceipt {
 }
 
 impl StudioStore {
+    pub fn script_visual_document_identity(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<(String, u64)>, String> {
+        self.active_project(project_id)?;
+        let row = self
+            .database
+            .connection
+            .query_row(
+                "SELECT document_id, revision FROM studio_script_visual_documents WHERE project_id = ?1",
+                [project_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire l’identité de Visuels du script : {error}"))?;
+        row.map(|(document_id, revision)| {
+            let revision = u64::try_from(revision)
+                .map_err(|_| "La révision de Visuels du script est invalide.")?;
+            if revision == 0 {
+                return Err("La révision de Visuels du script est invalide.".into());
+            }
+            Ok((document_id, revision))
+        })
+        .transpose()
+    }
+
     pub fn load_script_visual_document(
         &self,
         project_id: &str,
@@ -313,6 +354,67 @@ impl StudioStore {
         &mut self,
         document: &ScriptVisualDocument,
     ) -> Result<ScriptVisualDocument, String> {
+        let (saved, _, _) = self.save_script_visual_document_inner(document, None)?;
+        saved.ok_or_else(|| "Le document Visuels du script n’a pas été enregistré.".to_owned())
+    }
+
+    pub fn find_script_visual_agent_import(
+        &self,
+        project_id: &str,
+        request_id: &str,
+        request_sha256: &str,
+    ) -> Result<Option<(String, u64)>, String> {
+        validate_script_visual_agent_request(request_id, request_sha256)?;
+        self.active_project(project_id)?;
+        let existing = self
+            .database
+            .connection
+            .query_row(
+                "SELECT request_sha256, document_id, resulting_revision FROM studio_script_visual_agent_imports
+                 WHERE project_id = ?1 AND request_id = ?2",
+                params![project_id, request_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire le reçu d’import agent : {error}"))?;
+        match existing {
+            None => Ok(None),
+            Some((stored_hash, document_id, revision))
+                if stored_hash.eq_ignore_ascii_case(request_sha256) =>
+            {
+                u64::try_from(revision)
+                    .map(|revision| Some((document_id, revision)))
+                    .map_err(|_| "La révision du reçu d’import agent est invalide.".to_owned())
+            }
+            Some(_) => Err(
+                "Cet identifiant request_id a déjà été utilisé avec un contenu différent.".into(),
+            ),
+        }
+    }
+
+    pub fn save_script_visual_document_agent_import(
+        &mut self,
+        document: &ScriptVisualDocument,
+        request_id: &str,
+        request_sha256: &str,
+    ) -> Result<(u64, bool), String> {
+        validate_script_visual_agent_request(request_id, request_sha256)?;
+        let (_, revision, replayed) =
+            self.save_script_visual_document_inner(document, Some((request_id, request_sha256)))?;
+        Ok((revision, replayed))
+    }
+
+    fn save_script_visual_document_inner(
+        &mut self,
+        document: &ScriptVisualDocument,
+        agent_request: Option<(&str, &str)>,
+    ) -> Result<(Option<ScriptVisualDocument>, u64, bool), String> {
         document.validate()?;
         let project = self.active_project(&document.project_id)?;
         if project.archived {
@@ -325,6 +427,46 @@ impl StudioStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("Impossible de verrouiller Visuels du script : {error}"))?;
+        if let Some((request_id, request_sha256)) = agent_request {
+            let existing = transaction
+                .query_row(
+                    "SELECT request_sha256, document_id, resulting_revision
+                     FROM studio_script_visual_agent_imports
+                     WHERE project_id = ?1 AND request_id = ?2",
+                    params![document.project_id, request_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|error| {
+                    format!("Impossible de vérifier l’idempotence de l’import : {error}")
+                })?;
+            if let Some((stored_hash, stored_document_id, revision)) = existing {
+                if !stored_hash.eq_ignore_ascii_case(request_sha256) {
+                    return Err(
+                        "Cet identifiant request_id a déjà été utilisé avec un contenu différent."
+                            .into(),
+                    );
+                }
+                if stored_document_id != document.document_id {
+                    return Err(
+                        "Le reçu request_id appartient à un autre document Visuels du script."
+                            .into(),
+                    );
+                }
+                let revision = u64::try_from(revision)
+                    .map_err(|_| "La révision du reçu d’import agent est invalide.")?;
+                transaction.commit().map_err(|error| {
+                    format!("Impossible de confirmer la reprise idempotente : {error}")
+                })?;
+                return Ok((None, revision, true));
+            }
+        }
         let current = transaction
             .query_row(
                 "SELECT document_id, revision FROM studio_script_visual_documents WHERE project_id = ?1",
@@ -401,10 +543,29 @@ impl StudioStore {
                 return Err("Visuels du script a été modifié ailleurs. Recharge le document avant de continuer.".into());
             }
         }
+        if let Some((request_id, request_sha256)) = agent_request {
+            transaction
+                .execute(
+                    "INSERT INTO studio_script_visual_agent_imports
+                       (project_id, request_id, request_sha256, document_id, resulting_revision, committed_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        saved.project_id,
+                        request_id,
+                        request_sha256.to_ascii_lowercase(),
+                        saved.document_id,
+                        next_revision,
+                        saved.updated_at_ms
+                    ],
+                )
+                .map_err(|error| format!("Impossible d’enregistrer le reçu d’import agent : {error}"))?;
+        }
+        let saved_revision = u64::try_from(next_revision)
+            .map_err(|_| "La révision de Visuels du script est invalide.")?;
         transaction
             .commit()
             .map_err(|error| format!("Impossible de valider Visuels du script : {error}"))?;
-        Ok(saved)
+        Ok((Some(saved), saved_revision, false))
     }
 
     pub fn load_script_visual_transfer_receipt(
@@ -868,6 +1029,128 @@ impl StudioStore {
             ));
         }
         Ok(operation)
+    }
+}
+
+#[cfg(test)]
+mod agent_import_tests {
+    use super::*;
+    use crate::editing_studio::{
+        ScriptVisualCandidate, ScriptVisualOrigin, ScriptVisualRecommendationRole,
+        VisualCandidateKind,
+    };
+
+    fn store_with_project(root: &std::path::Path) -> StudioStore {
+        let database = crate::storage::Database::open_at(root).unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO project_registry
+                   (folder_id, project_id, title, draft_id, archived, link_status,
+                    observed_capcut_title, link_issue, source_fingerprint, updated_at_ms)
+                 VALUES ('00000001', 'agent-import-fixture', 'Fixture', NULL, 0, 'verified', NULL, NULL, 'fixture', 1)",
+                [],
+            )
+            .unwrap();
+        StudioStore {
+            database,
+            desktop_root: root.to_path_buf(),
+            canonical_project_root: None,
+        }
+    }
+
+    #[test]
+    fn agent_import_receipt_is_atomic_and_replayable() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-script-visual-agent-import-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut store = store_with_project(&root);
+        let mut document = ScriptVisualDocument::new("agent-import-fixture");
+        document.draft_text = Some("Texte de test".into());
+        document = store.save_script_visual_document(&document).unwrap();
+        document.candidates.push(ScriptVisualCandidate {
+            candidate_id: uuid::Uuid::new_v4().to_string(),
+            kind: VisualCandidateKind::Idea,
+            title: "Plan détail".into(),
+            description: String::new(),
+            rationale: Some("Renforcer le message du passage.".into()),
+            origin: ScriptVisualOrigin::Agent,
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: String::new(),
+            provider: String::new(),
+            creator: String::new(),
+            license: String::new(),
+            credit: String::new(),
+            declared_use: String::new(),
+            media_path: String::new(),
+            media_sha256: String::new(),
+            media_duration_us: 0,
+            media_width: 0,
+            media_height: 0,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: Vec::new(),
+        });
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let request_hash = "a".repeat(64);
+
+        let first = store
+            .save_script_visual_document_agent_import(&document, &request_id, &request_hash)
+            .unwrap();
+        let replay = store
+            .save_script_visual_document_agent_import(&document, &request_id, &request_hash)
+            .unwrap();
+
+        assert_eq!(first, (2, false));
+        assert_eq!(replay, (2, true));
+        assert!(
+            store
+                .save_script_visual_document_agent_import(&document, &request_id, &"b".repeat(64))
+                .unwrap_err()
+                .contains("contenu différent")
+        );
+        assert_eq!(
+            store
+                .load_script_visual_document("agent-import-fixture")
+                .unwrap()
+                .unwrap()
+                .revision,
+            2
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn script_visual_document_identity_does_not_decode_payload_json() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-script-visual-identity-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut store = store_with_project(&root);
+        let mut document = ScriptVisualDocument::new("agent-import-fixture");
+        document.draft_text = Some("Texte".into());
+        let saved = store.save_script_visual_document(&document).unwrap();
+        store
+            .database
+            .connection
+            .execute(
+                "UPDATE studio_script_visual_documents SET payload_json = '{\"not_a_document\":true}' WHERE project_id = ?1",
+                ["agent-import-fixture"],
+            )
+            .unwrap();
+
+        assert_eq!(
+            store
+                .script_visual_document_identity("agent-import-fixture")
+                .unwrap(),
+            Some((saved.document_id, 1))
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 
