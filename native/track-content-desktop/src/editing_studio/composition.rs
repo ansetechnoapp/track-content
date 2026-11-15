@@ -1198,6 +1198,67 @@ impl Composition {
                 self.effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
                     .saturating_add(clip.duration_us)
             }))
+            .chain(self.text_audio.motion_elements.iter().filter_map(|element| {
+                use super::creative_system::MotionAnchorKind;
+
+                let anchor = &element.anchor;
+                let anchor_end_us = match anchor.kind {
+                    MotionAnchorKind::Clip => {
+                        let clip_id = anchor.clip_id.as_deref()?;
+                        self.video_clips
+                            .iter()
+                            .find(|clip| clip.clip_id == clip_id)
+                            .map(|clip| clip.start_us.saturating_add(clip.duration_us))
+                            .or_else(|| {
+                                self.image_clips
+                                    .iter()
+                                    .find(|clip| clip.clip_id == clip_id)
+                                    .map(|clip| clip.start_us.saturating_add(clip.duration_us))
+                            })
+                            .or_else(|| {
+                                self.text_clips
+                                    .iter()
+                                    .find(|clip| clip.clip_id == clip_id)
+                                    .map(|clip| clip.start_us.saturating_add(clip.duration_us))
+                            })
+                            .or_else(|| {
+                                self.quiz_clips
+                                    .iter()
+                                    .find(|clip| clip.clip_id == clip_id)
+                                    .map(|clip| clip.start_us.saturating_add(clip.duration_us))
+                            })
+                            .or_else(|| {
+                                self.audio_clips
+                                    .iter()
+                                    .find(|clip| clip.clip_id == clip_id)
+                                    .map(|clip| {
+                                        self.effective_audio_clip_start_us(
+                                            &clip.clip_id,
+                                            clip.start_us,
+                                        )
+                                        .saturating_add(clip.duration_us)
+                                    })
+                            })
+                    }
+                    MotionAnchorKind::Passage => anchor.passage_id.as_deref().and_then(|id| {
+                        self.text_audio
+                            .passages
+                            .iter()
+                            .find(|passage| passage.passage_id == id)
+                            .map(|passage| passage.end_us)
+                    }),
+                    MotionAnchorKind::Token => anchor.token_id.as_deref().and_then(|id| {
+                        self.text_audio
+                            .passages
+                            .iter()
+                            .flat_map(|passage| passage.tokens.iter())
+                            .find(|token| token.token_id == id)
+                            .map(|token| token.end_us)
+                    }),
+                    MotionAnchorKind::Time => anchor.end_us,
+                }?;
+                Some(anchor_end_us.saturating_add(anchor.offset_us).max(0))
+            }))
             .max()
             .unwrap_or(0)
     }
@@ -1890,7 +1951,7 @@ pub(crate) fn inspect_composition_asset_media(
         .to_ascii_lowercase();
     match kind {
         CompositionAssetKind::Image
-            if super::media_server::image_media_format(&extension).is_none() =>
+            if super::media::image_media_format(&extension).is_none() =>
         {
             return Err("Formats d’image pris en charge : JPG/JPEG, PNG et WEBP.".into());
         }
@@ -1919,7 +1980,7 @@ fn composition_asset_metadata_from_probe(
     kind: CompositionAssetKind,
     probe: &AssetProbe,
 ) -> Result<CompositionAssetMediaMetadata, String> {
-    let image_format = super::media_server::image_media_format(extension);
+    let image_format = super::media::image_media_format(extension);
     let duration_us = if kind == CompositionAssetKind::Image {
         1_000_000
     } else {
@@ -2231,6 +2292,7 @@ mod tests {
         CompositionAssetKind, CompositionSequence, ImageClip, QuizClip, TextAlignment, TextClip,
         VideoClip, composition_canvas_size, composition_frame_rate,
     };
+    use super::super::creative_system::{MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle};
 
     #[test]
     fn aspect_ratio_rejects_empty_dimensions_and_produces_even_exact_canvases() {
@@ -2280,6 +2342,37 @@ mod tests {
         assert_eq!(composition_frame_rate(120, 1), (60, 1));
         assert_eq!(composition_frame_rate(60000, 1001), (60000, 1001));
         assert_eq!(composition_frame_rate(0, 0), (30, 1));
+    }
+
+    #[test]
+    fn composition_duration_includes_time_anchored_motion_endpoints() {
+        let mut composition = Composition::blank("project", "Motion seul");
+        composition.text_audio.motion_elements.push(MotionElement {
+            element_id: "motion-1".into(),
+            label: "Bandeau".into(),
+            anchor: MotionAnchor {
+                kind: MotionAnchorKind::Time,
+                clip_id: None,
+                passage_id: None,
+                token_id: None,
+                start_us: Some(0),
+                end_us: Some(12_000_000),
+                offset_us: 2_000_000,
+            },
+            style: MotionElementStyle::Frame {
+                color_hex: "#ffffff".into(),
+                width_px: 2.0,
+                padding_px: 0.0,
+                radius_px: 0.0,
+                fill_color_hex: None,
+            },
+            x_percent: 50.0,
+            y_percent: 50.0,
+            keys: Vec::new(),
+            note: String::new(),
+        });
+
+        assert_eq!(composition.duration_us(), 14_000_000);
     }
 
     #[test]

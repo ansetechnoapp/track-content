@@ -9,6 +9,7 @@ import vm from "node:vm";
 
 import {
   audioFilter,
+  calculateCompositionDurationUs,
   calculateFrameRange,
   createTrackMutePredicate,
   cropAudioTrackToRange,
@@ -47,6 +48,7 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(8), true);
   assert.equal(isSupportedCompositionSchemaVersion(9), true);
   assert.equal(isSupportedCompositionSchemaVersion(10), true);
+  assert.equal(isSupportedCompositionSchemaVersion(11), true);
 });
 
 test("Pixi renderer compatibility accepts supported motion while Studio export stays fail-closed", () => {
@@ -91,10 +93,44 @@ test("Pixi renderer compatibility accepts supported motion while Studio export s
     render_engine: "pixi_webcodecs",
     text_audio: { motion_elements: [{ ...accent, style: { kind: "checklist", items: Array(25).fill({ text: "ligne" }) } }] },
   }), /24 lignes/u);
-  assert.throws(() => validateCompositionRenderCompatibility({
+  assert.doesNotThrow(() => validateCompositionReadiness(motionComposition, { motionCache: true }));
+  assert.doesNotThrow(() => validateCompositionReadiness({
     schema_version: 11,
     render_engine: "pixi_webcodecs",
+    width: 1080,
+    height: 1920,
+    quiz_clips: [{}],
+  }, { motionCache: true }));
+  assert.throws(() => validateCompositionReadiness({
+    schema_version: 11,
+    render_engine: "pixi_webcodecs",
+    quiz_clips: [],
+  }, { motionCache: true }), /exige un élément motion design ou un clip Quiz/u);
+  assert.throws(() => validateCompositionRenderCompatibility({
+    schema_version: 12,
+    render_engine: "pixi_webcodecs",
   }), /version de composition/u);
+});
+
+test("motion-only compositions derive their duration from each supported anchor", () => {
+  const base = {
+    schema_version: 11,
+    video_clips: [{ clip_id: "clip-1", start_us: 2_000_000, duration_us: 3_000_000 }],
+    text_audio: {
+      passages: [{ passage_id: "passage-1", start_us: 0, end_us: 8_000_000, tokens: [{ token_id: "token-1", start_us: 0, end_us: 9_000_000 }] }],
+      motion_elements: [
+        { anchor: { kind: "clip", clip_id: "clip-1", offset_us: 1_000_000 } },
+        { anchor: { kind: "passage", passage_id: "passage-1", offset_us: 2_000_000 } },
+        { anchor: { kind: "token", token_id: "token-1", offset_us: 3_000_000 } },
+        { anchor: { kind: "time", end_us: 12_000_000, offset_us: 4_000_000 } },
+      ],
+    },
+  };
+  assert.equal(calculateCompositionDurationUs(base), 16_000_000);
+  assert.equal(calculateCompositionDurationUs({
+    schema_version: 11,
+    text_audio: { motion_elements: [{ anchor: { kind: "time", end_us: 12_000_000 } }] },
+  }), 12_000_000);
 });
 
 test("the Pixi motion node ceiling counts all three base display objects and audio anchors", () => {
@@ -812,11 +848,14 @@ test("the Pixi manifest normalizes saved typography and audio treatment field na
   assert.equal(composition.textClips[0].text, "Écoutez…\nle détail.");
 });
 
-test("the WebView2 playback controller remains valid JavaScript", () => {
-  const playerHtml = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/player.html", import.meta.url), "utf8");
-  const inlineScript = playerHtml.match(/<script>([\s\S]*?)<\/script>/u)?.[1];
-  assert.ok(inlineScript, "player.html must keep its local inline controller");
-  assert.doesNotThrow(() => new vm.Script(inlineScript));
+test("the Studio playback surface is native and no longer packages a WebView2 controller", () => {
+  const playerHtml = new URL("../native/track-content-desktop/src/editing_studio/player.html", import.meta.url);
+  const mediaServer = new URL("../native/track-content-desktop/src/editing_studio/media_server.rs", import.meta.url);
+  const playerSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/player.rs", import.meta.url), "utf8");
+  assert.equal(existsSync(playerHtml), false);
+  assert.equal(existsSync(mediaServer), false);
+  assert.match(playerSource, /NativePlaybackEngine/u);
+  assert.doesNotMatch(playerSource, /WebView2|MediaServer|http:\/\//u);
 });
 
 test("overlapping videos on different tracks remain valid", () => {

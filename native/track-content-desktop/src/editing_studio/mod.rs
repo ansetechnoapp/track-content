@@ -8,7 +8,7 @@ mod composition_store;
 mod creative_system;
 mod design;
 mod media;
-mod media_server;
+mod native_playback;
 mod player;
 mod scene_detection;
 mod script_visuals;

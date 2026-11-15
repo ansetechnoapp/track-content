@@ -454,7 +454,6 @@ try {
         'native/track-content-desktop/src/editing_studio/pixi-studio.bundle.js',
         'native/track-content-desktop/src/editing_studio/composition-renderer.js',
         'native/track-content-desktop/src/editing_studio/creative-motion-renderer.js',
-        'native/track-content-desktop/src/editing_studio/player.html',
         'native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json',
         'tools/project-dossier-manager.mjs',
         'tools/project-dossier-desktop-runner.mjs',

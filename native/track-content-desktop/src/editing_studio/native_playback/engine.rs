@@ -1,0 +1,1810 @@
+use std::{
+    collections::{HashMap, HashSet},
+    cmp::Reverse,
+    hash::{Hash, Hasher},
+    io::{Cursor, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc},
+    thread,
+    time::{Duration, Instant, UNIX_EPOCH},
+};
+
+use eframe::egui;
+
+use super::{
+    AudioClipMix, AudioDuckingMix, AudioMixPlan, AudioOutput, AsyncClipDecoder,
+    MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, preview_dimensions,
+};
+use crate::editing_studio::{
+    AudioClipKind, Composition, CompositionAsset, MediaFitMode, TextAlignment, Version, parse_color,
+};
+
+const PREFETCH_LEAD_US: i64 = 1_500_000;
+const MAX_PREVIEW_VIDEO_DECODERS: usize = 8;
+const MAX_AUDIO_PLAN_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Clone)]
+pub(crate) struct PreviewLayer {
+    pub(crate) texture: egui::TextureHandle,
+    pub(crate) fit_mode: MediaFitMode,
+    pub(crate) track_index: usize,
+}
+
+struct DecoderSlot {
+    decoder: AsyncClipDecoder,
+    asset_sha256: String,
+    single_frame: bool,
+    seek_generation: u64,
+}
+
+struct ImageLoadResult {
+    asset_id: String,
+    sha256: String,
+    result: Result<(u32, u32, Vec<u8>), String>,
+}
+
+struct AudioPlanResult {
+    signature: (String, u64, u64, Option<String>),
+    result: Result<AudioMixPlan, String>,
+}
+
+struct MotionCacheState {
+    entry: MotionCacheEntry,
+    receiver: Option<mpsc::Receiver<MotionCacheEvent>>,
+    cancel: Arc<AtomicBool>,
+    ready: bool,
+    status: String,
+}
+
+#[derive(Default)]
+pub(crate) struct NativePlaybackEngine {
+    audio_output: Option<AudioOutput>,
+    audio_init_attempted: bool,
+    master_volume: Option<f32>,
+    master_muted: bool,
+    review_actual_size: bool,
+    audio_plan_signature: Option<(String, u64, u64, Option<String>)>,
+    audio_plan_target_signature: Option<(String, u64, u64, Option<String>)>,
+    audio_plan_rx: Option<mpsc::Receiver<AudioPlanResult>>,
+    audio_plan_loading: bool,
+    motion_cache: Option<MotionCacheState>,
+    motion_cache_status: Option<String>,
+    active_cached_composition: bool,
+    ffmpeg: Option<PathBuf>,
+    media_signature: Option<(String, u64, u64, Option<String>, u64)>,
+    asset_metadata_signature: Option<u64>,
+    asset_signature_checked_at: Option<Instant>,
+    video_decoders: HashMap<String, DecoderSlot>,
+    video_textures: HashMap<String, egui::TextureHandle>,
+    image_textures: HashMap<String, egui::TextureHandle>,
+    image_dimensions: HashMap<String, (u32, u32)>,
+    image_loads: HashMap<String, mpsc::Receiver<ImageLoadResult>>,
+    preview_layers: Vec<PreviewLayer>,
+    current_time_us: i64,
+    current_playing: bool,
+    current_media_signature: Option<String>,
+    seek_generation: u64,
+    fallback_started_at: Option<Instant>,
+    fallback_base_us: i64,
+    audio_error: Option<String>,
+    error: Option<String>,
+    last_frame_ready: bool,
+}
+
+impl NativePlaybackEngine {
+    pub(crate) fn current_time_us(&mut self) -> i64 {
+        if self.current_playing {
+            if let Some(audio) = &self.audio_output {
+                self.current_time_us = audio.current_time_us();
+            } else if let Some(started_at) = self.fallback_started_at {
+                self.current_time_us = self
+                    .fallback_base_us
+                    .saturating_add(started_at.elapsed().as_micros().min(i64::MAX as u128) as i64);
+            }
+        }
+        self.current_time_us.max(0)
+    }
+
+    pub(crate) fn is_loading(&self) -> bool {
+        self.audio_plan_loading || !self.last_frame_ready
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.audio_error.as_deref().or(self.error.as_deref())
+    }
+
+    pub(crate) fn set_master_volume(&mut self, volume: f32) {
+        self.master_volume = Some(volume.clamp(0.0, 1.0));
+        self.apply_master_gain();
+    }
+
+    pub(crate) fn set_master_muted(&mut self, muted: bool) {
+        self.master_muted = muted;
+        self.apply_master_gain();
+    }
+
+    pub(crate) fn set_review_actual_size(&mut self, actual_size: bool) {
+        self.review_actual_size = actual_size;
+    }
+
+    fn apply_master_gain(&self) {
+        if let Some(audio) = &self.audio_output {
+            audio.set_master_gain(if self.master_muted {
+                0.0
+            } else {
+                self.master_volume.unwrap_or(1.0)
+            });
+        }
+    }
+
+    fn poll_audio_output_error(&mut self) {
+        if let Some(error) = self.audio_output.as_ref().and_then(AudioOutput::take_error) {
+            self.audio_error = Some(error);
+        }
+    }
+
+    pub(crate) fn motion_cache_status(&self) -> Option<&str> {
+        self.motion_cache_status.as_deref()
+    }
+
+    pub(crate) fn set_position(&mut self, time_us: i64, playing: bool) {
+        let time_us = time_us.max(0);
+        self.fallback_base_us = time_us;
+        self.fallback_started_at = playing.then(Instant::now);
+        self.current_time_us = time_us;
+        self.current_playing = playing;
+        if let Some(audio) = &self.audio_output {
+            audio.set_position(time_us, playing);
+        }
+    }
+
+    pub(crate) fn pause_at_current_time(&mut self) -> i64 {
+        let time_us = self.current_time_us();
+        if let Some(audio) = &self.audio_output {
+            audio.set_position(time_us, false);
+        }
+        self.fallback_base_us = time_us;
+        self.fallback_started_at = None;
+        self.current_time_us = time_us;
+        self.current_playing = false;
+        time_us
+    }
+
+    pub(crate) fn clear_active_media(&mut self) {
+        self.pause_at_current_time();
+        self.media_signature = None;
+        self.current_media_signature = None;
+        self.cancel_motion_cache();
+        self.active_cached_composition = false;
+        self.set_audio_plan_target(None);
+        self.video_decoders.clear();
+        self.video_textures.clear();
+        self.preview_layers.clear();
+        self.last_frame_ready = false;
+        self.error = None;
+    }
+
+    pub(crate) fn sync_composition(
+        &mut self,
+        ctx: &egui::Context,
+        ffmpeg: Option<&Path>,
+        composition: &Composition,
+        edit_revision: u64,
+        playhead_us: i64,
+        playing: bool,
+        solo_track_id: Option<&str>,
+        seek_generation: u64,
+    ) -> (i64, bool) {
+        self.update_ffmpeg(ffmpeg);
+        if self
+            .asset_signature_checked_at
+            .is_none_or(|checked_at| checked_at.elapsed() >= Duration::from_secs(1))
+        {
+            self.asset_metadata_signature = Some(asset_metadata_fingerprint(composition));
+            self.asset_signature_checked_at = Some(Instant::now());
+        }
+        let media_signature = (
+            composition.composition_id.clone(),
+            composition.revision,
+            edit_revision,
+            solo_track_id.map(str::to_owned),
+            self.asset_metadata_signature.unwrap_or_default(),
+        );
+        let signature_changed = self.media_signature.as_ref() != Some(&media_signature);
+        if signature_changed {
+            self.video_decoders.clear();
+            self.video_textures.clear();
+            self.preview_layers.clear();
+            self.media_signature = Some(media_signature.clone());
+            self.last_frame_ready = false;
+            self.error = None;
+            self.cancel_motion_cache();
+            self.active_cached_composition = false;
+            self.start_motion_cache(composition, edit_revision, solo_track_id);
+        }
+        self.poll_motion_cache(ctx);
+
+        if self.audio_output.is_none() && !self.audio_init_attempted {
+            self.audio_init_attempted = true;
+            match AudioOutput::new() {
+                Ok(output) => {
+                    output.set_position(playhead_us, false);
+                    output.set_master_gain(if self.master_muted {
+                        0.0
+                    } else {
+                        self.master_volume.unwrap_or(1.0)
+                    });
+                    self.audio_output = Some(output);
+                    self.audio_error = None;
+                }
+                Err(error) => self.audio_error = Some(error),
+            }
+        }
+
+        let solo = solo_track_id.map(str::to_owned);
+        let cached_motion = self
+            .motion_cache
+            .as_ref()
+            .filter(|cache| cache.ready);
+        let cached_motion_key = cached_motion.map(|cache| cache.entry.key().to_owned());
+        let cached_motion_path = cached_motion.map(|cache| cache.entry.output_path().to_path_buf());
+        let audio_signature = if let Some(key) = cached_motion_key.as_ref() {
+            (format!("motion-cache:{key}"), composition.revision, edit_revision, None)
+        } else {
+            (
+                composition.composition_id.clone(),
+                composition.revision,
+                edit_revision,
+                solo.clone(),
+            )
+        };
+        self.set_audio_plan_target(Some(audio_signature.clone()));
+        if self.audio_plan_signature.as_ref() != Some(&audio_signature)
+            && !self.audio_plan_loading
+            && let Some(ffmpeg) = self.ffmpeg.clone()
+        {
+                if let Some(cache_path) = cached_motion_path.as_ref() {
+                    self.start_review_audio_plan(
+                        ffmpeg,
+                        cache_path.clone(),
+                        composition.duration_us(),
+                        audio_signature.clone(),
+                    );
+                } else {
+                    self.start_audio_plan(ffmpeg, composition, audio_signature.clone(), solo_track_id);
+                }
+        }
+        self.poll_audio_plan();
+        self.poll_audio_output_error();
+
+        let seek_changed = seek_generation != self.seek_generation;
+        let target_time_us = if signature_changed {
+            playhead_us.max(0)
+        } else if let Some(audio) = &self.audio_output {
+            if self.current_playing && !playing {
+                audio.current_time_us()
+            } else {
+                playhead_us.max(0)
+            }
+        } else if self.current_playing && !playing {
+            self.current_time_us()
+        } else {
+            playhead_us.max(0)
+        };
+        let clock_playing = playing && !self.audio_plan_loading;
+        let playback_state_changed = signature_changed || self.current_playing != clock_playing;
+        if playback_state_changed {
+            self.fallback_base_us = target_time_us;
+            self.fallback_started_at = clock_playing.then(Instant::now);
+            if let Some(audio) = &self.audio_output {
+                audio.set_position(target_time_us, clock_playing);
+            }
+            self.current_playing = clock_playing;
+        } else if seek_changed {
+            self.fallback_base_us = playhead_us.max(0);
+            self.fallback_started_at = clock_playing.then(Instant::now);
+            if let Some(audio) = &self.audio_output {
+                audio.set_position(playhead_us, clock_playing);
+            }
+        }
+        self.seek_generation = seek_generation;
+        self.current_media_signature = Some(format!(
+            "{}:{}:{}",
+            composition.composition_id, composition.revision, edit_revision
+        ));
+        self.current_time_us = if playback_state_changed || seek_changed {
+            target_time_us
+        } else if clock_playing {
+            self.current_time_us()
+        } else {
+            playhead_us.max(0)
+        };
+        let render_time_us = self.current_time_us();
+
+        if let (Some(cache_key), Some(cache_path)) =
+            (cached_motion_key.as_deref(), cached_motion_path.as_deref())
+        {
+            if !self.active_cached_composition {
+                self.video_decoders.clear();
+                self.video_textures.clear();
+                self.preview_layers.clear();
+                self.active_cached_composition = true;
+                self.last_frame_ready = false;
+            }
+            self.sync_cached_motion_preview(
+                ctx,
+                composition,
+                cache_key,
+                cache_path,
+                render_time_us,
+                playing,
+                seek_generation,
+                signature_changed || seek_changed,
+            );
+            return (self.current_time_us(), self.is_loading());
+        }
+        if self.active_cached_composition {
+            self.video_decoders.clear();
+            self.video_textures.clear();
+            self.preview_layers.clear();
+            self.active_cached_composition = false;
+            self.last_frame_ready = false;
+        }
+
+        self.poll_image_loads(ctx, composition);
+        self.prepare_images(ctx, composition, render_time_us, playing);
+        self.prepare_video_decoders(
+            composition,
+            render_time_us,
+            playing,
+            seek_generation,
+            solo_track_id,
+        );
+        self.poll_video_frames(ctx, render_time_us);
+        self.compose_preview_layers(composition, render_time_us, solo_track_id);
+        let has_visual_at_time = composition.video_clips.iter().any(|clip| {
+            clip.start_us <= render_time_us
+                && render_time_us < clip.start_us.saturating_add(clip.duration_us)
+                && track_visible(composition, &clip.track_id, solo_track_id)
+        }) || composition.image_clips.iter().any(|clip| {
+            clip.start_us <= render_time_us
+                && render_time_us < clip.start_us.saturating_add(clip.duration_us)
+                && track_visible(composition, &clip.track_id, solo_track_id)
+        });
+        if !has_visual_at_time || !self.preview_layers.is_empty() {
+            self.last_frame_ready = true;
+        }
+        (self.current_time_us(), self.is_loading())
+    }
+
+    fn ensure_decoder(
+        &mut self,
+        clip_id: String,
+        asset_sha256: String,
+        request: VideoDecodeRequest,
+        single_frame: bool,
+        seek_generation: u64,
+        force: bool,
+    ) {
+        let matches = self.video_decoders.get(&clip_id).is_some_and(|slot| {
+            slot.asset_sha256 == asset_sha256
+                && slot.single_frame == single_frame
+                && slot.seek_generation == seek_generation
+        });
+        if matches && !force {
+            return;
+        }
+        match AsyncClipDecoder::spawn(clip_id.clone(), request) {
+            Ok(decoder) => {
+                self.video_decoders.insert(
+                    clip_id,
+                    DecoderSlot {
+                        decoder,
+                        asset_sha256,
+                        single_frame,
+                        seek_generation,
+                    },
+                );
+                self.last_frame_ready = false;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub(crate) fn sync_review(
+        &mut self,
+        ctx: &egui::Context,
+        ffmpeg: Option<&Path>,
+        version: &Version,
+        playhead_us: i64,
+        playing: bool,
+        seek_generation: u64,
+    ) -> (i64, bool) {
+        self.update_ffmpeg(ffmpeg);
+        let signature = format!("review:{}:{}", version.version_id, version.sha256);
+        let changed = self.current_media_signature.as_deref() != Some(signature.as_str());
+        if changed {
+            self.video_decoders.clear();
+            self.video_textures.clear();
+            self.preview_layers.clear();
+            self.media_signature = None;
+            self.current_media_signature = Some(signature.clone());
+            self.last_frame_ready = false;
+            self.error = None;
+            self.cancel_motion_cache();
+            self.active_cached_composition = false;
+        }
+        if self.audio_output.is_none() && !self.audio_init_attempted {
+            self.audio_init_attempted = true;
+            match AudioOutput::new() {
+                Ok(output) => {
+                    output.set_master_gain(if self.master_muted {
+                        0.0
+                    } else {
+                        self.master_volume.unwrap_or(1.0)
+                    });
+                    self.audio_output = Some(output);
+                    self.audio_error = None;
+                }
+                Err(error) => self.audio_error = Some(error),
+            }
+        }
+        let audio_signature = (format!("review:{}", version.version_id), 0, 0, None);
+        self.set_audio_plan_target(Some(audio_signature.clone()));
+        if self.audio_plan_signature.as_ref() != Some(&audio_signature)
+            && !self.audio_plan_loading
+            && let Some(ffmpeg) = self.ffmpeg.clone()
+        {
+                self.start_review_audio_plan(
+                    ffmpeg,
+                    PathBuf::from(&version.storage_path),
+                    version.duration_us,
+                    audio_signature,
+                );
+        }
+        self.poll_audio_plan();
+        self.poll_audio_output_error();
+        let clock_playing = playing && !self.audio_plan_loading;
+        if changed || self.current_playing != clock_playing || seek_generation != self.seek_generation {
+            let time_us = if self.current_playing && !clock_playing && !changed {
+                self.current_time_us()
+            } else {
+                playhead_us.max(0)
+            };
+            self.fallback_base_us = time_us;
+            self.fallback_started_at = clock_playing.then(Instant::now);
+            if let Some(audio) = &self.audio_output {
+                audio.set_position(time_us, clock_playing);
+            }
+            self.current_time_us = time_us;
+            self.current_playing = clock_playing;
+            self.seek_generation = seek_generation;
+        } else if clock_playing {
+            self.current_time_us = self.current_time_us();
+        } else {
+            self.current_time_us = playhead_us.max(0);
+        }
+        let render_time_us = self.current_time_us();
+
+        if let Some(ffmpeg_path) = self.ffmpeg.clone() {
+            let (width, height) = preview_dimensions(version.width, version.height);
+            let request = VideoDecodeRequest {
+                ffmpeg: ffmpeg_path,
+                asset_path: PathBuf::from(&version.storage_path),
+                source_in_us: render_time_us,
+                start_timeline_us: render_time_us,
+                duration_us: version.duration_us.saturating_sub(render_time_us).max(1),
+                playback_rate: 1.0,
+                fps_num: version.fps_num.max(1),
+                fps_den: version.fps_den.max(1),
+                width,
+                height,
+                realtime: playing,
+                single_frame: !playing,
+            };
+            self.ensure_decoder(
+                "review".to_owned(),
+                version.sha256.clone(),
+                request,
+                !playing,
+                seek_generation,
+                changed,
+            );
+            self.poll_video_frames(ctx, render_time_us);
+            if let Some(texture) = self.video_textures.get("review") {
+                self.preview_layers = vec![PreviewLayer {
+                    texture: texture.clone(),
+                    fit_mode: MediaFitMode::Contain,
+                    track_index: 0,
+                }];
+                self.last_frame_ready = true;
+            }
+        } else {
+            self.error = Some("FFmpeg n’est pas disponible pour le lecteur natif.".to_owned());
+        }
+        (self.current_time_us(), self.is_loading())
+    }
+
+    pub(crate) fn paint_composition(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        composition: &Composition,
+        time_us: i64,
+        solo_track_id: Option<&str>,
+    ) {
+        let clip_painter = painter.with_clip_rect(rect);
+        let mut layers = self.preview_layers.clone();
+        layers.sort_by_key(|layer| layer.track_index);
+        if !self.active_cached_composition {
+            let mut text_clips = composition
+                .text_clips
+                .iter()
+                .filter(|clip| {
+                    clip.start_us <= time_us
+                        && time_us < clip.start_us.saturating_add(clip.duration_us)
+                        && track_visible(composition, &clip.track_id, solo_track_id)
+                })
+                .collect::<Vec<_>>();
+            text_clips
+                .sort_by_key(|clip| composition.track_index(&clip.track_id).unwrap_or_default());
+            enum PaintItem<'a> {
+                Texture(&'a PreviewLayer),
+                Text(&'a crate::editing_studio::TextClip),
+            }
+            let mut items = layers
+                .iter()
+                .map(|layer| (layer.track_index, 0u8, PaintItem::Texture(layer)))
+                .chain(text_clips.iter().map(|clip| {
+                    (
+                        composition.track_index(&clip.track_id).unwrap_or_default(),
+                        1u8,
+                        PaintItem::Text(clip),
+                    )
+                }))
+                .collect::<Vec<_>>();
+            items.sort_by_key(|(track_index, kind, _)| (*track_index, *kind));
+            for (_, _, item) in items {
+                match item {
+                    PaintItem::Texture(layer) => paint_texture_fit(
+                        &clip_painter,
+                        rect,
+                        &layer.texture,
+                        layer.fit_mode,
+                    ),
+                    PaintItem::Text(clip) => paint_text_clip(&clip_painter, rect, clip),
+                }
+            }
+        } else {
+            for layer in layers {
+                paint_texture_fit(&clip_painter, rect, &layer.texture, layer.fit_mode);
+            }
+        }
+    }
+
+    pub(crate) fn paint_review(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let clip_painter = painter.with_clip_rect(rect);
+        for layer in &self.preview_layers {
+            if self.review_actual_size {
+                paint_texture_actual(&clip_painter, rect, &layer.texture);
+            } else {
+                paint_texture_fit(&clip_painter, rect, &layer.texture, layer.fit_mode);
+            }
+        }
+    }
+
+    pub(crate) fn capture_composition_frame_png(
+        &self,
+        composition: &Composition,
+        timestamp_us: i64,
+    ) -> Result<mpsc::Receiver<Result<Vec<u8>, String>>, String> {
+        let ffmpeg = self
+            .ffmpeg
+            .clone()
+            .ok_or_else(|| "FFmpeg n’est pas disponible pour capturer une image.".to_owned())?;
+        if self.active_cached_composition
+            && let Some(cache) = self.motion_cache.as_ref().filter(|cache| cache.ready)
+        {
+            let path = cache.entry.output_path().to_path_buf();
+            let (tx, rx) = mpsc::channel();
+            thread::Builder::new()
+                .name("studio-motion-cache-frame-capture".into())
+                .spawn(move || {
+                    let result = Command::new(&ffmpeg)
+                        .arg("-hide_banner")
+                        .arg("-loglevel")
+                        .arg("error")
+                        .arg("-ss")
+                        .arg(seconds_arg(timestamp_us))
+                        .arg("-i")
+                        .arg(path)
+                        .arg("-frames:v")
+                        .arg("1")
+                        .arg("-f")
+                        .arg("image2pipe")
+                        .arg("-vcodec")
+                        .arg("png")
+                        .arg("pipe:1")
+                        .stdin(Stdio::null())
+                        .stderr(Stdio::piped())
+                        .output()
+                        .map_err(|error| format!("Capture FFmpeg impossible : {error}"))
+                        .and_then(|output| {
+                            if output.status.success() && !output.stdout.is_empty() {
+                                Ok(output.stdout)
+                            } else {
+                                Err(format!(
+                                    "Échec de capture du cache motion : {}",
+                                    String::from_utf8_lossy(&output.stderr).trim()
+                                ))
+                            }
+                        });
+                    let _ = tx.send(result);
+                })
+                .map_err(|error| format!("Impossible de démarrer la capture : {error}"))?;
+            return Ok(rx);
+        }
+        let video = select_top_video(composition, timestamp_us);
+        let image = select_top_image(composition, timestamp_us)
+            .and_then(|clip| composition.asset(&clip.asset_id).map(|asset| (clip, asset)));
+        let image_is_top = image.is_some_and(|(image_clip, _)| {
+            video.is_none_or(|(video_clip, _)| {
+                composition
+                    .track_index(&image_clip.track_id)
+                    .unwrap_or_default()
+                    > composition
+                        .track_index(&video_clip.track_id)
+                        .unwrap_or_default()
+            })
+        });
+        let selected = if image_is_top {
+            image.map(|(_, asset)| (PathBuf::from(&asset.path), None))
+        } else {
+            video.map(|(clip, asset)| {
+                (
+                    PathBuf::from(&asset.path),
+                    Some(clip.source_in_us.saturating_add(
+                        ((timestamp_us.saturating_sub(clip.start_us).max(0) as f64)
+                            * composition.video_playback_rate(&clip.clip_id)) as i64,
+                    )),
+                )
+            })
+        };
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("studio-native-frame-capture".into())
+            .spawn(move || {
+                let result = (|| -> Result<Vec<u8>, String> {
+                    let Some((path, source_time_us)) = selected else {
+                        return Err("Aucune image vidéo ou fixe n’est présente à cet instant.".to_owned());
+                    };
+                    if let Some(source_time_us) = source_time_us {
+                        let output = Command::new(&ffmpeg)
+                            .arg("-hide_banner")
+                            .arg("-loglevel")
+                            .arg("error")
+                            .arg("-ss")
+                            .arg(seconds_arg(source_time_us))
+                            .arg("-i")
+                            .arg(path)
+                            .arg("-frames:v")
+                            .arg("1")
+                            .arg("-f")
+                            .arg("image2pipe")
+                            .arg("-vcodec")
+                            .arg("png")
+                            .arg("pipe:1")
+                            .stdin(Stdio::null())
+                            .stderr(Stdio::piped())
+                            .output()
+                            .map_err(|error| format!("Capture FFmpeg impossible : {error}"))?;
+                        if !output.status.success() {
+                            let stderr = String::from_utf8_lossy(&output.stderr);
+                            return Err(format!("Échec de capture FFmpeg : {}", stderr.trim()));
+                        }
+                        return Ok(output.stdout);
+                    }
+                    image::open(path)
+                        .map_err(|error| format!("Impossible d’ouvrir l’image : {error}"))
+                        .and_then(|image| {
+                            let mut output = Cursor::new(Vec::new());
+                            image
+                                .write_to(&mut output, image::ImageFormat::Png)
+                                .map_err(|error| format!("Impossible d’encoder l’image : {error}"))?;
+                            Ok(output.into_inner())
+                        })
+                })();
+                let _ = tx.send(result);
+            })
+            .map_err(|error| format!("Impossible de démarrer la capture : {error}"))?;
+        Ok(rx)
+    }
+
+    fn cancel_motion_cache(&mut self) {
+        if let Some(cache) = self.motion_cache.take() {
+            cache.cancel.store(true, Ordering::Release);
+        }
+        self.motion_cache_status = None;
+    }
+
+    fn start_motion_cache(
+        &mut self,
+        composition: &Composition,
+        edit_revision: u64,
+        solo_track_id: Option<&str>,
+    ) {
+        match MotionCacheEntry::for_composition(composition, edit_revision, solo_track_id) {
+            Ok(Some(entry)) => match entry.start() {
+                Ok((receiver, cancel)) => {
+                    self.motion_cache_status = Some("Vérification du cache motion…".to_owned());
+                    self.motion_cache = Some(MotionCacheState {
+                        entry,
+                        receiver: Some(receiver),
+                        cancel,
+                        ready: false,
+                        status: "Vérification du cache motion…".to_owned(),
+                    });
+                }
+                Err(error) => {
+                    self.motion_cache_status = Some(format!("Cache motion indisponible : {error}"));
+                }
+            },
+            Ok(None) => {}
+            Err(error) => {
+                self.motion_cache_status = Some(format!("Cache motion indisponible : {error}"));
+            }
+        }
+    }
+
+    fn poll_motion_cache(&mut self, ctx: &egui::Context) {
+        let mut events = Vec::new();
+        if let Some(cache) = self.motion_cache.as_ref()
+            && let Some(receiver) = cache.receiver.as_ref()
+        {
+            while let Ok(event) = receiver.try_recv() {
+                events.push(event);
+            }
+        }
+        for event in events {
+            match event {
+                MotionCacheEvent::Progress(status) => {
+                    self.motion_cache_status = Some(status.clone());
+                    if let Some(cache) = self.motion_cache.as_mut() {
+                        cache.status = status;
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                MotionCacheEvent::Finished(Ok(())) => {
+                    if let Some(cache) = self.motion_cache.as_mut() {
+                        cache.receiver = None;
+                        cache.ready = true;
+                    }
+                    self.motion_cache_status = None;
+                    ctx.request_repaint();
+                }
+                MotionCacheEvent::Finished(Err(error)) => {
+                    let status = format!("Cache motion indisponible : {error}");
+                    if let Some(cache) = self.motion_cache.as_mut() {
+                        cache.receiver = None;
+                        cache.status = status.clone();
+                    }
+                    self.motion_cache_status = Some(status);
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
+    fn sync_cached_motion_preview(
+        &mut self,
+        ctx: &egui::Context,
+        composition: &Composition,
+        cache_key: &str,
+        cache_path: &Path,
+        time_us: i64,
+        playing: bool,
+        seek_generation: u64,
+        force: bool,
+    ) {
+        let Some(ffmpeg) = self.ffmpeg.clone() else {
+            self.error = Some("FFmpeg n’est pas disponible pour lire le cache motion.".to_owned());
+            return;
+        };
+        let (width, height) = preview_dimensions(composition.width, composition.height);
+        let request = VideoDecodeRequest {
+            ffmpeg,
+            asset_path: cache_path.to_path_buf(),
+            source_in_us: time_us,
+            start_timeline_us: time_us,
+            duration_us: composition.duration_us().saturating_sub(time_us).max(1),
+            playback_rate: 1.0,
+            fps_num: composition.fps_num.max(1),
+            fps_den: composition.fps_den.max(1),
+            width,
+            height,
+            realtime: playing,
+            single_frame: !playing,
+        };
+        self.ensure_decoder(
+            "motion-cache".to_owned(),
+            cache_key.to_owned(),
+            request,
+            !playing,
+            seek_generation,
+            force,
+        );
+        self.poll_video_frames(ctx, time_us);
+        if let Some(texture) = self.video_textures.get("motion-cache") {
+            self.preview_layers = vec![PreviewLayer {
+                texture: texture.clone(),
+                fit_mode: MediaFitMode::Contain,
+                track_index: 0,
+            }];
+            self.last_frame_ready = true;
+        }
+    }
+
+    fn update_ffmpeg(&mut self, ffmpeg: Option<&Path>) {
+        let next = ffmpeg.map(Path::to_path_buf);
+        if self.ffmpeg != next {
+            self.ffmpeg = next;
+            self.set_audio_plan_target(None);
+            self.cancel_motion_cache();
+            self.video_decoders.clear();
+            self.video_textures.clear();
+            self.media_signature = None;
+            self.last_frame_ready = false;
+        }
+    }
+
+    fn set_audio_plan_target(
+        &mut self,
+        target: Option<(String, u64, u64, Option<String>)>,
+    ) {
+        if self.audio_plan_target_signature == target {
+            return;
+        }
+        self.audio_plan_target_signature = target;
+        let had_active_plan = self.audio_plan_signature.is_some() || self.audio_plan_loading;
+        if had_active_plan
+            && let Some(audio) = &self.audio_output
+        {
+            audio.set_plan(Arc::new(AudioMixPlan::default()));
+        }
+        if !self.audio_plan_loading {
+            self.audio_plan_signature = None;
+            self.audio_plan_rx = None;
+        }
+    }
+
+    fn start_audio_plan(
+        &mut self,
+        ffmpeg: PathBuf,
+        composition: &Composition,
+        signature: (String, u64, u64, Option<String>),
+        solo_track_id: Option<&str>,
+    ) {
+        let clips = composition.audio_clips.clone();
+        let videos = composition.video_clips.clone();
+        let assets = composition.assets.clone();
+        let tracks = composition.tracks.clone();
+        let treatments = composition.text_audio.audio.clone();
+        let source_muted = composition.source_audio_muted_clip_ids.clone();
+        let playback_rates = composition.video_playback_rates.clone();
+        let composition_audio_starts = composition
+            .audio_clips
+            .iter()
+            .map(|clip| {
+                (
+                    clip.clip_id.clone(),
+                    composition.effective_audio_clip_start_us(&clip.clip_id, clip.start_us),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let solo = solo_track_id.map(str::to_owned);
+        let worker_signature = signature.clone();
+        let (tx, rx) = mpsc::channel();
+        self.audio_plan_signature = Some(signature.clone());
+        self.audio_plan_rx = Some(rx);
+        self.audio_plan_loading = true;
+        thread::Builder::new()
+            .name("studio-audio-plan-decode".into())
+            .spawn(move || {
+                let result = build_audio_plan(
+                    &ffmpeg,
+                    &clips,
+                    &videos,
+                    &assets,
+                    &tracks,
+                    &treatments,
+                    &source_muted,
+                    &playback_rates,
+                    &composition_audio_starts,
+                    solo.as_deref(),
+                );
+                let _ = tx.send(AudioPlanResult {
+                    signature: worker_signature,
+                    result,
+                });
+            })
+            .map_err(|error| {
+                self.audio_plan_loading = false;
+                self.error = Some(format!("Impossible de préparer le mixage audio : {error}"));
+                error.to_string()
+            })
+            .ok();
+    }
+
+    fn start_review_audio_plan(
+        &mut self,
+        ffmpeg: PathBuf,
+        path: PathBuf,
+        duration_us: i64,
+        signature: (String, u64, u64, Option<String>),
+    ) {
+        let worker_signature = signature.clone();
+        let (tx, rx) = mpsc::channel();
+        self.audio_plan_signature = Some(signature);
+        self.audio_plan_rx = Some(rx);
+        self.audio_plan_loading = true;
+        thread::Builder::new()
+            .name("studio-review-audio-decode".into())
+            .spawn(move || {
+                let result = decode_review_audio_plan(&ffmpeg, &path, duration_us);
+                let _ = tx.send(AudioPlanResult {
+                    signature: worker_signature,
+                    result,
+                });
+            })
+            .map_err(|error| {
+                self.audio_plan_loading = false;
+                self.error = Some(format!("Impossible de préparer l’audio du rendu : {error}"));
+                error.to_string()
+            })
+            .ok();
+    }
+
+    fn poll_audio_plan(&mut self) {
+        let Some(rx) = &self.audio_plan_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(result) => {
+                self.audio_plan_rx = None;
+                self.audio_plan_loading = false;
+                if self.audio_plan_target_signature.as_ref() != Some(&result.signature) {
+                    if self.audio_plan_signature.as_ref() == Some(&result.signature) {
+                        self.audio_plan_signature = None;
+                    }
+                    return;
+                }
+                match result.result {
+                    Ok(plan) => {
+                        if let Some(audio) = &self.audio_output {
+                            audio.set_plan(Arc::new(plan));
+                        }
+                        if self.error.as_deref().is_some_and(|error| error.contains("audio")) {
+                            self.error = None;
+                        }
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.audio_plan_rx = None;
+                self.audio_plan_loading = false;
+                self.error = Some("Le worker du mixage audio s’est arrêté.".to_owned());
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    fn prepare_images(
+        &mut self,
+        ctx: &egui::Context,
+        composition: &Composition,
+        playhead_us: i64,
+        playing: bool,
+    ) {
+        for clip in &composition.image_clips {
+            let active = playhead_us >= clip.start_us
+                && playhead_us < clip.start_us.saturating_add(clip.duration_us);
+            let upcoming = playing
+                && clip.start_us > playhead_us
+                && clip.start_us.saturating_sub(playhead_us) <= PREFETCH_LEAD_US;
+            if (active || upcoming) && !self.image_textures.contains_key(&clip.asset_id) {
+                let Some(asset) = composition.asset(&clip.asset_id) else {
+                    continue;
+                };
+                self.request_image_load(
+                    ctx,
+                    &asset.asset_id,
+                    &asset.sha256,
+                    Path::new(&asset.path),
+                );
+            }
+        }
+    }
+
+    fn request_image_load(
+        &mut self,
+        ctx: &egui::Context,
+        asset_id: &str,
+        sha256: &str,
+        path: &Path,
+    ) {
+        if self.image_textures.contains_key(asset_id) || self.image_loads.contains_key(asset_id) {
+            return;
+        }
+        let asset_id = asset_id.to_owned();
+        let path = path.to_path_buf();
+        let asset_sha256 = sha256.to_owned();
+        let repaint = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.image_loads.insert(asset_id.clone(), rx);
+        thread::Builder::new()
+            .name(format!("studio-image-decode-{asset_id}"))
+            .spawn(move || {
+                let result = image::open(path)
+                    .map(|image| {
+                        let rgba = image.to_rgba8();
+                        let (width, height) = rgba.dimensions();
+                        (width, height, rgba.into_raw())
+                    })
+                    .map_err(|error| format!("Impossible de décoder l’image du montage : {error}"));
+                let _ = tx.send(ImageLoadResult { asset_id, sha256: asset_sha256, result });
+                repaint.request_repaint();
+            })
+            .ok();
+    }
+
+    fn poll_image_loads(&mut self, ctx: &egui::Context, composition: &Composition) {
+        let ready = self
+            .image_loads
+            .iter()
+            .filter_map(|(asset_id, rx)| match rx.try_recv() {
+                Ok(result) => Some((asset_id.clone(), Ok(result))),
+                Err(mpsc::TryRecvError::Disconnected) => Some((asset_id.clone(), Err(()))),
+                Err(mpsc::TryRecvError::Empty) => None,
+            })
+            .collect::<Vec<_>>();
+        for (asset_id, result) in ready {
+            self.image_loads.remove(&asset_id);
+            match result {
+                Ok(ImageLoadResult { asset_id: loaded_asset_id, sha256, result }) => {
+                    let is_current_asset = loaded_asset_id == asset_id
+                        && composition
+                            .asset(&asset_id)
+                            .is_some_and(|asset| asset.sha256 == sha256);
+                    if !is_current_asset {
+                        continue;
+                    }
+                    match result {
+                        Ok((width, height, rgba)) if width > 0 && height > 0 => {
+                            let image = egui::ColorImage::from_rgba_unmultiplied(
+                                [width as usize, height as usize],
+                                &rgba,
+                            );
+                            let texture = ctx.load_texture(
+                                format!("studio-image-{asset_id}"),
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            self.image_dimensions.insert(asset_id.clone(), (width, height));
+                            self.image_textures.insert(asset_id, texture);
+                            ctx.request_repaint();
+                        }
+                        Err(error) => self.error = Some(error),
+                        _ => self.error = Some("Le chargement d’une image du montage a échoué.".to_owned()),
+                    }
+                }
+                Err(()) => {
+                    self.error = Some("Le chargement d’une image du montage a échoué.".to_owned())
+                }
+            }
+        }
+    }
+
+    fn prepare_video_decoders(
+        &mut self,
+        composition: &Composition,
+        playhead_us: i64,
+        playing: bool,
+        seek_generation: u64,
+        solo_track_id: Option<&str>,
+    ) {
+        let Some(ffmpeg) = self.ffmpeg.clone() else {
+            self.error = Some("FFmpeg n’est pas disponible pour le lecteur natif.".to_owned());
+            return;
+        };
+        let mut retained = HashSet::new();
+        let mut candidates = composition
+            .video_clips
+            .iter()
+            .filter_map(|clip| {
+            if !track_visible(composition, &clip.track_id, solo_track_id) {
+                    return None;
+            }
+            let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
+            let active = playhead_us >= clip.start_us && playhead_us < clip_end_us;
+            let within_prefetch = playing
+                && !active
+                && clip.start_us > playhead_us
+                && clip.start_us.saturating_sub(playhead_us) <= PREFETCH_LEAD_US;
+            if !active && !within_prefetch {
+                    return None;
+            }
+                Some((clip, active))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|(clip, active)| {
+            (
+                !active,
+                Reverse(composition.track_index(&clip.track_id).unwrap_or_default()),
+                clip.start_us,
+            )
+        });
+        if candidates.len() > MAX_PREVIEW_VIDEO_DECODERS {
+            candidates.truncate(MAX_PREVIEW_VIDEO_DECODERS);
+            self.error = Some(format!(
+                "L’aperçu est limité à {MAX_PREVIEW_VIDEO_DECODERS} décodeurs vidéo simultanés."
+            ));
+        } else if self
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("L’aperçu est limité à"))
+        {
+            self.error = None;
+        }
+        for (clip, active) in candidates {
+            let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
+            let Some(asset) = composition.asset(&clip.asset_id) else {
+                continue;
+            };
+            retained.insert(clip.clip_id.clone());
+            let existing = self.video_decoders.get(&clip.clip_id);
+            let existing_matches = existing.is_some_and(|slot| {
+                slot.asset_sha256 == asset.sha256
+                    && if active {
+                        if playing {
+                            !slot.single_frame
+                                && slot.seek_generation == seek_generation
+                        } else {
+                            slot.single_frame && slot.seek_generation == seek_generation
+                        }
+                    } else {
+                        slot.single_frame
+                    }
+            });
+            if existing_matches {
+                continue;
+            }
+
+            let single_frame = !active || !playing;
+            let source_at_us = if active {
+                clip.source_in_us.saturating_add(
+                    ((playhead_us.saturating_sub(clip.start_us).max(0) as f64)
+                        * composition.video_playback_rate(&clip.clip_id)) as i64,
+                )
+            } else {
+                clip.source_in_us
+            };
+            let start_timeline_us = if active {
+                playhead_us.max(0)
+            } else {
+                clip.start_us
+            };
+            let frame_duration_us =
+                (u64::from(composition.fps_den.max(1)) * 1_000_000
+                    / u64::from(composition.fps_num.max(1)))
+                    .max(1) as i64;
+            let is_resuming_prefetch = active
+                && playing
+                && existing.is_some_and(|slot| slot.single_frame && slot.decoder.realtime);
+            let (source_at_us, start_timeline_us) = if is_resuming_prefetch {
+                (
+                    source_at_us.saturating_add(
+                        (frame_duration_us as f64 * composition.video_playback_rate(&clip.clip_id))
+                            as i64,
+                    ),
+                    start_timeline_us.saturating_add(frame_duration_us),
+                )
+            } else {
+                (source_at_us, start_timeline_us)
+            };
+            let remaining_us = if active {
+                clip_end_us.saturating_sub(playhead_us).max(frame_duration_us)
+            } else {
+                clip.duration_us
+            };
+            let (width, height) = preview_dimensions(asset.width, asset.height);
+            let request = VideoDecodeRequest {
+                ffmpeg: ffmpeg.clone(),
+                asset_path: PathBuf::from(&asset.path),
+                source_in_us: source_at_us,
+                start_timeline_us,
+                duration_us: remaining_us,
+                playback_rate: composition.video_playback_rate(&clip.clip_id),
+                fps_num: composition.fps_num,
+                fps_den: composition.fps_den,
+                width,
+                height,
+                realtime: playing,
+                single_frame,
+            };
+            match AsyncClipDecoder::spawn(clip.clip_id.clone(), request) {
+                Ok(decoder) => {
+                    self.video_decoders.insert(
+                        clip.clip_id.clone(),
+                        DecoderSlot {
+                            decoder,
+                            asset_sha256: asset.sha256.clone(),
+                            single_frame,
+                            seek_generation,
+                        },
+                    );
+                    self.last_frame_ready = false;
+                }
+                Err(error) => self.error = Some(error),
+            }
+        }
+        self.video_decoders
+            .retain(|clip_id, _| retained.contains(clip_id));
+        self.video_textures
+            .retain(|clip_id, _| self.video_decoders.contains_key(clip_id));
+    }
+
+    fn poll_video_frames(&mut self, ctx: &egui::Context, playhead_us: i64) {
+        let failures = self
+            .video_decoders
+            .iter()
+            .filter_map(|(clip_id, slot)| {
+                slot.decoder
+                    .take_error()
+                    .map(|error| (clip_id.clone(), error))
+            })
+            .collect::<Vec<_>>();
+        for (clip_id, error) in failures {
+            self.error = Some(format!("Décodage vidéo de {clip_id} impossible : {error}"));
+            self.last_frame_ready = true;
+        }
+        let ready = self
+            .video_decoders
+            .iter()
+            .filter_map(|(clip_id, slot)| {
+                slot.decoder
+                    .ring
+                    .pop_latest_at_or_before(playhead_us)
+                    .map(|frame| (clip_id.clone(), frame))
+            })
+            .collect::<Vec<_>>();
+        for (clip_id, frame) in ready {
+            let dimensions = [frame.width as usize, frame.height as usize];
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(dimensions, &frame.rgba_data);
+            if let Some(texture) = self.video_textures.get_mut(&clip_id) {
+                texture.set(color_image, egui::TextureOptions::LINEAR);
+            } else {
+                self.video_textures.insert(
+                    clip_id.clone(),
+                    ctx.load_texture(
+                        format!("studio-video-{clip_id}"),
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    ),
+                );
+            }
+            if let Some(slot) = self.video_decoders.get(&clip_id) {
+                slot.decoder.ring.recycle_frame(frame);
+            }
+            self.last_frame_ready = true;
+            if self
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with(&format!("Décodage vidéo de {clip_id}")))
+            {
+                self.error = None;
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn compose_preview_layers(
+        &mut self,
+        composition: &Composition,
+        time_us: i64,
+        solo_track_id: Option<&str>,
+    ) {
+        let mut layers = Vec::new();
+        for clip in composition
+            .video_clips
+            .iter()
+            .filter(|clip| {
+                clip.start_us <= time_us
+                    && time_us < clip.start_us.saturating_add(clip.duration_us)
+                    && track_visible(composition, &clip.track_id, solo_track_id)
+            })
+        {
+            if let Some(texture) = self.video_textures.get(&clip.clip_id) {
+                layers.push(PreviewLayer {
+                    texture: texture.clone(),
+                    fit_mode: composition.video_fit_mode(&clip.clip_id),
+                    track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
+                });
+            }
+        }
+        for clip in composition
+            .image_clips
+            .iter()
+            .filter(|clip| {
+                clip.start_us <= time_us
+                    && time_us < clip.start_us.saturating_add(clip.duration_us)
+                    && track_visible(composition, &clip.track_id, solo_track_id)
+            })
+        {
+            if let Some(texture) = self.image_textures.get(&clip.asset_id) {
+                layers.push(PreviewLayer {
+                    texture: texture.clone(),
+                    fit_mode: MediaFitMode::Contain,
+                    track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
+                });
+            }
+        }
+        self.preview_layers = layers;
+    }
+}
+
+fn build_audio_plan(
+    ffmpeg: &Path,
+    audio_clips: &[crate::editing_studio::AudioClip],
+    video_clips: &[crate::editing_studio::VideoClip],
+    assets: &[CompositionAsset],
+    tracks: &[crate::editing_studio::CompositionTrack],
+    treatments: &[crate::editing_studio::AudioTreatment],
+    source_muted_clip_ids: &std::collections::BTreeSet<String>,
+    playback_rates: &std::collections::BTreeMap<String, f64>,
+    audio_starts: &HashMap<String, i64>,
+    solo_track_id: Option<&str>,
+) -> Result<AudioMixPlan, String> {
+    let mut source_cache = HashMap::<String, Arc<[f32]>>::new();
+    let mut decoded_bytes = 0usize;
+    let mut result = Vec::new();
+    let any_treatment_solo = treatments.iter().any(|treatment| treatment.solo);
+    for clip in audio_clips {
+        let Some(asset) = assets.iter().find(|asset| asset.asset_id == clip.asset_id) else {
+            continue;
+        };
+        let treatment = treatments.iter().find(|treatment| treatment.clip_id == clip.clip_id);
+        let track_muted = tracks
+            .iter()
+            .find(|track| track.track_id == clip.track_id)
+            .is_some_and(|track| track.muted);
+        let muted = track_muted
+            || treatment.is_some_and(|treatment| treatment.muted)
+            || (any_treatment_solo && !treatment.is_some_and(|treatment| treatment.solo))
+            || solo_track_id.is_some_and(|track_id| track_id != clip.track_id);
+        let source_rate = 1.0;
+        let samples = if muted {
+            Arc::from([])
+        } else {
+            source_samples(
+                &mut source_cache,
+                ffmpeg,
+                asset,
+                clip.source_in_us,
+                clip.duration_us,
+                source_rate,
+                &mut decoded_bytes,
+            )?
+        };
+        let ducking = treatment.and_then(|treatment| {
+            treatment.ducking.as_ref().map(|ducking| AudioDuckingMix {
+                voice_clip_ids: ducking.voice_clip_ids.clone(),
+                target_gain: ducking.target_gain,
+                attack_us: ducking.attack_us,
+                release_us: ducking.release_us,
+            })
+        });
+        result.push(AudioClipMix {
+            clip_id: clip.clip_id.clone(),
+            kind: clip.kind,
+            start_us: audio_starts.get(&clip.clip_id).copied().unwrap_or(clip.start_us),
+            source_in_us: 0,
+            duration_us: clip.duration_us,
+            source_rate,
+            gain: clip.gain,
+            fade_in_us: clip.fade_in_us,
+            fade_out_us: clip.fade_out_us,
+            muted,
+            samples,
+            envelope: treatment.map_or_else(Vec::new, |treatment| treatment.envelope.clone()),
+            ducking,
+        });
+    }
+    for clip in video_clips {
+        if source_muted_clip_ids.contains(&clip.clip_id)
+            || solo_track_id.is_some_and(|track_id| track_id != clip.track_id)
+            || tracks
+                .iter()
+                .find(|track| track.track_id == clip.track_id)
+                .is_some_and(|track| track.muted)
+        {
+            continue;
+        }
+        let Some(asset) = assets.iter().find(|asset| asset.asset_id == clip.asset_id) else {
+            continue;
+        };
+        let source_rate = playback_rates
+            .get(&clip.clip_id)
+            .copied()
+            .filter(|rate| rate.is_finite())
+            .unwrap_or(1.0)
+            .clamp(0.25, 4.0);
+        let Ok(samples) = source_samples(
+            &mut source_cache,
+            ffmpeg,
+            asset,
+            clip.source_in_us,
+            clip.duration_us,
+            source_rate,
+            &mut decoded_bytes,
+        ) else {
+            continue;
+        };
+        result.push(AudioClipMix {
+            clip_id: clip.clip_id.clone(),
+            kind: AudioClipKind::Effect,
+            start_us: clip.start_us,
+            source_in_us: 0,
+            duration_us: clip.duration_us,
+            source_rate,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples,
+            envelope: Vec::new(),
+            ducking: None,
+        });
+    }
+    Ok(AudioMixPlan { clips: result })
+}
+
+fn source_samples(
+    cache: &mut HashMap<String, Arc<[f32]>>,
+    ffmpeg: &Path,
+    asset: &CompositionAsset,
+    source_in_us: i64,
+    duration_us: i64,
+    playback_rate: f64,
+    decoded_bytes: &mut usize,
+) -> Result<Arc<[f32]>, String> {
+    let playback_rate = if playback_rate.is_finite() {
+        playback_rate.clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
+    let decoded_duration_us = (duration_us.max(1) as f64 * playback_rate)
+        .ceil()
+        .min(i64::MAX as f64) as i64;
+    let cache_key = format!("{}:{source_in_us}:{decoded_duration_us}", asset.sha256);
+    if let Some(samples) = cache.get(&cache_key) {
+        return Ok(samples.clone());
+    }
+    let remaining = MAX_AUDIO_PLAN_BYTES.saturating_sub(*decoded_bytes);
+    let expected_bytes = estimated_pcm_bytes(decoded_duration_us);
+    if expected_bytes > remaining {
+        return Err(format!(
+            "Le mix audio dépasse la limite mémoire de {} Mio; réduis la durée des clips audio actifs.",
+            MAX_AUDIO_PLAN_BYTES / (1024 * 1024)
+        ));
+    }
+    let samples = decode_audio_samples(
+        ffmpeg,
+        Path::new(&asset.path),
+        source_in_us,
+        decoded_duration_us,
+        remaining,
+        false,
+    )
+    .map_err(|error| format!("Décodage audio impossible pour « {} » : {error}", asset.name))?;
+    *decoded_bytes = decoded_bytes.saturating_add(samples.len() * std::mem::size_of::<f32>());
+    let samples: Arc<[f32]> = samples.into();
+    cache.insert(cache_key, samples.clone());
+    Ok(samples)
+}
+
+fn estimated_pcm_bytes(duration_us: i64) -> usize {
+    (duration_us.max(0) as u128)
+        .saturating_mul(48_000)
+        .saturating_mul(2)
+        .saturating_mul(std::mem::size_of::<f32>() as u128)
+        .div_ceil(1_000_000)
+        .min(usize::MAX as u128) as usize
+}
+
+fn decode_audio_samples(
+    ffmpeg: &Path,
+    path: &Path,
+    source_in_us: i64,
+    duration_us: i64,
+    max_bytes: usize,
+    optional_audio: bool,
+) -> Result<Vec<f32>, String> {
+    let expected_bytes = estimated_pcm_bytes(duration_us);
+    if expected_bytes > max_bytes {
+        return Err("Le segment audio dépasse la limite mémoire du lecteur.".to_owned());
+    }
+    let map = if optional_audio { "0:a:0?" } else { "0:a:0" };
+    let mut child = Command::new(ffmpeg)
+        .arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-threads")
+        .arg("1")
+        .arg("-filter_threads")
+        .arg("1")
+        .arg("-ss")
+        .arg(seconds_arg(source_in_us))
+        .arg("-i")
+        .arg(path)
+        .arg("-map")
+        .arg(map)
+        .arg("-t")
+        .arg(seconds_arg(duration_us))
+        .arg("-vn")
+        .arg("-sn")
+        .arg("-dn")
+        .arg("-ac")
+        .arg("2")
+        .arg("-ar")
+        .arg("48000")
+        .arg("-c:a")
+        .arg("pcm_f32le")
+        .arg("-f")
+        .arg("f32le")
+        .arg("pipe:1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("FFmpeg ne démarre pas : {error}"))?;
+    let mut bytes = Vec::with_capacity(expected_bytes);
+    if let Some(stdout) = child.stdout.take() {
+        let mut limited = stdout.take(max_bytes.saturating_add(1) as u64);
+        limited
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("Lecture des échantillons audio impossible : {error}"))?;
+    }
+    if bytes.len() > max_bytes {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("FFmpeg a dépassé la limite mémoire réservée au mix audio.".to_owned());
+    }
+    let status = child
+        .wait()
+        .map_err(|error| format!("Attente de FFmpeg impossible : {error}"))?;
+    if !status.success() {
+        if optional_audio {
+            return Ok(Vec::new());
+        }
+        return Err(format!("FFmpeg a terminé avec le code {status}."));
+    }
+    Ok(bytes
+        .chunks_exact(4)
+        .map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]))
+        .collect())
+}
+
+fn decode_review_audio_plan(
+    ffmpeg: &Path,
+    path: &Path,
+    duration_us: i64,
+) -> Result<AudioMixPlan, String> {
+    let samples = decode_audio_samples(
+        ffmpeg,
+        path,
+        0,
+        duration_us,
+        MAX_AUDIO_PLAN_BYTES,
+        true,
+    )?;
+    let clip = AudioClipMix {
+        clip_id: "review-audio".to_owned(),
+        kind: AudioClipKind::Effect,
+        start_us: 0,
+        source_in_us: 0,
+        duration_us: duration_us.max(0),
+        source_rate: 1.0,
+        gain: 1.0,
+        fade_in_us: 0,
+        fade_out_us: 0,
+        muted: false,
+        samples: samples.into(),
+        envelope: Vec::new(),
+        ducking: None,
+    };
+    Ok(AudioMixPlan { clips: vec![clip] })
+}
+
+fn track_visible(composition: &Composition, track_id: &str, solo_track_id: Option<&str>) -> bool {
+    let visible = composition
+        .tracks
+        .iter()
+        .find(|track| track.track_id == track_id)
+        .is_none_or(|track| track.visible);
+    visible && solo_track_id.is_none_or(|solo| solo == track_id)
+}
+
+fn asset_metadata_fingerprint(composition: &Composition) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for asset in &composition.assets {
+        asset.asset_id.hash(&mut hasher);
+        asset.path.hash(&mut hasher);
+        match std::fs::metadata(&asset.path) {
+            Ok(metadata) => {
+                metadata.len().hash(&mut hasher);
+                metadata
+                    .modified()
+                    .ok()
+                    .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| (duration.as_secs(), duration.subsec_nanos()))
+                    .hash(&mut hasher);
+            }
+            Err(_) => {
+                "missing".hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+fn select_top_video(
+    composition: &Composition,
+    time_us: i64,
+) -> Option<(&crate::editing_studio::VideoClip, &CompositionAsset)> {
+    composition
+        .video_clips
+        .iter()
+        .filter(|clip| {
+            clip.start_us <= time_us
+                && time_us < clip.start_us.saturating_add(clip.duration_us)
+                && track_visible(composition, &clip.track_id, None)
+        })
+        .max_by_key(|clip| composition.track_index(&clip.track_id).unwrap_or_default())
+        .and_then(|clip| composition.asset(&clip.asset_id).map(|asset| (clip, asset)))
+}
+
+fn select_top_image(composition: &Composition, time_us: i64) -> Option<&crate::editing_studio::ImageClip> {
+    composition
+        .image_clips
+        .iter()
+        .filter(|clip| {
+            clip.start_us <= time_us
+                && time_us < clip.start_us.saturating_add(clip.duration_us)
+                && track_visible(composition, &clip.track_id, None)
+        })
+        .max_by_key(|clip| composition.track_index(&clip.track_id).unwrap_or_default())
+}
+
+fn paint_texture_fit(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    texture: &egui::TextureHandle,
+    fit: MediaFitMode,
+) {
+    if !rect.is_positive() {
+        return;
+    }
+    let [width, height] = texture.size();
+    if width == 0 || height == 0 {
+        return;
+    }
+    let source_ratio = width as f32 / height as f32;
+    let target_ratio = rect.width() / rect.height().max(1.0);
+    let (image_rect, uv) = match fit {
+        MediaFitMode::Contain => {
+            let (width, height) = if source_ratio > target_ratio {
+                (rect.width(), rect.width() / source_ratio)
+            } else {
+                (rect.height() * source_ratio, rect.height())
+            };
+            (
+                egui::Rect::from_center_size(rect.center(), egui::vec2(width, height)),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            )
+        }
+        MediaFitMode::Cover => {
+            let uv = if source_ratio > target_ratio {
+                let visible = target_ratio / source_ratio;
+                egui::Rect::from_min_max(
+                    egui::pos2((1.0 - visible) * 0.5, 0.0),
+                    egui::pos2((1.0 + visible) * 0.5, 1.0),
+                )
+            } else {
+                let visible = source_ratio / target_ratio;
+                egui::Rect::from_min_max(
+                    egui::pos2(0.0, (1.0 - visible) * 0.5),
+                    egui::pos2(1.0, (1.0 + visible) * 0.5),
+                )
+            };
+            (rect, uv)
+        }
+    };
+    painter.image(texture.id(), image_rect, uv, egui::Color32::WHITE);
+}
+
+fn paint_texture_actual(painter: &egui::Painter, rect: egui::Rect, texture: &egui::TextureHandle) {
+    if !rect.is_positive() {
+        return;
+    }
+    let size = texture.size_vec2();
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return;
+    }
+    let image_rect = egui::Rect::from_center_size(rect.center(), size);
+    painter.image(
+        texture.id(),
+        image_rect,
+        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+}
+
+fn paint_text_clip(painter: &egui::Painter, rect: egui::Rect, clip: &crate::editing_studio::TextClip) {
+    let x = rect.left() + rect.width() * (clip.x_percent.clamp(0.0, 100.0) / 100.0);
+    let y = rect.top() + rect.height() * (clip.y_percent.clamp(0.0, 100.0) / 100.0);
+    let anchor = egui::pos2(x, y);
+    let color = color_from_hex(&clip.color_hex).unwrap_or(egui::Color32::WHITE);
+    let font = egui::FontId::proportional(clip.font_size_px.max(1.0));
+    let galley = painter.layout_no_wrap(clip.text.clone(), font.clone(), color);
+    let box_style = clip.box_style.as_ref();
+    if let Some(style) = box_style {
+        let width = style
+            .width_percent
+            .map(|percent| rect.width() * percent.clamp(0.0, 100.0) / 100.0)
+            .unwrap_or(galley.size().x + style.padding_x_px.unwrap_or(14.0) * 2.0);
+        let height = style
+            .height_percent
+            .map(|percent| rect.height() * percent.clamp(0.0, 100.0) / 100.0)
+            .unwrap_or(galley.size().y + style.padding_y_px.unwrap_or(8.0) * 2.0);
+        let box_rect = egui::Rect::from_center_size(anchor, egui::vec2(width, height));
+        if let Some(background) = style
+            .background_color_hex
+            .as_deref()
+            .and_then(color_from_hex)
+        {
+            painter.rect_filled(
+                box_rect,
+                egui::CornerRadius::same(
+                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8,
+                ),
+                background,
+            );
+        }
+        if let Some(border) = style.border_color_hex.as_deref().and_then(color_from_hex) {
+            painter.rect_stroke(
+                box_rect,
+                egui::CornerRadius::same(
+                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8,
+                ),
+                egui::Stroke::new(style.border_width_px.unwrap_or(1.0), border),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    let offset = match clip.alignment {
+        TextAlignment::Left => egui::vec2(0.0, -galley.size().y * 0.5),
+        TextAlignment::Center => egui::vec2(-galley.size().x * 0.5, -galley.size().y * 0.5),
+        TextAlignment::Right => egui::vec2(-galley.size().x, -galley.size().y * 0.5),
+    };
+    painter.galley(anchor + offset, galley, color);
+}
+
+fn color_from_hex(value: &str) -> Option<egui::Color32> {
+    parse_color(value).map(|[r, g, b]| egui::Color32::from_rgb(r, g, b))
+}
+
+fn seconds_arg(time_us: i64) -> String {
+    format!("{:.6}", time_us.max(0) as f64 / 1_000_000.0)
+}

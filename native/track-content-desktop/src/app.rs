@@ -3645,7 +3645,7 @@ impl eframe::App for TrackContentApp {
         {
             self.navigate_to_primary(Screen::Sites);
         }
-        let desktop_root = crate::desktop_data::root().ok();
+        let ffmpeg = Self::ffmpeg_executable().ok();
         let studio_active = self.shell.screen == Screen::EditingStudio;
         let workspace = &mut self.workspaces.editing_studio;
         let version = workspace.current_version().cloned();
@@ -3702,26 +3702,25 @@ impl eframe::App for TrackContentApp {
                     },
                 )
         } else {
-            version
-                .as_ref()
-                .map(crate::editing_studio::PlayerMedia::Review)
+            version.as_ref().map(|version| crate::editing_studio::PlayerMedia::Review {
+                version,
+                playhead_us: (workspace.current_time_seconds.max(0.0) * 1_000_000.0).round() as i64,
+                playing: workspace.is_playing,
+            })
         };
         workspace.player.sync(
-            frame,
+            ctx,
             studio_active,
             studio_project_picker_open,
             studio_player_rect,
-            desktop_root.as_deref(),
+            ffmpeg.as_deref(),
             media,
         );
         if !studio_active || media.is_none() {
             // Clearing the media source invalidates pending player events, including pause.
             workspace.is_playing = false;
         }
-        if studio_active && desktop_root.is_none() {
-            workspace.player_error =
-                Some("Le profil Desktop du Studio n’est pas accessible.".to_owned());
-        }
+        workspace.player_error = workspace.player.error().map(str::to_owned);
         if studio_active {
             ctx.request_repaint_after(Duration::from_millis(if workspace.is_playing {
                 33

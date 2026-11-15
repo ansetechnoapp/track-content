@@ -327,6 +327,9 @@ impl Workspace {
     }
     fn poll_player(&mut self) {
         for event in self.player.take_events() {
+            if !self.player.is_current_event(&event) {
+                continue;
+            }
             match event {
                 PlayerEvent::Presented { media_time, .. } => {
                     if !media_time.is_finite() {
