@@ -709,6 +709,7 @@ mod tests {
             y_percent,
             alignment,
             bold: true,
+            box_style: None,
         }
     }
 

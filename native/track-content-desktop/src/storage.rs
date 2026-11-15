@@ -2008,7 +2008,6 @@ impl Database {
     }
 
     pub fn ensure_project_record(&self, project_id: &str) -> Result<(), String> {
-        let now = unix_time_ms();
         self.connection.execute(
             "INSERT INTO projects(project_id, title, current_revision, source, created_at_ms, updated_at_ms)
              SELECT project_id, title, 1, 'registry', updated_at_ms, updated_at_ms
@@ -2016,13 +2015,108 @@ impl Database {
              ON CONFLICT(project_id) DO NOTHING",
             [project_id],
         ).map_err(|error| format!("Impossible de propager le projet depuis le registre : {error}"))?;
+        self.ensure_project_record_with_title(project_id, project_id)
+    }
+
+    pub fn ensure_project_record_with_title(
+        &self,
+        project_id: &str,
+        title: &str,
+    ) -> Result<(), String> {
+        if project_id.trim().is_empty() || title.trim().is_empty() {
+            return Err("Le projet local exige un identifiant et un titre canoniques.".to_owned());
+        }
+        let now = unix_time_ms();
         self.connection.execute(
             "INSERT INTO projects(project_id, title, current_revision, source, created_at_ms, updated_at_ms)
-             VALUES(?1, ?1, 1, 'registry', ?2, ?2)
+             VALUES(?1, ?2, 1, 'registry', ?3, ?3)
              ON CONFLICT(project_id) DO NOTHING",
-            params![project_id, now],
+            params![project_id, title, now],
         ).map_err(|error| format!("Impossible d'assurer le projet : {error}"))?;
         Ok(())
+    }
+
+    pub fn ensure_local_quiz_test_project_registry(
+        &mut self,
+        project: &ProjectRegistryProjection,
+        source_fingerprint: &str,
+    ) -> Result<(), String> {
+        if project.folder_id.len() < 8
+            || !project.folder_id.bytes().all(|byte| byte.is_ascii_digit())
+            || project.project_id.trim().is_empty()
+            || project.title.trim().is_empty()
+            || project.archived
+            || project.draft_id.is_some()
+            || source_fingerprint.len() != 64
+            || !source_fingerprint
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("Le projet Quiz de test doit venir d’un dossier actif, sans liaison CapCut, avec une empreinte SHA-256 valide.".to_owned());
+        }
+
+        const TEST_LINK_ISSUE: &str =
+            "Profil de test local temporaire : aucune liaison Studio, D1 ou CapCut déclarée.";
+        let now = unix_time_ms();
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible d’ouvrir la transaction du projet Quiz de test : {error}")
+            })?;
+        transaction
+            .execute(
+                "INSERT INTO project_registry(
+                folder_id,project_id,title,draft_id,archived,link_status,
+                observed_capcut_title,link_issue,source_fingerprint,updated_at_ms
+             ) VALUES(?1,?2,?3,NULL,0,'blocked',NULL,?4,?5,?6)
+             ON CONFLICT(project_id) DO NOTHING",
+                params![
+                    project.folder_id,
+                    project.project_id,
+                    project.title,
+                    TEST_LINK_ISSUE,
+                    source_fingerprint,
+                    now
+                ],
+            )
+            .map_err(|error| {
+                format!("Impossible de préparer le cache local du projet Quiz de test : {error}")
+            })?;
+
+        let cached: (String, String, Option<String>, i64) = transaction
+            .query_row(
+                "SELECT folder_id,title,draft_id,archived FROM project_registry WHERE project_id=?1",
+                [&project.project_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .map_err(|error| {
+                format!("Impossible de relire le cache local du projet Quiz de test : {error}")
+            })?;
+        if cached.0 != project.folder_id
+            || cached.1 != project.title
+            || cached.2.is_some()
+            || cached.3 != 0
+        {
+            return Err(
+                "Le cache local contient déjà une identité différente pour le projet Quiz de test."
+                    .to_owned(),
+            );
+        }
+
+        transaction
+            .execute(
+                "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms)
+                 VALUES(?1,?2,1,'registry',?3,?3)
+                 ON CONFLICT(project_id) DO NOTHING",
+                params![project.project_id, project.title, now],
+            )
+            .map_err(|error| {
+                format!("Impossible d’assurer la ligne locale du projet Quiz de test : {error}")
+            })?;
+        transaction.commit().map_err(|error| {
+            format!("Impossible de valider le cache du projet Quiz de test : {error}")
+        })
     }
 
     pub fn save_operation_record(&mut self, operation: &OperationRecord) -> Result<(), String> {
@@ -3808,6 +3902,71 @@ mod tests {
         assert_eq!(sentinel, "preserve me");
         assert_eq!(runs_table_count, 0);
         drop(connection);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn quiz_fixture_project_record_keeps_the_canonical_title() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-project-record-title-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database = Database::open_at(&root).unwrap();
+        database
+            .ensure_project_record_with_title("quiz-fixture-project", "Cas pratique Quiz Ghana")
+            .unwrap();
+        database
+            .ensure_project_record_with_title("quiz-fixture-project", "Autre titre")
+            .unwrap();
+        let title = database
+            .connection
+            .query_row(
+                "SELECT title FROM projects WHERE project_id='quiz-fixture-project'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap();
+        assert_eq!(title, "Cas pratique Quiz Ghana");
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn local_quiz_test_project_stays_blocked_and_unverified_in_the_cache() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-quiz-project-cache-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+        let project = ProjectRegistryProjection {
+            folder_id: "00000001".to_owned(),
+            project_id: "quiz-fixture-project".to_owned(),
+            title: "Cas pratique Quiz Ghana".to_owned(),
+            draft_id: None,
+            archived: false,
+            link_status: "unverified".to_owned(),
+            observed_capcut_title: None,
+            link_issue: None,
+        };
+        let fingerprint = "a".repeat(64);
+        database
+            .ensure_local_quiz_test_project_registry(&project, &fingerprint)
+            .unwrap();
+
+        let cached = database.list_project_registry(false).unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].project_id, project.project_id);
+        assert_eq!(cached[0].link_status, "blocked");
+        assert!(
+            cached[0]
+                .link_issue
+                .as_deref()
+                .unwrap()
+                .contains("Profil de test local temporaire")
+        );
+        assert_eq!(database.list_projects().unwrap()[0].title, project.title);
+
+        drop(database);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -497,6 +497,7 @@ pub(super) enum EditingStudioCompositionPanel {
     Media,
     Skills,
     Effects,
+    Quiz,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -504,6 +505,7 @@ pub(super) enum EditingStudioCompactCompositionPane {
     Media,
     Skills,
     Effects,
+    Quiz,
     #[default]
     Preview,
     Inspector,
@@ -819,6 +821,7 @@ pub(super) struct EditingStudioUiState {
     pub(super) library_tab: EditingStudioLibraryTab,
     pub(super) composition_panel: EditingStudioCompositionPanel,
     pub(super) composition_compact_pane: EditingStudioCompactCompositionPane,
+    pub(super) compact_quiz_inspector_clip_id: Option<String>,
     pub(super) timeline_composition_panel: EditingStudioCompositionPanel,
     pub(super) timeline_workspace_panel_open: bool,
     pub(super) timeline_inspector_panel_open: bool,
@@ -2822,6 +2825,7 @@ impl TrackContentApp {
                         y_percent: 50.0,
                         alignment: crate::editing_studio::TextAlignment::Center,
                         bold: true,
+                        box_style: None,
                     });
                 composition
                     .audio_clips
@@ -2988,6 +2992,45 @@ impl TrackContentApp {
                     workspace.composition.playhead_us = 1_000_000;
                     workspace.current_time_seconds = 1.0;
                 }
+                #[cfg(feature = "gui-diagnostics")]
+                if surface == "editing-studio-montage-video"
+                    && std::env::var("TRACK_GUI_STUDIO_QUIZ_FIXTURE").as_deref() == Ok("1")
+                {
+                    editor_ui.composition_panel = EditingStudioCompositionPanel::Quiz;
+                    editor_ui.composition_compact_pane =
+                        if std::env::var("TRACK_GUI_STUDIO_QUIZ_INSPECTOR_FIXTURE").as_deref()
+                            == Ok("1")
+                        {
+                            EditingStudioCompactCompositionPane::Inspector
+                        } else {
+                            EditingStudioCompactCompositionPane::Quiz
+                        };
+                    let quiz_id = "diagnostic-quiz-clip";
+                    editor_ui.compact_quiz_inspector_clip_id = Some(quiz_id.to_owned());
+                    if let Some(composition) = workspace.composition.active.as_mut()
+                        && composition
+                            .quiz_clips
+                            .iter()
+                            .all(|clip| clip.clip_id != quiz_id)
+                    {
+                        composition.set_aspect_ratio(
+                            crate::editing_studio::CompositionAspectRatio::Portrait9x16,
+                        );
+                        let mut draft = crate::quiz_video::Draft::for_country("ghana");
+                        draft.set_template("africa-flags-scanner");
+                        composition
+                            .quiz_clips
+                            .push(crate::editing_studio::QuizClip::from_draft(
+                                quiz_id.to_owned(),
+                                "track-1".to_owned(),
+                                8_000_000,
+                                draft,
+                            ));
+                    }
+                    workspace.composition.select_clip(Some(quiz_id.to_owned()));
+                    workspace.composition.playhead_us = 8_000_000;
+                    workspace.current_time_seconds = 8.0;
+                }
             }
             if matches!(
                 surface,
@@ -3015,6 +3058,7 @@ impl TrackContentApp {
                         y_percent: 72.0,
                         alignment: crate::editing_studio::TextAlignment::Center,
                         bold: false,
+                        box_style: None,
                     },
                     crate::editing_studio::TextClip {
                         clip_id: "fixture-subtitle".into(),
@@ -3028,6 +3072,7 @@ impl TrackContentApp {
                         y_percent: 86.0,
                         alignment: crate::editing_studio::TextAlignment::Center,
                         bold: false,
+                        box_style: None,
                     },
                     crate::editing_studio::TextClip {
                         clip_id: "fixture-graphic".into(),
@@ -3041,6 +3086,7 @@ impl TrackContentApp {
                         y_percent: 42.0,
                         alignment: crate::editing_studio::TextAlignment::Center,
                         bold: true,
+                        box_style: None,
                     },
                 ];
                 for (clip_id, role) in [
@@ -3384,16 +3430,8 @@ impl TrackContentApp {
                 {
                     for (asset_id, name, duration_us) in [
                         ("fixture-voice-1", "narration.mp3", 6_200_000),
-                        (
-                            "fixture-voice-2",
-                            "narration-partition-1.wav",
-                            29_400_000,
-                        ),
-                        (
-                            "fixture-voice-3",
-                            "narration-partition-2.wav",
-                            29_400_000,
-                        ),
+                        ("fixture-voice-2", "narration-partition-1.wav", 29_400_000),
+                        ("fixture-voice-3", "narration-partition-2.wav", 29_400_000),
                     ] {
                         composition
                             .assets

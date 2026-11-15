@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-15 — [Audit et preuves du Studio Quiz](2026-11-15/quiz-studio-audit.md) : 19 tests Rust Quiz, 3 contrats Node, build Desktop et parcours réel dans la fenêtre pour les compositions 9:16 et 16:9; déplacement et défilement vérifiés. La suite Rust complète conserve quatre échecs antérieurs hors Quiz; CEF/HyperFrames manquants, rendu, scrubbing, éclatement et export restent à valider.
+
 - 2026-11-13 — [Rang d’usage d’HyperFrames et Pixi](2026-11-13/hyperframes-pixijs-same-usage-rank.md) : HyperFrames a une importance au moins égale à PixiJS et occupe le même rang d’utilisation; la combinaison de référence est **HyperFrames + PixiJS 8 + WebGL 2 + WebCodecs**. L’ancienne formulation qui plaçait HyperFrames en alternative est corrigée dans la consigne propriétaire.
 
 - 2026-11-12, correction étendue le 13 — [Lecteur Studio figé sur une image](2026-11-12/studio-preview-texture-lifecycle.md) : URL média suffixée et vérifiée, parseur Pixi automatiquement choisi, jeton brut conservé lors de l’élagage. Une table unique alimente filtre d’import, MIME et codecs pour JPG/JPEG/PNG/WebP. 35 tests JavaScript, 8 tests Rust ciblés et build debug passent; 3 échecs hors lecteur dans la suite Rust plus large. Pas de session live pour rejouer WebView2.

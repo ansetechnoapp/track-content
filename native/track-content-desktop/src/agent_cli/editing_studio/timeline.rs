@@ -24,6 +24,8 @@ struct CreateRequest {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
+    local_test_project: bool,
+    #[serde(default)]
     source_path: Option<PathBuf>,
     #[serde(default)]
     aspect_ratio: Option<CompositionAspectRatio>,
@@ -277,6 +279,7 @@ pub fn create(request_path: &str) -> Result<(), String> {
                 .into(),
         );
     }
+    ensure_canonical_project_record(&request.project_id, request.local_test_project)?;
     let name = request
         .name
         .unwrap_or_else(|| "Montage principal".to_owned());
@@ -324,6 +327,42 @@ pub fn create(request_path: &str) -> Result<(), String> {
         "project_id": request.project_id,
         "composition": saved,
     }))
+}
+
+fn ensure_canonical_project_record(
+    project_id: &str,
+    local_test_project: bool,
+) -> Result<(), String> {
+    let mut database = crate::storage::Database::open()?;
+    let mut cached = database.list_project_registry(false)?;
+    cached.extend(database.list_project_registry(true)?);
+    let project = crate::project_registry_sync::read_canonical_projects(&cached)?
+        .into_iter()
+        .find(|project| project.project_id == project_id)
+        .ok_or_else(|| {
+            "La composition exige un projet actif présent dans le registre canonique project/."
+                .to_owned()
+        })?;
+    if project.archived {
+        return Err("Impossible de créer une composition dans un projet archivé.".to_owned());
+    }
+    if !cached.iter().any(|entry| entry.project_id == project_id) {
+        if !local_test_project {
+            return Err("Le projet existe dans project/ mais sa liaison locale Desktop n’est pas synchronisée.".to_owned());
+        }
+        let desktop_root = crate::desktop_data::root()?;
+        if !desktop_root.starts_with(std::env::temp_dir()) {
+            return Err(
+                "local_test_project est autorisé uniquement dans un profil temporaire sous %TEMP%."
+                    .to_owned(),
+            );
+        }
+        let canonical_root = crate::project_root::discover_canonical_project_root()?;
+        let info_path = canonical_root.join(&project.folder_id).join("Info.md");
+        let source_fingerprint = hash_file(&info_path)?;
+        return database.ensure_local_quiz_test_project_registry(&project, &source_fingerprint);
+    }
+    database.ensure_project_record_with_title(&project.project_id, &project.title)
 }
 
 pub fn edit(request_path: &str) -> Result<(), String> {

@@ -2,14 +2,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
 import { withResourceLease } from "./resource-scheduler.mjs";
 import { ensureProjectServices } from "./project-services.mjs";
 import { localAppUrl } from "./local-service-urls.mjs";
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const WORKTREE_RUNTIME = initializeWorktreeRuntime();
+const ROOT = WORKTREE_RUNTIME.primaryRoot;
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 async function atomic(file, bytes) {
   const temporary = `${file}.${randomUUID()}.pending`;
@@ -95,6 +96,9 @@ async function reconcile({ folderId, expectedTitle, title, apply }) {
 }
 const args = process.argv.slice(2);
 const option = flag => args[args.indexOf(flag) + 1];
+if (args.includes("--apply") && !WORKTREE_RUNTIME.isPrimary) {
+  throw new Error("La correction d’identité projet/CapCut doit être lancée depuis le worktree principal.");
+}
 await ensureProjectServices();
 await withResourceLease({ profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write", "project-registry-write"] }, async () => {
   const result = await reconcile({ folderId: option("--folder"), expectedTitle: option("--expected-title"), title: option("--title"), apply: args.includes("--apply") });

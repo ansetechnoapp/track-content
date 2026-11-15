@@ -1103,6 +1103,7 @@ mod tests {
         StudioStore {
             database: crate::storage::Database { connection },
             desktop_root: root.to_path_buf(),
+            canonical_project_root: None,
         }
     }
 
@@ -1151,6 +1152,7 @@ mod tests {
             y_percent: 20.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         }
     }
 

@@ -10,6 +10,7 @@ pub const FPS: u32 = 30;
 pub const DEFAULT_DURATION_SECONDS: u32 = 9;
 pub const MIN_DURATION_SECONDS: u32 = 5;
 pub const MAX_DURATION_SECONDS: u32 = 15;
+pub const SUBJECT_LABEL: &str = "DRAPEAUX D’AFRIQUE";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Country {
@@ -170,7 +171,7 @@ pub const KEYFRAMES: &[Keyframe] = &[
     },
 ];
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub version: u32,
@@ -242,6 +243,10 @@ impl Draft {
 
     pub fn set_template(&mut self, template_id: &str) {
         self.template_id = get_template(template_id).id.to_owned();
+        self.updated_at = iso_timestamp_now();
+    }
+
+    pub fn touch(&mut self) {
         self.updated_at = iso_timestamp_now();
     }
 
@@ -341,7 +346,8 @@ impl Draft {
         let country = self.country();
         json!({
             "version": VERSION, "tool": "quiz-video", "title": self.title,
-            "subject": "africa-flags", "templateId": template.id, "templateName": template.name,
+            "subject": "africa-flags", "subjectLabel": SUBJECT_LABEL,
+            "templateId": template.id, "templateName": template.name,
             "animationVariant": template.animation_variant, "countryId": country.id,
             "countryName": country.name, "flagPattern": country.flag_pattern,
             "format": "9:16", "fps": FPS, "durationSeconds": self.duration_seconds,
@@ -360,7 +366,7 @@ pub fn renderer_request(project_id: &str, draft: &Draft) -> Value {
         "projectId": project_id,
         "draft": draft,
         "template": {
-            "id": template.id, "version": 1, "subject": "africa-flags", "subjectLabel": "DRAPEAUX D’AFRIQUE",
+            "id": template.id, "version": 1, "subject": "africa-flags", "subjectLabel": SUBJECT_LABEL,
             "name": template.name, "description": template.description, "animationVariant": template.animation_variant,
             "backgroundColor": template.background_color, "accentColor": template.accent_color,
             "secondaryColor": template.secondary_color, "tags": template.tags,

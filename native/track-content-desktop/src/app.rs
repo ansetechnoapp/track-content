@@ -50,6 +50,8 @@ mod editing_studio_script_visuals_ui;
 mod editing_studio_skill_manager_ui;
 #[path = "app/editing_studio_skills_ui.rs"]
 mod editing_studio_skills_ui;
+#[path = "app/editing_studio_quiz_ui.rs"]
+mod editing_studio_quiz_ui;
 #[path = "app/editing_studio_speech_ui.rs"]
 mod editing_studio_speech_ui;
 #[path = "app/editing_studio_text_audio_ui.rs"]

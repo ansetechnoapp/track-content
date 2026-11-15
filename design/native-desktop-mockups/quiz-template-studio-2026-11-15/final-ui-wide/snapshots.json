@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content-quiz-template\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1028
+  },
+  "projectState": "active",
+  "projectTitle": "Diagnostic synthétique — Quiz UI final",
+  "scriptSourceScenario": null,
+  "scriptSourceWidthOverridePoints": null,
+  "selectedClipKind": null,
+  "selectedClipKindOverride": null,
+  "scriptSourceSelectedClipId": null,
+  "executableSha256": "98352798c90ffa062ffe7b31cd89e12910876f961d59c9d3e8f1b781c62a4183",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-t7IB6B",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-persisted-composition-and-generated-voiceover",
+  "studioFixture": "composition",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-montage-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content-quiz-template\\design\\native-desktop-mockups\\quiz-template-studio-2026-11-15\\final-ui-wide\\editing-studio-montage-video.png",
+      "sha256": "311e31f180d2c6deb05e5f549bf05f32f54a5ecfd7946a4a873cbd63d28fa374",
+      "width": 1920,
+      "height": 1028
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "visualInspectionNotes": "Inspection visuelle finale : titre GABARITS QUIZ, trois badges 9:16 compacts, champs Question/Options pleine largeur et hiérarchie conformes. En 980×780, l’explication est coupée au bord inférieur et les réglages suivants restent hors cadre; aucune barre n’est visible, donc le geste de défilement n’est pas prouvé. La zone WebView2 noire ne prouve pas le rendu Quiz. Notification transitoire Actualisation… partiellement visible. Capture framebuffer uniquement; interactions, export et paquet de livraison non vérifiés."
+}

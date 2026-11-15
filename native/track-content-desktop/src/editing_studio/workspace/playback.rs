@@ -66,6 +66,7 @@ mod tests {
                 y_percent: 50.0,
                 alignment: crate::editing_studio::TextAlignment::Center,
                 bold: false,
+                box_style: None,
             });
         workspace.composition.active = Some(composition);
 

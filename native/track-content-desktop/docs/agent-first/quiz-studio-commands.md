@@ -1,0 +1,70 @@
+# Commandes Quiz Studio
+
+Ces commandes pilotent le même profil Desktop et les mêmes compositions SQLite que l’interface.
+
+## Démarrer et piloter la fenêtre
+
+    node native/track-content-desktop/agent-control.mjs start
+    node native/track-content-desktop/agent-control.mjs status
+    node native/track-content-desktop/agent-control.mjs studio <project-id> montage_video
+    node native/track-content-desktop/agent-control.mjs refresh
+    node native/track-content-desktop/agent-control.mjs snapshot
+
+Pour ouvrir une instance isolée, passe un chemin absolu qui finit par TrackContent/Desktop à chaque appel :
+
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop start
+
+start montre la fenêtre et attend l’enregistrement de sa session live. La commande renvoie son PID et son session_id. `input` envoie ensuite une action à la fenêtre; les coordonnées sont celles du dernier snapshot et la commande dérive la destination attendue du contexte actif avant d’envoyer l’action. Les gestes souris, clavier et défilement vertical sont disponibles :
+
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input click 540 300
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer down 540 300
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer move 650 420
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer up 650 420
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input text "Quel pays correspond à ce drapeau ?"
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input key ENTER
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input scroll 900 680 -420
+
+## Ajouter, modifier et éclater un QuizClip sans fenêtre
+
+Crée d’abord une composition au ratio exact 9:16 ou 16:9 avec editing-studio timeline create, puis lis sa révision avec editing-studio timeline show. La composition 16:9 utilise le split-screen paysage; les ratios carrés ou autres ratios sont refusés. Les mutations exigent un project_id, un composition_id et la révision attendue; elles sont sauvegardées en une seule transaction et refusent une révision périmée.
+
+Pour appliquer le JSON au profil local sans ouvrir Desktop :
+
+    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop quiz-apply C:/temp/ghana-quiz.json
+
+editing-studio quiz apply accepte une liste operations composée de add, update, delete et unpack. Update peut modifier le brouillon, le départ, la piste, la durée, le CTA, les couleurs et l’image d’indice. Une opération add sans track_id crée une piste Quiz dédiée. La durée est bornée silencieusement à 5–15 secondes. L’indice reste procédural en CSS; clue_asset_id accepte une image déjà importée dans la composition.
+
+Exemple de composition Ghana à 00:08 :
+
+    {
+      "project_id": "quiz-gh-test",
+      "composition_id": "composition-id-from-timeline-show",
+      "expected_revision": 1,
+      "operations": [
+        {
+          "action": "add",
+          "clip_id": "quiz-ghana",
+          "start_us": 8000000,
+          "cta_text": "Tu avais bon ? Commente A, B ou C",
+          "draft": {
+            "version": 1,
+            "templateId": "africa-flags-scanner",
+            "countryId": "ghana",
+            "title": "Quiz drapeaux d’Afrique · Ghana",
+            "hook": "Tu reconnais ce drapeau ?",
+            "question": "Quel pays correspond à ce drapeau ?",
+            "options": ["Ghana", "Éthiopie", "Sénégal"],
+            "correctIndex": 0,
+            "explanation": "Le Ghana se reconnaît à ses bandes rouge, jaune et verte, avec une étoile noire.",
+            "durationSeconds": 9,
+            "updatedAt": "2026-11-15T00:00:00.000Z"
+          }
+        }
+      ]
+    }
+
+La même commande met à jour le brouillon et le CTA, retire ou affecte une image d’indice, supprime le clip, ou le décompose en textes, calques CSS/image, keyframes et groupe de calques. Relis la composition après chaque sauvegarde pour récupérer la nouvelle révision avant une mutation suivante.
+
+## Cas de validation joué dans Desktop
+
+Le cas Ghana/Sénégal a aussi été exécuté dans l’interface avec un profil isolé. Les identifiants, révisions, parcours et captures prises dans la fenêtre sont archivés dans [`quiz-template-studio-2026-11-15/pratique-ghana`](../../../../design/native-desktop-mockups/quiz-template-studio-2026-11-15/pratique-ghana/README.md). La session a validé l’insertion par galerie en portrait et en paysage, l’édition du CTA, le preset Sénégal, le déplacement d’un clip Quiz et le défilement de l’Inspecteur. Le test d’éclatement, le scrubbing image par image et l’export ne sont pas couverts par ces preuves. La lecture reste indisponible dans ce build sans runtime CEF 154; le CLI HyperFrames est absent également.

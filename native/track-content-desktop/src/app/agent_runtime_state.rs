@@ -1511,10 +1511,7 @@ impl TrackContentApp {
                         .active
                         .as_ref()
                         .ok_or("Montage absent.")?;
-                    if !c.video_clips.iter().any(|v| v.clip_id == *id)
-                        && !c.audio_clips.iter().any(|v| v.clip_id == *id)
-                        && !c.text_clips.iter().any(|v| v.clip_id == *id)
-                    {
+                    if !c.clip_exists(id) {
                         return Err("Clip absent du montage demandé.".into());
                     }
                     workspace.composition.select_clip(Some(id.clone()));

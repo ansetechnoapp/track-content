@@ -79,6 +79,18 @@ fn project_catalog_retry_due(
     !refresh_active && retry_at.is_some_and(|retry_at| now >= retry_at)
 }
 
+fn capcut_link_notice_label(link_status: Option<&str>, draft_id: &str) -> &'static str {
+    match link_status {
+        Some("verified") => "vérifiée",
+        Some("blocked") => "bloquée",
+        Some("missing") => "absente",
+        Some("archived_unavailable") => "indisponible",
+        Some("unverified") | None if !draft_id.is_empty() => "non vérifiée",
+        Some("unverified") | None => "absente",
+        Some(_) => "bloquée",
+    }
+}
+
 impl TrackContentApp {
     pub(super) fn refresh_projects(&mut self) {
         self.project_catalog.registry_generation =
@@ -661,14 +673,16 @@ impl TrackContentApp {
         }
         self.shell.home_latest_plan = None;
         self.shell.home_snapshot_project_id.clear();
+        let link_status = self
+            .project_catalog
+            .registry_projects
+            .iter()
+            .find(|project| project.project_id == project_id)
+            .map(|project| project.link_status.as_str());
+        let link_label = capcut_link_notice_label(link_status, &self.shell.draft_id);
         self.shell.notice = Some(format!(
             "Projet actif : {} · liaison CapCut {}.",
-            title,
-            if self.shell.draft_id.is_empty() {
-                "absente"
-            } else {
-                "vérifiée"
-            }
+            title, link_label
         ));
         self.shell.error = None;
         if studio_needs_project_change {
@@ -782,7 +796,9 @@ impl TrackContentApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{project_catalog_result_is_current, project_catalog_retry_due};
+    use super::{
+        capcut_link_notice_label, project_catalog_result_is_current, project_catalog_retry_due,
+    };
     use std::time::{Duration, Instant};
 
     #[test]
@@ -806,5 +822,22 @@ mod tests {
             now + Duration::from_secs(30),
             false
         ));
+    }
+
+    #[test]
+    fn project_activation_notice_does_not_promote_an_unverified_draft_to_verified() {
+        assert_eq!(
+            capcut_link_notice_label(Some("unverified"), "draft-1"),
+            "non vérifiée"
+        );
+        assert_eq!(
+            capcut_link_notice_label(None, "draft-1"),
+            "non vérifiée"
+        );
+        assert_eq!(
+            capcut_link_notice_label(Some("verified"), "draft-1"),
+            "vérifiée"
+        );
+        assert_eq!(capcut_link_notice_label(None, ""), "absente");
     }
 }

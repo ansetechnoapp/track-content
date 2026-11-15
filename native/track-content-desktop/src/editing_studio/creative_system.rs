@@ -1368,6 +1368,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition.text_audio.passages.push(TextPassage {
             passage_id: "p1".into(),

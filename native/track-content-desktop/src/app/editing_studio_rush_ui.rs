@@ -1616,6 +1616,7 @@ mod tests {
                 y_percent: 50.0,
                 alignment: crate::editing_studio::TextAlignment::Center,
                 bold: false,
+                box_style: None,
             });
         composition.tracks[0].locked = true;
         workspace.composition.set_active(composition, false);
@@ -1702,6 +1703,7 @@ mod tests {
                 y_percent: 50.0,
                 alignment: crate::editing_studio::TextAlignment::Center,
                 bold: false,
+                box_style: None,
             });
         workspace.composition.set_active(composition, false);
 

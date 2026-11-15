@@ -7,9 +7,11 @@ import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { ensureProjectServices } from "./project-services.mjs";
 import { fileURLToPath } from "node:url";
 import { runLocalCommand } from "./local-process.mjs";
+import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const PROJECT_ROOT = path.join(ROOT, "project");
+const WORKTREE_RUNTIME = initializeWorktreeRuntime({ cwd: ROOT });
+const PROJECT_ROOT = WORKTREE_RUNTIME.projectRoot;
 const RESOURCES = { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["project-registry-write"] };
 
 function requireArrays(snapshot) {

@@ -310,6 +310,10 @@ impl Player {
                         .iter()
                         .any(|clip| clip.asset_id == asset.asset_id)
                     || composition
+                        .quiz_clips
+                        .iter()
+                        .any(|clip| clip.clue_asset_id.as_deref() == Some(asset.asset_id.as_str()))
+                    || composition
                         .audio_clips
                         .iter()
                         .any(|clip| clip.asset_id == asset.asset_id)
@@ -402,8 +406,38 @@ impl Player {
                     super::composition::TextAlignment::Center => "center",
                     super::composition::TextAlignment::Right => "right",
                 },
-                "bold": clip.bold
+                "bold": clip.bold,
+                "boxStyle": clip.box_style.as_ref().map(|style| serde_json::json!({
+                    "widthPercent": style.width_percent,
+                    "heightPercent": style.height_percent,
+                    "backgroundColor": style.background_color_hex,
+                    "borderColor": style.border_color_hex,
+                    "borderWidthPx": style.border_width_px,
+                    "cornerRadiusPx": style.corner_radius_px,
+                    "paddingXPx": style.padding_x_px,
+                    "paddingYPx": style.padding_y_px,
+                    "proceduralFlagPattern": style.procedural_flag_pattern
+                }))
             })).collect::<Vec<_>>(),
+            "quizClips": composition.quiz_clips.iter().map(|clip| {
+                let clue_url = clip.clue_asset_id.as_deref()
+                    .and_then(|asset_id| composition.asset(asset_id))
+                    .and_then(asset_url);
+                serde_json::json!({
+                    "id": clip.clip_id,
+                    "startUs": clip.start_us,
+                    "durationUs": clip.duration_us,
+                    "trackIndex": composition.track_index(&clip.track_id).unwrap_or_default(),
+                    "draft": clip.draft,
+                    "subject": crate::quiz_video::SUBJECT_LABEL,
+                    "backgroundColor": clip.background_color,
+                    "accentColor": clip.accent_color,
+                    "secondaryColor": clip.secondary_color,
+                    "clueAssetId": clip.clue_asset_id,
+                    "clueUrl": clue_url,
+                    "ctaText": clip.cta_text
+                })
+            }).collect::<Vec<_>>(),
             "audioClips": composition.audio_clips.iter().filter_map(|clip| {
                 let asset = composition.asset(&clip.asset_id)?;
                 // Mute explicite, ou solo actif sur un autre clip.

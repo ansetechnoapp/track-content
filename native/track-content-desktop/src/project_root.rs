@@ -18,8 +18,9 @@ fn project_root_candidate(path: &Path) -> Option<PathBuf> {
 }
 
 /// Finds the project's canonical `project/` directory without copying it.
-/// An explicit environment setting wins; local source checkouts are discovered
-/// from the compiled manifest or current working directory.
+/// An explicit environment setting wins. In a Git checkout, every worktree
+/// resolves the primary checkout's project directory so identities cannot drift
+/// with the branch used to launch Desktop.
 pub fn discover_canonical_project_root() -> Result<PathBuf, String> {
     if let Some(configured) = std::env::var_os("TRACK_CONTENT_PROJECT_ROOT") {
         let path = PathBuf::from(configured);
@@ -29,6 +30,17 @@ pub fn discover_canonical_project_root() -> Result<PathBuf, String> {
                 path.display()
             )
         });
+    }
+
+    let primary_root = crate::worktree_runtime::primary_root()?;
+    if let Some(root) = project_root_candidate(&primary_root.join("project")) {
+        return Ok(root);
+    }
+    if !crate::worktree_runtime::is_primary_worktree() {
+        return Err(format!(
+            "Le registre canonique project/ est absent du worktree principal : {}",
+            primary_root.join("project").display()
+        ));
     }
 
     let starts = [

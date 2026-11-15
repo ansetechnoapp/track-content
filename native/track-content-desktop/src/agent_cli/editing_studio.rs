@@ -8,6 +8,7 @@ use serde_json::json;
 use std::{fs, path::Path, time::Duration};
 
 mod creative_proposals;
+mod quiz;
 mod text_audio;
 mod timeline;
 pub use creative_proposals::{
@@ -15,6 +16,7 @@ pub use creative_proposals::{
     propose as text_audio_propose, retain as text_audio_retain_proposal,
     show as text_audio_proposal_show,
 };
+pub use quiz::apply as quiz_apply;
 pub use text_audio::{
     capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
     preview as text_audio_preview, review as text_audio_review, show as text_audio_show,
@@ -104,6 +106,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio timeline create <request.json>",
     "editing-studio timeline edit <request.json>",
     "editing-studio timeline insert-media <request.json>",
+    "editing-studio quiz apply <request.json>",
     "editing-studio text-audio capabilities",
     "editing-studio text-audio show <project-id> <composition-id> [offset limit [script-offset script-limit]]",
     "editing-studio text-audio edit <request.json>",
@@ -157,6 +160,14 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 {"action":"set_keyframe","fields":["clip_id","property","frame","value","interpolation"],"upsert_key":"clip_id+property+frame"},
                 {"action":"remove_keyframe","fields":["clip_id","property","frame"]}
             ],
+                "quiz": {
+                    "command": "editing-studio quiz apply <request.json>",
+                    "actions": ["add", "update", "delete", "unpack"],
+                    "revision_checked": true,
+                    "portrait_only": true,
+                    "duration_seconds": {"minimum": crate::quiz_video::MIN_DURATION_SECONDS, "maximum": crate::quiz_video::MAX_DURATION_SECONDS, "out_of_range": "clamped"},
+                    "guide": "native/track-content-desktop/docs/agent-first/quiz-studio-commands.md"
+                },
             "animation_properties": {
                 "visual": ["position_x","position_y","scale_x","scale_y","rotation_degrees","opacity"],
                 "interpolation": ["hold","linear","cubic_bezier"]

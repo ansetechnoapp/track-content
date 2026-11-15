@@ -1,0 +1,42 @@
+# Audit et preuves du Studio Quiz — 15 novembre 2026
+
+## Résultat de la reprise
+
+L’intégration Quiz a été corrigée puis vérifiée dans une vraie fenêtre Desktop avec deux compositions d’essai. Le modèle, les commandes, les opérations de timeline et les contrats de layout sont couverts par les contrôles ciblés ci-dessous. L’interface a reçu des interactions réelles; le rendu vidéo final reste bloqué par l’absence de runtimes du build local.
+
+## Corrections et portée
+
+- `QuizClip` participe maintenant aux opérations de contenu et de timeline déjà utilisées pour les autres clips, dont le déplacement. Les régressions observées sur le déplacement et la visibilité des clips Quiz dans les vues Timeline ont été corrigées.
+- L’Inspecteur s’ouvre sur un clip Quiz sélectionné, expose le modèle, le pays, la question, A/B/C, la bonne réponse, la durée, l’indice CSS, les couleurs, le CTA dédié et la commande d’éclatement. Le panneau Quiz reste dans le panneau gauche.
+- La durée est bornée silencieusement entre 5 et 15 secondes. Le drapeau CSS est conservé comme indice par défaut et une image importée peut le remplacer.
+- Les compositions acceptent les ratios exacts 9:16 et 16:9. Le paysage utilise un split-screen; les ratios non pris en charge sont rejetés.
+- Le runner HyperFrames et le renderer Pixi gardent le calcul temporel déterministe et le nombre d’images adapté aux FPS rationnels. Les tests vérifient les contrats et la géométrie; ils ne substituent pas une inspection d’image rendue.
+- L’outil `agent-control` peut piloter les gestes souris, clavier et défilement de l’interface. Le CLI `input` déduit le contexte de destination actif avant d’envoyer l’action.
+
+## Vérifications ciblées
+
+- Tests Rust du binaire Desktop filtrés sur Quiz : **19 réussites, 0 échec**. Ils incluent le modèle, le clamp de durée, l’ajout, le déplacement, le drag/drop et l’acceptation/rejet des ratios.
+- `node --test tests/quiz-composition-contract.test.mjs` : **3 réussites, 0 échec**. Couvre la préparation 9:16/16:9, le split-screen HyperFrames, le compte d’images à FPS rationnels et la géométrie Pixi sans chevauchement.
+- `node --check` réussit pour `composition-renderer.js`, `studio-hyperframes-scene.mjs`, `studio-hyperframes-composition-render.mjs` et `studio-composition-render.mjs`.
+- Les sources Rust Quiz ont été formatées avec `rustfmt`; `git diff --check` ne signale pas d’erreur.
+- `cargo build --locked --offline --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` réussit. L’application Desktop de l’essai a été ouverte depuis ce build. Un avertissement préexistant signale `append_session_log` inutilisé dans `tools_web_workspace.rs`.
+- La suite Rust complète n’a pas été relancée après la prise en charge du paysage. Lors du passage précédent, elle a donné **993 réussites, 4 échecs et 4 tests ignorés** : trois échecs déterministes dans des zones hors Quiz déjà modifiées, et un échec EOF/TCP qui réussissait à la relance isolée. Ces résultats ne sont pas présentés comme une suite verte.
+
+## Parcours réel dans Desktop
+
+Le test utilise un profil temporaire dédié sous `C:\Users\kevin\AppData\Local\Temp\track-content-quiz-practice-20261115-a54cd902\TrackContent\Desktop`. Le projet `projet-53e2f1a9-0b11-4804-a8b3-719e3f42a6aa` est local et sa liaison CapCut reste bloquée/non vérifiée.
+
+1. En portrait, la composition `0b187c76-a387-45db-8afd-a4eefb2da3e7` (1080 × 1920, révision 7) contient le clip Ghana à 8 s, durée 9 s, CTA modifié, puis le clip Sénégal déplacé à 17 s. Le preset Sénégal a été appliqué depuis la galerie.
+2. En paysage, la composition `7221cf68-06e8-4beb-936d-0b1c7262fc13` (1920 × 1080, révision 2) contient le clip `73dae9f8-d282-4c74-8482-3fefb64f2f38`, inséré par drag/drop de Scanner national et sauvegardé au premier temps image (66 667 µs). L’inspecteur confirme Ghana, le choix A et 9 s.
+3. Le défilement de l’inspecteur a révélé l’indice CSS, les couleurs, le CTA et le bouton d’éclatement. Le statut de session au dernier snapshot indique `dirty: false`, le clip Ghana sélectionné et le processus Desktop actif.
+
+Les captures et les détails reproductibles sont dans [le dossier du cas Ghana](../../design/native-desktop-mockups/quiz-template-studio-2026-11-15/pratique-ghana/README.md), notamment [l’inspecteur 16:9](../../design/native-desktop-mockups/quiz-template-studio-2026-11-15/pratique-ghana/live-quiz-landscape-inspector.png) et [le dernier état de la fenêtre](../../design/native-desktop-mockups/quiz-template-studio-2026-11-15/pratique-ghana/live-quiz-landscape-current-window.png). Les anciennes captures diagnostiques y sont clairement séparées des captures live.
+
+## Limites restantes
+
+- Le runtime CEF 154 compatible manque à côté de l’application. La prévisualisation intégrée ne démarre pas; le statut indique aussi que le CLI HyperFrames est absent du bundle.
+- Aucun rendu image, scrubbing image par image, lecture de l’animation ni export MP4 n’est revendiqué.
+- L’éclatement en calques est visible dans l’inspecteur, mais son exécution n’a pas été testée dans cette session. Les bornes de durée et la géométrie du paysage sont couvertes par les tests, pas par une lecture vidéo.
+- Aucun média d’indice optionnel, contenu de production ou identité CapCut n’a été importé ou modifié.
+
+Le worktree contient de nombreuses modifications préexistantes sans rapport avec Quiz. Elles ont été préservées; aucun nettoyage général ni commit n’a été effectué.

@@ -762,6 +762,7 @@ impl Composition {
                 y_percent: 85.0,
                 alignment: TextAlignment::Center,
                 bold: true,
+                box_style: None,
             };
 
             let tokens =
@@ -1088,6 +1089,7 @@ impl Composition {
                         y_percent: 85.0,
                         alignment: TextAlignment::Center,
                         bold: true,
+                        box_style: None,
                     };
                     self.text_clips.push(clip);
 
@@ -1705,6 +1707,7 @@ impl Composition {
                     y_percent: 85.0,
                     alignment: TextAlignment::Center,
                     bold: true,
+                    box_style: None,
                 },
                 false,
             )?;
@@ -2465,9 +2468,14 @@ impl Composition {
         match edit {
             TextAudioEdit::SetVoiceoverScript { clip_id, text } => {
                 check_text_length(text, MAX_SCRIPT_CHARS, "Le texte de narration")?;
-                let Some(index) = self.audio_clips.iter().position(|clip| clip.clip_id == *clip_id)
+                let Some(index) = self
+                    .audio_clips
+                    .iter()
+                    .position(|clip| clip.clip_id == *clip_id)
                 else {
-                    return Err("Le clip voix off demandé n’existe pas dans cette composition.".into());
+                    return Err(
+                        "Le clip voix off demandé n’existe pas dans cette composition.".into(),
+                    );
                 };
                 let clip = &self.audio_clips[index];
                 if clip.kind != AudioClipKind::Voiceover {
@@ -4284,6 +4292,7 @@ mod tests {
             y_percent: 20.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         }
     }
 
@@ -5019,6 +5028,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition.text_clips.push(TextClip {
             clip_id: "clip-hook".into(),
@@ -5032,6 +5042,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: true,
+            box_style: None,
         });
         composition.text_audio.passage_source_track_id = Some(ALL_TEXT_TRACKS_SOURCE.into());
         let synced = composition.sync_text_audio_from_source_track().unwrap();

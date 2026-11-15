@@ -563,6 +563,13 @@ impl Composition {
     /// Returns the new clip ID for a split, the existing clip ID for a retained
     /// selection, or `None` after deletion.
     pub fn apply_timeline_edit(&mut self, edit: &TimelineEdit) -> Result<Option<String>, String> {
+        if let TimelineEdit::Split { clip_id, .. } = edit
+            && self.quiz_clips.iter().any(|clip| clip.clip_id == *clip_id)
+        {
+            return Err(
+                "Un clip Quiz est atomique; éclate-le en calques natifs avant de le couper.".into(),
+            );
+        }
         if let TimelineEdit::SetClipTrack { clip_id, .. } = edit
             && self
                 .sequences
@@ -1339,6 +1346,7 @@ fn plan_video_ab_assembly(
     let current_clip_count = original.video_clips.len()
         + original.image_clips.len()
         + original.text_clips.len()
+        + original.quiz_clips.len()
         + original.audio_clips.len();
     let next_sequence_clip_count = original.sequences[sequence_index]
         .clip_ids
@@ -1847,6 +1855,14 @@ fn set_clip_start_us(
         return Ok(());
     }
     if let Some(clip) = composition
+        .quiz_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
+    if let Some(clip) = composition
         .audio_clips
         .iter_mut()
         .find(|clip| clip.clip_id == clip_id)
@@ -1904,6 +1920,20 @@ fn clip_timeline_signature(
         .or_else(|| {
             composition
                 .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| {
+                    (
+                        clip.start_us,
+                        clip.start_us.saturating_add(clip.duration_us),
+                        None,
+                        None,
+                    )
+                })
+        })
+        .or_else(|| {
+            composition
+                .quiz_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
                 .map(|clip| {
@@ -2100,6 +2130,13 @@ fn ensure_clip_track_unlocked(composition: &Composition, clip_id: &str) -> Resul
             })
             .or_else(|| {
                 composition
+                    .quiz_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == member_id)
+                    .map(|clip| clip.track_id.as_str())
+            })
+            .or_else(|| {
+                composition
                     .audio_clips
                     .iter()
                     .find(|clip| clip.clip_id == member_id)
@@ -2163,6 +2200,11 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
             deleted_clip_ids.push(clip.clip_id.clone());
         }
     }
+    for clip in &composition.quiz_clips {
+        if clip.track_id == track_id {
+            deleted_clip_ids.push(clip.clip_id.clone());
+        }
+    }
 
     composition
         .video_clips
@@ -2175,6 +2217,9 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
         .retain(|clip| clip.track_id != track_id);
     composition
         .text_clips
+        .retain(|clip| clip.track_id != track_id);
+    composition
+        .quiz_clips
         .retain(|clip| clip.track_id != track_id);
 
     for id in &deleted_clip_ids {
@@ -2217,6 +2262,12 @@ fn set_clip_track(
         clip.track_id = track_id.to_owned();
     } else if let Some(clip) = composition
         .text_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.track_id = track_id.to_owned();
+    } else if let Some(clip) = composition
+        .quiz_clips
         .iter_mut()
         .find(|clip| clip.clip_id == clip_id)
     {
@@ -2284,6 +2335,15 @@ fn remove_keyframe(
 }
 
 fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Result<String, String> {
+    if composition
+        .quiz_clips
+        .iter()
+        .any(|clip| clip.clip_id == clip_id)
+    {
+        return Err(
+            "Un clip Quiz est atomique; éclate-le en calques natifs avant de le couper.".into(),
+        );
+    }
     if let Some(index) = composition
         .video_clips
         .iter()
@@ -2583,6 +2643,14 @@ fn move_clip(composition: &mut Composition, clip_id: &str, start_us: i64) -> Res
         clip.start_us = start_us;
         return Ok(());
     }
+    if let Some(clip) = composition
+        .quiz_clips
+        .iter_mut()
+        .find(|clip| clip.clip_id == clip_id)
+    {
+        clip.start_us = start_us;
+        return Ok(());
+    }
     Err("Le clip à déplacer est absent de cette composition.".into())
 }
 
@@ -2703,6 +2771,8 @@ fn track_has_clip_ending_after(composition: &Composition, track_id: &str, time_u
         clip.track_id == track_id && clip.start_us.saturating_add(clip.duration_us) > time_us
     }) || composition.text_clips.iter().any(|clip| {
         clip.track_id == track_id && clip.start_us.saturating_add(clip.duration_us) > time_us
+    }) || composition.quiz_clips.iter().any(|clip| {
+        clip.track_id == track_id && clip.start_us.saturating_add(clip.duration_us) > time_us
     })
 }
 
@@ -2738,6 +2808,13 @@ fn delete_clip_with_scope(
         .or_else(|| {
             composition
                 .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == clip_id)
+                .map(|clip| (clip.start_us, clip.duration_us))
+        })
+        .or_else(|| {
+            composition
+                .quiz_clips
                 .iter()
                 .find(|clip| clip.clip_id == clip_id)
                 .map(|clip| (clip.start_us, clip.duration_us))
@@ -2783,6 +2860,13 @@ fn delete_clip_with_scope(
             &mut keyframe_plan,
             ripple_track_id,
         );
+        ripple_delete_quiz(
+            &mut composition.quiz_clips,
+            clip_id,
+            start_us,
+            end_us,
+            ripple_track_id,
+        );
         for (original_id, suffix_id, _, _) in &keyframe_plan.splits {
             composition.attach_split_clip_to_linked_group(original_id, suffix_id);
             if let Some(effects) = composition.clip_effects.get(original_id).cloned() {
@@ -2814,6 +2898,9 @@ fn delete_clip_with_scope(
     composition
         .text_clips
         .retain(|clip| clip.clip_id != clip_id);
+    composition
+        .quiz_clips
+        .retain(|clip| clip.clip_id != clip_id);
     composition.video_playback_rates.remove(clip_id);
     composition.keyframes.retain(|key| key.clip_id != clip_id);
     composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
@@ -2835,6 +2922,12 @@ fn prune_keyframes_for_existing_clips(composition: &mut Composition, deleted_cli
         .chain(
             composition
                 .text_clips
+                .iter()
+                .map(|clip| clip.clip_id.clone()),
+        )
+        .chain(
+            composition
+                .quiz_clips
                 .iter()
                 .map(|clip| clip.clip_id.clone()),
         )
@@ -3159,6 +3252,51 @@ fn ripple_delete_text(
     }
 }
 
+fn ripple_delete_quiz(
+    clips: &mut Vec<super::composition::QuizClip>,
+    deleted_clip_id: &str,
+    interval_start_us: i64,
+    interval_end_us: i64,
+    ripple_track_id: Option<&str>,
+) {
+    let removed_duration_us = interval_end_us.saturating_sub(interval_start_us);
+    if removed_duration_us <= 0 {
+        return;
+    }
+    let original = std::mem::take(clips);
+    for mut clip in original {
+        if clip.clip_id == deleted_clip_id {
+            continue;
+        }
+        if ripple_track_id.is_some_and(|track_id| clip.track_id.as_str() != track_id) {
+            clips.push(clip);
+            continue;
+        }
+        let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
+        if clip_end_us <= interval_start_us {
+            clips.push(clip);
+        } else if clip.start_us >= interval_end_us {
+            clip.start_us = clip.start_us.saturating_sub(removed_duration_us);
+            clips.push(clip);
+        } else {
+            let prefix_us = interval_start_us.saturating_sub(clip.start_us).max(0);
+            let suffix_us = clip_end_us.saturating_sub(interval_end_us).max(0);
+            let remaining_us = prefix_us.saturating_add(suffix_us);
+            let seconds = ((remaining_us + 500_000) / 1_000_000) as u32;
+            if !(crate::quiz_video::MIN_DURATION_SECONDS..=crate::quiz_video::MAX_DURATION_SECONDS)
+                .contains(&seconds)
+            {
+                continue;
+            }
+            if prefix_us == 0 {
+                clip.start_us = interval_start_us;
+            }
+            clip.set_duration_seconds(seconds);
+            clips.push(clip);
+        }
+    }
+}
+
 fn ripple_text_pieces(
     clip: TextClip,
     interval_start_us: i64,
@@ -3337,6 +3475,7 @@ mod tests {
             y_percent: 50.0,
             alignment: crate::editing_studio::TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition
     }
@@ -3736,6 +3875,7 @@ mod tests {
             y_percent: 50.0,
             alignment: crate::editing_studio::TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
         composition
             .create_sequence("sequence", "Séquence seule")
@@ -4155,6 +4295,58 @@ mod tests {
     }
 
     #[test]
+    fn splitting_quiz_clip_returns_atomic_error_without_mutating_composition() {
+        let mut composition = Composition::blank("quiz-split", "Quiz test");
+        composition.set_aspect_ratio(CompositionAspectRatio::Portrait9x16);
+        composition
+            .quiz_clips
+            .push(crate::editing_studio::QuizClip::from_draft(
+                "quiz-ghana".to_owned(),
+                "track-1".to_owned(),
+                0,
+                crate::quiz_video::Draft::default(),
+            ));
+        let before = composition.clone();
+
+        let error = composition
+            .apply_timeline_edit(&TimelineEdit::Split {
+                clip_id: "quiz-ghana".to_owned(),
+                at_us: 4_000_000,
+            })
+            .unwrap_err();
+
+        assert!(error.contains("Quiz est atomique"));
+        assert_eq!(composition, before);
+    }
+
+    #[test]
+    fn quiz_clip_can_move_without_unpacking() {
+        let mut composition = Composition::blank("quiz-move", "Quiz test");
+        composition.set_aspect_ratio(CompositionAspectRatio::Portrait9x16);
+        composition
+            .quiz_clips
+            .push(crate::editing_studio::QuizClip::from_draft(
+                "quiz-senegal".to_owned(),
+                "track-1".to_owned(),
+                15_100_000,
+                crate::quiz_video::Draft::for_country("senegal"),
+            ));
+
+        let result = composition
+            .apply_timeline_edit(&TimelineEdit::Move {
+                clip_id: "quiz-senegal".to_owned(),
+                start_us: 17_000_000,
+            })
+            .unwrap();
+
+        assert_eq!(result.as_deref(), Some("quiz-senegal"));
+        assert_eq!(composition.quiz_clips[0].start_us, 17_000_000);
+        assert_eq!(composition.quiz_clips[0].duration_us, 9_000_000);
+        assert_eq!(composition.quiz_clips[0].draft.country_id, "senegal");
+        assert!(composition.validate().is_ok());
+    }
+
+    #[test]
     fn split_preserves_source_mapping_and_creates_second_clip() {
         let mut composition = sample_composition();
         let second_id = composition
@@ -4405,6 +4597,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
 
         composition.text_clips.push(TextClip {
@@ -4419,6 +4612,7 @@ mod tests {
             y_percent: 50.0,
             alignment: TextAlignment::Center,
             bold: false,
+            box_style: None,
         });
 
         let before_overlap_move = composition.clone();
@@ -4542,6 +4736,7 @@ mod tests {
             x_percent: 50.0,
             y_percent: 50.0,
             bold: true,
+            box_style: None,
         });
 
         let short_clip_id = "text-short".to_string();
@@ -4557,6 +4752,7 @@ mod tests {
             x_percent: 50.0,
             y_percent: 50.0,
             bold: false,
+            box_style: None,
         });
 
         composition.text_audio.passage_source_track_id = Some(track_1.clone());
@@ -5987,6 +6183,7 @@ mod tests {
                 y_percent: 50.0,
                 alignment: crate::editing_studio::TextAlignment::Center,
                 bold: false,
+                box_style: None,
             });
         }
         composition.validate().unwrap();

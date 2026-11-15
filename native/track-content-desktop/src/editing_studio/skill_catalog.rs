@@ -262,9 +262,11 @@ mod tests {
 
         let merged = state.merge(SkillSection::Audio, base.clone());
         assert_eq!(merged.len(), 2);
-        assert!(merged
-            .iter()
-            .any(|item| item.id == "custom_1" && item.is_user_managed));
+        assert!(
+            merged
+                .iter()
+                .any(|item| item.id == "custom_1" && item.is_user_managed)
+        );
 
         state.permanently_delete(SkillSection::Audio, &base, "custom_1");
         let merged = state.merge(SkillSection::Audio, base);

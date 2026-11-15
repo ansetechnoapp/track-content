@@ -170,6 +170,7 @@ fn composition_has_content(composition: &crate::editing_studio::Composition) -> 
         || !composition.video_clips.is_empty()
         || !composition.image_clips.is_empty()
         || !composition.text_clips.is_empty()
+        || !composition.quiz_clips.is_empty()
         || !composition.audio_clips.is_empty()
 }
 
@@ -1573,10 +1574,13 @@ fn compositions_tab(
 #[cfg(test)]
 mod tests {
     use super::{
-        design_board_modal, design_board_panel_rect, design_board_work_area, egui,
-        frame_review_stage_layout, library_drawer,
+        composition_has_content, design_board_modal, design_board_panel_rect,
+        design_board_work_area, egui, frame_review_stage_layout, library_drawer,
     };
-    use crate::{app::app_state::EditingStudioUiState, editing_studio::Workspace};
+    use crate::{
+        app::app_state::EditingStudioUiState,
+        editing_studio::{Composition, QuizClip, Workspace},
+    };
 
     fn click_at(
         ctx: &egui::Context,
@@ -1630,6 +1634,19 @@ mod tests {
         assert_eq!(stacked.stacked_preview_height, 360.0);
         assert_eq!(stacked.stacked_board_height, 160.0);
         assert!(stacked.stacked_preview_height + 12.0 + stacked.stacked_board_height > 300.0);
+    }
+
+    #[test]
+    fn quiz_only_composition_counts_as_studio_content() {
+        let mut composition = Composition::blank("quiz-project", "Quiz Ghana");
+        composition.quiz_clips.push(QuizClip::from_draft(
+            "quiz-ghana".into(),
+            "track-quiz".into(),
+            8_000_000,
+            crate::quiz_video::Draft::default(),
+        ));
+
+        assert!(composition_has_content(&composition));
     }
 
     #[test]

@@ -18,6 +18,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 - Un conflit avec un autre processus ou worktree bloque le démarrage sans arrêter ni réutiliser le processus étranger. L’origine `/tools` suit `TRACK_APP_PORT`; le profil Desktop et les données locales sont isolés par worktree pour séparer IndexedDB, localStorage, sessions et fichiers locaux.
 - Les tâches lourdes de toutes les copies du dépôt partagent le scheduler du worktree principal (`work/resource-scheduler`), afin que les verrous CapCut et les budgets de ressources restent communs.
 - Les worktrees donnent des copies de travail distinctes de `project/`; ne pas considérer une modification non fusionnée d’une copie comme publiée ou synchronisée dans les autres worktrees.
+- Les processus Node et Desktop dérivent maintenant `TRACK_CONTENT_PROJECT_ROOT` du worktree principal. Les identités lues par Desktop, l’audit et la synchronisation utilisent cette racine commune; les bases Desktop et D1 restent isolées. Les écritures d’identité `create`, `index`, type de contenu et titre CapCut sont réservées au worktree principal. Un registre Desktop secondaire peut lire les fichiers canoniques en mode non vérifié; seule la synchronisation complète D1/CapCut confirme les liaisons.
 
 ### Chemins canoniques du contenu
 

@@ -313,6 +313,7 @@ impl CompositionRenderState {
         if composition.video_clips.is_empty()
             && composition.image_clips.is_empty()
             && composition.text_clips.is_empty()
+            && composition.quiz_clips.is_empty()
         {
             return Err("Ajoute une image, une vidéo ou un titre avant de lancer le rendu.".into());
         }
@@ -2021,6 +2022,7 @@ mod preview_freshness_tests {
                 y_percent: 50.0,
                 alignment: crate::editing_studio::TextAlignment::Center,
                 bold: true,
+                box_style: None,
             });
         composition.render_engine = CompositionRenderEngine::Hyperframes;
         assert!(validate_render_limits(&composition, true).is_ok());
@@ -2043,6 +2045,7 @@ mod preview_freshness_tests {
                 y_percent: 50.0,
                 alignment: crate::editing_studio::TextAlignment::Center,
                 bold: true,
+                box_style: None,
             });
         composition
             .text_audio
@@ -2128,6 +2131,7 @@ mod preview_freshness_tests {
                     y_percent: 50.0,
                     alignment: crate::editing_studio::TextAlignment::Center,
                     bold: true,
+                    box_style: None,
                 });
             let error = validate_render_limits(&composition, true).unwrap_err();
             assert!(error.contains("ratio source"), "{width}x{height}: {error}");

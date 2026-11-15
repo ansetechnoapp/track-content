@@ -20,6 +20,83 @@ function seconds(microseconds) {
   return Number((microseconds / 1_000_000).toFixed(6));
 }
 
+function quizVideoTiming(durationSeconds, fps) {
+  const rate = Math.max(1, Number(fps) || 30);
+  const exactFrames = Math.max(0, durationSeconds) * rate;
+  const duration = Math.max(1, Math.round(exactFrames)) / rate;
+  const frameCount = Math.max(1, Math.ceil(exactFrames));
+  const extended = duration >= 8;
+  const revealStart = extended ? Math.max(5.8, duration - 3.2) : Math.max(3.45, duration - 1.55);
+  const revealEnd = Math.min(duration - 0.65, revealStart + 0.85);
+  const explanationStart = Math.min(revealEnd - 0.15, revealStart + 0.58);
+  const ctaStart = extended
+    ? Math.max(explanationStart + 0.75, duration - 1.15)
+    : Math.max(explanationStart + 0.3, duration - 0.55);
+  return {
+    duration, frameCount, fps: rate,
+    introStart: 0, introEnd: 0.8, flagStart: 0.55, flagEnd: 1.35,
+    optionsStart: 1.35, optionsEnd: extended ? 2.25 : 2.1,
+    revealStart, revealEnd, explanationStart,
+    explanationEnd: Math.min(duration - 0.3, explanationStart + 0.7),
+    ctaStart, ctaEnd: Math.max(ctaStart + 0.2, duration - 0.15),
+    timerStart: extended ? 2.25 : 2.1,
+  };
+}
+
+function quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl) {
+  const draft = layer.draft || {};
+  const options = Array.isArray(draft.options) ? draft.options.slice(0, 3) : [];
+  while (options.length < 3) options.push(`Option ${String.fromCharCode(65 + options.length)}`);
+  const correctIndex = Math.max(0, Math.min(2, Math.round(Number(draft.correctIndex ?? draft.correct_index) || 0)));
+  const templateId = String(draft.templateId ?? draft.template_id ?? "");
+  const variant = templateId.includes("scanner") ? "scanner-reveal" : templateId.includes("scoreboard") ? "score-punch" : "mosaic-pop";
+  const country = String(draft.countryId ?? draft.country_id ?? "ghana").toLowerCase();
+  const flag = country === "senegal"
+    ? "linear-gradient(90deg,#158447 0 33.33%,#f4d83d 33.33% 66.66%,#d9474f 66.66%)"
+    : country === "nigeria"
+      ? "linear-gradient(90deg,#16834b 0 33.33%,#f7f7ef 33.33% 66.66%,#16834b 66.66%)"
+      : "linear-gradient(#d64a51 0 33.33%,#f3c84b 33.33% 66.66%,#3caa6d 66.66%)";
+  const star = country === "ghana" ? "#182033" : "#158447";
+  const clue = layer.clueAssetId
+    ? "<img class=\"qvh-clue-image\" src=\"" + escapeHtml(assetUrl(layer.clueAssetId))
+      + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#f7f7f2\">"
+    : "<div class=\"qvh-flag\" style=\"position:absolute;inset:0;background:" + flag + "\">"
+      + (country === "nigeria" ? "" : "<span class=\"qvh-star\" style=\"background:" + star + "\"></span>")
+      + "<span class=\"qvh-sheen\"></span></div>";
+  const cards = options.map((option, index) =>
+    "<div class=\"qvh-choice\" data-qvh-choice=\"" + index + "\" style=\"opacity:0;transform:translateY(26px) scale(.96);border-color:#f7fbff25;background:#101d2f\">"
+    + "<span class=\"qvh-choice-letter\" style=\"background:#14263a;color:#f7fbff\">" + String.fromCharCode(65 + index) + "</span>"
+    + "<span class=\"qvh-choice-text\">" + escapeHtml(option) + "</span><span class=\"qvh-choice-check\"></span></div>").join("");
+  const subject = escapeHtml(layer.subject || "DRAPEAUX D’AFRIQUE");
+  const question = escapeHtml(draft.question || "Quel pays correspond à ce drapeau ?");
+  const explanation = escapeHtml(draft.explanation || "La réponse correcte est révélée.");
+  const correctAnswer = escapeHtml(options[correctIndex] || options[0] || "Réponse").toUpperCase();
+  const background = color(layer.backgroundColor, "Le fond du quiz");
+  const accent = color(layer.accentColor, "L’accent du quiz");
+  const secondary = color(layer.secondaryColor, "La couleur secondaire du quiz");
+  const cta = escapeHtml(layer.ctaText || "Tu avais bon ? Commente A, B ou C");
+  return "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip qvh-quiz\" data-start=\"" + timing.start
+    + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-qvh-variant=\"" + variant
+    + "\" data-qvh-duration=\"" + timing.duration + "\" data-qvh-fps=\"" + timing.fps + "\" data-qvh-correct=\"" + correctIndex
+    + "\" style=\"position:absolute;inset:0;overflow:hidden;background:" + background + ";color:#f7fbff;z-index:" + zIndex
+    + ";--qvh-accent:" + accent + ";--qvh-secondary:" + secondary + ";opacity:1\">"
+    + "<div class=\"qvh-grid\" data-qvh-grid style=\"opacity:.12\"></div>"
+    + "<div class=\"qvh-inner\">"
+    + "<header data-qvh-header style=\"opacity:0;transform:translateY(-18px)\"><span class=\"qvh-brand\"><i></i>QUIZ EXPRESS</span><span class=\"qvh-counter\">01 / 01</span></header>"
+    + "<section data-qvh-question style=\"opacity:0;transform:translateY(28px)\"><div class=\"qvh-subject\">" + subject
+    + "</div><div class=\"qvh-title\">" + question + "</div></section>"
+    + "<div class=\"qvh-clue\" data-qvh-clue style=\"opacity:0;transform:translateY(24px) scale(.96)\">" + clue
+    + "<span class=\"qvh-clue-label\">INDICE VISUEL</span><span class=\"qvh-reveal-outline\" data-qvh-outline></span></div>"
+    + "<div class=\"qvh-instruction\" data-qvh-instruction style=\"opacity:0\">Observe les couleurs et choisis une réponse</div>"
+    + "<div class=\"qvh-options\" data-qvh-options style=\"opacity:0\">" + cards + "</div>"
+    + "<div class=\"qvh-timer\" data-qvh-timer style=\"opacity:0\"><div class=\"qvh-meter\"><i data-qvh-timer-fill></i></div><b data-qvh-countdown>03</b></div>"
+    + "<div class=\"qvh-bottom\"><div class=\"qvh-wait\" data-qvh-wait style=\"opacity:0;transform:translateY(24px)\"><span>Ta réponse ?</span><b>Le résultat arrive ensuite</b></div>"
+    + "<div class=\"qvh-answer\" data-qvh-answer-card style=\"opacity:0;transform:translateY(24px)\"><div class=\"qvh-answer-title\">BONNE RÉPONSE · "
+    + correctAnswer + "</div><div class=\"qvh-explanation\" data-qvh-explanation>" + explanation + "</div></div></div>"
+    + "<footer class=\"qvh-cta\" data-qvh-cta style=\"opacity:0\"><div class=\"qvh-progress\"><i data-qvh-progress></i></div><span>" + cta + "</span></footer>"
+    + "</div></div>";
+}
+
 function collectKeys(layer, fps) {
   const keys = [];
   for (const key of layer.keyframes || []) {
@@ -66,6 +143,7 @@ function collectKeys(layer, fps) {
 
 function textStyle(layer, zIndex) {
   const treatment = layer.treatment || {};
+  const boxStyle = layer.boxStyle || null;
   const styles = [
     "position:absolute",
     "left:" + number(layer.xPercent, 0, 100, "La position X du texte") + "%",
@@ -82,6 +160,35 @@ function textStyle(layer, zIndex) {
     "font-family:Arial,sans-serif",
     "z-index:" + zIndex,
   ];
+  if (boxStyle) {
+    if (boxStyle.widthPercent !== undefined && boxStyle.widthPercent !== null) {
+      styles.push("width:" + number(boxStyle.widthPercent, 0.01, 100, "La largeur du cadre texte") + "%");
+    }
+    if (boxStyle.heightPercent !== undefined && boxStyle.heightPercent !== null) {
+      styles.push("height:" + number(boxStyle.heightPercent, 0.01, 100, "La hauteur du cadre texte") + "%");
+    }
+    if (boxStyle.backgroundColor) styles.push("background:" + color(boxStyle.backgroundColor, "Le fond du cadre texte"));
+    if (boxStyle.borderColor && Number(boxStyle.borderWidthPx) > 0) {
+      styles.push("border:" + number(boxStyle.borderWidthPx, 0, 64, "La bordure du cadre texte") + "px solid "
+        + color(boxStyle.borderColor, "La bordure du cadre texte"));
+    }
+    if (Number(boxStyle.paddingXPx) > 0 || Number(boxStyle.paddingYPx) > 0) {
+      styles.push("padding:" + number(boxStyle.paddingYPx || 0, 0, 512, "Le retrait vertical du cadre texte") + "px "
+        + number(boxStyle.paddingXPx || 0, 0, 512, "Le retrait horizontal du cadre texte") + "px");
+    }
+    if (Number(boxStyle.cornerRadiusPx) > 0) {
+      styles.push("border-radius:" + number(boxStyle.cornerRadiusPx, 0, 512, "Le rayon du cadre texte") + "px");
+    }
+    if (boxStyle.proceduralFlagPattern) {
+      const pattern = boxStyle.proceduralFlagPattern;
+      const background = pattern === "ghana"
+        ? "linear-gradient(#d64a51 0 33.33%,#f3c84b 33.33% 66.66%,#3caa6d 66.66%)"
+        : pattern === "senegal"
+          ? "linear-gradient(90deg,#158447 0 33.33%,#f4d83d 33.33% 66.66%,#d9474f 66.66%)"
+          : "linear-gradient(90deg,#16834b 0 33.33%,#f7f7ef 33.33% 66.66%,#16834b 66.66%)";
+      styles.push("background:" + background, "overflow:hidden");
+    }
+  }
   if (treatment.font_family) {
     const family = String(treatment.font_family);
     if (!/^[A-Za-z0-9 _,-]{1,80}$/u.test(family)) throw new Error("La police doit être installée localement et utiliser un nom simple.");
@@ -170,6 +277,15 @@ function motionMarkup(layer, timing, trackIndex, zIndex, maxDepthLayers) {
 }
 
 export function makeSceneHtml(prepared, assetUrl) {
+  const hasQuiz = prepared.layers.some((layer) => layer.kind === "quiz");
+  const portrait = Number(prepared.width) * 16 === Number(prepared.height) * 9;
+  const landscape = Number(prepared.width) * 9 === Number(prepared.height) * 16;
+  if (hasQuiz && !portrait && !landscape) {
+    throw new Error("Un clip Quiz exige une composition au format exact 9:16 vertical ou 16:9 paysage.");
+  }
+  const landscapeStyles = hasQuiz && landscape
+    ? "<style>@media (min-aspect-ratio:4/3){.qvh-inner{inset:4% 4%}.qvh-inner section{left:52%;right:0;top:5.3%}.qvh-title{font-size:clamp(30px,3.2vw,60px);letter-spacing:-1.6px}.qvh-clue{left:0;top:20%;width:44%;height:58%;border-radius:26px}.qvh-reveal-outline{border-radius:26px}.qvh-instruction{left:52%;top:24%;width:44%;text-align:center}.qvh-options{left:52%;right:0;top:30%;gap:1.2%}.qvh-choice{height:8.2vh;min-height:40px;gap:14px;border-radius:18px;padding:0 18px}.qvh-choice-letter{width:48px;height:48px;flex-basis:48px;border-radius:12px;font-size:24px}.qvh-choice-text{font-size:clamp(18px,1.8vw,34px)}.qvh-choice-check{width:36px;font-size:28px}.qvh-timer{left:52%;right:0;top:58%}.qvh-bottom{left:52%;right:0;top:66%;min-height:16%}.qvh-wait,.qvh-answer{padding:14px 18px;border-radius:18px}.qvh-wait{font-size:clamp(16px,1.4vw,26px)}.qvh-wait b{font-size:clamp(14px,1.3vw,24px)}.qvh-answer-title{font-size:clamp(13px,1.3vw,24px)}.qvh-explanation{font-size:clamp(16px,1.55vw,30px)}.qvh-cta{left:0;right:0;top:91%}}</style>"
+    : "";
   const duration = prepared.durationSeconds;
   const sourceWidth = prepared.sourceWidth ?? prepared.width;
   const sourceHeight = prepared.sourceHeight ?? prepared.height;
@@ -178,7 +294,7 @@ export function makeSceneHtml(prepared, assetUrl) {
   const offsetY = (prepared.height - sourceHeight * renderScale) / 2;
   const maxDepthLayers = { light: 2, balanced: 4, cinematic: 8 }[prepared.costProfile];
   if (!maxDepthLayers) throw new Error("Le profil créatif du rendu est invalide.");
-  const kindOrder = { video: 0, image: 1, text: 2, motion: 3 };
+  const kindOrder = { video: 0, image: 1, text: 2, motion: 3, quiz: 4 };
   const sortedLayers = [...prepared.layers].filter((layer) => layer.visible).sort((left, right) =>
     left.trackIndex - right.trackIndex || kindOrder[left.kind] - kindOrder[right.kind] || left.order - right.order);
   const timelineLayers = [];
@@ -205,8 +321,22 @@ export function makeSceneHtml(prepared, assetUrl) {
     const base = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1 };
     const filter = cssFilterForEffects(layer.effects);
     if (layer.kind === "video") base.transform = "";
+    if (layer.kind === "quiz") base.transform = "";
     let html = "";
-    if (layer.kind === "image") {
+    let quiz = null;
+    if (layer.kind === "quiz") {
+      const draft = layer.draft || {};
+      const durationSeconds = Number(draft.durationSeconds ?? draft.duration_seconds);
+      const quizTiming = quizVideoTiming(durationSeconds, prepared.fps);
+      html = quizMarkup(layer, { start: timing.start, duration: timing.duration }, htmlTrack, zIndex, assetUrl);
+      quiz = {
+        variant: String(draft.templateId ?? draft.template_id ?? "").includes("scanner")
+          ? "scanner-reveal"
+          : String(draft.templateId ?? draft.template_id ?? "").includes("scoreboard") ? "score-punch" : "mosaic-pop",
+        correctIndex: Math.max(0, Math.min(2, Math.round(Number(draft.correctIndex ?? draft.correct_index) || 0))),
+        timing: quizTiming,
+      };
+    } else if (layer.kind === "image") {
       html = "<img id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" src=\""
         + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;left:50%;top:50%;"
@@ -249,13 +379,18 @@ export function makeSceneHtml(prepared, assetUrl) {
         return output;
       }).join("");
       const styles = textStyle(layer, zIndex);
+      const flagPattern = layer.boxStyle?.proceduralFlagPattern;
+      const flagStar = flagPattern && flagPattern !== "nigeria"
+        ? "<span aria-hidden=\"true\" style=\"position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:clamp(32px,12vw,108px);line-height:1;color:"
+          + (flagPattern === "ghana" ? "#182033" : "#158447") + ";text-shadow:0 4px 4px #0003\">★</span>"
+        : "";
       const arrow = decorations.filter((item) => !(item.token_ids || []).length && item.kind === "arrow").map((item) =>
         "<span aria-hidden=\"true\" style=\"position:absolute;right:-.8em;top:-.5em;color:"
           + color(item.color_hex, "La couleur de la flèche") + ";font-size:"
           + number(item.thickness_px * 8, 4, 256, "La taille de la flèche") + "px\">↗</span>").join("");
       html = "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" style=\""
-        + styles.join(";") + "\"><span>" + body + "</span>" + arrow + "</div>";
+        + styles.join(";") + "\"><span>" + body + "</span>" + flagStar + arrow + "</div>";
       base.words = words;
     } else {
       const motion = motionMarkup(layer, timing, htmlTrack, zIndex, maxDepthLayers);
@@ -270,6 +405,7 @@ export function makeSceneHtml(prepared, assetUrl) {
       frameOffset,
       keys: collectKeys(layer, prepared.fps),
       base,
+      quiz,
     });
     return html;
   }).join("");
@@ -279,11 +415,21 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "const bez=(u,a,b)=>3*(1-u)*(1-u)*u*a+3*(1-u)*u*u*b+u*u*u;let lo=0,hi=1;for(let i=0;i<22;i++){const m=(lo+hi)/2;if(bez(m,v.x1,v.x2)<t)lo=m;else hi=m;}return bez((lo+hi)/2,v.y1,v.y2);}"
     + "function value(keys,frame,fallback){if(!keys||!keys.length)return fallback;if(frame<=keys[0].frame)return keys[0].value;const last=keys[keys.length-1];if(frame>=last.frame)return last.value;"
     + "for(let i=0;i<keys.length-1;i++){const a=keys[i],b=keys[i+1];if(frame<b.frame){const p=(frame-a.frame)/Math.max(1,b.frame-a.frame);const q=ease(a.interpolation,p);return a.value+(b.value-a.value)*q;}}return last.value;}"
+    + "function quizClamp(v,min=0,max=1){return Math.min(max,Math.max(min,v));}"
+    + "function quizEase(value,start,end){return 1-Math.pow(1-quizClamp((value-start)/Math.max(.001,end-start)),3);}"
+    + "function quizSpring(frame,delay,fps){const seconds=Math.max(0,frame-Math.round(fps*delay))/fps,stiffness=145,mass=.8,damping=15,omega=Math.sqrt(stiffness/mass),zeta=damping/(2*Math.sqrt(stiffness*mass)),damped=omega*Math.sqrt(Math.max(.001,1-zeta*zeta));return quizClamp(1-Math.exp(-zeta*omega*seconds)*(Math.cos(damped*seconds)+(zeta*omega/damped)*Math.sin(damped*seconds)),0,1.08);}"
+    + "function updateQuiz(root,q,seconds){const t=q.timing,frame=Math.max(0,Math.min(t.frameCount-1,Math.round(seconds*t.fps))),time=frame/t.fps;"
+    + "const intro=quizEase(time,t.introStart,t.introEnd),flagIn=quizEase(time,t.flagStart,t.flagEnd),options=quizEase(time,t.optionsStart,t.optionsEnd),reveal=quizEase(time,t.revealStart,t.revealEnd),explanationIn=quizEase(time,t.explanationStart,t.explanationEnd),ctaIn=quizEase(time,t.ctaStart,t.ctaEnd);"
+    + "const timerProgress=quizClamp((time-t.timerStart)/Math.max(.001,t.revealStart-t.timerStart)),count=Math.max(1,Math.min(3,3-Math.floor(timerProgress*3))),answerSpring=quizSpring(frame,t.revealStart+.05,t.fps),optionsVisible=Math.max(options,reveal),bottomVisible=Math.max(options,reveal,explanationIn,ctaIn),revealShown=reveal>.05;"
+    + "const find=(s)=>root.querySelector(s),header=find('[data-qvh-header]'),question=find('[data-qvh-question]'),clue=find('[data-qvh-clue]'),outline=find('[data-qvh-outline]'),instruction=find('[data-qvh-instruction]'),optionsWrap=find('[data-qvh-options]'),timer=find('[data-qvh-timer]'),timerFill=find('[data-qvh-timer-fill]'),countdown=find('[data-qvh-countdown]'),wait=find('[data-qvh-wait]'),answer=find('[data-qvh-answer-card]'),explanation=find('[data-qvh-explanation]'),cta=find('[data-qvh-cta]'),progress=find('[data-qvh-progress]'),grid=find('[data-qvh-grid]');"
+    + "header.style.opacity=String(intro);header.style.transform='translateY('+((1-intro)*-18)+'px)';question.style.opacity=String(intro);question.style.transform='translateY('+((1-intro)*28)+'px)';clue.style.opacity=String(flagIn);clue.style.transform='translateY('+((1-flagIn)*24)+'px) scale('+(0.96+reveal*.04)+')';outline.style.opacity=reveal>.15?String(reveal):'0';instruction.style.opacity=String(Math.min(1,options*1.4));optionsWrap.style.opacity=String(optionsVisible);timer.style.opacity=String(Math.max(options,1-reveal));timerFill.style.width=(timerProgress*100)+'%';countdown.textContent=reveal>.05?'RÉPONSE':'0'+count;"
+    + "root.querySelectorAll('[data-qvh-choice]').forEach((card,index)=>{const delay=index*.1,local=quizClamp((options-delay)/Math.max(.01,1-delay)),correct=index===q.correctIndex,revealed=reveal>.1,wrong=revealed&&!correct;let transform;if(q.variant==='scanner-reveal')transform='translateX('+((1-local)*42)+'px)';else if(q.variant==='score-punch')transform='translateY('+((1-local)*30)+'px) scale('+(0.96+local*.04)+')';else transform='translateY('+((1-local)*26)+'px) scale('+(0.96+local*.04)+')';card.style.opacity=String((wrong?.52:1)*local);card.style.transform=transform;card.style.borderColor=correct&&revealed?'#48d597':wrong?'#ff6f6866':'#f7fbff25';card.style.background=correct&&revealed?'#48d5971c':wrong?'#ff6f680a':'#101d2f';const letter=card.querySelector('.qvh-choice-letter'),check=card.querySelector('.qvh-choice-check');letter.style.background=correct&&revealed?'#48d597':wrong?'#ff6f6888':'#14263a';letter.style.color=correct&&revealed?'#08111f':'#f7fbff';check.textContent=correct&&revealed?'✓':'';});"
+    + "wait.style.display=revealShown?'none':'flex';answer.style.display=revealShown?'block':'none';wait.style.opacity=String(bottomVisible*(revealShown?0:1));wait.style.transform='translateY('+((1-bottomVisible)*24)+'px)';answer.style.opacity=String(bottomVisible*(revealShown?Math.max(reveal,explanationIn):0));answer.style.transform='translateY('+((1-bottomVisible)*24)+'px)';explanation.style.transform='scale('+(0.97+answerSpring*.03)+')';cta.style.opacity=String(Math.max(ctaIn,reveal));progress.style.width=(frame/Math.max(1,t.frameCount-1)*100)+'%';grid.style.transform='translate('+((1-intro)*12)+'px,'+((1-intro)*-12)+'px)';}"
     + "function apply(v){current=Math.max(0,Math.min(c.duration,Number(v)||0));for(const x of c.layers){const n=nodes.get(x.id);if(!n)continue;const frame=Math.max(0,(current-x.start)*x.fps+x.frameOffset);"
     + "const k=x.keys||{},b=x.base;const px=value(k.position_x,frame,b.x||0),py=value(k.position_y,frame,b.y||0);const sx=value(k.scale_x,frame,b.scaleX||1),sy=value(k.scale_y,frame,b.scaleY||1);"
     + "const r=value(k.rotation_degrees,frame,b.rotation||0),o=value(k.opacity,frame,b.opacity===undefined?1:b.opacity);"
     + "const anchor=b.transform===undefined?'translate(-50%,-50%)':(b.transform||'');if(k.opacity)n.style.opacity=String(Math.max(0,Math.min(1,o)));"
-    + "n.style.transform=(anchor?anchor+' ':'')+'translate('+px+'px,'+py+'px) scale('+sx+','+sy+') rotate('+r+'deg)';"
+    + "n.style.transform=(anchor?anchor+' ':'')+'translate('+px+'px,'+py+'px) scale('+sx+','+sy+') rotate('+r+'deg)';if(x.quiz)updateQuiz(n,x.quiz,current-x.start+x.frameOffset/x.fps);"
     + "for(const w of b.words||[]){const t=document.getElementById(w.id);if(!t)continue;const active=current>=w.start&&current<w.end;"
     + "if(w.reveal)t.style.opacity=current>=w.start?'1':'0';if(w.emphasize)t.style.transform=active?'scale(1.06)':'scale(1)';"
     + "if(active){for(const d of w.decorations){t.style.color=d.color;if(d.kind==='underline'){t.style.textDecoration='underline';t.style.textDecorationColor=d.color;t.style.textDecorationThickness=d.thickness+'px';}}}"
@@ -292,15 +438,16 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "seek:function(v){apply(v);return this;},progress:function(v){if(arguments.length){apply(Number(v)*c.duration);return this;}return c.duration?current/c.duration:0;},play:function(){return this;},pause:function(){return this;},paused:function(){return true;}};"
     + "window.__timelines=window.__timelines||{};window.__timelines[c.compositionId]=tl;apply(0);})();";
   const origin = assetUrl("__origin__").split("/asset/")[0];
-  return "<!doctype html><html lang=\"fr\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width="
+  const html = "<!doctype html><html lang=\"fr\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width="
     + prepared.width + ",height=" + prepared.height + ",initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';"
     + "script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';img-src 'self' data: " + escapeHtml(origin) + ";media-src 'self' "
     + escapeHtml(origin) + ";font-src 'self' data:;connect-src 'self' " + escapeHtml(origin) + ";object-src 'none';base-uri 'none'\">"
     + "<style>*{box-sizing:border-box}html,body{margin:0;width:" + prepared.width + "px;height:" + prepared.height
     + "px;overflow:hidden}body{position:relative;background:#080d0f}#root{position:absolute;left:" + offsetX + "px;top:"
     + offsetY + "px;width:" + sourceWidth + "px;height:" + sourceHeight + "px;overflow:hidden;transform:scale(" + renderScale
-    + ");transform-origin:0 0;contain:layout paint size}img,video{display:block}</style></head><body>"
+    + ");transform-origin:0 0;contain:layout paint size}img,video{display:block}.qvh-quiz{font-family:Arial,Helvetica,sans-serif}.qvh-grid{position:absolute;inset:0;opacity:.12;background-image:linear-gradient(var(--qvh-accent) 1px,transparent 1px),linear-gradient(90deg,var(--qvh-accent) 1px,transparent 1px);background-size:72px 72px}.qvh-inner{position:absolute;inset:3.6% 7% 3.2%}.qvh-inner header{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between}.qvh-brand{display:flex;align-items:center;gap:12px;color:var(--qvh-accent);font-size:clamp(12px,1.95vw,21px);font-weight:950;letter-spacing:2.2px}.qvh-brand i{width:14px;height:14px;border-radius:50%;background:var(--qvh-accent);box-shadow:0 0 0 7px color-mix(in srgb,var(--qvh-accent) 12%,transparent)}.qvh-counter{border:1px solid #f7fbff33;border-radius:999px;padding:8px 16px;color:#9ab0c4;font-size:clamp(10px,1.58vw,17px);font-weight:850}.qvh-inner section{position:absolute;left:0;right:0;top:5.3%}.qvh-subject{color:var(--qvh-accent);font-size:clamp(11px,1.67vw,18px);font-weight:900;letter-spacing:1.8px}.qvh-title{margin-top:14px;font-size:clamp(28px,5.65vw,61px);font-weight:950;line-height:1.03;letter-spacing:-2.2px}.qvh-clue{position:absolute;left:5.8%;top:20.3%;width:88.4%;height:22.4%;overflow:hidden;border:2px solid color-mix(in srgb,var(--qvh-accent) 55%,transparent);border-radius:34px;background:#f7f7f2;box-shadow:0 26px 70px #0005,0 0 0 10px color-mix(in srgb,var(--qvh-accent) 5%,transparent)}.qvh-flag{width:100%;height:100%;overflow:hidden}.qvh-star{position:absolute;left:50%;top:50%;width:13.2%;aspect-ratio:1;transform:translate(-50%,-50%);clip-path:polygon(50% 0%,61% 35%,98% 35%,68% 56%,79% 92%,50% 70%,21% 92%,32% 56%,2% 35%,39% 35%);filter:drop-shadow(0 4px 4px #0003)}.qvh-sheen{position:absolute;inset:0;background:linear-gradient(120deg,#ffffff3d,transparent 38%,#0002)}.qvh-clue-label{position:absolute;left:24px;top:22px;border-radius:999px;background:#08111fcc;padding:10px 15px;color:#f7fbff;font-size:clamp(10px,1.58vw,17px);font-weight:900;letter-spacing:1.5px}.qvh-reveal-outline{position:absolute;inset:0;border:6px solid #48d597;border-radius:34px;box-shadow:inset 0 0 34px #48d59766;opacity:0}.qvh-instruction{position:absolute;top:44.2%;width:100%;text-align:center;color:#9ab0c4;font-size:clamp(12px,1.95vw,21px);font-weight:750}.qvh-options{position:absolute;left:0;right:0;top:48.4%;display:grid;gap:.8%}.qvh-choice{height:5.65vh;min-height:34px;display:flex;align-items:center;gap:20px;border:2px solid #f7fbff25;border-radius:24px;padding:0 24px;box-shadow:0 10px 24px #0002}.qvh-choice-letter{width:58px;height:58px;flex:0 0 58px;border-radius:16px;display:grid;place-items:center;font-size:29px;font-weight:950}.qvh-choice-text{flex:1;font-size:clamp(17px,2.87vw,31px);font-weight:850;letter-spacing:-.4px}.qvh-choice-check{width:42px;text-align:right;font-size:34px;font-weight:950;color:#48d597}.qvh-timer{position:absolute;left:0;right:0;top:71.4%;display:flex;align-items:center;gap:18px}.qvh-meter{height:12px;flex:1;overflow:hidden;border-radius:999px;background:#ffffff1a}.qvh-meter i{display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--qvh-accent),var(--qvh-secondary))}.qvh-timer b{color:var(--qvh-accent);font-size:22px}.qvh-bottom{position:absolute;left:0;right:0;top:80.2%;min-height:8.6%}.qvh-wait,.qvh-answer{height:100%;border:2px solid #f7fbff20;border-radius:26px;padding:22px 26px;background:#101d2fcc;display:flex;align-items:center;justify-content:space-between}.qvh-wait{color:#9ab0c4;font-size:22px;font-weight:750}.qvh-wait b{color:var(--qvh-accent);font-size:20px}.qvh-answer{display:block;border-color:#48d597;background:#48d59712;box-shadow:0 0 0 8px #48d5970b}.qvh-answer-title{color:#48d597;font-size:20px;font-weight:950;letter-spacing:1.6px}.qvh-explanation{margin-top:10px;color:#f7fbff;font-size:clamp(14px,2.13vw,23px);font-weight:700;line-height:1.25}.qvh-cta{position:absolute;left:0;right:0;top:93.4%;display:flex;align-items:center;gap:14px;color:#9ab0c4;font-size:clamp(12px,1.85vw,20px);font-weight:850}.qvh-progress{height:7px;flex:1;overflow:hidden;border-radius:999px;background:#ffffff1a}.qvh-progress i{display:block;width:0;height:100%;background:var(--qvh-accent)}</style></head><body>"
     + "<div id=\"root\" data-composition-id=\"" + escapeHtml(prepared.compositionId) + "\" data-start=\"0\" data-width=\""
     + prepared.width + "\" data-height=\"" + prepared.height + "\" data-duration=\"" + duration + "\">" + markup
     + "</div><script>" + script + "</script></body></html>";
+  return html.replace("</head>", landscapeStyles + "</head>");
 }

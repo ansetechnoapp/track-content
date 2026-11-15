@@ -37,9 +37,9 @@ const MAX_WEB_LIFECYCLE_MESSAGE_BYTES: usize = 4096;
 #[cfg(any(windows, test))]
 const MAX_WEB_LIFECYCLE_PENDING_COUNT: usize = 1_000_000;
 #[cfg(windows)]
-const MAX_SESSION_AUTO_RESTARTS: u8 = 2;
+const MAX_SESSION_AUTO_RESTARTS: u8 = 1;
 #[cfg(windows)]
-const CONNECTION_RECOVERY_DELAY: Duration = Duration::from_secs(45);
+const SESSION_STARTUP_TIMEOUT: Duration = Duration::from_secs(600);
 const TOOLS_DOWNLOAD_EXTENSIONS: &[&str] = &[
     "aac", "avif", "csv", "flac", "gif", "jpeg", "jpg", "json", "m4a", "md", "mov", "mp3", "mp4",
     "ogg", "opus", "pdf", "png", "srt", "svg", "txt", "vtt", "wav", "webm", "webp", "zip",
@@ -632,7 +632,6 @@ enum BrowserEvent {
     Navigated(String),
     SessionReady(u64, String, String),
     SessionProgress(u64, SessionDiagnostic),
-    SessionRecoverySuggested(u64, SessionDiagnostic),
     SessionFailed(u64, SessionDiagnostic, bool),
     NavigationBlocked(String),
     Popup(String),
@@ -1004,10 +1003,10 @@ impl Workspace {
                     let restarts_remaining = MAX_SESSION_AUTO_RESTARTS
                         .saturating_sub(self.session_auto_restart_count);
                     let retry_state = if restarts_remaining == 1 {
-                        "1 relance automatique restante · 3 contrôles de 2 min 05 max".to_owned()
+                        "1 relance automatique restante · contrôle de 10 min max".to_owned()
                     } else {
                         format!(
-                            "{restarts_remaining} relances automatiques restantes · 3 contrôles de 2 min 05 max"
+                            "{restarts_remaining} relances automatiques restantes · contrôle de 10 min max"
                         )
                     };
                     ui.strong("Démarrage et vérification de /tools + D1");
@@ -1496,7 +1495,6 @@ impl Workspace {
     fn start_session_probe(&mut self) -> Result<(), String> {
         self.session_probe_generation = self.session_probe_generation.wrapping_add(1);
         let generation = self.session_probe_generation;
-        let watch_post_restart_connection = self.session_auto_restart_count == 1;
         self.session_probe_status = Some("Attente de la réponse /api/desktop/session…".to_owned());
         let cancelled = Arc::new(AtomicBool::new(false));
         self.session_probe_cancel = Some(cancelled.clone());
@@ -1523,7 +1521,7 @@ impl Workspace {
                         return;
                     }
                 };
-                let deadline = Instant::now() + Duration::from_secs(125);
+                let deadline = Instant::now() + SESSION_STARTUP_TIMEOUT;
                 let mut last_diagnostic = SessionDiagnostic {
                     code: "SESSION_PROBE_PENDING",
                     stage: "session-probe",
@@ -1531,8 +1529,6 @@ impl Workspace {
                     message: "Le serveur /tools n’a pas encore répondu.".to_owned(),
                 };
                 let mut reported_cause = None;
-                let mut connection_failure_since = None;
-                let mut recovery_suggested = false;
                 while Instant::now() < deadline && !cancelled.load(Ordering::Relaxed) {
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     if remaining.is_zero() {
@@ -1544,7 +1540,6 @@ impl Workspace {
                         .send()
                     {
                         Ok(response) if response.status().is_success() => {
-                            connection_failure_since = None;
                             match response.json::<serde_json::Value>() {
                                 Ok(payload) => match compatible_tools_session(&payload) {
                                     Ok((instance, owner)) => {
@@ -1582,7 +1577,6 @@ impl Workspace {
                             }
                         }
                         Ok(response) => {
-                            connection_failure_since = None;
                             let status = response.status();
                             let detail = response.text().map_err(|error| error.to_string());
                             let diagnostic =
@@ -1604,24 +1598,6 @@ impl Workspace {
                             );
                         }
                         Err(error) => {
-                            if error.is_connect() || error.is_timeout() {
-                                let failed_since =
-                                    connection_failure_since.get_or_insert_with(Instant::now);
-                                if watch_post_restart_connection
-                                    && !recovery_suggested
-                                    && failed_since.elapsed() >= CONNECTION_RECOVERY_DELAY
-                                {
-                                    recovery_suggested = true;
-                                    let _ = tx.send(BrowserEvent::SessionRecoverySuggested(generation, SessionDiagnostic {
-                                        code: "LOOPBACK_CONNECTION_PERSISTENT",
-                                        stage: "session-recovery",
-                                        transient: true,
-                                        message: "Les erreurs de connexion locale persistent depuis 45 secondes après la première relance.".to_owned(),
-                                    }));
-                                }
-                            } else {
-                                connection_failure_since = None;
-                            }
                             let diagnostic = SessionDiagnostic {
                                 code: if error.is_timeout() { "LOOPBACK_REQUEST_TIMEOUT" } else if error.is_connect() { "LOOPBACK_CONNECTION_ERROR" } else { "SESSION_REQUEST_ERROR" },
                                 stage: "session-probe",
@@ -1657,7 +1633,7 @@ impl Workspace {
                         code: "SESSION_STARTUP_TIMEOUT",
                         stage: "session-probe",
                         transient: true,
-                        message: format!("Le serveur local n’a pas confirmé /tools et D1 après 125 secondes. Dernière cause : {} — {}.", last_diagnostic.code, last_diagnostic.message),
+                        message: format!("Le serveur local n’a pas confirmé /tools et D1 après {} minutes. Dernière cause : {} — {}.", SESSION_STARTUP_TIMEOUT.as_secs() / 60, last_diagnostic.code, last_diagnostic.message),
                     }, true));
                 }
             })
@@ -1828,51 +1804,6 @@ impl Workspace {
                     if let Some(path) = self.session_log_path.as_deref() {
                         append_session_diagnostic(path, &diagnostic);
                         self.refresh_session_log(true);
-                    }
-                }
-                BrowserEvent::SessionRecoverySuggested(generation, diagnostic) => {
-                    if !session_probe_event_is_current(
-                        generation,
-                        self.session_probe_generation,
-                        self.session_probe_cancel.is_some(),
-                    ) {
-                        continue;
-                    }
-                    if self.session_auto_restart_count >= MAX_SESSION_AUTO_RESTARTS {
-                        continue;
-                    }
-                    match self.request_session_auto_restart() {
-                        Ok(attempt) => {
-                            let reason = diagnostic.summary();
-                            let message = format!(
-                                "{reason} Demande de relance automatique {attempt}/{MAX_SESSION_AUTO_RESTARTS}."
-                            );
-                            if let Some(path) = self.session_log_path.as_deref() {
-                                append_session_diagnostic(path, &diagnostic);
-                                append_session_log(path, &format!("[recovery] {message}"));
-                            }
-                            if let Some(cancel) = self.session_probe_cancel.take() {
-                                cancel.store(true, Ordering::Relaxed);
-                            }
-                            self.set_status(StatusSeverity::Warning, format!(
-                                "{reason} Le superviseur tente la relance {attempt}/{MAX_SESSION_AUTO_RESTARTS} du serveur possédé par cette tâche."
-                            ));
-                            if let Err(probe_error) = self.start_session_probe() {
-                                self.session_started_at = None;
-                                self.set_status(StatusSeverity::Error, probe_error);
-                            }
-                            self.refresh_session_log(true);
-                        }
-                        Err(error) => {
-                            let message =
-                                format!("{} Relance impossible : {error}", diagnostic.summary());
-                            self.session_probe_status = Some(message.clone());
-                            if let Some(path) = self.session_log_path.as_deref() {
-                                append_session_diagnostic(path, &diagnostic);
-                                append_session_log(path, &format!("[recovery] {message}"));
-                            }
-                            self.refresh_session_log(true);
-                        }
                     }
                 }
                 BrowserEvent::SessionFailed(generation, diagnostic, timed_out) => {
