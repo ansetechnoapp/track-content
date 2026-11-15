@@ -71,12 +71,22 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
         .id_salt("studio-quiz-template-catalog")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            for template in templates {
-                template_card(ui, ctx, template, can_drag);
-                ui.add_space(6.0);
+            let available_w = ui.available_width();
+            const GAP: f32 = 8.0;
+            const TARGET_SIZE: f32 = 74.0;
+            let cols = (((available_w + GAP) / (TARGET_SIZE + GAP)).floor() as usize).clamp(2, 5);
+            let card_w = ((available_w - (cols - 1) as f32 * GAP) / cols as f32).floor();
+
+            for chunk in templates.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    for template in chunk {
+                        template_card(ui, ctx, template, card_w, can_drag);
+                    }
+                });
+                ui.add_space(GAP);
             }
-            ui.add_space(2.0);
+            ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(format!(
                     "Chaque dépôt crée un clip Quiz autonome · {} s · {}–{} s",
@@ -90,72 +100,19 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
         });
 }
 
-fn template_card(ui: &mut egui::Ui, ctx: &egui::Context, template: &Template, can_drag: bool) {
+fn template_card(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    template: &Template,
+    card_w: f32,
+    can_drag: bool,
+) {
     let card_id = egui::Id::new(("studio-quiz-template-card", template.id));
-    ui.interact(
-        egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO),
-        card_id,
-        egui::Sense::click_and_drag(),
-    );
-    let frame = egui::Frame::new()
-        .fill(PANEL_RAISED)
-        .stroke(egui::Stroke::new(1.0, SEPARATOR))
-        .corner_radius(egui::CornerRadius::same(RADIUS_PANEL))
-        .inner_margin(egui::Margin::same(9))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                template_glyph(ui, template);
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new(template.name)
-                            .small()
-                            .strong()
-                            .color(TEXT),
-                    );
-                    ui.label(
-                        egui::RichText::new(template.description)
-                            .small()
-                            .color(TEXT_MUTED),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} s  ·  GLISSER DANS LA TIMELINE",
-                            quiz_video::DEFAULT_DURATION_SECONDS
-                        ))
-                        .small()
-                        .strong()
-                        .color(
-                            parse_color(template.accent_color)
-                                .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
-                                .unwrap_or(ACCENT),
-                        ),
-                    );
-                });
-                let accent = parse_color(template.accent_color)
-                    .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
-                    .unwrap_or(ACCENT);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (badge_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(68.0, 22.0), egui::Sense::hover());
-                    let painter = ui.painter();
-                    painter.rect_filled(
-                        badge_rect,
-                        egui::CornerRadius::same(9),
-                        accent.gamma_multiply(0.16),
-                    );
-                    painter.text(
-                        badge_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "9:16 / 16:9",
-                        egui::FontId::proportional(8.0),
-                        accent,
-                    );
-                });
-            });
-        });
-    let response = ui.interact(frame.response.rect, card_id, egui::Sense::click_and_drag());
+    let label_height = 24.0;
+    let card_size = egui::vec2(card_w, card_w + label_height);
+    let (rect, _) = ui.allocate_exact_size(card_size, egui::Sense::hover());
+    let response = ui.interact(rect, card_id, egui::Sense::click_and_drag());
+
     if response.drag_started() && can_drag {
         egui::DragAndDrop::set_payload(
             ctx,
@@ -169,23 +126,107 @@ fn template_card(ui: &mut egui::Ui, ctx: &egui::Context, template: &Template, ca
             },
         );
     }
+
+    let is_hovered = response.hovered();
+    let is_dragged = response.dragged();
+    let thumbnail_rect = egui::Rect::from_min_size(rect.min, egui::vec2(card_w, card_w));
+    let painter = ui.painter();
+
+    painter.rect_filled(thumbnail_rect, egui::CornerRadius::same(6), PANEL_RAISED);
+    paint_template_thumbnail(painter, thumbnail_rect, template);
+
+    painter.rect_stroke(
+        thumbnail_rect,
+        egui::CornerRadius::same(6),
+        egui::Stroke::new(
+            if is_hovered || is_dragged { 1.5 } else { 1.0 },
+            if is_hovered || is_dragged { ACCENT } else { SEPARATOR },
+        ),
+        egui::StrokeKind::Inside,
+    );
+
+    let badge_rect = egui::Rect::from_min_size(
+        thumbnail_rect.left_top() + egui::vec2(4.0, 4.0),
+        egui::vec2(28.0, 14.0),
+    );
+    painter.rect_filled(
+        badge_rect,
+        egui::CornerRadius::same(3),
+        egui::Color32::from_black_alpha(160),
+    );
+    painter.text(
+        badge_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "9:16",
+        egui::FontId::proportional(8.5),
+        ACCENT,
+    );
+
+    let icon_center = egui::pos2(thumbnail_rect.right() - 12.0, thumbnail_rect.bottom() - 12.0);
+    painter.circle_filled(
+        icon_center,
+        9.0,
+        egui::Color32::from_black_alpha(175),
+    );
+    painter.circle_stroke(
+        icon_center,
+        9.0,
+        egui::Stroke::new(1.0, egui::Color32::from_white_alpha(50)),
+    );
+    let icon_color = if is_hovered || is_dragged { ACCENT } else { TEXT };
+    painter.line_segment(
+        [icon_center - egui::vec2(4.0, 0.0), icon_center + egui::vec2(4.0, 0.0)],
+        egui::Stroke::new(1.5, icon_color),
+    );
+    painter.line_segment(
+        [icon_center - egui::vec2(0.0, 4.0), icon_center + egui::vec2(0.0, 4.0)],
+        egui::Stroke::new(1.5, icon_color),
+    );
+
+    let label_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), thumbnail_rect.bottom() + 4.0),
+        rect.max,
+    );
+    let galley = painter.layout_no_wrap(
+        template.name.to_owned(),
+        egui::FontId::proportional(11.0),
+        if is_hovered || is_dragged { ACCENT } else { TEXT },
+    );
+    let label_pos = egui::pos2(
+        (label_rect.center().x - galley.size().x * 0.5).max(label_rect.left()),
+        label_rect.top(),
+    );
+    painter.galley(
+        label_pos,
+        galley,
+        if is_hovered || is_dragged { ACCENT } else { TEXT },
+    );
+
     response
         .on_hover_cursor(if can_drag {
             egui::CursorIcon::Grab
         } else {
             egui::CursorIcon::NotAllowed
         })
-        .on_hover_text(if can_drag {
-            "Glisser ce gabarit sur une piste de la timeline"
-        } else {
-            "Ouvre un montage modifiable pour déposer un gabarit"
+        .on_hover_ui(|ui| {
+            ui.label(egui::RichText::new(template.name).strong().color(TEXT));
+            ui.label(
+                egui::RichText::new(template.description)
+                    .size(TEXT_SMALL)
+                    .color(TEXT_MUTED),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} s · Glisser sur une piste de la timeline",
+                    quiz_video::DEFAULT_DURATION_SECONDS
+                ))
+                .size(TEXT_TINY)
+                .color(ACCENT),
+            );
         });
 }
 
-fn template_glyph(ui: &mut egui::Ui, template: &Template) {
-    let size = egui::vec2(46.0, 46.0);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let painter = ui.painter();
+fn paint_template_thumbnail(painter: &egui::Painter, rect: egui::Rect, template: &Template) {
     let background = parse_color(template.background_color)
         .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
         .unwrap_or(PANEL);
@@ -195,15 +236,17 @@ fn template_glyph(ui: &mut egui::Ui, template: &Template) {
     let secondary = parse_color(template.secondary_color)
         .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
         .unwrap_or(ACCENT);
-    painter.rect_filled(rect, egui::CornerRadius::same(5), background);
+
+    painter.rect_filled(rect, egui::CornerRadius::same(6), background);
+
     match template.animation_variant {
         "scanner-reveal" => {
-            let card = rect.shrink(7.0);
+            let card = rect.shrink(rect.width() * 0.18);
             painter.rect_filled(card, egui::CornerRadius::same(4), PANEL_HEADER);
             painter.rect_stroke(
                 card,
                 egui::CornerRadius::same(4),
-                egui::Stroke::new(1.0, accent),
+                egui::Stroke::new(1.2, accent),
                 egui::StrokeKind::Inside,
             );
             painter.line_segment(
@@ -215,7 +258,12 @@ fn template_glyph(ui: &mut egui::Ui, template: &Template) {
             );
         }
         "mosaic-pop" => {
-            let tile = egui::vec2(15.0, 15.0);
+            let center = rect.center();
+            let tile_size = rect.width() * 0.22;
+            let spacing = tile_size + 3.0;
+            let offset_x = center.x - spacing * 0.5;
+            let offset_y = center.y - spacing * 0.5;
+
             for (index, color) in [
                 accent,
                 secondary,
@@ -227,20 +275,23 @@ fn template_glyph(ui: &mut egui::Ui, template: &Template) {
             {
                 let col = index % 2;
                 let row = index / 2;
-                let min =
-                    rect.left_top() + egui::vec2(8.0 + col as f32 * 17.0, 8.0 + row as f32 * 17.0);
+                let min = egui::pos2(
+                    offset_x + col as f32 * spacing - tile_size * 0.5,
+                    offset_y + row as f32 * spacing - tile_size * 0.5,
+                );
                 painter.rect_filled(
-                    egui::Rect::from_min_size(min, tile),
+                    egui::Rect::from_min_size(min, egui::vec2(tile_size, tile_size)),
                     egui::CornerRadius::same(3),
                     color,
                 );
             }
         }
         _ => {
-            painter.rect_filled(rect.shrink(7.0), egui::CornerRadius::same(7), PANEL_HEADER);
+            let inner = rect.shrink(rect.width() * 0.18);
+            painter.rect_filled(inner, egui::CornerRadius::same(6), PANEL_HEADER);
             painter.rect_stroke(
-                rect.shrink(7.0),
-                egui::CornerRadius::same(7),
+                inner,
+                egui::CornerRadius::same(6),
                 egui::Stroke::new(1.2, accent),
                 egui::StrokeKind::Inside,
             );
@@ -248,7 +299,7 @@ fn template_glyph(ui: &mut egui::Ui, template: &Template) {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "03",
-                egui::FontId::proportional(12.0),
+                egui::FontId::proportional(16.0),
                 accent,
             );
         }
