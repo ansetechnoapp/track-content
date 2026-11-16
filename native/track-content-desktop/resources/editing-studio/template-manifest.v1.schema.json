@@ -68,6 +68,14 @@
         "sourceInUs": { "type": "integer", "minimum": 0 },
         "audioKind": { "enum": ["voiceover", "music", "effect"] },
         "style": { "$ref": "#/$defs/style" },
+        "aspectRatioStyles": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "9:16": { "$ref": "#/$defs/style" },
+            "16:9": { "$ref": "#/$defs/style" }
+          }
+        },
         "keyframes": { "type": "array", "items": { "$ref": "#/$defs/keyframe" } }
       }
     },
@@ -76,6 +84,7 @@
       "additionalProperties": false,
       "properties": {
         "fontSizePx": { "type": "number", "minimum": 8, "maximum": 512 },
+        "lineHeight": { "type": "number", "minimum": 8, "maximum": 1024 },
         "colorHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
         "colorParameter": { "type": "string" },
         "xPercent": { "type": "number", "minimum": 0, "maximum": 100 },

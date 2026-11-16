@@ -102,7 +102,59 @@ pub struct TemplateRecipeClip {
     #[serde(default)]
     pub style: TemplateRecipeStyle,
     #[serde(default)]
+    pub aspect_ratio_styles: BTreeMap<String, TemplateRecipeStyle>,
+    #[serde(default)]
     pub keyframes: Vec<TemplateRecipeKeyframe>,
+}
+
+impl TemplateRecipeClip {
+    pub fn effective_style_for(&self, aspect_ratio: &str) -> TemplateRecipeStyle {
+        let mut style = self.style.clone();
+        let Some(override_style) = self.aspect_ratio_styles.get(aspect_ratio) else {
+            return style;
+        };
+
+        macro_rules! override_if_present {
+            ($field:ident) => {
+                if override_style.$field.is_some() {
+                    style.$field.clone_from(&override_style.$field);
+                }
+            };
+        }
+
+        override_if_present!(font_size_px);
+        override_if_present!(line_height);
+        override_if_present!(color_hex);
+        override_if_present!(color_parameter);
+        override_if_present!(x_percent);
+        override_if_present!(y_percent);
+        override_if_present!(align);
+        override_if_present!(font_weight);
+        override_if_present!(bold);
+
+        if let Some(override_box_style) = &override_style.box_style {
+            let box_style = style.box_style.get_or_insert_with(TemplateRecipeBoxStyle::default);
+            macro_rules! override_box_if_present {
+                ($field:ident) => {
+                    if override_box_style.$field.is_some() {
+                        box_style.$field.clone_from(&override_box_style.$field);
+                    }
+                };
+            }
+            override_box_if_present!(width_percent);
+            override_box_if_present!(height_percent);
+            override_box_if_present!(background_color_hex);
+            override_box_if_present!(background_color_parameter);
+            override_box_if_present!(border_color_hex);
+            override_box_if_present!(border_color_parameter);
+            override_box_if_present!(border_width_px);
+            override_box_if_present!(corner_radius_px);
+            override_box_if_present!(padding_x_px);
+            override_box_if_present!(padding_y_px);
+        }
+
+        style
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -126,6 +178,8 @@ pub enum TemplateAudioKind {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateRecipeStyle {
     pub font_size_px: Option<f32>,
+    #[serde(rename = "lineHeight")]
+    pub line_height: Option<f32>,
     pub color_hex: Option<String>,
     pub color_parameter: Option<String>,
     pub x_percent: Option<f32>,
@@ -342,16 +396,29 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
                 ));
             }
         }
-        if clip
-            .style
-            .font_weight
-            .as_deref()
-            .is_some_and(|weight| !matches!(weight, "normal" | "bold"))
-        {
-            return Err(format!(
-                "La graisse typographique du rôle « {} » doit être normal ou bold.",
-                clip.role
-            ));
+        validate_recipe_style(manifest, clip, &clip.style)?;
+        for (ratio, style) in &clip.aspect_ratio_styles {
+            if !matches!(ratio.as_str(), "9:16" | "16:9")
+                || !manifest.supported_aspect_ratios.iter().any(|supported| supported == ratio)
+            {
+                return Err(format!(
+                    "Le rôle « {} » définit un style pour un ratio absent ou non pris en charge.",
+                    clip.role
+                ));
+            }
+            validate_recipe_style(manifest, clip, style)?;
+        }
+        for ratio in &manifest.supported_aspect_ratios {
+            let effective_style = clip.effective_style_for(ratio);
+            if effective_style.line_height.is_some_and(|line_height| {
+                let font_size = effective_style.font_size_px.unwrap_or(32.0).max(1.0);
+                !((0.5..=3.0).contains(&(line_height / font_size)))
+            }) {
+                return Err(format!(
+                    "La hauteur de ligne du rôle « {} » doit représenter entre 0,5 et 3 fois sa taille de police.",
+                    clip.role
+                ));
+            }
         }
         roles.insert(clip.role.as_str());
         if matches!(
@@ -368,100 +435,6 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
                 "Le média du rôle « {} » doit pointer vers un paramètre de manifeste.",
                 clip.role
             ));
-        }
-        if clip.style.color_parameter.as_ref().is_some_and(|key| {
-            !manifest.parameters.iter().any(|parameter| {
-                parameter.key == *key && parameter.kind == TemplateParameterKind::ColorHex
-            })
-        }) {
-            return Err(format!(
-                "La couleur du rôle « {} » pointe vers un paramètre absent.",
-                clip.role
-            ));
-        }
-        if let Some(box_style) = &clip.style.box_style {
-            for key in [
-                box_style.background_color_parameter.as_ref(),
-                box_style.border_color_parameter.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if !manifest.parameters.iter().any(|parameter| {
-                    parameter.key == *key && parameter.kind == TemplateParameterKind::ColorHex
-                }) {
-                    return Err(format!(
-                        "Le cadre du rôle « {} » pointe vers un paramètre absent.",
-                        clip.role
-                    ));
-                }
-            }
-        }
-        if clip
-            .style
-            .font_size_px
-            .is_some_and(|value| !value.is_finite() || !(8.0..=512.0).contains(&value))
-            || clip
-                .style
-                .x_percent
-                .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
-            || clip
-                .style
-                .y_percent
-                .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
-        {
-            return Err(format!(
-                "Le style du rôle « {} » contient une taille ou position invalide.",
-                clip.role
-            ));
-        }
-        for color in [clip.style.color_hex.as_deref()].into_iter().flatten() {
-            if super::parse_color(color).is_none() {
-                return Err(format!(
-                    "La couleur du rôle « {} » doit utiliser #RRGGBB.",
-                    clip.role
-                ));
-            }
-        }
-        if let Some(box_style) = &clip.style.box_style {
-            if box_style
-                .width_percent
-                .is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 100.0)
-                || box_style
-                    .height_percent
-                    .is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 100.0)
-                || box_style
-                    .border_width_px
-                    .is_some_and(|value| !value.is_finite() || !(0.0..=64.0).contains(&value))
-                || box_style
-                    .corner_radius_px
-                    .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
-                || box_style
-                    .padding_x_px
-                    .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
-                || box_style
-                    .padding_y_px
-                    .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
-            {
-                return Err(format!(
-                    "Le cadre du rôle « {} » contient des dimensions invalides.",
-                    clip.role
-                ));
-            }
-            for color in [
-                box_style.background_color_hex.as_deref(),
-                box_style.border_color_hex.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if super::parse_color(color).is_none() {
-                    return Err(format!(
-                        "La couleur du cadre du rôle « {} » doit utiliser #RRGGBB.",
-                        clip.role
-                    ));
-                }
-            }
         }
         for keyframe in &clip.keyframes {
             if keyframe.offset_us < 0
@@ -494,6 +467,119 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
             .is_some_and(|role| role != "timeline_duration" && !roles.contains(role.as_str()))
     }) {
         return Err("Un paramètre cible un rôle de clip absent de la recette.".into());
+    }
+    Ok(())
+}
+
+fn validate_recipe_style(
+    manifest: &TemplateManifest,
+    clip: &TemplateRecipeClip,
+    style: &TemplateRecipeStyle,
+) -> Result<(), String> {
+    let invalid_style = || {
+        format!(
+            "Le style du rôle « {} » contient une taille ou position invalide.",
+            clip.role
+        )
+    };
+    if style
+        .font_weight
+        .as_deref()
+        .is_some_and(|weight| !matches!(weight, "normal" | "bold"))
+    {
+        return Err(format!(
+            "La graisse typographique du rôle « {} » doit être normal ou bold.",
+            clip.role
+        ));
+    }
+    if style
+        .font_size_px
+        .is_some_and(|value| !value.is_finite() || !(8.0..=512.0).contains(&value))
+        || style
+            .line_height
+            .is_some_and(|value| !value.is_finite() || !(8.0..=1024.0).contains(&value))
+        || style
+            .x_percent
+            .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
+        || style
+            .y_percent
+            .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
+    {
+        return Err(invalid_style());
+    }
+    if style.color_parameter.as_ref().is_some_and(|key| {
+        !manifest.parameters.iter().any(|parameter| {
+            parameter.key == *key && parameter.kind == TemplateParameterKind::ColorHex
+        })
+    }) {
+        return Err(format!(
+            "La couleur du rôle « {} » pointe vers un paramètre absent.",
+            clip.role
+        ));
+    }
+    for color in [style.color_hex.as_deref()].into_iter().flatten() {
+        if super::parse_color(color).is_none() {
+            return Err(format!(
+                "La couleur du rôle « {} » doit utiliser #RRGGBB.",
+                clip.role
+            ));
+        }
+    }
+    if let Some(box_style) = &style.box_style {
+        if box_style
+            .width_percent
+            .is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 100.0)
+            || box_style
+                .height_percent
+                .is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 100.0)
+            || box_style
+                .border_width_px
+                .is_some_and(|value| !value.is_finite() || !(0.0..=64.0).contains(&value))
+            || box_style
+                .corner_radius_px
+                .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+            || box_style
+                .padding_x_px
+                .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+            || box_style
+                .padding_y_px
+                .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+        {
+            return Err(format!(
+                "Le cadre du rôle « {} » contient des dimensions invalides.",
+                clip.role
+            ));
+        }
+        for color in [
+            box_style.background_color_hex.as_deref(),
+            box_style.border_color_hex.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if super::parse_color(color).is_none() {
+                return Err(format!(
+                    "La couleur du cadre du rôle « {} » doit utiliser #RRGGBB.",
+                    clip.role
+                ));
+            }
+        }
+        for key in [
+            box_style.background_color_parameter.as_ref(),
+            box_style.border_color_parameter.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !manifest.parameters.iter().any(|parameter| {
+                parameter.key == *key && parameter.kind == TemplateParameterKind::ColorHex
+            }) {
+                return Err(format!(
+                    "Le cadre du rôle « {} » pointe vers un paramètre absent.",
+                    clip.role
+                ));
+            }
+        }
     }
     Ok(())
 }

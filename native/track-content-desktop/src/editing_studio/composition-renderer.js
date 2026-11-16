@@ -69,6 +69,17 @@
     };
   }
 
+  function resolveTextBoxContentOffsetX(widthPercent, alignment, compositionWidth) {
+    const width = Number(widthPercent);
+    const frameWidth = Number(compositionWidth);
+    if (!Number.isFinite(width) || width <= 0 || width > 100
+      || !Number.isFinite(frameWidth) || frameWidth <= 0) return 0;
+    const halfWidth = frameWidth * width / 200;
+    if (alignment === "left") return -halfWidth;
+    if (alignment === "right") return halfWidth;
+    return 0;
+  }
+
   function cubicBezier(t, p1, p2) {
     const inverse = 1 - t;
     return 3 * inverse * inverse * t * p1 + 3 * inverse * t * t * p2 + t * t * t;
@@ -1181,6 +1192,13 @@
 
       const wrapper = new PIXI.Container();
       const content = new PIXI.Container();
+      const textContent = new PIXI.Container();
+      textContent.position.x = resolveTextBoxContentOffsetX(
+        clip.boxStyle?.widthPercent,
+        clip.alignment,
+        composition.width,
+      );
+      content.addChild(textContent);
       const blockMask = new PIXI.Graphics();
       blockMask.renderable = false;
       wrapper.addChild(content, blockMask);
@@ -1200,7 +1218,7 @@
                 text: line,
                 style: new PIXI.TextStyle({ ...style, wordWrap: treatment?.wrap !== false, wordWrapWidth: maxWidth }),
               });
-              content.addChild(prefixNode);
+              textContent.addChild(prefixNode);
               measured.push({
                 kind: "static",
                 node: prefixNode,
@@ -1234,7 +1252,7 @@
           }
           tokenContent.addChild(node);
           tokenWrapper.addChild(tokenContent, mask);
-          content.addChild(tokenWrapper);
+          textContent.addChild(tokenWrapper);
           measured.push({
             ...segment,
             kind: "token",
@@ -1294,7 +1312,7 @@
       } else {
         const text = new PIXI.Text({ text: clip.text, style });
         text.anchor.set(clip.alignment === "left" ? 0 : clip.alignment === "right" ? 1 : 0.5, 0.5);
-        content.addChild(text);
+        textContent.addChild(text);
       }
 
       const bounds = content.getLocalBounds();
@@ -2097,5 +2115,6 @@
     videoSourceAudioMuted,
     measureTokenPrefixWidth,
     resolveQuizLayout,
+    resolveTextBoxContentOffsetX,
   };
 })(window);

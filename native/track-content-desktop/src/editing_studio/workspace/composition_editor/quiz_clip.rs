@@ -204,6 +204,16 @@ impl CompositionEditorState {
             return false;
         };
         let quiz = candidate.quiz_clips[quiz_index].clone();
+        let is_landscape = crate::editing_studio::CompositionAspectRatio::from_dimensions(
+            candidate.width,
+            candidate.height,
+        ) == Some(crate::editing_studio::CompositionAspectRatio::Landscape16x9);
+        let text_alignment = if is_landscape {
+            TextAlignment::Left
+        } else {
+            TextAlignment::Center
+        };
+        let right_column_x = if is_landscape { 74.0 } else { 50.0 };
         let previous_group = candidate
             .linked_clip_group(clip_id)
             .map(|group| group.to_vec())
@@ -272,7 +282,7 @@ impl CompositionEditorState {
         group_ids.push(background_id.clone());
         keyframe_targets.push((background_id, 0));
 
-        let subject_id = push_quiz_text_layer(
+        let subject_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -284,12 +294,20 @@ impl CompositionEditorState {
             "QUIZ EXPRESS · DRAPEAUX D’AFRIQUE".into(),
             22.0,
             quiz.accent_color.as_str(),
-            50.0,
-            9.0,
+            right_column_x,
+            if is_landscape { 12.0 } else { 9.0 },
+            text_alignment,
             true,
-            None,
+            if is_landscape {
+                Some(TextClipBoxStyle {
+                    width_percent: Some(44.0),
+                    ..TextClipBoxStyle::default()
+                })
+            } else {
+                None
+            },
         );
-        let question_id = push_quiz_text_layer(
+        let question_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -299,12 +317,20 @@ impl CompositionEditorState {
             local_end,
             question_track,
             quiz.draft.question.clone(),
-            48.0,
+            if is_landscape { 36.0 } else { 48.0 },
             "#f7fbff",
-            50.0,
-            19.0,
+            right_column_x,
+            if is_landscape { 24.0 } else { 19.0 },
+            text_alignment,
             true,
-            None,
+            if is_landscape {
+                Some(TextClipBoxStyle {
+                    width_percent: Some(44.0),
+                    ..TextClipBoxStyle::default()
+                })
+            } else {
+                None
+            },
         );
 
         let clue_start_local = local_at(timing.flag_start).min(all_duration.saturating_sub(1));
@@ -332,14 +358,22 @@ impl CompositionEditorState {
             let image_height = f64::from(asset_dimensions.1);
             let base_scale = (f64::from(candidate.width.max(1)) / image_width)
                 .min(f64::from(candidate.height.max(1)) / image_height);
-            let target_width = f64::from(candidate.width.max(1)) * 0.76;
-            let target_height = f64::from(candidate.height.max(1)) * 0.24;
+            let target_width = f64::from(candidate.width.max(1))
+                * if is_landscape { 0.40 } else { 0.76 };
+            let target_height = f64::from(candidate.height.max(1))
+                * if is_landscape { 0.60 } else { 0.24 };
             let contain_scale = (target_width / (image_width * base_scale.max(0.0001)))
                 .min(target_height / (image_height * base_scale.max(0.0001)))
                 .clamp(0.01, 20.0);
-            let clue_offset_y =
-                f64::from(candidate.height) * 0.32 - f64::from(candidate.height) * 0.5;
-            clue_image_transform = Some((clue_id.clone(), 0.0, clue_offset_y, contain_scale));
+            let clue_offset_x = if is_landscape {
+                f64::from(candidate.width) * 0.26 - f64::from(candidate.width) * 0.5
+            } else {
+                0.0
+            };
+            let clue_offset_y = f64::from(candidate.height)
+                * if is_landscape { 0.50 } else { 0.32 }
+                - f64::from(candidate.height) * 0.5;
+            clue_image_transform = Some((clue_id.clone(), clue_offset_x, clue_offset_y, contain_scale));
             push_quiz_text_layer(
                 &mut candidate,
                 &mut group_ids,
@@ -352,15 +386,15 @@ impl CompositionEditorState {
                 String::new(),
                 8.0,
                 "#ffffff",
-                50.0,
-                32.0,
+                if is_landscape { 26.0 } else { 50.0 },
+                if is_landscape { 50.0 } else { 32.0 },
                 false,
                 Some(TextClipBoxStyle {
-                    width_percent: Some(76.0),
-                    height_percent: Some(24.0),
+                    width_percent: Some(if is_landscape { 40.0 } else { 76.0 }),
+                    height_percent: Some(if is_landscape { 60.0 } else { 24.0 }),
                     border_color_hex: Some(quiz.accent_color.clone()),
                     border_width_px: Some(3.0),
-                    corner_radius_px: Some(30.0),
+                    corner_radius_px: Some(if is_landscape { 24.0 } else { 30.0 }),
                     ..TextClipBoxStyle::default()
                 }),
             );
@@ -373,17 +407,17 @@ impl CompositionEditorState {
                 text: String::new(),
                 font_size_px: 8.0,
                 color_hex: "#ffffff".into(),
-                x_percent: 50.0,
-                y_percent: 32.0,
+                x_percent: if is_landscape { 26.0 } else { 50.0 },
+                y_percent: if is_landscape { 50.0 } else { 32.0 },
                 alignment: TextAlignment::Center,
                 bold: false,
                 box_style: Some(TextClipBoxStyle {
-                    width_percent: Some(76.0),
-                    height_percent: Some(24.0),
+                    width_percent: Some(if is_landscape { 40.0 } else { 76.0 }),
+                    height_percent: Some(if is_landscape { 60.0 } else { 24.0 }),
                     background_color_hex: Some("#f7f7f2".into()),
                     border_color_hex: Some(quiz.accent_color.clone()),
                     border_width_px: Some(3.0),
-                    corner_radius_px: Some(30.0),
+                    corner_radius_px: Some(if is_landscape { 24.0 } else { 30.0 }),
                     procedural_flag_pattern: Some(quiz.draft.country().flag_pattern.to_owned()),
                     ..TextClipBoxStyle::default()
                 }),
@@ -391,7 +425,7 @@ impl CompositionEditorState {
             group_ids.push(clue_id.clone());
             keyframe_targets.push((clue_id.clone(), clue_start_local));
         }
-        let clue_label_id = push_quiz_text_layer(
+        let clue_label_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -403,8 +437,9 @@ impl CompositionEditorState {
             "INDICE VISUEL".into(),
             17.0,
             "#f7fbff",
-            50.0,
-            22.5,
+            if is_landscape { 26.0 } else { 50.0 },
+            if is_landscape { 23.0 } else { 22.5 },
+            text_alignment,
             true,
             None,
         );
@@ -412,7 +447,7 @@ impl CompositionEditorState {
         let options_start_local =
             local_at(timing.options_start).min(all_duration.saturating_sub(1));
         let reveal_start_local = local_at(timing.reveal_start).min(all_duration.saturating_sub(1));
-        let instruction_id = push_quiz_text_layer(
+        let instruction_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -424,10 +459,18 @@ impl CompositionEditorState {
             "Observe l’indice et choisis une réponse".into(),
             21.0,
             "#9ab0c4",
-            50.0,
-            43.0,
+            right_column_x,
+            if is_landscape { 31.0 } else { 43.0 },
+            text_alignment,
             false,
-            None,
+            if is_landscape {
+                Some(TextClipBoxStyle {
+                    width_percent: Some(44.0),
+                    ..TextClipBoxStyle::default()
+                })
+            } else {
+                None
+            },
         );
         let _ = instruction_id;
 
@@ -437,7 +480,7 @@ impl CompositionEditorState {
                 .min(all_duration.saturating_sub(1));
             let letter = char::from(b'A' + index as u8);
             let option = quiz.draft.options.get(index).cloned().unwrap_or_default();
-            let option_id = push_quiz_text_layer(
+            let option_id = push_quiz_text_layer_with_alignment(
                 &mut candidate,
                 &mut group_ids,
                 &mut keyframe_targets,
@@ -449,12 +492,17 @@ impl CompositionEditorState {
                 format!("{letter}  ·  {option}"),
                 33.0,
                 "#f7fbff",
-                50.0,
-                51.0 + index as f32 * 10.5,
+                right_column_x,
+                if is_landscape {
+                    38.0 + index as f32 * 10.0
+                } else {
+                    51.0 + index as f32 * 10.5
+                },
+                text_alignment,
                 true,
                 Some(TextClipBoxStyle {
-                    width_percent: Some(84.0),
-                    height_percent: Some(8.5),
+                    width_percent: Some(if is_landscape { 44.0 } else { 84.0 }),
+                    height_percent: Some(if is_landscape { 8.0 } else { 8.5 }),
                     background_color_hex: Some("#101d2f".into()),
                     border_color_hex: Some("#f7fbff".into()),
                     border_width_px: Some(2.0),
@@ -486,8 +534,8 @@ impl CompositionEditorState {
                 format!("{:02}", 3 - index),
                 28.0,
                 quiz.accent_color.as_str(),
-                91.0,
-                82.0,
+                if is_landscape { 94.0 } else { 91.0 },
+                if is_landscape { 36.0 } else { 82.0 },
                 true,
                 None,
             );
@@ -495,7 +543,7 @@ impl CompositionEditorState {
         }
 
         let wait_end = reveal_start_local.max(options_start_local + 1);
-        let wait_id = push_quiz_text_layer(
+        let wait_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -507,10 +555,18 @@ impl CompositionEditorState {
             "Ta réponse ?".into(),
             22.0,
             "#9ab0c4",
-            50.0,
-            82.0,
+            right_column_x,
+            if is_landscape { 34.0 } else { 82.0 },
+            text_alignment,
             true,
-            None,
+            if is_landscape {
+                Some(TextClipBoxStyle {
+                    width_percent: Some(44.0),
+                    ..TextClipBoxStyle::default()
+                })
+            } else {
+                None
+            },
         );
         let _ = wait_id;
 
@@ -522,7 +578,7 @@ impl CompositionEditorState {
             .get(correct_index)
             .map(String::as_str)
             .unwrap_or("");
-        let answer_id = push_quiz_text_layer(
+        let answer_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -534,11 +590,12 @@ impl CompositionEditorState {
             format!("BONNE RÉPONSE · {correct_letter} — {correct_answer}"),
             26.0,
             "#48d597",
-            50.0,
-            82.0,
+            right_column_x,
+            if is_landscape { 78.0 } else { 82.0 },
+            text_alignment,
             true,
             Some(TextClipBoxStyle {
-                width_percent: Some(84.0),
+                width_percent: Some(if is_landscape { 44.0 } else { 84.0 }),
                 height_percent: Some(7.5),
                 background_color_hex: Some("#123b31".into()),
                 border_color_hex: Some("#48d597".into()),
@@ -551,7 +608,7 @@ impl CompositionEditorState {
         );
         let explanation_start_local =
             local_at(timing.explanation_start).min(all_duration.saturating_sub(1));
-        let explanation_id = push_quiz_text_layer(
+        let explanation_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -563,12 +620,13 @@ impl CompositionEditorState {
             quiz.draft.explanation.clone(),
             21.0,
             "#f7fbff",
-            50.0,
-            89.5,
+            right_column_x,
+            if is_landscape { 86.0 } else { 89.5 },
+            text_alignment,
             false,
             Some(TextClipBoxStyle {
-                width_percent: Some(84.0),
-                height_percent: Some(5.8),
+                width_percent: Some(if is_landscape { 44.0 } else { 84.0 }),
+                height_percent: Some(if is_landscape { 12.0 } else { 5.8 }),
                 background_color_hex: Some("#101d2f".into()),
                 border_color_hex: Some("#48d597".into()),
                 border_width_px: Some(1.5),
@@ -579,7 +637,7 @@ impl CompositionEditorState {
             }),
         );
         let cta_start_local = local_at(timing.cta_start).min(all_duration.saturating_sub(1));
-        let cta_id = push_quiz_text_layer(
+        let cta_id = push_quiz_text_layer_with_alignment(
             &mut candidate,
             &mut group_ids,
             &mut keyframe_targets,
@@ -591,11 +649,12 @@ impl CompositionEditorState {
             quiz.cta_text.clone(),
             20.0,
             "#9ab0c4",
-            50.0,
-            96.0,
+            right_column_x,
+            if is_landscape { 94.0 } else { 96.0 },
+            text_alignment,
             true,
             Some(TextClipBoxStyle {
-                width_percent: Some(82.0),
+                width_percent: Some(if is_landscape { 44.0 } else { 82.0 }),
                 height_percent: Some(5.4),
                 background_color_hex: Some(quiz.background_color.clone()),
                 border_color_hex: Some(quiz.accent_color.clone()),
@@ -745,6 +804,7 @@ fn local_time_us(fps_num: u32, fps_den: u32, seconds: f64, duration_us: i64) -> 
     ((numerator + denominator / 2) / denominator).clamp(0, i128::from(duration_us)) as i64
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_quiz_text_layer(
     composition: &mut Composition,
     group_ids: &mut Vec<String>,
@@ -762,9 +822,50 @@ fn push_quiz_text_layer(
     bold: bool,
     box_style: Option<TextClipBoxStyle>,
 ) -> String {
+    push_quiz_text_layer_with_alignment(
+        composition,
+        group_ids,
+        keyframe_targets,
+        quiz_start_us,
+        quiz_duration_us,
+        local_start_us,
+        local_end_us,
+        track_id,
+        text,
+        font_size_px,
+        color_hex,
+        x_percent,
+        y_percent,
+        TextAlignment::Center,
+        bold,
+        box_style,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_quiz_text_layer_with_alignment(
+    composition: &mut Composition,
+    group_ids: &mut Vec<String>,
+    keyframe_targets: &mut Vec<(String, i64)>,
+    quiz_start_us: i64,
+    quiz_duration_us: i64,
+    local_start_us: i64,
+    local_end_us: i64,
+    track_id: &str,
+    text: String,
+    font_size_px: f32,
+    color_hex: &str,
+    x_percent: f32,
+    y_percent: f32,
+    alignment: TextAlignment,
+    bold: bool,
+    box_style: Option<TextClipBoxStyle>,
+) -> String {
     let local_start_us = local_start_us.clamp(0, quiz_duration_us.saturating_sub(1));
     let local_end_us = local_end_us.clamp(local_start_us.saturating_add(1), quiz_duration_us);
     let clip_id = uuid::Uuid::new_v4().to_string();
+    let max_width_percent = box_style.as_ref().and_then(|style| style.width_percent);
+    let has_visible_text = !text.is_empty();
     composition.text_clips.push(TextClip {
         clip_id: clip_id.clone(),
         track_id: track_id.to_owned(),
@@ -775,10 +876,17 @@ fn push_quiz_text_layer(
         color_hex: color_hex.to_owned(),
         x_percent,
         y_percent,
-        alignment: TextAlignment::Center,
+        alignment,
         bold,
         box_style,
     });
+    if has_visible_text && let Some(max_width_percent) = max_width_percent {
+        let mut treatment = crate::editing_studio::TextTreatment::neutral_for_clip(clip_id.clone());
+        treatment.font_weight = if bold { 700 } else { 400 };
+        treatment.max_width_percent = max_width_percent;
+        treatment.shadow = None;
+        composition.text_audio.treatments.push(treatment);
+    }
     group_ids.push(clip_id.clone());
     keyframe_targets.push((clip_id.clone(), local_start_us));
     clip_id
@@ -963,6 +1071,74 @@ mod tests {
         assert!(unpacked.linked_clip_group("quiz-clip").is_none());
         let selected = editor.selected_clip_id.as_deref().unwrap();
         assert!(unpacked.linked_clip_group(selected).unwrap().len() > 1);
+        assert!(unpacked.validate().is_ok());
+    }
+
+    #[test]
+    fn unpack_landscape_quiz_uses_split_screen_geometry() {
+        let mut composition = Composition::blank("quiz-editor-landscape", "Landscape quiz");
+        composition.set_aspect_ratio(crate::editing_studio::CompositionAspectRatio::Landscape16x9);
+        composition.quiz_clips.push(QuizClip::from_draft(
+            "landscape-quiz".into(),
+            "track-1".into(),
+            0,
+            crate::quiz_video::Draft::default(),
+        ));
+
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        assert!(editor.unpack_quiz_clip_to_layers("landscape-quiz"));
+
+        let unpacked = editor.active.as_ref().unwrap();
+        let question = unpacked
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == editor.selected_clip_id.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(question.x_percent, 74.0);
+        assert_eq!(question.y_percent, 24.0);
+        assert_eq!(question.font_size_px, 36.0);
+        assert_eq!(question.alignment, TextAlignment::Left);
+
+        let clue_frame = unpacked
+            .text_clips
+            .iter()
+            .find(|clip| clip.text.is_empty() && clip.box_style.as_ref().is_some_and(|style| {
+                style.width_percent == Some(40.0) && style.height_percent == Some(60.0)
+            }))
+            .unwrap();
+        assert_eq!(clue_frame.x_percent, 26.0);
+        assert_eq!(clue_frame.y_percent, 50.0);
+
+        let option = unpacked
+            .text_clips
+            .iter()
+            .find(|clip| clip.text.starts_with("A  ·"))
+            .unwrap();
+        assert_eq!(option.x_percent, 74.0);
+        assert_eq!(option.y_percent, 38.0);
+        assert_eq!(option.alignment, TextAlignment::Left);
+        assert_eq!(option.box_style.as_ref().unwrap().width_percent, Some(44.0));
+        let option_treatment = unpacked
+            .text_audio
+            .treatments
+            .iter()
+            .find(|treatment| treatment.clip_id == option.clip_id)
+            .unwrap();
+        assert_eq!(option_treatment.max_width_percent, 44.0);
+        let explanation = unpacked
+            .text_clips
+            .iter()
+            .find(|clip| {
+                clip.x_percent == 74.0
+                    && clip.y_percent == 86.0
+                    && clip.box_style.as_ref().is_some_and(|style| {
+                        style.width_percent == Some(44.0)
+                            && style.height_percent == Some(12.0)
+                    })
+            })
+            .unwrap();
+        assert!(!explanation.text.is_empty());
         assert!(unpacked.validate().is_ok());
     }
 }

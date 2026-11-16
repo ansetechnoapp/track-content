@@ -42,6 +42,19 @@ test('Pixi text spacing is measured with the following word', () => {
   );
 });
 
+test('Fixed-width text boxes keep left and right aligned content inside the centered box', () => {
+  const offset = window.TCCompositionRenderer.resolveTextBoxContentOffsetX;
+  assert.equal(offset(44, 'left', 1920), -422.4);
+  assert.equal(offset(44, 'center', 1920), 0);
+  assert.equal(offset(44, 'right', 1920), 422.4);
+  assert.equal(offset(undefined, 'left', 1920), 0);
+  assert.match(
+    rendererSource,
+    /textContent\.position\.x = resolveTextBoxContentOffsetX\(/u,
+    'buildTextRuntime must align text content to the fixed-width box edge',
+  );
+});
+
 test('Overlapping text clips on the same track only display the latest started clip to avoid collisions', () => {
   const resolve = window.TCCompositionRenderer.resolveVisibleTextClips;
   const clipA = { id: 'a', trackIndex: 0, startUs: 1000000, durationUs: 5000000, text: 'Premier texte' };

@@ -14,6 +14,7 @@ use super::template_manifest::{
     TemplateRecipeKeyframe, aspect_ratio_allowed, find_manifest, parameter_object,
     resolve_parameters,
 };
+use super::text_audio::{TextRole, TextTreatment};
 
 pub use super::composition::TemplateInstanceMetadata;
 
@@ -56,6 +57,10 @@ fn apply_template_inner(
     if !aspect_ratio_allowed(&manifest, aspect_ratio) {
         return Err("Le format de cette composition n’est pas accepté par le template.".into());
     }
+    let aspect_ratio_key = match aspect_ratio {
+        CompositionAspectRatio::Landscape16x9 => "16:9",
+        CompositionAspectRatio::Portrait9x16 => "9:16",
+    };
     let instance_id = match requested_instance_id {
         Some(id) if id.trim().is_empty() || id.len() > 120 => {
             return Err("L’identifiant de l’instance de template est invalide.".into());
@@ -175,6 +180,16 @@ fn apply_template_inner(
         .as_ref()
         .map(|instance| instance.member_clip_ids.clone())
         .unwrap_or_default();
+    let old_generated_keyframe_ids = match previous.as_ref() {
+        Some(instance) if instance.tracks_generated_keyframes => instance
+            .generated_keyframe_ids
+            .iter()
+            .cloned()
+            .collect::<HashSet<_>>(),
+        Some(instance) => legacy_generated_keyframe_ids(composition, &manifest, instance)?,
+        None => HashSet::new(),
+    };
+    let can_preserve_custom_keyframes = previous.is_some();
     composition
         .template_instances
         .retain(|instance| instance.instance_id != instance_id);
@@ -258,6 +273,7 @@ fn apply_template_inner(
             clip_start_us,
             clip_duration_us,
             scale,
+            aspect_ratio_key,
         )?;
         generated.push(generated_clip);
     }
@@ -271,6 +287,16 @@ fn apply_template_inner(
         .filter(|clip_id| !desired_ids.contains(clip_id.as_str()))
         .cloned()
         .collect::<Vec<_>>();
+    let old_member_ids = old_members.iter().map(String::as_str).collect::<HashSet<_>>();
+    composition.keyframes.retain(|keyframe| {
+        if old_generated_keyframe_ids.contains(&keyframe.keyframe_id) {
+            return false;
+        }
+        if old_member_ids.contains(keyframe.clip_id.as_str()) {
+            return can_preserve_custom_keyframes && desired_ids.contains(keyframe.clip_id.as_str());
+        }
+        true
+    });
     for clip_id in &old_members {
         composition
             .video_clips
@@ -291,9 +317,6 @@ fn apply_template_inner(
         composition.video_fit_modes.remove(clip_id);
         composition.source_audio_muted_clip_ids.remove(clip_id);
         composition.clip_effects.remove(clip_id);
-        composition
-            .keyframes
-            .retain(|keyframe| keyframe.clip_id != *clip_id);
     }
     for group in &mut composition.linked_clip_groups {
         group.retain(|clip_id| !removed_ids.contains(clip_id));
@@ -323,8 +346,37 @@ fn apply_template_inner(
         role_clip_ids.entry(role).or_default().push(clip_id);
         match generated_clip {
             GeneratedTemplateClip::Text {
-                clip, keyframes, ..
+                clip,
+                keyframes,
+                line_height_px,
+                ..
             } => {
+                let max_width_percent = clip
+                    .box_style
+                    .as_ref()
+                    .and_then(|style| style.width_percent);
+                let mut treatment = composition
+                    .text_audio
+                    .treatments
+                    .iter()
+                    .find(|existing| existing.clip_id == clip.clip_id)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        let mut treatment = TextTreatment::neutral_for_clip(clip.clip_id.clone());
+                        treatment.shadow = None;
+                        treatment
+                    });
+                treatment.role = TextRole::Graphic;
+                treatment.font_weight = if clip.bold { 700 } else { 400 };
+                treatment.line_height = line_height_px
+                    .unwrap_or(clip.font_size_px * 1.08)
+                    / clip.font_size_px.max(1.0);
+                treatment.max_width_percent = max_width_percent.unwrap_or(84.0);
+                composition
+                    .text_audio
+                    .treatments
+                    .retain(|existing| existing.clip_id != clip.clip_id);
+                composition.text_audio.treatments.push(treatment);
                 composition.text_clips.push(clip);
                 generated_keyframes.extend(keyframes);
             }
@@ -355,6 +407,19 @@ fn apply_template_inner(
             "La recette doit créer au moins deux calques natifs pour former un groupe.".into(),
         );
     }
+    let custom_keyframe_properties = composition
+        .keyframes
+        .iter()
+        .filter(|keyframe| desired_ids.contains(keyframe.clip_id.as_str()))
+        .map(|keyframe| (keyframe.clip_id.clone(), keyframe.property))
+        .collect::<HashSet<_>>();
+    generated_keyframes.retain(|keyframe| {
+        !custom_keyframe_properties.contains(&(keyframe.clip_id.clone(), keyframe.property))
+    });
+    let generated_keyframe_ids = generated_keyframes
+        .iter()
+        .map(|keyframe| keyframe.keyframe_id.clone())
+        .collect();
     composition.keyframes.extend(generated_keyframes);
     composition.link_clip_group(member_clip_ids.clone())?;
     let metadata = TemplateInstanceMetadata {
@@ -365,6 +430,8 @@ fn apply_template_inner(
         master_clip_id: member_clip_ids[0].clone(),
         member_clip_ids,
         role_clip_ids,
+        generated_keyframe_ids,
+        tracks_generated_keyframes: true,
         track_ids,
         parameters,
         start_us,
@@ -376,11 +443,79 @@ fn apply_template_inner(
     Ok(metadata)
 }
 
+fn legacy_generated_keyframe_ids(
+    composition: &Composition,
+    manifest: &TemplateManifest,
+    instance: &TemplateInstanceMetadata,
+) -> Result<HashSet<String>, String> {
+    let mut generated_ids = HashSet::new();
+    let mut role_indices = HashMap::<String, usize>::new();
+    let time_scale = instance.duration_us as f64
+        / (i64::from(manifest.duration_seconds_default) * 1_000_000) as f64;
+
+    for recipe in &manifest.timeline_recipe.clips {
+        if let Some(expected_index) = recipe.list_index {
+            let (list_key, template_index) = first_list_token(&recipe.text_template)
+                .ok_or_else(|| format!("Le rôle « {} » a perdu son placeholder de liste.", recipe.role))?;
+            if template_index != expected_index {
+                return Err(format!(
+                    "Le rôle « {} » a un listIndex différent de son placeholder.",
+                    recipe.role
+                ));
+            }
+            let items = instance
+                .parameters
+                .get(&list_key)
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("Le paramètre de liste « {list_key} » est invalide."))?;
+            if expected_index >= items.len() {
+                continue;
+            }
+        }
+
+        let index = role_indices.entry(recipe.role.clone()).or_default();
+        let clip_id = instance
+            .role_clip_ids
+            .get(&recipe.role)
+            .and_then(|ids| ids.get(*index))
+            .cloned();
+        *index += 1;
+        let Some(clip_id) = clip_id else {
+            continue;
+        };
+        if recipe.kind != TemplateRecipeClipKind::Text
+            && recipe
+                .parameter_key
+                .as_ref()
+                .and_then(|key| instance.parameters.get(key))
+                .is_some_and(Value::is_null)
+        {
+            continue;
+        }
+
+        for expected in compile_keyframes(composition, recipe, &clip_id, time_scale)? {
+            if let Some(existing) = composition.keyframes.iter().find(|keyframe| {
+                !generated_ids.contains(&keyframe.keyframe_id)
+                    && keyframe.clip_id == expected.clip_id
+                    && keyframe.property == expected.property
+                    && keyframe.frame == expected.frame
+                    && keyframe.value == expected.value
+                    && keyframe.interpolation == expected.interpolation
+            }) {
+                generated_ids.insert(existing.keyframe_id.clone());
+            }
+        }
+    }
+
+    Ok(generated_ids)
+}
+
 enum GeneratedTemplateClip {
     Text {
         role: String,
         clip: TextClip,
         keyframes: Vec<CompositionKeyframe>,
+        line_height_px: Option<f32>,
     },
     Image {
         role: String,
@@ -430,12 +565,13 @@ fn build_recipe_clip(
     start_us: i64,
     duration_us: i64,
     time_scale: f64,
+    aspect_ratio: &str,
 ) -> Result<GeneratedTemplateClip, String> {
-    let keyframes = compile_keyframes(composition, recipe, &clip_id, time_scale)?;
+    let mut keyframes = compile_keyframes(composition, recipe, &clip_id, time_scale)?;
+    let style = recipe.effective_style_for(aspect_ratio);
     match recipe.kind {
         TemplateRecipeClipKind::Text => {
             let text = render_text_template(&recipe.text_template, parameters)?;
-            let style = &recipe.style;
             let color = resolve_color(
                 style.color_parameter.as_deref(),
                 style.color_hex.as_deref(),
@@ -466,6 +602,7 @@ fn build_recipe_clip(
                     box_style,
                 },
                 keyframes,
+                line_height_px: style.line_height,
             })
         }
         TemplateRecipeClipKind::Image => {
@@ -476,6 +613,17 @@ fn build_recipe_clip(
                 parameters,
                 super::CompositionAssetKind::Image,
             )?;
+            let asset = composition
+                .asset(&asset_id)
+                .ok_or("Le média image du template n’existe plus dans la composition.")?;
+            apply_media_style_transform(
+                composition,
+                &style,
+                asset.width,
+                asset.height,
+                &clip_id,
+                &mut keyframes,
+            );
             Ok(GeneratedTemplateClip::Image {
                 role: recipe.role.clone(),
                 clip: ImageClip {
@@ -508,6 +656,14 @@ fn build_recipe_clip(
                     recipe.role
                 ));
             }
+            apply_media_style_transform(
+                composition,
+                &style,
+                asset.width,
+                asset.height,
+                &clip_id,
+                &mut keyframes,
+            );
             Ok(GeneratedTemplateClip::Video {
                 role: recipe.role.clone(),
                 clip: VideoClip {
@@ -722,6 +878,68 @@ fn build_box_style(
     })
 }
 
+fn apply_media_style_transform(
+    composition: &Composition,
+    style: &super::template_manifest::TemplateRecipeStyle,
+    asset_width: u32,
+    asset_height: u32,
+    clip_id: &str,
+    keyframes: &mut Vec<CompositionKeyframe>,
+) {
+    let box_style = style.box_style.as_ref();
+    if style.x_percent.is_none()
+        && style.y_percent.is_none()
+        && box_style.is_none_or(|box_style| {
+            box_style.width_percent.is_none() && box_style.height_percent.is_none()
+        })
+    {
+        return;
+    }
+
+    let width = f64::from(composition.width.max(1));
+    let height = f64::from(composition.height.max(1));
+    let source_width = f64::from(asset_width.max(1));
+    let source_height = f64::from(asset_height.max(1));
+    let base_scale = (width / source_width).min(height / source_height);
+    let target_width = width * f64::from(box_style.and_then(|style| style.width_percent).unwrap_or(100.0)) / 100.0;
+    let target_height = height * f64::from(box_style.and_then(|style| style.height_percent).unwrap_or(100.0)) / 100.0;
+    let fit_scale = (target_width / (source_width * base_scale.max(0.0001)))
+        .min(target_height / (source_height * base_scale.max(0.0001)))
+        .clamp(0.01, 20.0);
+    let offset_x = width * f64::from(style.x_percent.unwrap_or(50.0)) / 100.0 - width / 2.0;
+    let offset_y = height * f64::from(style.y_percent.unwrap_or(50.0)) / 100.0 - height / 2.0;
+
+    for (property, base_value, is_scale) in [
+        (AnimationProperty::PositionX, offset_x, false),
+        (AnimationProperty::PositionY, offset_y, false),
+        (AnimationProperty::ScaleX, fit_scale, true),
+        (AnimationProperty::ScaleY, fit_scale, true),
+    ] {
+        let mut found = false;
+        for keyframe in keyframes
+            .iter_mut()
+            .filter(|keyframe| keyframe.property == property)
+        {
+            found = true;
+            keyframe.value = if is_scale {
+                keyframe.value * base_value
+            } else {
+                keyframe.value + base_value
+            };
+        }
+        if !found {
+            keyframes.push(CompositionKeyframe {
+                keyframe_id: uuid::Uuid::new_v4().to_string(),
+                clip_id: clip_id.to_owned(),
+                property,
+                frame: 0,
+                value: base_value,
+                interpolation: KeyframeInterpolation::default(),
+            });
+        }
+    }
+}
+
 fn compile_keyframes(
     composition: &Composition,
     recipe: &TemplateRecipeClip,
@@ -783,7 +1001,10 @@ pub fn template_instance_summary(instance: &TemplateInstanceMetadata) -> Value {
 #[cfg(test)]
 mod tests {
     use super::apply_template;
-    use crate::editing_studio::{Composition, CompositionAspectRatio};
+    use crate::editing_studio::{
+        AnimationProperty, Composition, CompositionAspectRatio, CompositionAsset,
+        CompositionAssetKind,
+    };
     use serde_json::{Map, json};
 
     fn portrait_composition() -> Composition {
@@ -815,6 +1036,59 @@ mod tests {
             instance.member_clip_ids.len()
         );
         assert_eq!(composition.template_instances, vec![instance]);
+        let instance = composition.template_instances.last().unwrap();
+        let question = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["question_text"][0])
+            .unwrap();
+        assert_eq!((question.x_percent, question.y_percent), (50.0, 18.0));
+        let clue_frame = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["clue_frame"][0])
+            .unwrap();
+        assert_eq!((clue_frame.x_percent, clue_frame.y_percent), (50.0, 33.0));
+        assert_eq!(
+            clue_frame.box_style.as_ref().unwrap().width_percent,
+            Some(76.0)
+        );
+        let first_option = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["option_text"][0])
+            .unwrap();
+        assert_eq!((first_option.x_percent, first_option.y_percent), (50.0, 51.0));
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn title_card_basic_keeps_its_portrait_layout() {
+        let mut composition = portrait_composition();
+        let instance = apply_template(
+            &mut composition,
+            "title-card-basic",
+            0,
+            &Map::new(),
+            None,
+        )
+        .unwrap();
+        let title = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["title_text"][0])
+            .unwrap();
+        let subtitle = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == instance.role_clip_ids["subtitle_text"][0])
+            .unwrap();
+
+        assert_eq!((title.x_percent, title.y_percent, title.font_size_px), (50.0, 42.0, 72.0));
+        assert_eq!(
+            (subtitle.x_percent, subtitle.y_percent, subtitle.font_size_px),
+            (50.0, 56.0, 31.0)
+        );
         composition.validate().unwrap();
     }
 
@@ -946,24 +1220,224 @@ mod tests {
     }
 
     #[test]
-    fn quiz_template_rejects_landscape_without_mutating_the_composition() {
+    fn quiz_template_accepts_landscape_and_positions_split_screen() {
         let mut composition = Composition::blank_with_aspect_ratio(
             "template-test-project",
             "Landscape template test",
             CompositionAspectRatio::Landscape16x9,
         );
+        composition.assets.push(CompositionAsset {
+            asset_id: "clue-image".into(),
+            kind: CompositionAssetKind::Image,
+            name: "clue.png".into(),
+            path: "C:/fixture/clue.png".into(),
+            sha256: "a".repeat(64),
+            duration_us: 1_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+        });
+        let parameters = json!({ "clueImage": "clue-image" })
+            .as_object()
+            .unwrap()
+            .clone();
+        let instance = apply_template(
+            &mut composition,
+            "quiz-scanner-dynamic",
+            0,
+            &parameters,
+            None,
+        )
+        .unwrap();
+
+        let clip_for_role = |role: &str| {
+            composition
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == instance.role_clip_ids[role][0])
+                .unwrap()
+        };
+        let clue_frame = clip_for_role("clue_frame");
+        assert_eq!(clue_frame.x_percent, 26.0);
+        assert_eq!(clue_frame.y_percent, 50.0);
+        let clue_box = clue_frame.box_style.as_ref().unwrap();
+        assert_eq!(clue_box.width_percent, Some(40.0));
+        assert_eq!(clue_box.height_percent, Some(60.0));
+        assert_eq!(clue_box.background_color_hex, None);
+        assert_eq!(clue_box.border_color_hex.as_deref(), Some("#F8C84E"));
+
+        let question = clip_for_role("question_text");
+        assert_eq!(question.x_percent, 74.0);
+        assert_eq!(question.y_percent, 24.0);
+        assert_eq!(question.font_size_px, 36.0);
+        assert_eq!(question.color_hex, "#F7FBFF");
+        assert_eq!(question.alignment, crate::editing_studio::TextAlignment::Left);
+        let treatment = composition
+            .text_audio
+            .treatments
+            .iter()
+            .find(|treatment| treatment.clip_id == question.clip_id)
+            .unwrap();
+        assert!((treatment.line_height - 42.0 / 36.0).abs() < 0.0001);
+        assert_eq!(treatment.max_width_percent, 44.0);
+
+        let first_option = clip_for_role("option_text");
+        assert_eq!(first_option.x_percent, 74.0);
+        assert_eq!(first_option.y_percent, 38.0);
+        assert_eq!(first_option.alignment, crate::editing_studio::TextAlignment::Left);
+        let option_box = first_option.box_style.as_ref().unwrap();
+        assert_eq!(option_box.width_percent, Some(44.0));
+        assert_eq!(option_box.height_percent, Some(8.0));
+        let option_treatment = composition
+            .text_audio
+            .treatments
+            .iter()
+            .find(|treatment| treatment.clip_id == first_option.clip_id)
+            .unwrap();
+        assert_eq!(option_treatment.max_width_percent, 44.0);
+        assert!((option_treatment.line_height - 1.08).abs() < 0.0001);
+
+        let explanation = clip_for_role("explanation_text");
+        assert_eq!(explanation.x_percent, 74.0);
+        assert_eq!(explanation.y_percent, 86.0);
+        assert_eq!(
+            explanation.box_style.as_ref().unwrap().height_percent,
+            Some(12.0)
+        );
+
+        let clue_media_id = &instance.role_clip_ids["clue_media"][0];
+        let clue_media = composition
+            .image_clips
+            .iter()
+            .find(|clip| clip.clip_id == *clue_media_id)
+            .unwrap();
+        assert!(composition.keyframes.iter().any(|keyframe| {
+            keyframe.clip_id == clue_media.clip_id
+                && keyframe.property == AnimationProperty::PositionX
+                && (keyframe.value + 460.8).abs() < 0.001
+        }));
+        assert!(composition.keyframes.iter().any(|keyframe| {
+            keyframe.clip_id == clue_media.clip_id
+                && keyframe.property == AnimationProperty::ScaleX
+                && (keyframe.value - 0.4).abs() < 0.001
+        }));
+        let landscape_keyframe_count = composition
+            .keyframes
+            .iter()
+            .filter(|keyframe| keyframe.clip_id == clue_media.clip_id)
+            .count();
+        // Simulate a composition saved by the pre-ownership format, which had
+        // recipe animation keys but no media-style transform keys or owner IDs.
+        composition.template_instances[0]
+            .generated_keyframe_ids
+            .clear();
+        composition.template_instances[0].tracks_generated_keyframes = false;
+        composition
+            .keyframes
+            .retain(|keyframe| keyframe.clip_id != clue_media.clip_id);
+        let custom_keyframe_id = "custom-clue-rotation";
+        composition.keyframes.push(crate::editing_studio::CompositionKeyframe {
+            keyframe_id: custom_keyframe_id.into(),
+            clip_id: clue_media.clip_id.clone(),
+            property: AnimationProperty::RotationDegrees,
+            frame: 12,
+            value: 7.0,
+            interpolation: crate::editing_studio::KeyframeInterpolation::default(),
+        });
+        composition.validate().unwrap();
+
+        composition.set_aspect_ratio(CompositionAspectRatio::Portrait9x16);
+        let portrait_instance = apply_template(
+            &mut composition,
+            "quiz-scanner-dynamic",
+            0,
+            &parameters,
+            Some(&instance.instance_id),
+        )
+        .unwrap();
+        assert_eq!(portrait_instance.member_clip_ids, instance.member_clip_ids);
+        let portrait_question = composition
+            .text_clips
+            .iter()
+            .find(|clip| clip.clip_id == portrait_instance.role_clip_ids["question_text"][0])
+            .unwrap();
+        assert_eq!((portrait_question.x_percent, portrait_question.y_percent), (50.0, 18.0));
+        let portrait_question_treatment = composition
+            .text_audio
+            .treatments
+            .iter()
+            .find(|treatment| treatment.clip_id == portrait_question.clip_id)
+            .unwrap();
+        assert!((portrait_question_treatment.line_height - 1.08).abs() < 0.0001);
+        assert_eq!(portrait_question_treatment.max_width_percent, 84.0);
+        assert_eq!(
+            composition
+                .keyframes
+                .iter()
+                .filter(|keyframe| {
+                    keyframe.clip_id == portrait_question.clip_id
+                        && keyframe.property == AnimationProperty::Opacity
+                })
+                .count(),
+            2,
+            "The legacy recipe fade should be replaced without accumulating duplicate keys."
+        );
+        let portrait_clue_media = composition
+            .image_clips
+            .iter()
+            .find(|clip| clip.clip_id == *clue_media_id)
+            .unwrap();
+        let portrait_image_keyframes = composition
+            .keyframes
+            .iter()
+            .filter(|keyframe| keyframe.clip_id == portrait_clue_media.clip_id)
+            .collect::<Vec<_>>();
+        assert_eq!(portrait_image_keyframes.len(), landscape_keyframe_count + 1);
+        assert!(portrait_image_keyframes.iter().any(|keyframe| {
+            keyframe.keyframe_id == custom_keyframe_id
+                && keyframe.property == AnimationProperty::RotationDegrees
+                && keyframe.frame == 12
+                && (keyframe.value - 7.0).abs() < 0.001
+        }));
+        assert!(portrait_image_keyframes.iter().any(|keyframe| {
+            keyframe.property == AnimationProperty::PositionY
+                && (keyframe.value + 326.4).abs() < 0.001
+        }));
+        assert!(portrait_image_keyframes.iter().any(|keyframe| {
+            keyframe.property == AnimationProperty::ScaleX
+                && (keyframe.value - 0.7585185).abs() < 0.001
+        }));
+        assert!(portrait_instance.tracks_generated_keyframes);
+        assert_eq!(
+            portrait_instance.generated_keyframe_ids.len(),
+            composition
+                .keyframes
+                .iter()
+                .filter(|keyframe| portrait_instance.member_clip_ids.contains(&keyframe.clip_id))
+                .filter(|keyframe| keyframe.keyframe_id != custom_keyframe_id)
+                .count()
+        );
+        composition.validate().unwrap();
+    }
+
+    #[test]
+    fn quiz_template_still_rejects_unsupported_aspect_ratios_without_mutation() {
+        let mut composition = Composition::blank("template-test-project", "Square template test");
+        composition.width = 1080;
+        composition.height = 1080;
+        composition.aspect_ratio = None;
         let original = composition.clone();
 
-        assert!(
-            apply_template(
-                &mut composition,
-                "quiz-scanner-dynamic",
-                0,
-                &Map::new(),
-                None,
-            )
-            .is_err()
-        );
+        assert!(apply_template(
+            &mut composition,
+            "quiz-scanner-dynamic",
+            0,
+            &Map::new(),
+            None,
+        )
+        .is_err());
         assert_eq!(composition, original);
     }
 }
