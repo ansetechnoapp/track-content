@@ -1,6 +1,5 @@
 //! Closed project creation adapter: all writes stay in the canonical manager.
 use serde_json::Value;
-use std::process::Command;
 
 pub fn run(title: &str, preview: bool) -> Result<Value, String> {
     if title.is_empty()
@@ -20,7 +19,7 @@ pub fn run(title: &str, preview: bool) -> Result<Value, String> {
     } else {
         return Err("Runtime Bun du gestionnaire de projets absent du paquet.".to_owned());
     };
-    let mut command = Command::new(bun);
+    let mut command = crate::system_command::background_command(bun);
     command
         .arg(root.join("tools/project-dossier-manager.mjs"))
         .arg(if preview { "preview" } else { "create" })
@@ -37,11 +36,6 @@ pub fn run(title: &str, preview: bool) -> Result<Value, String> {
             "PATH",
             crate::script_bridge::runtime_search_path(&root, std::env::var_os("PATH"))?,
         );
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
     }
     let output = command
         .output()

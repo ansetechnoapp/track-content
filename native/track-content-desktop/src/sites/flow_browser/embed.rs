@@ -20,7 +20,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -32,7 +31,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
-    System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentThreadId},
+    System::Threading::{CREATE_SUSPENDED, GetCurrentThreadId},
     UI::{
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
@@ -453,7 +452,9 @@ pub(super) struct Component {
     visible: bool,
     presentation_revision: u64,
     presentation_phase: PresentationPhase,
+    presentation_preparing_since: Option<Instant>,
     presentation_error: Option<String>,
+    presentation_error_reported: bool,
     last_presentation_request: Instant,
     attempt_log_directory: PathBuf,
 }
@@ -681,14 +682,16 @@ impl Component {
                 }
             })
             .map_err(|error| format!("Impossible de démarrer le transport CEF : {error}"))?;
-        let mut child = std::process::Command::new(&executable)
+        let mut child = crate::system_command::background_command_with_creation_flags(
+            &executable,
+            CREATE_SUSPENDED,
+        )
             .arg(format!("--track-browser-config={}", config_path.display()))
             .current_dir(
                 executable
                     .parent()
                     .ok_or("Runtime navigateur introuvable.")?,
             )
-            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(log)
@@ -745,7 +748,9 @@ impl Component {
                 visible: false,
                 presentation_revision: 0,
                 presentation_phase: PresentationPhase::Hidden,
+                presentation_preparing_since: None,
                 presentation_error: None,
+                presentation_error_reported: false,
                 last_presentation_request: Instant::now(),
                 attempt_log_directory,
             },
@@ -1086,8 +1091,15 @@ impl Component {
                     presentation_revision,
                 ) =>
                 {
+                    if phase == PresentationPhase::Preparing {
+                        self.presentation_preparing_since
+                            .get_or_insert_with(Instant::now);
+                    } else {
+                        self.presentation_preparing_since = None;
+                    }
                     self.presentation_phase = phase;
                     self.presentation_error = None;
+                    self.presentation_error_reported = false;
                 }
                 Event::PresentationError {
                     presentation_revision,
@@ -1097,8 +1109,10 @@ impl Component {
                     presentation_revision,
                 ) =>
                 {
+                    self.presentation_preparing_since = None;
                     self.presentation_phase = PresentationPhase::Hidden;
                     self.presentation_error = Some(message);
+                    self.presentation_error_reported = false;
                 }
                 Event::PresentationChanged { .. } | Event::PresentationError { .. } => {}
                 Event::Closed => self.window = None,
@@ -1164,12 +1178,13 @@ impl Component {
             })?;
             self.last_bounds = next;
             self.visible = visible;
-            self.presentation_phase = if visible {
+            self.set_presentation_phase(if visible {
                 PresentationPhase::Preparing
             } else {
                 PresentationPhase::Hidden
-            };
+            });
             self.presentation_error = None;
+            self.presentation_error_reported = false;
             self.last_presentation_request = Instant::now();
         }
         if visible && let Some(window) = self.window {
@@ -1186,8 +1201,62 @@ impl Component {
         self.presentation_phase
     }
 
-    pub fn take_presentation_error(&mut self) -> Option<String> {
-        self.presentation_error.take()
+    pub fn presentation_preparing_time_remaining(&self) -> Option<Duration> {
+        (self.presentation_phase == PresentationPhase::Preparing)
+            .then(|| {
+                super::presentation::preparing_time_remaining(
+                    self.presentation_preparing_since,
+                    Instant::now(),
+                )
+            })
+            .flatten()
+    }
+
+    pub fn presentation_error(&self) -> Option<&str> {
+        self.presentation_error.as_deref()
+    }
+
+    pub fn retry_presentation(&mut self) -> Result<(), String> {
+        if !self.visible {
+            return Err("Le viewport CEF est masqué.".into());
+        }
+        let now = Instant::now();
+        let presentation_revision = self.presentation_revision.wrapping_add(1).max(1);
+        if let Err(error) = self.send(Command::Bounds {
+            bounds: self.last_bounds,
+            visible: true,
+            presentation_revision,
+        }) {
+            self.set_presentation_phase(PresentationPhase::Hidden);
+            self.presentation_error = Some(error.clone());
+            self.presentation_error_reported = true;
+            return Err(error);
+        }
+        self.presentation_revision = presentation_revision;
+        self.presentation_phase = PresentationPhase::Preparing;
+        self.presentation_preparing_since = Some(now);
+        self.presentation_error = None;
+        self.presentation_error_reported = false;
+        self.last_presentation_request = now;
+        Ok(())
+    }
+
+    fn set_presentation_phase(&mut self, phase: PresentationPhase) {
+        if phase == PresentationPhase::Preparing {
+            self.presentation_preparing_since
+                .get_or_insert_with(Instant::now);
+        } else {
+            self.presentation_preparing_since = None;
+        }
+        self.presentation_phase = phase;
+    }
+
+    pub fn take_pending_presentation_error_notification(&mut self) -> Option<String> {
+        super::presentation::next_error_notification(
+            self.presentation_error.as_deref(),
+            &mut self.presentation_error_reported,
+        )
+        .map(str::to_owned)
     }
 
     pub fn presentation_revision(&self) -> u64 {

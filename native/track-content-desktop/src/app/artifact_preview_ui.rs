@@ -1432,7 +1432,7 @@ impl TrackContentApp {
         let video_filter = format!(
             "fps={VIDEO_PREVIEW_FPS},scale={VIDEO_PREVIEW_WIDTH}:{VIDEO_PREVIEW_HEIGHT}:force_original_aspect_ratio=decrease:flags=bicubic,pad={VIDEO_PREVIEW_WIDTH}:{VIDEO_PREVIEW_HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=rgba"
         );
-        let mut command = Command::new(executable);
+        let mut command = crate::system_command::background_command(executable);
         command.args([
             "-hide_banner",
             "-loglevel",
@@ -1471,11 +1471,6 @@ impl TrackContentApp {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
         let player = self.preview_player_mut(target);
         player.generation = player.generation.wrapping_add(1).max(1);
         let generation = player.generation;
@@ -1880,7 +1875,9 @@ mod video_playback_lifecycle_tests {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     fn fake_decoder_command(delay_ms: u64, marker: &std::path::Path) -> Command {
-        let mut command = Command::new(std::env::current_exe().expect("test executable"));
+        let mut command = crate::system_command::background_command(
+            std::env::current_exe().expect("test executable"),
+        );
         command
             .arg("fake_decoder_child_entry")
             .arg("--nocapture")

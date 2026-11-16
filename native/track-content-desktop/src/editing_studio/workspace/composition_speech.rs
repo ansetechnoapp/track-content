@@ -9,7 +9,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::mpsc::{self, Receiver, TryRecvError},
     sync::{
         Arc,
@@ -445,8 +445,7 @@ impl CompositionSpeechState {
             ));
         }
         let node = crate::script_bridge::node_executable(&install_root, cfg!(debug_assertions))?;
-        let mut command = Command::new(&node);
-        crate::worker::hide_background_console(&mut command);
+        let mut command = crate::system_command::background_command(&node);
         command
             .current_dir(&install_root)
             .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &desktop_data_dir)
@@ -1424,8 +1423,7 @@ fn terminate_process_tree(child: &mut Child) {
     }
     #[cfg(windows)]
     {
-        let mut command = Command::new("taskkill.exe");
-        crate::worker::hide_background_console(&mut command);
+        let mut command = crate::system_command::background_command("taskkill.exe");
         let process_id = child.id().to_string();
         let tree_killed = command
             .args(["/PID"])
@@ -1444,7 +1442,7 @@ fn terminate_process_tree(child: &mut Child) {
         #[cfg(unix)]
         {
             let process_group = format!("-{}", child.id());
-            let tree_killed = Command::new("kill")
+            let tree_killed = crate::system_command::background_command("kill")
                 .args(["-TERM", "--", process_group.as_str()])
                 .status()
                 .is_ok_and(|status| status.success());

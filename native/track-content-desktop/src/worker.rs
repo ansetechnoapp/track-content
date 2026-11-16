@@ -17,16 +17,6 @@ const MAX_MEDIA_FILES: usize = 1000;
 const INHERITED_LEASE_WAIT: Duration = Duration::from_secs(5);
 const INHERITED_LEASE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-pub(crate) fn hide_background_console(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
-}
-
 pub struct ScheduledMediaOutput {
     pub status: i32,
     pub stdout: Vec<u8>,
@@ -101,8 +91,7 @@ fn run_scheduled_media_command_inner(
         })?
         .join("TrackContent/Desktop");
     let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
-    let mut command = Command::new(&node_executable);
-    hide_background_console(&mut command);
+    let mut command = crate::system_command::background_command(&node_executable);
     if max_output_bytes == 0 || max_output_bytes > 512 * 1024 * 1024 {
         return Err(
             "La limite de sortie média doit être comprise entre 1 octet et 512 Mio.".into(),
@@ -511,8 +500,7 @@ fn terminate_scheduled_process_with_diagnostics(
     if !already_exited {
         #[cfg(windows)]
         {
-            let mut command = Command::new("taskkill.exe");
-            hide_background_console(&mut command);
+            let mut command = crate::system_command::background_command("taskkill.exe");
             let process_id = child.id().to_string();
             let stopped_tree = command
                 .args(["/PID"])
@@ -696,8 +684,7 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
         })?
         .join("TrackContent/Desktop");
     let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
-    let mut command = Command::new(&node_executable);
-    hide_background_console(&mut command);
+    let mut command = crate::system_command::background_command(&node_executable);
     command
         .current_dir(&install_root)
         .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &desktop_data)
@@ -1206,8 +1193,7 @@ pub fn inspect_media_file_cancellable(
             format!("La source n’est pas un fichier : {}", path.display()),
         ));
     }
-    let mut command = Command::new("ffprobe");
-    hide_background_console(&mut command);
+    let mut command = crate::system_command::background_command("ffprobe");
     command
         .args(["-v", "error", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate", "-of", "json"])
         .arg(path)
@@ -1693,7 +1679,7 @@ mod tests {
 
     fn media_test_child(mode: &str) -> Command {
         let executable = std::env::current_exe().expect("the test executable must be available");
-        let mut command = Command::new(executable);
+        let mut command = crate::system_command::background_command(executable);
         command
             .args([
                 "--exact",

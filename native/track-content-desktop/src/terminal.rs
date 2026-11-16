@@ -3,7 +3,7 @@ use portable_pty::{Child, CommandBuilder, MasterPty, NativePtySystem, PtySize, P
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
@@ -425,12 +425,9 @@ impl ManagedProcessHandle {
 fn kill_child_tree(child: &mut dyn Child) {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let tree_terminated = child.process_id().is_some_and(|pid| {
-            Command::new("taskkill.exe")
+            crate::system_command::background_command("taskkill.exe")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -1891,18 +1888,13 @@ fn start_managed_process_with_pipes(
     spec: ManagedProcessSpec,
     log_file: Option<std::fs::File>,
 ) -> Result<(Sender<Input>, Receiver<Output>, Arc<AtomicU32>, Option<u32>), String> {
-    use std::os::windows::process::CommandExt;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    let mut command = Command::new(&spec.executable);
+    let mut command = crate::system_command::background_command(&spec.executable);
     command
         .args(&spec.args)
         .current_dir(&spec.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
         .env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")
         .env("NO_COLOR", "1")
@@ -2045,12 +2037,9 @@ fn terminate_managed_process_tree(child: &mut std::process::Child) {
         return;
     }
 
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let pid = child.id().to_string();
-    let tree_terminated = Command::new("taskkill.exe")
+    let tree_terminated = crate::system_command::background_command("taskkill.exe")
         .args(["/PID", pid.as_str(), "/T", "/F"])
-        .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

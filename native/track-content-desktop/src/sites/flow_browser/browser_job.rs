@@ -241,8 +241,7 @@ mod tests {
         fs,
         io::ErrorKind,
         os::windows::io::AsRawHandle,
-        os::windows::process::CommandExt,
-        process::{Child, Command, Stdio},
+        process::{Child, Stdio},
         sync::atomic::{AtomicBool, AtomicU64, Ordering},
         thread,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -257,7 +256,6 @@ mod tests {
 
     const TEST_ROLE: &str = "TRACK_CONTENT_BROWSER_JOB_TEST_ROLE";
     const TEST_MARKER: &str = "TRACK_CONTENT_BROWSER_JOB_TEST_MARKER";
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
     const CREATE_SUSPENDED: u32 = 0x00000004;
     static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -272,11 +270,10 @@ mod tests {
                     std::path::PathBuf::from(std::env::var_os(TEST_MARKER).expect("marker path"));
                 let temporary_marker = marker.with_extension("pid.tmp");
                 let executable = std::env::current_exe().expect("test executable");
-                let child = Command::new(executable)
+                let child = crate::system_command::background_command(executable)
                     .args(["--nocapture", "__browser_job_probe"])
                     .env(TEST_ROLE, "leaf")
                     .env(TEST_MARKER, &marker)
-                    .creation_flags(CREATE_NO_WINDOW)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -311,14 +308,16 @@ mod tests {
         let job = BrowserJob::create().expect("create kill-on-close job");
         let executable = std::env::current_exe().expect("test executable");
         let mut root = TestChildGuard(
-            Command::new(executable)
+            crate::system_command::background_command_with_creation_flags(
+                executable,
+                CREATE_SUSPENDED,
+            )
                 .args(["--nocapture", "__browser_job_probe"])
                 .env(TEST_ROLE, "root")
                 .env(TEST_MARKER, &marker)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
                 .spawn()
                 .expect("spawn suspended root probe"),
         );

@@ -2,7 +2,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -435,7 +435,7 @@ impl MotionCacheEntry {
     ) -> Result<(), String> {
         let run_id = uuid::Uuid::new_v4().to_string();
         let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
-        let mut command = Command::new(&self.node);
+        let mut command = crate::system_command::background_command(&self.node);
         command
             .current_dir(&self.distribution_root)
             .arg(&self.runner)
@@ -475,11 +475,6 @@ impl MotionCacheEntry {
             if let Ok(path) = std::env::join_paths(paths) {
                 command.env("PATH", path);
             }
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
         }
         let mut child = command.spawn().map_err(|error| {
             format!(

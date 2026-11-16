@@ -2630,7 +2630,9 @@ impl FlowBrowser {
             };
             let was_restore_pending = session.component.restore_pending();
             session.component.poll()?;
-            let presentation_error = session.component.take_presentation_error();
+            let presentation_error = session
+                .component
+                .take_pending_presentation_error_notification();
             let window = session.component.window;
             let first_view_created = window.is_some() && !session.view_created;
             session.view_created |= window.is_some();

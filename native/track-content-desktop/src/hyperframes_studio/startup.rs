@@ -330,7 +330,7 @@ fn run_hyperframes_cli(
     let existing_path = std::env::var_os("PATH").unwrap_or_default();
     let runtime_path =
         crate::script_bridge::runtime_search_path(runtime_root, Some(existing_path))?;
-    let mut command = std::process::Command::new(node);
+    let mut command = crate::system_command::background_command(node);
     command
         .arg(&cli)
         .args(args)
@@ -347,12 +347,6 @@ fn run_hyperframes_cli(
     if browser.is_file() {
         command.env("HYPERFRAMES_BROWSER_PATH", browser);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-
     let output = command
         .output()
         .map_err(|error| format!("Impossible de démarrer le CLI HyperFrames embarqué : {error}"))?;

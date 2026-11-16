@@ -48,7 +48,7 @@ impl ScriptBridge {
             repository_resources
         };
 
-        let mut command = Command::new(&node);
+        let mut command = crate::system_command::background_command(&node);
         command
             .arg(bridge_script)
             .current_dir(&root)
@@ -63,11 +63,6 @@ impl ScriptBridge {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
         if bundled_node.is_file() {
             let current_path = std::env::var_os("PATH").unwrap_or_default();
             if let Ok(path) = runtime_search_path(&root, Some(current_path)) {
@@ -649,7 +644,7 @@ mod tests {
         std::fs::create_dir_all(root.join("runtime")).unwrap();
         let bundled_ffmpeg = root.join("runtime/ffmpeg.exe");
         std::fs::write(&bundled_ffmpeg, "test").unwrap();
-        let mut command = std::process::Command::new("node.exe");
+        let mut command = crate::system_command::background_command("node.exe");
         apply_bundled_ffmpeg_environment(&mut command, &root);
         for name in [
             "FFMPEG_PATH",
@@ -665,7 +660,7 @@ mod tests {
             );
         }
         let chrome = root.join("runtime/hyperframes/chrome/chrome-headless-shell.exe");
-        let mut command = std::process::Command::new("node.exe");
+        let mut command = crate::system_command::background_command("node.exe");
         command.env("HYPERFRAMES_BROWSER_PATH", &chrome);
         assert_eq!(
             command

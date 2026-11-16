@@ -2442,13 +2442,11 @@ impl TrackContentApp {
         {
             app.shell.settings_feedback = Some(error);
         }
-        let startup_panel_layout_changed = !app.shell.layout_preferences.panel_visible
+        let startup_panel_layout_changed = app.shell.layout_preferences.panel_visible
             || app.shell.layout_preferences.panel_dock != crate::layout::DockPosition::Right;
-        app.shell.layout_preferences.panel_visible = true;
+        app.shell.layout_preferences.panel_visible = false;
         app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
         app.shell.layout_preferences_dirty |= startup_panel_layout_changed;
-        app.workspaces.panel.select(crate::work_panel::Tab::Browser);
-        app.workspaces.panel.set_visible(true);
         match crate::script_bridge::ScriptBridge::start() {
             Ok(bridge) => {
                 app.scripts.bridge = Some(bridge);

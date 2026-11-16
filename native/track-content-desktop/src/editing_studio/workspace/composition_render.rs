@@ -1367,7 +1367,7 @@ fn supervise_render_process(
     commands: Receiver<Value>,
     events: &Sender<RenderWorkerEvent>,
 ) -> Result<RenderWorkerResult, String> {
-    let mut command = Command::new(node);
+    let mut command = crate::system_command::background_command(node);
     command
         .arg(runner)
         .args([
@@ -1427,11 +1427,6 @@ fn supervise_render_process(
     }
     if cancelled.load(Ordering::Acquire) {
         return Err("Rendu annulé.".into());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
     }
     let mut child = command.spawn().map_err(|error| {
         format!("Impossible de démarrer le superviseur Node.js du rendu : {error}")
@@ -1932,7 +1927,7 @@ mod preview_freshness_tests {
         preview_encoded_dimensions, preview_encoded_dimensions_with_limit,
         preview_snapshot_is_current, validate_render_limits,
     };
-    use std::{ffi::OsStr, process::Command};
+    use std::ffi::OsStr;
 
     fn published_render_version() -> super::Version {
         super::Version {
@@ -2225,7 +2220,7 @@ mod preview_freshness_tests {
             end_us: 1_000_000,
             frame_times_us: Vec::new(),
         };
-        let mut command = Command::new("node");
+        let mut command = crate::system_command::background_command("node");
         add_preview_session_env(&mut command, Some(&preview));
 
         assert!(command.get_envs().any(|(key, value)| {

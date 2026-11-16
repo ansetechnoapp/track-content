@@ -1,7 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -174,8 +173,7 @@ pub fn prepare_preview_cancellable(
     std::fs::create_dir_all(&cache_directory)
         .map_err(|error| format!("Impossible de préparer le cache audio temporaire : {error}"))?;
     let destination = cache_directory.join(format!("{}.wav", uuid::Uuid::new_v4()));
-    let mut command = Command::new(ffmpeg);
-    crate::worker::hide_background_console(&mut command);
+    let mut command = crate::system_command::background_command(ffmpeg);
     command
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-i"])
         .arg(source)

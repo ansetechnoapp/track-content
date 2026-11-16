@@ -2541,16 +2541,15 @@ pub fn run_job_under_shared_scheduler(job_id: &str) -> Result<(), String> {
         })?;
     let node = root.join("runtime/node.exe");
     let mut command = if node.is_file() {
-        std::process::Command::new(node)
+        crate::system_command::background_command(node)
     } else if cfg!(debug_assertions) {
-        std::process::Command::new("node")
+        crate::system_command::background_command("node")
     } else {
         return Err(format!(
             "Runtime Desktop incomplet : Node.js embarqué absent de {}.",
             node.display()
         ));
     };
-    crate::worker::hide_background_console(&mut command);
     let output = command
         .arg(root.join("native/track-content-desktop/sites-resource-supervisor.mjs"))
         .arg("--binary")
@@ -5284,7 +5283,9 @@ impl Workspace {
             return;
         }
         self.browser_was_visible = true;
-        self.flow_browser.request_background_start();
+        if !self.open_requested && self.flow_browser.pending_open_url().is_none() {
+            self.flow_browser.request_background_start();
+        }
         self.request_browser_home_if_missing();
     }
 
@@ -5310,6 +5311,17 @@ impl Workspace {
             // replaced with another startup request.
             self.flow_mode = true;
             return;
+        }
+        if let Some(pending_url) = self.flow_browser.pending_open_url().map(str::to_owned) {
+            self.flow_mode = true;
+            if !self.open_requested {
+                self.address = pending_url.clone();
+                self.address_edited = false;
+                self.restore_snapshot_requested = pending_url == BROWSER_HOME_URL
+                    && self.flow_browser.restore_tabs_enabled();
+                self.open_requested = true;
+                return;
+            }
         }
         if self.browser.was_opened
             || !self.flow_browser.pages().is_empty()

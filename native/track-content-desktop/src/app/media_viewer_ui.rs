@@ -3,7 +3,7 @@
 use super::{Duration, Path, PathBuf, RightPanelTab, TrackContentApp, TryRecvError, egui};
 use std::future::Future;
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, mpsc};
@@ -656,7 +656,7 @@ fn probe_video_duration(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<u64, String> {
-    let mut command = Command::new(executable);
+    let mut command = crate::system_command::background_command(executable);
     command
         .args([
             "-v",
@@ -668,11 +668,6 @@ fn probe_video_duration(
         ])
         .arg(path);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
     let output = crate::worker::run_media_command_cancellable(
         &mut command,
         MEDIA_VIEWER_FFPROBE_MAX_STDOUT_BYTES,

@@ -1,5 +1,9 @@
 # Logiciel de production de bureau
 
+### Dock fermé au démarrage et préparation CEF bornée — 16 novembre 2026
+
+Le dock partagé démarre fermé et garde son ancrage droit; l’onglet Browser par défaut reste inactif tant que le dock est fermé. L’ouverture du dock reste explicite; le navigateur CEF démarre à la première entrée visible dans Navigateur/Sites ou sur une commande d’agent explicite. Dans le viewport Flow, seul `Preparing` anime le spinner, pendant cinq secondes maximum; ensuite l’UI affiche un état de délai dépassé avec **Relancer**, sans fermer ni tuer CEF. `Hidden` est un état intentionnel ou une erreur native et ne doit pas animer indéfiniment; l’erreur native est visible. Le polling de session CEF continue à sa cadence existante de 150 ms. Le contrat et les contrôles sont dans [`docs/sites-integration.md`](../../native/track-content-desktop/docs/sites-integration.md#présentation-cef-à-la-demande--16-novembre-2026).
+
 ### Timeline unifiée — Composition SSOT — 15 novembre 2026
 
 Dans le Studio natif, `Composition` est la seule autorité de temps, de durée et de lecture. Les timelines de **Montage vidéo**, **Frame sélectionnée**, **Timeline**, **Audio** et **Visuels du script** affichent les mêmes clips; elles partagent `CompositionEditorState.playhead_us`. Une frame de conception disponible est importée en `ImageClip` sur `track-v1`, avec `ImageClip.design_frame_id` et `scene_id`; `studio_design_frames.clip_id` conserve l’ID inverse. Le stockage de la composition et le miroir SQLite de la frame sont synchronisés dans une transaction. Les durées automatiques répartissent les frames de scène sur les bornes de la narration et s’alignent sur les pauses détectées dans la waveform; dès qu’un utilisateur retouche les durées, l’auto-layout respecte son choix.

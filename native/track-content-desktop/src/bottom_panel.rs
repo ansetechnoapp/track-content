@@ -1,4 +1,3 @@
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -146,8 +145,7 @@ fn read_listening_ports() -> Result<Vec<ListeningPort>, String> {
             executable.display()
         ));
     }
-    let mut command = Command::new(executable);
-    crate::worker::hide_background_console(&mut command);
+    let mut command = crate::system_command::background_command(executable);
     let output = command
         .args(["-ano"])
         .output()

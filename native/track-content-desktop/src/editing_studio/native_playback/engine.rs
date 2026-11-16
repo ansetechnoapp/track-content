@@ -4,7 +4,7 @@ use std::{
     hash::{Hash, Hasher},
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -723,7 +723,7 @@ impl NativePlaybackEngine {
             thread::Builder::new()
                 .name("studio-motion-cache-frame-capture".into())
                 .spawn(move || {
-                    let result = Command::new(&ffmpeg)
+                    let result = crate::system_command::background_command(&ffmpeg)
                         .arg("-hide_banner")
                         .arg("-loglevel")
                         .arg("error")
@@ -795,7 +795,7 @@ impl NativePlaybackEngine {
                         );
                     };
                     if let Some(source_time_us) = source_time_us {
-                        let output = Command::new(&ffmpeg)
+                        let output = crate::system_command::background_command(&ffmpeg)
                             .arg("-hide_banner")
                             .arg("-loglevel")
                             .arg("error")
@@ -1855,7 +1855,7 @@ fn decode_audio_samples(
         return Err("Le segment audio dépasse la limite mémoire du lecteur.".to_owned());
     }
     let map = if optional_audio { "0:a:0?" } else { "0:a:0" };
-    let mut child = Command::new(ffmpeg)
+    let mut child = crate::system_command::background_command(ffmpeg)
         .arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")

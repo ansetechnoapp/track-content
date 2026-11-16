@@ -87,7 +87,7 @@ check('GUI-subsystem executable keeps compact CLI error JSON and exit code 2',
   cliContract.status === 2 && !cliContract.stdout.trim()
     && cliError?.schema_version === 1 && cliError?.ok === false,
   { status: cliContract.status, stdout: cliContract.stdout, stderr: cliContract.stderr, error: cliContract.error?.message });
-let failure, probe, probeClosed, releaseProbe, application, applicationClosed, releaseApplication, releaseLauncher, applicationPid, sessionId, server;
+let failure, probe, probeClosed, releaseProbe, application, applicationClosed, applicationExited, releaseApplication, releaseLauncher, applicationPid, sessionId, server;
 let probeError = '', applicationError = '';
 const deadline = Date.now() + 570_000;
 
@@ -380,6 +380,7 @@ async function launch() {
     application = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
       { env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: root });
     applicationClosed = once(application, 'close');
+    applicationExited = once(application, 'exit');
     let launcherOutput = '';
     application.stdout.setEncoding('utf8');
     application.stdout.on('data', (chunk) => { launcherOutput = (launcherOutput + chunk).slice(-4000); });
@@ -392,6 +393,7 @@ async function launch() {
   } else {
     application = spawn(executable, [], { env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: root });
     applicationClosed = once(application, 'close');
+    applicationExited = once(application, 'exit');
     applicationPid = application.pid;
     application.stdout.resume();
     releaseApplication = await registerResourceProcess(applicationPid);
@@ -414,13 +416,13 @@ async function closeNormally(context = 'normal operation') {
   await probeCommand('close');
   const closeDeadline = Date.now() + 30_000;
   const remainingCloseTime = () => Math.max(0, closeDeadline - Date.now());
-  const result = await Promise.race([applicationClosed, delay(remainingCloseTime()).then(() => undefined)]);
+  const result = await Promise.race([applicationExited, delay(remainingCloseTime()).then(() => undefined)]);
   if (!result) report.failed_close_state = await state().catch((error) => ({ error: error.message }));
-  check(`fixture closes normally after WM_CLOSE (${context})`, Array.isArray(result) && result[0] === 0, result);
+  check(`fixture process exits normally after WM_CLOSE (${context})`, Array.isArray(result) && result[0] === 0, result);
   await releaseApplication(); releaseApplication = undefined;
   if (releaseLauncher) { await releaseLauncher(); releaseLauncher = undefined; }
   applicationPid = undefined;
-  application = undefined; sessionId = undefined;
+  application = undefined; applicationExited = undefined; sessionId = undefined;
   const shutdown = await until('all closed fixture browser processes exit', async () => {
     const remaining = (await probeCommand('snapshot')).processes.filter((entry) => entry.alive);
     return remaining.length === 0 ? { remaining } : undefined;
@@ -534,9 +536,10 @@ try {
         const initialState = await state();
         const startupRuntime = initialState.browser_profiles.runtime;
         const startupSnapshot = await probeCommand('snapshot');
-        check('Desktop launch does not start Sites CEF before an explicit browser request',
+        check('Desktop launch keeps the right dock closed and Sites CEF stopped',
           initialState.screen === 'editing-studio' && initialState.studio.main_view === 'montage_video'
-            && initialState.panel.tab === 'browser' && !startupRuntime.background_requested
+            && initialState.panel.tab === 'browser' && initialState.panel.visible === false
+            && !startupRuntime.background_requested
             && !startupRuntime.process_alive && !startupRuntime.view_created
             && !startupRuntime.process_id
             && cefProcessesForRoot(startupSnapshot, applicationPid).length === 0,
@@ -563,9 +566,9 @@ try {
         // CEF must recover from losing its owner by itself.
         check('parent fault uses the fixture ChildProcess', !shortcut && application.pid === lostPid);
         application.kill();
-        await applicationClosed;
+        await applicationExited;
         await releaseApplication(); releaseApplication = undefined;
-        application = undefined; sessionId = undefined; applicationPid = undefined;
+        application = undefined; applicationExited = undefined; sessionId = undefined; applicationPid = undefined;
         const restartAt = Date.now();
         // Relaunch immediately, including the race where the previous helper
         // is still closing and its persistent profile has not been released.
@@ -738,10 +741,10 @@ try {
       const startupCloseState = await state();
       const startupCloseRuntime = startupCloseState.browser_profiles.runtime;
       const startupCloseSnapshot = await probeCommand('snapshot');
-      check('startup-close fixture remains CEF-free until an explicit browser request',
+      check('startup-close fixture keeps the right dock closed and CEF stopped',
         startupCloseState.screen === 'editing-studio'
           && startupCloseState.studio.main_view === 'montage_video'
-          && startupCloseState.panel.tab === 'browser'
+          && startupCloseState.panel.tab === 'browser' && startupCloseState.panel.visible === false
           && !startupCloseRuntime.background_requested && !startupCloseRuntime.process_alive
           && !startupCloseRuntime.view_created && !startupCloseRuntime.process_id
           && cefProcessesForRoot(startupCloseSnapshot, applicationPid).length === 0,
@@ -758,8 +761,9 @@ try {
       const startupState = await state();
       const startupRuntime = startupState.browser_profiles.runtime;
       const startupSnapshot = await probeCommand('snapshot');
-      check('relaunch also keeps Sites CEF stopped on the non-browser workspace',
-        startupState.screen === 'home' && startupState.panel.tab === 'agents'
+      check('relaunch also keeps the right dock closed and Sites CEF stopped',
+        startupState.screen === 'home' && startupState.panel.tab === 'home'
+          && startupState.panel.visible === false
           && !startupRuntime.background_requested && !startupRuntime.process_alive
           && !startupRuntime.view_created && !startupRuntime.process_id
           && cefProcessesForRoot(startupSnapshot, applicationPid).length === 0,
@@ -815,9 +819,25 @@ try {
       }, 90_000);
       const firstExplicitBrowserSnapshot = await probeCommand('snapshot');
       const runtimeRoot = (await state()).browser_profiles.runtime.runtime_identity?.root?.replace(/^\\\\\?\\/, '');
-      check('published Desktop loads the immutable runtime from its own bundle',
+      const executableDirectory = path.dirname(executable);
+      const hasPublishedBundle = await stat(path.join(executableDirectory, 'bundle.json'))
+        .then(() => true, () => false);
+      let expectedRuntimeRoot = path.join(executableDirectory, 'runtime/cef/154.0.34');
+      if (!hasPublishedBundle) {
+        for (let ancestor = executableDirectory; ; ancestor = path.dirname(ancestor)) {
+          const sourceRuntime = path.join(ancestor, 'browser-runtime/Cargo.toml');
+          if (await stat(sourceRuntime).then(() => true, () => false)) {
+            expectedRuntimeRoot = path.join(ancestor, 'runtime/cef/154.0.34');
+            break;
+          }
+          if (path.dirname(ancestor) === ancestor) break;
+        }
+      }
+      check(hasPublishedBundle
+        ? 'published Desktop loads the immutable runtime from its own bundle'
+        : 'development Desktop loads the source CEF runtime',
         runtimeRoot && path.resolve(runtimeRoot).toLowerCase()
-          === path.join(path.dirname(executable), 'runtime/cef/154.0.34').toLowerCase(),
+          === path.resolve(expectedRuntimeRoot).toLowerCase(),
         (await state()).browser_profiles.runtime.runtime_identity);
       report.explicit_browser_start = {
         process_id: (await state()).browser_profiles.runtime.process_id,

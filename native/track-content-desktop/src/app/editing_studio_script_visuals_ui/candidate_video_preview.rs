@@ -581,7 +581,7 @@ fn ffmpeg_command(
         "fps={MAX_FPS},scale={}:{}:force_original_aspect_ratio=decrease:flags=bicubic,pad={}:{}:(ow-iw)/2:(oh-ih)/2,format=rgba",
         dimensions.0, dimensions.1, dimensions.0, dimensions.1
     );
-    let mut command = Command::new(executable);
+    let mut command = crate::system_command::background_command(executable);
     command.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
     if playback {
         command.arg("-re");

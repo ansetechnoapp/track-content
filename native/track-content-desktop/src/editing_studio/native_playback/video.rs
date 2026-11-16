@@ -2,7 +2,7 @@ use std::{
     collections::VecDeque,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -215,7 +215,7 @@ fn run_decoder_attempt(
     child_slot: &Mutex<Option<Child>>,
     ring: &VideoTrackRingBuffer,
 ) -> DecodeAttempt {
-    let mut command = Command::new(&request.ffmpeg);
+    let mut command = crate::system_command::background_command(&request.ffmpeg);
     command.arg("-hide_banner").arg("-loglevel").arg("error");
     if hardware_decode {
         command.arg("-hwaccel").arg("d3d11va");

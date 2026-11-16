@@ -1,7 +1,7 @@
 use std::{
     io::{Read, Write},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -626,7 +626,7 @@ fn capture_audio_input(
     if stop_rx.try_recv().is_ok() {
         return Ok(CaptureResult::Cancelled);
     }
-    let mut command = Command::new(ffmpeg);
+    let mut command = crate::system_command::background_command(ffmpeg);
     command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-y"]);
     let label = match input {
         #[cfg(windows)]
@@ -648,7 +648,6 @@ fn capture_audio_input(
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("Impossible d’ouvrir la source audio « {label} » : {error}"))?;
@@ -736,12 +735,11 @@ fn run_hidden_command_cancellable<const N: usize>(
     args: [&str; N],
     cancelled: &AtomicBool,
 ) -> Result<std::process::Output, String> {
-    let mut command = Command::new(executable);
+    let mut command = crate::system_command::background_command(executable);
     command
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    hide_console(&mut command);
     crate::worker::run_media_command_cancellable(
         &mut command,
         8 * 1024,
@@ -764,17 +762,6 @@ fn read_child_stderr(child: &mut Child) -> String {
     let mut output = String::new();
     let _ = stderr.read_to_string(&mut output);
     output.lines().last().unwrap_or_default().trim().to_owned()
-}
-
-fn hide_console(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
 }
 
 fn audio_device_names(stderr: &str) -> Vec<String> {

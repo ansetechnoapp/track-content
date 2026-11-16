@@ -1,5 +1,28 @@
-//! Recovery of a hidden native acknowledgement while the viewport is requested.
-use std::time::Duration;
+//! Presentation recovery and the visible preparation deadline for the CEF viewport.
+use std::time::{Duration, Instant};
+
+pub(super) const PREPARING_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(super) fn preparing_time_remaining(
+    started_at: Option<Instant>,
+    now: Instant,
+) -> Option<Duration> {
+    started_at.map(|started_at| {
+        PREPARING_TIMEOUT.saturating_sub(now.saturating_duration_since(started_at))
+    })
+}
+
+pub(super) fn next_error_notification<'a>(
+    error: Option<&'a str>,
+    reported: &mut bool,
+) -> Option<&'a str> {
+    if error.is_some() && !*reported {
+        *reported = true;
+        error
+    } else {
+        None
+    }
+}
 
 pub(super) fn should_reassert(
     requested_visible: bool,
@@ -21,6 +44,39 @@ pub(super) fn should_reassert(
 mod tests {
     use super::*;
     const READY: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn preparing_indicator_has_a_five_second_deadline() {
+        let started_at = Instant::now();
+
+        assert_eq!(
+            preparing_time_remaining(Some(started_at), started_at + Duration::from_secs(4)),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            preparing_time_remaining(Some(started_at), started_at + PREPARING_TIMEOUT),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(preparing_time_remaining(None, started_at), None);
+    }
+
+    #[test]
+    fn presentation_error_notification_is_one_shot_and_leaves_the_error_available() {
+        let error = Some("native presentation failed".to_owned());
+        let mut reported = false;
+
+        assert_eq!(
+            next_error_notification(error.as_deref(), &mut reported),
+            Some("native presentation failed")
+        );
+        assert!(reported);
+        assert_eq!(next_error_notification(error.as_deref(), &mut reported), None);
+        assert_eq!(error.as_deref(), Some("native presentation failed"));
+
+        reported = false;
+        assert_eq!(next_error_notification(None, &mut reported), None);
+        assert!(!reported);
+    }
 
     #[test]
     fn hidden_acknowledgement_of_a_visible_viewport_is_reasserted() {

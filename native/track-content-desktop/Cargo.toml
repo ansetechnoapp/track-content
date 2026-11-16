@@ -55,6 +55,7 @@ libc = "=0.2.189"
 
 [dev-dependencies]
 jsonschema = { version = "=0.58.6", default-features = false }
+syn = { version = "=2.0.119", features = ["full", "visit"] }
 
 [profile.dev.package.sha2]
 # Agent-update builds verify the large CEF DLL at startup. Keep the integrity

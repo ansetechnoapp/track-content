@@ -1,6 +1,4 @@
 //! Runtime paths and local endpoints that vary by Git worktree.
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -16,8 +14,6 @@ const PORT_KEYS: [&str; 4] = [
 const DEFAULT_DESKTOP_RELATIVE: &str = ".track-content/TrackContent/Desktop";
 const HYPERFRAMES_PORT_FIRST: u32 = 13002;
 const HYPERFRAMES_PORT_LAST: u32 = 23001;
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[derive(Clone)]
 struct CheckoutContext {
@@ -69,10 +65,7 @@ fn checkout_context() -> Result<CheckoutContext, String> {
 }
 
 fn git_command() -> Command {
-    let mut command = Command::new("git");
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
-    command
+    crate::system_command::background_command("git")
 }
 
 fn read_checkout_context() -> Result<CheckoutContext, String> {

@@ -270,34 +270,111 @@ fn retry_downloads_button(ui: &mut egui::Ui, browser_screen_toolbar: bool) -> bo
 }
 
 impl FlowBrowser {
-    pub fn browser_presentation_ui(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+    pub fn browser_presentation_ui(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(
             rect,
             egui::CornerRadius::ZERO,
             egui::Color32::from_rgb(20, 20, 22),
         );
-        if self.presentation_phase() == PresentationPhase::Visible {
+        let phase = self.presentation_phase();
+        if phase == PresentationPhase::Visible {
             return;
         }
-        let spinner_rect = egui::Rect::from_center_size(
-            rect.center() - egui::vec2(0.0, 12.0),
-            egui::vec2(24.0, 24.0),
-        );
-        ui.put(
-            spinner_rect,
-            egui::Spinner::new()
-                .size(22.0)
-                .color(egui::Color32::from_rgb(126, 187, 255)),
-        );
+        if phase == PresentationPhase::Preparing {
+            let remaining = self
+                .presentation_preparing_time_remaining()
+                .unwrap_or(Duration::ZERO);
+            if !remaining.is_zero() {
+                let spinner_rect = egui::Rect::from_center_size(
+                    rect.center() - egui::vec2(0.0, 12.0),
+                    egui::vec2(24.0, 24.0),
+                );
+                ui.put(
+                    spinner_rect,
+                    egui::Spinner::new()
+                        .size(22.0)
+                        .color(egui::Color32::from_rgb(126, 187, 255)),
+                );
+                painter.text(
+                    egui::pos2(rect.center().x, spinner_rect.bottom() + 12.0),
+                    egui::Align2::CENTER_TOP,
+                    "Initialisation du navigateur…",
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::from_rgb(222, 222, 226),
+                );
+                ui.ctx().request_repaint_after(remaining.min(Duration::from_millis(80)));
+                return;
+            }
+
+            if Self::presentation_fallback_ui(
+                ui,
+                rect,
+                "Le navigateur met du temps à démarrer.",
+                None,
+            ) {
+                if let Err(error) = self.retry_presentation() {
+                    self.set_error_feedback(error);
+                }
+            }
+            return;
+        }
+
+        if let Some(error) = self.presentation_error() {
+            let error = error.to_owned();
+            if Self::presentation_fallback_ui(
+                ui,
+                rect,
+                "Le navigateur n’a pas pu s’afficher.",
+                Some(&error),
+            ) {
+                if let Err(error) = self.retry_presentation() {
+                    self.set_error_feedback(error);
+                }
+            }
+        } else if self.presentation_start_in_progress() {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Démarrage du navigateur…",
+                egui::FontId::proportional(14.0),
+                egui::Color32::from_rgb(222, 222, 226),
+            );
+        }
+    }
+
+    fn presentation_fallback_ui(
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        title: &str,
+        detail: Option<&str>,
+    ) -> bool {
+        let painter = ui.painter_at(rect);
+        let title_y = if detail.is_some() {
+            rect.center().y - 31.0
+        } else {
+            rect.center().y - 14.0
+        };
         painter.text(
-            egui::pos2(rect.center().x, spinner_rect.bottom() + 12.0),
-            egui::Align2::CENTER_TOP,
-            "Initialisation du navigateur…",
+            egui::pos2(rect.center().x, title_y),
+            egui::Align2::CENTER_CENTER,
+            title,
             egui::FontId::proportional(14.0),
             egui::Color32::from_rgb(222, 222, 226),
         );
-        ui.ctx().request_repaint_after(Duration::from_millis(80));
+        if let Some(detail) = detail {
+            let detail_rect = egui::Rect::from_center_size(
+                egui::pos2(rect.center().x, rect.center().y + 1.0),
+                egui::vec2((rect.width() - 48.0).max(160.0), 38.0),
+            );
+            ui.put(detail_rect, egui::Label::new(detail).wrap());
+        }
+        let button_y = if detail.is_some() { 39.0 } else { 24.0 };
+        let button_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.center().y + button_y),
+            egui::vec2(112.0, 28.0),
+        );
+        ui.put(button_rect, egui::Button::new("Relancer")).clicked()
     }
 
     #[cfg(feature = "gui-diagnostics")]

@@ -308,6 +308,11 @@ fn display_inner(
             PresentationPhase::Preparing,
         )?;
         ShowWindow(viewport, SW_HIDE);
+        // Hide Chrome's own WS_VISIBLE state as well. A hidden viewport
+        // ancestor prevents pixels from reaching the Desktop, but the child
+        // HWND can still report visible while Chromium is loading. The guard
+        // keeps later Chrome show requests blocked until the Visible phase.
+        ShowWindow(chrome, SW_HIDE);
         let _ = native_metrics::get(chrome);
         if requested_phase == PresentationPhase::Visible && native_metrics::timed_out(chrome) {
             return Err("Les dimensions des commandes natives CEF n’ont pas été mesurées dans les 10 secondes; la surface reste masquée.".into());

@@ -40,6 +40,7 @@ mod shell_icons;
 mod sites;
 mod speech;
 mod storage;
+pub(crate) mod system_command;
 mod terminal;
 mod tool_catalog;
 mod tools_web_workspace;
@@ -175,9 +176,8 @@ mod error_contract_tests {
 
 #[cfg(windows)]
 fn resume_enabled_visual_variation_watchers() {
-    use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     let active = match storage::Database::open()
         .and_then(|database| database.has_enabled_visual_variation_watchers())
@@ -217,7 +217,7 @@ fn resume_enabled_visual_variation_watchers() {
     let node = install_root.join("native/track-content-desktop/runtime/node.exe");
     let runner = install_root.join("tools/capcut-visual-variation-native-runner.mjs");
     let data_root = local_app_data.join("TrackContent").join("Desktop");
-    let mut command = Command::new(node);
+    let mut command = crate::system_command::background_command(node);
     command
         .arg(runner)
         .args(["--action", "watch-resume"])
@@ -234,8 +234,7 @@ fn resume_enabled_visual_variation_watchers() {
         .env_remove("TRACK_AGENT_DESKTOP_APPROVAL_ID")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(0x08000000);
+        .stderr(Stdio::null());
     if let Err(error) = command.spawn() {
         eprintln!("Impossible de relancer le service de watcher visuel : {error}");
     }
