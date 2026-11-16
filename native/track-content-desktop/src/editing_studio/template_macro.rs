@@ -132,10 +132,10 @@ fn apply_template_inner(
                 .tracks
                 .iter()
                 .find(|track| track.track_id == track_id)
-                .is_some_and(|track| track.locked || !track.visible)
+                .is_some_and(|track| track.locked)
         {
             return Err(format!(
-                "La piste du rôle « {} » est verrouillée ou masquée.",
+                "La piste du rôle « {} » est verrouillée.",
                 track_recipe.name
             ));
         }
@@ -865,6 +865,20 @@ fn build_box_style(
         Some(key) => Some(resolve_color(Some(key), None, parameters, "#FFFFFF")?),
         None => style.border_color_hex.clone(),
     };
+    let procedural_flag_pattern = match style.procedural_flag_pattern_parameter.as_deref() {
+        Some(key) => {
+            let pattern = parameters
+                .get(key)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("Le paramètre de drapeau « {key} » est absent ou invalide."))?;
+            match pattern {
+                "none" => None,
+                "ghana" | "senegal" | "nigeria" => Some(pattern.to_owned()),
+                _ => return Err(format!("Le motif de drapeau « {pattern} » n’est pas pris en charge.")),
+            }
+        }
+        None => None,
+    };
     Ok(TextClipBoxStyle {
         width_percent: style.width_percent,
         height_percent: style.height_percent,
@@ -874,7 +888,7 @@ fn build_box_style(
         corner_radius_px: style.corner_radius_px,
         padding_x_px: style.padding_x_px,
         padding_y_px: style.padding_y_px,
-        procedural_flag_pattern: None,
+        procedural_flag_pattern,
     })
 }
 
@@ -1028,7 +1042,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(composition.quiz_clips.len(), 0);
-        assert_eq!(composition.text_clips.len(), 11);
+        assert_eq!(composition.text_clips.len(), 15);
         assert_eq!(instance.member_clip_ids.len(), composition.text_clips.len());
         assert_eq!(composition.linked_clip_groups.len(), 1);
         assert_eq!(
@@ -1048,17 +1062,17 @@ mod tests {
             .iter()
             .find(|clip| clip.clip_id == instance.role_clip_ids["clue_frame"][0])
             .unwrap();
-        assert_eq!((clue_frame.x_percent, clue_frame.y_percent), (50.0, 33.0));
+        assert_eq!((clue_frame.x_percent, clue_frame.y_percent), (50.0, 38.0));
         assert_eq!(
             clue_frame.box_style.as_ref().unwrap().width_percent,
-            Some(76.0)
+            Some(80.0)
         );
         let first_option = composition
             .text_clips
             .iter()
             .find(|clip| clip.clip_id == instance.role_clip_ids["option_text"][0])
             .unwrap();
-        assert_eq!((first_option.x_percent, first_option.y_percent), (50.0, 51.0));
+        assert_eq!((first_option.x_percent, first_option.y_percent), (50.0, 48.0));
         composition.validate().unwrap();
     }
 
@@ -1192,8 +1206,8 @@ mod tests {
                 .iter()
                 .any(|clip| clip.clip_id == "template-test-split-suffix")
         );
-        assert_eq!(updated.member_clip_ids.len(), 11);
-        assert_eq!(composition.linked_clip_groups[0].len(), 11);
+        assert_eq!(updated.member_clip_ids.len(), 15);
+        assert_eq!(composition.linked_clip_groups[0].len(), 15);
         composition.validate().unwrap();
     }
 
@@ -1260,17 +1274,17 @@ mod tests {
                 .unwrap()
         };
         let clue_frame = clip_for_role("clue_frame");
-        assert_eq!(clue_frame.x_percent, 26.0);
-        assert_eq!(clue_frame.y_percent, 50.0);
+        assert_eq!(clue_frame.x_percent, 25.0);
+        assert_eq!(clue_frame.y_percent, 51.0);
         let clue_box = clue_frame.box_style.as_ref().unwrap();
         assert_eq!(clue_box.width_percent, Some(40.0));
-        assert_eq!(clue_box.height_percent, Some(60.0));
+        assert_eq!(clue_box.height_percent, Some(58.0));
         assert_eq!(clue_box.background_color_hex, None);
         assert_eq!(clue_box.border_color_hex.as_deref(), Some("#F8C84E"));
 
         let question = clip_for_role("question_text");
-        assert_eq!(question.x_percent, 74.0);
-        assert_eq!(question.y_percent, 24.0);
+        assert_eq!(question.x_percent, 73.0);
+        assert_eq!(question.y_percent, 23.0);
         assert_eq!(question.font_size_px, 36.0);
         assert_eq!(question.color_hex, "#F7FBFF");
         assert_eq!(question.alignment, crate::editing_studio::TextAlignment::Left);
@@ -1280,15 +1294,15 @@ mod tests {
             .iter()
             .find(|treatment| treatment.clip_id == question.clip_id)
             .unwrap();
-        assert!((treatment.line_height - 42.0 / 36.0).abs() < 0.0001);
+        assert!((treatment.line_height - 1.08).abs() < 0.0001);
         assert_eq!(treatment.max_width_percent, 44.0);
 
         let first_option = clip_for_role("option_text");
-        assert_eq!(first_option.x_percent, 74.0);
-        assert_eq!(first_option.y_percent, 38.0);
+        assert_eq!(first_option.x_percent, 73.0);
+        assert_eq!(first_option.y_percent, 40.0);
         assert_eq!(first_option.alignment, crate::editing_studio::TextAlignment::Left);
         let option_box = first_option.box_style.as_ref().unwrap();
-        assert_eq!(option_box.width_percent, Some(44.0));
+        assert_eq!(option_box.width_percent, Some(43.0));
         assert_eq!(option_box.height_percent, Some(8.0));
         let option_treatment = composition
             .text_audio
@@ -1296,15 +1310,15 @@ mod tests {
             .iter()
             .find(|treatment| treatment.clip_id == first_option.clip_id)
             .unwrap();
-        assert_eq!(option_treatment.max_width_percent, 44.0);
+        assert_eq!(option_treatment.max_width_percent, 43.0);
         assert!((option_treatment.line_height - 1.08).abs() < 0.0001);
 
         let explanation = clip_for_role("explanation_text");
-        assert_eq!(explanation.x_percent, 74.0);
-        assert_eq!(explanation.y_percent, 86.0);
+        assert_eq!(explanation.x_percent, 73.0);
+        assert_eq!(explanation.y_percent, 91.0);
         assert_eq!(
             explanation.box_style.as_ref().unwrap().height_percent,
-            Some(12.0)
+            Some(10.0)
         );
 
         let clue_media_id = &instance.role_clip_ids["clue_media"][0];
@@ -1316,12 +1330,12 @@ mod tests {
         assert!(composition.keyframes.iter().any(|keyframe| {
             keyframe.clip_id == clue_media.clip_id
                 && keyframe.property == AnimationProperty::PositionX
-                && (keyframe.value + 460.8).abs() < 0.001
+                && (keyframe.value + 480.0).abs() < 0.001
         }));
         assert!(composition.keyframes.iter().any(|keyframe| {
             keyframe.clip_id == clue_media.clip_id
                 && keyframe.property == AnimationProperty::ScaleX
-                && (keyframe.value - 0.4).abs() < 0.001
+                && (keyframe.value - 0.36).abs() < 0.001
         }));
         let landscape_keyframe_count = composition
             .keyframes
@@ -1371,7 +1385,7 @@ mod tests {
             .find(|treatment| treatment.clip_id == portrait_question.clip_id)
             .unwrap();
         assert!((portrait_question_treatment.line_height - 1.08).abs() < 0.0001);
-        assert_eq!(portrait_question_treatment.max_width_percent, 84.0);
+        assert_eq!(portrait_question_treatment.max_width_percent, 88.0);
         assert_eq!(
             composition
                 .keyframes
@@ -1403,11 +1417,11 @@ mod tests {
         }));
         assert!(portrait_image_keyframes.iter().any(|keyframe| {
             keyframe.property == AnimationProperty::PositionY
-                && (keyframe.value + 326.4).abs() < 0.001
+                && (keyframe.value + 230.4).abs() < 0.001
         }));
         assert!(portrait_image_keyframes.iter().any(|keyframe| {
             keyframe.property == AnimationProperty::ScaleX
-                && (keyframe.value - 0.7585185).abs() < 0.001
+                && (keyframe.value - 0.76).abs() < 0.001
         }));
         assert!(portrait_instance.tracks_generated_keyframes);
         assert_eq!(

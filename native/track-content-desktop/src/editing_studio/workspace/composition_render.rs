@@ -17,6 +17,10 @@ use serde_json::{Value, json};
 use super::Workspace;
 use crate::editing_studio::{Composition, CompositionRenderEngine, Version};
 
+const MAX_RENDER_SECONDS: f64 = 3_600.0;
+const MAX_RENDER_FRAMES: u128 = 216_000;
+const MAX_RENDER_BYTES: f64 = 24.0 * 1024.0 * 1024.0 * 1024.0;
+
 pub struct CompositionRenderState {
     pub status: Option<CompositionRenderStatus>,
     // A worker may still be cancelling after the active project changes.
@@ -1807,8 +1811,8 @@ fn validate_render_limits(composition: &Composition, is_preview: bool) -> Result
     let numerator = duration_us * u128::from(fps_num);
     let frame_count = numerator.div_ceil(denominator);
     let duration_seconds = frame_count as f64 * f64::from(fps_den) / f64::from(fps_num);
-    if frame_count == 0 || frame_count > 36_000 || duration_seconds > 600.0 {
-        return Err("La durée du rendu doit être comprise entre une image et 10 minutes.".into());
+    if frame_count == 0 || frame_count > MAX_RENDER_FRAMES || duration_seconds > MAX_RENDER_SECONDS {
+        return Err("La durée du rendu doit être comprise entre une image et 60 minutes.".into());
     }
 
     let (encoded_width, encoded_height) = if is_preview {
@@ -1827,8 +1831,8 @@ fn validate_render_limits(composition: &Composition, is_preview: bool) -> Result
     let estimated_video_bytes =
         f64::from(encoded_width) * f64::from(encoded_height) * fps * 0.24 * duration_seconds / 8.0
             * 1.25;
-    if !estimated_video_bytes.is_finite() || estimated_video_bytes > 0.8 * 1024_f64.powi(3) {
-        return Err("Le flux H.264 temporaire estimé dépasserait la limite de 1 Gio. Réduis la résolution ou la durée du montage.".into());
+    if !estimated_video_bytes.is_finite() || estimated_video_bytes > MAX_RENDER_BYTES * 0.8 {
+        return Err("Le flux H.264 temporaire estimé dépasserait la limite de 24 Gio. Réduis la résolution ou la durée du montage.".into());
     }
 
     let mut video_clips = composition.video_clips.iter().collect::<Vec<_>>();
@@ -2101,6 +2105,31 @@ mod preview_freshness_tests {
                 .unwrap_err()
                 .contains("360")
         );
+    }
+
+    #[test]
+    fn render_limits_accept_a_one_hour_1080p_60_fps_composition() {
+        let mut composition = Composition::blank("project", "Une heure");
+        composition.width = 1920;
+        composition.height = 1080;
+        composition.fps_num = 60;
+        composition.fps_den = 1;
+        composition.text_clips.push(crate::editing_studio::TextClip {
+            clip_id: "hour-long-title".into(),
+            track_id: crate::editing_studio::composition::DEFAULT_TRACK_ID.into(),
+            start_us: 0,
+            duration_us: 3_600_000_000,
+            text: "Rendu documentaire".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: crate::editing_studio::TextAlignment::Center,
+            bold: true,
+            box_style: None,
+        });
+
+        assert!(validate_render_limits(&composition, false).is_ok());
     }
 
     #[test]

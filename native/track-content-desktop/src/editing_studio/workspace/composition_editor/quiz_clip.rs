@@ -12,13 +12,13 @@ impl CompositionEditorState {
             self.reject_read_only_edit();
             return false;
         }
-        if !crate::quiz_video::TEMPLATES
-            .iter()
-            .any(|template| template.id == template_id)
-        {
-            self.error = Some("Le template quiz demandé n’existe plus.".into());
-            return false;
-        }
+        let manifest = match crate::editing_studio::find_manifest(template_id) {
+            Ok(manifest) if manifest.category == "quiz" => manifest,
+            _ => {
+                self.error = Some("Le template quiz demandé n’existe plus.".into());
+                return false;
+            }
+        };
         let Some(mut candidate) = self.active.clone() else {
             return false;
         };
@@ -30,48 +30,46 @@ impl CompositionEditorState {
                 Some("Les templates Quiz nécessitent un format exact 9:16 ou 16:9.".into());
             return false;
         }
-        let creates_track = target_track_id.is_none();
-        if creates_track && candidate.tracks.len() >= crate::editing_studio::MAX_COMPOSITION_TRACKS
-        {
-            self.error = Some("La composition a atteint sa limite de 32 pistes.".into());
-            return false;
-        }
-        let track_id = if let Some(track_id) = target_track_id {
+        if let Some(track_id) = target_track_id {
             if candidate.track_index(track_id).is_none() {
                 self.error = Some("La piste ciblée n’existe plus dans ce montage.".into());
                 return false;
             }
-            track_id.to_owned()
-        } else if let Some(track_id) = candidate.add_track() {
-            track_id
-        } else {
-            self.error = Some("La composition a atteint sa limite de 32 pistes.".into());
-            return false;
-        };
-        if candidate.track_is_locked(&track_id) {
-            self.error = Some("La piste de destination est verrouillée.".into());
-            return false;
+            if candidate.track_is_locked(track_id) {
+                self.error = Some("La piste de destination est verrouillée.".into());
+                return false;
+            }
         }
 
-        let duration_seconds = duration_seconds.clamp(
-            crate::quiz_video::MIN_DURATION_SECONDS,
-            crate::quiz_video::MAX_DURATION_SECONDS,
-        );
+        let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
+        let duration_seconds = duration_seconds.clamp(minimum_duration, maximum_duration);
         let Some((snapped_start_us, duration_us)) =
-            self.preview_quiz_template_drop(target_track_id, requested_start_us, duration_seconds)
+            self.preview_quiz_template_drop(
+                template_id,
+                target_track_id,
+                requested_start_us,
+                duration_seconds,
+            )
         else {
             self.error =
                 Some("Aucun intervalle libre ne peut accueillir ce quiz à cette position.".into());
             return false;
         };
-        let mut draft = crate::quiz_video::Draft::default();
-        draft.set_template(template_id);
-        draft.duration_seconds = duration_seconds;
-        let clip_id = uuid::Uuid::new_v4().to_string();
-        let mut clip = QuizClip::from_draft(clip_id.clone(), track_id.clone(), 0, draft);
-        clip.duration_us = duration_us;
-        clip.start_us = snapped_start_us;
-        candidate.quiz_clips.push(clip);
+        let mut parameters = serde_json::Map::new();
+        parameters.insert("durationSeconds".into(), serde_json::json!(duration_us / 1_000_000));
+        let instance = match crate::editing_studio::apply_template(
+            &mut candidate,
+            template_id,
+            snapped_start_us,
+            &parameters,
+            None,
+        ) {
+            Ok(instance) => instance,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
         if let Err(error) = candidate.validate() {
             self.error = Some(error);
             return false;
@@ -79,22 +77,24 @@ impl CompositionEditorState {
 
         self.snapshot_undo();
         self.active = Some(candidate);
-        self.selected_track_id = Some(track_id.clone());
-        self.selected_clip_id = Some(clip_id.clone());
+        let selected_clip_id = instance.master_clip_id.clone();
+        self.selected_track_id = self.active.as_ref().and_then(|composition| {
+            composition
+                .clip_timing_on_track(&selected_clip_id)
+                .map(|(_, _, track_id)| track_id.to_owned())
+        });
+        self.selected_clip_id = Some(selected_clip_id.clone());
         self.selected_clip_ids.clear();
-        self.selected_clip_ids.insert(clip_id);
+        self.selected_clip_ids.insert(selected_clip_id);
         self.set_playhead_us(snapped_start_us);
         self.mark_changed();
-        self.notice = Some(if creates_track {
-            "Piste créée et template quiz ajouté à la position du dépôt.".into()
-        } else {
-            "Template quiz ajouté à la timeline.".into()
-        });
+        self.notice = Some("Gabarit Quiz ajouté en calques natifs à la position du dépôt.".into());
         true
     }
 
     pub fn preview_quiz_template_drop(
         &self,
+        template_id: &str,
         target_track_id: Option<&str>,
         requested_start_us: i64,
         duration_seconds: u32,
@@ -115,15 +115,12 @@ impl CompositionEditorState {
         {
             return None;
         }
-        if target_track_id.is_none()
-            && composition.tracks.len() >= crate::editing_studio::MAX_COMPOSITION_TRACKS
-        {
+        let manifest = crate::editing_studio::find_manifest(template_id).ok()?;
+        if manifest.category != "quiz" {
             return None;
         }
-        let duration_seconds = duration_seconds.clamp(
-            crate::quiz_video::MIN_DURATION_SECONDS,
-            crate::quiz_video::MAX_DURATION_SECONDS,
-        );
+        let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
+        let duration_seconds = duration_seconds.clamp(minimum_duration, maximum_duration);
         let duration_us = i64::from(duration_seconds) * 1_000_000;
         let snapped = snap_to_frame(
             requested_start_us.max(0),
@@ -146,6 +143,90 @@ impl CompositionEditorState {
                     .saturating_sub(start_us),
             ),
         ))
+    }
+
+    pub fn update_template_instance_parameters(
+        &mut self,
+        instance_id: &str,
+        parameters: &serde_json::Map<String, serde_json::Value>,
+    ) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(mut candidate) = self.active.clone() else {
+            return false;
+        };
+        let Some(instance) = candidate
+            .template_instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id && instance.category == "quiz")
+            .cloned()
+        else {
+            self.error = Some("Le gabarit Quiz sélectionné n’existe plus.".into());
+            return false;
+        };
+        if instance
+            .track_ids
+            .values()
+            .any(|track_id| candidate.track_is_locked(track_id))
+        {
+            self.error = Some("Une piste du gabarit Quiz est verrouillée.".into());
+            return false;
+        }
+        if let Err(error) = crate::editing_studio::apply_template(
+            &mut candidate,
+            &instance.template_id,
+            instance.start_us,
+            parameters,
+            Some(instance_id),
+        ) {
+            self.error = Some(error);
+            return false;
+        }
+        if let Err(error) = candidate.validate() {
+            self.error = Some(error);
+            return false;
+        }
+
+        self.snapshot_undo_coalesced(&format!("template-instance:{instance_id}"));
+        self.active = Some(candidate);
+        self.mark_changed();
+        true
+    }
+
+    pub fn detach_template_instance(&mut self, instance_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(mut candidate) = self.active.clone() else {
+            return false;
+        };
+        let Some(instance) = candidate
+            .template_instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id && instance.category == "quiz")
+            .cloned()
+        else {
+            self.error = Some("Le gabarit Quiz sélectionné n’existe plus.".into());
+            return false;
+        };
+        candidate.template_instances.retain(|entry| entry.instance_id != instance_id);
+        for group in &mut candidate.linked_clip_groups {
+            group.retain(|clip_id| !instance.member_clip_ids.contains(clip_id));
+        }
+        candidate.normalize_linked_clip_groups();
+        if let Err(error) = candidate.validate() {
+            self.error = Some(error);
+            return false;
+        }
+
+        self.snapshot_undo();
+        self.active = Some(candidate);
+        self.mark_changed();
+        self.notice = Some("Gabarit détaché; les calques natifs restent sur la timeline.".into());
+        true
     }
 
     pub fn update_quiz_clip(&mut self, mut updated: QuizClip, edit_key: &str) -> bool {
@@ -1021,7 +1102,7 @@ mod tests {
         unsupported.height = 1080;
         unsupported.aspect_ratio = None;
         editor.active = Some(unsupported);
-        assert!(!editor.drop_quiz_template_on_track("africa-flags-mosaic", None, 0, 99,));
+        assert!(!editor.drop_quiz_template_on_track("quiz-mosaic", None, 0, 99,));
         assert_eq!(editor.active.as_ref().unwrap().tracks.len(), 1);
         assert_eq!(editor.active.as_ref().unwrap().quiz_clips.len(), 0);
         assert!(editor.error.as_deref().unwrap().contains("9:16 ou 16:9"));
@@ -1030,22 +1111,85 @@ mod tests {
         landscape.set_aspect_ratio(crate::editing_studio::CompositionAspectRatio::Landscape16x9);
         editor.active = Some(landscape);
         editor.error = None;
-        assert!(editor.drop_quiz_template_on_track("africa-flags-mosaic", None, 0, 9,));
-        assert_eq!(editor.active.as_ref().unwrap().quiz_clips.len(), 1);
+        assert!(editor.drop_quiz_template_on_track("quiz-mosaic", None, 0, 9,));
+        assert_eq!(editor.active.as_ref().unwrap().quiz_clips.len(), 0);
+        assert_eq!(editor.active.as_ref().unwrap().template_instances.len(), 1);
+        assert_eq!(editor.active.as_ref().unwrap().template_instances[0].template_id, "quiz-mosaic");
         assert!(editor.active.as_ref().unwrap().validate().is_ok());
 
         editor.active = Some(portrait_composition());
         editor.error = None;
-        assert!(editor.drop_quiz_template_on_track("africa-flags-mosaic", None, 0, 99,));
-        let clip = &editor.active.as_ref().unwrap().quiz_clips[0];
+        assert!(editor.drop_quiz_template_on_track("quiz-mosaic", None, 0, 99,));
+        let composition = editor.active.as_ref().unwrap();
+        assert!(composition.quiz_clips.is_empty());
+        assert_eq!(composition.template_instances[0].duration_us, 15_000_000);
+        assert!(!composition.text_clips.is_empty());
+        assert!(composition.validate().is_ok());
+
+        assert!(editor.drop_quiz_template_on_track("quiz-scoreboard", None, 20_000_000, 10,));
+        let composition = editor.active.as_ref().unwrap();
+        assert_eq!(composition.template_instances.len(), 2);
+        assert_eq!(composition.template_instances[1].template_id, "quiz-scoreboard");
+        assert_eq!(composition.template_instances[1].duration_us, 10_000_000);
+        assert!(composition.validate().is_ok());
+    }
+
+    #[test]
+    fn quiz_template_macro_updates_in_place_and_detaches_native_layers() {
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(portrait_composition());
+        assert!(editor.drop_quiz_template_on_track("quiz-scanner-dynamic", None, 0, 9));
+
+        let instance = editor.active.as_ref().unwrap().template_instances[0].clone();
+        let question_clip_id = instance.role_clip_ids["question_text"][0].clone();
+        let member_ids = instance.member_clip_ids.clone();
+        let hidden_track_id = instance.track_ids.values().next().unwrap().clone();
+        editor.active.as_mut().unwrap().tracks
+            .iter_mut()
+            .find(|track| track.track_id == hidden_track_id)
+            .unwrap()
+            .visible = false;
+        let parameters = serde_json::json!({
+            "question": "Quelle est la capitale du Bénin ?",
+            "durationSeconds": 12,
+            "clueFlag": "ghana"
+        });
+        assert!(editor.update_template_instance_parameters(
+            &instance.instance_id,
+            parameters.as_object().unwrap(),
+        ));
+
+        let composition = editor.active.as_ref().unwrap();
+        let updated = &composition.template_instances[0];
+        assert_eq!(updated.instance_id, instance.instance_id);
+        assert_eq!(updated.member_clip_ids, member_ids);
+        assert_eq!(updated.duration_us, 12_000_000);
+        assert!(!composition.tracks.iter().find(|track| track.track_id == hidden_track_id).unwrap().visible);
         assert_eq!(
-            clip.draft.duration_seconds,
-            crate::quiz_video::MAX_DURATION_SECONDS
+            composition.text_clips.iter().find(|clip| clip.clip_id == question_clip_id).unwrap().text,
+            "Quelle est la capitale du Bénin ?"
         );
+        let clue_flag_id = &updated.role_clip_ids["clue_flag"][0];
         assert_eq!(
-            clip.duration_us,
-            i64::from(crate::quiz_video::MAX_DURATION_SECONDS) * 1_000_000
+            composition
+                .text_clips
+                .iter()
+                .find(|clip| clip.clip_id == *clue_flag_id)
+                .unwrap()
+                .box_style
+                .as_ref()
+                .and_then(|style| style.procedural_flag_pattern.as_deref()),
+            Some("ghana")
         );
+        let text_count = composition.text_clips.len();
+        assert!(composition.validate().is_ok());
+
+        assert!(editor.detach_template_instance(&instance.instance_id));
+        let detached = editor.active.as_ref().unwrap();
+        assert!(detached.template_instances.is_empty());
+        assert_eq!(detached.text_clips.len(), text_count);
+        assert!(detached.linked_clip_group(&instance.master_clip_id).is_none());
+        assert!(detached.validate().is_ok());
     }
 
     #[test]

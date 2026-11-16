@@ -151,6 +151,7 @@ impl TemplateRecipeClip {
             override_box_if_present!(corner_radius_px);
             override_box_if_present!(padding_x_px);
             override_box_if_present!(padding_y_px);
+            override_box_if_present!(procedural_flag_pattern_parameter);
         }
 
         style
@@ -203,6 +204,7 @@ pub struct TemplateRecipeBoxStyle {
     pub corner_radius_px: Option<f32>,
     pub padding_x_px: Option<f32>,
     pub padding_y_px: Option<f32>,
+    pub procedural_flag_pattern_parameter: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -217,6 +219,14 @@ const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
     (
         "quiz-scanner-dynamic",
         include_str!("../../resources/editing-studio/template-manifests/quiz-scanner.v1.json"),
+    ),
+    (
+        "quiz-mosaic",
+        include_str!("../../resources/editing-studio/template-manifests/quiz-mosaic.v1.json"),
+    ),
+    (
+        "quiz-scoreboard",
+        include_str!("../../resources/editing-studio/template-manifests/quiz-scoreboard.v1.json"),
     ),
     (
         "title-card-basic",
@@ -579,6 +589,17 @@ fn validate_recipe_style(
                     clip.role
                 ));
             }
+        }
+        if let Some(key) = box_style.procedural_flag_pattern_parameter.as_ref()
+            && (clip.kind != TemplateRecipeClipKind::Text
+                || !manifest.parameters.iter().any(|parameter| {
+                    parameter.key == *key && parameter.kind == TemplateParameterKind::Text
+                }))
+        {
+            return Err(format!(
+                "Le motif de drapeau du rôle « {} » doit pointer vers un paramètre texte.",
+                clip.role
+            ));
         }
     }
     Ok(())

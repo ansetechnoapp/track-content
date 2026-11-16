@@ -108,7 +108,8 @@
         "borderWidthPx": { "type": "number", "minimum": 0, "maximum": 64 },
         "cornerRadiusPx": { "type": "number", "minimum": 0, "maximum": 512 },
         "paddingXPx": { "type": "number", "minimum": 0, "maximum": 512 },
-        "paddingYPx": { "type": "number", "minimum": 0, "maximum": 512 }
+        "paddingYPx": { "type": "number", "minimum": 0, "maximum": 512 },
+        "proceduralFlagPatternParameter": { "type": "string", "minLength": 1 }
       }
     },
     "keyframe": {

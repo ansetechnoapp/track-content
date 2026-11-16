@@ -7,7 +7,7 @@ import { desktopCanvasContext, desktopCanvasRenderMode, openDesktopCanvasPage, w
 import { validateRenderedDimensions } from "./render-dimensions.mjs";
 
 const MAX_CHUNK_BYTES = 8 * 1024 * 1024;
-const MAX_RENDER_BYTES = 1024 ** 3;
+const MAX_RENDER_BYTES = 24 * 1024 ** 3;
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 export function createStateSignal() {

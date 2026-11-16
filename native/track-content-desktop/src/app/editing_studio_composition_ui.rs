@@ -4401,7 +4401,12 @@ fn inspector_panel(
         .as_ref()
         .and_then(|composition| {
             selected.as_deref().and_then(|selected| {
-                if composition
+                if composition.template_instances.iter().any(|instance| {
+                    instance.category == "quiz"
+                        && instance.member_clip_ids.iter().any(|member| member == selected)
+                }) {
+                    Some(InspectorKind::TemplateQuiz)
+                } else if composition
                     .text_clips
                     .iter()
                     .any(|clip| clip.clip_id == selected)
@@ -4560,11 +4565,13 @@ fn inspector_panel(
                     EditingStudioView::Timeline | EditingStudioView::MontageVideo
                 );
                 if show_pause_panel
-                    && !matches!(clip_kind, Some(InspectorKind::Video | InspectorKind::Quiz))
+                    && !matches!(clip_kind, Some(InspectorKind::Video | InspectorKind::Quiz | InspectorKind::TemplateQuiz))
                 {
                     super::editing_studio_pause_ui::pause_review_panel(ui, workspace);
                 }
-                if workspace.composition.selected_clip_ids.len() > 1 {
+                if workspace.composition.selected_clip_ids.len() > 1
+                    && !matches!(clip_kind, Some(InspectorKind::TemplateQuiz))
+                {
                     let selected_ids: Vec<String> = workspace
                         .composition
                         .selected_clip_ids
@@ -4602,6 +4609,9 @@ fn inspector_panel(
                         Some(InspectorKind::Image) => edit_selected_image(ui, ctx, workspace),
                         Some(InspectorKind::Quiz) => {
                             super::editing_studio_quiz_ui::quiz_clip_inspector(ui, workspace)
+                        }
+                        Some(InspectorKind::TemplateQuiz) => {
+                            super::editing_studio_quiz_ui::quiz_template_inspector(ui, workspace)
                         }
                         None => {
                             ui.label(
@@ -4790,6 +4800,7 @@ enum InspectorKind {
     Video,
     Image,
     Quiz,
+    TemplateQuiz,
 }
 
 fn edit_selected_text(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
@@ -7473,15 +7484,11 @@ fn paint_timeline(
             if target_track_id.is_some() || new_track_row {
                 let seconds = start + (position.x - timeline_left) as f64 / px_per_second;
                 let requested_start_us = (seconds.max(0.0) * 1_000_000.0).round() as i64;
-                let quiz_duration_seconds = (payload.duration_us / 1_000_000).clamp(
-                    i64::from(crate::quiz_video::MIN_DURATION_SECONDS),
-                    i64::from(crate::quiz_video::MAX_DURATION_SECONDS),
-                ) as u32;
                 let dropped = workspace.composition.drop_quiz_template_on_track(
                     &payload.template_id,
                     target_track_id.as_deref(),
                     requested_start_us,
-                    quiz_duration_seconds,
+                    payload.duration_seconds,
                 );
                 if dropped
                     && let Some(new_duration_us) = workspace
@@ -7729,10 +7736,7 @@ fn paint_timeline(
         let row = ((position.y - rect.top() - ruler_height) / row_height).floor() as usize;
         let target_track_id = track_layout.get(row).map(|track| track.track_id.as_str());
         let is_new_track_row = create_track_drop_active && row == track_layout.len();
-        let duration_seconds = (payload.duration_us / 1_000_000).clamp(
-            i64::from(crate::quiz_video::MIN_DURATION_SECONDS),
-            i64::from(crate::quiz_video::MAX_DURATION_SECONDS),
-        ) as u32;
+        let duration_seconds = payload.duration_seconds;
         if target_track_id.is_some() || is_new_track_row {
             let position_time_us = ((start + (position.x - timeline_left) as f64 / px_per_second)
                 .max(0.0)
@@ -7740,7 +7744,7 @@ fn paint_timeline(
                 .round() as i64;
             if let Some((ghost_start_us, ghost_duration_us)) = workspace
                 .composition
-                .preview_quiz_template_drop(target_track_id, position_time_us, duration_seconds)
+                .preview_quiz_template_drop(&payload.template_id, target_track_id, position_time_us, duration_seconds)
             {
                 let ghost_start = ghost_start_us as f64 / 1_000_000.0;
                 let ghost_end =
@@ -7754,14 +7758,19 @@ fn paint_timeline(
                     egui::pos2(left, top),
                     egui::pos2(right.max(left + 6.0), top + row_height - 6.0),
                 );
-                let rgb = crate::editing_studio::parse_color(&payload.background_color)
-                    .unwrap_or([0, 193, 205]);
+                let manifest = crate::editing_studio::find_manifest(&payload.template_id).ok();
+                let manifest_color = |key: &str, fallback: [u8; 3]| {
+                    manifest.as_ref()
+                        .and_then(|manifest| manifest.parameters.iter().find(|parameter| parameter.key == key))
+                        .and_then(|parameter| parameter.default.as_str())
+                        .and_then(crate::editing_studio::parse_color)
+                        .unwrap_or(fallback)
+                };
+                let rgb = manifest_color("backgroundColor", [19, 32, 43]);
                 let fill = alpha(egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]), 190);
-                let accent_rgb = crate::editing_studio::parse_color(&payload.accent_color)
-                    .unwrap_or([0, 193, 205]);
+                let accent_rgb = manifest_color("accentColor", [0, 193, 205]);
                 let accent = egui::Color32::from_rgb(accent_rgb[0], accent_rgb[1], accent_rgb[2]);
-                let secondary_rgb = crate::editing_studio::parse_color(&payload.secondary_color)
-                    .unwrap_or(accent_rgb);
+                let secondary_rgb = manifest_color("secondaryColor", accent_rgb);
                 let secondary =
                     egui::Color32::from_rgb(secondary_rgb[0], secondary_rgb[1], secondary_rgb[2]);
                 painter.rect_filled(ghost_rect, egui::CornerRadius::same(RADIUS_CLIP), fill);
@@ -7787,7 +7796,7 @@ fn paint_timeline(
                     egui::Align2::LEFT_CENTER,
                     format!(
                         "QUIZ · {} · {} s",
-                        payload.animation_variant, duration_seconds
+                        payload.template_id, duration_seconds
                     ),
                     ui_font(ui.ctx(), TEXT_SMALL),
                     accent,

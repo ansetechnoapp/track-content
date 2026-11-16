@@ -22,7 +22,8 @@ use super::{
     MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, preview_dimensions,
 };
 use crate::editing_studio::{
-    AudioClipKind, Composition, CompositionAsset, MediaFitMode, TextAlignment, Version, parse_color,
+    AnimationProperty, AudioClipKind, Composition, CompositionAsset, MediaFitMode, TextAlignment,
+    Version, evaluate_property, parse_color,
 };
 
 const PREFETCH_LEAD_US: i64 = 1_500_000;
@@ -34,6 +35,30 @@ pub(crate) struct PreviewLayer {
     pub(crate) texture: egui::TextureHandle,
     pub(crate) fit_mode: MediaFitMode,
     pub(crate) track_index: usize,
+    animation: Option<PreviewAnimation>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PreviewAnimation {
+    position_x: f32,
+    position_y: f32,
+    scale_x: f32,
+    scale_y: f32,
+    rotation_degrees: f32,
+    opacity: f32,
+}
+
+impl Default for PreviewAnimation {
+    fn default() -> Self {
+        Self {
+            position_x: 0.0,
+            position_y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_degrees: 0.0,
+            opacity: 1.0,
+        }
+    }
 }
 
 struct DecoderSlot {
@@ -319,21 +344,13 @@ impl NativePlaybackEngine {
             .and_then(|cache| cache.entry.as_ref());
         let cached_motion_key = cached_motion.map(|entry| entry.key().to_owned());
         let cached_motion_path = cached_motion.map(|entry| entry.output_path().to_path_buf());
-        let audio_signature = if let Some(key) = cached_motion_key.as_ref() {
-            (
-                format!("motion-cache:{key}"),
-                composition.revision,
-                edit_revision,
-                None,
-            )
-        } else {
-            (
-                composition.composition_id.clone(),
-                composition.revision,
-                edit_revision,
-                solo.clone(),
-            )
-        };
+        let cached_motion_range = cached_motion.map(|entry| entry.render_range());
+        let audio_signature = (
+            composition.composition_id.clone(),
+            composition.revision,
+            edit_revision,
+            solo.clone(),
+        );
         self.set_audio_plan_target(Some(audio_signature.clone()));
         self.cancel_audio_plan_if_window_missed(playhead_us);
         let current_window_needs_prefetch = self
@@ -347,25 +364,14 @@ impl NativePlaybackEngine {
             && !self.audio_plan_loading
             && let Some(ffmpeg) = self.ffmpeg.clone()
         {
-            if let Some(cache_path) = cached_motion_path.as_ref() {
-                self.start_review_audio_plan(
-                    ffmpeg,
-                    cache_path.clone(),
-                    composition.duration_us(),
-                    playhead_us,
-                    audio_signature.clone(),
-                    self.audio_segment_cache.clone(),
-                );
-            } else {
-                self.start_audio_plan(
-                    ffmpeg,
-                    composition,
-                    audio_signature.clone(),
-                    solo_track_id,
-                    playhead_us,
-                    self.audio_segment_cache.clone(),
-                );
-            }
+            self.start_audio_plan(
+                ffmpeg,
+                composition,
+                audio_signature.clone(),
+                solo_track_id,
+                playhead_us,
+                self.audio_segment_cache.clone(),
+            );
         }
         self.poll_audio_plan();
         self.poll_audio_output_error();
@@ -417,8 +423,13 @@ impl NativePlaybackEngine {
         };
         let render_time_us = self.current_time_us();
 
-        if let (Some(cache_key), Some(cache_path)) =
-            (cached_motion_key.as_deref(), cached_motion_path.as_deref())
+        if let (Some(cache_key), Some(cache_path), Some((cache_start_us, cache_end_us))) = (
+            cached_motion_key.as_deref(),
+            cached_motion_path.as_deref(),
+            cached_motion_range,
+        )
+            && render_time_us >= cache_start_us
+            && render_time_us < cache_end_us
         {
             if !self.active_cached_composition {
                 self.video_decoders.clear();
@@ -433,6 +444,8 @@ impl NativePlaybackEngine {
                 cache_key,
                 cache_path,
                 render_time_us,
+                cache_start_us,
+                cache_end_us,
                 playing,
                 seek_generation,
                 signature_changed || seek_changed,
@@ -628,6 +641,7 @@ impl NativePlaybackEngine {
                     texture: texture.clone(),
                     fit_mode: MediaFitMode::Contain,
                     track_index: 0,
+                    animation: None,
                 }];
                 self.last_frame_ready = true;
             }
@@ -679,14 +693,32 @@ impl NativePlaybackEngine {
             for (_, _, item) in items {
                 match item {
                     PaintItem::Texture(layer) => {
-                        paint_texture_fit(&clip_painter, rect, &layer.texture, layer.fit_mode)
+                        paint_texture_fit(
+                            &clip_painter,
+                            rect,
+                            &layer.texture,
+                            layer.fit_mode,
+                            layer.animation,
+                        )
                     }
-                    PaintItem::Text(clip) => paint_text_clip(&clip_painter, rect, clip),
+                    PaintItem::Text(clip) => paint_text_clip(
+                        &clip_painter,
+                        rect,
+                        composition,
+                        time_us,
+                        clip,
+                    ),
                 }
             }
         } else {
             for layer in layers {
-                paint_texture_fit(&clip_painter, rect, &layer.texture, layer.fit_mode);
+                paint_texture_fit(
+                    &clip_painter,
+                    rect,
+                    &layer.texture,
+                    layer.fit_mode,
+                    layer.animation,
+                );
             }
         }
     }
@@ -697,7 +729,13 @@ impl NativePlaybackEngine {
             if self.review_actual_size {
                 paint_texture_actual(&clip_painter, rect, &layer.texture);
             } else {
-                paint_texture_fit(&clip_painter, rect, &layer.texture, layer.fit_mode);
+                paint_texture_fit(
+                    &clip_painter,
+                    rect,
+                    &layer.texture,
+                    layer.fit_mode,
+                    layer.animation,
+                );
             }
         }
     }
@@ -717,6 +755,9 @@ impl NativePlaybackEngine {
                 .as_ref()
                 .filter(|cache| cache.ready)
                 .and_then(|cache| cache.entry.as_ref())
+            && let (cache_start_us, cache_end_us) = entry.render_range()
+            && timestamp_us >= cache_start_us
+            && timestamp_us < cache_end_us
         {
             let path = entry.output_path().to_path_buf();
             let (tx, rx) = mpsc::channel();
@@ -728,7 +769,7 @@ impl NativePlaybackEngine {
                         .arg("-loglevel")
                         .arg("error")
                         .arg("-ss")
-                        .arg(seconds_arg(timestamp_us))
+                        .arg(seconds_arg(timestamp_us.saturating_sub(cache_start_us)))
                         .arg("-i")
                         .arg(path)
                         .arg("-frames:v")
@@ -945,6 +986,8 @@ impl NativePlaybackEngine {
         cache_key: &str,
         cache_path: &Path,
         time_us: i64,
+        cache_start_us: i64,
+        cache_end_us: i64,
         playing: bool,
         seek_generation: u64,
         force: bool,
@@ -957,9 +1000,9 @@ impl NativePlaybackEngine {
         let request = VideoDecodeRequest {
             ffmpeg,
             asset_path: cache_path.to_path_buf(),
-            source_in_us: time_us,
+            source_in_us: time_us.saturating_sub(cache_start_us),
             start_timeline_us: time_us,
-            duration_us: composition.duration_us().saturating_sub(time_us).max(1),
+            duration_us: cache_end_us.saturating_sub(time_us).max(1),
             playback_rate: 1.0,
             fps_num: composition.fps_num.max(1),
             fps_den: composition.fps_den.max(1),
@@ -982,6 +1025,7 @@ impl NativePlaybackEngine {
                 texture: texture.clone(),
                 fit_mode: MediaFitMode::Contain,
                 track_index: 0,
+                animation: None,
             }];
             self.last_frame_ready = true;
         }
@@ -1535,6 +1579,7 @@ impl NativePlaybackEngine {
                     texture: texture.clone(),
                     fit_mode: composition.video_fit_mode(&clip.clip_id),
                     track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
+                    animation: None,
                 });
             }
         }
@@ -1548,6 +1593,12 @@ impl NativePlaybackEngine {
                     texture: texture.clone(),
                     fit_mode: MediaFitMode::Contain,
                     track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
+                    animation: Some(preview_animation(
+                        composition,
+                        &clip.clip_id,
+                        clip.start_us,
+                        time_us,
+                    )),
                 });
             }
         }
@@ -2058,11 +2109,32 @@ fn select_top_image(
         .max_by_key(|clip| composition.track_index(&clip.track_id).unwrap_or_default())
 }
 
+fn preview_animation(
+    composition: &Composition,
+    clip_id: &str,
+    clip_start_us: i64,
+    time_us: i64,
+) -> PreviewAnimation {
+    let local_time_us = time_us.saturating_sub(clip_start_us).max(0);
+    let value = |property| {
+        evaluate_property(composition, clip_id, property, local_time_us) as f32
+    };
+    PreviewAnimation {
+        position_x: value(AnimationProperty::PositionX) / composition.width.max(1) as f32,
+        position_y: value(AnimationProperty::PositionY) / composition.height.max(1) as f32,
+        scale_x: value(AnimationProperty::ScaleX).clamp(0.0, 20.0),
+        scale_y: value(AnimationProperty::ScaleY).clamp(0.0, 20.0),
+        rotation_degrees: value(AnimationProperty::RotationDegrees),
+        opacity: value(AnimationProperty::Opacity).clamp(0.0, 1.0),
+    }
+}
+
 fn paint_texture_fit(
     painter: &egui::Painter,
     rect: egui::Rect,
     texture: &egui::TextureHandle,
     fit: MediaFitMode,
+    animation: Option<PreviewAnimation>,
 ) {
     if !rect.is_positive() {
         return;
@@ -2073,7 +2145,7 @@ fn paint_texture_fit(
     }
     let source_ratio = width as f32 / height as f32;
     let target_ratio = rect.width() / rect.height().max(1.0);
-    let (image_rect, uv) = match fit {
+    let (base_rect, uv) = match fit {
         MediaFitMode::Contain => {
             let (width, height) = if source_ratio > target_ratio {
                 (rect.width(), rect.width() / source_ratio)
@@ -2102,7 +2174,27 @@ fn paint_texture_fit(
             (rect, uv)
         }
     };
-    painter.image(texture.id(), image_rect, uv, egui::Color32::WHITE);
+    let animation = animation.unwrap_or_default();
+    let center = base_rect.center()
+        + egui::vec2(animation.position_x * rect.width(), animation.position_y * rect.height());
+    let image_rect = egui::Rect::from_center_size(
+        center,
+        egui::vec2(
+            base_rect.width() * animation.scale_x,
+            base_rect.height() * animation.scale_y,
+        ),
+    );
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    mesh.add_rect_with_uv(image_rect, uv, egui::Color32::WHITE);
+    let rotation = egui::emath::Rot2::from_angle(animation.rotation_degrees.to_radians());
+    if animation.rotation_degrees.abs() > f32::EPSILON {
+        for vertex in &mut mesh.vertices {
+            vertex.pos = center + rotation * (vertex.pos - center);
+        }
+    }
+    let mut animated_painter = painter.clone();
+    animated_painter.multiply_opacity(animation.opacity);
+    animated_painter.add(mesh);
 }
 
 fn paint_texture_actual(painter: &egui::Painter, rect: egui::Rect, texture: &egui::TextureHandle) {
@@ -2125,45 +2217,57 @@ fn paint_texture_actual(painter: &egui::Painter, rect: egui::Rect, texture: &egu
 fn paint_text_clip(
     painter: &egui::Painter,
     rect: egui::Rect,
+    composition: &Composition,
+    time_us: i64,
     clip: &crate::editing_studio::TextClip,
 ) {
-    let x = rect.left() + rect.width() * (clip.x_percent.clamp(0.0, 100.0) / 100.0);
-    let y = rect.top() + rect.height() * (clip.y_percent.clamp(0.0, 100.0) / 100.0);
+    let animation = preview_animation(composition, &clip.clip_id, clip.start_us, time_us);
+    let scale_x = animation.scale_x;
+    let scale_y = animation.scale_y;
+    let font_scale = (scale_x * scale_y).sqrt();
+    let x = rect.left()
+        + rect.width() * (clip.x_percent.clamp(0.0, 100.0) / 100.0 + animation.position_x);
+    let y = rect.top()
+        + rect.height() * (clip.y_percent.clamp(0.0, 100.0) / 100.0 + animation.position_y);
     let anchor = egui::pos2(x, y);
     let color = color_from_hex(&clip.color_hex).unwrap_or(egui::Color32::WHITE);
-    let font = egui::FontId::proportional(clip.font_size_px.max(1.0));
+    let font = egui::FontId::proportional((clip.font_size_px * font_scale).max(1.0));
+    let mut animated_painter = painter.clone();
+    animated_painter.multiply_opacity(animation.opacity);
     let galley = painter.layout_no_wrap(clip.text.clone(), font.clone(), color);
     let box_style = clip.box_style.as_ref();
     if let Some(style) = box_style {
         let width = style
             .width_percent
-            .map(|percent| rect.width() * percent.clamp(0.0, 100.0) / 100.0)
-            .unwrap_or(galley.size().x + style.padding_x_px.unwrap_or(14.0) * 2.0);
+            .map(|percent| rect.width() * percent.clamp(0.0, 100.0) / 100.0 * scale_x)
+            .unwrap_or(galley.size().x + style.padding_x_px.unwrap_or(14.0) * scale_x * 2.0);
         let height = style
             .height_percent
-            .map(|percent| rect.height() * percent.clamp(0.0, 100.0) / 100.0)
-            .unwrap_or(galley.size().y + style.padding_y_px.unwrap_or(8.0) * 2.0);
+            .map(|percent| rect.height() * percent.clamp(0.0, 100.0) / 100.0 * scale_y)
+            .unwrap_or(galley.size().y + style.padding_y_px.unwrap_or(8.0) * scale_y * 2.0);
         let box_rect = egui::Rect::from_center_size(anchor, egui::vec2(width, height));
-        if let Some(background) = style
+        if let Some(pattern) = style.procedural_flag_pattern.as_deref() {
+            paint_procedural_flag(&animated_painter, box_rect, pattern);
+        } else if let Some(background) = style
             .background_color_hex
             .as_deref()
             .and_then(color_from_hex)
         {
-            painter.rect_filled(
+            animated_painter.rect_filled(
                 box_rect,
                 egui::CornerRadius::same(
-                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8
+                    (style.corner_radius_px.unwrap_or(0.0) * font_scale).clamp(0.0, 255.0) as u8
                 ),
                 background,
             );
         }
         if let Some(border) = style.border_color_hex.as_deref().and_then(color_from_hex) {
-            painter.rect_stroke(
+            animated_painter.rect_stroke(
                 box_rect,
                 egui::CornerRadius::same(
-                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8
+                    (style.corner_radius_px.unwrap_or(0.0) * font_scale).clamp(0.0, 255.0) as u8
                 ),
-                egui::Stroke::new(style.border_width_px.unwrap_or(1.0), border),
+                egui::Stroke::new(style.border_width_px.unwrap_or(1.0) * font_scale, border),
                 egui::StrokeKind::Inside,
             );
         }
@@ -2173,7 +2277,76 @@ fn paint_text_clip(
         TextAlignment::Center => egui::vec2(-galley.size().x * 0.5, -galley.size().y * 0.5),
         TextAlignment::Right => egui::vec2(-galley.size().x, -galley.size().y * 0.5),
     };
-    painter.galley(anchor + offset, galley, color);
+    let text_shape = egui::epaint::TextShape::new(anchor + offset, galley, color)
+        .with_angle(animation.rotation_degrees.to_radians());
+    animated_painter.add(text_shape);
+}
+
+fn paint_procedural_flag(painter: &egui::Painter, rect: egui::Rect, pattern: &str) {
+    let (colors, vertical, star_color) = match pattern {
+        "ghana" => (
+            [
+                egui::Color32::from_rgb(214, 74, 81),
+                egui::Color32::from_rgb(243, 200, 75),
+                egui::Color32::from_rgb(60, 170, 109),
+            ],
+            false,
+            Some(egui::Color32::from_rgb(24, 32, 51)),
+        ),
+        "senegal" => (
+            [
+                egui::Color32::from_rgb(21, 132, 71),
+                egui::Color32::from_rgb(244, 216, 61),
+                egui::Color32::from_rgb(217, 71, 79),
+            ],
+            true,
+            Some(egui::Color32::from_rgb(21, 132, 71)),
+        ),
+        "nigeria" => (
+            [
+                egui::Color32::from_rgb(22, 131, 75),
+                egui::Color32::from_rgb(247, 247, 239),
+                egui::Color32::from_rgb(22, 131, 75),
+            ],
+            true,
+            None,
+        ),
+        _ => return,
+    };
+    for (index, color) in colors.into_iter().enumerate() {
+        let third = index as f32 / 3.0;
+        let next = (index + 1) as f32 / 3.0;
+        let stripe = if vertical {
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + rect.width() * third, rect.top()),
+                egui::pos2(rect.left() + rect.width() * next, rect.bottom()),
+            )
+        } else {
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left(), rect.top() + rect.height() * third),
+                egui::pos2(rect.right(), rect.top() + rect.height() * next),
+            )
+        };
+        painter.rect_filled(stripe, egui::CornerRadius::ZERO, color);
+    }
+    if let Some(star_color) = star_color {
+        let center = rect.center();
+        let outer = rect.width().min(rect.height()) * 0.18;
+        let inner = outer * 0.42;
+        let points = (0..10)
+            .map(|index| {
+                let radius = if index % 2 == 0 { outer } else { inner };
+                let angle = -std::f32::consts::FRAC_PI_2
+                    + index as f32 * std::f32::consts::PI / 5.0;
+                center + egui::vec2(angle.cos() * radius, angle.sin() * radius)
+            })
+            .collect();
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            star_color,
+            egui::Stroke::NONE,
+        ));
+    }
 }
 
 fn color_from_hex(value: &str) -> Option<egui::Color32> {
@@ -2189,7 +2362,12 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use super::{
-        AudioPlanCancellation, AudioWindow, NativePlaybackEngine, review_audio_plan_signature,
+        AudioPlanCancellation, AudioWindow, NativePlaybackEngine, preview_animation,
+        review_audio_plan_signature,
+    };
+    use crate::editing_studio::{
+        AnimationProperty, Composition, CompositionKeyframe, KeyframeInterpolation,
+        TextAlignment, TextClip,
     };
 
     #[test]
@@ -2219,5 +2397,49 @@ mod tests {
         assert!(!engine.audio_plan_loading);
         assert!(engine.audio_plan_rx.is_none());
         assert!(engine.audio_plan_attempted_window.is_none());
+    }
+
+    #[test]
+    fn native_quiz_preview_evaluates_opacity_position_and_scale_keyframes() {
+        let mut composition = Composition::blank("project", "Animation Quiz");
+        composition.width = 1920;
+        composition.height = 1080;
+        composition.text_clips.push(TextClip {
+            clip_id: "quiz-question".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 1_000_000,
+            text: "Question animée".into(),
+            font_size_px: 64.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: true,
+            box_style: None,
+        });
+        for (keyframe_id, property, frame, value) in [
+            ("opacity-start", AnimationProperty::Opacity, 0, 0.0),
+            ("opacity-end", AnimationProperty::Opacity, 9, 1.0),
+            ("position-start", AnimationProperty::PositionY, 0, 18.0),
+            ("position-end", AnimationProperty::PositionY, 9, 0.0),
+            ("scale-start", AnimationProperty::ScaleX, 0, 0.92),
+            ("scale-end", AnimationProperty::ScaleX, 9, 1.0),
+        ] {
+            composition.keyframes.push(CompositionKeyframe {
+                keyframe_id: keyframe_id.into(),
+                clip_id: "quiz-question".into(),
+                property,
+                frame,
+                value,
+                interpolation: KeyframeInterpolation::Linear,
+            });
+        }
+
+        let middle = preview_animation(&composition, "quiz-question", 0, 150_000);
+        assert!((middle.opacity - 0.5).abs() < 0.001);
+        assert!((middle.position_y - 9.0 / 1080.0).abs() < 0.0001);
+        assert!((middle.scale_x - 0.96).abs() < 0.001);
+        assert_eq!(preview_animation(&composition, "quiz-question", 0, 300_000).opacity, 1.0);
     }
 }

@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::editing_studio::{Composition, CompositionRenderEngine};
 
-const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v3";
+const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v4";
 const MAX_REPORTED_STDERR_BYTES: u64 = 64 * 1024;
 const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
 
@@ -25,6 +25,8 @@ const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
 pub(crate) struct MotionCacheEntry {
     key: String,
     composition: Composition,
+    render_start_us: i64,
+    render_end_us: i64,
     manifest_bytes: Vec<u8>,
     manifest_sha256: String,
     desktop_root: PathBuf,
@@ -106,6 +108,15 @@ impl MotionCacheEntry {
         {
             return Ok(None);
         }
+        let Some((motion_start_us, motion_end_us)) = useful_motion_range(&normalized)? else {
+            return Ok(None);
+        };
+        let (render_start_us, render_end_us) = align_range_to_frames(
+            motion_start_us,
+            motion_end_us,
+            normalized.fps_num,
+            normalized.fps_den,
+        )?;
 
         let project_id = super::super::composition::safe_path_component(&composition.project_id)?;
         let composition_id =
@@ -195,6 +206,8 @@ impl MotionCacheEntry {
         hasher.update(format!("{:?}", composition.render_engine).as_bytes());
         hasher.update(edit_revision.to_le_bytes());
         hasher.update(&manifest_bytes);
+        hasher.update(render_start_us.to_le_bytes());
+        hasher.update(render_end_us.to_le_bytes());
         for relative in engine_sources {
             if cancel.load(Ordering::Acquire) {
                 return Err("Rendu motion annulé.".to_owned());
@@ -234,6 +247,8 @@ impl MotionCacheEntry {
         Ok(Some(Self {
             key,
             composition: normalized,
+            render_start_us,
+            render_end_us,
             manifest_bytes,
             manifest_sha256,
             desktop_root,
@@ -255,6 +270,10 @@ impl MotionCacheEntry {
 
     pub(crate) fn output_path(&self) -> &Path {
         &self.output_path
+    }
+
+    pub(crate) fn render_range(&self) -> (i64, i64) {
+        (self.render_start_us, self.render_end_us)
     }
 
     pub(crate) fn start_for_composition(
@@ -448,6 +467,10 @@ impl MotionCacheEntry {
             .args(["--report"])
             .arg(&self.report_path)
             .args(["--run-id", &run_id])
+            .arg("--motion-cache-range-start-us")
+            .arg(self.render_start_us.to_string())
+            .arg("--motion-cache-range-end-us")
+            .arg(self.render_end_us.to_string())
             .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &self.desktop_root)
             .env("TRACK_RESOURCE_SCHEDULER_DIR", scheduler_dir)
             .env(
@@ -625,6 +648,14 @@ impl MotionCacheEntry {
             && report.get("manifestSha256").and_then(Value::as_str)
                 == Some(self.manifest_sha256.as_str())
             && report
+                .pointer("/requestedRange/startUs")
+                .and_then(Value::as_i64)
+                == Some(self.render_start_us)
+            && report
+                .pointer("/requestedRange/endUs")
+                .and_then(Value::as_i64)
+                == Some(self.render_end_us)
+            && report
                 .pointer("/renderedVideo/sizeBytes")
                 .and_then(Value::as_u64)
                 == Some(output_size)
@@ -646,6 +677,94 @@ impl MotionCacheEntry {
     }
 }
 
+fn useful_motion_range(composition: &Composition) -> Result<Option<(i64, i64)>, String> {
+    use crate::editing_studio::MotionAnchorKind;
+
+    let mut ranges = Vec::new();
+    for element in &composition.text_audio.motion_elements {
+        let anchor = &element.anchor;
+        let (mut start_us, mut end_us) = match anchor.kind {
+            MotionAnchorKind::Clip => {
+                let clip_id = anchor.clip_id.as_deref().ok_or_else(|| {
+                    format!("L’ancrage de « {} » ne référence aucun clip.", element.label)
+                })?;
+                let (start_us, duration_us, _) = composition.clip_timing_on_track(clip_id)
+                    .ok_or_else(|| format!("Le clip lié à « {} » n’existe plus.", element.label))?;
+                (start_us, start_us.saturating_add(duration_us))
+            }
+            MotionAnchorKind::Passage => {
+                let passage_id = anchor.passage_id.as_deref().ok_or_else(|| {
+                    format!("L’ancrage de « {} » ne référence aucun passage.", element.label)
+                })?;
+                let passage = composition.text_audio.passages.iter()
+                    .find(|passage| passage.passage_id == passage_id)
+                    .ok_or_else(|| format!("Le passage lié à « {} » n’existe plus.", element.label))?;
+                (passage.start_us, passage.end_us)
+            }
+            MotionAnchorKind::Token => {
+                let token_id = anchor.token_id.as_deref().ok_or_else(|| {
+                    format!("L’ancrage de « {} » ne référence aucun mot.", element.label)
+                })?;
+                let token = composition.text_audio.passages.iter()
+                    .flat_map(|passage| passage.tokens.iter())
+                    .find(|token| token.token_id == token_id)
+                    .ok_or_else(|| format!("Le mot lié à « {} » n’existe plus.", element.label))?;
+                (token.start_us, token.end_us)
+            }
+            MotionAnchorKind::Time => (
+                anchor.start_us.ok_or_else(|| format!("L’ancrage temporel de « {} » est incomplet.", element.label))?,
+                anchor.end_us.ok_or_else(|| format!("L’ancrage temporel de « {} » est incomplet.", element.label))?,
+            ),
+        };
+        start_us = start_us.saturating_add(anchor.offset_us);
+        end_us = end_us.saturating_add(anchor.offset_us);
+        if start_us < 0 || end_us <= start_us {
+            return Err(format!("La plage motion de « {} » est invalide.", element.label));
+        }
+        ranges.push((start_us, end_us));
+    }
+
+    for clip in &composition.quiz_clips {
+        let visible = composition.tracks.iter()
+            .find(|track| track.track_id == clip.track_id)
+            .is_none_or(|track| track.visible);
+        if visible && clip.duration_us > 0 {
+            ranges.push((clip.start_us, clip.start_us.saturating_add(clip.duration_us)));
+        }
+    }
+
+    Ok(ranges.into_iter().reduce(|current, range| {
+        (current.0.min(range.0), current.1.max(range.1))
+    }))
+}
+
+fn align_range_to_frames(
+    start_us: i64,
+    end_us: i64,
+    fps_num: u32,
+    fps_den: u32,
+) -> Result<(i64, i64), String> {
+    if start_us < 0 || end_us <= start_us || fps_num == 0 || fps_den == 0 {
+        return Err("La plage temporelle du cache motion est invalide.".to_owned());
+    }
+    let numerator = i128::from(fps_num);
+    let denominator = 1_000_000_i128 * i128::from(fps_den);
+    let start_frame = (i128::from(start_us) * numerator) / denominator;
+    let end_numerator = i128::from(end_us) * numerator;
+    let end_frame = (end_numerator + denominator - 1) / denominator;
+    let frame_to_us = |frame: i128| -> Result<i64, String> {
+        let value = frame * denominator;
+        let rounded = (value + numerator / 2) / numerator;
+        i64::try_from(rounded).map_err(|_| "La plage du cache motion dépasse la durée autorisée.".to_owned())
+    };
+    let aligned_start = frame_to_us(start_frame)?;
+    let aligned_end = frame_to_us(end_frame)?;
+    if aligned_end <= aligned_start {
+        return Err("La plage du cache motion ne contient aucune image.".to_owned());
+    }
+    Ok((aligned_start, aligned_end))
+}
+
 fn render_engine_label(engine: CompositionRenderEngine) -> &'static str {
     match engine {
         CompositionRenderEngine::Hyperframes => "HyperFrames",
@@ -663,7 +782,11 @@ fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
 mod tests {
     use std::{fs, path::PathBuf};
 
-    use super::{CacheJobLock, parse_cache_receipt};
+    use super::{CacheJobLock, parse_cache_receipt, useful_motion_range};
+    use crate::editing_studio::{
+        Composition, MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle,
+        TextAlignment, TextClip,
+    };
 
     fn test_lock_path() -> PathBuf {
         std::env::temp_dir()
@@ -702,5 +825,49 @@ mod tests {
 
         assert!(path.exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn motion_cache_range_covers_motion_and_ignores_unrelated_composition_tail() {
+        let mut composition = Composition::blank("project", "Cache partiel");
+        composition.text_clips.push(TextClip {
+            clip_id: "long-background-title".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 942_970_000,
+            text: "Composition de 15 minutes".into(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        composition.text_audio.motion_elements.push(MotionElement {
+            element_id: "short-overlay".into(),
+            label: "Overlay court".into(),
+            anchor: MotionAnchor {
+                kind: MotionAnchorKind::Time,
+                clip_id: None,
+                passage_id: None,
+                token_id: None,
+                start_us: Some(400_000_000),
+                end_us: Some(403_000_000),
+                offset_us: 250_000,
+            },
+            style: MotionElementStyle::Accent {
+                shape: crate::editing_studio::AccentShape::Line,
+                color_hex: "#FFFFFF".into(),
+                thickness_px: 2.0,
+                length_percent: 20.0,
+            },
+            x_percent: 50.0,
+            y_percent: 50.0,
+            keys: Vec::new(),
+            note: String::new(),
+        });
+
+        assert_eq!(useful_motion_range(&composition).unwrap(), Some((400_250_000, 403_250_000)));
     }
 }

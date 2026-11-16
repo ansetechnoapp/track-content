@@ -33,10 +33,11 @@ const MiB = 1024 * 1024;
 const MAX_MANIFEST_BYTES = 20 * MiB;
 const MAX_ASSET_BYTES = 8 * 1024 ** 3;
 const MAX_TOTAL_ASSET_BYTES = 32 * 1024 ** 3;
-const MAX_RENDER_FRAMES = 36_000;
-const MAX_RENDER_SECONDS = 600;
+const MAX_RENDER_FRAMES = 216_000;
+const MAX_RENDER_SECONDS = 3_600;
+const MAX_RENDER_WALL_TIME_MS = 2 * 60 * 60_000;
 const MAX_COMPOSITION_DURATION_US = 6 * 60 * 60 * 1_000_000;
-const MAX_RENDER_BYTES = 1024 ** 3;
+const MAX_RENDER_BYTES = 24 * 1024 ** 3;
 const MAX_PREVIEW_SECONDS = 30;
 const MAX_PREVIEW_TARGETS = 120;
 const MAX_HYPERFRAMES_AUDIO_OCCURRENCES = 48;
@@ -55,6 +56,7 @@ function parseArgs(argv) {
   const allowed = new Set([
     "--manifest", "--raw", "--output", "--report", "--run-id",
     "--preview-start-us", "--preview-end-us", "--preview-frame-times-us",
+    "--motion-cache-range-start-us", "--motion-cache-range-end-us",
   ]);
   const values = new Map();
   for (let index = 0; index < argv.length; index += 1) {
@@ -79,6 +81,8 @@ function parseArgs(argv) {
     previewStartUs: values.has("--preview-start-us") ? Number(values.get("--preview-start-us")) : null,
     previewEndUs: values.has("--preview-end-us") ? Number(values.get("--preview-end-us")) : null,
     previewFrameTimesUs: frameTimes,
+    motionCacheRangeStartUs: values.has("--motion-cache-range-start-us") ? Number(values.get("--motion-cache-range-start-us")) : null,
+    motionCacheRangeEndUs: values.has("--motion-cache-range-end-us") ? Number(values.get("--motion-cache-range-end-us")) : null,
   };
   if ([result.manifest, result.raw, result.output, result.report, result.runId].some((value) => !value)) {
     fail("Le manifeste, le flux temporaire, le MP4, le reçu et l’identifiant du rendu sont obligatoires.");
@@ -87,6 +91,14 @@ function parseArgs(argv) {
   const previewValues = [result.previewStartUs, result.previewEndUs, result.previewFrameTimesUs];
   if (previewValues.some((value) => value !== null) && previewValues.some((value) => value === null)) {
     fail("Les bornes et les images ciblées du preview doivent être fournies ensemble.");
+  }
+  const motionCacheRange = [result.motionCacheRangeStartUs, result.motionCacheRangeEndUs];
+  if (motionCacheRange.some((value) => value !== null)
+    && (motionCacheRange.some((value) => !Number.isSafeInteger(value))
+      || result.motionCacheRangeStartUs < 0
+      || result.motionCacheRangeEndUs <= result.motionCacheRangeStartUs
+      || result.previewStartUs !== null)) {
+    fail("La plage utile du cache motion est invalide ou combinée à un preview ciblé.");
   }
   if (result.previewFrameTimesUs !== null
     && (!Array.isArray(result.previewFrameTimesUs)
@@ -309,13 +321,15 @@ function calcFrameRange(durationUs, fpsNum, fpsDen, preview) {
   const startUs = preview ? Number(preview.startUs) : 0;
   const endUs = preview ? Number(preview.endUs) : duration;
   const frameTimesUs = preview ? preview.frameTimesUs : [];
+  const maxRangeUs = preview ? Number(preview.maxRangeUs ?? MAX_PREVIEW_SECONDS * 1_000_000) : duration;
   if (preview && (!Number.isSafeInteger(startUs) || !Number.isSafeInteger(endUs)
     || startUs < 0 || endUs <= startUs
-    || endUs - startUs > MAX_PREVIEW_SECONDS * 1_000_000
+    || !Number.isSafeInteger(maxRangeUs) || maxRangeUs < 1
+    || endUs - startUs > maxRangeUs
     || endUs > duration
     || !Array.isArray(frameTimesUs) || frameTimesUs.length > MAX_PREVIEW_TARGETS
     || frameTimesUs.some((time) => !Number.isSafeInteger(time) || time < startUs || time >= endUs))) {
-    fail("La plage de preview doit durer au plus 30 secondes et rester dans la composition.");
+    fail("La plage de preview doit respecter sa durée maximale et rester dans la composition.");
   }
   const frameStart = preview ? Math.floor(startUs * fpsNum / (1_000_000 * fpsDen)) : 0;
   const frameEnd = Math.ceil(endUs * fpsNum / (1_000_000 * fpsDen));
@@ -828,17 +842,24 @@ async function prepare(args, desktop) {
   if (!layers.some((layer) => layer.visible)) fail("Aucun élément visuel visible ne peut être rendu dans cette composition.");
 
   const durationUs = [...layers, ...audioSources].reduce((value, item) => Math.max(value, item.endUs), 0);
-  const range = calcFrameRange(durationUs, fpsNum, fpsDen, isPreview
-    ? { startUs: args.previewStartUs, endUs: args.previewEndUs, frameTimesUs: args.previewFrameTimesUs }
-    : null);
+  const range = isPreview
+    ? calcFrameRange(durationUs, fpsNum, fpsDen, { startUs: args.previewStartUs, endUs: args.previewEndUs, frameTimesUs: args.previewFrameTimesUs })
+    : args.motionCacheRangeStartUs !== null
+      ? calcFrameRange(durationUs, fpsNum, fpsDen, {
+        startUs: args.motionCacheRangeStartUs,
+        endUs: args.motionCacheRangeEndUs,
+        frameTimesUs: [],
+        maxRangeUs: durationUs,
+      })
+      : calcFrameRange(durationUs, fpsNum, fpsDen, null);
   const durationSeconds = range.frameCount * fpsDen / fpsNum;
   if (!Number.isSafeInteger(range.frameCount) || range.frameCount < 1
     || range.frameCount > MAX_RENDER_FRAMES || durationSeconds > MAX_RENDER_SECONDS) {
-    fail("La durée doit être comprise entre une image et dix minutes.");
+    fail("La durée doit être comprise entre une image et soixante minutes.");
   }
   const estimatedBytes = Math.ceil(dimensions.width * dimensions.height * fps * 0.24 * durationSeconds / 8 * 1.25);
   if (!Number.isSafeInteger(estimatedBytes) || estimatedBytes > MAX_RENDER_BYTES * 0.8) {
-    fail("La sortie estimée dépasserait 800 Mio; réduis la résolution ou la durée.");
+    fail("La sortie estimée dépasserait 19,2 Gio; réduis la résolution ou la durée.");
   }
   const disk = await statfs(desktop.path);
   const availableBytes = Number(disk.bavail) * Number(disk.bsize);
@@ -1006,7 +1027,7 @@ async function verifyRuntimeCapabilities(runtime, signal) {
   };
 }
 
-function runProcess(program, args, cwd, env, signal, onLine = () => {}, timeoutMs = 15 * 60_000) {
+function runProcess(program, args, cwd, env, signal, onLine = () => {}, timeoutMs = MAX_RENDER_WALL_TIME_MS) {
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -1181,11 +1202,11 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
     "-metadata", "comment=Track Content HyperFrames Studio",
     mp4Temporary,
   );
-  await runProcess(runtime.ffmpeg, muxArgs, prepared.compositionRoot, env, signal, () => {}, 15 * 60_000);
+  await runProcess(runtime.ffmpeg, muxArgs, prepared.compositionRoot, env, signal, () => {}, MAX_RENDER_WALL_TIME_MS);
   await copyFile(mp4Temporary, prepared.paths.output, fsConstants.COPYFILE_EXCL);
   ownedFiles.add(prepared.paths.output);
   const outputInfo = await stat(prepared.paths.output);
-  if (!outputInfo.isFile() || !outputInfo.size || outputInfo.size > MAX_RENDER_BYTES) fail("Le MP4 généré est absent ou dépasse la limite de 1 Gio.");
+  if (!outputInfo.isFile() || !outputInfo.size || outputInfo.size > MAX_RENDER_BYTES) fail("Le MP4 généré est absent ou dépasse la limite de 24 Gio.");
 
   emit("progress", { runId: prepared.runId, progress: "Vérification FFprobe du MP4 et des codecs…" });
   const probeJson = await probe(runtime, prepared.paths.output, signal);

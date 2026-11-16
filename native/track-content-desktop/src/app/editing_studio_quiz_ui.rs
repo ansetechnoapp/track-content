@@ -2,24 +2,22 @@ use super::{editing_studio_theme::*, egui};
 use crate::{
     editing_studio::CompositionAssetKind,
     editing_studio::Workspace as StudioWorkspace,
-    quiz_video::{self, Template},
+    editing_studio::TemplateManifest,
+    quiz_video,
 };
+use serde_json::{Map, Value, json};
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug)]
 pub(super) struct QuizTemplateDragPayload {
     pub template_id: String,
-    pub animation_variant: String,
-    pub duration_us: i64,
-    pub background_color: String,
-    pub accent_color: String,
-    pub secondary_color: String,
+    pub duration_seconds: u32,
 }
 
-const TEMPLATE_ORDER: [&str; 3] = [
-    "africa-flags-scanner",
-    "africa-flags-mosaic",
-    "africa-flags-scoreboard",
-];
+fn bundled_manifests() -> &'static Result<Vec<TemplateManifest>, String> {
+    static MANIFESTS: OnceLock<Result<Vec<TemplateManifest>, String>> = OnceLock::new();
+    MANIFESTS.get_or_init(crate::editing_studio::bundled_manifests)
+}
 
 pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &StudioWorkspace) {
     ui.label(
@@ -55,16 +53,19 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             .color(TEXT_MUTED),
         );
     }
-    let mut templates = TEMPLATE_ORDER
-        .iter()
-        .filter_map(|id| {
-            quiz_video::TEMPLATES
-                .iter()
-                .find(|template| template.id == *id)
-        })
-        .collect::<Vec<_>>();
-    if templates.len() != quiz_video::TEMPLATES.len() {
-        templates = quiz_video::TEMPLATES.iter().collect();
+    let templates = match bundled_manifests() {
+        Ok(manifests) => manifests
+            .iter()
+            .filter(|manifest| manifest.category == "quiz")
+            .collect::<Vec<_>>(),
+        Err(error) => {
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("Manifestes Quiz indisponibles : {error}"));
+            return;
+        }
+    };
+    if templates.is_empty() {
+        ui.label(egui::RichText::new("Aucun gabarit Quiz n’est intégré.").small().color(TEXT_MUTED));
+        return;
     }
 
     egui::ScrollArea::vertical()
@@ -88,12 +89,7 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             }
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new(format!(
-                    "Chaque dépôt crée un clip Quiz autonome · {} s · {}–{} s",
-                    quiz_video::DEFAULT_DURATION_SECONDS,
-                    quiz_video::MIN_DURATION_SECONDS,
-                    quiz_video::MAX_DURATION_SECONDS
-                ))
+                egui::RichText::new("Chaque dépôt crée des calques natifs · durée selon le gabarit")
                 .small()
                 .color(TEXT_MUTED),
             );
@@ -103,11 +99,11 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
 fn template_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
-    template: &Template,
+    template: &TemplateManifest,
     card_w: f32,
     can_drag: bool,
 ) {
-    let card_id = egui::Id::new(("studio-quiz-template-card", template.id));
+    let card_id = egui::Id::new(("studio-quiz-template-card", template.id.as_str()));
     let label_height = 24.0;
     let card_size = egui::vec2(card_w, card_w + label_height);
     let (rect, _) = ui.allocate_exact_size(card_size, egui::Sense::hover());
@@ -117,12 +113,8 @@ fn template_card(
         egui::DragAndDrop::set_payload(
             ctx,
             QuizTemplateDragPayload {
-                template_id: template.id.to_owned(),
-                animation_variant: template.animation_variant.to_owned(),
-                duration_us: i64::from(quiz_video::DEFAULT_DURATION_SECONDS) * 1_000_000,
-                background_color: template.background_color.to_owned(),
-                accent_color: template.accent_color.to_owned(),
-                secondary_color: template.secondary_color.to_owned(),
+                template_id: template.id.clone(),
+                duration_seconds: template.duration_seconds_default,
             },
         );
     }
@@ -188,7 +180,7 @@ fn template_card(
         rect.max,
     );
     let galley = painter.layout_no_wrap(
-        template.name.to_owned(),
+        template.name.clone(),
         egui::FontId::proportional(11.0),
         if is_hovered || is_dragged { ACCENT } else { TEXT },
     );
@@ -209,16 +201,16 @@ fn template_card(
             egui::CursorIcon::NotAllowed
         })
         .on_hover_ui(|ui| {
-            ui.label(egui::RichText::new(template.name).strong().color(TEXT));
+            ui.label(egui::RichText::new(template.name.clone()).strong().color(TEXT));
             ui.label(
-                egui::RichText::new(template.description)
+                egui::RichText::new(template.description.clone())
                     .size(TEXT_SMALL)
                     .color(TEXT_MUTED),
             );
             ui.label(
                 egui::RichText::new(format!(
                     "{} s · Glisser sur une piste de la timeline",
-                    quiz_video::DEFAULT_DURATION_SECONDS
+                    template.duration_seconds_default
                 ))
                 .size(TEXT_TINY)
                 .color(ACCENT),
@@ -226,83 +218,308 @@ fn template_card(
         });
 }
 
-fn paint_template_thumbnail(painter: &egui::Painter, rect: egui::Rect, template: &Template) {
-    let background = parse_color(template.background_color)
-        .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
-        .unwrap_or(PANEL);
-    let accent = parse_color(template.accent_color)
-        .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
-        .unwrap_or(ACCENT);
-    let secondary = parse_color(template.secondary_color)
-        .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
-        .unwrap_or(ACCENT);
-
+fn paint_template_thumbnail(painter: &egui::Painter, rect: egui::Rect, template: &TemplateManifest) {
+    let background = manifest_color(template, "backgroundColor", PANEL);
+    let accent = manifest_color(template, "accentColor", ACCENT);
+    let secondary = manifest_color(template, "secondaryColor", egui::Color32::from_rgb(60, 170, 109));
     painter.rect_filled(rect, egui::CornerRadius::same(6), background);
 
-    match template.animation_variant {
-        "scanner-reveal" => {
+    match template.id.as_str() {
+        "quiz-scanner-dynamic" => {
             let card = rect.shrink(rect.width() * 0.18);
             painter.rect_filled(card, egui::CornerRadius::same(4), PANEL_HEADER);
-            painter.rect_stroke(
-                card,
-                egui::CornerRadius::same(4),
-                egui::Stroke::new(1.2, accent),
-                egui::StrokeKind::Inside,
-            );
+            painter.rect_stroke(card, egui::CornerRadius::same(4), egui::Stroke::new(1.2, accent), egui::StrokeKind::Inside);
             painter.line_segment(
-                [
-                    egui::pos2(card.left() + 2.0, card.center().y),
-                    egui::pos2(card.right() - 2.0, card.center().y),
-                ],
+                [egui::pos2(card.left() + 2.0, card.center().y), egui::pos2(card.right() - 2.0, card.center().y)],
                 egui::Stroke::new(2.0, accent),
             );
         }
-        "mosaic-pop" => {
-            let center = rect.center();
-            let tile_size = rect.width() * 0.22;
-            let spacing = tile_size + 3.0;
-            let offset_x = center.x - spacing * 0.5;
-            let offset_y = center.y - spacing * 0.5;
-
-            for (index, color) in [
-                accent,
-                secondary,
-                egui::Color32::from_rgb(60, 170, 109),
-                egui::Color32::from_rgb(247, 247, 239),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+        "quiz-mosaic" => {
+            let gap = 3.0;
+            let tile_size = rect.width() * 0.31;
+            let total = tile_size * 2.0 + gap;
+            let origin = rect.center() - egui::vec2(total * 0.5, total * 0.5);
+            for (index, color) in [accent, secondary, egui::Color32::from_rgb(247, 247, 239), PANEL_HEADER].into_iter().enumerate() {
                 let col = index % 2;
                 let row = index / 2;
-                let min = egui::pos2(
-                    offset_x + col as f32 * spacing - tile_size * 0.5,
-                    offset_y + row as f32 * spacing - tile_size * 0.5,
-                );
-                painter.rect_filled(
-                    egui::Rect::from_min_size(min, egui::vec2(tile_size, tile_size)),
-                    egui::CornerRadius::same(3),
-                    color,
-                );
+                let min = origin + egui::vec2(col as f32 * (tile_size + gap), row as f32 * (tile_size + gap));
+                painter.rect_filled(egui::Rect::from_min_size(min, egui::vec2(tile_size, tile_size)), egui::CornerRadius::same(3), color);
+            }
+        }
+        "quiz-scoreboard" => {
+            let board = rect.shrink(rect.width() * 0.16);
+            painter.rect_filled(board, egui::CornerRadius::same(5), PANEL_HEADER);
+            painter.rect_stroke(board, egui::CornerRadius::same(5), egui::Stroke::new(1.1, accent), egui::StrokeKind::Inside);
+            painter.text(egui::pos2(board.center().x, board.top() + board.height() * 0.28), egui::Align2::CENTER_CENTER, "03 : 02", egui::FontId::proportional(rect.width() * 0.16), accent);
+            for row in 0..3 {
+                let y = board.top() + board.height() * (0.53 + row as f32 * 0.15);
+                painter.line_segment([egui::pos2(board.left() + 5.0, y), egui::pos2(board.right() - 5.0, y)], egui::Stroke::new(1.0, secondary));
             }
         }
         _ => {
             let inner = rect.shrink(rect.width() * 0.18);
             painter.rect_filled(inner, egui::CornerRadius::same(6), PANEL_HEADER);
-            painter.rect_stroke(
-                inner,
-                egui::CornerRadius::same(6),
-                egui::Stroke::new(1.2, accent),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "03",
-                egui::FontId::proportional(16.0),
-                accent,
+            painter.rect_stroke(inner, egui::CornerRadius::same(6), egui::Stroke::new(1.2, accent), egui::StrokeKind::Inside);
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "QUIZ", egui::FontId::proportional(13.0), accent);
+        }
+    }
+}
+
+fn manifest_color(manifest: &TemplateManifest, key: &str, fallback: egui::Color32) -> egui::Color32 {
+    manifest.parameters.iter()
+        .find(|parameter| parameter.key == key)
+        .and_then(|parameter| parameter.default.as_str())
+        .and_then(parse_color)
+        .map(|rgb| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+        .unwrap_or(fallback)
+}
+
+pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
+    let Some(clip_id) = workspace.composition.selected_clip_id.as_deref() else {
+        return;
+    };
+    let Some((instance, image_assets, tracks_editable)) = workspace
+        .composition
+        .active
+        .as_ref()
+        .and_then(|composition| {
+            let instance = composition.template_instances.iter().find(|instance| {
+                instance.category == "quiz"
+                    && instance.member_clip_ids.iter().any(|member| member == clip_id)
+            })?;
+            let tracks_editable = instance.track_ids.values().all(|track_id| {
+                !composition.track_is_locked(track_id)
+            });
+            let image_assets = composition.assets.iter()
+                .filter(|asset| asset.kind == CompositionAssetKind::Image)
+                .cloned()
+                .collect::<Vec<_>>();
+            Some((instance.clone(), image_assets, tracks_editable))
+        })
+    else {
+        return;
+    };
+    let manifest = match bundled_manifests() {
+        Ok(manifests) => manifests.iter().find(|manifest| manifest.id == instance.template_id),
+        Err(error) => {
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("Manifestes Quiz indisponibles : {error}"));
+            return;
+        }
+    };
+    let Some(manifest) = manifest else {
+        ui.colored_label(egui::Color32::LIGHT_RED, format!("Le manifeste « {} » n’est plus intégré.", instance.template_id));
+        return;
+    };
+
+    let mut parameters = instance.parameters.iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect::<Map<String, Value>>();
+    let has_parameter = |key: &str| manifest.parameters.iter().any(|parameter| parameter.key == key);
+    let mut changed = false;
+    let mut detach = false;
+
+    ui.label(egui::RichText::new(format!("GABARIT QUIZ · {}", manifest.name.to_uppercase())).small().strong().color(ACCENT));
+    ui.label(egui::RichText::new(format!("{} s · {} calques natifs", instance.duration_us / 1_000_000, instance.member_clip_ids.len())).small().color(TEXT_MUTED));
+    ui.add_space(8.0);
+    if !tracks_editable || workspace.composition.read_only() {
+        ui.label(egui::RichText::new("Une piste est verrouillée ou le montage est en lecture seule.").small().color(TEXT_MUTED));
+        ui.add_space(6.0);
+    }
+
+    ui.add_enabled_ui(tracks_editable && !workspace.composition.read_only(), |ui| {
+        if has_parameter("subject") {
+            changed |= template_text_parameter(ui, &instance.instance_id, manifest, &mut parameters, "subject", "Sujet", false);
+        }
+        if has_parameter("question") {
+            changed |= template_text_parameter(ui, &instance.instance_id, manifest, &mut parameters, "question", "Question", true);
+        }
+
+        if has_parameter("options") {
+            let mut options = parameters.get("options")
+                .and_then(Value::as_array)
+                .map(|values| values.iter().map(|value| value.as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>())
+                .unwrap_or_default();
+            if options.len() < 2 || options.len() > 4 {
+                ui.colored_label(egui::Color32::LIGHT_RED, "Le manifeste doit fournir de 2 à 4 options.");
+            } else {
+                let mut correct_index = parameters.get("correctIndex").and_then(Value::as_u64).unwrap_or(0) as usize;
+                correct_index = correct_index.min(options.len() - 1);
+                ui.add_space(5.0);
+                ui.label("Options · bonne réponse");
+                let mut options_changed = false;
+                for (index, option) in options.iter_mut().enumerate() {
+                    let letter = char::from(b'A' + index as u8);
+                    ui.horizontal(|ui| {
+                        if ui.radio_value(&mut correct_index, index, "").changed() {
+                            parameters.insert("correctIndex".into(), json!(correct_index));
+                            changed = true;
+                        }
+                        ui.label(egui::RichText::new(letter.to_string()).small().color(TEXT_MUTED));
+                        let limit = manifest.parameters.iter().find(|parameter| parameter.key == "options")
+                            .and_then(|parameter| parameter.max_chars).unwrap_or(100);
+                        options_changed |= ui.add(egui::TextEdit::singleline(option)
+                            .desired_width(ui.available_width()).char_limit(limit)
+                            .hint_text(format!("Choix {letter}"))).changed();
+                    });
+                }
+                if options_changed {
+                    parameters.insert("options".into(), json!(options));
+                    changed = true;
+                }
+            }
+        }
+
+        if has_parameter("explanation") {
+            changed |= template_text_parameter(ui, &instance.instance_id, manifest, &mut parameters, "explanation", "Explication", true);
+        }
+
+        if has_parameter("clueImage") || has_parameter("clueFlag") {
+            ui.add_space(5.0);
+            ui.label("Média de l’indice");
+            let current_asset = parameters.get("clueImage").and_then(Value::as_str).map(str::to_owned);
+            let current_flag = parameters.get("clueFlag").and_then(Value::as_str).unwrap_or("none").to_owned();
+            let mut selection = current_asset.as_ref()
+                .map(|asset_id| format!("asset:{asset_id}"))
+                .or_else(|| (current_flag != "none").then(|| format!("flag:{current_flag}")))
+                .unwrap_or_else(|| "none".to_owned());
+            let selected_name = if let Some(asset_id) = current_asset.as_deref() {
+                image_assets.iter().find(|asset| asset.asset_id == asset_id)
+                    .map_or_else(|| "Image importée manquante".to_owned(), |asset| asset.name.clone())
+            } else {
+                match current_flag.as_str() {
+                    "ghana" => "Drapeau CSS · Ghana".to_owned(),
+                    "senegal" => "Drapeau CSS · Sénégal".to_owned(),
+                    "nigeria" => "Drapeau CSS · Nigeria".to_owned(),
+                    _ => "Aucun indice".to_owned(),
+                }
+            };
+            egui::ComboBox::from_id_salt(("quiz-template-clue", instance.instance_id.as_str()))
+                .selected_text(selected_name)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut selection, "none".to_owned(), "Aucun indice");
+                    ui.selectable_value(&mut selection, "flag:ghana".to_owned(), "Drapeau CSS · Ghana");
+                    ui.selectable_value(&mut selection, "flag:senegal".to_owned(), "Drapeau CSS · Sénégal");
+                    ui.selectable_value(&mut selection, "flag:nigeria".to_owned(), "Drapeau CSS · Nigeria");
+                    for asset in &image_assets {
+                        ui.selectable_value(&mut selection, format!("asset:{}", asset.asset_id), &asset.name);
+                    }
+                });
+            let (next_asset, next_flag) = if let Some(asset_id) = selection.strip_prefix("asset:") {
+                (Some(asset_id.to_owned()), "none")
+            } else if let Some(flag) = selection.strip_prefix("flag:") {
+                (None, flag)
+            } else {
+                (None, "none")
+            };
+            if next_asset != current_asset {
+                parameters.insert("clueImage".into(), next_asset.map_or(Value::Null, Value::String));
+                changed = true;
+            }
+            if next_flag != current_flag.as_str() {
+                parameters.insert("clueFlag".into(), Value::String(next_flag.to_owned()));
+                changed = true;
+            }
+        }
+
+        ui.add_space(5.0);
+        ui.label("Couleurs");
+        ui.horizontal_wrapped(|ui| {
+            for (key, label) in [("backgroundColor", "Fond"), ("accentColor", "Accent"), ("secondaryColor", "Secondaire")] {
+                if has_parameter(key) {
+                    let mut color = parameters.get(key).and_then(Value::as_str).unwrap_or("#17212B").to_owned();
+                    if template_color_field(ui, label, &mut color) {
+                        parameters.insert(key.to_owned(), Value::String(color));
+                        changed = true;
+                    }
+                }
+            }
+        });
+
+        if has_parameter("durationSeconds") {
+            let mut duration = parameters.get("durationSeconds").and_then(Value::as_u64).unwrap_or(u64::from(manifest.duration_seconds_default)) as u32;
+            let [minimum, maximum] = manifest.duration_seconds_range;
+            ui.add_space(5.0);
+            ui.label("Durée globale");
+            if ui.add(egui::Slider::new(&mut duration, minimum..=maximum).suffix(" s")).changed() {
+                parameters.insert("durationSeconds".into(), json!(duration));
+                changed = true;
+            }
+        }
+
+        if has_parameter("ctaText") {
+            changed |= template_text_parameter(ui, &instance.instance_id, manifest, &mut parameters, "ctaText", "Appel à l’action", false);
+        }
+
+        for parameter in manifest.parameters.iter().filter(|parameter| {
+            parameter.kind == crate::editing_studio::TemplateParameterKind::Text
+                && !matches!(
+                    parameter.key.as_str(),
+                    "subject" | "question" | "explanation" | "ctaText" | "clueFlag"
+                )
+        }) {
+            changed |= template_text_parameter(
+                ui,
+                &instance.instance_id,
+                manifest,
+                &mut parameters,
+                &parameter.key,
+                &parameter.label,
+                false,
             );
         }
+
+        ui.add_space(8.0);
+        detach = ui.button("Détacher en calques indépendants")
+            .on_hover_text("Retire les métadonnées du gabarit et conserve tous les calques.")
+            .clicked();
+    });
+
+    if changed {
+        workspace.composition.update_template_instance_parameters(&instance.instance_id, &parameters);
+    }
+    if detach {
+        workspace.composition.detach_template_instance(&instance.instance_id);
+    }
+}
+
+fn template_text_parameter(
+    ui: &mut egui::Ui,
+    instance_id: &str,
+    manifest: &TemplateManifest,
+    parameters: &mut Map<String, Value>,
+    key: &str,
+    label: &str,
+    multiline: bool,
+) -> bool {
+    let mut text = parameters.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let limit = manifest.parameters.iter().find(|parameter| parameter.key == key)
+        .and_then(|parameter| parameter.max_chars).unwrap_or(2_000);
+    ui.add_space(4.0);
+    ui.label(label);
+    let response = if multiline {
+        ui.add(egui::TextEdit::multiline(&mut text).id_salt(("quiz-template", instance_id, key))
+            .desired_rows(2).desired_width(ui.available_width()).char_limit(limit))
+    } else {
+        ui.add(egui::TextEdit::singleline(&mut text).id_salt(("quiz-template", instance_id, key))
+            .desired_width(ui.available_width()).char_limit(limit))
+    };
+    if response.changed() {
+        parameters.insert(key.to_owned(), Value::String(text));
+        true
+    } else {
+        false
+    }
+}
+
+fn template_color_field(ui: &mut egui::Ui, label: &str, color_hex: &mut String) -> bool {
+    ui.label(label);
+    let rgb = parse_color(color_hex).unwrap_or([23, 33, 43]);
+    let mut color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    if ui.color_edit_button_srgba(&mut color).changed() {
+        *color_hex = format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b());
+        true
+    } else {
+        false
     }
 }
 

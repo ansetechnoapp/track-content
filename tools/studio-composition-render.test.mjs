@@ -351,6 +351,19 @@ test("preview ranges align to composition frames and keep targeted times in the 
   }), /plage du preview/u);
 });
 
+test("motion cache ranges render only the useful timeline interval", () => {
+  const range = calculateFrameRange(942_970_000, 30, 1, {
+    startUs: 400_000_000,
+    endUs: 440_000_000,
+    frameTimesUs: [],
+    maxRangeUs: 942_970_000,
+  });
+  assert.equal(range.requestedStartUs, 400_000_000);
+  assert.equal(range.requestedEndUs, 440_000_000);
+  assert.equal(range.frameCount, 1_200);
+  assert.deepEqual(range.frameTimesUs, []);
+});
+
 test("previews preserve aspect ratio within even dimensions and cap their short side at 360 px", () => {
   assert.deepEqual(renderOutputDimensions(1080, 1920, true), {
     width: 360,
