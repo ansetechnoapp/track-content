@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/template-manifest.v1.schema.json",
+  "title": "Track Content Template Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "version", "category", "name", "description", "durationSecondsDefault", "durationSecondsRange", "supportedAspectRatios", "parameters", "timelineRecipe"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "category": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "durationSecondsDefault": { "type": "integer", "minimum": 1 },
+    "durationSecondsRange": { "type": "array", "prefixItems": [{ "type": "integer", "minimum": 1 }, { "type": "integer", "minimum": 1 }], "minItems": 2, "maxItems": 2 },
+    "supportedAspectRatios": { "type": "array", "items": { "enum": ["9:16", "16:9"] }, "minItems": 1 },
+    "parameters": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/parameter" } },
+    "timelineRecipe": { "$ref": "#/$defs/timelineRecipe" }
+  },
+  "$defs": {
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "type", "label"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["text", "string_list", "integer", "asset_id", "color_hex"] },
+        "label": { "type": "string", "minLength": 1 },
+        "default": {},
+        "required": { "type": "boolean" },
+        "targetClipRole": { "type": "string", "minLength": 1 },
+        "maxChars": { "type": "integer", "minimum": 1 },
+        "minItems": { "type": "integer", "minimum": 0 },
+        "maxItems": { "type": "integer", "minimum": 1 },
+        "minimum": { "type": "integer" },
+        "maximum": { "type": "integer" }
+      }
+    },
+    "timelineRecipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tracks", "clips"],
+      "properties": {
+        "tracks": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/track" } },
+        "clips": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/clip" } }
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind"],
+      "properties": { "name": { "type": "string", "minLength": 1 }, "kind": { "enum": ["video", "audio"] } }
+    },
+    "clip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "kind", "track", "offsetUs", "durationUs"],
+      "properties": {
+        "role": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["text", "image", "video", "audio"] },
+        "track": { "type": "string", "minLength": 1 },
+        "offsetUs": { "type": "integer", "minimum": 0 },
+        "durationUs": { "type": "integer", "minimum": 1 },
+        "textTemplate": { "type": "string" },
+        "parameterKey": { "type": "string" },
+        "listIndex": { "type": "integer", "minimum": 0 },
+        "sourceInUs": { "type": "integer", "minimum": 0 },
+        "audioKind": { "enum": ["voiceover", "music", "effect"] },
+        "style": { "$ref": "#/$defs/style" },
+        "keyframes": { "type": "array", "items": { "$ref": "#/$defs/keyframe" } }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fontSizePx": { "type": "number", "minimum": 8, "maximum": 512 },
+        "colorHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "colorParameter": { "type": "string" },
+        "xPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "yPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "align": { "enum": ["left", "center", "right"] },
+        "fontWeight": { "enum": ["normal", "bold"] },
+        "bold": { "type": "boolean" },
+        "boxStyle": { "$ref": "#/$defs/boxStyle" }
+      }
+    },
+    "boxStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "widthPercent": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "heightPercent": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "backgroundColorHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "backgroundColorParameter": { "type": "string" },
+        "borderColorHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "borderColorParameter": { "type": "string" },
+        "borderWidthPx": { "type": "number", "minimum": 0, "maximum": 64 },
+        "cornerRadiusPx": { "type": "number", "minimum": 0, "maximum": 512 },
+        "paddingXPx": { "type": "number", "minimum": 0, "maximum": 512 },
+        "paddingYPx": { "type": "number", "minimum": 0, "maximum": 512 }
+      }
+    },
+    "keyframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["property", "offsetUs", "value"],
+      "properties": {
+        "property": { "enum": ["position_x", "position_y", "scale_x", "scale_y", "rotation_degrees", "opacity"] },
+        "offsetUs": { "type": "integer", "minimum": 0 },
+        "value": { "type": "number" }
+      }
+    }
+  }
+}

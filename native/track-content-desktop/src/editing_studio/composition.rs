@@ -54,6 +54,32 @@ pub struct CompositionSequence {
     pub clip_ids: Vec<String>,
 }
 
+/// A declarative template remains a normal set of native timeline clips.
+/// This record only keeps the macro-level editing state for those clips.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct TemplateInstanceMetadata {
+    pub instance_id: String,
+    pub template_id: String,
+    pub template_version: u32,
+    pub category: String,
+    pub master_clip_id: String,
+    pub member_clip_ids: Vec<String>,
+    #[serde(default)]
+    pub role_clip_ids: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub track_ids: BTreeMap<String, String>,
+    #[serde(default)]
+    pub parameters: BTreeMap<String, serde_json::Value>,
+    pub start_us: i64,
+    pub duration_us: i64,
+    #[serde(default = "template_instance_collapsed_by_default")]
+    pub is_collapsed: bool,
+}
+
+fn template_instance_collapsed_by_default() -> bool {
+    true
+}
+
 fn track_visible_by_default() -> bool {
     true
 }
@@ -325,6 +351,8 @@ pub struct TextClipBoxStyle {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// Legacy quiz payload kept so existing compositions can still be opened.
+/// New template insertion writes ordinary native clips and template metadata.
 pub struct QuizClip {
     pub clip_id: String,
     #[serde(default)]
@@ -476,6 +504,9 @@ pub struct Composition {
     pub sequences: Vec<CompositionSequence>,
     #[serde(default)]
     pub linked_clip_groups: Vec<Vec<String>>,
+    /// Macro metadata for groups that are still represented by native clips.
+    #[serde(default)]
+    pub template_instances: Vec<TemplateInstanceMetadata>,
     #[serde(default)]
     pub video_playback_rates: BTreeMap<String, f64>,
     /// Per-clip framing overrides; a missing entry keeps the legacy `contain` behavior.
@@ -493,6 +524,7 @@ pub struct Composition {
     pub image_clips: Vec<ImageClip>,
     pub text_clips: Vec<TextClip>,
     #[serde(default)]
+    /// Legacy QuizClip occurrences; new templates do not write this collection.
     pub quiz_clips: Vec<QuizClip>,
     pub audio_clips: Vec<AudioClip>,
     #[serde(default)]
@@ -733,6 +765,80 @@ impl Composition {
         Ok(())
     }
 
+    fn validate_template_instances(&self) -> Result<(), String> {
+        if self.template_instances.len() > MAX_CLIPS {
+            return Err("Une composition dépasse la limite de macros de templates.".into());
+        }
+        let mut instance_ids = HashSet::with_capacity(self.template_instances.len());
+        let mut owned_clips = HashSet::new();
+        for instance in &self.template_instances {
+            if instance.instance_id.trim().is_empty()
+                || instance.instance_id.len() > 120
+                || !instance_ids.insert(instance.instance_id.as_str())
+                || instance.template_id.trim().is_empty()
+                || instance.template_id.len() > 120
+                || instance.template_version == 0
+                || instance.category.trim().is_empty()
+                || instance.category.len() > 80
+            {
+                return Err("Les métadonnées d’un template sont invalides.".into());
+            }
+            if instance.member_clip_ids.len() < 2
+                || instance.member_clip_ids.len() > MAX_CLIPS
+                || !instance.member_clip_ids.contains(&instance.master_clip_id)
+                || instance.member_clip_ids.iter().any(|clip_id| {
+                    !self.clip_exists(clip_id)
+                        || self.quiz_clips.iter().any(|clip| clip.clip_id == *clip_id)
+                        || !owned_clips.insert(clip_id)
+                })
+            {
+                return Err(
+                    "Un template doit référencer des clips natifs existants et uniques.".into(),
+                );
+            }
+            if instance.start_us < 0
+                || instance.duration_us <= 0
+                || instance.start_us.saturating_add(instance.duration_us)
+                    > MAX_COMPOSITION_DURATION_US
+            {
+                return Err("Les bornes temporelles d’un template sont invalides.".into());
+            }
+            let group = self.linked_clip_group(&instance.master_clip_id);
+            if !group.is_some_and(|group| {
+                instance
+                    .member_clip_ids
+                    .iter()
+                    .all(|member| group.iter().any(|group_member| group_member == member))
+            }) {
+                return Err(
+                    "Les calques d’un template doivent rester dans leur groupe lié.".into(),
+                );
+            }
+            if instance
+                .track_ids
+                .values()
+                .any(|track_id| self.track_index(track_id).is_none())
+            {
+                return Err("Un template référence une piste qui n’existe plus.".into());
+            }
+            let mut mapped_clip_ids = HashSet::new();
+            if instance.role_clip_ids.is_empty()
+                || instance.role_clip_ids.iter().any(|(role, clip_ids)| {
+                    role.trim().is_empty()
+                        || clip_ids.is_empty()
+                        || clip_ids.iter().any(|clip_id| {
+                            !instance.member_clip_ids.contains(clip_id)
+                                || !mapped_clip_ids.insert(clip_id.as_str())
+                        })
+                })
+                || mapped_clip_ids.len() != instance.member_clip_ids.len()
+            {
+                return Err("La correspondance des rôles d’un template est invalide.".into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn linked_clip_group(&self, clip_id: &str) -> Option<&[String]> {
         self.linked_clip_groups
             .iter()
@@ -839,6 +945,28 @@ impl Composition {
         {
             group.push(split_id.to_owned());
         }
+        for instance in &mut self.template_instances {
+            if instance.member_clip_ids.contains(&original_id.to_owned())
+                && !instance.member_clip_ids.contains(&split_id.to_owned())
+                && let Some(member_index) = instance
+                    .member_clip_ids
+                    .iter()
+                    .position(|member| member == original_id)
+            {
+                instance
+                    .member_clip_ids
+                    .insert(member_index + 1, split_id.to_owned());
+                for role_clip_ids in instance.role_clip_ids.values_mut() {
+                    if let Some(role_index) = role_clip_ids
+                        .iter()
+                        .position(|member| member == original_id)
+                    {
+                        role_clip_ids.insert(role_index + 1, split_id.to_owned());
+                        break;
+                    }
+                }
+            }
+        }
         self.normalize_linked_clip_groups();
     }
 
@@ -872,6 +1000,51 @@ impl Composition {
             .collect();
         self.linked_clip_groups
             .sort_by(|left, right| left[0].cmp(&right[0]));
+
+        let instances = std::mem::take(&mut self.template_instances);
+        let normalized_instances = instances
+            .into_iter()
+            .filter_map(|mut instance| {
+                let members_exist = instance
+                    .member_clip_ids
+                    .iter()
+                    .all(|member| self.clip_exists(member));
+                let group_is_intact = self.linked_clip_groups.iter().any(|group| {
+                    group
+                        .iter()
+                        .any(|member| member == &instance.master_clip_id)
+                        && instance
+                            .member_clip_ids
+                            .iter()
+                            .all(|member| group.contains(member))
+                });
+                if !members_exist || !group_is_intact {
+                    return None;
+                }
+                let timing_bounds = instance
+                    .member_clip_ids
+                    .iter()
+                    .filter_map(|member| {
+                        self.clip_timing_on_track(member)
+                            .map(|(start_us, duration_us, _)| {
+                                (start_us, start_us.saturating_add(duration_us))
+                            })
+                    })
+                    .fold(None, |bounds: Option<(i64, i64)>, (start_us, end_us)| {
+                        Some(bounds.map_or((start_us, end_us), |(start, end)| {
+                            (start.min(start_us), end.max(end_us))
+                        }))
+                    });
+                let (start_us, end_us) = timing_bounds?;
+                instance.start_us = start_us;
+                instance.duration_us = end_us.saturating_sub(start_us);
+                instance
+                    .track_ids
+                    .retain(|_, track_id| self.track_index(track_id).is_some());
+                Some(instance)
+            })
+            .collect();
+        self.template_instances = normalized_instances;
     }
 
     pub fn blank(project_id: &str, name: &str) -> Self {
@@ -899,6 +1072,7 @@ impl Composition {
             timeline_markers: Vec::new(),
             sequences: Vec::new(),
             linked_clip_groups: Vec::new(),
+            template_instances: Vec::new(),
             video_playback_rates: BTreeMap::new(),
             video_fit_modes: BTreeMap::new(),
             source_audio_muted_clip_ids: BTreeSet::new(),
@@ -1198,67 +1372,80 @@ impl Composition {
                 self.effective_audio_clip_start_us(&clip.clip_id, clip.start_us)
                     .saturating_add(clip.duration_us)
             }))
-            .chain(self.text_audio.motion_elements.iter().filter_map(|element| {
-                use super::creative_system::MotionAnchorKind;
+            .chain(
+                self.text_audio
+                    .motion_elements
+                    .iter()
+                    .filter_map(|element| {
+                        use super::creative_system::MotionAnchorKind;
 
-                let anchor = &element.anchor;
-                let anchor_end_us = match anchor.kind {
-                    MotionAnchorKind::Clip => {
-                        let clip_id = anchor.clip_id.as_deref()?;
-                        self.video_clips
-                            .iter()
-                            .find(|clip| clip.clip_id == clip_id)
-                            .map(|clip| clip.start_us.saturating_add(clip.duration_us))
-                            .or_else(|| {
-                                self.image_clips
+                        let anchor = &element.anchor;
+                        let anchor_end_us = match anchor.kind {
+                            MotionAnchorKind::Clip => {
+                                let clip_id = anchor.clip_id.as_deref()?;
+                                self.video_clips
                                     .iter()
                                     .find(|clip| clip.clip_id == clip_id)
                                     .map(|clip| clip.start_us.saturating_add(clip.duration_us))
-                            })
-                            .or_else(|| {
-                                self.text_clips
-                                    .iter()
-                                    .find(|clip| clip.clip_id == clip_id)
-                                    .map(|clip| clip.start_us.saturating_add(clip.duration_us))
-                            })
-                            .or_else(|| {
-                                self.quiz_clips
-                                    .iter()
-                                    .find(|clip| clip.clip_id == clip_id)
-                                    .map(|clip| clip.start_us.saturating_add(clip.duration_us))
-                            })
-                            .or_else(|| {
-                                self.audio_clips
-                                    .iter()
-                                    .find(|clip| clip.clip_id == clip_id)
-                                    .map(|clip| {
-                                        self.effective_audio_clip_start_us(
-                                            &clip.clip_id,
-                                            clip.start_us,
-                                        )
-                                        .saturating_add(clip.duration_us)
+                                    .or_else(|| {
+                                        self.image_clips
+                                            .iter()
+                                            .find(|clip| clip.clip_id == clip_id)
+                                            .map(|clip| {
+                                                clip.start_us.saturating_add(clip.duration_us)
+                                            })
                                     })
-                            })
-                    }
-                    MotionAnchorKind::Passage => anchor.passage_id.as_deref().and_then(|id| {
-                        self.text_audio
-                            .passages
-                            .iter()
-                            .find(|passage| passage.passage_id == id)
-                            .map(|passage| passage.end_us)
+                                    .or_else(|| {
+                                        self.text_clips
+                                            .iter()
+                                            .find(|clip| clip.clip_id == clip_id)
+                                            .map(|clip| {
+                                                clip.start_us.saturating_add(clip.duration_us)
+                                            })
+                                    })
+                                    .or_else(|| {
+                                        self.quiz_clips
+                                            .iter()
+                                            .find(|clip| clip.clip_id == clip_id)
+                                            .map(|clip| {
+                                                clip.start_us.saturating_add(clip.duration_us)
+                                            })
+                                    })
+                                    .or_else(|| {
+                                        self.audio_clips
+                                            .iter()
+                                            .find(|clip| clip.clip_id == clip_id)
+                                            .map(|clip| {
+                                                self.effective_audio_clip_start_us(
+                                                    &clip.clip_id,
+                                                    clip.start_us,
+                                                )
+                                                .saturating_add(clip.duration_us)
+                                            })
+                                    })
+                            }
+                            MotionAnchorKind::Passage => {
+                                anchor.passage_id.as_deref().and_then(|id| {
+                                    self.text_audio
+                                        .passages
+                                        .iter()
+                                        .find(|passage| passage.passage_id == id)
+                                        .map(|passage| passage.end_us)
+                                })
+                            }
+                            MotionAnchorKind::Token => anchor.token_id.as_deref().and_then(|id| {
+                                self.text_audio
+                                    .passages
+                                    .iter()
+                                    .flat_map(|passage| passage.tokens.iter())
+                                    .find(|token| token.token_id == id)
+                                    .map(|token| token.end_us)
+                            }),
+                            MotionAnchorKind::Time => anchor.end_us,
+                        }?;
+                        Some(anchor_end_us.saturating_add(anchor.offset_us).max(0))
                     }),
-                    MotionAnchorKind::Token => anchor.token_id.as_deref().and_then(|id| {
-                        self.text_audio
-                            .passages
-                            .iter()
-                            .flat_map(|passage| passage.tokens.iter())
-                            .find(|token| token.token_id == id)
-                            .map(|token| token.end_us)
-                    }),
-                    MotionAnchorKind::Time => anchor.end_us,
-                }?;
-                Some(anchor_end_us.saturating_add(anchor.offset_us).max(0))
-            }))
+            )
             .max()
             .unwrap_or(0)
     }
@@ -1326,6 +1513,7 @@ impl Composition {
             }
         }
         self.validate_sequences()?;
+        self.validate_template_instances()?;
         if self.assets.len() > MAX_CLIPS
             || self.video_clips.len()
                 + self.image_clips.len()
@@ -1482,7 +1670,11 @@ impl Composition {
                     );
                 }
             }
-            if clip.scene_id.as_deref().is_some_and(|scene_id| scene_id.trim().is_empty()) {
+            if clip
+                .scene_id
+                .as_deref()
+                .is_some_and(|scene_id| scene_id.trim().is_empty())
+            {
                 return Err("L’identifiant de scène d’un clip image ne peut pas être vide.".into());
             }
             if clip.start_us < 0
@@ -1950,9 +2142,7 @@ pub(crate) fn inspect_composition_asset_media(
         .unwrap_or_default()
         .to_ascii_lowercase();
     match kind {
-        CompositionAssetKind::Image
-            if super::media::image_media_format(&extension).is_none() =>
-        {
+        CompositionAssetKind::Image if super::media::image_media_format(&extension).is_none() => {
             return Err("Formats d’image pris en charge : JPG/JPEG, PNG et WEBP.".into());
         }
         CompositionAssetKind::Video if !matches!(extension.as_str(), "mp4" | "webm") => {
@@ -2287,12 +2477,14 @@ pub fn parse_color(hex: &str) -> Option<[u8; 3]> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::creative_system::{
+        MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle,
+    };
     use super::{
         AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
         CompositionAssetKind, CompositionSequence, ImageClip, QuizClip, TextAlignment, TextClip,
         VideoClip, composition_canvas_size, composition_frame_rate,
     };
-    use super::super::creative_system::{MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle};
 
     #[test]
     fn aspect_ratio_rejects_empty_dimensions_and_produces_even_exact_canvases() {

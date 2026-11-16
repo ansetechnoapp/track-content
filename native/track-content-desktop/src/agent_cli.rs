@@ -121,6 +121,16 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             editing_studio::quiz_apply(request_path)
         }
         [command, group, action]
+            if command == "editing-studio" && group == "template" && action == "list" =>
+        {
+            editing_studio::template_list()
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "template" && action == "apply" =>
+        {
+            editing_studio::template_apply(request_path)
+        }
+        [command, group, action]
             if command == "editing-studio" && group == "text-audio" && action == "capabilities" =>
         {
             editing_studio::text_audio_capabilities()
@@ -825,6 +835,8 @@ fn print_help() {
          editing-studio timeline edit <request.json>\n\
          editing-studio timeline insert-media <request.json>\n\
          editing-studio quiz apply <request.json>\n\
+         editing-studio template list\n\
+         editing-studio template apply <request.json>\n\
          editing-studio comments <project-id> <version-id> <offset> <limit>\n\
          editing-studio corrections list <project-id> <offset> <limit>\n\
          editing-studio corrections show <project-id> <batch-id>\n\

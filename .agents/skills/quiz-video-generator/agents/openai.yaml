@@ -1,0 +1,6 @@
+interface:
+  display_name: "Quiz Video Generator"
+  short_description: "Create editable quiz scenes from native templates"
+  default_prompt: "Use $quiz-video-generator to add an editable quiz scene to this composition."
+policy:
+  allow_implicit_invocation: true

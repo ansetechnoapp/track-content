@@ -1,0 +1,55 @@
+{
+  "$schema": "../template-manifest.v1.schema.json",
+  "id": "title-card-basic",
+  "version": 1,
+  "category": "title",
+  "name": "Titre à deux niveaux",
+  "description": "Titre et sous-titre éditables sur fond plein, sans clip opaque.",
+  "durationSecondsDefault": 6,
+  "durationSecondsRange": [2, 20],
+  "supportedAspectRatios": ["9:16", "16:9"],
+  "parameters": [
+    { "key": "title", "type": "text", "label": "Titre", "default": "Une idée à retenir", "targetClipRole": "title_text", "maxChars": 160 },
+    { "key": "subtitle", "type": "text", "label": "Sous-titre", "default": "En quelques mots, l’essentiel apparaît.", "targetClipRole": "subtitle_text", "maxChars": 240 },
+    { "key": "accentColor", "type": "color_hex", "label": "Couleur d’accent", "default": "#F8C84E", "targetClipRole": "title_text" },
+    { "key": "durationSeconds", "type": "integer", "label": "Durée globale", "default": 6, "minimum": 2, "maximum": 20, "targetClipRole": "timeline_duration" }
+  ],
+  "timelineRecipe": {
+    "tracks": [
+      { "name": "V_Fond", "kind": "video" },
+      { "name": "V_Titre", "kind": "video" }
+    ],
+    "clips": [
+      {
+        "role": "background",
+        "kind": "text",
+        "track": "V_Fond",
+        "offsetUs": 0,
+        "durationUs": 6000000,
+        "textTemplate": "",
+        "style": { "fontSizePx": 8, "align": "center", "xPercent": 50, "yPercent": 50, "colorHex": "#FFFFFF", "boxStyle": { "widthPercent": 100, "heightPercent": 100, "backgroundColorHex": "#101820" } }
+      },
+      {
+        "role": "title_text",
+        "kind": "text",
+        "track": "V_Titre",
+        "offsetUs": 400000,
+        "durationUs": 5600000,
+        "parameterKey": "title",
+        "textTemplate": "{{title}}",
+        "style": { "fontSizePx": 72, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 42, "colorParameter": "accentColor" },
+        "keyframes": [ { "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 320000, "value": 1 } ]
+      },
+      {
+        "role": "subtitle_text",
+        "kind": "text",
+        "track": "V_Titre",
+        "offsetUs": 1200000,
+        "durationUs": 4800000,
+        "parameterKey": "subtitle",
+        "textTemplate": "{{subtitle}}",
+        "style": { "fontSizePx": 31, "align": "center", "xPercent": 50, "yPercent": 56, "colorHex": "#F7FBFF" }
+      }
+    ]
+  }
+}
