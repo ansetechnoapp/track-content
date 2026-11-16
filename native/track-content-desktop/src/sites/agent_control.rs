@@ -115,6 +115,7 @@ impl Workspace {
         self.flow_browser.switch_mode(controlled)?;
         self.flow_mode = true;
         if request_initial_home {
+            self.flow_browser.request_background_start();
             self.request_browser_home_if_missing();
         }
         Ok(())

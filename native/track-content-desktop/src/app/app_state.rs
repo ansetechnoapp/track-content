@@ -2459,20 +2459,36 @@ impl TrackContentApp {
                 ))
             }
         }
-        // A GUI fixture can choose a non-browser startup workspace so lifecycle
-        // tests verify hidden prewarming without changing normal user defaults.
+        // GUI fixtures can choose the exact startup workspace used by browser
+        // visibility regressions without changing normal user defaults.
         if std::env::var("TRACK_GUI_PROJECT_STATE").as_deref() == Ok("empty") {
-            if std::env::var("TRACK_GUI_INITIAL_SCREEN").as_deref() == Ok("home") {
-                app.shell.screen = Screen::Home;
-                app.shell.last_native_screen = Screen::Home;
-                if let Some(index) = app
-                    .shell
-                    .open_tabs
-                    .iter()
-                    .position(|tab| tab.screen == Screen::Home)
-                {
-                    app.shell.active_tab_index = index;
+            match std::env::var("TRACK_GUI_INITIAL_SCREEN").as_deref() {
+                Ok("home") => {
+                    app.shell.screen = Screen::Home;
+                    app.shell.last_native_screen = Screen::Home;
+                    if let Some(index) = app
+                        .shell
+                        .open_tabs
+                        .iter()
+                        .position(|tab| tab.screen == Screen::Home)
+                    {
+                        app.shell.active_tab_index = index;
+                    }
                 }
+                Ok("montage-video") => {
+                    app.shell.screen = Screen::EditingStudio;
+                    app.shell.last_native_screen = Screen::EditingStudio;
+                    app.workspaces.editing_studio_ui.view = EditingStudioView::MontageVideo;
+                    if let Some(index) = app
+                        .shell
+                        .open_tabs
+                        .iter()
+                        .position(|tab| tab.screen == Screen::EditingStudio)
+                    {
+                        app.shell.active_tab_index = index;
+                    }
+                }
+                _ => {}
             }
             if std::env::var("TRACK_GUI_INITIAL_PANEL").as_deref() == Ok("agents") {
                 app.workspaces.panel.select(crate::work_panel::Tab::Home);

@@ -43,6 +43,7 @@ struct State {
     unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst,
     page_order: Vec<i32>,
     page_sessions: HashMap<i32, String>,
+    first_load_completed: HashSet<i32>,
     contexts: crate::session_contexts::SessionContexts,
     active_page_id: Option<i32>,
     restore_target: Option<(usize, usize)>,
@@ -248,6 +249,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst::default(),
             page_order: Vec::new(),
             page_sessions: HashMap::new(),
+            first_load_completed: HashSet::new(),
             contexts: crate::session_contexts::SessionContexts::default(),
             active_page_id: None,
             restore_target: startup_restore,
@@ -827,6 +829,20 @@ pub(crate) fn select_chrome_page(selection: crate::native_commands::Selection) {
     }
 }
 
+fn presentation_phase_for_page(
+    visible: bool,
+    is_active: bool,
+    first_load_completed: bool,
+) -> PresentationPhase {
+    if !visible || !is_active {
+        PresentationPhase::Hidden
+    } else if first_load_completed {
+        PresentationPhase::Visible
+    } else {
+        PresentationPhase::Preparing
+    }
+}
+
 fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
     let (revision, failed_revision) = STATE.with(|state| {
         state
@@ -842,6 +858,11 @@ fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
     });
     let visible = visible && failed_revision != Some(revision);
     let selected = active_id();
+    let first_load_completed = STATE.with(|state| {
+        state.borrow().as_ref().is_some_and(|state| {
+            selected.is_some_and(|page_id| state.first_load_completed.contains(&page_id))
+        })
+    });
     let selected_window = active()
         .and_then(|browser| browser.host())
         .map(|host| host.window_handle().0);
@@ -865,11 +886,7 @@ fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
         } else {
             Some(browser.identifier()) == selected
         };
-        let requested_phase = if visible && is_active {
-            PresentationPhase::Preparing
-        } else {
-            PresentationPhase::Hidden
-        };
+        let requested_phase = presentation_phase_for_page(visible, is_active, first_load_completed);
         match update_view(browser.clone(), bounds, requested_phase) {
             Ok(phase) => {
                 if is_active {
@@ -964,6 +981,9 @@ fn update_view(
             bounds,
             PresentationPhase::Preparing,
         )?;
+        if requested_phase != PresentationPhase::Visible {
+            return Ok(phase);
+        }
         let profile = STATE.with(|state| {
             state
                 .borrow()
@@ -1012,18 +1032,18 @@ fn update_view(
         if let Some(parent) = parent {
             crate::placement::apply(parent as _, child, bounds)?;
         }
-        if (window.is_visible() != 0) != (requested_phase != PresentationPhase::Hidden) {
+        if (window.is_visible() != 0) != (requested_phase == PresentationPhase::Visible) {
             if requested_phase == PresentationPhase::Hidden {
                 window.hide();
             } else {
-                window.show();
+                if requested_phase == PresentationPhase::Visible {
+                    window.show();
+                } else {
+                    window.hide();
+                }
             }
         }
-        return Ok(if requested_phase == PresentationPhase::Hidden {
-            PresentationPhase::Hidden
-        } else {
-            PresentationPhase::Visible
-        });
+        return Ok(requested_phase);
     }
     Ok(PresentationPhase::Hidden)
 }
@@ -1970,6 +1990,37 @@ wrap_load_handler! {
 wrap_load_handler! {
     struct PageLoading;
     impl LoadHandler {
+        fn on_load_end(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _http_status_code: i32,
+        ) {
+            let (Some(browser), Some(frame)) = (browser, frame) else { return; };
+            if frame.is_main() == 0 { return; }
+            let page_id = browser.identifier();
+            let newly_ready = STATE.with(|state| {
+                state
+                    .borrow_mut()
+                    .as_mut()
+                    .is_some_and(|state| state.first_load_completed.insert(page_id))
+            });
+            if newly_ready {
+                if let Some(host) = browser.host() {
+                    crate::native_metrics::invalidate(host.window_handle().0 as _);
+                }
+                let presentation = STATE.with(|state| {
+                    state
+                        .borrow()
+                        .as_ref()
+                        .map(|state| (state.config.bounds, state.visible))
+                });
+                if let Some((bounds, visible)) = presentation {
+                    show_active(bounds, visible);
+                }
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             browser: Option<&mut Browser>,
@@ -2492,7 +2543,12 @@ wrap_life_span_handler! {
                 let next = s.active_page_id.and_then(|id| s.browsers.iter().find(|b| b.identifier() == id).cloned());
                 (next, s.config.bounds, s.visible, s.closing)
             });
-            STATE.with(|state| { if let Some(state) = state.borrow_mut().as_mut() { state.page_sessions.remove(&identifier); } });
+            STATE.with(|state| {
+                if let Some(state) = state.borrow_mut().as_mut() {
+                    state.page_sessions.remove(&identifier);
+                    state.first_load_completed.remove(&identifier);
+                }
+            });
             emit(Event::PageClosed { page_id: identifier, session_id: closed_session.clone() });
             if closing {
                 if runtime_closed {emit(Event::Closed);quit_message_loop();}
@@ -2518,7 +2574,8 @@ mod tests {
         RestoreProgress, SurfacePolicy, assign_restore_slot, before_download_decision,
         begin_restore, classify_browser_creation, download_blocked_event, navigation_allowed,
         offscreen_navigation_allowed, offscreen_render_url_active, offscreen_render_url_allowed,
-        surface_can_download, surface_download_path, validate_surface_policy,
+        presentation_phase_for_page, surface_can_download, surface_download_path,
+        validate_surface_policy,
     };
 
     const VALID_OFFSCREEN_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&compositionId=123e4567-e89b-12d3-a456-426614174000&revision=1&runId=123e4567-e89b-12d3-a456-426614174001&renderMode=cef_osr&tcRenderer=1";
@@ -2558,6 +2615,26 @@ mod tests {
             event,
             Event::DownloadRejected { ref filename } if filename == "export.mp4"
         ));
+    }
+
+    #[test]
+    fn first_presentation_waits_for_the_active_main_frame_load_end() {
+        assert_eq!(
+            presentation_phase_for_page(false, true, true),
+            crate::protocol::PresentationPhase::Hidden
+        );
+        assert_eq!(
+            presentation_phase_for_page(true, false, true),
+            crate::protocol::PresentationPhase::Hidden
+        );
+        assert_eq!(
+            presentation_phase_for_page(true, true, false),
+            crate::protocol::PresentationPhase::Preparing
+        );
+        assert_eq!(
+            presentation_phase_for_page(true, true, true),
+            crate::protocol::PresentationPhase::Visible
+        );
     }
 
     #[test]

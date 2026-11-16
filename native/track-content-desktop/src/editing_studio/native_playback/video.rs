@@ -1,11 +1,12 @@
 use std::{
     collections::VecDeque,
-    io::{Read, ErrorKind},
-    path::PathBuf,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex, mpsc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
 };
@@ -145,7 +146,8 @@ impl AsyncClipDecoder {
         let worker_child = child.clone();
         let (error_tx, error_rx) = mpsc::channel();
         let thread_clip_id = clip_id.clone();
-        let hardware_decode = cfg!(windows);
+        let hardware_decode =
+            cfg!(windows) && !prefers_software_decode_for_alpha(&request.asset_path);
         let realtime = request.realtime;
         thread::Builder::new()
             .name(format!("studio-video-decode-{thread_clip_id}"))
@@ -159,7 +161,8 @@ impl AsyncClipDecoder {
                     &worker_child,
                     &worker_ring,
                 );
-                if attempt.produced == 0 && hardware_decode && !worker_stop.load(Ordering::Acquire) {
+                if attempt.produced == 0 && hardware_decode && !worker_stop.load(Ordering::Acquire)
+                {
                     attempt = run_decoder_attempt(
                         &request,
                         dimensions,
@@ -371,9 +374,19 @@ fn seconds_arg(time_us: i64) -> String {
     format!("{:.6}", time_us.max(0) as f64 / 1_000_000.0)
 }
 
+fn prefers_software_decode_for_alpha(asset_path: &Path) -> bool {
+    asset_path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("webm"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DecodedFrame, VideoTrackRingBuffer, frame_dimensions};
+    use std::path::Path;
+
+    use super::{
+        DecodedFrame, VideoTrackRingBuffer, frame_dimensions, prefers_software_decode_for_alpha,
+    };
 
     fn frame(pts_us: i64) -> DecodedFrame {
         DecodedFrame {
@@ -392,8 +405,14 @@ mod tests {
         }
 
         assert_eq!(ring.len(), 3);
-        assert_eq!(ring.pop_latest_at_or_before(20).map(|frame| frame.pts_us), Some(20));
-        assert_eq!(ring.pop_latest_at_or_before(30).map(|frame| frame.pts_us), Some(30));
+        assert_eq!(
+            ring.pop_latest_at_or_before(20).map(|frame| frame.pts_us),
+            Some(20)
+        );
+        assert_eq!(
+            ring.pop_latest_at_or_before(30).map(|frame| frame.pts_us),
+            Some(30)
+        );
         assert!(ring.pop_latest_at_or_before(30).is_none());
     }
 
@@ -402,5 +421,12 @@ mod tests {
         assert!(frame_dimensions(0, 1080).is_err());
         assert!(frame_dimensions(7680, 4320).is_ok());
         assert!(frame_dimensions(7681, 4320).is_err());
+    }
+
+    #[test]
+    fn alpha_webm_uses_the_software_video_decoder() {
+        assert!(prefers_software_decode_for_alpha(Path::new("scene.webm")));
+        assert!(prefers_software_decode_for_alpha(Path::new("SCENE.WEBM")));
+        assert!(!prefers_software_decode_for_alpha(Path::new("scene.mp4")));
     }
 }

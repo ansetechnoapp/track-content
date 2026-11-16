@@ -1,13 +1,213 @@
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use super::clock::AudioMasterClock;
 use super::super::{AudioClipKind, GainPoint};
+use super::clock::AudioMasterClock;
 
 pub(crate) const PLAYBACK_SAMPLE_RATE: u32 = 48_000;
+pub(crate) const AUDIO_WINDOW_BEHIND_US: i64 = 5_000_000;
+pub(crate) const AUDIO_WINDOW_AHEAD_US: i64 = 30_000_000;
+pub(crate) const AUDIO_SEGMENT_DURATION_US: i64 = 10_000_000;
+pub(crate) const MAX_AUDIO_CACHE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_AUDIO_PLAN_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub(crate) struct AudioSampleSegment {
+    pub(crate) asset_sha256: String,
+    pub(crate) chunk_index: u64,
+    pub(crate) source_start_us: i64,
+    pub(crate) samples: Arc<[f32]>,
+}
+
+pub(crate) struct AudioPlanMemoryBudget {
+    segments: HashSet<(String, u64)>,
+    bytes: usize,
+    max_bytes: usize,
+}
+
+impl AudioPlanMemoryBudget {
+    #[cfg(test)]
+    fn with_capacity(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn account(&mut self, segments: &[AudioSampleSegment]) -> Result<(), String> {
+        for segment in segments {
+            let key = (segment.asset_sha256.clone(), segment.chunk_index);
+            if self.segments.contains(&key) {
+                continue;
+            }
+            let bytes = segment
+                .samples
+                .len()
+                .saturating_mul(std::mem::size_of::<f32>());
+            if self.bytes.saturating_add(bytes) > self.max_bytes {
+                return Err(format!(
+                    "La fenêtre audio dépasse la limite mémoire de {} Mio; réduis le nombre de sources audio simultanées.",
+                    self.max_bytes / (1024 * 1024)
+                ));
+            }
+            self.segments.insert(key);
+            self.bytes = self.bytes.saturating_add(bytes);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn cached_bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+impl Default for AudioPlanMemoryBudget {
+    fn default() -> Self {
+        Self {
+            segments: HashSet::new(),
+            bytes: 0,
+            max_bytes: MAX_AUDIO_PLAN_BYTES,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AudioWindow {
+    pub(crate) start_us: i64,
+    pub(crate) end_us: i64,
+}
+
+impl AudioWindow {
+    pub(crate) fn around(playhead_us: i64) -> Self {
+        let playhead_us = playhead_us.max(0);
+        Self {
+            start_us: playhead_us.saturating_sub(AUDIO_WINDOW_BEHIND_US).max(0),
+            end_us: playhead_us.saturating_add(AUDIO_WINDOW_AHEAD_US),
+        }
+    }
+
+    pub(crate) fn contains(self, time_us: i64) -> bool {
+        time_us >= self.start_us && time_us < self.end_us
+    }
+
+    pub(crate) fn needs_prefetch(self, time_us: i64) -> bool {
+        time_us < self.start_us || time_us >= self.end_us.saturating_sub(AUDIO_WINDOW_BEHIND_US)
+    }
+}
+
+pub(crate) struct AudioSegmentCache {
+    entries: HashMap<(String, u64), AudioSegmentCacheEntry>,
+    bytes: usize,
+    tick: u64,
+    max_bytes: usize,
+}
+
+struct AudioSegmentCacheEntry {
+    samples: Arc<[f32]>,
+    last_used: u64,
+    bytes: usize,
+}
+
+impl AudioSegmentCache {
+    #[cfg(test)]
+    fn with_capacity(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn get(&mut self, sha256: &str, chunk_index: u64) -> Option<Arc<[f32]>> {
+        let key = (sha256.to_owned(), chunk_index);
+        self.tick = self.tick.wrapping_add(1);
+        let entry = self.entries.get_mut(&key)?;
+        entry.last_used = self.tick;
+        Some(entry.samples.clone())
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        sha256: &str,
+        chunk_index: u64,
+        samples: Arc<[f32]>,
+    ) -> Arc<[f32]> {
+        if samples.is_empty() {
+            return samples;
+        }
+        let key = (sha256.to_owned(), chunk_index);
+        self.tick = self.tick.wrapping_add(1);
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.last_used = self.tick;
+            return entry.samples.clone();
+        }
+
+        let bytes = samples.len().saturating_mul(std::mem::size_of::<f32>());
+        while self.bytes.saturating_add(bytes) > self.max_bytes {
+            let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some(oldest) = self.entries.remove(&oldest_key) {
+                self.bytes = self.bytes.saturating_sub(oldest.bytes);
+            }
+        }
+
+        if bytes <= self.max_bytes {
+            self.bytes = self.bytes.saturating_add(bytes);
+            self.entries.insert(
+                key,
+                AudioSegmentCacheEntry {
+                    samples: samples.clone(),
+                    last_used: self.tick,
+                    bytes,
+                },
+            );
+        }
+        samples
+    }
+
+    pub(crate) fn retain_only(&mut self, used: &std::collections::HashSet<(String, u64)>) {
+        let stale_keys = self
+            .entries
+            .keys()
+            .filter(|key| !used.contains(*key))
+            .cloned()
+            .collect::<Vec<_>>();
+        for key in stale_keys {
+            if let Some(entry) = self.entries.remove(&key) {
+                self.bytes = self.bytes.saturating_sub(entry.bytes);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn cached_bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+impl Default for AudioSegmentCache {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            bytes: 0,
+            tick: 0,
+            max_bytes: MAX_AUDIO_CACHE_BYTES,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AudioMixPlan {
     pub(crate) clips: Vec<AudioClipMix>,
+    pub(crate) window: AudioWindow,
 }
 
 #[derive(Clone, Debug)]
@@ -22,7 +222,7 @@ pub(crate) struct AudioClipMix {
     pub(crate) fade_in_us: i64,
     pub(crate) fade_out_us: i64,
     pub(crate) muted: bool,
-    pub(crate) samples: Arc<[f32]>,
+    pub(crate) samples: Vec<AudioSampleSegment>,
     pub(crate) envelope: Vec<GainPoint>,
     pub(crate) ducking: Option<AudioDuckingMix>,
 }
@@ -37,6 +237,9 @@ pub(crate) struct AudioDuckingMix {
 
 impl AudioMixPlan {
     pub(crate) fn sample_at_us(&self, time_us: i64) -> (f32, f32) {
+        if !self.window.contains(time_us) {
+            return (0.0, 0.0);
+        }
         let voiceover_active = self.clips.iter().any(|clip| {
             !clip.muted
                 && clip.kind == AudioClipKind::Voiceover
@@ -58,11 +261,19 @@ impl AudioMixPlan {
                     1.0
                 }) as i64;
             let source_us = clip.source_in_us.saturating_add(source_offset_us);
-            let frame = (source_us.max(0) as u128)
+            let source_chunk_index = (source_us.max(0) / AUDIO_SEGMENT_DURATION_US) as u64;
+            let Some(segment) = clip.samples.iter().find(|segment| {
+                segment.chunk_index == source_chunk_index && source_us >= segment.source_start_us
+            }) else {
+                continue;
+            };
+            let frame = (source_us.saturating_sub(segment.source_start_us).max(0) as u128)
                 .saturating_mul(PLAYBACK_SAMPLE_RATE as u128)
                 / 1_000_000;
             let sample_index = frame.saturating_mul(2).min(usize::MAX as u128) as usize;
-            let Some(sample_pair) = clip.samples.get(sample_index..sample_index.saturating_add(2))
+            let Some(sample_pair) = segment
+                .samples
+                .get(sample_index..sample_index.saturating_add(2))
             else {
                 continue;
             };
@@ -123,7 +334,10 @@ fn duck_gain(settings: &AudioDuckingMix, clips: &[AudioClipMix], time_us: i64) -
     for voice in clips.iter().filter(|voice| {
         voice.kind == AudioClipKind::Voiceover
             && (settings.voice_clip_ids.is_empty()
-                || settings.voice_clip_ids.iter().any(|id| id == &voice.clip_id))
+                || settings
+                    .voice_clip_ids
+                    .iter()
+                    .any(|id| id == &voice.clip_id))
     }) {
         let voice_start = voice.start_us;
         let voice_end = voice.start_us.saturating_add(voice.duration_us);
@@ -149,8 +363,9 @@ fn duck_gain(settings: &AudioDuckingMix, clips: &[AudioClipMix], time_us: i64) -
 mod output {
     use std::{
         sync::{
-            Arc, Mutex, mpsc,
+            Arc, Mutex,
             atomic::{AtomicU32, Ordering},
+            mpsc,
         },
         time::Duration,
     };
@@ -173,9 +388,9 @@ mod output {
     impl AudioOutput {
         pub(crate) fn new() -> Result<Self, String> {
             let host = cpal::default_host();
-            let device = host
-                .default_output_device()
-                .ok_or_else(|| "Aucun périphérique de sortie audio WASAPI n’est disponible.".to_owned())?;
+            let device = host.default_output_device().ok_or_else(|| {
+                "Aucun périphérique de sortie audio WASAPI n’est disponible.".to_owned()
+            })?;
             let supported = device
                 .supported_output_configs()
                 .map_err(|error| format!("Impossible d’inspecter la sortie audio : {error}"))?
@@ -214,7 +429,8 @@ mod output {
                         while let Ok(next_plan) = plan_rx.try_recv() {
                             plan = next_plan;
                         }
-                        let playback_ns = info.timestamp().playback.as_nanos().min(u64::MAX as u128) as u64;
+                        let playback_ns =
+                            info.timestamp().playback.as_nanos().min(u64::MAX as u128) as u64;
                         callback_clock.anchor_output_buffer(playback_ns);
                         output.fill(0.0);
                         if !callback_clock.is_playing() {
@@ -222,12 +438,13 @@ mod output {
                         }
                         let start_us = callback_clock.timeline_time_us_at(playback_ns);
                         let master_gain =
-                            f32::from_bits(callback_master_gain.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+                            f32::from_bits(callback_master_gain.load(Ordering::Relaxed))
+                                .clamp(0.0, 1.0);
                         for (frame_index, frame) in output.chunks_mut(channels).enumerate() {
-                            let frame_offset_us = (frame_index as u128)
-                                .saturating_mul(1_000_000)
+                            let frame_offset_us = (frame_index as u128).saturating_mul(1_000_000)
                                 / sample_rate.max(1) as u128;
-                            let time_us = start_us.saturating_add(frame_offset_us.min(i64::MAX as u128) as i64);
+                            let time_us = start_us
+                                .saturating_add(frame_offset_us.min(i64::MAX as u128) as i64);
                             let (left, right) = plan.sample_at_us(time_us);
                             match frame {
                                 [mono] => *mono = (left + right) * 0.5 * master_gain,
@@ -282,7 +499,6 @@ mod output {
         pub(crate) fn take_error(&self) -> Option<String> {
             self.stream_error.lock().ok()?.take()
         }
-
     }
 
     impl Drop for AudioOutput {
@@ -308,8 +524,12 @@ mod output {
         pub(crate) fn set_plan(&self, _plan: Arc<AudioMixPlan>) {}
         pub(crate) fn set_position(&self, _time_us: i64, _playing: bool) {}
         pub(crate) fn set_master_gain(&self, _gain: f32) {}
-        pub(crate) fn take_error(&self) -> Option<String> { None }
-        pub(crate) fn current_time_us(&self) -> i64 { 0 }
+        pub(crate) fn take_error(&self) -> Option<String> {
+            None
+        }
+        pub(crate) fn current_time_us(&self) -> i64 {
+            0
+        }
     }
 }
 
@@ -319,12 +539,28 @@ pub(crate) use output::AudioOutput;
 mod tests {
     use std::sync::Arc;
 
-    use super::{AudioClipMix, AudioDuckingMix, AudioMixPlan, PLAYBACK_SAMPLE_RATE};
+    use super::{
+        AUDIO_SEGMENT_DURATION_US, AudioClipMix, AudioDuckingMix, AudioMixPlan,
+        AudioPlanMemoryBudget, AudioSampleSegment, AudioSegmentCache, AudioWindow,
+        PLAYBACK_SAMPLE_RATE,
+    };
     use crate::editing_studio::{AudioClipKind, GainPoint};
 
-    fn samples_for(seconds: f32) -> Arc<[f32]> {
+    fn samples_for(seconds: f32) -> Vec<AudioSampleSegment> {
         let frames = (seconds * PLAYBACK_SAMPLE_RATE as f32) as usize;
-        (0..frames * 2).map(|_| 0.5).collect::<Vec<_>>().into()
+        vec![AudioSampleSegment {
+            asset_sha256: "test".into(),
+            chunk_index: 0,
+            source_start_us: 0,
+            samples: (0..frames * 2).map(|_| 0.5).collect::<Vec<_>>().into(),
+        }]
+    }
+
+    fn window() -> AudioWindow {
+        AudioWindow {
+            start_us: 0,
+            end_us: i64::MAX,
+        }
     }
 
     #[test]
@@ -342,9 +578,13 @@ mod tests {
                 fade_out_us: 0,
                 muted: false,
                 samples: samples_for(1.0),
-                envelope: vec![GainPoint { time_us: 0, gain: 0.5 }],
+                envelope: vec![GainPoint {
+                    time_us: 0,
+                    gain: 0.5,
+                }],
                 ducking: None,
             }],
+            window: window(),
         };
 
         assert_eq!(plan.sample_at_us(0), (0.0, 0.0));
@@ -380,6 +620,7 @@ mod tests {
                 ],
                 ducking: None,
             }],
+            window: window(),
         };
 
         assert!((plan.sample_at_us(2_000_000).0 - 0.125).abs() < 0.0001);
@@ -424,10 +665,101 @@ mod tests {
             envelope: Vec::new(),
             ducking: None,
         };
-        let plan = AudioMixPlan { clips: vec![music.clone(), voice] };
+        let plan = AudioMixPlan {
+            clips: vec![music.clone(), voice],
+            window: window(),
+        };
 
         assert!((plan.sample_at_us(450_000).0 - 0.3).abs() < 0.0001);
         assert!((plan.sample_at_us(750_000).0 - 0.6).abs() < 0.0001);
         assert!((plan.sample_at_us(1_100_000).0 - 0.3).abs() < 0.0001);
+    }
+
+    #[test]
+    fn sample_plan_switches_segments_at_the_source_chunk_boundary() {
+        let segment = |chunk_index, source_start_us, sample| AudioSampleSegment {
+            asset_sha256: "test".into(),
+            chunk_index,
+            source_start_us,
+            samples: vec![sample, sample].into(),
+        };
+        let plan = AudioMixPlan {
+            clips: vec![AudioClipMix {
+                clip_id: "voice".into(),
+                kind: AudioClipKind::Voiceover,
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 20_000_000,
+                source_rate: 1.0,
+                gain: 1.0,
+                fade_in_us: 0,
+                fade_out_us: 0,
+                muted: false,
+                samples: vec![
+                    segment(0, 0, 0.25),
+                    segment(1, AUDIO_SEGMENT_DURATION_US, 0.75),
+                ],
+                envelope: Vec::new(),
+                ducking: None,
+            }],
+            window: AudioWindow {
+                start_us: 0,
+                end_us: 20_000_000,
+            },
+        };
+
+        assert_eq!(plan.sample_at_us(0), (0.25, 0.25));
+        assert_eq!(plan.sample_at_us(AUDIO_SEGMENT_DURATION_US), (0.75, 0.75));
+    }
+
+    #[test]
+    fn segment_cache_evicts_the_least_recently_used_key_at_its_budget() {
+        let mut cache = AudioSegmentCache::with_capacity(32);
+        let samples: Arc<[f32]> = vec![0.25; 4].into();
+        cache.insert("asset", 0, samples.clone());
+        cache.insert("asset", 1, samples.clone());
+        assert!(cache.get("asset", 0).is_some());
+
+        cache.insert("asset", 2, samples);
+
+        assert!(cache.get("asset", 0).is_some());
+        assert!(cache.get("asset", 1).is_none());
+        assert!(cache.get("asset", 2).is_some());
+        assert_eq!(cache.cached_bytes(), 32);
+    }
+
+    #[test]
+    fn audio_plan_budget_counts_shared_chunks_once_and_rejects_overflow() {
+        let segment = |asset_sha256: &str, chunk_index| AudioSampleSegment {
+            asset_sha256: asset_sha256.to_owned(),
+            chunk_index,
+            source_start_us: 0,
+            samples: vec![0.25; 4].into(),
+        };
+        let first = segment("asset-a", 0);
+        let second = segment("asset-b", 0);
+        let third = segment("asset-c", 0);
+        let mut budget = AudioPlanMemoryBudget::with_capacity(32);
+
+        budget.account(std::slice::from_ref(&first)).unwrap();
+        budget.account(std::slice::from_ref(&first)).unwrap();
+        assert_eq!(budget.cached_bytes(), 16);
+        budget.account(std::slice::from_ref(&second)).unwrap();
+
+        assert!(budget.account(std::slice::from_ref(&third)).is_err());
+        assert_eq!(budget.cached_bytes(), 32);
+    }
+
+    #[test]
+    fn audio_window_keeps_a_short_preroll_and_prefetches_before_the_end() {
+        let initial = AudioWindow::around(0);
+        assert_eq!(initial.start_us, 0);
+        assert_eq!(initial.end_us, 30_000_000);
+        assert!(!initial.needs_prefetch(24_999_999));
+        assert!(initial.needs_prefetch(25_000_000));
+
+        let later = AudioWindow::around(42_000_000);
+        assert_eq!(later.start_us, 37_000_000);
+        assert_eq!(later.end_us, 72_000_000);
     }
 }

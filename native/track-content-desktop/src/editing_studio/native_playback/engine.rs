@@ -1,11 +1,15 @@
 use std::{
-    collections::{HashMap, HashSet},
     cmp::Reverse,
+    collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -13,7 +17,8 @@ use std::{
 use eframe::egui;
 
 use super::{
-    AudioClipMix, AudioDuckingMix, AudioMixPlan, AudioOutput, AsyncClipDecoder,
+    AUDIO_SEGMENT_DURATION_US, AsyncClipDecoder, AudioClipMix, AudioDuckingMix, AudioMixPlan,
+    AudioOutput, AudioPlanMemoryBudget, AudioSampleSegment, AudioSegmentCache, AudioWindow,
     MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, preview_dimensions,
 };
 use crate::editing_studio::{
@@ -22,7 +27,7 @@ use crate::editing_studio::{
 
 const PREFETCH_LEAD_US: i64 = 1_500_000;
 const MAX_PREVIEW_VIDEO_DECODERS: usize = 8;
-const MAX_AUDIO_PLAN_BYTES: usize = 256 * 1024 * 1024;
+const MAX_AUDIO_SEGMENT_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct PreviewLayer {
@@ -46,11 +51,67 @@ struct ImageLoadResult {
 
 struct AudioPlanResult {
     signature: (String, u64, u64, Option<String>),
+    window: AudioWindow,
     result: Result<AudioMixPlan, String>,
 }
 
+#[derive(Default)]
+struct AudioPlanCancellation {
+    cancelled: AtomicBool,
+    active_child: Mutex<Option<Child>>,
+}
+
+impl AudioPlanCancellation {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.kill_active_child();
+    }
+
+    fn attach_child(&self, mut child: Child) -> Result<(), String> {
+        let Ok(mut active_child) = self.active_child.lock() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Le processus de décodage audio est indisponible.".to_owned());
+        };
+        if self.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Décodage audio annulé.".to_owned());
+        }
+        *active_child = Some(child);
+        Ok(())
+    }
+
+    fn kill_active_child(&self) {
+        if let Ok(mut active_child) = self.active_child.lock()
+            && let Some(child) = active_child.as_mut()
+        {
+            let _ = child.kill();
+        }
+    }
+
+    fn take_active_child(&self) -> Result<Child, String> {
+        self.active_child
+            .lock()
+            .map_err(|_| "Le processus de décodage audio est indisponible.".to_owned())?
+            .take()
+            .ok_or_else(|| "Le processus de décodage audio a disparu.".to_owned())
+    }
+
+    fn kill_and_wait(&self) {
+        self.kill_active_child();
+        if let Ok(mut child) = self.take_active_child() {
+            let _ = child.wait();
+        }
+    }
+}
+
 struct MotionCacheState {
-    entry: MotionCacheEntry,
+    entry: Option<MotionCacheEntry>,
     receiver: Option<mpsc::Receiver<MotionCacheEvent>>,
     cancel: Arc<AtomicBool>,
     ready: bool,
@@ -66,8 +127,12 @@ pub(crate) struct NativePlaybackEngine {
     review_actual_size: bool,
     audio_plan_signature: Option<(String, u64, u64, Option<String>)>,
     audio_plan_target_signature: Option<(String, u64, u64, Option<String>)>,
+    audio_plan_window: Option<AudioWindow>,
+    audio_plan_attempted_window: Option<AudioWindow>,
+    audio_segment_cache: Arc<Mutex<AudioSegmentCache>>,
     audio_plan_rx: Option<mpsc::Receiver<AudioPlanResult>>,
     audio_plan_loading: bool,
+    audio_plan_cancel: Option<Arc<AudioPlanCancellation>>,
     motion_cache: Option<MotionCacheState>,
     motion_cache_status: Option<String>,
     active_cached_composition: bool,
@@ -107,7 +172,11 @@ impl NativePlaybackEngine {
     }
 
     pub(crate) fn is_loading(&self) -> bool {
-        self.audio_plan_loading || !self.last_frame_ready
+        (self.audio_plan_loading
+            && !self
+                .audio_plan_window
+                .is_some_and(|window| window.contains(self.current_time_us)))
+            || !self.last_frame_ready
     }
 
     pub(crate) fn error(&self) -> Option<&str> {
@@ -246,11 +315,17 @@ impl NativePlaybackEngine {
         let cached_motion = self
             .motion_cache
             .as_ref()
-            .filter(|cache| cache.ready);
-        let cached_motion_key = cached_motion.map(|cache| cache.entry.key().to_owned());
-        let cached_motion_path = cached_motion.map(|cache| cache.entry.output_path().to_path_buf());
+            .filter(|cache| cache.ready)
+            .and_then(|cache| cache.entry.as_ref());
+        let cached_motion_key = cached_motion.map(|entry| entry.key().to_owned());
+        let cached_motion_path = cached_motion.map(|entry| entry.output_path().to_path_buf());
         let audio_signature = if let Some(key) = cached_motion_key.as_ref() {
-            (format!("motion-cache:{key}"), composition.revision, edit_revision, None)
+            (
+                format!("motion-cache:{key}"),
+                composition.revision,
+                edit_revision,
+                None,
+            )
         } else {
             (
                 composition.composition_id.clone(),
@@ -260,20 +335,37 @@ impl NativePlaybackEngine {
             )
         };
         self.set_audio_plan_target(Some(audio_signature.clone()));
-        if self.audio_plan_signature.as_ref() != Some(&audio_signature)
+        self.cancel_audio_plan_if_window_missed(playhead_us);
+        let current_window_needs_prefetch = self
+            .audio_plan_window
+            .is_none_or(|window| window.needs_prefetch(playhead_us));
+        let attempted_window_allows_retry = self.audio_plan_attempted_window.is_none_or(|window| {
+            !window.contains(playhead_us) || window.needs_prefetch(playhead_us)
+        });
+        if (self.audio_plan_signature.as_ref() != Some(&audio_signature)
+            || (current_window_needs_prefetch && attempted_window_allows_retry))
             && !self.audio_plan_loading
             && let Some(ffmpeg) = self.ffmpeg.clone()
         {
-                if let Some(cache_path) = cached_motion_path.as_ref() {
-                    self.start_review_audio_plan(
-                        ffmpeg,
-                        cache_path.clone(),
-                        composition.duration_us(),
-                        audio_signature.clone(),
-                    );
-                } else {
-                    self.start_audio_plan(ffmpeg, composition, audio_signature.clone(), solo_track_id);
-                }
+            if let Some(cache_path) = cached_motion_path.as_ref() {
+                self.start_review_audio_plan(
+                    ffmpeg,
+                    cache_path.clone(),
+                    composition.duration_us(),
+                    playhead_us,
+                    audio_signature.clone(),
+                    self.audio_segment_cache.clone(),
+                );
+            } else {
+                self.start_audio_plan(
+                    ffmpeg,
+                    composition,
+                    audio_signature.clone(),
+                    solo_track_id,
+                    playhead_us,
+                    self.audio_segment_cache.clone(),
+                );
+            }
         }
         self.poll_audio_plan();
         self.poll_audio_output_error();
@@ -292,7 +384,10 @@ impl NativePlaybackEngine {
         } else {
             playhead_us.max(0)
         };
-        let clock_playing = playing && !self.audio_plan_loading;
+        let audio_window_covers_target = self
+            .audio_plan_window
+            .is_some_and(|window| window.contains(target_time_us));
+        let clock_playing = playing && (!self.audio_plan_loading || audio_window_covers_target);
         let playback_state_changed = signature_changed || self.current_playing != clock_playing;
         if playback_state_changed {
             self.fallback_base_us = target_time_us;
@@ -450,23 +545,39 @@ impl NativePlaybackEngine {
                 Err(error) => self.audio_error = Some(error),
             }
         }
-        let audio_signature = (format!("review:{}", version.version_id), 0, 0, None);
+        let audio_signature = review_audio_plan_signature(&version.version_id, &version.sha256);
         self.set_audio_plan_target(Some(audio_signature.clone()));
-        if self.audio_plan_signature.as_ref() != Some(&audio_signature)
+        self.cancel_audio_plan_if_window_missed(playhead_us);
+        let current_window_needs_prefetch = self
+            .audio_plan_window
+            .is_none_or(|window| window.needs_prefetch(playhead_us));
+        let attempted_window_allows_retry = self.audio_plan_attempted_window.is_none_or(|window| {
+            !window.contains(playhead_us) || window.needs_prefetch(playhead_us)
+        });
+        if (self.audio_plan_signature.as_ref() != Some(&audio_signature)
+            || (current_window_needs_prefetch && attempted_window_allows_retry))
             && !self.audio_plan_loading
             && let Some(ffmpeg) = self.ffmpeg.clone()
         {
-                self.start_review_audio_plan(
-                    ffmpeg,
-                    PathBuf::from(&version.storage_path),
-                    version.duration_us,
-                    audio_signature,
-                );
+            self.start_review_audio_plan(
+                ffmpeg,
+                PathBuf::from(&version.storage_path),
+                version.duration_us,
+                playhead_us,
+                audio_signature,
+                self.audio_segment_cache.clone(),
+            );
         }
         self.poll_audio_plan();
         self.poll_audio_output_error();
-        let clock_playing = playing && !self.audio_plan_loading;
-        if changed || self.current_playing != clock_playing || seek_generation != self.seek_generation {
+        let audio_window_covers_target = self
+            .audio_plan_window
+            .is_some_and(|window| window.contains(playhead_us));
+        let clock_playing = playing && (!self.audio_plan_loading || audio_window_covers_target);
+        if changed
+            || self.current_playing != clock_playing
+            || seek_generation != self.seek_generation
+        {
             let time_us = if self.current_playing && !clock_playing && !changed {
                 self.current_time_us()
             } else {
@@ -567,12 +678,9 @@ impl NativePlaybackEngine {
             items.sort_by_key(|(track_index, kind, _)| (*track_index, *kind));
             for (_, _, item) in items {
                 match item {
-                    PaintItem::Texture(layer) => paint_texture_fit(
-                        &clip_painter,
-                        rect,
-                        &layer.texture,
-                        layer.fit_mode,
-                    ),
+                    PaintItem::Texture(layer) => {
+                        paint_texture_fit(&clip_painter, rect, &layer.texture, layer.fit_mode)
+                    }
                     PaintItem::Text(clip) => paint_text_clip(&clip_painter, rect, clip),
                 }
             }
@@ -604,9 +712,13 @@ impl NativePlaybackEngine {
             .clone()
             .ok_or_else(|| "FFmpeg n’est pas disponible pour capturer une image.".to_owned())?;
         if self.active_cached_composition
-            && let Some(cache) = self.motion_cache.as_ref().filter(|cache| cache.ready)
+            && let Some(entry) = self
+                .motion_cache
+                .as_ref()
+                .filter(|cache| cache.ready)
+                .and_then(|cache| cache.entry.as_ref())
         {
-            let path = cache.entry.output_path().to_path_buf();
+            let path = entry.output_path().to_path_buf();
             let (tx, rx) = mpsc::channel();
             thread::Builder::new()
                 .name("studio-motion-cache-frame-capture".into())
@@ -666,7 +778,8 @@ impl NativePlaybackEngine {
                     PathBuf::from(&asset.path),
                     Some(clip.source_in_us.saturating_add(
                         ((timestamp_us.saturating_sub(clip.start_us).max(0) as f64)
-                            * composition.video_playback_rate(&clip.clip_id)) as i64,
+                            * composition.video_playback_rate(&clip.clip_id))
+                            as i64,
                     )),
                 )
             })
@@ -677,7 +790,9 @@ impl NativePlaybackEngine {
             .spawn(move || {
                 let result = (|| -> Result<Vec<u8>, String> {
                     let Some((path, source_time_us)) = selected else {
-                        return Err("Aucune image vidéo ou fixe n’est présente à cet instant.".to_owned());
+                        return Err(
+                            "Aucune image vidéo ou fixe n’est présente à cet instant.".to_owned()
+                        );
                     };
                     if let Some(source_time_us) = source_time_us {
                         let output = Command::new(&ffmpeg)
@@ -711,7 +826,9 @@ impl NativePlaybackEngine {
                             let mut output = Cursor::new(Vec::new());
                             image
                                 .write_to(&mut output, image::ImageFormat::Png)
-                                .map_err(|error| format!("Impossible d’encoder l’image : {error}"))?;
+                                .map_err(|error| {
+                                    format!("Impossible d’encoder l’image : {error}")
+                                })?;
                             Ok(output.into_inner())
                         })
                 })();
@@ -734,23 +851,35 @@ impl NativePlaybackEngine {
         edit_revision: u64,
         solo_track_id: Option<&str>,
     ) {
-        match MotionCacheEntry::for_composition(composition, edit_revision, solo_track_id) {
-            Ok(Some(entry)) => match entry.start() {
-                Ok((receiver, cancel)) => {
-                    self.motion_cache_status = Some("Vérification du cache motion…".to_owned());
-                    self.motion_cache = Some(MotionCacheState {
-                        entry,
-                        receiver: Some(receiver),
-                        cancel,
-                        ready: false,
-                        status: "Vérification du cache motion…".to_owned(),
-                    });
-                }
-                Err(error) => {
-                    self.motion_cache_status = Some(format!("Cache motion indisponible : {error}"));
-                }
-            },
-            Ok(None) => {}
+        let needs_cache = !composition.text_audio.motion_elements.is_empty()
+            || composition.quiz_clips.iter().any(|clip| {
+                composition
+                    .tracks
+                    .iter()
+                    .find(|track| track.track_id == clip.track_id)
+                    .is_none_or(|track| {
+                        track.visible && solo_track_id.is_none_or(|solo| track.track_id == solo)
+                    })
+            });
+        if !needs_cache {
+            return;
+        }
+        match MotionCacheEntry::start_for_composition(
+            composition.clone(),
+            edit_revision,
+            solo_track_id.map(str::to_owned),
+        ) {
+            Ok((receiver, cancel)) => {
+                let status = "Préparation du cache motion…".to_owned();
+                self.motion_cache_status = Some(status.clone());
+                self.motion_cache = Some(MotionCacheState {
+                    entry: None,
+                    receiver: Some(receiver),
+                    cancel,
+                    ready: false,
+                    status,
+                });
+            }
             Err(error) => {
                 self.motion_cache_status = Some(format!("Cache motion indisponible : {error}"));
             }
@@ -768,6 +897,13 @@ impl NativePlaybackEngine {
         }
         for event in events {
             match event {
+                MotionCacheEvent::Prepared(entry) => {
+                    if let Some(cache) = self.motion_cache.as_mut() {
+                        cache.entry = Some(entry);
+                        cache.status = "Vérification du cache motion…".to_owned();
+                    }
+                    self.motion_cache_status = Some("Vérification du cache motion…".to_owned());
+                }
                 MotionCacheEvent::Progress(status) => {
                     self.motion_cache_status = Some(status.clone());
                     if let Some(cache) = self.motion_cache.as_mut() {
@@ -776,9 +912,15 @@ impl NativePlaybackEngine {
                     ctx.request_repaint_after(std::time::Duration::from_millis(250));
                 }
                 MotionCacheEvent::Finished(Ok(())) => {
-                    if let Some(cache) = self.motion_cache.as_mut() {
+                    let has_entry = if let Some(cache) = self.motion_cache.as_mut() {
                         cache.receiver = None;
-                        cache.ready = true;
+                        cache.ready = cache.entry.is_some();
+                        cache.entry.is_some()
+                    } else {
+                        false
+                    };
+                    if !has_entry {
+                        self.motion_cache = None;
                     }
                     self.motion_cache_status = None;
                     ctx.request_repaint();
@@ -858,23 +1000,37 @@ impl NativePlaybackEngine {
         }
     }
 
-    fn set_audio_plan_target(
-        &mut self,
-        target: Option<(String, u64, u64, Option<String>)>,
-    ) {
+    fn set_audio_plan_target(&mut self, target: Option<(String, u64, u64, Option<String>)>) {
         if self.audio_plan_target_signature == target {
             return;
         }
         self.audio_plan_target_signature = target;
         let had_active_plan = self.audio_plan_signature.is_some() || self.audio_plan_loading;
-        if had_active_plan
-            && let Some(audio) = &self.audio_output
-        {
+        self.cancel_audio_plan_worker();
+        self.audio_plan_window = None;
+        self.audio_plan_attempted_window = None;
+        if had_active_plan && let Some(audio) = &self.audio_output {
             audio.set_plan(Arc::new(AudioMixPlan::default()));
         }
-        if !self.audio_plan_loading {
-            self.audio_plan_signature = None;
-            self.audio_plan_rx = None;
+        self.audio_plan_signature = None;
+    }
+
+    fn cancel_audio_plan_worker(&mut self) {
+        if let Some(cancel) = self.audio_plan_cancel.take() {
+            cancel.cancel();
+        }
+        self.audio_plan_rx = None;
+        self.audio_plan_loading = false;
+        self.audio_plan_attempted_window = None;
+    }
+
+    fn cancel_audio_plan_if_window_missed(&mut self, time_us: i64) {
+        if self.audio_plan_loading
+            && self
+                .audio_plan_attempted_window
+                .is_none_or(|window| !window.contains(time_us))
+        {
+            self.cancel_audio_plan_worker();
         }
     }
 
@@ -884,7 +1040,10 @@ impl NativePlaybackEngine {
         composition: &Composition,
         signature: (String, u64, u64, Option<String>),
         solo_track_id: Option<&str>,
+        playhead_us: i64,
+        cache: Arc<Mutex<AudioSegmentCache>>,
     ) {
+        let window = AudioWindow::around(playhead_us);
         let clips = composition.audio_clips.clone();
         let videos = composition.video_clips.clone();
         let assets = composition.assets.clone();
@@ -904,10 +1063,14 @@ impl NativePlaybackEngine {
             .collect::<HashMap<_, _>>();
         let solo = solo_track_id.map(str::to_owned);
         let worker_signature = signature.clone();
+        let cancel = Arc::new(AudioPlanCancellation::default());
+        let worker_cancel = cancel.clone();
         let (tx, rx) = mpsc::channel();
         self.audio_plan_signature = Some(signature.clone());
+        self.audio_plan_attempted_window = Some(window);
         self.audio_plan_rx = Some(rx);
         self.audio_plan_loading = true;
+        self.audio_plan_cancel = Some(cancel);
         thread::Builder::new()
             .name("studio-audio-plan-decode".into())
             .spawn(move || {
@@ -922,14 +1085,19 @@ impl NativePlaybackEngine {
                     &playback_rates,
                     &composition_audio_starts,
                     solo.as_deref(),
+                    window,
+                    &cache,
+                    &worker_cancel,
                 );
                 let _ = tx.send(AudioPlanResult {
                     signature: worker_signature,
+                    window,
                     result,
                 });
             })
             .map_err(|error| {
                 self.audio_plan_loading = false;
+                self.audio_plan_cancel = None;
                 self.error = Some(format!("Impossible de préparer le mixage audio : {error}"));
                 error.to_string()
             })
@@ -941,24 +1109,42 @@ impl NativePlaybackEngine {
         ffmpeg: PathBuf,
         path: PathBuf,
         duration_us: i64,
+        playhead_us: i64,
         signature: (String, u64, u64, Option<String>),
+        cache: Arc<Mutex<AudioSegmentCache>>,
     ) {
+        let window = AudioWindow::around(playhead_us);
         let worker_signature = signature.clone();
+        let cache_key = signature.0.clone();
+        let cancel = Arc::new(AudioPlanCancellation::default());
+        let worker_cancel = cancel.clone();
         let (tx, rx) = mpsc::channel();
         self.audio_plan_signature = Some(signature);
+        self.audio_plan_attempted_window = Some(window);
         self.audio_plan_rx = Some(rx);
         self.audio_plan_loading = true;
+        self.audio_plan_cancel = Some(cancel);
         thread::Builder::new()
             .name("studio-review-audio-decode".into())
             .spawn(move || {
-                let result = decode_review_audio_plan(&ffmpeg, &path, duration_us);
+                let result = decode_review_audio_plan(
+                    &ffmpeg,
+                    &path,
+                    duration_us,
+                    window,
+                    &cache,
+                    &cache_key,
+                    &worker_cancel,
+                );
                 let _ = tx.send(AudioPlanResult {
                     signature: worker_signature,
+                    window,
                     result,
                 });
             })
             .map_err(|error| {
                 self.audio_plan_loading = false;
+                self.audio_plan_cancel = None;
                 self.error = Some(format!("Impossible de préparer l’audio du rendu : {error}"));
                 error.to_string()
             })
@@ -973,6 +1159,7 @@ impl NativePlaybackEngine {
             Ok(result) => {
                 self.audio_plan_rx = None;
                 self.audio_plan_loading = false;
+                self.audio_plan_cancel = None;
                 if self.audio_plan_target_signature.as_ref() != Some(&result.signature) {
                     if self.audio_plan_signature.as_ref() == Some(&result.signature) {
                         self.audio_plan_signature = None;
@@ -981,10 +1168,15 @@ impl NativePlaybackEngine {
                 }
                 match result.result {
                     Ok(plan) => {
+                        self.audio_plan_window = Some(result.window);
                         if let Some(audio) = &self.audio_output {
                             audio.set_plan(Arc::new(plan));
                         }
-                        if self.error.as_deref().is_some_and(|error| error.contains("audio")) {
+                        if self
+                            .error
+                            .as_deref()
+                            .is_some_and(|error| error.contains("audio"))
+                        {
                             self.error = None;
                         }
                     }
@@ -994,6 +1186,9 @@ impl NativePlaybackEngine {
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.audio_plan_rx = None;
                 self.audio_plan_loading = false;
+                if let Some(cancel) = self.audio_plan_cancel.take() {
+                    cancel.cancel();
+                }
                 self.error = Some("Le worker du mixage audio s’est arrêté.".to_owned());
             }
             Err(mpsc::TryRecvError::Empty) => {}
@@ -1053,7 +1248,11 @@ impl NativePlaybackEngine {
                         (width, height, rgba.into_raw())
                     })
                     .map_err(|error| format!("Impossible de décoder l’image du montage : {error}"));
-                let _ = tx.send(ImageLoadResult { asset_id, sha256: asset_sha256, result });
+                let _ = tx.send(ImageLoadResult {
+                    asset_id,
+                    sha256: asset_sha256,
+                    result,
+                });
                 repaint.request_repaint();
             })
             .ok();
@@ -1072,7 +1271,11 @@ impl NativePlaybackEngine {
         for (asset_id, result) in ready {
             self.image_loads.remove(&asset_id);
             match result {
-                Ok(ImageLoadResult { asset_id: loaded_asset_id, sha256, result }) => {
+                Ok(ImageLoadResult {
+                    asset_id: loaded_asset_id,
+                    sha256,
+                    result,
+                }) => {
                     let is_current_asset = loaded_asset_id == asset_id
                         && composition
                             .asset(&asset_id)
@@ -1091,12 +1294,16 @@ impl NativePlaybackEngine {
                                 image,
                                 egui::TextureOptions::LINEAR,
                             );
-                            self.image_dimensions.insert(asset_id.clone(), (width, height));
+                            self.image_dimensions
+                                .insert(asset_id.clone(), (width, height));
                             self.image_textures.insert(asset_id, texture);
                             ctx.request_repaint();
                         }
                         Err(error) => self.error = Some(error),
-                        _ => self.error = Some("Le chargement d’une image du montage a échoué.".to_owned()),
+                        _ => {
+                            self.error =
+                                Some("Le chargement d’une image du montage a échoué.".to_owned())
+                        }
                     }
                 }
                 Err(()) => {
@@ -1123,18 +1330,18 @@ impl NativePlaybackEngine {
             .video_clips
             .iter()
             .filter_map(|clip| {
-            if !track_visible(composition, &clip.track_id, solo_track_id) {
+                if !track_visible(composition, &clip.track_id, solo_track_id) {
                     return None;
-            }
-            let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
-            let active = playhead_us >= clip.start_us && playhead_us < clip_end_us;
-            let within_prefetch = playing
-                && !active
-                && clip.start_us > playhead_us
-                && clip.start_us.saturating_sub(playhead_us) <= PREFETCH_LEAD_US;
-            if !active && !within_prefetch {
+                }
+                let clip_end_us = clip.start_us.saturating_add(clip.duration_us);
+                let active = playhead_us >= clip.start_us && playhead_us < clip_end_us;
+                let within_prefetch = playing
+                    && !active
+                    && clip.start_us > playhead_us
+                    && clip.start_us.saturating_sub(playhead_us) <= PREFETCH_LEAD_US;
+                if !active && !within_prefetch {
                     return None;
-            }
+                }
                 Some((clip, active))
             })
             .collect::<Vec<_>>();
@@ -1168,8 +1375,7 @@ impl NativePlaybackEngine {
                 slot.asset_sha256 == asset.sha256
                     && if active {
                         if playing {
-                            !slot.single_frame
-                                && slot.seek_generation == seek_generation
+                            !slot.single_frame && slot.seek_generation == seek_generation
                         } else {
                             slot.single_frame && slot.seek_generation == seek_generation
                         }
@@ -1185,7 +1391,8 @@ impl NativePlaybackEngine {
             let source_at_us = if active {
                 clip.source_in_us.saturating_add(
                     ((playhead_us.saturating_sub(clip.start_us).max(0) as f64)
-                        * composition.video_playback_rate(&clip.clip_id)) as i64,
+                        * composition.video_playback_rate(&clip.clip_id))
+                        as i64,
                 )
             } else {
                 clip.source_in_us
@@ -1195,10 +1402,9 @@ impl NativePlaybackEngine {
             } else {
                 clip.start_us
             };
-            let frame_duration_us =
-                (u64::from(composition.fps_den.max(1)) * 1_000_000
-                    / u64::from(composition.fps_num.max(1)))
-                    .max(1) as i64;
+            let frame_duration_us = (u64::from(composition.fps_den.max(1)) * 1_000_000
+                / u64::from(composition.fps_num.max(1)))
+            .max(1) as i64;
             let is_resuming_prefetch = active
                 && playing
                 && existing.is_some_and(|slot| slot.single_frame && slot.decoder.realtime);
@@ -1214,7 +1420,9 @@ impl NativePlaybackEngine {
                 (source_at_us, start_timeline_us)
             };
             let remaining_us = if active {
-                clip_end_us.saturating_sub(playhead_us).max(frame_duration_us)
+                clip_end_us
+                    .saturating_sub(playhead_us)
+                    .max(frame_duration_us)
             } else {
                 clip.duration_us
             };
@@ -1281,7 +1489,8 @@ impl NativePlaybackEngine {
             .collect::<Vec<_>>();
         for (clip_id, frame) in ready {
             let dimensions = [frame.width as usize, frame.height as usize];
-            let color_image = egui::ColorImage::from_rgba_unmultiplied(dimensions, &frame.rgba_data);
+            let color_image =
+                egui::ColorImage::from_rgba_unmultiplied(dimensions, &frame.rgba_data);
             if let Some(texture) = self.video_textures.get_mut(&clip_id) {
                 texture.set(color_image, egui::TextureOptions::LINEAR);
             } else {
@@ -1316,15 +1525,11 @@ impl NativePlaybackEngine {
         solo_track_id: Option<&str>,
     ) {
         let mut layers = Vec::new();
-        for clip in composition
-            .video_clips
-            .iter()
-            .filter(|clip| {
-                clip.start_us <= time_us
-                    && time_us < clip.start_us.saturating_add(clip.duration_us)
-                    && track_visible(composition, &clip.track_id, solo_track_id)
-            })
-        {
+        for clip in composition.video_clips.iter().filter(|clip| {
+            clip.start_us <= time_us
+                && time_us < clip.start_us.saturating_add(clip.duration_us)
+                && track_visible(composition, &clip.track_id, solo_track_id)
+        }) {
             if let Some(texture) = self.video_textures.get(&clip.clip_id) {
                 layers.push(PreviewLayer {
                     texture: texture.clone(),
@@ -1333,15 +1538,11 @@ impl NativePlaybackEngine {
                 });
             }
         }
-        for clip in composition
-            .image_clips
-            .iter()
-            .filter(|clip| {
-                clip.start_us <= time_us
-                    && time_us < clip.start_us.saturating_add(clip.duration_us)
-                    && track_visible(composition, &clip.track_id, solo_track_id)
-            })
-        {
+        for clip in composition.image_clips.iter().filter(|clip| {
+            clip.start_us <= time_us
+                && time_us < clip.start_us.saturating_add(clip.duration_us)
+                && track_visible(composition, &clip.track_id, solo_track_id)
+        }) {
             if let Some(texture) = self.image_textures.get(&clip.asset_id) {
                 layers.push(PreviewLayer {
                     texture: texture.clone(),
@@ -1352,6 +1553,20 @@ impl NativePlaybackEngine {
         }
         self.preview_layers = layers;
     }
+}
+
+impl Drop for NativePlaybackEngine {
+    fn drop(&mut self) {
+        self.cancel_audio_plan_worker();
+        self.cancel_motion_cache();
+    }
+}
+
+fn review_audio_plan_signature(
+    version_id: &str,
+    version_sha256: &str,
+) -> (String, u64, u64, Option<String>) {
+    (format!("review:{version_id}:{version_sha256}"), 0, 0, None)
 }
 
 fn build_audio_plan(
@@ -1365,16 +1580,23 @@ fn build_audio_plan(
     playback_rates: &std::collections::BTreeMap<String, f64>,
     audio_starts: &HashMap<String, i64>,
     solo_track_id: Option<&str>,
+    window: AudioWindow,
+    cache: &Mutex<AudioSegmentCache>,
+    cancel: &AudioPlanCancellation,
 ) -> Result<AudioMixPlan, String> {
-    let mut source_cache = HashMap::<String, Arc<[f32]>>::new();
-    let mut decoded_bytes = 0usize;
     let mut result = Vec::new();
+    let mut memory_budget = AudioPlanMemoryBudget::default();
     let any_treatment_solo = treatments.iter().any(|treatment| treatment.solo);
     for clip in audio_clips {
+        if cancel.is_cancelled() {
+            return Err("Décodage audio annulé.".to_owned());
+        }
         let Some(asset) = assets.iter().find(|asset| asset.asset_id == clip.asset_id) else {
             continue;
         };
-        let treatment = treatments.iter().find(|treatment| treatment.clip_id == clip.clip_id);
+        let treatment = treatments
+            .iter()
+            .find(|treatment| treatment.clip_id == clip.clip_id);
         let track_muted = tracks
             .iter()
             .find(|track| track.track_id == clip.track_id)
@@ -1384,18 +1606,33 @@ fn build_audio_plan(
             || (any_treatment_solo && !treatment.is_some_and(|treatment| treatment.solo))
             || solo_track_id.is_some_and(|track_id| track_id != clip.track_id);
         let source_rate = 1.0;
-        let samples = if muted {
-            Arc::from([])
+        let clip_start_us = audio_starts
+            .get(&clip.clip_id)
+            .copied()
+            .unwrap_or(clip.start_us);
+        let clip_end_us = clip_start_us.saturating_add(clip.duration_us.max(0));
+        let sample_start_us = clip_start_us.max(window.start_us);
+        let sample_end_us = clip_end_us.min(window.end_us);
+        let samples = if muted || sample_end_us <= sample_start_us {
+            Vec::new()
         } else {
-            source_samples(
-                &mut source_cache,
+            let source_start_us = clip.source_in_us.saturating_add(
+                ((sample_start_us.saturating_sub(clip_start_us)) as f64 * source_rate)
+                    .round()
+                    .clamp(0.0, i64::MAX as f64) as i64,
+            );
+            let samples = source_samples(
+                cache,
                 ffmpeg,
                 asset,
-                clip.source_in_us,
-                clip.duration_us,
+                source_start_us,
+                sample_end_us.saturating_sub(sample_start_us),
                 source_rate,
-                &mut decoded_bytes,
-            )?
+                false,
+                cancel,
+            )?;
+            memory_budget.account(&samples)?;
+            samples
         };
         let ducking = treatment.and_then(|treatment| {
             treatment.ducking.as_ref().map(|ducking| AudioDuckingMix {
@@ -1408,8 +1645,8 @@ fn build_audio_plan(
         result.push(AudioClipMix {
             clip_id: clip.clip_id.clone(),
             kind: clip.kind,
-            start_us: audio_starts.get(&clip.clip_id).copied().unwrap_or(clip.start_us),
-            source_in_us: 0,
+            start_us: clip_start_us,
+            source_in_us: clip.source_in_us,
             duration_us: clip.duration_us,
             source_rate,
             gain: clip.gain,
@@ -1422,6 +1659,9 @@ fn build_audio_plan(
         });
     }
     for clip in video_clips {
+        if cancel.is_cancelled() {
+            return Err("Décodage audio annulé.".to_owned());
+        }
         if source_muted_clip_ids.contains(&clip.clip_id)
             || solo_track_id.is_some_and(|track_id| track_id != clip.track_id)
             || tracks
@@ -1440,22 +1680,37 @@ fn build_audio_plan(
             .filter(|rate| rate.is_finite())
             .unwrap_or(1.0)
             .clamp(0.25, 4.0);
-        let Ok(samples) = source_samples(
-            &mut source_cache,
+        let clip_end_us = clip.start_us.saturating_add(clip.duration_us.max(0));
+        let sample_start_us = clip.start_us.max(window.start_us);
+        let sample_end_us = clip_end_us.min(window.end_us);
+        if sample_end_us <= sample_start_us {
+            continue;
+        }
+        let source_start_us = clip.source_in_us.saturating_add(
+            ((sample_start_us.saturating_sub(clip.start_us)) as f64 * source_rate)
+                .round()
+                .clamp(0.0, i64::MAX as f64) as i64,
+        );
+        let samples = match source_samples(
+            cache,
             ffmpeg,
             asset,
-            clip.source_in_us,
-            clip.duration_us,
+            source_start_us,
+            sample_end_us.saturating_sub(sample_start_us),
             source_rate,
-            &mut decoded_bytes,
-        ) else {
-            continue;
+            true,
+            cancel,
+        ) {
+            Ok(samples) => samples,
+            Err(error) if cancel.is_cancelled() => return Err(error),
+            Err(_) => continue,
         };
+        memory_budget.account(&samples)?;
         result.push(AudioClipMix {
             clip_id: clip.clip_id.clone(),
             kind: AudioClipKind::Effect,
             start_us: clip.start_us,
-            source_in_us: 0,
+            source_in_us: clip.source_in_us,
             duration_us: clip.duration_us,
             source_rate,
             gain: 1.0,
@@ -1467,18 +1722,31 @@ fn build_audio_plan(
             ducking: None,
         });
     }
-    Ok(AudioMixPlan { clips: result })
+    let used_segments = result
+        .iter()
+        .flat_map(|clip| clip.samples.iter())
+        .map(|segment| (segment.asset_sha256.clone(), segment.chunk_index))
+        .collect::<HashSet<_>>();
+    cache
+        .lock()
+        .map_err(|_| "Le cache audio est indisponible.".to_owned())?
+        .retain_only(&used_segments);
+    Ok(AudioMixPlan {
+        clips: result,
+        window,
+    })
 }
 
 fn source_samples(
-    cache: &mut HashMap<String, Arc<[f32]>>,
+    cache: &Mutex<AudioSegmentCache>,
     ffmpeg: &Path,
     asset: &CompositionAsset,
     source_in_us: i64,
     duration_us: i64,
     playback_rate: f64,
-    decoded_bytes: &mut usize,
-) -> Result<Arc<[f32]>, String> {
+    optional_audio: bool,
+    cancel: &AudioPlanCancellation,
+) -> Result<Vec<AudioSampleSegment>, String> {
     let playback_rate = if playback_rate.is_finite() {
         playback_rate.clamp(0.25, 4.0)
     } else {
@@ -1487,31 +1755,78 @@ fn source_samples(
     let decoded_duration_us = (duration_us.max(1) as f64 * playback_rate)
         .ceil()
         .min(i64::MAX as f64) as i64;
-    let cache_key = format!("{}:{source_in_us}:{decoded_duration_us}", asset.sha256);
-    if let Some(samples) = cache.get(&cache_key) {
-        return Ok(samples.clone());
-    }
-    let remaining = MAX_AUDIO_PLAN_BYTES.saturating_sub(*decoded_bytes);
-    let expected_bytes = estimated_pcm_bytes(decoded_duration_us);
-    if expected_bytes > remaining {
-        return Err(format!(
-            "Le mix audio dépasse la limite mémoire de {} Mio; réduis la durée des clips audio actifs.",
-            MAX_AUDIO_PLAN_BYTES / (1024 * 1024)
-        ));
-    }
-    let samples = decode_audio_samples(
+    source_sample_segments(
+        cache,
         ffmpeg,
         Path::new(&asset.path),
+        &asset.sha256,
+        &asset.name,
         source_in_us,
         decoded_duration_us,
-        remaining,
-        false,
+        optional_audio,
+        cancel,
     )
-    .map_err(|error| format!("Décodage audio impossible pour « {} » : {error}", asset.name))?;
-    *decoded_bytes = decoded_bytes.saturating_add(samples.len() * std::mem::size_of::<f32>());
-    let samples: Arc<[f32]> = samples.into();
-    cache.insert(cache_key, samples.clone());
-    Ok(samples)
+}
+
+fn source_sample_segments(
+    cache: &Mutex<AudioSegmentCache>,
+    ffmpeg: &Path,
+    path: &Path,
+    sha256: &str,
+    name: &str,
+    source_in_us: i64,
+    duration_us: i64,
+    optional_audio: bool,
+    cancel: &AudioPlanCancellation,
+) -> Result<Vec<AudioSampleSegment>, String> {
+    let start_us = source_in_us.max(0);
+    let end_us = start_us.saturating_add(duration_us.max(1));
+    if end_us <= start_us {
+        return Ok(Vec::new());
+    }
+    let first_chunk = (start_us / AUDIO_SEGMENT_DURATION_US) as u64;
+    let last_chunk = (end_us.saturating_sub(1) / AUDIO_SEGMENT_DURATION_US) as u64;
+    let mut segments = Vec::with_capacity((last_chunk - first_chunk + 1).min(8) as usize);
+    for chunk_index in first_chunk..=last_chunk {
+        if cancel.is_cancelled() {
+            return Err("Décodage audio annulé.".to_owned());
+        }
+        let chunk_start_us = (chunk_index as i64).saturating_mul(AUDIO_SEGMENT_DURATION_US);
+        let samples = {
+            let mut cache = cache
+                .lock()
+                .map_err(|_| "Le cache audio est indisponible.".to_owned())?;
+            cache.get(sha256, chunk_index)
+        };
+        let samples = if let Some(samples) = samples {
+            samples
+        } else {
+            let decoded = decode_audio_samples(
+                ffmpeg,
+                path,
+                chunk_start_us,
+                AUDIO_SEGMENT_DURATION_US,
+                MAX_AUDIO_SEGMENT_BYTES,
+                optional_audio,
+                cancel,
+            )
+            .map_err(|error| format!("Décodage audio impossible pour « {name} » : {error}"))?;
+            let decoded: Arc<[f32]> = decoded.into();
+            cache
+                .lock()
+                .map_err(|_| "Le cache audio est indisponible.".to_owned())?
+                .insert(sha256, chunk_index, decoded)
+        };
+        if !samples.is_empty() {
+            segments.push(AudioSampleSegment {
+                asset_sha256: sha256.to_owned(),
+                chunk_index,
+                source_start_us: chunk_start_us,
+                samples,
+            });
+        }
+    }
+    Ok(segments)
 }
 
 fn estimated_pcm_bytes(duration_us: i64) -> usize {
@@ -1530,7 +1845,11 @@ fn decode_audio_samples(
     duration_us: i64,
     max_bytes: usize,
     optional_audio: bool,
+    cancel: &AudioPlanCancellation,
 ) -> Result<Vec<f32>, String> {
+    if cancel.is_cancelled() {
+        return Err("Décodage audio annulé.".to_owned());
+    }
     let expected_bytes = estimated_pcm_bytes(duration_us);
     if expected_bytes > max_bytes {
         return Err("Le segment audio dépasse la limite mémoire du lecteur.".to_owned());
@@ -1569,46 +1888,92 @@ fn decode_audio_samples(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("FFmpeg ne démarre pas : {error}"))?;
-    let mut bytes = Vec::with_capacity(expected_bytes);
-    if let Some(stdout) = child.stdout.take() {
-        let mut limited = stdout.take(max_bytes.saturating_add(1) as u64);
-        limited
-            .read_to_end(&mut bytes)
-            .map_err(|error| format!("Lecture des échantillons audio impossible : {error}"))?;
-    }
-    if bytes.len() > max_bytes {
+    let mut samples = Vec::with_capacity(expected_bytes / std::mem::size_of::<f32>());
+    let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("FFmpeg a dépassé la limite mémoire réservée au mix audio.".to_owned());
+        return Err("FFmpeg n’a pas ouvert le flux audio.".to_owned());
+    };
+    cancel.attach_child(child)?;
+    {
+        let mut sample_bytes = [0_u8; std::mem::size_of::<f32>()];
+        loop {
+            if cancel.is_cancelled() {
+                cancel.kill_and_wait();
+                return Err("Décodage audio annulé.".to_owned());
+            }
+            match stdout.read_exact(&mut sample_bytes) {
+                Ok(()) => {
+                    if samples.len() >= max_bytes / std::mem::size_of::<f32>() {
+                        cancel.kill_and_wait();
+                        return Err(
+                            "FFmpeg a dépassé la limite mémoire réservée au mix audio.".to_owned()
+                        );
+                    }
+                    samples.push(f32::from_le_bytes(sample_bytes));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    cancel.kill_and_wait();
+                    return Err(format!(
+                        "Lecture des échantillons audio impossible : {error}"
+                    ));
+                }
+            }
+        }
     }
-    let status = child
+    let status = cancel
+        .take_active_child()?
         .wait()
         .map_err(|error| format!("Attente de FFmpeg impossible : {error}"))?;
+    if cancel.is_cancelled() {
+        return Err("Décodage audio annulé.".to_owned());
+    }
     if !status.success() {
         if optional_audio {
             return Ok(Vec::new());
         }
         return Err(format!("FFmpeg a terminé avec le code {status}."));
     }
-    Ok(bytes
-        .chunks_exact(4)
-        .map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]))
-        .collect())
+    Ok(samples)
 }
 
 fn decode_review_audio_plan(
     ffmpeg: &Path,
     path: &Path,
     duration_us: i64,
+    window: AudioWindow,
+    cache: &Mutex<AudioSegmentCache>,
+    cache_key: &str,
+    cancel: &AudioPlanCancellation,
 ) -> Result<AudioMixPlan, String> {
-    let samples = decode_audio_samples(
-        ffmpeg,
-        path,
-        0,
-        duration_us,
-        MAX_AUDIO_PLAN_BYTES,
-        true,
-    )?;
+    let source_end_us = window.end_us.min(duration_us.max(0));
+    let samples = if source_end_us <= window.start_us {
+        Vec::new()
+    } else {
+        source_sample_segments(
+            cache,
+            ffmpeg,
+            path,
+            cache_key,
+            "rendu audio",
+            window.start_us,
+            source_end_us.saturating_sub(window.start_us),
+            true,
+            cancel,
+        )?
+    };
+    let mut memory_budget = AudioPlanMemoryBudget::default();
+    memory_budget.account(&samples)?;
+    let used_segments = samples
+        .iter()
+        .map(|segment| (segment.asset_sha256.clone(), segment.chunk_index))
+        .collect::<HashSet<_>>();
+    cache
+        .lock()
+        .map_err(|_| "Le cache audio est indisponible.".to_owned())?
+        .retain_only(&used_segments);
     let clip = AudioClipMix {
         clip_id: "review-audio".to_owned(),
         kind: AudioClipKind::Effect,
@@ -1620,11 +1985,14 @@ fn decode_review_audio_plan(
         fade_in_us: 0,
         fade_out_us: 0,
         muted: false,
-        samples: samples.into(),
+        samples,
         envelope: Vec::new(),
         ducking: None,
     };
-    Ok(AudioMixPlan { clips: vec![clip] })
+    Ok(AudioMixPlan {
+        clips: vec![clip],
+        window,
+    })
 }
 
 fn track_visible(composition: &Composition, track_id: &str, solo_track_id: Option<&str>) -> bool {
@@ -1675,7 +2043,10 @@ fn select_top_video(
         .and_then(|clip| composition.asset(&clip.asset_id).map(|asset| (clip, asset)))
 }
 
-fn select_top_image(composition: &Composition, time_us: i64) -> Option<&crate::editing_studio::ImageClip> {
+fn select_top_image(
+    composition: &Composition,
+    time_us: i64,
+) -> Option<&crate::editing_studio::ImageClip> {
     composition
         .image_clips
         .iter()
@@ -1751,7 +2122,11 @@ fn paint_texture_actual(painter: &egui::Painter, rect: egui::Rect, texture: &egu
     );
 }
 
-fn paint_text_clip(painter: &egui::Painter, rect: egui::Rect, clip: &crate::editing_studio::TextClip) {
+fn paint_text_clip(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    clip: &crate::editing_studio::TextClip,
+) {
     let x = rect.left() + rect.width() * (clip.x_percent.clamp(0.0, 100.0) / 100.0);
     let y = rect.top() + rect.height() * (clip.y_percent.clamp(0.0, 100.0) / 100.0);
     let anchor = egui::pos2(x, y);
@@ -1777,7 +2152,7 @@ fn paint_text_clip(painter: &egui::Painter, rect: egui::Rect, clip: &crate::edit
             painter.rect_filled(
                 box_rect,
                 egui::CornerRadius::same(
-                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8,
+                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8
                 ),
                 background,
             );
@@ -1786,7 +2161,7 @@ fn paint_text_clip(painter: &egui::Painter, rect: egui::Rect, clip: &crate::edit
             painter.rect_stroke(
                 box_rect,
                 egui::CornerRadius::same(
-                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8,
+                    style.corner_radius_px.unwrap_or(0.0).clamp(0.0, 255.0) as u8
                 ),
                 egui::Stroke::new(style.border_width_px.unwrap_or(1.0), border),
                 egui::StrokeKind::Inside,
@@ -1807,4 +2182,42 @@ fn color_from_hex(value: &str) -> Option<egui::Color32> {
 
 fn seconds_arg(time_us: i64) -> String {
     format!("{:.6}", time_us.max(0) as f64 / 1_000_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, mpsc};
+
+    use super::{
+        AudioPlanCancellation, AudioWindow, NativePlaybackEngine, review_audio_plan_signature,
+    };
+
+    #[test]
+    fn review_audio_signature_changes_when_media_hash_changes() {
+        let first = review_audio_plan_signature("version-1", "sha-a");
+        let replaced = review_audio_plan_signature("version-1", "sha-b");
+
+        assert_ne!(first, replaced);
+    }
+
+    #[test]
+    fn seeking_outside_an_inflight_audio_window_cancels_that_worker() {
+        let mut engine = NativePlaybackEngine::default();
+        let cancel = Arc::new(AudioPlanCancellation::default());
+        let (_sender, receiver) = mpsc::channel();
+        engine.audio_plan_rx = Some(receiver);
+        engine.audio_plan_cancel = Some(cancel.clone());
+        engine.audio_plan_loading = true;
+        engine.audio_plan_attempted_window = Some(AudioWindow {
+            start_us: 0,
+            end_us: 10,
+        });
+
+        engine.cancel_audio_plan_if_window_missed(10);
+
+        assert!(cancel.is_cancelled());
+        assert!(!engine.audio_plan_loading);
+        assert!(engine.audio_plan_rx.is_none());
+        assert!(engine.audio_plan_attempted_window.is_none());
+    }
 }

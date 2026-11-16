@@ -2070,7 +2070,7 @@ impl FlowBrowser {
                 generation: self.session_generation,
             });
         }
-        self.set_status("Préparation du navigateur en arrière-plan…");
+        self.set_status("Préparation du navigateur…");
     }
 
     pub fn background_requested(&self) -> bool {

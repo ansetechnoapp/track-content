@@ -1,6 +1,7 @@
 //! Small browser controls in the existing Sites toolbar.
 #[cfg(test)]
 use super::BROWSER_HOME_URL;
+use super::embed::protocol::PresentationPhase;
 #[cfg(feature = "gui-diagnostics")]
 use super::media_import;
 use super::{FlowBrowser, controller};
@@ -269,6 +270,36 @@ fn retry_downloads_button(ui: &mut egui::Ui, browser_screen_toolbar: bool) -> bo
 }
 
 impl FlowBrowser {
+    pub fn browser_presentation_ui(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::ZERO,
+            egui::Color32::from_rgb(20, 20, 22),
+        );
+        if self.presentation_phase() == PresentationPhase::Visible {
+            return;
+        }
+        let spinner_rect = egui::Rect::from_center_size(
+            rect.center() - egui::vec2(0.0, 12.0),
+            egui::vec2(24.0, 24.0),
+        );
+        ui.put(
+            spinner_rect,
+            egui::Spinner::new()
+                .size(22.0)
+                .color(egui::Color32::from_rgb(126, 187, 255)),
+        );
+        painter.text(
+            egui::pos2(rect.center().x, spinner_rect.bottom() + 12.0),
+            egui::Align2::CENTER_TOP,
+            "Initialisation du navigateur…",
+            egui::FontId::proportional(14.0),
+            egui::Color32::from_rgb(222, 222, 226),
+        );
+        ui.ctx().request_repaint_after(Duration::from_millis(80));
+    }
+
     #[cfg(feature = "gui-diagnostics")]
     pub fn prepare_diagnostic_flow_toolbar(&mut self) {
         self.controlled = true;

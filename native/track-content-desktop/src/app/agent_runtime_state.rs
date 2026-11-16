@@ -2485,10 +2485,7 @@ impl TrackContentApp {
         self.workspaces
             .sites_workspace
             .agent_browser_navigate(url)?;
-        if self.shell.screen == Screen::HyperframesStudio {
-            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Home));
-        }
-        self.choose_right_panel_tab(RightPanelTab::Browser, ctx);
+        ctx.request_repaint();
         Ok(())
     }
 

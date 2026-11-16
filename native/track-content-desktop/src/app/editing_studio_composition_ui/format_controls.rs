@@ -170,13 +170,6 @@ pub(super) fn preview_format_selector(
     let response = ui.add_enabled_ui(editable, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if !compact {
-                ui.label(
-                    egui::RichText::new("Format")
-                        .size(12.0)
-                        .color(super::TEXT_MUTED),
-                );
-            }
             egui::ComboBox::from_id_salt(("studio-preview-output-format", composition_id))
                 .selected_text(current_ratio.map_or_else(
                     || "Perso.".to_owned(),
@@ -256,13 +249,6 @@ pub(super) fn preview_video_fit_selector(
     let enabled_response = ui.add_enabled_ui(can_edit, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if !compact {
-                ui.label(
-                    egui::RichText::new("Vidéo")
-                        .size(12.0)
-                        .color(super::TEXT_MUTED),
-                );
-            }
             egui::ComboBox::from_id_salt((
                 "studio-preview-video-fit-mode",
                 composition_id,
@@ -320,5 +306,5 @@ pub(super) fn preview_video_fit_selector(
 }
 
 pub(super) const fn preview_header_width(compact: bool) -> f32 {
-    if compact { 176.0 } else { 280.0 }
+    if compact { 154.0 } else { 184.0 }
 }

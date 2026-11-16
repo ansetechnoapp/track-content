@@ -4469,9 +4469,13 @@ impl Workspace {
             egui::pos2(main_rect.right(), bounds.bottom()),
         );
         let frame_painter = ui.painter_at(frame_rect);
-        frame_painter.rect_filled(frame_rect, egui::CornerRadius::ZERO, egui::Color32::WHITE);
+        if self.flow_mode {
+            self.flow_browser.browser_presentation_ui(ui, frame_rect);
+        } else {
+            frame_painter.rect_filled(frame_rect, egui::CornerRadius::ZERO, egui::Color32::WHITE);
+        }
         let browser_rect = frame_rect;
-        if !self.flow_browser.has_page_view() {
+        if !self.flow_mode && !self.flow_browser.has_page_view() {
             browser_empty_state_ui(ui, browser_rect);
         }
         let browser_rect = if let Some(dock) = reserve_resize_grip {
@@ -5280,6 +5284,7 @@ impl Workspace {
             return;
         }
         self.browser_was_visible = true;
+        self.flow_browser.request_background_start();
         self.request_browser_home_if_missing();
     }
 
@@ -5355,19 +5360,9 @@ impl Workspace {
             .unwrap_or((false, None, None));
         self.flow_browser
             .set_local_tools_menu_mouse_capture(visible && local_tools_menu_open);
-        self.flow_browser.request_background_start();
-        if !visible {
-            self.browser_was_visible = false;
-            self.browser.sync(false, None, host, false);
-            if let Err(error) = self
-                .flow_browser
-                .sync(ctx, frame, true, false, false, None, false, None, None)
-            {
-                self.last_error = Some(error);
-            }
-            return;
+        if visible {
+            self.ensure_browser_home_on_entry();
         }
-        self.ensure_browser_home_on_entry();
         let previous_error = self.last_error.clone();
         let restore_snapshot = self.restore_snapshot_requested
             && self.open_requested
@@ -5416,6 +5411,17 @@ impl Workspace {
                 }
                 self.flow_mode = false;
             }
+        }
+        if !visible {
+            self.browser_was_visible = false;
+            self.browser.sync(false, None, host, false);
+            if let Err(error) = self
+                .flow_browser
+                .sync(ctx, frame, true, false, false, None, false, None, None)
+            {
+                self.last_error = Some(error);
+            }
+            return;
         }
         let popup_open = (egui::Popup::is_any_open(ctx)
             && !primary_section_popup_open
@@ -6050,15 +6056,19 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn browser_entry_reveals_the_prepared_session_without_reissuing_home_navigation() {
+    fn browser_entry_starts_the_session_only_when_the_screen_is_entered() {
         let mut sites = Workspace::default();
-        sites.flow_browser.request_background_start();
+        assert!(!sites.flow_browser.background_requested());
 
-        sites.request_browser_home_if_missing();
+        sites.ensure_browser_home_on_entry();
 
+        assert!(sites.flow_browser.background_requested());
+        assert_eq!(
+            sites.flow_browser.lifecycle_diagnostics()["pending_open"].as_bool(),
+            Some(true)
+        );
         assert!(sites.flow_mode);
         assert!(!sites.open_requested);
-        assert!(!sites.restore_snapshot_requested);
     }
 
     #[test]

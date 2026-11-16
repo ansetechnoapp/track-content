@@ -25,6 +25,9 @@ const primarySelectorOnly = extraArguments.includes('--primary-selector-only') |
 const restoredStartupOnly = extraArguments.includes('--restored-startup-only');
 const parentLossOnly = extraArguments.includes('--parent-loss-only');
 const mediaPickerOnly = extraArguments.includes('--media-picker-only');
+const holdInitialFixtureLoad = !primarySelectorOnly && !mediaPickerOnly && !parentLossOnly && !restoredStartupOnly;
+const coldStartScreen = primarySelectorOnly || mediaPickerOnly ? 'home' : 'montage-video';
+const coldStartPanel = coldStartScreen === 'home' ? 'agents' : 'browser';
 if (process.platform !== 'win32') throw new Error('This regression requires Windows and the real embedded CEF runtime.');
 if (!path.isAbsolute(executableArgument || '') || !path.isAbsolute(output || '')) throw new Error('Provide absolute executable and new output directory paths.');
 if (shortcutArgument && !path.isAbsolute(shortcutArgument)) throw new Error('The optional start-menu shortcut path must be absolute.');
@@ -66,6 +69,11 @@ const report = {
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let fixturePageClicks = 0;
 let fixtureClickObserverReady = false;
+let initialFixtureLoadStarted = false;
+let releaseInitialFixtureLoad = () => {};
+const initialFixtureLoadGate = holdInitialFixtureLoad
+  ? new Promise((resolve) => { releaseInitialFixtureLoad = resolve; })
+  : Promise.resolve();
 const check = (name, passed, detail) => {
   report.checks.push({ name, passed: Boolean(passed), observed_at: new Date().toISOString(), ...(detail === undefined ? {} : { detail }) });
   assert.ok(passed, name);
@@ -118,6 +126,22 @@ async function run(command) {
 async function state() { return (await selectSession(executable, sessionId)).state; }
 async function cdpStatus() { return (await native(executable, ['browser', 'cdp'])).surfaces.find((entry) => entry.id === 'chrome_sites'); }
 async function inventory() { return targets(executable, 'chrome_sites'); }
+function cefProcessesForRoot(snapshot, rootPid) {
+  const processesByPid = new Map(snapshot.processes.map((entry) => [entry.pid, entry]));
+  const descendsFromRoot = (entry) => {
+    const visited = new Set();
+    let current = entry;
+    while (current && !visited.has(current.pid)) {
+      if (current.pid === rootPid) return true;
+      visited.add(current.pid);
+      current = processesByPid.get(current.parent_pid);
+    }
+    return false;
+  };
+  return snapshot.processes.filter((entry) =>
+    path.basename(entry.executable).toLowerCase() === 'track-content-browser.exe'
+      && descendsFromRoot(entry));
+}
 async function savedTabsSnapshot() {
   try { return JSON.parse(await readFile(path.join(data, 'cef-browser/browser-tabs.json'), 'utf8')); }
   catch (error) { return { error: error.message }; }
@@ -411,7 +435,7 @@ try {
     Object.assign(process.env, resourceLeaseEnvironment(), {
       LOCALAPPDATA: path.join(profile, 'LocalAppData'), APPDATA: path.join(profile, 'Roaming'),
       TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_GUI_PROJECT_STATE: 'empty',
-      TRACK_GUI_INITIAL_SCREEN: 'home', TRACK_GUI_INITIAL_PANEL: 'agents',
+      TRACK_GUI_INITIAL_SCREEN: coldStartScreen, TRACK_GUI_INITIAL_PANEL: coldStartPanel,
       TRACK_GUI_BROWSER_ONLY: '1',
     });
     if (mediaPickerOnly) {
@@ -443,8 +467,12 @@ try {
         report.scope += ' This run also qualifies a synthetic manual PNG and controlled MP4 download, destination choice, and verified registry-only persistence in the isolated profile; a minimal synthetic identity root and isolated database are used, with no production media written.';
 
       }
-      server = createServer((request, response) => {
+      server = createServer(async (request, response) => {
         const url = new URL(request.url, 'http://127.0.0.1');
+        if (holdInitialFixtureLoad && url.pathname === '/fixture' && url.searchParams.has('hold')) {
+          initialFixtureLoadStarted = true;
+          await initialFixtureLoadGate;
+        }
         if (serveMedia(mediaSamples, url.pathname, request, response)) return;
         if (url.pathname === '/picker-video.mp4') {
           if (serveMedia(mediaSamples, '/media/h264-aac.mp4', request, response)) return;
@@ -484,7 +512,7 @@ try {
       });
       server.listen(0, '127.0.0.1'); await once(server, 'listening');
       const origin = `http://127.0.0.1:${server.address().port}`;
-      const url = `${origin}/fixture`;
+      const url = `${origin}/fixture${holdInitialFixtureLoad ? '?hold=1' : ''}`;
       report.fixture_url = url;
       report.browser_session_ids = { personnel: 'default', travail: workSession };
       report.seeded_last_used_profile = workSession;
@@ -503,10 +531,24 @@ try {
       report.win_event_hook = await until('WinEvent hooks before GUI launch', async () => JSON.parse(await readFile(path.join(probeDirectory, 'ready.json'), 'utf8')), primarySelectorOnly ? 60_000 : 15_000);
       await launch();
       if (parentLossOnly) {
+        const initialState = await state();
+        const startupRuntime = initialState.browser_profiles.runtime;
+        const startupSnapshot = await probeCommand('snapshot');
+        check('Desktop launch does not start Sites CEF before an explicit browser request',
+          initialState.screen === 'editing-studio' && initialState.studio.main_view === 'montage_video'
+            && initialState.panel.tab === 'browser' && !startupRuntime.background_requested
+            && !startupRuntime.process_alive && !startupRuntime.view_created
+            && !startupRuntime.process_id
+            && cefProcessesForRoot(startupSnapshot, applicationPid).length === 0,
+          { screen: initialState.screen, studio_view: initialState.studio.main_view,
+            panel: initialState.panel, runtime: startupRuntime,
+            processes: cefProcessesForRoot(startupSnapshot, applicationPid) });
+        await run({ action: 'navigate', destination: 'browser' });
         const firstReadyAt = Date.now();
-        await until('first embedded browser ready before parent loss', async () => {
+        await until('first explicitly requested browser ready before parent loss', async () => {
           const runtime = (await state()).browser_profiles.runtime;
-          return runtime.background_ready && runtime.process_alive && runtime.pages.length > 0;
+          return runtime.background_ready && runtime.process_alive && runtime.pages.length > 0
+            && runtime.presentation_phase === 'visible';
         }, 90_000);
         const before = await probeCommand('snapshot');
         report.parent_loss_before = before;
@@ -528,6 +570,16 @@ try {
         // Relaunch immediately, including the race where the previous helper
         // is still closing and its persistent profile has not been released.
         await launch();
+        const restartState = await state();
+        const restartSnapshot = await probeCommand('snapshot');
+        const restartRuntime = restartState.browser_profiles.runtime;
+        check('parent-loss relaunch remains CEF-free on Montage video',
+          restartState.screen === 'editing-studio' && restartState.studio.main_view === 'montage_video'
+            && !restartRuntime.background_requested && !restartRuntime.process_alive
+            && !restartRuntime.view_created && !restartRuntime.process_id
+            && cefProcessesForRoot(restartSnapshot, applicationPid).length === 0,
+          { screen: restartState.screen, studio_view: restartState.studio.main_view,
+            runtime: restartRuntime, processes: cefProcessesForRoot(restartSnapshot, applicationPid) });
         const lostIdentities = new Set(before.processes.map((entry) => `${entry.pid}:${entry.started_ticks}`));
         await until('orphaned CEF descendants exit after parent loss', async () => {
           const snapshot = await probeCommand('snapshot');
@@ -578,8 +630,24 @@ try {
         await recordPhase('manual', true);
         await navigateWhenResponsive({ action: 'navigate', destination: 'editing-studio' });
         await navigateWhenResponsive({ action: 'panel', tab: 'browser' });
-        await until('docked browser is exposed', async () => (await state()).browser_profiles.runtime.viewport_visible);
-        await recordPhase('docked-browser', true);
+        const dockedBrowser = await until('Sites CEF is hidden outside the Browser screen', async () => {
+          const current = await state();
+          const runtime = current.browser_profiles.runtime;
+          return current.screen === 'editing-studio' && !runtime.viewport_visible
+            && runtime.presentation_phase === 'hidden' ? { current, runtime } : undefined;
+        });
+        const dockedSnapshot = await probeCommand('snapshot');
+        const visibleChromeWindows = dockedSnapshot.windows.filter((window) =>
+          window.class_name === 'Chrome_WidgetWin_1' && window.visible);
+        check('editing Montage video keeps every Sites Chrome HWND hidden',
+          visibleChromeWindows.length === 0,
+          { state: dockedBrowser.current, visible_chrome_windows: visibleChromeWindows });
+        await recordPhase('editing-studio-hidden', false, false);
+        await navigateWhenResponsive({ action: 'navigate', destination: 'browser' });
+        await until('Browser screen reveals the native CEF viewport', async () =>
+          (await state()).browser_profiles.runtime.viewport_visible
+            && (await state()).browser_profiles.runtime.presentation_phase === 'visible');
+        await recordPhase('browser-return', true);
         report.retired_ui_check = 'The old primary-selector coordinate (90,59) now belongs to the Studio tab strip. That removed control is not claimed as tested; the current titlebar local-tools menu is exercised below.';
         await exerciseLocalToolsMenu();
         await closeNormally();
@@ -667,85 +735,98 @@ try {
         await closeNormally('media picker qualification');
         return;
       }
-      const startupCloseState = await until('background CEF enters startup before its view is ready', async () => {
-        const current = await state();
-        const runtime = current.browser_profiles.runtime;
-        return runtime?.background_requested && runtime.state === 'starting' && !runtime.background_ready
-          ? { screen: current.screen, panel: current.panel, runtime } : undefined;
-      }, 15_000);
-      check('startup-close fixture begins with CEF still preparing in the background',
-        startupCloseState.screen === 'home' && startupCloseState.panel.tab === 'agents'
-          && startupCloseState.runtime.background_requested && !startupCloseState.runtime.background_ready,
-        startupCloseState);
-      await closeNormally('during CEF startup');
+      const startupCloseState = await state();
+      const startupCloseRuntime = startupCloseState.browser_profiles.runtime;
+      const startupCloseSnapshot = await probeCommand('snapshot');
+      check('startup-close fixture remains CEF-free until an explicit browser request',
+        startupCloseState.screen === 'editing-studio'
+          && startupCloseState.studio.main_view === 'montage_video'
+          && startupCloseState.panel.tab === 'browser'
+          && !startupCloseRuntime.background_requested && !startupCloseRuntime.process_alive
+          && !startupCloseRuntime.view_created && !startupCloseRuntime.process_id
+          && cefProcessesForRoot(startupCloseSnapshot, applicationPid).length === 0,
+        { screen: startupCloseState.screen, studio_view: startupCloseState.studio.main_view,
+          panel: startupCloseState.panel,
+          runtime: startupCloseRuntime, processes: cefProcessesForRoot(startupCloseSnapshot, applicationPid) });
+      await recordPhase('cold-start-no-cef', false, false);
+      await closeNormally('without implicit CEF startup');
 
       // Start a fresh instance for the full window, restore and persistence run.
+      process.env.TRACK_GUI_INITIAL_SCREEN = 'home';
+      process.env.TRACK_GUI_INITIAL_PANEL = 'agents';
       await launch();
       const startupState = await state();
-      check('background preparation preserves the selected non-browser workspace',
-        startupState.screen === 'home' && startupState.panel.tab === 'agents',
-        { screen: startupState.screen, panel: startupState.panel });
-      const startupRuntime = await until('background CEF enters its starting phase', async () => {
-        const runtime = (await state()).browser_profiles.runtime;
-        return runtime?.state === 'starting' && runtime.background_requested ? runtime : undefined;
-      }, 10_000);
-      check('rapid route changes begin while background CEF is starting',
-        startupRuntime?.state === 'starting' && startupRuntime.background_requested,
-        { runtime: startupRuntime, screen: startupState.screen, panel: startupState.panel });
-      for (const destination of ['browser', 'home', 'browser', 'home']) {
-        await run({ action: 'navigate', destination });
-      }
-      await run({ action: 'panel', tab: 'agents' });
-      const afterRouteChanges = await until('rapid route changes apply their hidden Home presentation', async () => {
-        const current = await state();
-        const runtime = current.browser_profiles.runtime;
-        return current.screen === 'home' && current.panel.tab === 'agents'
-          && runtime.background_requested && !runtime.workspace_active && !runtime.viewport_visible
-          && runtime.presentation_phase === 'hidden' ? current : undefined;
-      }, 10_000);
-      const afterRouteChangesRuntime = afterRouteChanges.browser_profiles.runtime;
-      check('rapid route changes preserve the selected workspace and startup generation',
-        afterRouteChanges.screen === 'home' && afterRouteChanges.panel.tab === 'agents'
-          && afterRouteChangesRuntime.background_requested
-          && !afterRouteChangesRuntime.workspace_active && !afterRouteChangesRuntime.viewport_visible
-          && afterRouteChangesRuntime.presentation_phase === 'hidden'
-          && afterRouteChangesRuntime.generation === startupRuntime.generation,
-        { screen: afterRouteChanges.screen, panel: afterRouteChanges.panel,
-          before_generation: startupRuntime.generation, runtime: afterRouteChangesRuntime });
-      let lastBackgroundPreparationState;
-      let lastBackgroundDiagnosticAt = 0;
-      const background = await until('CEF background preparation completes without opening the browser surface', async () => {
-        const current = await state();
-        const runtime = current.browser_profiles.runtime;
-        lastBackgroundPreparationState = { screen: current.screen, panel: current.panel, runtime };
-        report.background_preparation_last_state = lastBackgroundPreparationState;
-        if (Date.now() - lastBackgroundDiagnosticAt >= 1000) {
-          lastBackgroundDiagnosticAt = Date.now();
-          await writeFile(path.join(output, 'background-preparation-state.json'), JSON.stringify(lastBackgroundPreparationState, null, 2));
-        }
-        return current.screen === 'home' && current.panel.tab === 'agents'
-          && runtime.background_ready && runtime.process_alive && runtime.ipc_connected
-          && runtime.view_created && runtime.presentation_phase === 'hidden'
-          && !runtime.workspace_active && !runtime.viewport_visible && runtime.process_id
-          ? runtime : undefined;
-      }, 90_000);
+      const startupRuntime = startupState.browser_profiles.runtime;
       const startupSnapshot = await probeCommand('snapshot');
-      const runtimeRoot = background.runtime_identity?.root?.replace(/^\\\\\?\\/, '');
+      check('relaunch also keeps Sites CEF stopped on the non-browser workspace',
+        startupState.screen === 'home' && startupState.panel.tab === 'agents'
+          && !startupRuntime.background_requested && !startupRuntime.process_alive
+          && !startupRuntime.view_created && !startupRuntime.process_id
+          && cefProcessesForRoot(startupSnapshot, applicationPid).length === 0,
+        { screen: startupState.screen, panel: startupState.panel,
+          runtime: startupRuntime, processes: cefProcessesForRoot(startupSnapshot, applicationPid) });
+      const startupNoCef = startupSnapshot;
+      await recordPhase('startup', false, false);
+      await run({ action: 'navigate', destination: 'browser' });
+      await until('browser profile catalog', async () => (await state()).browser_profiles.sessions.length === 2);
+      if (holdInitialFixtureLoad) {
+        await until('first fixture response is held before its initial main-frame load ends',
+          async () => initialFixtureLoadStarted, 90_000);
+        const preparing = await until('CEF remains in Preparing while the first page response is held', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return runtime.process_alive && runtime.view_created && runtime.presentation_phase === 'preparing'
+            ? runtime : undefined;
+        }, 45_000);
+        const preparingSnapshot = await probeCommand('snapshot');
+        const preparingPids = new Set(preparingSnapshot.processes
+          .filter((entry) => entry.pid !== applicationPid).map((entry) => entry.pid));
+        const preparingVisibleChrome = preparingSnapshot.windows.filter((window) =>
+          preparingPids.has(window.pid) && window.class_name === 'Chrome_WidgetWin_1' && window.visible);
+        check('no Chrome HWND becomes visible before the first main-frame load completes',
+          preparingVisibleChrome.length === 0,
+          { runtime: preparing, visible_chrome_windows: preparingVisibleChrome });
+        await run({ action: 'navigate', destination: 'home' });
+        const hiddenDuringLoad = await until('leaving Browser hides CEF while its first load is still pending', async () => {
+          const current = await state();
+          const runtime = current.browser_profiles.runtime;
+          return current.screen === 'home' && !runtime.viewport_visible
+            && runtime.presentation_phase === 'hidden' ? { current, runtime } : undefined;
+        });
+        const hiddenSnapshot = await probeCommand('snapshot');
+        const hiddenPids = new Set(hiddenSnapshot.processes
+          .filter((entry) => entry.pid !== applicationPid).map((entry) => entry.pid));
+        const hiddenVisibleChrome = hiddenSnapshot.windows.filter((window) =>
+          hiddenPids.has(window.pid) && window.class_name === 'Chrome_WidgetWin_1' && window.visible);
+        check('Home has no visible CEF Chrome HWND during the pending first load',
+          hiddenVisibleChrome.length === 0,
+          { state: hiddenDuringLoad.current, visible_chrome_windows: hiddenVisibleChrome });
+        await recordPhase('home-loading-hidden', false, false);
+        await run({ action: 'navigate', destination: 'browser' });
+        await until('returning to Browser keeps the incomplete page in Preparing', async () => {
+          const runtime = (await state()).browser_profiles.runtime;
+          return runtime.viewport_visible && runtime.presentation_phase === 'preparing' ? runtime : undefined;
+        });
+        releaseInitialFixtureLoad();
+      }
+      await until('initial Browser page reaches visible after main-frame load end', async () => {
+        const runtime = (await state()).browser_profiles.runtime;
+        return runtime.presentation_phase === 'visible' && runtime.viewport_visible
+          && runtime.pages.some((page) => page.title === 'Track Content embedding fixture');
+      }, 90_000);
+      const firstExplicitBrowserSnapshot = await probeCommand('snapshot');
+      const runtimeRoot = (await state()).browser_profiles.runtime.runtime_identity?.root?.replace(/^\\\\\?\\/, '');
       check('published Desktop loads the immutable runtime from its own bundle',
         runtimeRoot && path.resolve(runtimeRoot).toLowerCase()
           === path.join(path.dirname(executable), 'runtime/cef/154.0.34').toLowerCase(),
-        background.runtime_identity);
-      report.background_preparation = {
-        process_id: background.process_id,
-        runtime: background,
-        foreground: startupSnapshot.foreground,
+        (await state()).browser_profiles.runtime.runtime_identity);
+      report.explicit_browser_start = {
+        process_id: (await state()).browser_profiles.runtime.process_id,
+        startup_processes: startupNoCef.processes,
+        first_visible_snapshot: firstExplicitBrowserSnapshot.foreground,
       };
-      check('background CEF preparation does not take foreground focus',
-        startupSnapshot.foreground.pid !== background.process_id, startupSnapshot.foreground);
-      await recordPhase('startup', false, false);
-      const backgroundProcessId = background.process_id;
-      await run({ action: 'navigate', destination: 'browser' });
-      await until('browser profile catalog', async () => (await state()).browser_profiles.sessions.length === 2);
+      check('explicit Browser entry does not transfer foreground focus to CEF',
+        firstExplicitBrowserSnapshot.foreground.pid !== (await state()).browser_profiles.runtime.process_id,
+        firstExplicitBrowserSnapshot.foreground);
       let lastManualBrowserState;
       let lastManualDiagnosticAt = 0;
       await until('manual browser viewport ready', async () => {
@@ -766,9 +847,10 @@ try {
           && runtime.page_view_attached && runtime.viewport_visible && !runtime.restoring
           && runtime.pages.some((page) => page.title === 'Track Content embedding fixture');
       }, 45_000);
-      check('opening the browser reuses the prepared CEF process',
-        (await state()).browser_profiles.runtime.process_id === backgroundProcessId,
-        { prepared_process_id: backgroundProcessId, active: (await state()).browser_profiles.runtime.process_id });
+      check('explicit Browser entry starts one live CEF process',
+        (await state()).browser_profiles.runtime.process_alive
+          && (await state()).browser_profiles.runtime.process_id,
+        (await state()).browser_profiles.runtime);
       await until('manual browser mode confirmed before media control', async () =>
         (await cdpStatus()).connection_status === 'manual_browser', 20_000);
       await recordPhase('manual', true);
@@ -845,6 +927,15 @@ try {
 
       await probeCommand('minimize');
       await until('fixture app minimized', async () => (await probeCommand('minimized')).minimized);
+      await until('CEF viewport hides with the minimized parent', async () => {
+        const runtime = (await state()).browser_profiles.runtime;
+        return runtime.presentation_phase === 'hidden' && !runtime.viewport_visible;
+      });
+      const minimizedSnapshot = await probeCommand('snapshot');
+      const minimizedChrome = minimizedSnapshot.windows.filter((window) =>
+        window.class_name === 'Chrome_WidgetWin_1' && window.visible);
+      check('minimized parent has no visible CEF Chrome HWND', minimizedChrome.length === 0,
+        { runtime: (await state()).browser_profiles.runtime, visible_chrome_windows: minimizedChrome });
       await recordPhase('minimized');
       await probeCommand('restore');
       await until('fixture app restored', async () => !(await probeCommand('minimized')).minimized);
@@ -929,16 +1020,26 @@ try {
       }
       await run({ action: 'navigate', destination: 'editing-studio' });
       await run({ action: 'panel', tab: 'browser' });
-      await until('docked browser is exposed', async () => (await state()).browser_profiles.runtime.viewport_visible);
-      await recordPhase('docked-browser', true);
-      await exercisePrimarySelector();
-      for (let turn = 0; turn < 4; turn++) {
-        await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'click', x: 55, y: 19 } });
-        await until('native application menu masks CEF', async () => !(await state()).browser_profiles.runtime.viewport_visible);
-        await run({ action: 'input', expected_destination: 'editing-studio', event: { type: 'key', key: 'Escape' } });
-        await until('CEF returns after closing native application menu', async () => (await state()).browser_profiles.runtime.viewport_visible);
-        await recordPhase(`menu-return-${turn}`, true);
-      }
+      const editingHidden = await until('Editing Studio keeps the Sites browser hidden', async () => {
+        const current = await state();
+        const runtime = current.browser_profiles.runtime;
+        return current.screen === 'editing-studio' && runtime.presentation_phase === 'hidden'
+          && !runtime.viewport_visible ? { current, runtime } : undefined;
+      });
+      const editingSnapshot = await probeCommand('snapshot');
+      const editingVisibleChrome = editingSnapshot.windows.filter((window) =>
+        window.class_name === 'Chrome_WidgetWin_1' && window.visible);
+      check('Editing Studio exposes no Sites Chrome HWND, including the docked Browser panel',
+        editingVisibleChrome.length === 0,
+        { state: editingHidden.current, visible_chrome_windows: editingVisibleChrome });
+      await recordPhase('editing-studio-hidden', false, false);
+      await run({ action: 'navigate', destination: 'browser' });
+      await until('Browser screen reveals CEF after leaving Editing Studio', async () => {
+        const runtime = (await state()).browser_profiles.runtime;
+        return runtime.viewport_visible && runtime.presentation_phase === 'visible';
+      });
+      await recordPhase('browser-return', true);
+      await exerciseLocalToolsMenu();
       await closeNormally();
       await delay(500);
     } finally {

@@ -659,6 +659,23 @@ impl Composition {
             } if !candidate.sequences.iter().any(|sequence| {
                 sequence.clip_ids.iter().any(|member| member == clip_id)
             })
+        ) || matches!(
+            edit,
+            TimelineEdit::SetTrackState { .. }
+                | TimelineEdit::RenameTrack { .. }
+                | TimelineEdit::MoveTrack { .. }
+                | TimelineEdit::AddTrack { .. }
+                | TimelineEdit::DeleteTrack { .. }
+                | TimelineEdit::SetAspectRatio { .. }
+                | TimelineEdit::SetFitMode { .. }
+                | TimelineEdit::AddMarker { .. }
+                | TimelineEdit::DeleteMarker { .. }
+                | TimelineEdit::SetKeyframe { .. }
+                | TimelineEdit::RemoveKeyframe { .. }
+                | TimelineEdit::AddClipEffect { .. }
+                | TimelineEdit::SetClipEffectIntensity { .. }
+                | TimelineEdit::SetClipEffectEnabled { .. }
+                | TimelineEdit::RemoveClipEffect { .. }
         );
         let linked_clip_ids = self
             .text_audio
@@ -5040,6 +5057,70 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("verrouillée"));
         assert_eq!(composition.video_clips[0], original_video);
+    }
+
+    #[test]
+    fn track_state_and_metadata_edits_succeed_even_when_text_clips_overlap() {
+        let mut composition = sample_composition();
+        composition.text_clips.push(TextClip {
+            clip_id: "text-1".into(),
+            track_id: "track-1".into(),
+            start_us: 1_000_000,
+            duration_us: 5_000_000,
+            text: "Titre 1".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        composition.text_clips.push(TextClip {
+            clip_id: "text-2".into(),
+            track_id: "track-1".into(),
+            start_us: 3_000_000,
+            duration_us: 5_000_000,
+            text: "Titre 2".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+
+        // Verifying that an overlapping clip move is rejected
+        let move_err = composition
+            .apply_timeline_edit(&TimelineEdit::Move {
+                clip_id: "text-1".into(),
+                start_us: 2_000_000,
+            })
+            .unwrap_err();
+        assert!(move_err.contains("Les clips texte ne peuvent pas se chevaucher"));
+
+        // But track state mutations (lock, visibility, mute) must succeed despite pre-existing overlaps
+        composition
+            .apply_timeline_edit(&TimelineEdit::SetTrackState {
+                track_id: "track-1".into(),
+                locked: true,
+                visible: false,
+                muted: true,
+            })
+            .expect("SetTrackState should succeed even with overlapping text clips");
+        assert!(composition.track_is_locked("track-1"));
+        assert!(!composition.track_is_visible("track-1"));
+        assert!(composition.track_is_muted("track-1"));
+
+        // Rename track should also succeed
+        composition
+            .apply_timeline_edit(&TimelineEdit::RenameTrack {
+                track_id: "track-1".into(),
+                name: "Piste Renommée".into(),
+            })
+            .expect("RenameTrack should succeed even with overlapping text clips");
+        assert_eq!(composition.tracks[0].name, "Piste Renommée");
     }
 
     #[test]

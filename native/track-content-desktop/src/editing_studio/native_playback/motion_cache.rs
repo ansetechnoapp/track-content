@@ -1,9 +1,13 @@
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -36,15 +40,41 @@ pub(crate) struct MotionCacheEntry {
 }
 
 pub(crate) enum MotionCacheEvent {
+    Prepared(MotionCacheEntry),
     Progress(String),
     Finished(Result<(), String>),
 }
 
-struct CacheJobLock(PathBuf);
+struct CacheJobLock {
+    path: PathBuf,
+    owner_marker: String,
+}
+
+impl CacheJobLock {
+    fn heartbeat(&self) -> Result<(), String> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.path)
+            .map_err(|error| format!("Impossible de renouveler le verrou motion : {error}"))?;
+        let mut current_owner = String::new();
+        file.read_to_string(&mut current_owner)
+            .map_err(|error| format!("Impossible de vérifier le verrou motion : {error}"))?;
+        if current_owner.trim() != self.owner_marker {
+            return Err("Le verrou motion a changé de propriétaire pendant le rendu.".to_owned());
+        }
+        file.set_len(0)
+            .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
+            .and_then(|()| writeln!(file, "{}", self.owner_marker))
+            .map_err(|error| format!("Impossible de renouveler le verrou motion : {error}"))
+    }
+}
 
 impl Drop for CacheJobLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if fs::read_to_string(&self.path).is_ok_and(|owner| owner.trim() == self.owner_marker) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -53,7 +83,11 @@ impl MotionCacheEntry {
         composition: &Composition,
         edit_revision: u64,
         solo_track_id: Option<&str>,
+        cancel: &AtomicBool,
     ) -> Result<Option<Self>, String> {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Rendu motion annulé.".to_owned());
+        }
         let mut normalized = composition.clone();
         if let Some(solo_track_id) = solo_track_id {
             for track in &mut normalized.tracks {
@@ -137,7 +171,11 @@ impl MotionCacheEntry {
         };
         let runner = distribution_root.join(runner_relative);
         if !runner.is_file() {
-            return Err(format!("Le runner {} est absent : {}.", render_engine_label(composition.render_engine), runner.display()));
+            return Err(format!(
+                "Le runner {} est absent : {}.",
+                render_engine_label(composition.render_engine),
+                runner.display()
+            ));
         }
         let bundled_node = distribution_root.join("runtime/node.exe");
         let node = if bundled_node.is_file() {
@@ -158,6 +196,9 @@ impl MotionCacheEntry {
         hasher.update(edit_revision.to_le_bytes());
         hasher.update(&manifest_bytes);
         for relative in engine_sources {
+            if cancel.load(Ordering::Acquire) {
+                return Err("Rendu motion annulé.".to_owned());
+            }
             let path = distribution_root.join(relative);
             let bytes = fs::read(&path).map_err(|error| {
                 format!("Impossible de vérifier la version du moteur motion ({relative}) : {error}")
@@ -167,6 +208,9 @@ impl MotionCacheEntry {
             hasher.update(&bytes);
         }
         for asset in &normalized.assets {
+            if cancel.load(Ordering::Acquire) {
+                return Err("Rendu motion annulé.".to_owned());
+            }
             hasher.update(asset.asset_id.as_bytes());
             match fs::metadata(&asset.path) {
                 Ok(metadata) => {
@@ -213,17 +257,37 @@ impl MotionCacheEntry {
         &self.output_path
     }
 
-    pub(crate) fn start(
-        &self,
+    pub(crate) fn start_for_composition(
+        composition: Composition,
+        edit_revision: u64,
+        solo_track_id: Option<String>,
     ) -> Result<(mpsc::Receiver<MotionCacheEvent>, Arc<AtomicBool>), String> {
-        let entry = self.clone();
         let (sender, receiver) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         thread::Builder::new()
-            .name(format!("studio-motion-cache-{}", &self.key[..12]))
+            .name("studio-motion-cache-prepare".into())
             .spawn(move || {
-                let result = entry.prepare_and_render(&sender, &worker_cancel);
+                let result = if worker_cancel.load(Ordering::Acquire) {
+                    Err("Rendu motion annulé.".to_owned())
+                } else {
+                    match Self::for_composition(
+                        &composition,
+                        edit_revision,
+                        solo_track_id.as_deref(),
+                        &worker_cancel,
+                    ) {
+                        Ok(Some(entry)) => {
+                            if worker_cancel.load(Ordering::Acquire) {
+                                return;
+                            }
+                            let _ = sender.send(MotionCacheEvent::Prepared(entry.clone()));
+                            entry.prepare_and_render(&sender, &worker_cancel)
+                        }
+                        Ok(None) => Ok(()),
+                        Err(error) => Err(error),
+                    }
+                };
                 let _ = sender.send(MotionCacheEvent::Finished(result));
             })
             .map_err(|error| format!("Impossible de démarrer le cache motion : {error}"))?;
@@ -239,8 +303,9 @@ impl MotionCacheEntry {
             return Err("Rendu motion annulé.".to_owned());
         }
         let _ = sender.send(MotionCacheEvent::Progress(
-            "Vérification du cache motion…".to_owned(),
+            "Vérification des médias du cache motion…".to_owned(),
         ));
+        self.verify_manifest_assets(cancel)?;
         if self.is_valid()? {
             return Ok(());
         }
@@ -250,6 +315,7 @@ impl MotionCacheEntry {
         if cancel.load(Ordering::Acquire) {
             return Err("Rendu motion annulé.".to_owned());
         }
+        self.verify_manifest_assets(cancel)?;
         if self.is_valid()? {
             drop(lock);
             return Ok(());
@@ -259,8 +325,9 @@ impl MotionCacheEntry {
         // composition's private .cache/motion directory.
         for path in [&self.raw_path, &self.output_path, &self.report_path] {
             if path.exists() {
-                fs::remove_file(path)
-                    .map_err(|error| format!("Impossible de nettoyer un cache motion incomplet : {error}"))?;
+                fs::remove_file(path).map_err(|error| {
+                    format!("Impossible de nettoyer un cache motion incomplet : {error}")
+                })?;
             }
         }
         let mut manifest = OpenOptions::new()
@@ -277,12 +344,35 @@ impl MotionCacheEntry {
         let _ = sender.send(MotionCacheEvent::Progress(
             "Génération du rendu motion en arrière-plan…".to_owned(),
         ));
-        self.run_renderer(sender, cancel)?;
+        self.run_renderer(sender, cancel, &lock)?;
+        self.verify_manifest_assets(cancel)?;
         if !self.is_valid()? {
             return Err(format!(
                 "Le runner {} s’est terminé sans produire un cache vérifié.",
                 render_engine_label(self.render_engine)
             ));
+        }
+        Ok(())
+    }
+
+    fn verify_manifest_assets(&self, cancel: &AtomicBool) -> Result<(), String> {
+        for asset in &self.composition.assets {
+            if asset.sha256.len() != 64
+                || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(format!(
+                    "L’empreinte SHA-256 de « {} » est absente ou invalide; le cache motion ne peut pas être réutilisé.",
+                    asset.name
+                ));
+            }
+            let actual =
+                super::super::media::hash_file_cancellable(Path::new(&asset.path), cancel)?;
+            if !actual.eq_ignore_ascii_case(&asset.sha256) {
+                return Err(format!(
+                    "Le média « {} » a changé depuis l’empreinte du manifeste; actualise sa source avant de lire le cache motion.",
+                    asset.name
+                ));
+            }
         }
         Ok(())
     }
@@ -302,8 +392,15 @@ impl MotionCacheEntry {
                 .open(&self.lock_path)
             {
                 Ok(mut file) => {
-                    let _ = writeln!(file, "{}", std::process::id());
-                    return Ok(Some(CacheJobLock(self.lock_path.clone())));
+                    let owner_marker = format!("{}:{}", std::process::id(), uuid::Uuid::new_v4());
+                    if let Err(error) = writeln!(file, "{owner_marker}") {
+                        let _ = fs::remove_file(&self.lock_path);
+                        return Err(format!("Impossible d’écrire le verrou motion : {error}"));
+                    }
+                    return Ok(Some(CacheJobLock {
+                        path: self.lock_path.clone(),
+                        owner_marker,
+                    }));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     if self.is_valid()? {
@@ -334,6 +431,7 @@ impl MotionCacheEntry {
         &self,
         sender: &mpsc::Sender<MotionCacheEvent>,
         cancel: &AtomicBool,
+        lock: &CacheJobLock,
     ) -> Result<(), String> {
         let run_id = uuid::Uuid::new_v4().to_string();
         let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
@@ -383,22 +481,36 @@ impl MotionCacheEntry {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
         }
-        let mut child = command
-            .spawn()
-            .map_err(|error| {
-                format!("Impossible de lancer le runner {} : {error}", render_engine_label(self.render_engine))
-            })?;
+        let mut child = command.spawn().map_err(|error| {
+            format!(
+                "Impossible de lancer le runner {} : {error}",
+                render_engine_label(self.render_engine)
+            )
+        })?;
         let mut stdin = child.stdin.take();
-        let stdout = child.stdout.take().ok_or("Le runner motion n’a pas ouvert stdout.")?;
-        let stderr = child.stderr.take().ok_or("Le runner motion n’a pas ouvert stderr.")?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or("Le runner motion n’a pas ouvert stdout.")?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or("Le runner motion n’a pas ouvert stderr.")?;
         let progress_sender = sender.clone();
         let stdout_reader = thread::spawn(move || {
             let mut last_error = None;
-            for line in BufReader::new(stdout).lines().map_while(Result::ok).take(20_000) {
+            for line in BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+                .take(20_000)
+            {
                 let Ok(value) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
-                let event = value.get("type").and_then(Value::as_str).unwrap_or_default();
+                let event = value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 match event {
                     "progress" => {
                         if let Some(progress) = value.get("progress").and_then(Value::as_str) {
@@ -432,6 +544,7 @@ impl MotionCacheEntry {
         });
         let mut cancel_sent = false;
         let mut cancel_at = None;
+        let mut last_heartbeat = Instant::now();
         let status = loop {
             if cancel.load(Ordering::Acquire) && !cancel_sent {
                 if let Some(stdin) = stdin.as_mut() {
@@ -446,7 +559,20 @@ impl MotionCacheEntry {
             }
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) => thread::sleep(Duration::from_millis(40)),
+                Ok(None) => {
+                    if last_heartbeat.elapsed() >= Duration::from_secs(15) {
+                        if let Err(error) = lock.heartbeat() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            drop(stdin);
+                            let _ = stdout_reader.join();
+                            let _ = stderr_reader.join();
+                            return Err(error);
+                        }
+                        last_heartbeat = Instant::now();
+                    }
+                    thread::sleep(Duration::from_millis(40));
+                }
                 Err(error) => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -470,7 +596,11 @@ impl MotionCacheEntry {
             .filter(|message| !message.trim().is_empty())
             .or_else(|| (!stderr.is_empty()).then_some(stderr))
             .unwrap_or_else(|| {
-                format!("Le runner {} s’est terminé avec le code {}.", render_engine_label(self.render_engine), status)
+                format!(
+                    "Le runner {} s’est terminé avec le code {}.",
+                    render_engine_label(self.render_engine),
+                    status
+                )
             }))
     }
 
@@ -486,26 +616,29 @@ impl MotionCacheEntry {
         }
         let report_bytes = fs::read(&self.report_path)
             .map_err(|error| format!("Impossible de lire le reçu du cache motion : {error}"))?;
-        if report_bytes.len() > 1024 * 1024 {
+        let Some(report) = parse_cache_receipt(&report_bytes) else {
             return Ok(false);
-        }
-        let report: Value = serde_json::from_slice(&report_bytes)
-            .map_err(|error| format!("Le reçu du cache motion est illisible : {error}"))?;
+        };
         let expected_format = match self.render_engine {
             CompositionRenderEngine::Hyperframes => "track-content-studio-hyperframes-render",
             CompositionRenderEngine::PixiWebcodecs => "track-content-studio-pixi-render",
         };
-        let valid_receipt = report.get("format").and_then(Value::as_str)
-            == Some(expected_format)
+        let valid_receipt = report.get("format").and_then(Value::as_str) == Some(expected_format)
             && report.get("status").and_then(Value::as_str) == Some("completed")
             && report.get("compositionId").and_then(Value::as_str)
                 == Some(self.composition.composition_id.as_str())
             && report.get("manifestSha256").and_then(Value::as_str)
                 == Some(self.manifest_sha256.as_str())
-            && report.pointer("/renderedVideo/sizeBytes").and_then(Value::as_u64)
+            && report
+                .pointer("/renderedVideo/sizeBytes")
+                .and_then(Value::as_u64)
                 == Some(output_size)
-            && report.pointer("/renderedVideo/sha256").and_then(Value::as_str)
-                .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            && report
+                .pointer("/renderedVideo/sha256")
+                .and_then(Value::as_str)
+                .is_some_and(|hash| {
+                    hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                });
         if !valid_receipt {
             return Ok(false);
         }
@@ -522,5 +655,57 @@ fn render_engine_label(engine: CompositionRenderEngine) -> &'static str {
     match engine {
         CompositionRenderEngine::Hyperframes => "HyperFrames",
         CompositionRenderEngine::PixiWebcodecs => "PixiJS",
+    }
+}
+
+fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
+    (bytes.len() <= 1024 * 1024)
+        .then(|| serde_json::from_slice(bytes).ok())
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf};
+
+    use super::{CacheJobLock, parse_cache_receipt};
+
+    fn test_lock_path() -> PathBuf {
+        std::env::temp_dir()
+            .join(format!(
+                "track-content-motion-lock-{}",
+                uuid::Uuid::new_v4()
+            ))
+            .join("cache.lock")
+    }
+
+    #[test]
+    fn malformed_or_oversized_receipts_are_invalid_cache_entries() {
+        assert!(parse_cache_receipt(b"{").is_none());
+        assert!(parse_cache_receipt(&vec![b' '; 1024 * 1024 + 1]).is_none());
+        assert_eq!(
+            parse_cache_receipt(br#"{"status":"completed"}"#).unwrap()["status"],
+            "completed"
+        );
+    }
+
+    #[test]
+    fn lock_heartbeat_preserves_owner_and_drop_removes_only_its_lock() {
+        let path = test_lock_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let owner_marker = "42:owned-lock".to_owned();
+        fs::write(&path, format!("{owner_marker}\n")).unwrap();
+        let lock = CacheJobLock {
+            path: path.clone(),
+            owner_marker: owner_marker.clone(),
+        };
+
+        lock.heartbeat().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap().trim(), owner_marker);
+        fs::write(&path, "43:replacement-lock\n").unwrap();
+        drop(lock);
+
+        assert!(path.exists());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

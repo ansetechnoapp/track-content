@@ -18,6 +18,13 @@ impl Presentation {
 }
 
 impl FlowBrowser {
+    pub(in crate::sites) fn presentation_phase(&self) -> super::embed::protocol::PresentationPhase {
+        self.session
+            .as_ref()
+            .map(|session| session.component.presentation_phase())
+            .unwrap_or_default()
+    }
+
     pub(in crate::sites) fn lifecycle_diagnostics(&self) -> Value {
         let session = self.session.as_ref();
         let background_ready = self.background_requested
@@ -137,7 +144,7 @@ mod tests {
         assert!(!canceled.load(Ordering::Acquire));
         assert!(browser.startup_task.is_some());
 
-        // Leaving the workspace does not cancel app-owned prewarming.
+        // Leaving the workspace keeps an explicit hidden browser request alive.
         browser
             .poll_session_start(true, &eframe::egui::Context::default())
             .unwrap();

@@ -166,6 +166,8 @@ struct SnapshotApp {
     output: PathBuf,
     started: Instant,
     requested: bool,
+    captured: bool,
+    keep_open_after_capture: bool,
 }
 
 impl eframe::App for SnapshotApp {
@@ -190,7 +192,9 @@ impl eframe::App for SnapshotApp {
                 _ => None,
             })
         });
-        if let Some(screenshot) = screenshot {
+        if !self.captured
+            && let Some(screenshot) = screenshot
+        {
             let result = (|| -> Result<(), String> {
                 let file = OpenOptions::new()
                     .create_new(true)
@@ -216,11 +220,14 @@ impl eframe::App for SnapshotApp {
                 eprintln!("Capture native échouée : {error}");
                 std::process::exit(2);
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.captured = true;
+            if !self.keep_open_after_capture {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             return;
         }
-        // This one-shot wrapper owns its shutdown. Do not pass the close event
-        // to TrackContentApp, which may defer it for an embedded WebView.
+        // The diagnostic wrapper owns close handling. Do not pass the close
+        // event to TrackContentApp, which may defer it for an embedded WebView.
         if ctx.input(|input| input.viewport().close_requested()) {
             return;
         }
@@ -258,11 +265,8 @@ impl eframe::App for SnapshotApp {
         } else {
             surface_ready
         };
-        let delay_ms = std::env::var("TRACK_GUI_SNAPSHOT_DELAY_MS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .filter(|value| (3000..=30000).contains(value))
-            .unwrap_or(3000);
+        let delay_ms =
+            snapshot_delay_ms(std::env::var("TRACK_GUI_SNAPSHOT_DELAY_MS").ok().as_deref());
         if !self.requested
             && self.started.elapsed() >= Duration::from_millis(delay_ms)
             && surface_ready
@@ -270,7 +274,9 @@ impl eframe::App for SnapshotApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             self.requested = true;
         }
-        if self.started.elapsed() > Duration::from_millis(delay_ms.max(15000) + 5000) {
+        if !(self.keep_open_after_capture && self.captured)
+            && self.started.elapsed() > Duration::from_millis(delay_ms.max(15000) + 5000)
+        {
             eprintln!("Aucune capture framebuffer native reçue dans le délai.");
             std::process::exit(2);
         }
@@ -298,9 +304,19 @@ pub fn run(request: Request) -> eframe::Result {
                 output: request.output,
                 started: Instant::now(),
                 requested: false,
+                captured: false,
+                keep_open_after_capture: std::env::var("TRACK_GUI_SNAPSHOT_KEEP_OPEN").as_deref()
+                    == Ok("1"),
             }))
         }),
     )
+}
+
+fn snapshot_delay_ms(value: Option<&str>) -> u64 {
+    value
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| (3000..=180000).contains(value))
+        .unwrap_or(3000)
 }
 
 #[cfg(test)]
@@ -359,5 +375,13 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn diagnostic_snapshot_delay_can_cover_cold_browser_smokes() {
+        assert_eq!(snapshot_delay_ms(Some("120000")), 120000);
+        assert_eq!(snapshot_delay_ms(Some("2999")), 3000);
+        assert_eq!(snapshot_delay_ms(Some("180001")), 3000);
+        assert_eq!(snapshot_delay_ms(Some("invalid")), 3000);
     }
 }

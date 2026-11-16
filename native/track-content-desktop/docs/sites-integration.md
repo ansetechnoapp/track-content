@@ -1,5 +1,13 @@
 # Sites et médias dans Track Content
 
+## Présentation CEF à la demande — 16 novembre 2026
+
+Sites CEF ne démarre plus avec la fenêtre Desktop et ne se préchauffe pas depuis Montage vidéo. Le premier lancement vient d’une entrée explicite dans Navigateur/Sites ou d’une commande explicite d’agent. Une demande d’agent peut charger et exposer CDP tout en conservant l’écran courant; son viewport reste alors masqué. Le mode manuel s’affiche uniquement dans l’écran Navigateur avec la surface Navigateur active, ou dans Sites avec un rectangle disponible. Le passage vers Home, Montage vidéo ou une autre surface masque le viewport immédiatement, même si le panneau Browser reste sélectionné.
+
+Le shell conserve un fond natif sombre et un indicateur egui pendant `Preparing`. Le runtime CEF garde ses HWND racine masqués jusqu’à `OnLoadEnd` du cadre principal actif et jusqu’à ce que les métriques de barre natives soient prêtes. Seule la phase demandée `Visible` peut appeler `ShowWindow` pour révéler la surface; le hook de garde refuse également un affichage prématuré de la racine Chrome. Si la fenêtre propriétaire est inactive ou réduite, son viewport reste masqué et la surface est réconciliée au retour.
+
+Le smoke de cycle de fenêtres lance d’abord une vraie fenêtre sur **Montage vidéo**, panneau **Browser** sélectionné, puis vérifie l’absence de processus CEF; il contrôle aussi l’absence de HWND Chromium visible pendant une réponse HTTP initiale retenue, le masquage au changement d’écran et le retour d’affichage après chargement. Le smoke agent prend le verrou CEF partagé, vérifie par probe Win32 qu’aucun HWND `Chrome_WidgetWin_1` n’est visible pendant que la page reste joignable par CDP, puis vérifie la fermeture du processus CEF avec son propriétaire. Son snapshot natif reste ouvert jusqu’à la fermeture explicite du harnais et son nettoyage est borné. Les paragraphes historiques ci-dessous décrivent les décisions et preuves antérieures; ils ne remplacent pas ce contrat courant.
+
 ## Audit du sélecteur Flow et des destinations — 3 novembre 2026
 
 Le sélecteur de médias et les téléchargements restent disponibles lorsqu’un projet n’a pas encore de média. L’identité de destination provient du registre local synchronisé; l’absence de ligne métier, d’import préalable, de révision ou de liaison CapCut ne bloque pas la sélection ni la création de la première bibliothèque média.
@@ -201,9 +209,9 @@ Le scénario ciblé `browser-embedding-smoke.mjs --primary-selector-only` passe 
 
 Le run complet `gui-smoke-v3` reste en échec avant ce scénario, au contrôle distinct de persistance des cookies après relance (les deux profils synthétiques sont alors lus comme `Travail`). Cette observation est conservée séparément et ne modifie pas le résultat du test ciblé ni de la fenêtre utilisateur.
 
-#### Démarrage en arrière-plan et première présentation — 18 octobre 2026
+#### Historique : démarrage en arrière-plan et première présentation — 18 octobre 2026, remplacé le 16 novembre
 
-À la création de la fenêtre Desktop, le navigateur CEF démarre une seule fois en arrière-plan. Le profil et la liste de pages sont restaurés dans la session attachée; ce préchauffage ne sélectionne pas l’écran Navigateur et ne demande pas le focus. L’ouverture de Navigateur réutilise le même processus. Une navigation explicite reçue pendant la lecture du snapshot ou le démarrage attend la page cible au lieu de reconstruire le processus.
+Le contrat de cette date démarrait le navigateur CEF à la création de la fenêtre Desktop. Ce comportement est remplacé : la section « Présentation CEF à la demande » en tête de ce document décrit désormais le démarrage, le mode agent masqué et la première présentation.
 
 Le protocole interne version 3 sépare la création de la vue et son affichage. `Created` ne dépend plus de la mesure visuelle : il confirme immédiatement une fenêtre viewport enfant, avec PID, propriétaire et chaîne de parents vérifiés, même si elle reste masquée. Les commandes `Bounds` portent une révision; les réponses `PresentationChanged`/`PresentationError` ne sont appliquées que si elles correspondent à la révision courante. L’affichage suit `hidden` → `preparing` → `visible`. `preparing` utilise un HWND Chrome attaché et une région de dessin vide pour mesurer sa barre native via UI Automation; le thread UI CEF applique ensuite géométrie et découpe avant de révéler les pixels. Une erreur laisse le viewport masqué et remonte au statut intégré. Les bulles et fenêtres transitoires suivent la phase `visible` de leur surface propriétaire.
 

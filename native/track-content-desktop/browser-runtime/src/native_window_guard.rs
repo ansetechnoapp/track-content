@@ -282,13 +282,32 @@ fn transient_depth(state: &State, handle: usize) -> usize {
     depth
 }
 
+fn phase_allows_root_show(phase: PresentationPhase, parent_active: bool) -> bool {
+    phase == PresentationPhase::Visible && parent_active
+}
+
+fn parent_allows_child_show(is_window: bool, is_visible: bool, is_iconic: bool) -> bool {
+    is_window && is_visible && !is_iconic
+}
+
+fn parent_window_allows_child_show(parent: HWND) -> bool {
+    // SAFETY: The owner HWND belongs to the Desktop process and the queries are read-only.
+    unsafe {
+        let is_window = IsWindow(parent) != 0;
+        let is_visible = is_window && IsWindowVisible(parent) != 0;
+        let is_iconic = is_window && IsIconic(parent) != 0;
+        parent_allows_child_show(is_window, is_visible, is_iconic)
+    }
+}
+
 fn may_show(window: HWND) -> bool {
     let visibility = STATE.with(|state| {
         let state = state.borrow();
         let state = state.as_ref()?;
+        let parent_active = parent_window_allows_child_show(state.owner as HWND);
         if let Some(binding) = state.windows.get(&(window as usize)) {
             return Some((
-                binding.phase != PresentationPhase::Hidden && attached(window),
+                phase_allows_root_show(binding.phase, parent_active) && attached(window),
                 None,
             ));
         }
@@ -298,7 +317,7 @@ fn may_show(window: HWND) -> bool {
         let root_visible = state
             .windows
             .get(&root)
-            .is_some_and(|binding| binding.phase == PresentationPhase::Visible)
+            .is_some_and(|binding| phase_allows_root_show(binding.phase, parent_active))
             && attached(root_window);
         Some((root_visible, Some(transient.owner as HWND)))
     });
@@ -313,6 +332,28 @@ fn may_show(window: HWND) -> bool {
         unsafe { IsWindow(owner) != 0 && IsWindowVisible(owner) != 0 }
     } else {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parent_allows_child_show, phase_allows_root_show};
+    use crate::protocol::PresentationPhase;
+
+    #[test]
+    fn chrome_root_cannot_show_until_presentation_and_parent_are_visible() {
+        assert!(!phase_allows_root_show(PresentationPhase::Hidden, true));
+        assert!(!phase_allows_root_show(PresentationPhase::Preparing, true));
+        assert!(!phase_allows_root_show(PresentationPhase::Visible, false));
+        assert!(phase_allows_root_show(PresentationPhase::Visible, true));
+    }
+
+    #[test]
+    fn hidden_or_minimized_parent_blocks_chrome_and_transient_windows() {
+        assert!(!parent_allows_child_show(false, false, false));
+        assert!(!parent_allows_child_show(true, false, false));
+        assert!(!parent_allows_child_show(true, true, true));
+        assert!(parent_allows_child_show(true, true, false));
     }
 }
 

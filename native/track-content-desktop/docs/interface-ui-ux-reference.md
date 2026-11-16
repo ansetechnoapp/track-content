@@ -1,5 +1,13 @@
 # Référence UI/UX — Track Content Desktop
 
+## Lecteur natif de Montage vidéo — audit live — 16 novembre 2026
+
+Le lecteur natif affiche les menus d’aperçu `16:9` et `Remplir` sans libellés préfixes. En largeur compacte, l’onglet et le titre utilisent `Aperçu`; dans le panneau large, le titre reste `Aperçu du montage`. Le canvas prend la hauteur disponible après l’en-tête et le transport; les retours de chargement/erreur se superposent au cadre vidéo sans réduire cette hauteur.
+
+**Code vérifié :** `app/editing_studio_composition_ui.rs` choisit le titre compact et dimensionne le canvas; `app/editing_studio_composition_ui/format_controls.rs` rend les sélecteurs. **Capture live** : Chevaline à `15:06.316`, fenêtre `1280 × 820`, image présente et timeline propre (`dirty: false`) : [snapshot natif](C:/Users/kevin/.track-content/TrackContent/Desktop/agent-snapshots/8a2ac71a04502965bec70d5b070e4710e369c06f3650f285ba1c3b223a02c55d.png). Le titre court a aussi été observé dans le panneau central étroit : [snapshot compact](C:/Users/kevin/.track-content/TrackContent/Desktop/agent-snapshots/82c09e4d47b95bb4e5a47f001d6c1c4ff83804709cabe772ec040f8f7a0a6614.png). Le statut d’erreur n’était pas actif dans ces captures; son placement en overlay est vérifié dans le code, pas visuellement.
+
+Les détails de l’audit audio/cache, les tests et les limites de mesure figurent dans le [rapport de corrections du lecteur](../../../memory/2026-11-16/native-player-audit-corrections.md). Le champ `60 i/s` est la cadence de composition, pas une mesure du débit réel affiché.
+
 ## Timeline unifiée — Composition SSOT — 15 novembre 2026
 
 **Décision active :** il n’existe qu’une autorité temporelle dans le Studio natif : `Composition`. Les timelines de **Montage vidéo**, **Frame sélectionnée**, **Timeline**, **Audio** et **Visuels du script** sont des vues éditables de la même composition et partagent `CompositionEditorState.playhead_us`. Cette règle est propre au Desktop Rust/egui; l’application web, les brouillons CapCut et leurs états ne sont pas fusionnés.
@@ -289,7 +297,7 @@ Un petit bouton au bas du panneau gauche le masque, puis reste visible dans un r
 
 ## Cycle automatique des espaces — 24 octobre 2026
 
-Navigateur et Outils web se préparent à l’ouverture du logiciel; HyperFrames Studio suit le projet actif, y compris celui restauré à la relance, avec création automatique de l’espace manquant. La bascule révèle les pages conservées en arrière-plan. La synchronisation du projet web et l’acquittement de sauvegarde avant départ/fermeture restent obligatoires. La décision remplace le démarrage explicite décrit dans les états historiques ci-dessous. Voir [les corrections, essais et captures](../../../memory/2026-10-24/browser-workspace-autostart.md).
+Outils web se prépare à l’ouverture du logiciel; HyperFrames Studio suit le projet actif, y compris celui restauré à la relance, avec création automatique de l’espace manquant. **Sites CEF suit désormais un cycle à la demande (16 novembre 2026)** : le démarrage Desktop et le montage vidéo ne lancent pas son processus. Navigateur/Sites démarre et restaure le profil à l’entrée explicite; une commande d’agent peut aussi démarrer le navigateur en arrière-plan sans changer d’écran. L’interface ne montre son HWND que dans Navigateur ou Sites avec une aire disponible; les autres écrans le masquent immédiatement, même si le panneau Browser est sélectionné. Le HWND reste masqué pendant `Preparing` et la première navigation, puis apparaît après `OnLoadEnd` du cadre principal et la préparation des métriques natives. La synchronisation du projet web et l’acquittement de sauvegarde avant départ/fermeture restent obligatoires. Cette règle remplace pour Sites CEF le démarrage automatique décrit dans les états historiques ci-dessous. Voir [les corrections historiques, essais et captures](../../../memory/2026-10-24/browser-workspace-autostart.md) et [le contrat CEF actuel](./sites-integration.md#présentation-cef-à-la-demande--16-novembre-2026).
 
 ### Correction du masquage du menu « Espace » — 24 octobre 2026
 

@@ -697,6 +697,16 @@ enum Screen {
 
 pub(crate) use crate::sites::BrowserSurface;
 
+fn sites_browser_surface_is_visible(
+    screen: Screen,
+    browser_surface: BrowserSurface,
+    browser_rect_available: bool,
+) -> bool {
+    browser_rect_available
+        && (screen == Screen::Sites
+            || (screen == Screen::Browser && browser_surface == BrowserSurface::Navigator))
+}
+
 #[derive(Clone)]
 struct WorkspaceTab {
     screen: Screen,
@@ -2204,6 +2214,48 @@ mod desktop_mode_tests {
         assert!(TrackContentApp::native_mode_destination(Screen::Projects) == Screen::Projects);
         assert!(TrackContentApp::native_mode_destination(Screen::Tools) == Screen::Home);
         assert!(TrackContentApp::native_mode_destination(Screen::Sites) == Screen::Home);
+    }
+}
+
+#[cfg(test)]
+mod sites_browser_visibility_tests {
+    use super::{BrowserSurface, Screen, sites_browser_surface_is_visible};
+
+    #[test]
+    fn sites_cef_is_visible_only_on_its_explicit_screen_with_a_dock_rect() {
+        assert!(sites_browser_surface_is_visible(
+            Screen::Browser,
+            BrowserSurface::Navigator,
+            true,
+        ));
+        assert!(sites_browser_surface_is_visible(
+            Screen::Sites,
+            BrowserSurface::Navigator,
+            true,
+        ));
+        assert!(!sites_browser_surface_is_visible(
+            Screen::Browser,
+            BrowserSurface::Navigator,
+            false,
+        ));
+        assert!(!sites_browser_surface_is_visible(
+            Screen::Browser,
+            BrowserSurface::Tools,
+            true,
+        ));
+        for screen in [
+            Screen::Home,
+            Screen::EditingStudio,
+            Screen::HyperframesStudio,
+            Screen::Projects,
+            Screen::Settings,
+        ] {
+            assert!(!sites_browser_surface_is_visible(
+                screen,
+                BrowserSurface::Navigator,
+                true,
+            ));
+        }
     }
 }
 
@@ -3792,6 +3844,11 @@ impl eframe::App for TrackContentApp {
             && !self.tools_surface_active()
             && self.shell.screen != Screen::Browser
             && self.shell.screen != Screen::HyperframesStudio;
+        let sites_browser_visible = sites_browser_surface_is_visible(
+            self.shell.screen,
+            self.shell.browser_surface,
+            sites_browser_rect.is_some(),
+        );
         if browser_in_right_panel {
             self.workspaces.tools_web_workspace.sync_browser(
                 ctx,
@@ -3804,16 +3861,16 @@ impl eframe::App for TrackContentApp {
             self.workspaces.sites_workspace.sync_browser(
                 ctx,
                 frame,
-                true,
-                sites_browser_rect,
+                sites_browser_visible,
+                sites_browser_visible
+                    .then_some(sites_browser_rect)
+                    .flatten(),
                 self.shell.primary_section_popup_open
                     || self.shell.active_project_selector_popup_open,
                 &mut self.workspaces.webview_host,
             );
         } else {
-            let browser_full_screen = self.shell.screen == Screen::Browser
-                && self.shell.browser_surface == BrowserSurface::Navigator;
-            let browser_rect = if browser_full_screen {
+            let browser_rect = if sites_browser_visible {
                 sites_browser_rect
             } else {
                 None
@@ -3821,7 +3878,7 @@ impl eframe::App for TrackContentApp {
             self.workspaces.sites_workspace.sync_browser(
                 ctx,
                 frame,
-                browser_full_screen,
+                sites_browser_visible,
                 browser_rect,
                 self.shell.primary_section_popup_open
                     || self.shell.active_project_selector_popup_open,

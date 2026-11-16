@@ -13,7 +13,7 @@ use windows::core::w;
 use windows_sys::Win32::{
     Foundation::{GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM},
     Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
-    System::LibraryLoader::GetModuleHandleW,
+    System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         HiDpi::{AreDpiAwarenessContextsEqual, GetDpiForWindow, GetWindowDpiAwarenessContext},
         WindowsAndMessaging::*,
@@ -104,11 +104,22 @@ fn display_inner(
                 }
             })
             .clone()?;
-        // Destroy only orphaned viewport HWNDs owned by this UI thread.
+        // Destroy only orphaned viewport HWNDs owned by this UI thread. HWND
+        // values can be reused while CEF is still alive, so a live Chrome HWND
+        // whose parent no longer matches must also invalidate its old mapping.
         let orphaned = VIEWPORTS.with(|viewports| {
             let mut orphaned = Vec::new();
             viewports.borrow_mut().retain(|chrome, viewport| {
-                if IsWindow(*chrome as HWND) == 0 {
+                let chrome_window = *chrome as HWND;
+                let viewport_window = *viewport as HWND;
+                let current = mapping_is_current(
+                    IsWindow(chrome_window) != 0,
+                    IsWindow(viewport_window) != 0,
+                    GetParent(chrome_window) == viewport_window,
+                    GetParent(viewport_window) == parent,
+                    is_owned_viewport(viewport_window),
+                );
+                if !current {
                     orphaned.push((*chrome, *viewport));
                     false
                 } else {
@@ -118,13 +129,23 @@ fn display_inner(
             orphaned
         });
         for (chrome, viewport) in orphaned {
-            if IsWindow(viewport as HWND) != 0 {
-                DestroyWindow(viewport as HWND);
+            let viewport_window = viewport as HWND;
+            let still_mapped = VIEWPORTS.with(|viewports| {
+                viewports
+                    .borrow()
+                    .values()
+                    .any(|mapped| *mapped == viewport)
+            });
+            if !still_mapped && is_owned_viewport(viewport_window) {
+                ShowWindow(viewport_window, SW_HIDE);
+                DestroyWindow(viewport_window);
             }
             MASKED.with(|masked| {
+                masked.borrow_mut().remove(&chrome);
                 masked.borrow_mut().remove(&viewport);
             });
             OCCLUDED.with(|occluded| {
+                occluded.borrow_mut().remove(&chrome);
                 occluded.borrow_mut().remove(&viewport);
             });
             native_metrics::invalidate(chrome as HWND);
@@ -229,55 +250,23 @@ fn display_inner(
             return Ok(PresentationPhase::Hidden);
         }
         if !parent_visible {
-            // Let Windows hide this child tree with its minimized/hidden owner.
-            // Explicitly hiding the Chrome HWND here can leave Chrome Runtime's
-            // GPU compositor with a permanently blank WebContents after restore.
-            // Preparing keeps transient menus suspended while preserving the
-            // native window's visibility state for the owner's restore event.
+            // Hide the viewport ancestor synchronously. Keeping the Chrome
+            // child itself untouched avoids invalidating its compositor across
+            // minimize/restore, while the hidden ancestor prevents any pixels
+            // or transient window from escaping during the owner's restore.
+            mask(viewport)?;
+            ShowWindow(viewport, SW_HIDE);
             crate::native_window_guard::bind(
                 chrome,
                 viewport,
                 parent,
                 parent_pid,
-                PresentationPhase::Preparing,
+                PresentationPhase::Hidden,
             )?;
             return Ok(PresentationPhase::Hidden);
         }
 
         let insets = native_metrics::get(chrome);
-        let already_visible =
-            crate::native_window_guard::phase(chrome) == Some(PresentationPhase::Visible);
-        if requested_phase == PresentationPhase::Preparing && already_visible && insets.is_some() {
-            let insets = insets.expect("checked above");
-            place(
-                chrome,
-                -insets.left,
-                -insets.top,
-                width.max(1) + insets.left + insets.right,
-                height.max(1) + insets.top + insets.bottom,
-            )?;
-            apply_occlusion(
-                viewport,
-                width.max(1),
-                height.max(1),
-                bounds
-                    .occlusion
-                    .and_then(|rect| rect.clipped_to(bounds.width, bounds.height)),
-                dpi,
-            )?;
-            crate::native_window_guard::bind(
-                chrome,
-                viewport,
-                parent,
-                parent_pid,
-                PresentationPhase::Visible,
-            )?;
-            ShowWindow(chrome, SW_SHOWNOACTIVATE);
-            ShowWindow(viewport, SW_SHOWNOACTIVATE);
-            crate::native_window_guard::resume_transients(chrome);
-            return Ok(PresentationPhase::Visible);
-        }
-
         if let Some(insets) = insets.filter(|_| requested_phase == PresentationPhase::Visible) {
             place(
                 chrome,
@@ -308,8 +297,8 @@ fn display_inner(
             return Ok(PresentationPhase::Visible);
         }
 
-        // Preparing is visible to UI Automation but its empty region prevents
-        // any first-paint pixels from escaping before the Chrome crop is ready.
+        // Keep the entire native tree hidden while CEF loads and the real
+        // Chrome metrics are measured. The egui owner draws its own loader.
         mask(viewport)?;
         crate::native_window_guard::bind(
             chrome,
@@ -318,13 +307,60 @@ fn display_inner(
             parent_pid,
             PresentationPhase::Preparing,
         )?;
-        ShowWindow(chrome, SW_SHOWNOACTIVATE);
-        ShowWindow(viewport, SW_SHOWNOACTIVATE);
+        ShowWindow(viewport, SW_HIDE);
         let _ = native_metrics::get(chrome);
-        if native_metrics::timed_out(chrome) {
+        if requested_phase == PresentationPhase::Visible && native_metrics::timed_out(chrome) {
             return Err("Les dimensions des commandes natives CEF n’ont pas été mesurées dans les 10 secondes; la surface reste masquée.".into());
         }
         Ok(PresentationPhase::Preparing)
+    }
+}
+
+fn mapping_is_current(
+    chrome_is_window: bool,
+    viewport_is_window: bool,
+    chrome_parent_matches: bool,
+    viewport_parent_matches: bool,
+    viewport_class_matches: bool,
+) -> bool {
+    chrome_is_window
+        && viewport_is_window
+        && chrome_parent_matches
+        && viewport_parent_matches
+        && viewport_class_matches
+}
+
+fn is_owned_viewport(viewport: HWND) -> bool {
+    // SAFETY: HWND class and owner queries are read-only and tolerate stale handles.
+    unsafe {
+        if IsWindow(viewport) == 0 {
+            return false;
+        }
+        let mut pid = 0;
+        let thread_id = GetWindowThreadProcessId(viewport, &mut pid);
+        if thread_id == 0 || pid != std::process::id() || thread_id != GetCurrentThreadId() {
+            return false;
+        }
+        let mut class_name = [0u16; 64];
+        let length = GetClassNameW(viewport, class_name.as_mut_ptr(), class_name.len() as i32);
+        length > 0
+            && String::from_utf16_lossy(&class_name[..length as usize])
+                == "TrackContent.CefNativeViewport"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mapping_is_current;
+
+    #[test]
+    fn viewport_mapping_is_discarded_after_hwnd_reuse_or_reparenting() {
+        assert!(mapping_is_current(true, true, true, true, true));
+        assert!(!mapping_is_current(false, true, false, false, true));
+        assert!(!mapping_is_current(true, false, false, false, false));
+        assert!(!mapping_is_current(true, true, false, true, true));
+        assert!(!mapping_is_current(true, true, true, false, true));
+        assert!(!mapping_is_current(true, true, true, true, false));
     }
 }
 
