@@ -7,7 +7,7 @@
   "description": "Question, indice, choix, révélation et appel à l’action éditables en calques natifs.",
   "durationSecondsDefault": 9,
   "durationSecondsRange": [5, 15],
-  "supportedAspectRatios": ["9:16"],
+  "supportedAspectRatios": ["9:16", "16:9"],
   "parameters": [
     { "key": "subject", "type": "text", "label": "Sujet", "default": "Culture générale", "maxChars": 80 },
     { "key": "question", "type": "text", "label": "Question", "default": "Quelle planète est surnommée la planète rouge ?", "targetClipRole": "question_text", "maxChars": 220 },
@@ -50,7 +50,8 @@
         "offsetUs": 0,
         "durationUs": 9000000,
         "textTemplate": "{{subject}}",
-        "style": { "fontSizePx": 22, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 7, "colorParameter": "accentColor" }
+        "style": { "fontSizePx": 22, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 7, "colorParameter": "accentColor" },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 12, "boxStyle": { "widthPercent": 44 } } }
       },
       {
         "role": "question_text",
@@ -60,6 +61,7 @@
         "durationUs": 8400000,
         "textTemplate": "{{question}}",
         "style": { "fontSizePx": 48, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 18, "colorHex": "#F7FBFF" },
+        "aspectRatioStyles": { "16:9": { "fontSizePx": 36, "lineHeight": 42, "align": "left", "xPercent": 74, "yPercent": 24, "boxStyle": { "widthPercent": 44 } } },
         "keyframes": [
           { "property": "opacity", "offsetUs": 0, "value": 0 },
           { "property": "opacity", "offsetUs": 300000, "value": 1 }
@@ -79,8 +81,9 @@
           "xPercent": 50,
           "yPercent": 33,
           "colorHex": "#F7FBFF",
-          "boxStyle": { "widthPercent": 76, "heightPercent": 24, "backgroundColorHex": "#17273A", "borderColorParameter": "accentColor", "borderWidthPx": 3, "cornerRadiusPx": 30 }
-        }
+          "boxStyle": { "widthPercent": 76, "heightPercent": 24, "borderColorParameter": "accentColor", "borderWidthPx": 3, "cornerRadiusPx": 30 }
+        },
+        "aspectRatioStyles": { "16:9": { "xPercent": 26, "yPercent": 50, "boxStyle": { "widthPercent": 40, "heightPercent": 60, "cornerRadiusPx": 24 } } }
       },
       {
         "role": "clue_media",
@@ -88,7 +91,9 @@
         "track": "V_Indice",
         "offsetUs": 1200000,
         "durationUs": 7800000,
-        "parameterKey": "clueImage"
+        "parameterKey": "clueImage",
+        "style": { "xPercent": 50, "yPercent": 33, "boxStyle": { "widthPercent": 76, "heightPercent": 24 } },
+        "aspectRatioStyles": { "16:9": { "xPercent": 26, "yPercent": 50, "boxStyle": { "widthPercent": 40, "heightPercent": 60 } } }
       },
       {
         "role": "option_text",
@@ -99,6 +104,7 @@
         "listIndex": 0,
         "textTemplate": "A  ·  {{options[0]}}",
         "style": { "fontSizePx": 31, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 51, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 84, "heightPercent": 8.5, "backgroundColorHex": "#14263A", "borderColorHex": "#F7FBFF", "borderWidthPx": 2, "cornerRadiusPx": 22, "paddingXPx": 22, "paddingYPx": 12 } },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 38, "boxStyle": { "widthPercent": 44, "heightPercent": 8 } } },
         "keyframes": [ { "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 280000, "value": 1 } ]
       },
       {
@@ -110,6 +116,7 @@
         "listIndex": 1,
         "textTemplate": "B  ·  {{options[1]}}",
         "style": { "fontSizePx": 31, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 61, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 84, "heightPercent": 8.5, "backgroundColorHex": "#14263A", "borderColorHex": "#F7FBFF", "borderWidthPx": 2, "cornerRadiusPx": 22, "paddingXPx": 22, "paddingYPx": 12 } },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 48, "boxStyle": { "widthPercent": 44, "heightPercent": 8 } } },
         "keyframes": [ { "property": "opacity", "offsetUs": 80000, "value": 0 }, { "property": "opacity", "offsetUs": 360000, "value": 1 } ]
       },
       {
@@ -121,6 +128,7 @@
         "listIndex": 2,
         "textTemplate": "C  ·  {{options[2]}}",
         "style": { "fontSizePx": 31, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 71, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 84, "heightPercent": 8.5, "backgroundColorHex": "#14263A", "borderColorHex": "#F7FBFF", "borderWidthPx": 2, "cornerRadiusPx": 22, "paddingXPx": 22, "paddingYPx": 12 } },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 58, "boxStyle": { "widthPercent": 44, "heightPercent": 8 } } },
         "keyframes": [ { "property": "opacity", "offsetUs": 160000, "value": 0 }, { "property": "opacity", "offsetUs": 440000, "value": 1 } ]
       },
       {
@@ -132,6 +140,7 @@
         "listIndex": 3,
         "textTemplate": "D  ·  {{options[3]}}",
         "style": { "fontSizePx": 31, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 81, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 84, "heightPercent": 8.5, "backgroundColorHex": "#14263A", "borderColorHex": "#F7FBFF", "borderWidthPx": 2, "cornerRadiusPx": 22, "paddingXPx": 22, "paddingYPx": 12 } },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 68, "boxStyle": { "widthPercent": 44, "heightPercent": 8 } } },
         "keyframes": [ { "property": "opacity", "offsetUs": 240000, "value": 0 }, { "property": "opacity", "offsetUs": 520000, "value": 1 } ]
       },
       {
@@ -142,6 +151,7 @@
         "durationUs": 3200000,
         "textTemplate": "BONNE RÉPONSE  ·  {{correctOption}}",
         "style": { "fontSizePx": 27, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 82, "colorHex": "#48D597", "boxStyle": { "widthPercent": 84, "heightPercent": 7.5, "backgroundColorHex": "#123B31", "borderColorHex": "#48D597", "borderWidthPx": 2, "cornerRadiusPx": 22, "paddingXPx": 18, "paddingYPx": 10 } },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 78, "boxStyle": { "widthPercent": 44 } } },
         "keyframes": [ { "property": "opacity", "offsetUs": 0, "value": 0 }, { "property": "opacity", "offsetUs": 280000, "value": 1 } ]
       },
       {
@@ -151,7 +161,8 @@
         "offsetUs": 6400000,
         "durationUs": 2600000,
         "textTemplate": "{{explanation}}",
-        "style": { "fontSizePx": 20, "align": "center", "xPercent": 50, "yPercent": 89.5, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 84, "heightPercent": 5.8, "backgroundColorHex": "#101D2F", "borderColorHex": "#48D597", "borderWidthPx": 1.5, "cornerRadiusPx": 18, "paddingXPx": 14, "paddingYPx": 8 } }
+        "style": { "fontSizePx": 20, "align": "center", "xPercent": 50, "yPercent": 89.5, "colorHex": "#F7FBFF", "boxStyle": { "widthPercent": 84, "heightPercent": 5.8, "backgroundColorHex": "#101D2F", "borderColorHex": "#48D597", "borderWidthPx": 1.5, "cornerRadiusPx": 18, "paddingXPx": 14, "paddingYPx": 8 } },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 86, "boxStyle": { "widthPercent": 44, "heightPercent": 12 } } }
       },
       {
         "role": "cta_text",
@@ -160,7 +171,8 @@
         "offsetUs": 8000000,
         "durationUs": 1000000,
         "textTemplate": "{{ctaText}}",
-        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 96, "colorParameter": "accentColor" }
+        "style": { "fontSizePx": 20, "fontWeight": "bold", "align": "center", "xPercent": 50, "yPercent": 96, "colorParameter": "accentColor" },
+        "aspectRatioStyles": { "16:9": { "align": "left", "xPercent": 74, "yPercent": 94, "boxStyle": { "widthPercent": 44 } } }
       }
     ]
   }
