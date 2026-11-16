@@ -24,7 +24,9 @@ start montre la fenêtre et attend l’enregistrement de sa session live. La com
     node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input key ENTER
     node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input scroll 900 680 -420
 
-## Ajouter, modifier et éclater un QuizClip sans fenêtre
+## Compatibilité avec les anciennes compositions QuizClip
+
+Cette API fermée reste disponible pour ouvrir et modifier les projets hérités. Pour toute nouvelle scène, utiliser les macros TemplateManifest documentées plus bas : elles créent des clips natifs ordinaires.
 
 Crée d’abord une composition au ratio exact 9:16 ou 16:9 avec editing-studio timeline create, puis lis sa révision avec editing-studio timeline show. La composition 16:9 utilise le split-screen paysage; les ratios carrés ou autres ratios sont refusés. Les mutations exigent un project_id, un composition_id et la révision attendue; elles sont sauvegardées en une seule transaction et refusent une révision périmée.
 
@@ -68,3 +70,35 @@ La même commande met à jour le brouillon et le CTA, retire ou affecte une imag
 ## Cas de validation joué dans Desktop
 
 Le cas Ghana/Sénégal a aussi été exécuté dans l’interface avec un profil isolé. Les identifiants, révisions, parcours et captures prises dans la fenêtre sont archivés dans [`quiz-template-studio-2026-11-15/pratique-ghana`](../../../../design/native-desktop-mockups/quiz-template-studio-2026-11-15/pratique-ghana/README.md). La session a validé l’insertion par galerie en portrait et en paysage, l’édition du CTA, le preset Sénégal, le déplacement d’un clip Quiz et le défilement de l’Inspecteur. L’opération métier `unpack` a été exécutée sur une composition de contrôle puis vérifiée en lecture seule : 16 `TextClip`, 88 keyframes et un groupe lié. Le clic UI de cette commande, le scrubbing image par image, la lecture dans le lecteur de timeline, l’export final pleine définition et le rendu HyperFrames de bout en bout restent à valider. Les prévisualisations Pixi ciblées de 9 s sont terminées en 16:9 et en 9:16; l’aperçu historique Montage vidéo reste noir sans source vidéo.
+
+## Insérer une macro de template composée de clips natifs
+
+Le catalogue déclaratif courant est consultable sans modifier la composition :
+
+    node native/track-content-desktop/agent-control.mjs template-list
+
+`editing-studio template apply <request.json>` applique une recette `TemplateManifest` en une transaction avec contrôle de `expected_revision`. L’opération crée des `TextClip`, `ImageClip`, `VideoClip` ou `AudioClip` ordinaires, les regroupe et enregistre leurs rôles, paramètres et pistes sur la composition. Les recettes intégrées sont `quiz-scanner-dynamic` et `title-card-basic`.
+
+Exemple de demande pour un quiz généraliste :
+
+    {
+      "project_id": "project-id",
+      "composition_id": "composition-id-from-timeline-show",
+      "expected_revision": 3,
+      "template_id": "quiz-scanner-dynamic",
+      "start_us": 8000000,
+      "parameters": {
+        "subject": "Culture générale",
+        "question": "Quelle planète est surnommée la planète rouge ?",
+        "options": ["Mars", "Vénus", "Jupiter", "Mercure"],
+        "correctIndex": 0,
+        "explanation": "Les oxydes de fer donnent à Mars sa teinte rougeâtre.",
+        "accentColor": "#F8C84E",
+        "durationSeconds": 9,
+        "ctaText": "Tu avais bon ? Écris ta réponse en commentaire."
+      }
+    }
+
+Laisser `clueImage` absent ou `null` pour ne pas ajouter d’image; une valeur doit être l’identifiant d’une image déjà présente dans la composition. `correctIndex` commence à zéro. Après la sauvegarde, relire la composition pour obtenir sa nouvelle révision. Pour mettre à jour une instance, réutiliser son `instance_id` retourné et fournir la révision courante; seuls le même template et la même version peuvent être mis à jour.
+
+Cette commande crée les clips natifs et ne produit pas de rendu final. Le runner HyperFrames de composition exporte actuellement la composition complète en H.264; il ne fournit pas encore de rendu alpha « Render in Place » par groupe.

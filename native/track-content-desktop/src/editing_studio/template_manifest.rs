@@ -1,0 +1,641 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, HashSet};
+
+use super::{CompositionAspectRatio, TextAlignment};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateParameterKind {
+    Text,
+    StringList,
+    Integer,
+    AssetId,
+    ColorHex,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateParameter {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub kind: TemplateParameterKind,
+    pub label: String,
+    #[serde(default)]
+    pub default: Value,
+    #[serde(default = "required_by_default")]
+    pub required: bool,
+    #[serde(default)]
+    pub target_clip_role: Option<String>,
+    #[serde(default)]
+    pub max_chars: Option<usize>,
+    #[serde(default)]
+    pub min_items: Option<usize>,
+    #[serde(default)]
+    pub max_items: Option<usize>,
+    #[serde(default)]
+    pub minimum: Option<i64>,
+    #[serde(default)]
+    pub maximum: Option<i64>,
+}
+
+fn required_by_default() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateManifest {
+    #[serde(default, rename = "$schema")]
+    pub schema: Option<String>,
+    pub id: String,
+    pub version: u32,
+    pub category: String,
+    pub name: String,
+    pub description: String,
+    pub duration_seconds_default: u32,
+    pub duration_seconds_range: [u32; 2],
+    pub supported_aspect_ratios: Vec<String>,
+    pub parameters: Vec<TemplateParameter>,
+    pub timeline_recipe: TemplateTimelineRecipe,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateTimelineRecipe {
+    pub tracks: Vec<TemplateRecipeTrack>,
+    pub clips: Vec<TemplateRecipeClip>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateRecipeTrack {
+    pub name: String,
+    pub kind: TemplateRecipeTrackKind,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateRecipeTrackKind {
+    Video,
+    Audio,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateRecipeClip {
+    pub role: String,
+    pub kind: TemplateRecipeClipKind,
+    pub track: String,
+    pub offset_us: i64,
+    pub duration_us: i64,
+    #[serde(default)]
+    pub text_template: String,
+    #[serde(default)]
+    pub parameter_key: Option<String>,
+    #[serde(default)]
+    pub list_index: Option<usize>,
+    #[serde(default)]
+    pub source_in_us: i64,
+    #[serde(default)]
+    pub audio_kind: Option<TemplateAudioKind>,
+    #[serde(default)]
+    pub style: TemplateRecipeStyle,
+    #[serde(default)]
+    pub keyframes: Vec<TemplateRecipeKeyframe>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateRecipeClipKind {
+    Text,
+    Image,
+    Video,
+    Audio,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateAudioKind {
+    Voiceover,
+    Music,
+    Effect,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateRecipeStyle {
+    pub font_size_px: Option<f32>,
+    pub color_hex: Option<String>,
+    pub color_parameter: Option<String>,
+    pub x_percent: Option<f32>,
+    pub y_percent: Option<f32>,
+    pub align: Option<TextAlignment>,
+    pub font_weight: Option<String>,
+    pub bold: Option<bool>,
+    pub box_style: Option<TemplateRecipeBoxStyle>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateRecipeBoxStyle {
+    pub width_percent: Option<f32>,
+    pub height_percent: Option<f32>,
+    pub background_color_hex: Option<String>,
+    pub background_color_parameter: Option<String>,
+    pub border_color_hex: Option<String>,
+    pub border_color_parameter: Option<String>,
+    pub border_width_px: Option<f32>,
+    pub corner_radius_px: Option<f32>,
+    pub padding_x_px: Option<f32>,
+    pub padding_y_px: Option<f32>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateRecipeKeyframe {
+    pub property: String,
+    pub offset_us: i64,
+    pub value: f64,
+}
+
+const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
+    (
+        "quiz-scanner-dynamic",
+        include_str!("../../resources/editing-studio/template-manifests/quiz-scanner.v1.json"),
+    ),
+    (
+        "title-card-basic",
+        include_str!("../../resources/editing-studio/template-manifests/title-card.v1.json"),
+    ),
+];
+
+pub fn bundled_manifests() -> Result<Vec<TemplateManifest>, String> {
+    let mut manifests = Vec::with_capacity(BUILTIN_MANIFESTS.len());
+    let mut ids = HashSet::<String>::new();
+    for (expected_id, source) in BUILTIN_MANIFESTS {
+        let manifest: TemplateManifest = serde_json::from_str(source).map_err(|error| {
+            format!("Le manifeste de template intégré {expected_id} est invalide : {error}")
+        })?;
+        validate_manifest(&manifest)?;
+        if manifest.id != *expected_id || !ids.insert(manifest.id.clone()) {
+            return Err("Les manifestes intégrés doivent avoir des identifiants uniques.".into());
+        }
+        manifests.push(manifest);
+    }
+    Ok(manifests)
+}
+
+pub fn find_manifest(template_id: &str) -> Result<TemplateManifest, String> {
+    bundled_manifests()?
+        .into_iter()
+        .find(|manifest| manifest.id == template_id)
+        .ok_or_else(|| format!("Aucun template intégré ne porte l’identifiant « {template_id} »."))
+}
+
+pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
+    if manifest.id.trim().is_empty()
+        || manifest.id.len() > 120
+        || !manifest
+            .id
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        || !manifest
+            .id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        || manifest.version == 0
+        || manifest.category.trim().is_empty()
+        || manifest.name.trim().is_empty()
+        || manifest.description.trim().is_empty()
+        || manifest.parameters.len() > 128
+        || manifest.timeline_recipe.clips.len() < 2
+    {
+        return Err("L’en-tête du manifeste ou sa recette est incomplet.".into());
+    }
+    let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
+    if minimum_duration == 0
+        || minimum_duration > manifest.duration_seconds_default
+        || manifest.duration_seconds_default > maximum_duration
+        || u64::from(maximum_duration) * 1_000_000 > super::MAX_COMPOSITION_DURATION_US as u64
+    {
+        return Err("La plage de durée du manifeste est invalide.".into());
+    }
+    if manifest.supported_aspect_ratios.is_empty()
+        || manifest
+            .supported_aspect_ratios
+            .iter()
+            .any(|ratio| !matches!(ratio.as_str(), "9:16" | "16:9"))
+    {
+        return Err("Le manifeste doit déclarer au moins un format 9:16 ou 16:9.".into());
+    }
+
+    let mut parameter_keys = HashSet::new();
+    for parameter in &manifest.parameters {
+        if parameter.key.trim().is_empty()
+            || parameter.key.len() > 120
+            || parameter.label.trim().is_empty()
+            || !parameter_keys.insert(parameter.key.as_str())
+        {
+            return Err(
+                "Les clés de paramètres du manifeste doivent être uniques et renseignées.".into(),
+            );
+        }
+        if let Some(role) = &parameter.target_clip_role {
+            if role.trim().is_empty() {
+                return Err("Un rôle de clip associé à un paramètre ne peut pas être vide.".into());
+            }
+        }
+        if parameter
+            .min_items
+            .zip(parameter.max_items)
+            .is_some_and(|(min, max)| min > max)
+            || parameter
+                .minimum
+                .zip(parameter.maximum)
+                .is_some_and(|(min, max)| min > max)
+        {
+            return Err(format!(
+                "Les bornes du paramètre « {} » sont inversées.",
+                parameter.key
+            ));
+        }
+        if !parameter.required && !parameter.default.is_null() {
+            validate_parameter_value(parameter, &parameter.default)?;
+        } else if parameter.required && !parameter.default.is_null() {
+            validate_parameter_value(parameter, &parameter.default)?;
+        }
+    }
+
+    let mut track_names = HashSet::new();
+    if manifest.timeline_recipe.tracks.is_empty()
+        || manifest.timeline_recipe.tracks.len() > super::MAX_COMPOSITION_TRACKS
+    {
+        return Err("La recette doit déclarer de 1 à 32 pistes.".into());
+    }
+    for track in &manifest.timeline_recipe.tracks {
+        if track.name.trim().is_empty() || !track_names.insert(track.name.as_str()) {
+            return Err("Les noms de pistes de la recette doivent être uniques.".into());
+        }
+    }
+    let mut roles = HashSet::new();
+    for clip in &manifest.timeline_recipe.clips {
+        let track_kind = manifest
+            .timeline_recipe
+            .tracks
+            .iter()
+            .find(|track| track.name == clip.track)
+            .map(|track| track.kind);
+        let expected_track_kind = if clip.kind == TemplateRecipeClipKind::Audio {
+            TemplateRecipeTrackKind::Audio
+        } else {
+            TemplateRecipeTrackKind::Video
+        };
+        if clip.role.trim().is_empty()
+            || !track_names.contains(clip.track.as_str())
+            || track_kind != Some(expected_track_kind)
+            || clip.offset_us < 0
+            || clip.duration_us <= 0
+            || clip.offset_us.saturating_add(clip.duration_us)
+                > i64::from(manifest.duration_seconds_default) * 1_000_000
+            || clip.source_in_us < 0
+        {
+            return Err(
+                "Une occurrence de clip contient un rôle, une piste ou un minutage invalide."
+                    .into(),
+            );
+        }
+        if let Some(parameter_key) = &clip.parameter_key {
+            let definition = manifest
+                .parameters
+                .iter()
+                .find(|parameter| parameter.key == *parameter_key);
+            if matches!(
+                clip.kind,
+                TemplateRecipeClipKind::Image
+                    | TemplateRecipeClipKind::Video
+                    | TemplateRecipeClipKind::Audio
+            ) && definition
+                .is_none_or(|parameter| parameter.kind != TemplateParameterKind::AssetId)
+            {
+                return Err(format!(
+                    "Le paramètre média du rôle « {} » doit être de type asset_id.",
+                    clip.role
+                ));
+            }
+        }
+        if let Some(list_index) = clip.list_index {
+            let Some((key, template_index)) = manifest_list_token(&clip.text_template) else {
+                return Err(format!(
+                    "Le rôle « {} » déclare listIndex sans placeholder de liste.",
+                    clip.role
+                ));
+            };
+            let parameter_is_list = manifest.parameters.iter().any(|parameter| {
+                parameter.key == key && parameter.kind == TemplateParameterKind::StringList
+            });
+            if !parameter_is_list || list_index != template_index {
+                return Err(format!(
+                    "Le rôle « {} » a un listIndex ou un paramètre de liste invalide.",
+                    clip.role
+                ));
+            }
+        }
+        if clip
+            .style
+            .font_weight
+            .as_deref()
+            .is_some_and(|weight| !matches!(weight, "normal" | "bold"))
+        {
+            return Err(format!(
+                "La graisse typographique du rôle « {} » doit être normal ou bold.",
+                clip.role
+            ));
+        }
+        roles.insert(clip.role.as_str());
+        if matches!(
+            clip.kind,
+            TemplateRecipeClipKind::Image
+                | TemplateRecipeClipKind::Video
+                | TemplateRecipeClipKind::Audio
+        ) && clip
+            .parameter_key
+            .as_ref()
+            .is_none_or(|key| !parameter_keys.contains(key.as_str()))
+        {
+            return Err(format!(
+                "Le média du rôle « {} » doit pointer vers un paramètre de manifeste.",
+                clip.role
+            ));
+        }
+        if clip.style.color_parameter.as_ref().is_some_and(|key| {
+            !manifest.parameters.iter().any(|parameter| {
+                parameter.key == *key && parameter.kind == TemplateParameterKind::ColorHex
+            })
+        }) {
+            return Err(format!(
+                "La couleur du rôle « {} » pointe vers un paramètre absent.",
+                clip.role
+            ));
+        }
+        if let Some(box_style) = &clip.style.box_style {
+            for key in [
+                box_style.background_color_parameter.as_ref(),
+                box_style.border_color_parameter.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if !manifest.parameters.iter().any(|parameter| {
+                    parameter.key == *key && parameter.kind == TemplateParameterKind::ColorHex
+                }) {
+                    return Err(format!(
+                        "Le cadre du rôle « {} » pointe vers un paramètre absent.",
+                        clip.role
+                    ));
+                }
+            }
+        }
+        if clip
+            .style
+            .font_size_px
+            .is_some_and(|value| !value.is_finite() || !(8.0..=512.0).contains(&value))
+            || clip
+                .style
+                .x_percent
+                .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
+            || clip
+                .style
+                .y_percent
+                .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
+        {
+            return Err(format!(
+                "Le style du rôle « {} » contient une taille ou position invalide.",
+                clip.role
+            ));
+        }
+        for color in [clip.style.color_hex.as_deref()].into_iter().flatten() {
+            if super::parse_color(color).is_none() {
+                return Err(format!(
+                    "La couleur du rôle « {} » doit utiliser #RRGGBB.",
+                    clip.role
+                ));
+            }
+        }
+        if let Some(box_style) = &clip.style.box_style {
+            if box_style
+                .width_percent
+                .is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 100.0)
+                || box_style
+                    .height_percent
+                    .is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 100.0)
+                || box_style
+                    .border_width_px
+                    .is_some_and(|value| !value.is_finite() || !(0.0..=64.0).contains(&value))
+                || box_style
+                    .corner_radius_px
+                    .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+                || box_style
+                    .padding_x_px
+                    .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+                || box_style
+                    .padding_y_px
+                    .is_some_and(|value| !value.is_finite() || !(0.0..=512.0).contains(&value))
+            {
+                return Err(format!(
+                    "Le cadre du rôle « {} » contient des dimensions invalides.",
+                    clip.role
+                ));
+            }
+            for color in [
+                box_style.background_color_hex.as_deref(),
+                box_style.border_color_hex.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if super::parse_color(color).is_none() {
+                    return Err(format!(
+                        "La couleur du cadre du rôle « {} » doit utiliser #RRGGBB.",
+                        clip.role
+                    ));
+                }
+            }
+        }
+        for keyframe in &clip.keyframes {
+            if keyframe.offset_us < 0
+                || keyframe.offset_us >= clip.duration_us
+                || !keyframe.value.is_finite()
+                || !matches!(
+                    keyframe.property.as_str(),
+                    "position_x"
+                        | "position_y"
+                        | "scale_x"
+                        | "scale_y"
+                        | "rotation_degrees"
+                        | "opacity"
+                )
+            {
+                return Err(format!(
+                    "Une image clé du rôle « {} » est invalide.",
+                    clip.role
+                ));
+            }
+        }
+    }
+    if roles.len() < 2 {
+        return Err("La recette doit créer au moins deux rôles de clips.".into());
+    }
+    if manifest.parameters.iter().any(|parameter| {
+        parameter
+            .target_clip_role
+            .as_ref()
+            .is_some_and(|role| role != "timeline_duration" && !roles.contains(role.as_str()))
+    }) {
+        return Err("Un paramètre cible un rôle de clip absent de la recette.".into());
+    }
+    Ok(())
+}
+
+pub fn resolve_parameters(
+    manifest: &TemplateManifest,
+    provided: &Map<String, Value>,
+) -> Result<BTreeMap<String, Value>, String> {
+    let definitions = manifest
+        .parameters
+        .iter()
+        .map(|parameter| (parameter.key.as_str(), parameter))
+        .collect::<BTreeMap<_, _>>();
+    if provided
+        .keys()
+        .any(|key| !definitions.contains_key(key.as_str()))
+    {
+        let Some(unknown) = provided
+            .keys()
+            .find(|key| !definitions.contains_key(key.as_str()))
+        else {
+            return Err("Un paramètre fourni ne correspond pas au manifeste.".into());
+        };
+        return Err(format!(
+            "Le paramètre « {unknown} » n’existe pas dans ce template."
+        ));
+    }
+
+    let mut values = BTreeMap::new();
+    for parameter in &manifest.parameters {
+        let value = provided
+            .get(&parameter.key)
+            .cloned()
+            .unwrap_or_else(|| parameter.default.clone());
+        if value.is_null() && !parameter.required {
+            values.insert(parameter.key.clone(), value);
+            continue;
+        }
+        validate_parameter_value(parameter, &value)?;
+        values.insert(parameter.key.clone(), value);
+    }
+    if let (Some(options), Some(correct_index)) =
+        (values.get("options"), values.get("correctIndex"))
+        && let (Some(options), Some(correct_index)) = (options.as_array(), correct_index.as_u64())
+        && correct_index as usize >= options.len()
+    {
+        return Err("L’index de la bonne réponse doit désigner un choix existant.".into());
+    }
+    Ok(values)
+}
+
+fn manifest_list_token(template: &str) -> Option<(String, usize)> {
+    let open = template.find("{{")?;
+    let token_start = open + 2;
+    let token_end = template[token_start..].find("}}")? + token_start;
+    let token = &template[token_start..token_end];
+    let (key, index) = token.split_once('[')?;
+    let index = index.strip_suffix(']')?.parse::<usize>().ok()?;
+    Some((key.to_owned(), index))
+}
+
+fn validate_parameter_value(parameter: &TemplateParameter, value: &Value) -> Result<(), String> {
+    let invalid = || {
+        format!(
+            "La valeur du paramètre « {} » ne respecte pas son type ou ses limites.",
+            parameter.key
+        )
+    };
+    match parameter.kind {
+        TemplateParameterKind::Text => {
+            let Some(text) = value.as_str() else {
+                return Err(invalid());
+            };
+            if text.trim().is_empty()
+                || parameter
+                    .max_chars
+                    .is_some_and(|max| text.chars().count() > max)
+            {
+                return Err(invalid());
+            }
+        }
+        TemplateParameterKind::StringList => {
+            let Some(items) = value.as_array() else {
+                return Err(invalid());
+            };
+            if parameter.min_items.is_some_and(|min| items.len() < min)
+                || parameter.max_items.is_some_and(|max| items.len() > max)
+                || items.iter().any(|item| {
+                    item.as_str().is_none_or(|text| {
+                        text.trim().is_empty()
+                            || parameter
+                                .max_chars
+                                .is_some_and(|max| text.chars().count() > max)
+                    })
+                })
+            {
+                return Err(invalid());
+            }
+        }
+        TemplateParameterKind::Integer => {
+            let Some(number) = value.as_i64() else {
+                return Err(invalid());
+            };
+            if parameter.minimum.is_some_and(|min| number < min)
+                || parameter.maximum.is_some_and(|max| number > max)
+            {
+                return Err(invalid());
+            }
+        }
+        TemplateParameterKind::AssetId => {
+            if value.as_str().is_none_or(|text| text.trim().is_empty()) {
+                return Err(invalid());
+            }
+        }
+        TemplateParameterKind::ColorHex => {
+            if value
+                .as_str()
+                .is_none_or(|color| super::parse_color(color).is_none())
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn aspect_ratio_allowed(manifest: &TemplateManifest, ratio: CompositionAspectRatio) -> bool {
+    let ratio = match ratio {
+        CompositionAspectRatio::Landscape16x9 => "16:9",
+        CompositionAspectRatio::Portrait9x16 => "9:16",
+    };
+    manifest
+        .supported_aspect_ratios
+        .iter()
+        .any(|supported| supported == ratio)
+}
+
+pub fn parameter_object(values: &BTreeMap<String, Value>) -> Value {
+    Value::Object(
+        values
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}

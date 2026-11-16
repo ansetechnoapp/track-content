@@ -12,6 +12,7 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | CapCut, animation composée seconde par seconde, finition vidéo, médias, prompts et résultats | [03-video-capcut-medias.md](memory/agents/03-video-capcut-medias.md) |
 | Recherche de médias, B-roll, licences et repérage timecodé | [10-recherche-medias-broll.md](memory/agents/10-recherche-medias-broll.md) |
 | Génération d’images avec Google Flow dans le logiciel | [Skill Google Flow images](.agents/skills/google-flow-images/SKILL.md), selon la règle propriétaire du fichier 03 |
+| Insertion de quiz et de titres comme clips natifs groupés | [Skill Quiz Video Generator](.agents/skills/quiz-video-generator/SKILL.md), avec les manifestes TemplateManifest intégrés |
 | Retouche contextuelle d’images et automatisation GIMP | [Skill GIMP image treatment](.agents/skills/gimp-image-treatment/SKILL.md), selon la règle propriétaire du fichier 03 |
 | Animation de personnages 2D découpés depuis des images générées | [Skill OpenToonz](.agents/skills/opentoonz-character-animation/SKILL.md), selon le parcours du fichier 03 |
 | Voix Google Gemini sur demande explicite, par API ou page Google pilotée | [Skill Google Gemini TTS](.agents/skills/google-gemini-tts/SKILL.md), section Voix de synthèse du fichier 03 |

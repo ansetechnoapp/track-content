@@ -233,7 +233,7 @@ Pour remettre une proposition vidéo, préparer les frames et les MP4 dans le do
 | Blocage | `status` → captures native/CDP → diagnostic → précontrôle de l’outil → correction → `refresh` → retour vérifié |
 | B-roll | [Méthode et scripts médias](../../../../memory/agents/10-recherche-medias-broll.md), `sites preflight/submit/task`, CDP; `video.media-research-review` et `video.media-research-gallery` |
 | Motion design | [Méthode commune](../../../../.agents/skills/motion-design/SKILL.md), `motion catalog/show/validate/export`, moteur `video.canvas-webcodecs-manifest-render`, présentation dans le Studio |
-| Templates | `motion templates catalog/show/validate/export/recipe`, précontrôles et rendus du catalogue |
+| Templates | `editing-studio template list/apply` pour les macros quiz/titre natives; `motion templates catalog/show/validate/export/recipe` pour le catalogue motion design |
 | Effets sonores | Cues par scène dans la recette, `tool audio`, scripts et écoute existants, retour sur les choix à valider |
 | Nouvelle fonction | Modules propriétaires, contrôles sous scheduler, reconstruction dans le même dépôt, relance pour charger le nouveau code |
 

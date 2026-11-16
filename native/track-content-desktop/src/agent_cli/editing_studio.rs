@@ -10,6 +10,7 @@ use std::{fs, io::Read, path::Path, time::Duration};
 mod creative_proposals;
 mod quiz;
 mod script_visuals;
+mod template;
 mod text_audio;
 mod timeline;
 pub use creative_proposals::{
@@ -19,6 +20,7 @@ pub use creative_proposals::{
 };
 pub use quiz::apply as quiz_apply;
 pub use script_visuals::import as script_visuals_import;
+pub use template::{apply as template_apply, list as template_list};
 pub use text_audio::{
     capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
     preview as text_audio_preview, review as text_audio_review, show as text_audio_show,
