@@ -27,7 +27,7 @@ export function buildQuizVideoAnimation(draft: QuizVideoDraft, template: QuizVid
     "question.style.opacity=String(intro);question.style.transform='translateY('+((1-intro)*28)+'px)';",
     "flagWrap.style.opacity=String(flagIn);flagWrap.style.transform='translateY('+((1-flagIn)*24)+'px)';flag.style.transform='scale('+(0.96+reveal*.04)+')';",
     "outline.style.opacity=reveal>.15?String(reveal):'0';instruction.style.opacity=String(Math.min(1,options*1.4));",
-    "optionsWrap.style.opacity=String(optionsVisible);timer.style.opacity=String(Math.max(options,1-reveal));timerFill.style.width=(timerProgress*100)+'%';countdown.textContent=reveal>.05?'RÉPONSE':'0'+count;",
+    "optionsWrap.style.opacity=String(optionsVisible);timer.style.opacity=String(Math.max(options,1-reveal));timerFill.style.width=((1-timerProgress)*100)+'%';countdown.textContent=reveal>.05?'RÉPONSE':'0'+count;",
     "choices.forEach((card,index)=>{const delay=index*.1,local=clamp((options-delay)/Math.max(.01,1-delay)),correct=index===config.correctIndex,revealed=reveal>.1;",
     "const status=revealed?(correct?'correct':'wrong'):'neutral';let transform;",
     "if(config.variant==='scanner-reveal')transform='translateX('+((1-local)*42)+'px)';else if(config.variant==='score-punch')transform='translateY('+((1-local)*30)+'px) scale('+(0.96+local*.04)+')';else transform='translateY('+((1-local)*26)+'px) scale('+(0.96+local*.04)+')';",

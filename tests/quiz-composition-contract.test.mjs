@@ -39,7 +39,7 @@ function hyperFramesQuizFixture() {
       order: 0,
       draft: {
         durationSeconds: 5,
-        templateId: "africa-flags-mosaic",
+        templateId: "africa-flags-scanner",
         countryId: "ghana",
         question: "Quel pays correspond à ce drapeau ?",
         options: ["Ghana", "Nigeria", "Sénégal"],
@@ -47,9 +47,9 @@ function hyperFramesQuizFixture() {
         explanation: "Le motif correspond au drapeau ghanéen.",
       },
       subject: "DRAPEAUX D’AFRIQUE",
-      backgroundColor: "#12182D",
-      accentColor: "#F8C84E",
-      secondaryColor: "#EE5B4D",
+      backgroundColor: "#0b2030",
+      accentColor: "#65e6cf",
+      secondaryColor: "#ffd166",
       ctaText: "Commente ta réponse",
       clueAssetId: null,
       keyframes: [],
@@ -76,33 +76,51 @@ test("Quiz composition render readiness accepts exact 9:16 and 16:9 formats", ()
   }
 });
 
-test("HyperFrames emits a landscape split screen and keeps every rational-FPS frame", () => {
+test("HyperFrames preserves the native vertical Quiz canvas in landscape output", () => {
   const prepared = hyperFramesQuizFixture();
   const html = makeSceneHtml(prepared, assetUrl);
   assert.match(html, /"frameCount":150/u);
-  const landscape = makeSceneHtml({ ...prepared, width: 1920, height: 1080 }, assetUrl);
-  assert.match(landscape, /@media \(min-aspect-ratio:4\/3\)/u);
-  assert.match(landscape, /\.qvh-clue\{left:0;top:20%;width:44%;height:58%/u);
+  const landscape = makeSceneHtml({ ...prepared, width: 1920, height: 1080, sourceWidth: 1920, sourceHeight: 1080 }, assetUrl);
+  assert.match(landscape, /width:1080px;height:1920px;transform:translate\(-50%,-50%\) scale\(0\.5625\)/u);
+  assert.doesNotMatch(landscape, /@media \(min-aspect-ratio:4\/3\)/u);
+  assert.match(landscape, /timerFill\.style\.width=\(\(1-timerProgress\)\*100\)/u);
   assert.throws(() => makeSceneHtml({ ...prepared, width: 1080, height: 1080 }, assetUrl),
     /format exact 9:16 vertical ou 16:9 paysage/u);
 });
 
-test("Pixi quiz layout keeps the clue and response column inside a 16:9 frame", () => {
-  const renderer = loadPixiRendererContract();
-  const landscape = renderer.resolveQuizLayout(1920, 1080);
-  const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9);
-  assert.equal(landscape.orientation, "landscape");
-  closeTo(landscape.clue.x, 115.2);
-  assert.equal(landscape.clue.y, 216);
-  closeTo(landscape.clue.x + landscape.clue.width, 883.2);
-  closeTo(landscape.mapX(76), 998.4);
-  assert.equal(landscape.mapX(1004), 1824);
-  assert.equal(landscape.choiceY(2) + landscape.choiceHeight < landscape.timerY, true);
-  assert.equal(landscape.bottomCardY + landscape.bottomCardHeight < landscape.ctaY, true);
+test("HyperFrames Canvas Blur duplicates each visual as a cover backplate", () => {
+  const quiz = hyperFramesQuizFixture();
+  quiz.width = 1920;
+  quiz.height = 1080;
+  quiz.sourceWidth = 1920;
+  quiz.sourceHeight = 1080;
+  quiz.layers[0].canvasBackgroundMode = "blur";
+  const quizHtml = makeSceneHtml(quiz, assetUrl);
+  assert.match(quizHtml, /quiz-clip-canvas-background/u);
+  assert.match(quizHtml, /filter:blur\(24px\) brightness\(\.7\)/u);
+  assert.match(quizHtml, /scale\(1\.7777777777777777\)/u);
+  assert.match(quizHtml, /scale\(0\.5625\)/u);
 
-  const portrait = renderer.resolveQuizLayout(1080, 1920);
-  assert.equal(portrait.orientation, "portrait");
-  assert.equal(portrait.clue.width, 820);
+  const media = {
+    ...quiz,
+    layers: [
+      { kind: "image", visible: true, clipId: "image-1", assetId: "image-asset", startUs: 0, endUs: 5_000_000, trackIndex: 0, order: 0, fitMode: "contain", canvasBackgroundMode: "blur" },
+      { kind: "video", visible: true, clipId: "video-1", assetId: "video-asset", startUs: 0, endUs: 5_000_000, sourceInUs: 0, trackIndex: 1, order: 0, fitMode: "contain", canvasBackgroundMode: "blur" },
+    ],
+  };
+  const mediaHtml = makeSceneHtml(media, assetUrl);
+  assert.match(mediaHtml, /image-1-canvas-background/u);
+  assert.match(mediaHtml, /video-1-canvas-background/u);
+  assert.match(mediaHtml, /object-fit:cover;filter:blur\(24px\) brightness\(\.7\);opacity:\.6/u);
+});
+
+test("Pixi keeps the native vertical Quiz canvas inside the output frame", () => {
+  const renderer = loadPixiRendererContract();
+  const portraitCanvas = renderer.resolveQuizLayout(1080, 1920);
+  assert.equal(portraitCanvas.orientation, "portrait");
+  assert.equal(portraitCanvas.clue.width, 820);
+  assert.match(pixiRendererSource, /const layout = resolveQuizLayout\(1080, 1920\)/u);
+  assert.match(pixiRendererSource, /composition\.width \/ 1080,\s*composition\.height \/ 1920/u);
   assert.throws(() => renderer.resolveQuizLayout(1080, 1080), /9:16 vertical ou 16:9 paysage/u);
 });
 

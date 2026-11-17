@@ -99,7 +99,7 @@ pub const TEMPLATES: &[Template] = &[
         animation_variant: "scanner-reveal",
         background_color: "#0b2030",
         accent_color: "#65e6cf",
-        secondary_color: "#4e8cff",
+        secondary_color: "#ffd166",
         tags: &["drapeaux", "Afrique", "scanner", "pédagogie"],
     },
     Template {

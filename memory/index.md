@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-11-16 — [Quiz Scanner Dynamique et cadrage du canevas](2026-11-16/quiz-scanner-dynamic-and-canvas-framing.md) : catalogue Studio limité au quiz vertical natif, rendu structuré Pixi/HyperFrames, ajuster/remplir/Canvas Blur et inspecteur complet. Validation finale : 1098 tests Rust + 7 intégration, 4 ignorés; `cargo check --tests` sans avertissement; Node 37 + 5 réussis; deux PNG réels 1080 × 1920 avant et après révélation.
+
 - 2026-11-16 — [Régression des commandes de piste et validation de chevauchement texte](2026-11-16/track-controls-overlap-validation-regression.md) : les icônes de contrôle de piste (cadenas, œil, haut-parleur, menu) étaient bloquées par `validate_text_sequence` lors de l'application de `SetTrackState` lorsqu'un projet comporte des clips texte en chevauchement. Extension de `skip_interval_overlap_validation` aux mutations d'état de piste et métadonnées; test unitaire ajouté et vérifié.
 
 - 2026-11-15 — [Hub média partagé et migration Chevaline](2026-11-15/media-hub-shared-migration.md) : résolveur partagé Node/Rust et consommateurs de production mis à jour; 23 fichiers (96 900 406 octets) migrés avec SHA-256, manifestes canonique et suivi Git, zéro référence CapCut à relier; cache JPEG régénérable nettoyé. Tests ciblés Node 20/20 et Rust passés; le smoke B-roll utilise une réponse simulée et le téléchargement réel a expiré. L’audit reste en divergence parce que SQLite Desktop est vide et que les services Desktop/D1/CapCut sont indisponibles.

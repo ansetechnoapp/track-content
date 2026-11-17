@@ -221,14 +221,6 @@ const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
         include_str!("../../resources/editing-studio/template-manifests/quiz-scanner.v1.json"),
     ),
     (
-        "quiz-mosaic",
-        include_str!("../../resources/editing-studio/template-manifests/quiz-mosaic.v1.json"),
-    ),
-    (
-        "quiz-scoreboard",
-        include_str!("../../resources/editing-studio/template-manifests/quiz-scoreboard.v1.json"),
-    ),
-    (
         "title-card-basic",
         include_str!("../../resources/editing-studio/template-manifests/title-card.v1.json"),
     ),
@@ -745,4 +737,25 @@ pub fn parameter_object(values: &BTreeMap<String, Value>) -> Value {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bundled_manifests, find_manifest};
+
+    #[test]
+    fn quiz_catalog_bundles_one_vertical_reference_template() {
+        let manifests = bundled_manifests().unwrap();
+        let quiz_ids = manifests
+            .iter()
+            .filter(|manifest| manifest.category == "quiz")
+            .map(|manifest| manifest.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(quiz_ids, ["quiz-scanner-dynamic"]);
+
+        let scanner = find_manifest("quiz-scanner-dynamic").unwrap();
+        assert_eq!(scanner.supported_aspect_ratios, ["9:16"]);
+        assert_eq!(scanner.duration_seconds_default, 9);
+        assert_eq!(scanner.duration_seconds_range, [5, 15]);
+    }
 }

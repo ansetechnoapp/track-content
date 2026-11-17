@@ -27,7 +27,7 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             .color(ACCENT),
     );
     ui.label(
-        egui::RichText::new("Glisse un gabarit sur une piste pour créer un quiz modifiable.")
+        egui::RichText::new("Quiz Scanner Dynamique · 9:16 · modifiable depuis son Inspecteur.")
             .small()
             .color(TEXT_MUTED),
     );
@@ -89,7 +89,7 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             }
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new("Chaque dépôt crée des calques natifs · durée selon le gabarit")
+                egui::RichText::new("Un clip Quiz compact · Éclater en calques depuis l’Inspecteur si nécessaire")
                 .small()
                 .color(TEXT_MUTED),
             );
@@ -226,35 +226,24 @@ fn paint_template_thumbnail(painter: &egui::Painter, rect: egui::Rect, template:
 
     match template.id.as_str() {
         "quiz-scanner-dynamic" => {
-            let card = rect.shrink(rect.width() * 0.18);
-            painter.rect_filled(card, egui::CornerRadius::same(4), PANEL_HEADER);
-            painter.rect_stroke(card, egui::CornerRadius::same(4), egui::Stroke::new(1.2, accent), egui::StrokeKind::Inside);
-            painter.line_segment(
-                [egui::pos2(card.left() + 2.0, card.center().y), egui::pos2(card.right() - 2.0, card.center().y)],
-                egui::Stroke::new(2.0, accent),
-            );
-        }
-        "quiz-mosaic" => {
-            let gap = 3.0;
-            let tile_size = rect.width() * 0.31;
-            let total = tile_size * 2.0 + gap;
-            let origin = rect.center() - egui::vec2(total * 0.5, total * 0.5);
-            for (index, color) in [accent, secondary, egui::Color32::from_rgb(247, 247, 239), PANEL_HEADER].into_iter().enumerate() {
-                let col = index % 2;
-                let row = index / 2;
-                let min = origin + egui::vec2(col as f32 * (tile_size + gap), row as f32 * (tile_size + gap));
-                painter.rect_filled(egui::Rect::from_min_size(min, egui::vec2(tile_size, tile_size)), egui::CornerRadius::same(3), color);
-            }
-        }
-        "quiz-scoreboard" => {
-            let board = rect.shrink(rect.width() * 0.16);
-            painter.rect_filled(board, egui::CornerRadius::same(5), PANEL_HEADER);
-            painter.rect_stroke(board, egui::CornerRadius::same(5), egui::Stroke::new(1.1, accent), egui::StrokeKind::Inside);
-            painter.text(egui::pos2(board.center().x, board.top() + board.height() * 0.28), egui::Align2::CENTER_CENTER, "03 : 02", egui::FontId::proportional(rect.width() * 0.16), accent);
+            let card = rect.shrink(rect.width() * 0.16);
+            painter.rect_filled(card, egui::CornerRadius::same(5), PANEL_HEADER);
+            painter.rect_stroke(card, egui::CornerRadius::same(5), egui::Stroke::new(1.1, accent), egui::StrokeKind::Inside);
             for row in 0..3 {
-                let y = board.top() + board.height() * (0.53 + row as f32 * 0.15);
-                painter.line_segment([egui::pos2(board.left() + 5.0, y), egui::pos2(board.right() - 5.0, y)], egui::Stroke::new(1.0, secondary));
+                let y = card.top() + card.height() * (0.38 + row as f32 * 0.15);
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(card.left() + 5.0, y),
+                        egui::pos2(card.right() - 5.0, y + card.height() * 0.09),
+                    ),
+                    egui::CornerRadius::same(2),
+                    egui::Color32::from_rgb(20, 38, 58),
+                );
             }
+            painter.line_segment(
+                [egui::pos2(card.left() + 5.0, card.bottom() - 5.0), egui::pos2(card.left() + card.width() * 0.55, card.bottom() - 5.0)],
+                egui::Stroke::new(2.0, secondary),
+            );
         }
         _ => {
             let inner = rect.shrink(rect.width() * 0.18);
@@ -564,14 +553,12 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
     let mut unpack = false;
 
     ui.label(
-        egui::RichText::new(format!(
-            "QUIZ CLIP · {}",
-            clip.draft.country().name.to_uppercase()
-        ))
-        .small()
-        .strong()
-        .color(ACCENT),
+        egui::RichText::new("GABARIT QUIZ · SCANNER DYNAMIQUE")
+            .small()
+            .strong()
+            .color(ACCENT),
     );
+    super::editing_studio_composition_ui::inspector_visual_framing_selector(ui, workspace);
     ui.add_space(8.0);
     if !editable {
         ui.label(
@@ -583,17 +570,8 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
     }
 
     ui.add_enabled_ui(editable, |ui| {
-        let template = quiz_video::get_template(&clip.draft.template_id);
-        let mut selected_template = template.id.to_owned();
         ui.horizontal(|ui| {
-            ui.label("Gabarit");
-            egui::ComboBox::from_id_salt(("quiz-template", clip.clip_id.as_str()))
-                .selected_text(template.name)
-                .show_ui(ui, |ui| {
-                    for option in quiz_video::TEMPLATES {
-                        ui.selectable_value(&mut selected_template, option.id.to_owned(), option.name);
-                    }
-                });
+            ui.label("Quiz Scanner Dynamique");
             ui.label("Durée");
             changed |= ui
                 .add(
@@ -605,21 +583,6 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
                 )
                 .changed();
         });
-        if selected_template != clip.draft.template_id {
-            let previous = quiz_video::get_template(&clip.draft.template_id);
-            let new_template = quiz_video::get_template(&selected_template);
-            if clip.background_color == previous.background_color {
-                clip.background_color = new_template.background_color.to_owned();
-            }
-            if clip.accent_color == previous.accent_color {
-                clip.accent_color = new_template.accent_color.to_owned();
-            }
-            if clip.secondary_color == previous.secondary_color {
-                clip.secondary_color = new_template.secondary_color.to_owned();
-            }
-            clip.draft.set_template(&selected_template);
-            changed = true;
-        }
 
         ui.add_space(4.0);
         ui.label("Pays rapide");
@@ -765,8 +728,8 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
 
 fn color_field(ui: &mut egui::Ui, label: &str, color_hex: &mut String) -> bool {
     ui.label(label);
-    let color = quiz_video::get_template("africa-flags-mosaic");
-    let fallback = parse_color(color.background_color).unwrap_or([18, 24, 45]);
+    let color = quiz_video::get_template("africa-flags-scanner");
+    let fallback = parse_color(color.background_color).unwrap_or([11, 32, 48]);
     let rgb = parse_color(color_hex).unwrap_or(fallback);
     let mut color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
     if ui.color_edit_button_srgba(&mut color).changed() {

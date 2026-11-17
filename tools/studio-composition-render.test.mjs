@@ -49,6 +49,7 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(9), true);
   assert.equal(isSupportedCompositionSchemaVersion(10), true);
   assert.equal(isSupportedCompositionSchemaVersion(11), true);
+  assert.equal(isSupportedCompositionSchemaVersion(12), true);
 });
 
 test("Pixi renderer compatibility accepts supported motion while Studio export stays fail-closed", () => {
@@ -107,7 +108,7 @@ test("Pixi renderer compatibility accepts supported motion while Studio export s
     quiz_clips: [],
   }, { motionCache: true }), /exige un élément motion design ou un clip Quiz/u);
   assert.throws(() => validateCompositionRenderCompatibility({
-    schema_version: 12,
+    schema_version: 13,
     render_engine: "pixi_webcodecs",
   }), /version de composition/u);
 });
@@ -970,6 +971,24 @@ test("a seek renders simultaneous videos as separate layers", async () => {
     constructor() { this.matrix = Array(20).fill(0); }
     grayscale() {}
     sepia() {}
+    brightness() {}
+    destroy() {}
+  }
+
+  class BlurFilter {
+    constructor() {}
+    destroy() {}
+  }
+
+  class Graphics {
+    constructor() {
+      this.visible = true;
+      this.zIndex = 0;
+      this.color = null;
+    }
+    clear() { return this; }
+    rect() { return this; }
+    fill(color) { this.color = color; return this; }
     destroy() {}
   }
 
@@ -991,7 +1010,9 @@ test("a seek renders simultaneous videos as separate layers", async () => {
         Application,
         Container,
         Sprite,
+        BlurFilter,
         ColorMatrixFilter,
+        Graphics,
         Texture: {
           from({ resource }) {
             return {
@@ -1048,6 +1069,8 @@ test("a seek renders simultaneous videos as separate layers", async () => {
       { id: "base", url: "http://fixture/base.mp4", startUs: 0, sourceInUs: 0, durationUs: 6_000_000, trackIndex: 0 },
       { id: "overlay", url: "http://fixture/overlay.mp4", startUs: 1_000_000, sourceInUs: 0, durationUs: 4_000_000, trackIndex: 3 },
     ],
+    canvasBackgroundModes: { overlay: "blur", photo: "solid_color" },
+    canvasBackgroundColors: { photo: "#123456" },
     clipEffects: {
       base: [{ id: "grayscale", kind: "grayscale", intensity: 1, enabled: true }],
     },
@@ -1065,9 +1088,17 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   assert.equal(result.height, 180);
   assert.equal(renderer.app.stage.children[0].scale.x, 0.5);
   assert.equal(videos.length, 2);
-  assert.equal(sprites.length, 3);
-  assert.deepEqual(sprites.map((sprite) => sprite.visible), [true, true, true]);
-  assert.deepEqual(sprites.map((sprite) => sprite.zIndex).sort((left, right) => left - right), [0, 5, 12]);
+  assert.equal(sprites.length, 4);
+  assert.deepEqual(sprites.map((sprite) => sprite.visible), [true, true, true, true]);
+  assert.deepEqual(sprites.map((sprite) => sprite.zIndex).sort((left, right) => left - right), [1, 5, 12, 13]);
+  const colorBackground = renderer.app.stage.children[0].children.find((item) => item instanceof Graphics);
+  assert.ok(colorBackground);
+  assert.equal(colorBackground.color, "#123456");
+  assert.equal(colorBackground.zIndex, 4);
+  const videoBackground = sprites.find((sprite) => sprite.zIndex === 12);
+  const videoForeground = sprites.find((sprite) => sprite.zIndex === 13);
+  assert.ok(videoBackground);
+  assert.ok(videoForeground);
   assert.equal(renderer.video, videos[1]);
   assert.equal(renderer.activeVideoId, "overlay");
   assert.equal(result.mediaTimeSeconds, 1);

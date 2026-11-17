@@ -2345,6 +2345,7 @@ impl CompositionEditorState {
                             | TimelineEdit::SetTrackState { .. }
                             | TimelineEdit::SetAspectRatio { .. }
                             | TimelineEdit::SetFitMode { .. }
+                            | TimelineEdit::SetFramingMode { .. }
                             | TimelineEdit::AddMarker { .. }
                             | TimelineEdit::DeleteMarker { .. }
                     ) =>

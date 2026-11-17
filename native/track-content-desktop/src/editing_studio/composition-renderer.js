@@ -129,6 +129,9 @@
   function normalizeComposition(source) {
     const videoPlaybackRates = first(source, "videoPlaybackRates", "video_playback_rates", {}) || {};
     const videoFitModes = first(source, "videoFitModes", "video_fit_modes", {}) || {};
+    const visualFitModes = first(source, "visualFitModes", "visual_fit_modes", {}) || {};
+    const canvasBackgroundModes = first(source, "canvasBackgroundModes", "canvas_background_modes", {}) || {};
+    const canvasBackgroundColors = first(source, "canvasBackgroundColors", "canvas_background_colors", {}) || {};
     const sourceAudioMutedClipIds = new Set(
       first(source, "sourceAudioMutedClipIds", "source_audio_muted_clip_ids", []) || [],
     );
@@ -183,6 +186,9 @@
       fpsNum: Number(first(source, "fpsNum", "fps_num", 30)),
       fpsDen: Number(first(source, "fpsDen", "fps_den", 1)),
       videoFitModes,
+      visualFitModes,
+      canvasBackgroundModes,
+      canvasBackgroundColors,
       clipEffects,
       tracks,
       textAudio: normalizeTextAudio(first(source, "textAudio", "text_audio", {})),
@@ -229,9 +235,9 @@
         ...trackState(clip),
         draft: first(clip, "draft", "draft", {}),
         subject: first(clip, "subject", "subject", "DRAPEAUX D’AFRIQUE"),
-        backgroundColor: first(clip, "backgroundColor", "background_color", "#12182d"),
-        accentColor: first(clip, "accentColor", "accent_color", "#f8c84e"),
-        secondaryColor: first(clip, "secondaryColor", "secondary_color", "#ee5b4d"),
+        backgroundColor: first(clip, "backgroundColor", "background_color", "#0b2030"),
+        accentColor: first(clip, "accentColor", "accent_color", "#65e6cf"),
+        secondaryColor: first(clip, "secondaryColor", "secondary_color", "#ffd166"),
         clueAssetId: first(clip, "clueAssetId", "clue_asset_id", null),
         clueUrl: first(clip, "clueUrl", "clue_url", ""),
         ctaText: first(clip, "ctaText", "cta_text", "Tu avais bon ? Commente A, B ou C"),
@@ -561,6 +567,7 @@
     app.stage.addChild(stage);
     let composition = null;
     const videoRuntimes = new Map();
+    const canvasColorBackgrounds = new Map();
     let lastTimeUs = 0;
     let renderWidth = 1920;
     let renderHeight = 1080;
@@ -584,24 +591,91 @@
     let previewDrainActive = false;
     let previewDrainPromise = Promise.resolve();
 
+    function updateCanvasColorBackgrounds(timeUs) {
+      const activeIds = new Set();
+      const clips = [
+        ...composition.videoClips,
+        ...composition.imageClips,
+        ...composition.quizClips,
+      ];
+      for (const clip of clips) {
+        if (clip.visible === false
+          || timeUs < clip.startUs
+          || timeUs >= clip.startUs + clip.durationUs
+          || composition.canvasBackgroundModes[clip.id] !== "solid_color") continue;
+        activeIds.add(clip.id);
+        let background = canvasColorBackgrounds.get(clip.id);
+        if (!background) {
+          background = new PIXI.Graphics();
+          stage.addChild(background);
+          canvasColorBackgrounds.set(clip.id, background);
+        }
+        const color = composition.canvasBackgroundColors[clip.id] || "#0b2030";
+        background.clear()
+          .rect(0, 0, composition.width, composition.height)
+          .fill(color);
+        background.zIndex = trackLayerZ(clip.trackIndex, 0);
+        background.visible = true;
+      }
+      for (const [clipId, background] of canvasColorBackgrounds) {
+        if (activeIds.has(clipId)) continue;
+        background.visible = false;
+        background.clear();
+        stage.removeChild(background);
+        background.destroy();
+        canvasColorBackgrounds.delete(clipId);
+      }
+    }
+
     function fitVideo(runtime) {
       if (!composition || !runtime.sprite
         || runtime.video.videoWidth < 1 || runtime.video.videoHeight < 1) return;
-      const scaleMethod = composition.videoFitModes[runtime.id] === "cover" ? Math.max : Math.min;
-      const scale = scaleMethod(
-        composition.width / runtime.video.videoWidth,
-        composition.height / runtime.video.videoHeight,
-      );
-      runtime.sprite.width = runtime.video.videoWidth * scale;
-      runtime.sprite.height = runtime.video.videoHeight * scale;
-      runtime.sprite.anchor.set(0.5, 0.5);
-      runtime.sprite.position.set(composition.width / 2, composition.height / 2);
+      const fitMode = composition.canvasBackgroundModes[runtime.id] === "blur"
+        ? "contain"
+        : composition.videoFitModes[runtime.id] || composition.visualFitModes[runtime.id] || "contain";
+      const fit = (sprite, mode) => {
+        const scaleMethod = mode === "cover" ? Math.max : Math.min;
+        const scale = scaleMethod(
+          composition.width / runtime.video.videoWidth,
+          composition.height / runtime.video.videoHeight,
+        );
+        sprite.width = runtime.video.videoWidth * scale;
+        sprite.height = runtime.video.videoHeight * scale;
+        sprite.anchor.set(0.5, 0.5);
+        sprite.position.set(composition.width / 2, composition.height / 2);
+      };
+      fit(runtime.sprite, fitMode);
+      if (composition.canvasBackgroundModes[runtime.id] === "blur") {
+        if (!runtime.backgroundSprite && runtime.texture) {
+          runtime.backgroundSprite = new PIXI.Sprite(runtime.texture);
+          runtime.backgroundSprite.anchor.set(0.5, 0.5);
+          runtime.backgroundSprite.alpha = 0.6;
+          runtime.backgroundSprite.zIndex = -101;
+          const blur = new PIXI.BlurFilter({ strength: 20, quality: 2, kernelSize: 5 });
+          const brightness = new PIXI.ColorMatrixFilter();
+          brightness.brightness(0.7, false);
+          runtime.backgroundSprite.filters = [blur, brightness];
+          stage.addChildAt(runtime.backgroundSprite, 0);
+        }
+        if (runtime.backgroundSprite) {
+          fit(runtime.backgroundSprite, "cover");
+          runtime.backgroundSprite.visible = true;
+        }
+      } else if (runtime.backgroundSprite) {
+        runtime.backgroundSprite.visible = false;
+      }
       runtime.baseTransform = { scaleX: runtime.sprite.scale.x, scaleY: runtime.sprite.scale.y };
     }
 
-    function containImage(sprite, texture) {
+    function fitImage(sprite, texture, clipId, background = false) {
       if (!composition || !texture || texture.width < 1 || texture.height < 1) return;
-      const scale = Math.min(composition.width / texture.width, composition.height / texture.height);
+      const backgroundMode = composition.canvasBackgroundModes[clipId] || "none";
+      const configuredFit = composition.videoFitModes[clipId]
+        || composition.visualFitModes[clipId]
+        || "contain";
+      const fitMode = background ? "cover" : backgroundMode === "blur" ? "contain" : configuredFit;
+      const scaleMethod = fitMode === "cover" ? Math.max : Math.min;
+      const scale = scaleMethod(composition.width / texture.width, composition.height / texture.height);
       sprite.width = texture.width * scale;
       sprite.height = texture.height * scale;
       sprite.anchor.set(0.5, 0.5);
@@ -653,6 +727,10 @@
         stage.removeChild(runtime.sprite);
         runtime.sprite.destroy({ texture: false, textureSource: false });
       }
+      if (runtime.backgroundSprite) {
+        stage.removeChild(runtime.backgroundSprite);
+        runtime.backgroundSprite.destroy({ texture: false, textureSource: false });
+      }
       runtime.texture?.destroy(true);
       runtime.video.removeAttribute("src");
       runtime.video.load();
@@ -689,7 +767,7 @@
         runtime.sprite.anchor.set(0.5, 0.5);
         runtime.sprite.visible = false;
         runtime.sprite.zIndex = -100;
-        stage.addChildAt(runtime.sprite, 0);
+        stage.addChild(runtime.sprite);
       }
       fitVideo(runtime);
     }
@@ -761,8 +839,8 @@
       graphic.roundRect(x, y, width, height, radius).stroke({ color: stroke, width: strokeWidth });
     }
 
-    function buildQuizRuntime(clip) {
-      const layout = resolveQuizLayout(composition.width, composition.height);
+    function buildQuizRuntime(clip, backgroundLayer = false) {
+      const layout = resolveQuizLayout(1080, 1920);
       const landscape = layout.orientation === "landscape";
       const draft = clip.draft || {};
       const options = Array.isArray(draft.options) ? draft.options.slice(0, 3) : [];
@@ -773,13 +851,28 @@
       const scale = layout.scale;
       const sx = layout.mapX;
       const sy = layout.mapY;
+      const fitMode = backgroundLayer ? "cover"
+        : composition.canvasBackgroundModes[clip.id] === "blur" ? "contain"
+          : composition.videoFitModes[clip.id] || composition.visualFitModes[clip.id] || "contain";
+      const fitScale = (fitMode === "cover" ? Math.max : Math.min)(
+        composition.width / 1080,
+        composition.height / 1920,
+      );
       const root = new PIXI.Container();
-      root.pivot.set(composition.width / 2, composition.height / 2);
+      root.pivot.set(540, 960);
       root.position.set(composition.width / 2, composition.height / 2);
-      root.zIndex = trackLayerZ(clip.trackIndex, 3);
+      root.scale.set(fitScale);
+      root.zIndex = trackLayerZ(clip.trackIndex, backgroundLayer ? 0 : 3);
+      if (backgroundLayer) {
+        root.alpha = 0.6;
+        root.filters = [
+          new PIXI.BlurFilter({ strength: 20, quality: 2, kernelSize: 5 }),
+          (() => { const filter = new PIXI.ColorMatrixFilter(); filter.brightness(0.7, false); return filter; })(),
+        ];
+      }
       stage.addChild(root);
       const background = new PIXI.Graphics();
-      background.rect(0, 0, composition.width, composition.height).fill(clip.backgroundColor);
+      background.rect(0, 0, 1080, 1920).fill(clip.backgroundColor);
       background.circle(landscape ? composition.width * 0.96 : sx(1070), landscape ? composition.height * 0.04 : sy(30), 360 * scale)
         .fill({ color: clip.accentColor, alpha: 0.075 });
       background.circle(landscape ? composition.width * 0.04 : sx(40), landscape ? composition.height * 0.96 : sy(1920), 310 * scale)
@@ -891,7 +984,9 @@
         const cardWidth = 928 * scale;
         const cardHeight = layout.choiceHeight;
         const cardBackground = new PIXI.Graphics();
-        card.addChild(cardBackground);
+        const cardShadow = new PIXI.Graphics();
+        cardShadow.filters = [new PIXI.BlurFilter({ strength: 8, quality: 2, kernelSize: 5 })];
+        card.addChild(cardShadow, cardBackground);
         const letterBack = new PIXI.Graphics().roundRect(cardX + 20 * scale, cardY + 24 * scale, 58 * scale, 58 * scale, 16 * scale).fill("#14263a");
         card.addChild(letterBack);
         quizText(card, String.fromCharCode(65 + index), cardX + 49 * scale, cardY + 39 * scale, 29 * scale, "#f7fbff", { weight: 900, anchorX: 0.5, maxWidth: 56 * scale });
@@ -900,7 +995,7 @@
         card.pivot.set(cardX + cardWidth / 2, cardY + cardHeight / 2);
         card.position.set(card.pivot.x, card.pivot.y);
         root.addChild(card);
-        choiceCards.push({ card, cardBackground, letterBack, check, index, x: cardX, y: cardY, width: cardWidth, height: cardHeight, pivotX: card.pivot.x, pivotY: card.pivot.y });
+        choiceCards.push({ card, cardBackground, cardShadow, letterBack, check, index, x: cardX, y: cardY, width: cardWidth, height: cardHeight, pivotX: card.pivot.x, pivotY: card.pivot.y });
       }
 
       const timer = new PIXI.Container();
@@ -926,9 +1021,11 @@
       root.addChild(waitCard);
 
       const answerCard = new PIXI.Container();
+      const answerGlow = new PIXI.Graphics();
+      answerGlow.filters = [new PIXI.BlurFilter({ strength: 16, quality: 2, kernelSize: 5 })];
       const answerBackground = new PIXI.Graphics().roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).fill({ color: "#48d597", alpha: 0.08 });
       answerBackground.roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).stroke({ color: "#48d597", width: 2 * scale });
-      answerCard.addChild(answerBackground);
+      answerCard.addChild(answerGlow, answerBackground);
       const answerTitleY = landscape ? bottomCardY + bottomCardHeight * 0.16 : sy(1570);
       const explanationY = landscape ? bottomCardY + bottomCardHeight * 0.45 : sy(1610);
       quizText(answerCard, `BONNE RÉPONSE · ${options[correctIndex]}`.toUpperCase(), sx(104), answerTitleY, 20 * scale, "#48d597", { weight: 900, letterSpacing: 1.4 * scale, maxWidth: 850 * scale });
@@ -947,11 +1044,11 @@
       const ctaLabel = quizText(cta, clip.ctaText || "Tu avais bon ? Commente A, B ou C", sx(450), landscape ? ctaY - 23 * scale : sy(1790), 20 * scale, "#9ab0c4", { weight: 850, maxWidth: 560 * scale });
 
       const runtime = {
-        clip, root, timing, variant: String(draft.templateId ?? draft.template_id ?? "").includes("scanner")
+        clip, root, timing, backgroundLayer, fitScale, variant: String(draft.templateId ?? draft.template_id ?? "").includes("scanner")
           ? "scanner-reveal"
           : String(draft.templateId ?? draft.template_id ?? "").includes("scoreboard") ? "score-punch" : "mosaic-pop",
         header, question, clue, revealOutline, instruction, choiceCards, timer, timerFill, countdown,
-        grid, waitCard, answerCard, explanation, cta, ctaFill, ctaLabel, proceduralFlag,
+        grid, waitCard, answerCard, answerGlow, explanation, cta, ctaFill, ctaLabel, proceduralFlag,
         clueX, clueY, clueWidth, clueHeight, scale, options, correctIndex,
         clueMask, flagContent, clueLoadPromise: null, clueImage: null,
         clueBaseX: clue.pivot.x, clueBaseY: clue.pivot.y, timerX: sx(76), timerY: sy(1370),
@@ -1002,6 +1099,7 @@
 
     function clearQuizRuntimes() {
       for (const runtime of quizRuntimes) {
+        for (const filter of runtime.root.filters || []) filter.destroy?.();
         stage.removeChild(runtime.root);
         runtime.root.destroy({ children: true });
       }
@@ -1010,12 +1108,13 @@
 
     function updateQuizzes(timeUs) {
       for (const runtime of quizRuntimes) {
-        const { clip, root, timing, scale } = runtime;
+        const { clip, root, timing, scale, fitScale, backgroundLayer } = runtime;
         const localUs = timeUs - clip.startUs;
         const visible = clip.visible !== false && localUs >= 0 && localUs < clip.durationUs;
         root.visible = visible;
         if (!visible) continue;
-        applyAnimatedTransform(root, clip, timeUs, composition.width / 2, composition.height / 2, 1, 1);
+        applyAnimatedTransform(root, clip, timeUs, composition.width / 2, composition.height / 2, fitScale, fitScale);
+        if (backgroundLayer) root.alpha *= 0.6;
         const frame = Math.max(0, Math.min(timing.frameCount - 1, Math.round(Math.max(0, localUs / 1_000_000) * timing.fps)));
         const time = frame / timing.fps;
         const clamp = (value, minimum = 0, maximum = 1) => Math.min(maximum, Math.max(minimum, value));
@@ -1049,8 +1148,23 @@
         runtime.grid.position.set((1 - intro) * 12 * scale, (1 - intro) * -12 * scale);
         runtime.timer.alpha = Math.max(options, 1 - reveal);
         runtime.timerFill.clear();
-        runtime.timerFill.roundRect(runtime.timerX, runtime.timerY, 928 * scale * timerProgress, 12 * scale, 6 * scale)
-          .fill({ color: runtime.clip.accentColor, alpha: 0.9 });
+        const timerWidth = 928 * scale;
+        const remainingWidth = timerWidth * (1 - timerProgress);
+        const accent = runtime.clip.accentColor.replace("#", "");
+        const secondary = runtime.clip.secondaryColor.replace("#", "");
+        const from = [0, 2, 4].map((offset) => Number.parseInt(accent.slice(offset, offset + 2), 16));
+        const to = [0, 2, 4].map((offset) => Number.parseInt(secondary.slice(offset, offset + 2), 16));
+        const segments = 48;
+        for (let segment = 0; segment < segments; segment += 1) {
+          const x = timerWidth * segment / segments;
+          const width = Math.min(timerWidth / segments + 0.5, remainingWidth - x);
+          if (width <= 0) break;
+          const mix = segment / (segments - 1);
+          const rgb = from.map((channel, channelIndex) => Math.round(channel + (to[channelIndex] - channel) * mix));
+          const color = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+          runtime.timerFill.rect(runtime.timerX + x, runtime.timerY, width, 12 * scale)
+            .fill({ color, alpha: 0.95 });
+        }
         runtime.countdown.text = reveal > 0.05 ? "RÉPONSE" : String(count).padStart(2, "0");
         runtime.choiceCards.forEach((item, index) => {
           const delay = index * 0.1;
@@ -1061,6 +1175,8 @@
           item.card.alpha = (wrong ? 0.52 : 1) * local;
           item.card.position.set(item.pivotX, item.pivotY + (1 - local) * (runtime.variant === "scanner-reveal" ? 42 : 26) * scale);
           item.card.scale.set(0.96 + local * 0.04);
+          item.cardShadow.clear().roundRect(item.x, item.y + 9 * scale, item.width, item.height, 24 * scale)
+            .fill({ color: "#000000", alpha: 0.28 });
           drawQuizCard(item.cardBackground, item.x, item.y, item.width, item.height,
             correct ? { color: "#48d597", alpha: 0.11 } : wrong ? { color: "#ff6f68", alpha: 0.04 } : "#101d2f",
             correct ? "#48d597" : wrong ? "#ff6f68" : "#f7fbff", correct ? 2.5 * scale : 2 * scale, 24 * scale);
@@ -1075,6 +1191,8 @@
         runtime.answerCard.visible = revealShown;
         runtime.answerCard.alpha = bottomVisible * (revealShown ? Math.max(reveal, explanationIn) : 0);
         runtime.answerCard.y = (1 - bottomVisible) * 24 * scale;
+        runtime.answerGlow.clear().roundRect(sx(68), bottomCardY - 8 * scale, 944 * scale, bottomCardHeight + 16 * scale, 34 * scale)
+          .stroke({ color: "#48d597", width: 14 * scale, alpha: 0.42 });
         runtime.explanation.scale.set(0.97 + answerSpring * 0.03);
         runtime.cta.alpha = Math.max(ctaIn, reveal);
         runtime.ctaFill.clear().roundRect(runtime.ctaX, runtime.ctaY, runtime.ctaWidth * frame / Math.max(1, timing.frameCount - 1), 7 * scale, 4 * scale).fill(runtime.clip.accentColor);
@@ -1443,6 +1561,10 @@
             try {
               stage.removeChild(loaded.sprite);
               loaded.sprite.destroy({ texture: false, textureSource: false });
+              if (loaded.backgroundSprite) {
+                stage.removeChild(loaded.backgroundSprite);
+                loaded.backgroundSprite.destroy({ texture: false, textureSource: false });
+              }
             } catch {}
           }
           const pendingReleases = Math.max(0,
@@ -1479,7 +1601,7 @@
           sprite.visible = false;
           sprite.zIndex = trackLayerZ(clip.trackIndex, 1);
           stage.addChild(sprite);
-          return { sprite, texture };
+          return { sprite, backgroundSprite: null, texture };
         });
         record.promise = promise.catch((error) => {
           if (imageSprites.get(clip.id) === currentRecord) {
@@ -1499,8 +1621,26 @@
       }
       const loaded = await record.promise;
       record.sprite = loaded.sprite;
+      if (composition.canvasBackgroundModes[clip.id] === "blur" && !loaded.backgroundSprite) {
+        const backgroundSprite = new PIXI.Sprite(loaded.texture);
+        backgroundSprite.anchor.set(0.5, 0.5);
+        backgroundSprite.visible = false;
+        backgroundSprite.alpha = 0.6;
+        backgroundSprite.zIndex = trackLayerZ(clip.trackIndex, 0);
+        const blur = new PIXI.BlurFilter({ strength: 20, quality: 2, kernelSize: 5 });
+        const brightness = new PIXI.ColorMatrixFilter();
+        brightness.brightness(0.7, false);
+        backgroundSprite.filters = [blur, brightness];
+        stage.addChild(backgroundSprite);
+        loaded.backgroundSprite = backgroundSprite;
+      }
+      record.backgroundSprite = loaded.backgroundSprite;
       loaded.sprite.zIndex = trackLayerZ(clip.trackIndex, 1);
-      containImage(loaded.sprite, loaded.texture);
+      fitImage(loaded.sprite, loaded.texture, clip.id);
+      if (loaded.backgroundSprite) {
+        loaded.backgroundSprite.zIndex = trackLayerZ(clip.trackIndex, 0);
+        fitImage(loaded.backgroundSprite, loaded.texture, clip.id, true);
+      }
       return loaded;
     }
 
@@ -1514,9 +1654,13 @@
       const loaded = await Promise.all(clips.map((clip) => loadImage(clip)));
       if (composition !== currentComposition || disposed) return;
       for (let index = 0; index < loaded.length; index += 1) {
-        const { sprite } = loaded[index];
+        const { sprite, backgroundSprite } = loaded[index];
         const clip = clips[index];
         sprite.visible = true;
+        if (backgroundSprite) {
+          backgroundSprite.visible = currentComposition.canvasBackgroundModes[clip.id] === "blur";
+          backgroundSprite.alpha = 0.6;
+        }
         applyClipEffects(PIXI, sprite, clip, currentComposition);
         const base = sprite.__tcBaseTransform || { scaleX: 1, scaleY: 1 };
         applyAnimatedTransform(
@@ -1563,6 +1707,7 @@
       for (const runtime of videoRuntimes.values()) {
         runtime.video.pause();
         if (runtime.sprite) runtime.sprite.visible = false;
+        if (runtime.backgroundSprite) runtime.backgroundSprite.visible = false;
       }
       clearImages(new Set(composition.imageClips
         .filter((clip) => clip.visible !== false
@@ -1580,7 +1725,9 @@
       clearText();
       clearQuizRuntimes();
       textSprites = composition.textClips.map(buildTextRuntime);
-      quizRuntimes = composition.quizClips.map(buildQuizRuntime).filter(Boolean);
+      quizRuntimes = composition.quizClips.flatMap((clip) => composition.canvasBackgroundModes[clip.id] === "blur"
+        ? [buildQuizRuntime(clip, true), buildQuizRuntime(clip)]
+        : [buildQuizRuntime(clip)]).filter(Boolean);
     }
 
     async function loadVideo(clip) {
@@ -1595,7 +1742,10 @@
         runtime = createVideoRuntime(clip);
         videoRuntimes.set(clip.id, runtime);
       }
-      if (runtime.texture) return runtime;
+      if (runtime.texture) {
+        fitVideo(runtime);
+        return runtime;
+      }
       if (!runtime.loadPromise) {
         const ready = runtime.video.readyState >= HTMLMediaElement.HAVE_METADATA
           ? Promise.resolve()
@@ -1704,12 +1854,16 @@
         const runtime = videoRuntimes.get(clip.id);
         if (!runtime?.sprite) continue;
         runtime.sprite.visible = clip.visible !== false;
-        runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 0);
+        runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 1);
         updateVideoTransform(runtime, clip, timeUs);
+        if (runtime.backgroundSprite) {
+          runtime.backgroundSprite.zIndex = trackLayerZ(clip.trackIndex, 0);
+        }
         if (runtime.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
           runtime.texture.source.update();
         }
       }
+      updateCanvasColorBackgrounds(timeUs);
       stage.sortChildren();
       creativeMotion?.update(timeUs);
       app.renderer.render(stage);
@@ -1838,7 +1992,10 @@
         fitVideo(runtime);
         if (runtime.sprite) {
           runtime.sprite.visible = clip.visible !== false;
-          runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 0);
+          runtime.sprite.zIndex = trackLayerZ(clip.trackIndex, 1);
+        }
+        if (runtime.backgroundSprite) {
+          runtime.backgroundSprite.zIndex = trackLayerZ(clip.trackIndex, 0);
         }
       }
       await updateImages(lastTimeUs);
@@ -1846,6 +2003,7 @@
       for (const { clip, runtime } of loaded) updateVideoTransform(runtime, clip, lastTimeUs);
       updateText(lastTimeUs);
       updateQuizzes(lastTimeUs);
+      updateCanvasColorBackgrounds(lastTimeUs);
       creativeMotion?.update(lastTimeUs);
       stage.sortChildren();
       app.renderer.render(stage);

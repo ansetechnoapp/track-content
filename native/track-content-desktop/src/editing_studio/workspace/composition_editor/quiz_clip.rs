@@ -43,33 +43,46 @@ impl CompositionEditorState {
 
         let [minimum_duration, maximum_duration] = manifest.duration_seconds_range;
         let duration_seconds = duration_seconds.clamp(minimum_duration, maximum_duration);
-        let Some((snapped_start_us, duration_us)) =
-            self.preview_quiz_template_drop(
-                template_id,
-                target_track_id,
-                requested_start_us,
-                duration_seconds,
-            )
+        let Some(track_id) = target_track_id
+            .map(str::to_owned)
+            .or_else(|| self.selected_track_id.clone())
+            .filter(|track_id| candidate.track_index(track_id).is_some())
+            .or_else(|| {
+                candidate.tracks.iter()
+                    .find(|track| !track.locked)
+                    .map(|track| track.track_id.clone())
+            })
         else {
+            self.error = Some("Aucune piste déverrouillée ne peut accueillir le clip Quiz.".into());
+            return false;
+        };
+        if candidate.track_is_locked(&track_id) {
+            self.error = Some("La piste de destination est verrouillée.".into());
+            return false;
+        }
+        let Some((snapped_start_us, duration_us)) = self.preview_quiz_template_drop(
+            template_id,
+            Some(&track_id),
+            requested_start_us,
+            duration_seconds,
+        ) else {
             self.error =
                 Some("Aucun intervalle libre ne peut accueillir ce quiz à cette position.".into());
             return false;
         };
-        let mut parameters = serde_json::Map::new();
-        parameters.insert("durationSeconds".into(), serde_json::json!(duration_us / 1_000_000));
-        let instance = match crate::editing_studio::apply_template(
-            &mut candidate,
-            template_id,
+        let mut draft = crate::quiz_video::Draft::for_country("ghana");
+        draft.set_template("africa-flags-scanner");
+        draft.duration_seconds = (duration_us / 1_000_000) as u32;
+        let mut quiz = QuizClip::from_draft(
+            uuid::Uuid::new_v4().to_string(),
+            track_id.clone(),
             snapped_start_us,
-            &parameters,
-            None,
-        ) {
-            Ok(instance) => instance,
-            Err(error) => {
-                self.error = Some(error);
-                return false;
-            }
-        };
+            draft,
+        );
+        quiz.background_color = "#0b2030".into();
+        quiz.accent_color = "#65e6cf".into();
+        quiz.secondary_color = "#ffd166".into();
+        candidate.quiz_clips.push(quiz.clone());
         if let Err(error) = candidate.validate() {
             self.error = Some(error);
             return false;
@@ -77,18 +90,13 @@ impl CompositionEditorState {
 
         self.snapshot_undo();
         self.active = Some(candidate);
-        let selected_clip_id = instance.master_clip_id.clone();
-        self.selected_track_id = self.active.as_ref().and_then(|composition| {
-            composition
-                .clip_timing_on_track(&selected_clip_id)
-                .map(|(_, _, track_id)| track_id.to_owned())
-        });
-        self.selected_clip_id = Some(selected_clip_id.clone());
+        self.selected_track_id = Some(track_id);
+        self.selected_clip_id = Some(quiz.clip_id.clone());
         self.selected_clip_ids.clear();
-        self.selected_clip_ids.insert(selected_clip_id);
+        self.selected_clip_ids.insert(quiz.clip_id);
         self.set_playhead_us(snapped_start_us);
         self.mark_changed();
-        self.notice = Some("Gabarit Quiz ajouté en calques natifs à la position du dépôt.".into());
+        self.notice = Some("Quiz Scanner ajouté comme clip unique et modifiable.".into());
         true
     }
 
@@ -1102,7 +1110,7 @@ mod tests {
         unsupported.height = 1080;
         unsupported.aspect_ratio = None;
         editor.active = Some(unsupported);
-        assert!(!editor.drop_quiz_template_on_track("quiz-mosaic", None, 0, 99,));
+        assert!(!editor.drop_quiz_template_on_track("quiz-scanner-dynamic", None, 0, 99,));
         assert_eq!(editor.active.as_ref().unwrap().tracks.len(), 1);
         assert_eq!(editor.active.as_ref().unwrap().quiz_clips.len(), 0);
         assert!(editor.error.as_deref().unwrap().contains("9:16 ou 16:9"));
@@ -1111,85 +1119,58 @@ mod tests {
         landscape.set_aspect_ratio(crate::editing_studio::CompositionAspectRatio::Landscape16x9);
         editor.active = Some(landscape);
         editor.error = None;
-        assert!(editor.drop_quiz_template_on_track("quiz-mosaic", None, 0, 9,));
-        assert_eq!(editor.active.as_ref().unwrap().quiz_clips.len(), 0);
-        assert_eq!(editor.active.as_ref().unwrap().template_instances.len(), 1);
-        assert_eq!(editor.active.as_ref().unwrap().template_instances[0].template_id, "quiz-mosaic");
+        assert!(editor.drop_quiz_template_on_track("quiz-scanner-dynamic", None, 0, 9,));
+        assert_eq!(editor.active.as_ref().unwrap().quiz_clips.len(), 1);
+        assert!(editor.active.as_ref().unwrap().template_instances.is_empty());
+        assert_eq!(editor.active.as_ref().unwrap().quiz_clips[0].duration_us, 9_000_000);
         assert!(editor.active.as_ref().unwrap().validate().is_ok());
 
         editor.active = Some(portrait_composition());
         editor.error = None;
-        assert!(editor.drop_quiz_template_on_track("quiz-mosaic", None, 0, 99,));
+        assert!(editor.drop_quiz_template_on_track("quiz-scanner-dynamic", None, 0, 99,));
         let composition = editor.active.as_ref().unwrap();
-        assert!(composition.quiz_clips.is_empty());
-        assert_eq!(composition.template_instances[0].duration_us, 15_000_000);
-        assert!(!composition.text_clips.is_empty());
+        assert_eq!(composition.quiz_clips.len(), 1);
+        assert_eq!(composition.quiz_clips[0].duration_us, 15_000_000);
+        assert!(composition.text_clips.is_empty());
+        assert_eq!(composition.quiz_clips[0].background_color, "#0b2030");
+        assert_eq!(composition.quiz_clips[0].accent_color, "#65e6cf");
+        assert_eq!(composition.quiz_clips[0].secondary_color, "#ffd166");
         assert!(composition.validate().is_ok());
 
-        assert!(editor.drop_quiz_template_on_track("quiz-scoreboard", None, 20_000_000, 10,));
+        assert!(editor.drop_quiz_template_on_track("quiz-scanner-dynamic", None, 20_000_000, 10));
         let composition = editor.active.as_ref().unwrap();
-        assert_eq!(composition.template_instances.len(), 2);
-        assert_eq!(composition.template_instances[1].template_id, "quiz-scoreboard");
-        assert_eq!(composition.template_instances[1].duration_us, 10_000_000);
+        assert_eq!(composition.quiz_clips.len(), 2);
+        assert_eq!(composition.quiz_clips[1].duration_us, 10_000_000);
         assert!(composition.validate().is_ok());
     }
 
     #[test]
-    fn quiz_template_macro_updates_in_place_and_detaches_native_layers() {
+    fn quiz_scanner_stays_a_single_editable_clip_until_the_user_explodes_it() {
         let mut editor = CompositionEditorState::default();
         editor.active = Some(portrait_composition());
         assert!(editor.drop_quiz_template_on_track("quiz-scanner-dynamic", None, 0, 9));
 
-        let instance = editor.active.as_ref().unwrap().template_instances[0].clone();
-        let question_clip_id = instance.role_clip_ids["question_text"][0].clone();
-        let member_ids = instance.member_clip_ids.clone();
-        let hidden_track_id = instance.track_ids.values().next().unwrap().clone();
-        editor.active.as_mut().unwrap().tracks
-            .iter_mut()
-            .find(|track| track.track_id == hidden_track_id)
-            .unwrap()
-            .visible = false;
-        let parameters = serde_json::json!({
-            "question": "Quelle est la capitale du Bénin ?",
-            "durationSeconds": 12,
-            "clueFlag": "ghana"
-        });
-        assert!(editor.update_template_instance_parameters(
-            &instance.instance_id,
-            parameters.as_object().unwrap(),
-        ));
-
+        let mut clip = editor.active.as_ref().unwrap().quiz_clips[0].clone();
+        assert_eq!(clip.draft.template_id, "africa-flags-scanner");
+        clip.draft.question = "Quelle est la capitale du Bénin ?".into();
+        clip.draft.options = vec!["Porto-Novo".into(), "Lomé".into(), "Cotonou".into()];
+        clip.draft.correct_index = 0;
+        clip.draft.duration_seconds = 12;
+        clip.cta_text = "Commente ta réponse".into();
+        assert!(editor.update_quiz_clip(clip.clone(), "quiz-inspector:test"));
         let composition = editor.active.as_ref().unwrap();
-        let updated = &composition.template_instances[0];
-        assert_eq!(updated.instance_id, instance.instance_id);
-        assert_eq!(updated.member_clip_ids, member_ids);
-        assert_eq!(updated.duration_us, 12_000_000);
-        assert!(!composition.tracks.iter().find(|track| track.track_id == hidden_track_id).unwrap().visible);
-        assert_eq!(
-            composition.text_clips.iter().find(|clip| clip.clip_id == question_clip_id).unwrap().text,
-            "Quelle est la capitale du Bénin ?"
-        );
-        let clue_flag_id = &updated.role_clip_ids["clue_flag"][0];
-        assert_eq!(
-            composition
-                .text_clips
-                .iter()
-                .find(|clip| clip.clip_id == *clue_flag_id)
-                .unwrap()
-                .box_style
-                .as_ref()
-                .and_then(|style| style.procedural_flag_pattern.as_deref()),
-            Some("ghana")
-        );
-        let text_count = composition.text_clips.len();
+        assert_eq!(composition.quiz_clips[0].duration_us, 12_000_000);
+        assert_eq!(composition.quiz_clips[0].draft.question, "Quelle est la capitale du Bénin ?");
+        assert_eq!(composition.quiz_clips[0].cta_text, "Commente ta réponse");
+        assert!(composition.template_instances.is_empty());
+        assert!(composition.text_clips.is_empty());
         assert!(composition.validate().is_ok());
 
-        assert!(editor.detach_template_instance(&instance.instance_id));
-        let detached = editor.active.as_ref().unwrap();
-        assert!(detached.template_instances.is_empty());
-        assert_eq!(detached.text_clips.len(), text_count);
-        assert!(detached.linked_clip_group(&instance.master_clip_id).is_none());
-        assert!(detached.validate().is_ok());
+        assert!(editor.unpack_quiz_clip_to_layers(&clip.clip_id));
+        let unpacked = editor.active.as_ref().unwrap();
+        assert!(unpacked.quiz_clips.is_empty());
+        assert!(unpacked.text_clips.len() >= 12);
+        assert!(unpacked.validate().is_ok());
     }
 
     #[test]

@@ -60,7 +60,7 @@ pub use composition::CompositionSequence;
 #[allow(unused_imports)]
 pub use composition::{
     AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-    CompositionAssetKind, CompositionClipEffect, CompositionClipEffectKind,
+    CanvasBackgroundMode, CompositionAssetKind, CompositionClipEffect, CompositionClipEffectKind,
     CompositionRenderEngine, CompositionTrack, ImageClip, MAX_COMPOSITION_DURATION_US,
     MAX_COMPOSITION_TRACKS, MediaFitMode, QuizClip, TemplateInstanceMetadata, TextAlignment,
     TextClip, TextClipBoxStyle, TimelineMarker, VideoClip, VoiceoverCandidateStatus,
