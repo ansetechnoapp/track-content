@@ -1,13 +1,23 @@
-use std::{collections::VecDeque, sync::mpsc, thread};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+};
 
 use super::egui;
 use super::{ScriptVisualPreviewKey, ScriptVisualPreviewPixels, ScriptVisualsUiState, TEXT_MUTED};
 use crate::editing_studio::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin,
-    ScriptVisualRecommendationRole, VisualCandidateKind,
+    ScriptVisualRecommendationRole, VisualCandidateKind, Workspace as StudioWorkspace,
 };
 use egui::{Color32, TextureHandle};
 
+#[path = "gallery/remote_media.rs"]
+mod remote_media;
 #[path = "gallery/thumbnail_cache.rs"]
 mod thumbnail_cache;
 
@@ -44,6 +54,43 @@ struct PreviewJob {
     receiver: mpsc::Receiver<PreviewReply>,
 }
 
+struct RemotePreviewTask {
+    key: remote_media::RemoteThumbnailKey,
+    project_id: String,
+    generation: u64,
+}
+
+struct RemotePreviewReply {
+    key: remote_media::RemoteThumbnailKey,
+    project_id: String,
+    generation: u64,
+    result: Result<remote_media::PreviewResult, String>,
+}
+
+struct RemotePreviewJob {
+    key: remote_media::RemoteThumbnailKey,
+    project_id: String,
+    generation: u64,
+    receiver: mpsc::Receiver<RemotePreviewReply>,
+}
+
+struct RemoteDownloadReply {
+    candidate_id: String,
+    source_url: String,
+    project_id: String,
+    generation: u64,
+    result: Result<remote_media::DownloadedMedia, String>,
+}
+
+struct RemoteDownloadJob {
+    candidate_id: String,
+    source_url: String,
+    project_id: String,
+    generation: u64,
+    cancelled: Arc<AtomicBool>,
+    receiver: mpsc::Receiver<RemoteDownloadReply>,
+}
+
 pub(crate) struct GalleryState {
     filter: GalleryFilter,
     search: String,
@@ -52,6 +99,13 @@ pub(crate) struct GalleryState {
     queue: VecDeque<PreviewTask>,
     jobs: Vec<PreviewJob>,
     errors: Vec<(ScriptVisualPreviewKey, u64, String)>,
+    remote_thumbnails: LruCache<remote_media::RemoteThumbnailKey, TextureHandle>,
+    remote_queue: VecDeque<RemotePreviewTask>,
+    remote_jobs: Vec<RemotePreviewJob>,
+    remote_errors: Vec<(remote_media::RemoteThumbnailKey, u64, String)>,
+    remote_info: HashMap<remote_media::RemoteThumbnailKey, remote_media::RemoteSourceInfo>,
+    download_jobs: Vec<RemoteDownloadJob>,
+    download_errors: Vec<(String, String, u64, String)>,
 }
 
 impl Default for GalleryState {
@@ -64,6 +118,13 @@ impl Default for GalleryState {
             queue: VecDeque::new(),
             jobs: Vec::new(),
             errors: Vec::new(),
+            remote_thumbnails: LruCache::default(),
+            remote_queue: VecDeque::new(),
+            remote_jobs: Vec::new(),
+            remote_errors: Vec::new(),
+            remote_info: HashMap::new(),
+            download_jobs: Vec::new(),
+            download_errors: Vec::new(),
         }
     }
 }
@@ -71,6 +132,110 @@ impl Default for GalleryState {
 impl GalleryState {
     pub(super) fn thumbnail(&mut self, key: &ScriptVisualPreviewKey) -> Option<TextureHandle> {
         self.thumbnails.get(key)
+    }
+
+    fn remote_thumbnail(
+        &mut self,
+        key: &remote_media::RemoteThumbnailKey,
+    ) -> Option<TextureHandle> {
+        self.remote_thumbnails.get(key)
+    }
+
+    fn queue_remote_preview(
+        &mut self,
+        key: remote_media::RemoteThumbnailKey,
+        project_id: &str,
+        generation: u64,
+    ) {
+        if self.remote_thumbnails.contains_key(&key)
+            || self.remote_queue.iter().any(|task| task.key == key)
+            || self.remote_jobs.iter().any(|job| job.key == key)
+            || self
+                .remote_errors
+                .iter()
+                .any(|(stored, failed_generation, _)| {
+                    stored == &key && *failed_generation == generation
+                })
+        {
+            return;
+        }
+        self.remote_errors.retain(|(stored, failed_generation, _)| {
+            stored != &key || *failed_generation == generation
+        });
+        self.remote_queue.push_back(RemotePreviewTask {
+            key,
+            project_id: project_id.to_owned(),
+            generation,
+        });
+    }
+
+    fn retry_remote_preview(
+        &mut self,
+        key: remote_media::RemoteThumbnailKey,
+        project_id: &str,
+        generation: u64,
+    ) {
+        self.remote_errors.retain(|(stored, failed_generation, _)| {
+            stored != &key || *failed_generation != generation
+        });
+        self.queue_remote_preview(key, project_id, generation);
+    }
+
+    fn remote_info(
+        &self,
+        key: &remote_media::RemoteThumbnailKey,
+    ) -> Option<&remote_media::RemoteSourceInfo> {
+        self.remote_info.get(key)
+    }
+
+    fn remote_is_pending(&self, key: &remote_media::RemoteThumbnailKey) -> bool {
+        self.remote_queue.iter().any(|task| &task.key == key)
+            || self.remote_jobs.iter().any(|job| &job.key == key)
+    }
+
+    fn remote_error_for(
+        &self,
+        key: &remote_media::RemoteThumbnailKey,
+        generation: u64,
+    ) -> Option<&str> {
+        self.remote_errors
+            .iter()
+            .find(|(stored, failed_generation, _)| {
+                stored == key && *failed_generation == generation
+            })
+            .map(|(_, _, error)| error.as_str())
+    }
+
+    pub(super) fn is_downloading(&self) -> bool {
+        !self.download_jobs.is_empty()
+    }
+
+    pub(super) fn cancel_downloads(&self) {
+        for job in &self.download_jobs {
+            job.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    fn download_in_progress(&self, candidate_id: &str) -> bool {
+        self.download_jobs
+            .iter()
+            .any(|job| job.candidate_id == candidate_id)
+    }
+
+    fn download_error_for(
+        &self,
+        candidate_id: &str,
+        source_url: &str,
+        generation: u64,
+    ) -> Option<&str> {
+        self.download_errors
+            .iter()
+            .find(|(stored_id, stored_url, stored_generation, _)| {
+                stored_id == candidate_id
+                    && stored_url == source_url
+                    && *stored_generation == generation
+            })
+            .map(|(_, _, _, error)| error.as_str())
     }
 
     pub(super) fn queue_preview(
@@ -101,19 +266,52 @@ impl GalleryState {
     }
 
     fn start_jobs(&mut self) {
-        while self.jobs.len() < PREVIEW_WORKERS {
-            let Some(task) = self.queue.pop_front() else {
+        while self.jobs.len() + self.remote_jobs.len() < PREVIEW_WORKERS {
+            if let Some(task) = self.queue.pop_front() {
+                let (tx, receiver) = mpsc::channel();
+                let worker_key = task.key.clone();
+                let worker_project_id = task.project_id.clone();
+                let worker_generation = task.generation;
+                let spawn = thread::Builder::new()
+                    .name("studio-script-visuals-gallery-thumbnail".into())
+                    .spawn(move || {
+                        let result = super::decode_candidate_preview(&worker_key, task.kind);
+                        let _ = tx.send(PreviewReply {
+                            key: worker_key,
+                            project_id: worker_project_id,
+                            generation: worker_generation,
+                            result,
+                        });
+                    });
+                if let Err(error) = spawn {
+                    self.errors.push((
+                        task.key,
+                        task.generation,
+                        format!("Impossible de préparer la vignette : {error}"),
+                    ));
+                    continue;
+                }
+                self.jobs.push(PreviewJob {
+                    key: task.key,
+                    project_id: task.project_id,
+                    generation: task.generation,
+                    receiver,
+                });
+                continue;
+            }
+            let Some(task) = self.remote_queue.pop_front() else {
                 break;
             };
             let (tx, receiver) = mpsc::channel();
             let worker_key = task.key.clone();
             let worker_project_id = task.project_id.clone();
             let worker_generation = task.generation;
+            let source_url = task.key.source_url.clone();
             let spawn = thread::Builder::new()
-                .name("studio-script-visuals-gallery-thumbnail".into())
+                .name("studio-script-visuals-remote-thumbnail".into())
                 .spawn(move || {
-                    let result = super::decode_candidate_preview(&worker_key, task.kind);
-                    let _ = tx.send(PreviewReply {
+                    let result = remote_media::load_preview(&source_url);
+                    let _ = tx.send(RemotePreviewReply {
                         key: worker_key,
                         project_id: worker_project_id,
                         generation: worker_generation,
@@ -121,14 +319,14 @@ impl GalleryState {
                     });
                 });
             if let Err(error) = spawn {
-                self.errors.push((
+                self.remote_errors.push((
                     task.key,
                     task.generation,
-                    format!("Impossible de préparer la vignette : {error}"),
+                    format!("Impossible de lancer le worker de vignette : {error}"),
                 ));
                 continue;
             }
-            self.jobs.push(PreviewJob {
+            self.remote_jobs.push(RemotePreviewJob {
                 key: task.key,
                 project_id: task.project_id,
                 generation: task.generation,
@@ -175,9 +373,179 @@ impl GalleryState {
             }
         }
         self.jobs = remaining;
-        if !self.jobs.is_empty() || !self.queue.is_empty() {
+        let mut remote_remaining = Vec::with_capacity(self.remote_jobs.len());
+        for job in self.remote_jobs.drain(..) {
+            match job.receiver.try_recv() {
+                Ok(reply)
+                    if reply.project_id == project_id
+                        && reply.generation == generation
+                        && reply.key == job.key
+                        && job.project_id == project_id
+                        && job.generation == generation =>
+                {
+                    match reply.result {
+                        Ok(result) => {
+                            let remote_info = result.info;
+                            self.remote_info.insert(reply.key.clone(), remote_info);
+                            match result.preview {
+                                Ok(pixels) => {
+                                    let rgba_bytes = pixels.rgba.len();
+                                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                                        [pixels.width, pixels.height],
+                                        &pixels.rgba,
+                                    );
+                                    let texture = ctx.load_texture(
+                                        format!("script-visual-remote-{}", reply.key.candidate_id),
+                                        image,
+                                        egui::TextureOptions::LINEAR,
+                                    );
+                                    self.remote_thumbnails
+                                        .insert(reply.key, texture, rgba_bytes);
+                                }
+                                Err(error) => {
+                                    self.remote_errors
+                                        .push((reply.key, reply.generation, error))
+                                }
+                            }
+                        }
+                        Err(error) => self
+                            .remote_errors
+                            .push((reply.key, reply.generation, error)),
+                    }
+                }
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Empty) => remote_remaining.push(job),
+                Err(mpsc::TryRecvError::Disconnected) => self.remote_errors.push((
+                    job.key,
+                    job.generation,
+                    "La préparation de la vignette distante s’est arrêtée sans résultat.".into(),
+                )),
+            }
+        }
+        self.remote_jobs = remote_remaining;
+        if !self.jobs.is_empty()
+            || !self.queue.is_empty()
+            || !self.remote_jobs.is_empty()
+            || !self.remote_queue.is_empty()
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+    }
+
+    fn poll_download_jobs(
+        &mut self,
+        project_id: &str,
+        ctx: &egui::Context,
+    ) -> Vec<RemoteDownloadReply> {
+        let mut replies = Vec::new();
+        let mut remaining = Vec::with_capacity(self.download_jobs.len());
+        for job in self.download_jobs.drain(..) {
+            match job.receiver.try_recv() {
+                Ok(reply)
+                    if reply.project_id == project_id
+                        && reply.generation == job.generation
+                        && reply.candidate_id == job.candidate_id
+                        && reply.source_url == job.source_url
+                        && job.project_id == project_id =>
+                {
+                    if !job.cancelled.load(Ordering::Acquire) {
+                        replies.push(reply);
+                    } else if let Ok(media) = reply.result {
+                        Self::cleanup_discarded_download(reply.project_id, media);
+                    }
+                }
+                Ok(reply) => {
+                    if let Ok(media) = reply.result {
+                        Self::cleanup_discarded_download(reply.project_id, media);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => remaining.push(job),
+                Err(mpsc::TryRecvError::Disconnected) => self.download_errors.push((
+                    job.candidate_id,
+                    job.source_url,
+                    job.generation,
+                    "Le téléchargement s’est arrêté sans résultat.".into(),
+                )),
+            }
+        }
+        self.download_jobs = remaining;
+        if !self.download_jobs.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        replies
+    }
+
+    fn cleanup_discarded_download(project_id: String, media: remote_media::DownloadedMedia) {
+        let fallback_project_id = project_id.clone();
+        let fallback_media = media.clone();
+        if thread::Builder::new()
+            .name("studio-script-visuals-discarded-media-cleanup".into())
+            .spawn(move || remote_media::remove_unreferenced_media(&project_id, &media))
+            .is_err()
+        {
+            remote_media::remove_unreferenced_media(&fallback_project_id, &fallback_media);
+        }
+    }
+
+    fn start_download(
+        &mut self,
+        project_id: &str,
+        generation: u64,
+        candidate: ScriptVisualCandidate,
+        info: remote_media::RemoteSourceInfo,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        if self.is_downloading() {
+            return Err("Un téléchargement de média est déjà en cours.".into());
+        }
+        if !remote_media::can_download_media(&candidate.source_url, &info) {
+            return Err("La source média complète ou son type déclaré n’est pas vérifié; seul l’aperçu reste disponible.".into());
+        }
+        self.download_errors
+            .retain(|(candidate_id, source_url, _, _)| {
+                candidate_id != &candidate.candidate_id || source_url != &candidate.source_url
+            });
+        let (tx, receiver) = mpsc::channel();
+        let worker_project_id = project_id.to_owned();
+        let worker_candidate = candidate.clone();
+        let worker_info = info.clone();
+        let job_candidate_id = candidate.candidate_id.clone();
+        let job_source_url = candidate.source_url.clone();
+        let worker_candidate_id = job_candidate_id.clone();
+        let worker_source_url = job_source_url.clone();
+        let worker_generation = generation;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        let spawn = thread::Builder::new()
+            .name("studio-script-visuals-full-media-download".into())
+            .spawn(move || {
+                let result = remote_media::download_full_media(
+                    &worker_project_id,
+                    &worker_candidate,
+                    &worker_info,
+                    &worker_cancelled,
+                );
+                let _ = tx.send(RemoteDownloadReply {
+                    candidate_id: worker_candidate_id,
+                    source_url: worker_source_url,
+                    project_id: worker_project_id,
+                    generation: worker_generation,
+                    result,
+                });
+            });
+        if let Err(error) = spawn {
+            return Err(format!("Impossible de lancer le téléchargement : {error}"));
+        }
+        self.download_jobs.push(RemoteDownloadJob {
+            candidate_id: job_candidate_id,
+            source_url: job_source_url,
+            project_id: project_id.to_owned(),
+            generation,
+            cancelled,
+            receiver,
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        Ok(())
     }
 
     fn error_for(&self, key: &ScriptVisualPreviewKey, generation: u64) -> Option<&str> {
@@ -194,6 +562,7 @@ pub(super) fn render(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
     document: &mut ScriptVisualDocument,
+    workspace: &mut StudioWorkspace,
     project_id: &str,
     ctx: &egui::Context,
 ) {
@@ -274,9 +643,11 @@ pub(super) fn render(
                             ui,
                             state,
                             document,
+                            workspace,
                             candidate,
                             project_id,
                             generation,
+                            ctx,
                             card_width,
                             preview_aspect_ratio,
                         );
@@ -288,6 +659,78 @@ pub(super) fn render(
                 });
         });
     state.gallery.start_jobs();
+}
+
+pub(super) fn poll_downloads(
+    project_id: &str,
+    state: &mut ScriptVisualsUiState,
+    ctx: &egui::Context,
+) {
+    let Some(mut document) = state.document.take() else {
+        return;
+    };
+    let generation = state
+        .external_revision_generation
+        .wrapping_add(state.candidate_import_generation);
+    for reply in state.gallery.poll_download_jobs(project_id, ctx) {
+        match reply.result {
+            Ok(media) => {
+                let matched_index = document.candidates.iter().position(|candidate| {
+                    candidate.candidate_id == reply.candidate_id
+                        && candidate.source_url == reply.source_url
+                        && candidate.media_path.is_empty()
+                });
+                if let Some(index) = matched_index {
+                    let candidate = &mut document.candidates[index];
+                    candidate.kind = media.kind;
+                    candidate.media_path = media.path;
+                    candidate.media_sha256 = media.sha256;
+                    candidate.media_duration_us = media.duration_us;
+                    candidate.media_width = media.width;
+                    candidate.media_height = media.height;
+                    candidate.media_fps_num = media.fps_num;
+                    candidate.media_fps_den = media.fps_den.max(1);
+                    candidate.provider =
+                        format!("{} · fichier complet local", media.provider_label);
+                    state.notice = Some(
+                        "Média complet téléchargé et validé dans le hub du projet. Vérifie ses droits et son crédit avant transfert.".into(),
+                    );
+                    super::mark_dirty(state);
+                } else if !document
+                    .candidates
+                    .iter()
+                    .any(|candidate| candidate.media_path == media.path)
+                {
+                    let cleanup_project_id = reply.project_id.clone();
+                    if let Err(error) = thread::Builder::new()
+                        .name("studio-script-visuals-orphan-cleanup".into())
+                        .spawn(move || {
+                            remote_media::remove_unreferenced_media(&cleanup_project_id, &media);
+                        })
+                    {
+                        state.notice = Some(format!(
+                            "Le projet a changé avant l’enregistrement. Le nettoyage du média téléchargé n’a pas pu démarrer : {error}"
+                        ));
+                    }
+                }
+                state
+                    .gallery
+                    .download_errors
+                    .retain(|(candidate_id, source_url, _, _)| {
+                        candidate_id != &reply.candidate_id || source_url != &reply.source_url
+                    });
+            }
+            Err(error) => {
+                state.gallery.download_errors.push((
+                    reply.candidate_id,
+                    reply.source_url,
+                    generation,
+                    error,
+                ));
+            }
+        }
+    }
+    state.document = Some(document);
 }
 
 fn render_gallery_filters(
@@ -382,7 +825,7 @@ fn render_import_tile(
         );
         ui.label(
             egui::RichText::new(
-                "Les URL restent des références; aucun média ni page n’est téléchargé.",
+                "Wikimedia, Pexels et Pixabay : aperçu local; le média complet reste séparé.",
             )
             .small()
             .color(TEXT_MUTED),
@@ -462,15 +905,17 @@ fn render_card(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
     document: &mut ScriptVisualDocument,
+    workspace: &mut StudioWorkspace,
     candidate: &ScriptVisualCandidate,
     project_id: &str,
     generation: u64,
+    ctx: &egui::Context,
     width: f32,
     preview_aspect_ratio: f32,
 ) {
     let image_height = preview_frame_height(width - 8.0, preview_aspect_ratio);
     let image_bottom = 4.0 + image_height;
-    let height = image_bottom + 74.0;
+    let height = image_bottom + 120.0;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
     let selected = state.selected_candidate_id.as_deref() == Some(candidate.candidate_id.as_str());
@@ -498,7 +943,7 @@ fn render_card(
         egui::StrokeKind::Inside,
     );
     let key = preview_key(candidate);
-    let preview = if candidate.kind == VisualCandidateKind::Image
+    let local_preview = if candidate.kind == VisualCandidateKind::Image
         || candidate.kind == VisualCandidateKind::Video
     {
         let cached = state.gallery.thumbnail(&key);
@@ -511,12 +956,65 @@ fn render_card(
     } else {
         None
     };
+    let remote_key = remote_media::RemoteThumbnailKey::for_candidate(candidate);
+    let remote_reference = candidate.media_path.is_empty()
+        && matches!(
+            candidate.kind,
+            VisualCandidateKind::Reference | VisualCandidateKind::Idea
+        )
+        && remote_media::can_inspect_reference(&candidate.source_url);
+    let empty_reference = candidate.media_path.is_empty()
+        && candidate.source_url.trim().is_empty()
+        && matches!(
+            candidate.kind,
+            VisualCandidateKind::Reference | VisualCandidateKind::Idea
+        );
+    let external_reference = candidate.media_path.is_empty()
+        && !candidate.source_url.trim().is_empty()
+        && matches!(
+            candidate.kind,
+            VisualCandidateKind::Reference | VisualCandidateKind::Idea
+        );
+    if remote_reference && ui.is_rect_visible(rect) {
+        state
+            .gallery
+            .queue_remote_preview(remote_key.clone(), project_id, generation);
+    }
+    let remote_preview = if remote_reference {
+        state.gallery.remote_thumbnail(&remote_key)
+    } else {
+        None
+    };
+    let remote_preview_pending = remote_reference
+        && state.gallery.remote_is_pending(&remote_key)
+        && remote_preview.is_none();
+    let preview = local_preview.or(remote_preview);
+    let remote_info = remote_reference
+        .then(|| state.gallery.remote_info(&remote_key))
+        .flatten()
+        .cloned();
+    let download_error = state
+        .gallery
+        .download_error_for(&candidate.candidate_id, &candidate.source_url, generation)
+        .map(str::to_owned);
+    let remote_error = remote_reference
+        .then(|| state.gallery.remote_error_for(&remote_key, generation))
+        .flatten()
+        .map(str::to_owned);
     let image_rect = egui::Rect::from_min_size(
         rect.min + egui::vec2(4.0, 4.0),
         egui::vec2(width - 8.0, image_height),
     );
-    painter.rect_filled(image_rect, 4.0, Color32::from_rgb(26, 31, 39));
-    if let Some(texture) = preview {
+    painter.rect_filled(
+        image_rect,
+        4.0,
+        if empty_reference || external_reference {
+            Color32::from_rgb(28, 43, 49)
+        } else {
+            Color32::from_rgb(26, 31, 39)
+        },
+    );
+    if let Some(texture) = preview.as_ref() {
         let texture_size = texture.size_vec2();
         let texture_rect = fit_rect_inside(image_rect, texture_size.x, texture_size.y);
         painter.image(
@@ -526,35 +1024,110 @@ fn render_card(
             Color32::WHITE,
         );
     } else {
-        let status = if candidate.media_path.is_empty() {
+        let status = if remote_reference {
+            if state
+                .gallery
+                .remote_error_for(&remote_key, generation)
+                .is_some()
+            {
+                "Vignette indisponible"
+            } else {
+                "En attente d’aperçu"
+            }
+        } else if empty_reference {
+            "Sans URL · sans aperçu"
+        } else if matches!(
+            candidate.kind,
+            VisualCandidateKind::Reference | VisualCandidateKind::Idea
+        ) {
+            "Aperçu non pris en charge"
+        } else if candidate.media_path.is_empty() {
             candidate.kind.label()
         } else if state.gallery.error_for(&key, generation).is_some() {
             "Vignette indisponible"
         } else {
             "Préparation de la vignette…"
         };
-        painter.text(
-            image_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            status,
-            egui::FontId::proportional(12.0),
-            TEXT_MUTED,
-        );
+        if empty_reference {
+            let marker = image_rect.center() - egui::vec2(0.0, 12.0);
+            painter.circle_stroke(
+                marker,
+                17.0,
+                egui::Stroke::new(1.5, Color32::from_rgb(46, 180, 197)),
+            );
+            painter.line_segment(
+                [marker - egui::vec2(7.0, 0.0), marker + egui::vec2(7.0, 0.0)],
+                egui::Stroke::new(1.5, Color32::from_rgb(46, 180, 197)),
+            );
+            painter.text(
+                marker + egui::vec2(0.0, 30.0),
+                egui::Align2::CENTER_CENTER,
+                "Aucune URL liée",
+                egui::FontId::proportional(10.0),
+                TEXT_MUTED,
+            );
+        } else if remote_preview_pending {
+            let spinner_rect = egui::Rect::from_center_size(
+                image_rect.center() - egui::vec2(0.0, 10.0),
+                egui::vec2(24.0, 24.0),
+            );
+            ui.put(spinner_rect, egui::Spinner::new().size(18.0));
+            painter.text(
+                image_rect.center() + egui::vec2(0.0, 18.0),
+                egui::Align2::CENTER_CENTER,
+                status,
+                egui::FontId::proportional(11.0),
+                TEXT_MUTED,
+            );
+        } else if external_reference && !remote_reference {
+            let marker = image_rect.center() - egui::vec2(0.0, 12.0);
+            painter.circle_stroke(
+                marker,
+                17.0,
+                egui::Stroke::new(1.5, Color32::from_rgb(46, 180, 197)),
+            );
+            painter.text(
+                marker,
+                egui::Align2::CENTER_CENTER,
+                "↗",
+                egui::FontId::proportional(18.0),
+                Color32::from_rgb(46, 180, 197),
+            );
+            painter.text(
+                marker + egui::vec2(0.0, 30.0),
+                egui::Align2::CENTER_CENTER,
+                status,
+                egui::FontId::proportional(10.0),
+                TEXT_MUTED,
+            );
+        } else {
+            painter.text(
+                image_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                status,
+                egui::FontId::proportional(12.0),
+                TEXT_MUTED,
+            );
+        }
     }
     painter.text(
         egui::pos2(rect.left() + 8.0, rect.top() + image_bottom + 11.0),
         egui::Align2::LEFT_CENTER,
-        &candidate.title,
+        truncate_for_card(&candidate.title, width - 16.0, 13.0),
         egui::FontId::proportional(13.0),
         Color32::WHITE,
     );
     painter.text(
         egui::pos2(rect.left() + 8.0, rect.top() + image_bottom + 34.0),
         egui::Align2::LEFT_CENTER,
-        format!(
-            "{} · {}",
-            origin_label(candidate.origin),
-            role_label(candidate.recommendation_role)
+        truncate_for_card(
+            &format!(
+                "{} · {}",
+                origin_label(candidate.origin),
+                role_label(candidate.recommendation_role)
+            ),
+            width - 16.0,
+            10.0,
         ),
         egui::FontId::proportional(10.0),
         origin_color(candidate.origin),
@@ -568,13 +1141,65 @@ fn render_card(
     painter.text(
         egui::pos2(rect.left() + 8.0, rect.top() + image_bottom + 55.0),
         egui::Align2::LEFT_CENTER,
-        format!("{} · {duration_text}", candidate.provider),
+        truncate_for_card(
+            &format!(
+                "{} · {duration_text}",
+                remote_info
+                    .as_ref()
+                    .map(|info| info.provider_label.as_str())
+                    .or_else(|| remote_media::provider_label(&candidate.source_url))
+                    .unwrap_or(candidate.provider.as_str())
+            ),
+            width - 16.0,
+            9.0,
+        ),
         egui::FontId::proportional(9.0),
         TEXT_MUTED,
     );
-    if let Some(error) = state.gallery.error_for(&key, generation) {
+    let status = if !candidate.media_path.is_empty() {
+        if state.gallery.error_for(&key, generation).is_some() {
+            "Média local · aperçu indisponible"
+        } else {
+            "Média local"
+        }
+    } else if !remote_reference {
+        if empty_reference {
+            "Aucune source URL"
+        } else {
+            "Référence web · aperçu indisponible"
+        }
+    } else if download_error.is_some() {
+        "Échec du téléchargement"
+    } else if remote_error.is_some() {
+        "Vignette indisponible"
+    } else if state.gallery.remote_is_pending(&remote_key) || remote_info.is_none() {
+        "En attente d’aperçu"
+    } else if remote_info.as_ref().is_some_and(|info| info.preview_cached) {
+        "Aperçu en cache local · média distant"
+    } else if preview.is_some() {
+        "Aperçu temporaire · média distant"
+    } else {
+        "Aperçu uniquement · média distant"
+    };
+    painter.text(
+        egui::pos2(rect.left() + 8.0, rect.top() + image_bottom + 76.0),
+        egui::Align2::LEFT_CENTER,
+        truncate_for_card(status, width - 16.0, 9.0),
+        egui::FontId::proportional(9.0),
+        if status.starts_with("Média local") {
+            Color32::from_rgb(66, 190, 132)
+        } else {
+            TEXT_MUTED
+        },
+    );
+    if let Some(error) = download_error
+        .as_deref()
+        .or(remote_error.as_deref())
+        .or_else(|| state.gallery.error_for(&key, generation))
+    {
         response.clone().on_hover_text(error);
     }
+    let mut child_clicked = false;
     if candidate.kind == VisualCandidateKind::Video
         && !candidate.media_path.is_empty()
         && response.hovered()
@@ -587,11 +1212,94 @@ fn render_card(
             .put(play_rect, egui::Button::new("▶ Aperçu rapide").small())
             .clicked()
         {
+            child_clicked = true;
             state.selected_candidate_id = Some(candidate.candidate_id.clone());
             super::candidate_video_preview::request_play(state);
         }
     }
-    if response.clicked() {
+    let button_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 8.0, rect.top() + image_bottom + 88.0),
+        egui::vec2((width - 16.0).max(80.0), 24.0),
+    );
+    let button = if !candidate.media_path.is_empty() {
+        None
+    } else if state.gallery.download_in_progress(&candidate.candidate_id) {
+        Some(("Téléchargement…", false, None))
+    } else if state.gallery.is_downloading() {
+        Some(("Téléchargement occupé", false, None))
+    } else if download_error.is_some() {
+        remote_info
+            .as_ref()
+            .filter(|info| remote_media::can_download_media(&candidate.source_url, info))
+            .map(|info| ("Réessayer", true, Some(info.clone())))
+    } else if remote_error.is_some()
+        && !remote_info
+            .as_ref()
+            .is_some_and(|info| remote_media::can_download_media(&candidate.source_url, info))
+    {
+        Some(("Réessayer l’aperçu", true, None))
+    } else if let Some(info) = remote_info.as_ref() {
+        if remote_media::can_download_media(&candidate.source_url, info) {
+            Some(("Télécharger localement", true, Some(info.clone())))
+        } else {
+            Some(("Aperçu uniquement", false, None))
+        }
+    } else if remote_reference {
+        Some(("Analyser la source…", false, None))
+    } else {
+        None
+    };
+    if let Some((label, enabled, info)) = button {
+        let button_response = ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.put(
+                    button_rect,
+                    egui::Button::new(label)
+                        .small()
+                        .min_size(button_rect.size()),
+                )
+            })
+            .inner;
+        if !enabled {
+            let disabled_reason = if state.gallery.download_in_progress(&candidate.candidate_id) {
+                "Téléchargement du média complet en cours."
+            } else if state.gallery.is_downloading() {
+                "Un autre média est en cours de téléchargement."
+            } else if remote_info
+                .as_ref()
+                .is_some_and(|info| !remote_media::can_download_media(&candidate.source_url, info))
+            {
+                "Cette page fournit un aperçu, sans URL média complète vérifiée."
+            } else {
+                "Attends la vérification de l’aperçu et de la source média."
+            };
+            button_response.clone().on_hover_text(disabled_reason);
+        }
+        if button_response.clicked() && enabled {
+            child_clicked = true;
+            if let Some(info) = info {
+                if let Err(error) = state.gallery.start_download(
+                    project_id,
+                    generation,
+                    candidate.clone(),
+                    info.clone(),
+                    ctx,
+                ) {
+                    state.gallery.download_errors.push((
+                        candidate.candidate_id.clone(),
+                        candidate.source_url.clone(),
+                        generation,
+                        error,
+                    ));
+                }
+            } else if remote_reference {
+                state
+                    .gallery
+                    .retry_remote_preview(remote_key.clone(), project_id, generation);
+            }
+        }
+    }
+    if response.clicked() && !child_clicked {
         state.selected_candidate_id = Some(candidate.candidate_id.clone());
         if let Some(placement) = document
             .placements
@@ -599,7 +1307,7 @@ fn render_card(
             .find(|placement| placement.candidate_id == candidate.candidate_id)
         {
             state.selected_placement_id = Some(placement.placement_id.clone());
-            state.timeline_playhead_us = placement.start_us;
+            super::timeline::seek_playhead(workspace, placement.start_us);
         }
     }
     if response.drag_started() {
@@ -650,6 +1358,22 @@ fn fit_rect_inside(frame: egui::Rect, source_width: f32, source_height: f32) -> 
     let scale = (frame.width() / source_width).min(frame.height() / source_height);
     let size = egui::vec2(source_width * scale, source_height * scale);
     egui::Rect::from_center_size(frame.center(), size)
+}
+
+fn truncate_for_card(text: &str, width: f32, font_size: f32) -> String {
+    let max_chars = ((width.max(1.0) / (font_size.max(1.0) * 0.56)).floor() as usize).max(4);
+    let mut characters = text.chars();
+    let prefix = characters.by_ref().take(max_chars).collect::<String>();
+    if characters.next().is_some() {
+        let mut truncated = prefix
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect::<String>();
+        truncated.push('…');
+        truncated
+    } else {
+        prefix
+    }
 }
 
 pub(super) fn preview_key(candidate: &ScriptVisualCandidate) -> ScriptVisualPreviewKey {

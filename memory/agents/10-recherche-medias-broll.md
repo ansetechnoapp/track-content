@@ -175,16 +175,26 @@ Le B-roll et les médias de recherche ne doivent jamais être traités comme un 
    - Avant de placer des médias sur la timeline de la composition ou dans le document Visuels, l'agent consigne une table de sélection vérifiée : `Timecode` | `Extrait narration` | `Actif proposé (titre, fournisseur, ID)` | `Type (B-roll, Motion, Flow, archive)` | `Justification de pertinence sémantique`.
    - L'arrêt à la première approximation fonctionnelle (ex. télécharger 5 images génériques pour meubler 15 minutes) constitue un échec de réalisation.
 
-## Livraison des propositions visuelles dans le Studio
+## Livraison des visuels et intégration dans le montage
 
-Quand une tâche d’Agent demande des médias liés à des passages de script et à des timecodes, **Studio de montage → Visuels** est la surface de livraison. Le document Visuels garde les candidats, leur provenance, leur justification, les durées suggérées, les liens aux passages et leurs placements proposés; le chat ne devient pas une seconde galerie.
+Le document **Studio de montage → Visuels** est un sas de catalogage et d'alignement éditorial; **ce n'est pas le livrable final d'une tâche d'illustration ou de réalisation vidéo**. L'utilisateur ne doit jamais être laissé devant une collection de fiches abstraites ou un écran sans lecture possible.
 
-1. Lire `native/track-content-desktop/docs/agent-first-cli.md` et le schéma fermé `native/track-content-desktop/schemas/script-visual-agent-import.v1.schema.json`. Utiliser `editing-studio script-visuals import <request.json>` avec le `project_id` canonique, la révision exacte du document Visuels et un UUID `request_id` neuf. Si le projet, le document ou sa révision n’est pas fourni par le contexte actif, ne pas deviner ni écrire dans un autre projet.
-2. Envoyer uniquement de nouveaux IDs et des ajouts liés au script courant. Chaque candidat Agent doit porter une justification éditoriale et le rôle `recommended` ou `alternative`; les passages, offsets Unicode et timecodes doivent être vérifiés. Les temps importés sont **estimés et à revoir**, et chaque placement créé reste **proposé** jusqu’à l’arbitrage humain.
-3. Les candidats importés ont `origin=agent`. L’Agent ne déclare pas la licence ni les droits d’usage à la place de l’utilisateur. Le nom du fournisseur, du créateur, la source observée, la licence et le crédit peuvent être renseignés lorsqu’ils sont vérifiés; l’utilisateur doit confirmer l’usage dans Visuels.
-4. Pour joindre une image ou une vidéo locale, le fichier doit déjà se trouver dans le dossier canonique du projet; l’import vérifie le chemin, le type, la taille et le SHA-256. Ne pas télécharger ou extraire une page source arbitraire pour satisfaire ce contrat. Pour les autres URL, enregistrer une référence de provenance sans prétendre qu’elle est un média local transférable.
-5. L’import est additif, borné, révisionnel et idempotent : un replay du même `request_id` et du même contenu reprend le reçu; le même ID avec un contenu différent échoue. L’Agent ne modifie ni le script ni la composition, n’approuve pas les placements et ne transfère rien vers Montage vidéo.
-6. Après un import réussi, le chat répond en une phrase de livraison, par exemple : « J’ai analysé le script et préparé 8 propositions visuelles calées sur la narration. Ouvre **Visuels** pour comparer les choix sur la timeline et les valider ou les ajuster. » Aucun inventaire de fichiers, de vignettes ou de liens de médias bruts ne suit ce résumé.
+1. **Obligation de fichiers locaux réels (Interdiction des fiches « Idée » ou « Référence » vides) :**
+   - Quand l’agent recherche des B-rolls ou des éléments pour réaliser/illustrer une vidéo, il a l'obligation de **télécharger les médias réels** dans le dossier canonique du projet (`medias/<folderId>/01_sources/images` ou `b-roll`).
+   - L'utilisation de `kind: "idea"` (simple intention textuelle) ou `kind: "reference"` (URL externe sans fichier local téléchargé) est formellement **interdite** pour conclure une tâche d'illustration. Seuls les types `image` et `video` disposant d'un fichier présent sur le disque (`media_path` et `media_sha256`) sont admissibles.
+   - Les métadonnées (créateur, fournisseur, licence vérifiée, source) doivent être obligatoirement renseignées dans le reçu et la fiche pour chaque média libre téléchargé.
+
+2. **Calage temporel et placements obligatoires (Fin des « 0 placements ») :**
+   - Chaque média retenu doit être immédiatement associé à ses passages de narration avec un minutage précis (`start_us`, `end_us`).
+   - L'agent ne doit jamais laisser un document avec `0 placements` : la timeline doit refléter la proposition ordonnée et calée sur la voix.
+
+3. **Intégration effective dans la Composition de « Montage vidéo » :**
+   - Dès lors que les médias sont téléchargés et minutés, l'agent doit les intégrer dans la `Composition` active du projet (sur les pistes vidéo/image de **Montage vidéo**).
+   - L'utilisateur doit pouvoir ouvrir l'onglet **Montage vidéo**, voir les plans posés sur la voix, et **appuyer sur Play / Espace pour regarder la vidéo avancer immédiatement**.
+
+4. **Vérification par rendu de contrôle (Aperçu vidéo obligatoire) :**
+   - L'agent doit obligatoirement générer un export de prévisualisation (MP4 240p ou 360p) couvrant au minimum le premier acte / les 2 à 3 premières minutes de la vidéo, conformément à [03 — CapCut et médias](./03-video-capcut-medias.md).
+   - La tâche ne peut être déclarée terminée qu'après vérification visuelle de cet export. Le message final à l'utilisateur doit indiquer : les plans trouvés, leur intégration dans Montage vidéo, et le fait que le rendu est immédiatement lisible dans le lecteur.
 
 ## Sites natif : contrat API
 

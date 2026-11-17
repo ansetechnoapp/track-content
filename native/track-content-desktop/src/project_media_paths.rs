@@ -66,6 +66,33 @@ impl ProjectMediaPaths {
         Ok(())
     }
 
+    /// Resolve this project's directory under the shared media hub without
+    /// creating it. The returned directory is canonical and cannot traverse
+    /// a symbolic link outside the hub.
+    pub(crate) fn canonical_project_directory(&self) -> Result<PathBuf, String> {
+        let canonical_root = canonical_root(&self.root, false)?;
+        let project_directory = canonical_root.join(&self.folder_id);
+        let metadata = fs::symlink_metadata(&project_directory).map_err(|error| {
+            format!(
+                "Dossier média du projet absent ou illisible ({}): {error}",
+                project_directory.display()
+            )
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(format!(
+                "Dossier média du projet non régulier ou lien symbolique interdit : {}",
+                project_directory.display()
+            ));
+        }
+        let canonical_directory = project_directory
+            .canonicalize()
+            .map_err(|error| format!("Dossier média du projet illisible : {error}"))?;
+        if !canonical_directory.starts_with(&canonical_root) {
+            return Err("Le dossier média du projet sort du hub partagé.".to_owned());
+        }
+        Ok(canonical_directory)
+    }
+
     pub(crate) fn ensure_category_directory(
         &self,
         category: ProjectMediaCategory,

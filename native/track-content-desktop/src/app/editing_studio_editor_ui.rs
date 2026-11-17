@@ -652,7 +652,7 @@ pub(super) fn render_editor_workspace(
                     .inner;
             }
             EditingStudioView::ScriptVisuals => {
-                super::editing_studio_script_visuals_ui::script_visuals_ui(
+                reader_rect = super::editing_studio_script_visuals_ui::script_visuals_ui(
                     ui,
                     ctx,
                     workspace,

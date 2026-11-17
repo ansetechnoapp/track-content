@@ -159,6 +159,7 @@ impl MotionCacheEntry {
                 &[
                     "tools/studio-hyperframes-composition-render.mjs",
                     "tools/hyperframes-native-runner.mjs",
+                    "tools/canonical-paths.mjs",
                     "tools/studio-hyperframes-scene.mjs",
                     "tools/studio-hyperframes-audio.mjs",
                     "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
@@ -170,6 +171,7 @@ impl MotionCacheEntry {
                     "tools/studio-composition-render.mjs",
                     "tools/studio-composition-render-browser.mjs",
                     "tools/studio-composition-render-client.js",
+                    "tools/canonical-paths.mjs",
                     "tools/studio-composition-render-page.html",
                     "tools/canvas-desktop-browser.mjs",
                     "tools/render-dimensions.mjs",

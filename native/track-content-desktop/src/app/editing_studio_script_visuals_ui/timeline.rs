@@ -1,7 +1,8 @@
 use super::egui;
 use crate::editing_studio::{
     ScriptVisualDocument, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
-    ScriptVisualRecommendationRole, VisualTimingBasis, snap_script_visual_time_to_frame,
+    ScriptVisualRecommendationRole, VisualTimingBasis, Workspace as StudioWorkspace,
+    snap_script_visual_time_to_frame,
 };
 
 use super::super::app_state::{ScriptVisualTimelineDragMode, ScriptVisualTimelineDragState};
@@ -18,8 +19,10 @@ pub(super) fn render(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
     document: &mut ScriptVisualDocument,
+    workspace: &mut StudioWorkspace,
     ctx: &egui::Context,
-) {
+) -> Option<egui::Rect> {
+    let mut reader_rect = None;
     egui::Frame::group(ui.style())
         .fill(egui::Color32::from_rgb(24, 29, 38))
         .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(63, 72, 88)))
@@ -27,63 +30,86 @@ pub(super) fn render(
         .show(ui, |ui| {
             let available = ui.available_width().max(240.0);
             ui.horizontal_wrapped(|ui| {
-                ui.heading("Timeline indépendante");
+                ui.heading("Script / Voix + Visuels");
                 ui.label(
-                    egui::RichText::new("Script / Voix + Visuels · sans effet avant transfert")
+                    egui::RichText::new("Playhead et lecture partagés avec le montage")
                         .small()
                         .color(TEXT_MUTED),
                 );
                 super::render_global_transfer_controls(ui, state, document, ctx);
             });
-            ui.horizontal_wrapped(|ui| {
-                let time = format!(
-                    "{:.2} s",
-                    state.timeline_playhead_us.max(0) as f64 / 1_000_000.0
-                );
-                ui.label(time);
-                if let Some(word) = document.passages.iter().find_map(|passage| {
-                    passage.word_cues.iter().find_map(|cue| {
-                        let (Some(start_us), Some(end_us)) = (cue.start_us, cue.end_us) else {
-                            return None;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let play_label = if workspace.is_playing {
+                            "⏸ Pause"
+                        } else {
+                            "▶ Lire"
                         };
-                        (state.timeline_playhead_us >= start_us
-                            && state.timeline_playhead_us < end_us)
-                            .then_some(cue.text.as_str())
-                    })
-                }) {
-                    ui.label(
-                        egui::RichText::new(format!("Mot parlé : {word}"))
-                            .small()
-                            .strong()
-                            .color(egui::Color32::from_rgb(250, 202, 72)),
-                    );
-                }
-                ui.add_space(12.0);
-                ui.label("Zoom");
-                ui.add_sized(
-                    [88.0, ui.spacing().interact_size.y],
-                    egui::Slider::new(
-                        &mut state.timeline_pixels_per_second,
-                        MIN_TIMELINE_PIXELS_PER_SECOND..=MAX_TIMELINE_PIXELS_PER_SECOND,
-                    )
-                    .logarithmic(true)
-                    .show_value(false),
-                );
-                ui.label(format!("{:.0}%", state.timeline_pixels_per_second / 0.72));
-                if ui.small_button("−").clicked() {
-                    state.timeline_pixels_per_second = (state.timeline_pixels_per_second / 1.25)
-                        .max(MIN_TIMELINE_PIXELS_PER_SECOND);
-                }
-                if ui.small_button("＋").clicked() {
-                    state.timeline_pixels_per_second = (state.timeline_pixels_per_second * 1.25)
-                        .min(MAX_TIMELINE_PIXELS_PER_SECOND);
-                }
-                if ui.button("Tout voir").clicked() {
-                    state.timeline_pixels_per_second = fit_scale(document, available);
-                }
+                        if ui.button(play_label).clicked() {
+                            workspace.is_playing = !workspace.is_playing;
+                            ctx.request_repaint();
+                        }
+                        let playhead_us = workspace.composition.playhead_us;
+                        let time = format!("{:.2} s", playhead_us.max(0) as f64 / 1_000_000.0);
+                        ui.label(time);
+                        if let Some(word) = document.passages.iter().find_map(|passage| {
+                            passage.word_cues.iter().find_map(|cue| {
+                                let (Some(start_us), Some(end_us)) = (cue.start_us, cue.end_us)
+                                else {
+                                    return None;
+                                };
+                                (playhead_us >= start_us && playhead_us < end_us)
+                                    .then_some(cue.text.as_str())
+                            })
+                        }) {
+                            ui.label(
+                                egui::RichText::new(format!("Mot parlé : {word}"))
+                                    .small()
+                                    .strong()
+                                    .color(egui::Color32::from_rgb(250, 202, 72)),
+                            );
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Zoom");
+                        ui.add_sized(
+                            [88.0, ui.spacing().interact_size.y],
+                            egui::Slider::new(
+                                &mut state.timeline_pixels_per_second,
+                                MIN_TIMELINE_PIXELS_PER_SECOND..=MAX_TIMELINE_PIXELS_PER_SECOND,
+                            )
+                            .logarithmic(true)
+                            .show_value(false),
+                        );
+                        ui.label(format!("{:.0}%", state.timeline_pixels_per_second / 0.72));
+                        if ui.small_button("−").clicked() {
+                            state.timeline_pixels_per_second = (state.timeline_pixels_per_second
+                                / 1.25)
+                                .max(MIN_TIMELINE_PIXELS_PER_SECOND);
+                        }
+                        if ui.small_button("＋").clicked() {
+                            state.timeline_pixels_per_second = (state.timeline_pixels_per_second
+                                * 1.25)
+                                .min(MAX_TIMELINE_PIXELS_PER_SECOND);
+                        }
+                        if ui.button("Tout voir").clicked() {
+                            state.timeline_pixels_per_second = fit_scale(document, available);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                reader_rect = render_composition_preview(ui, workspace);
             });
             ui.add_space(4.0);
-            let end_us = timeline_end_us(document).max(10_000_000);
+            let composition_duration_us = workspace
+                .composition
+                .active
+                .as_ref()
+                .map_or(0, crate::editing_studio::Composition::duration_us);
+            let end_us = timeline_end_us(document)
+                .max(composition_duration_us)
+                .max(10_000_000);
             let scale = state.timeline_pixels_per_second.clamp(
                 MIN_TIMELINE_PIXELS_PER_SECOND,
                 MAX_TIMELINE_PIXELS_PER_SECOND,
@@ -145,10 +171,19 @@ pub(super) fn render(
                 ui.set_min_width(content_width);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(content_width, height), egui::Sense::hover());
-                draw_ruler(ui, rect, content_width, scale, end_us, state, ctx);
-                draw_script_ribbon(ui, rect, content_width, scale, document, state);
-                draw_visual_ribbon(ui, rect, content_width, scale, document, state, ctx);
-                draw_playhead(ui, rect, scale, state.timeline_playhead_us);
+                draw_ruler(ui, rect, content_width, scale, end_us, workspace, ctx);
+                draw_script_ribbon(ui, rect, content_width, scale, document, state, workspace);
+                draw_visual_ribbon(
+                    ui,
+                    rect,
+                    content_width,
+                    scale,
+                    document,
+                    state,
+                    workspace,
+                    ctx,
+                );
+                draw_playhead(ui, rect, scale, workspace.composition.playhead_us);
 
                 let released =
                     ctx.input(|input| input.pointer.button_released(egui::PointerButton::Primary));
@@ -158,6 +193,50 @@ pub(super) fn render(
                 }
             });
         });
+    reader_rect
+}
+
+fn render_composition_preview(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+) -> Option<egui::Rect> {
+    let composition = workspace.composition.active.as_ref()?;
+    let aspect = composition.width.max(1) as f32 / composition.height.max(1) as f32;
+    let width = ui.available_width().min(250.0);
+    if width < 80.0 {
+        return None;
+    }
+    ui.vertical(|ui| {
+        ui.small("Aperçu de la Composition");
+        let height = (width / aspect).min(140.0).max(45.0);
+        let (preview_area, _) =
+            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        let video_width = width.min(height * aspect);
+        let video_height = (video_width / aspect).min(height);
+        let video_rect = egui::Rect::from_center_size(
+            preview_area.center(),
+            egui::vec2(video_width, video_height),
+        );
+        let painter = ui.painter();
+        painter.rect_filled(video_rect, 4.0, egui::Color32::from_rgb(10, 13, 18));
+        let playhead_us = workspace.composition.playhead_us;
+        let solo_track_id = workspace.composition.temporary_solo_track_id();
+        workspace.player.paint_composition(
+            painter,
+            video_rect,
+            composition,
+            playhead_us,
+            solo_track_id,
+        );
+        painter.rect_stroke(
+            video_rect,
+            4.0,
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(63, 72, 88)),
+            egui::StrokeKind::Inside,
+        );
+        Some(video_rect)
+    })
+    .inner
 }
 
 fn draw_ruler(
@@ -166,7 +245,7 @@ fn draw_ruler(
     content_width: f32,
     scale: f32,
     end_us: i64,
-    state: &mut ScriptVisualsUiState,
+    workspace: &mut StudioWorkspace,
     ctx: &egui::Context,
 ) {
     let painter = ui.painter_at(rect);
@@ -223,7 +302,10 @@ fn draw_ruler(
     if (response.clicked() || response.dragged())
         && let Some(pointer) = ctx.input(|input| input.pointer.interact_pos())
     {
-        state.timeline_playhead_us = pointer_to_time_us(pointer.x, plot_left, scale, end_us);
+        seek_playhead(
+            workspace,
+            pointer_to_time_us(pointer.x, plot_left, scale, end_us),
+        );
     }
     let label = egui::Rect::from_min_size(
         rect.min + egui::vec2(3.0, 26.0),
@@ -257,6 +339,7 @@ fn draw_script_ribbon(
     scale: f32,
     document: &ScriptVisualDocument,
     state: &mut ScriptVisualsUiState,
+    workspace: &mut StudioWorkspace,
 ) {
     let painter = ui.painter_at(rect);
     let top = rect.top() + 26.0;
@@ -273,8 +356,12 @@ fn draw_script_ribbon(
             continue;
         };
         let segment = time_rect(rect, scale, start, end, top + 3.0, 29.0);
+        let playhead_us = workspace.composition.playhead_us;
+        let is_active = playhead_us >= start && playhead_us < end;
         let color = if state.selected_passage_id.as_deref() == Some(passage.passage_id.as_str()) {
             egui::Color32::from_rgb(57, 117, 135)
+        } else if is_active {
+            egui::Color32::from_rgb(119, 102, 47)
         } else if index % 2 == 0 {
             egui::Color32::from_rgb(67, 98, 136)
         } else {
@@ -298,7 +385,8 @@ fn draw_script_ribbon(
             cue.start_us
                 .zip(cue.end_us)
                 .is_some_and(|(cue_start, cue_end)| {
-                    state.timeline_playhead_us >= cue_start && state.timeline_playhead_us < cue_end
+                    workspace.composition.playhead_us >= cue_start
+                        && workspace.composition.playhead_us < cue_end
                 })
         }) {
             if let (Some(cue_start), Some(cue_end)) = (cue.start_us, cue.end_us) {
@@ -337,7 +425,7 @@ fn draw_script_ribbon(
             ));
         if response.clicked() {
             state.selected_passage_id = Some(passage.passage_id.clone());
-            state.timeline_playhead_us = start;
+            seek_playhead(workspace, start);
         }
     }
     if let Some(voice) = &document.voice_reference {
@@ -369,6 +457,7 @@ fn draw_visual_ribbon(
     scale: f32,
     document: &mut ScriptVisualDocument,
     state: &mut ScriptVisualsUiState,
+    workspace: &mut StudioWorkspace,
     ctx: &egui::Context,
 ) {
     let painter = ui.painter_at(rect);
@@ -422,7 +511,7 @@ fn draw_visual_ribbon(
             ));
         if response.clicked() {
             state.selected_passage_id = Some(passage.passage_id.clone());
-            state.timeline_playhead_us = start;
+            seek_playhead(workspace, start);
         }
         if state.dragging_candidate_id.is_some()
             && ctx.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
@@ -438,6 +527,7 @@ fn draw_visual_ribbon(
                     &passage.passage_id,
                     start,
                     end,
+                    workspace,
                 );
             }
         }
@@ -463,6 +553,10 @@ fn draw_visual_ribbon(
             4.0,
             if state.selected_placement_id.as_deref() == Some(placement.placement_id.as_str()) {
                 egui::Color32::from_rgb(22, 148, 158)
+            } else if workspace.composition.playhead_us >= placement.start_us
+                && workspace.composition.playhead_us < placement.end_us
+            {
+                egui::Color32::from_rgb(151, 112, 42)
             } else {
                 egui::Color32::from_rgb(59, 105, 137)
             },
@@ -541,7 +635,7 @@ fn draw_visual_ribbon(
         if response.clicked() {
             state.selected_placement_id = Some(placement.placement_id.clone());
             state.selected_candidate_id = Some(placement.candidate_id.clone());
-            state.timeline_playhead_us = placement.start_us;
+            seek_playhead(workspace, placement.start_us);
         }
         if response.drag_started() {
             let pointer_x = ctx.input(|input| input.pointer.press_origin()).map(|p| p.x);
@@ -577,7 +671,14 @@ fn draw_visual_ribbon(
             if let Some(total_drag_delta) = response.total_drag_delta() {
                 let delta_us =
                     (total_drag_delta.x as f64 / scale as f64 * 1_000_000.0).round() as i64;
-                apply_drag(document, state, &drag, delta_us, scale);
+                apply_drag(
+                    document,
+                    state,
+                    &drag,
+                    delta_us,
+                    scale,
+                    workspace.composition.playhead_us,
+                );
             }
         }
         if state.dragging_candidate_id.is_some()
@@ -604,6 +705,7 @@ fn apply_drag(
     drag: &ScriptVisualTimelineDragState,
     delta_us: i64,
     scale: f32,
+    playhead_us: i64,
 ) {
     let Some(index) = document
         .placements
@@ -625,7 +727,7 @@ fn apply_drag(
     let max_duration = source_end
         .map(|duration| duration.saturating_sub(drag.original_source_in_us))
         .unwrap_or(i64::MAX);
-    let targets = snap_targets(document, &placement, state.timeline_playhead_us);
+    let targets = snap_targets(document, &placement, playhead_us);
     let mut start = drag.original_start_us;
     let mut end = drag.original_end_us;
     let mut source_in = drag.original_source_in_us;
@@ -832,6 +934,7 @@ pub(super) fn add_candidate_to_passage(
     passage_id: &str,
     start_us: i64,
     end_us: i64,
+    workspace: &mut StudioWorkspace,
 ) {
     if document
         .placements
@@ -860,9 +963,18 @@ pub(super) fn add_candidate_to_passage(
     }
     state.selected_placement_id = Some(placement.placement_id.clone());
     state.selected_candidate_id = Some(candidate_id.to_owned());
-    state.timeline_playhead_us = start_us;
+    seek_playhead(workspace, start_us);
     document.placements.push(placement);
     super::mark_dirty(state);
+}
+
+pub(super) fn seek_playhead(workspace: &mut StudioWorkspace, playhead_us: i64) {
+    workspace.composition.set_playhead_us(playhead_us);
+    let seconds = workspace.composition.playhead_us.max(0) as f64 / 1_000_000.0;
+    workspace.current_time_seconds = seconds;
+    if let Err(error) = workspace.player.command("seek", Some(seconds)) {
+        workspace.player_error = Some(error);
+    }
 }
 
 fn draw_trim_handles(painter: &egui::Painter, rect: egui::Rect) {
@@ -994,15 +1106,16 @@ fn fit_scale_for(end_us: i64, width: f32) -> f32 {
 mod tests {
     use super::{
         apply_drag, fit_scale_for, format_time_range, format_timecode_us, pointer_to_time_us,
-        replace_placement_candidate, snap_near_targets,
+        replace_placement_candidate, seek_playhead, snap_near_targets,
     };
     use crate::app::app_state::{
         ScriptVisualTimelineDragMode, ScriptVisualTimelineDragState, ScriptVisualsUiState,
     };
     use crate::editing_studio::{
-        ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin, ScriptVisualPassage,
-        ScriptVisualPlacement, ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
-        VisualCandidateKind, VisualDecision, VisualTimingBasis,
+        Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin,
+        ScriptVisualPassage, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
+        ScriptVisualRecommendationRole, TextAlignment, TextClip, VisualCandidateKind,
+        VisualDecision, VisualTimingBasis, Workspace as StudioWorkspace,
     };
 
     fn drag_fixture(
@@ -1122,6 +1235,32 @@ mod tests {
     }
 
     #[test]
+    fn seek_playhead_uses_the_composition_clock_and_clamps_to_its_duration() {
+        let mut workspace = StudioWorkspace::default();
+        let mut composition = Composition::blank("project-a", "Shared clock");
+        composition.text_clips.push(TextClip {
+            clip_id: "ten-second-title".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            duration_us: 10_000_000,
+            text: "Test".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        workspace.composition.active = Some(composition);
+
+        seek_playhead(&mut workspace, 12_000_000);
+
+        assert_eq!(workspace.composition.playhead_us, 10_000_000);
+        assert_eq!(workspace.current_time_seconds, 10.0);
+    }
+
+    #[test]
     fn trim_stays_inside_passage_and_keeps_at_least_one_frame() {
         let (mut document, mut state) = drag_fixture(VisualCandidateKind::Image, 0);
         apply_drag(
@@ -1130,6 +1269,7 @@ mod tests {
             &drag(ScriptVisualTimelineDragMode::TrimEnd),
             20_000_000,
             1_000.0,
+            0,
         );
         let placement = &document.placements[0];
         assert_eq!(placement.end_us, 5_000_000);
@@ -1137,7 +1277,14 @@ mod tests {
 
         let (mut document, mut state) = drag_fixture(VisualCandidateKind::Image, 0);
         let trim_start = drag(ScriptVisualTimelineDragMode::TrimStart);
-        apply_drag(&mut document, &mut state, &trim_start, 20_000_000, 1_000.0);
+        apply_drag(
+            &mut document,
+            &mut state,
+            &trim_start,
+            20_000_000,
+            1_000.0,
+            0,
+        );
         let placement = &document.placements[0];
         assert_eq!(placement.end_us, 3_000_000);
         assert!(placement.end_us - placement.start_us >= 33_334);
@@ -1150,7 +1297,7 @@ mod tests {
         document.placements[0].source_in_us = 200_000;
         let mut trim = drag(ScriptVisualTimelineDragMode::TrimEnd);
         trim.original_source_in_us = 200_000;
-        apply_drag(&mut document, &mut state, &trim, 1_000_000, 1_000.0);
+        apply_drag(&mut document, &mut state, &trim, 1_000_000, 1_000.0, 0);
 
         let placement = &document.placements[0];
         assert!(placement.end_us - placement.start_us <= 300_000);

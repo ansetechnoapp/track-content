@@ -768,14 +768,7 @@ impl TrackContentApp {
         if let Some(action) = action {
             let composition_preview_active = {
                 let editor = &self.workspaces.editing_studio_ui;
-                !editor.design_board_open
-                    && matches!(
-                        editor.view,
-                        super::app_state::EditingStudioView::MontageVideo
-                            | super::app_state::EditingStudioView::Timeline
-                            | super::app_state::EditingStudioView::TextAudioWorkshop
-                            | super::app_state::EditingStudioView::AudioWorkshop
-                    )
+                !editor.design_board_open && editor.view.uses_composition_player()
             };
             if composition_preview_active && matches!(action, StudioAction::PlayPause) {
                 let workspace = &mut self.workspaces.editing_studio;

@@ -67,3 +67,30 @@ test('Overlapping text clips on the same track only display the latest started c
   assert.ok(visible.has(clipB), 'Clip B on track 0 should be visible as the latest started');
   assert.ok(visible.has(clipC), 'Clip C on track 1 should be visible independently');
 });
+
+test('Quiz answer glow uses layout geometry retained by the runtime update', () => {
+  const layout = window.TCCompositionRenderer.resolveQuizLayout;
+  const glowBounds = window.TCCompositionRenderer.resolveQuizAnswerGlowBounds;
+  const portrait = glowBounds(layout(1080, 1920));
+  assert.deepEqual([portrait.x, portrait.y, portrait.width, portrait.height], [68, 1532, 944, 180]);
+
+  const landscape = glowBounds(layout(1920, 1080));
+  assert.ok(Math.abs(landscape.x - 991.2827586) < 0.001);
+  assert.ok(Math.abs(landscape.y - 748.8827586) < 0.001);
+  assert.ok(Math.abs(landscape.width - 839.8344828) < 0.001);
+  assert.ok(Math.abs(landscape.height - 165.4344828) < 0.001);
+  const calls = [];
+  const answerGlow = {
+    clear() { calls.push(['clear']); return this; },
+    roundRect(...args) { calls.push(['roundRect', ...args]); return this; },
+    stroke(style) { calls.push(['stroke', style]); return this; },
+  };
+  window.TCCompositionRenderer.drawQuizAnswerGlow({ answerGlow, answerGlowBounds: portrait, scale: 1 });
+  assert.deepEqual(calls[0], ['clear']);
+  assert.deepEqual(calls[1], ['roundRect', 68, 1532, 944, 180, 34]);
+  assert.equal(calls[2][0], 'stroke');
+  assert.equal(calls[2][1].color, '#48d597');
+  assert.equal(calls[2][1].width, 14);
+  assert.equal(calls[2][1].alpha, 0.42);
+  assert.match(rendererSource, /drawQuizAnswerGlow\(runtime\)/u, 'updateQuizzes must use the runtime-safe glow renderer');
+});

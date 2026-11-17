@@ -13,6 +13,7 @@ import { resolveCanonicalHyperFramesProject } from "./hyperframes-project.mjs";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { terminateProcessTree } from "./local-process.mjs";
 import { HYPERFRAMES_RENDER_RESOURCES } from "./hyperframes-render-resources.mjs";
+import { relativePathOnDisk, samePathOnDisk } from "./canonical-paths.mjs";
 
 const SOURCE_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DATA_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || "");
@@ -89,7 +90,8 @@ export function resolveDesktopDataRoot(env = process.env) {
     const primary = path.resolve(desktopDataRoot({ USERPROFILE: userProfile }));
     const configured = String(env.TRACK_CONTENT_DESKTOP_DATA_DIR || "").trim();
     expected = primary;
-    const configuredIsPrimary = configured && path.resolve(configured).toLowerCase() === primary.toLowerCase();
+    // Rust canonicalize() may pass a Win32 \\?\ path. Compare both paths in the same namespace.
+    const configuredIsPrimary = configured && samePathOnDisk(configured, primary);
     if (env.TRACK_WORKTREE_IS_PRIMARY === "0" && configuredIsPrimary) {
       throw new Error("Un worktree secondaire doit utiliser son profil Desktop isolé.");
     }
@@ -98,7 +100,7 @@ export function resolveDesktopDataRoot(env = process.env) {
     }
     if (configured && !configuredIsPrimary) {
       const worktreeRoot = path.join(userProfile, ".track-content", "worktrees");
-      const relative = path.relative(worktreeRoot, path.resolve(configured));
+      const relative = relativePathOnDisk(worktreeRoot, configured);
       const parts = relative.split(path.sep);
       const validSecondary = parts.length === 3
         && /^[0-9a-f]{16}$/iu.test(parts[0])
@@ -112,7 +114,7 @@ export function resolveDesktopDataRoot(env = process.env) {
     return { path: "", ready: false, reason: error instanceof Error ? error.message : String(error) };
   }
   const configured = String(env.TRACK_CONTENT_DESKTOP_DATA_DIR || expected).trim();
-  if (!path.isAbsolute(configured) || path.resolve(configured).toLowerCase() !== expected.toLowerCase()) {
+  if (!path.isAbsolute(configured) || !samePathOnDisk(configured, expected)) {
     return { path: expected, ready: false, reason: `Le dossier de données partagé doit être ${expected}.` };
   }
   return { path: expected, ready: true, reason: expected };

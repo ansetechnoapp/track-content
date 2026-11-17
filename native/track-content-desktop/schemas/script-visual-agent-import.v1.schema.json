@@ -100,6 +100,7 @@
         "provider": {"type": "string", "maxLength": 240, "default": ""},
         "creator": {"type": "string", "maxLength": 500, "default": ""},
         "license": {"type": "string", "maxLength": 2000, "default": ""},
+        "declared_use": {"const": "own_or_licensed", "description": "Déclaration d’usage de la source fournie par l’agent. Pour un candidat média importé par l’agent, le transfert reste bloqué sans cette valeur. Acceptée uniquement après vérification du fichier local et des métadonnées provider, creator et license; elle n’est ni une confirmation utilisateur ni une validation juridique indépendante."},
         "credit": {"type": "string", "maxLength": 2000, "default": ""},
         "media_path": {"type": "string", "maxLength": 32000, "default": ""},
         "media_sha256": {"type": "string", "pattern": "^(?:[0-9A-Fa-f]{64})?$", "default": ""},
@@ -129,6 +130,20 @@
         {
           "if": {"properties": {"kind": {"enum": ["idea", "reference"]}}, "required": ["kind"]},
           "then": {"properties": {"media_path": {"maxLength": 0}, "media_sha256": {"maxLength": 0}}}
+        },
+        {
+          "if": {"properties": {"declared_use": {"const": "own_or_licensed"}}, "required": ["declared_use"]},
+          "then": {
+            "required": ["provider", "creator", "license", "media_path", "media_sha256"],
+            "properties": {
+              "kind": {"enum": ["image", "video"]},
+              "provider": {"minLength": 1},
+              "creator": {"minLength": 1},
+              "license": {"minLength": 1},
+              "media_path": {"minLength": 1},
+              "media_sha256": {"pattern": "^[0-9A-Fa-f]{64}$"}
+            }
+          }
         }
       ]
     },
@@ -147,7 +162,8 @@
         },
         "start_us": {"type": "integer", "minimum": 0},
         "end_us": {"type": "integer", "minimum": 1},
-        "source_in_us": {"type": "integer", "minimum": 0, "default": 0}
+        "source_in_us": {"type": "integer", "minimum": 0, "default": 0},
+        "auto_approve": {"type": "boolean", "default": false, "description": "Opt-in. Approved uniquement pour un média local hash-vérifié avec provider/creator/license documentés et un placement qui recouvre exactement les bornes d’un passage minuté encore exploitable."}
       }
     }
   }

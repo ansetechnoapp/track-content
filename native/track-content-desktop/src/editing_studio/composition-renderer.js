@@ -69,6 +69,27 @@
     };
   }
 
+  function resolveQuizAnswerGlowBounds(layout) {
+    const scale = layout.scale;
+    return {
+      x: layout.mapX(68),
+      y: layout.bottomCardY - 8 * scale,
+      width: 944 * scale,
+      height: layout.bottomCardHeight + 16 * scale,
+    };
+  }
+
+  function drawQuizAnswerGlow(runtime) {
+    const bounds = runtime.answerGlowBounds;
+    runtime.answerGlow.clear().roundRect(
+      bounds.x,
+      bounds.y,
+      bounds.width,
+      bounds.height,
+      34 * runtime.scale,
+    ).stroke({ color: "#48d597", width: 14 * runtime.scale, alpha: 0.42 });
+  }
+
   function resolveTextBoxContentOffsetX(widthPercent, alignment, compositionWidth) {
     const width = Number(widthPercent);
     const frameWidth = Number(compositionWidth);
@@ -1023,6 +1044,7 @@
       const answerCard = new PIXI.Container();
       const answerGlow = new PIXI.Graphics();
       answerGlow.filters = [new PIXI.BlurFilter({ strength: 16, quality: 2, kernelSize: 5 })];
+      const answerGlowBounds = resolveQuizAnswerGlowBounds(layout);
       const answerBackground = new PIXI.Graphics().roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).fill({ color: "#48d597", alpha: 0.08 });
       answerBackground.roundRect(sx(76), bottomCardY, 928 * scale, bottomCardHeight, 26 * scale).stroke({ color: "#48d597", width: 2 * scale });
       answerCard.addChild(answerGlow, answerBackground);
@@ -1048,7 +1070,7 @@
           ? "scanner-reveal"
           : String(draft.templateId ?? draft.template_id ?? "").includes("scoreboard") ? "score-punch" : "mosaic-pop",
         header, question, clue, revealOutline, instruction, choiceCards, timer, timerFill, countdown,
-        grid, waitCard, answerCard, answerGlow, explanation, cta, ctaFill, ctaLabel, proceduralFlag,
+        grid, waitCard, answerCard, answerGlow, answerGlowBounds, explanation, cta, ctaFill, ctaLabel, proceduralFlag,
         clueX, clueY, clueWidth, clueHeight, scale, options, correctIndex,
         clueMask, flagContent, clueLoadPromise: null, clueImage: null,
         clueBaseX: clue.pivot.x, clueBaseY: clue.pivot.y, timerX: sx(76), timerY: sy(1370),
@@ -1191,8 +1213,7 @@
         runtime.answerCard.visible = revealShown;
         runtime.answerCard.alpha = bottomVisible * (revealShown ? Math.max(reveal, explanationIn) : 0);
         runtime.answerCard.y = (1 - bottomVisible) * 24 * scale;
-        runtime.answerGlow.clear().roundRect(sx(68), bottomCardY - 8 * scale, 944 * scale, bottomCardHeight + 16 * scale, 34 * scale)
-          .stroke({ color: "#48d597", width: 14 * scale, alpha: 0.42 });
+        drawQuizAnswerGlow(runtime);
         runtime.explanation.scale.set(0.97 + answerSpring * 0.03);
         runtime.cta.alpha = Math.max(ctaIn, reveal);
         runtime.ctaFill.clear().roundRect(runtime.ctaX, runtime.ctaY, runtime.ctaWidth * frame / Math.max(1, timing.frameCount - 1), 7 * scale, 4 * scale).fill(runtime.clip.accentColor);
@@ -2273,6 +2294,8 @@
     videoSourceAudioMuted,
     measureTokenPrefixWidth,
     resolveQuizLayout,
+    resolveQuizAnswerGlowBounds,
+    drawQuizAnswerGlow,
     resolveTextBoxContentOffsetX,
   };
 })(window);

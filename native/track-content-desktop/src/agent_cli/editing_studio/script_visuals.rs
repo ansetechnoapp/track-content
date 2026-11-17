@@ -1,10 +1,14 @@
 use super::read_json;
 use crate::agent_cli::print_json;
 use crate::editing_studio::{
-    CompositionAssetKind, CompositionAssetMediaMetadata, ScriptVisualCandidate, ScriptVisualOrigin,
-    ScriptVisualPassage, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
-    ScriptVisualRecommendationRole, ScriptVisualWordCue, StudioStore, VisualCandidateKind,
-    VisualDecision, VisualTimingBasis, char_slice, inspect_composition_asset_media, script_sha256,
+    Composition, CompositionAssetKind, CompositionAssetMediaMetadata, ScriptVisualCandidate,
+    ScriptVisualOrigin, ScriptVisualPassage, ScriptVisualPlacement,
+    ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
+    ScriptVisualTransferOperationStatus, ScriptVisualTransferRequest, ScriptVisualWordCue,
+    StudioStore, VisualCandidateKind, VisualDecision, VisualTimingBasis, char_slice,
+    composition_frame_rate, inspect_composition_asset_media, script_sha256,
+    snap_script_visual_time_to_frame, transfer_script_visual_placement_with_store,
+    validate_script_visual_transfer_request,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -24,7 +28,10 @@ const MAX_PLACEMENTS: usize = 200;
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
 
-pub const COMMANDS: &[&str] = &["editing-studio script-visuals import <request.json>"];
+pub const COMMANDS: &[&str] = &[
+    "editing-studio script-visuals import <request.json>",
+    "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]",
+];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +69,8 @@ struct CandidateInput {
     creator: String,
     #[serde(default)]
     license: String,
+    #[serde(default)]
+    declared_use: String,
     #[serde(default)]
     credit: String,
     #[serde(default)]
@@ -124,6 +133,8 @@ struct PlacementInput {
     end_us: i64,
     #[serde(default)]
     source_in_us: i64,
+    #[serde(default)]
+    auto_approve: bool,
 }
 
 fn one() -> u32 {
@@ -145,10 +156,11 @@ pub fn capabilities() -> Value {
             "request_idempotency": "UUID per project; replay must have the same normalized structured content",
             "merge_policy": "append only; existing passage, candidate, and placement IDs cannot be replaced",
             "agent_candidate_origin": "agent",
-            "agent_candidate_rights": "always unverified until a user confirms them in Studio",
-            "agent_placement_review_state": "proposed",
-            "agent_timing_basis": "estimated_and_requires_review",
-            "local_media": "absolute file path within the selected canonical project folder; regular file; SHA-256 must match; image <= 32 MiB, video <= 512 MiB",
+            "agent_candidate_rights": "an agent-imported media candidate without declared_use own_or_licensed remains blocked from transfer; the declaration is accepted only after local file SHA-256 and provider, creator and license are verified, and records supplied metadata rather than user confirmation or independent legal certification",
+            "agent_placement_review_state": "proposed by default; auto_approve is opt-in and approved only for a locally fingerprinted media candidate with documented provenance and exact timed-passage bounds",
+            "agent_timing_basis": "estimated; timing_needs_review is false only when the placement exactly matches its linked timed passage bounds",
+            "local_media": "absolute file path within medias/<folderId>; regular file; SHA-256 must match; image <= 32 MiB, video <= 512 MiB",
+            "transfer_all": "dry-run by default; --confirm transfers eligible placements sequentially, with per-placement receipts and partial-failure reporting",
             "composition_transfer": "not performed"
         }
     })
@@ -197,13 +209,13 @@ pub fn import(request_path: &str) -> Result<(), String> {
         );
     }
 
-    let project = store.active_project(&request.project_id)?;
-    let canonical_project_folder = if request
+    store.active_project(&request.project_id)?;
+    let mut canonical_project_folder = if request
         .candidates
         .iter()
         .any(|candidate| !candidate.media_path.trim().is_empty())
     {
-        Some(canonical_project_folder(&store, &project.folder_id)?)
+        Some(canonical_media_project_folder(&request.project_id)?)
     } else {
         None
     };
@@ -272,21 +284,68 @@ pub fn import(request_path: &str) -> Result<(), String> {
 
     document.passages.extend(incoming_passages);
     document.candidates.extend(incoming_candidates);
-    document.placements.extend(
-        request
-            .placements
-            .iter()
-            .map(import_placement)
-            .collect::<Vec<_>>(),
-    );
-    document.validate()?;
+    let mut verified_candidate_ids = HashSet::new();
     for candidate in document
         .candidates
         .iter_mut()
         .filter(|candidate| incoming_candidate_ids.contains(&candidate.candidate_id))
     {
         validate_local_media(candidate, canonical_project_folder.as_deref())?;
+        let input = request
+            .candidates
+            .iter()
+            .find(|input| input.candidate_id == candidate.candidate_id)
+            .ok_or("Un candidat importé a perdu sa requête source.")?;
+        apply_verified_rights_declaration(input, candidate)?;
+        if candidate.kind.can_transfer() {
+            verified_candidate_ids.insert(candidate.candidate_id.clone());
+        }
     }
+    for placement in request
+        .placements
+        .iter()
+        .filter(|placement| placement.auto_approve)
+    {
+        if verified_candidate_ids.contains(&placement.candidate_id) {
+            continue;
+        }
+        let Some(candidate) = document.candidate(&placement.candidate_id) else {
+            continue;
+        };
+        if !candidate.kind.can_transfer() {
+            continue;
+        }
+        if canonical_project_folder.is_none() {
+            canonical_project_folder = Some(canonical_media_project_folder(&request.project_id)?);
+        }
+        let mut verification_copy = candidate.clone();
+        if validate_local_media(&mut verification_copy, canonical_project_folder.as_deref()).is_ok()
+            && verification_copy.media_path == candidate.media_path
+            && verification_copy
+                .media_sha256
+                .eq_ignore_ascii_case(&candidate.media_sha256)
+        {
+            verified_candidate_ids.insert(candidate.candidate_id.clone());
+        }
+    }
+
+    let incoming_placements = request
+        .placements
+        .iter()
+        .map(|input| {
+            import_placement(
+                input,
+                document.candidate(&input.candidate_id),
+                &document,
+                verified_candidate_ids.contains(&input.candidate_id),
+            )
+        })
+        .collect::<Vec<_>>();
+    let auto_approved_placements = incoming_placements
+        .iter()
+        .filter(|placement| placement.review_state == ScriptVisualPlacementReviewState::Approved)
+        .count();
+    document.placements.extend(incoming_placements);
     document.validate()?;
 
     let (saved_revision, idempotent_replay) = store.save_script_visual_document_agent_import(
@@ -303,9 +362,347 @@ pub fn import(request_path: &str) -> Result<(), String> {
         "saved_revision": saved_revision,
         "idempotent_replay": idempotent_replay,
         "added": counts(&request),
+        "auto_approved_placements": auto_approved_placements,
+        "placements_pending_review": request.placements.len().saturating_sub(auto_approved_placements),
         "composition_changed": false,
         "transferred": false,
     }))
+}
+
+#[derive(Clone, Debug)]
+struct TransferAllOptions {
+    project_id: String,
+    track_id: String,
+    composition_id: Option<String>,
+    confirm: bool,
+}
+
+pub fn transfer_all(args: &[String]) -> Result<(), String> {
+    let options = parse_transfer_all_options(args)?;
+    let mut store = StudioStore::open()?;
+    let response = transfer_all_with_store(&mut store, &options)?;
+    print_json(&response)
+}
+
+fn parse_transfer_all_options(args: &[String]) -> Result<TransferAllOptions, String> {
+    let project_id = args
+        .first()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("Usage: editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]")?
+        .clone();
+    let mut track_id = None;
+    let mut composition_id = None;
+    let mut confirm = false;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--track-id" => {
+                if track_id.is_some() {
+                    return Err("--track-id ne peut apparaître qu’une seule fois.".into());
+                }
+                index += 1;
+                track_id = Some(
+                    args.get(index)
+                        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+                        .ok_or("--track-id doit être suivi d’un identifiant de piste.")?
+                        .clone(),
+                );
+            }
+            "--composition-id" => {
+                if composition_id.is_some() {
+                    return Err("--composition-id ne peut apparaître qu’une seule fois.".into());
+                }
+                index += 1;
+                composition_id = Some(
+                    args.get(index)
+                        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+                        .ok_or("--composition-id doit être suivi d’un identifiant de montage.")?
+                        .clone(),
+                );
+            }
+            "--confirm" => {
+                if confirm {
+                    return Err("--confirm ne peut apparaître qu’une seule fois.".into());
+                }
+                confirm = true;
+            }
+            option => return Err(format!("Option inconnue pour transfer-all : {option}")),
+        }
+        index += 1;
+    }
+    let track_id = track_id.ok_or("transfer-all exige --track-id <id>.")?;
+    Ok(TransferAllOptions {
+        project_id,
+        track_id,
+        composition_id,
+        confirm,
+    })
+}
+
+fn transfer_all_with_store(
+    store: &mut StudioStore,
+    options: &TransferAllOptions,
+) -> Result<Value, String> {
+    let project = store.active_project(&options.project_id)?;
+    if project.archived {
+        return Err("Les visuels ne peuvent pas être transférés dans un projet archivé.".into());
+    }
+    let document = store
+        .load_script_visual_document(&options.project_id)?
+        .ok_or("Aucun document Visuels du script n’existe pour ce projet.")?;
+    let compositions = store.list_compositions(&options.project_id)?;
+    let composition = select_transfer_destination(&compositions, options)?;
+    let track = composition
+        .tracks
+        .iter()
+        .find(|track| track.track_id == options.track_id)
+        .ok_or("La piste de destination n’existe pas dans le montage choisi.")?;
+    if track.locked || !track.visible {
+        return Err("La piste de destination doit être visible et déverrouillée.".into());
+    }
+
+    let receipts =
+        store.list_script_visual_transfer_receipts(&options.project_id, &document.document_id)?;
+    let operations =
+        store.list_script_visual_transfer_operations(&options.project_id, &document.document_id)?;
+    let mut items = Vec::with_capacity(document.placements.len());
+    let mut planned_ids = Vec::new();
+    for placement in &document.placements {
+        let receipt = receipts
+            .iter()
+            .find(|receipt| receipt.placement_id == placement.placement_id);
+        if let Some(receipt) = receipt {
+            items.push(json!({
+                "placement_id": placement.placement_id,
+                "candidate_id": placement.candidate_id,
+                "status": "already_transferred",
+                "receipt": receipt,
+            }));
+            continue;
+        }
+        if let Some(operation) = operations.iter().find(|operation| {
+            operation.placement_id == placement.placement_id
+                && matches!(
+                    operation.status,
+                    ScriptVisualTransferOperationStatus::Prepared
+                        | ScriptVisualTransferOperationStatus::Reconcile
+                        | ScriptVisualTransferOperationStatus::Committed
+                )
+        }) {
+            items.push(json!({
+                "placement_id": placement.placement_id,
+                "candidate_id": placement.candidate_id,
+                "status": "operation_pending",
+                "operation_id": operation.operation_id,
+                "operation_status": operation.status.label(),
+            }));
+            continue;
+        }
+        match make_transfer_request(&document, &composition, &options.track_id, placement).and_then(
+            |request| {
+                validate_script_visual_transfer_request(store, &request)?;
+                Ok(request)
+            },
+        ) {
+            Ok(_) => {
+                planned_ids.push(placement.placement_id.clone());
+                items.push(json!({
+                    "placement_id": placement.placement_id,
+                    "candidate_id": placement.candidate_id,
+                    "status": "eligible",
+                }));
+            }
+            Err(error) => items.push(json!({
+                "placement_id": placement.placement_id,
+                "candidate_id": placement.candidate_id,
+                "status": "ineligible",
+                "reason": error,
+            })),
+        }
+    }
+
+    let planned_indices = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| (item["status"] == "eligible").then_some(index))
+        .collect::<Vec<_>>();
+    if options.confirm {
+        for (placement_id, item_index) in planned_ids.iter().zip(planned_indices) {
+            let outcome = transfer_one_from_current_state(store, options, placement_id);
+            items[item_index] = match outcome {
+                Ok(receipt) => json!({
+                    "placement_id": placement_id,
+                    "candidate_id": receipt.candidate_id,
+                    "status": "transferred",
+                    "receipt": receipt,
+                }),
+                Err(error) => json!({
+                    "placement_id": placement_id,
+                    "status": "failed",
+                    "reason": error,
+                }),
+            };
+        }
+    }
+
+    let eligible_count = items
+        .iter()
+        .filter(|item| item["status"] == "eligible")
+        .count();
+    let transferred_count = items
+        .iter()
+        .filter(|item| item["status"] == "transferred")
+        .count();
+    let failed_count = items
+        .iter()
+        .filter(|item| item["status"] == "failed")
+        .count();
+    let already_transferred_count = items
+        .iter()
+        .filter(|item| item["status"] == "already_transferred")
+        .count();
+    let operation_pending_count = items
+        .iter()
+        .filter(|item| item["status"] == "operation_pending")
+        .count();
+    let ineligible_count = items
+        .iter()
+        .filter(|item| item["status"] == "ineligible")
+        .count();
+    let operation_ids = items
+        .iter()
+        .filter(|item| item["status"] == "transferred")
+        .filter_map(|item| item["receipt"]["operation_id"].as_str())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let final_composition_revision = store
+        .list_compositions(&options.project_id)?
+        .into_iter()
+        .find(|current| current.composition_id == composition.composition_id)
+        .ok_or("Le montage de destination a disparu après le lot de transfert.")?
+        .revision;
+
+    Ok(json!({
+        "schema_version": SCHEMA_VERSION,
+        "project_id": options.project_id,
+        "document_id": document.document_id,
+        "document_revision": document.revision,
+        "composition_id": composition.composition_id,
+        "composition_revision_before": composition.revision,
+        "composition_revision_after": final_composition_revision,
+        "track_id": options.track_id,
+        "dry_run": !options.confirm,
+        "confirmation_required": !options.confirm && eligible_count > 0,
+        "mutation_performed": options.confirm && transferred_count > 0,
+        "transferred_count": transferred_count,
+        "failed_count": failed_count,
+        "operation_ids": operation_ids,
+        "summary": {
+            "planned": planned_ids.len(),
+            "eligible": eligible_count,
+            "transferred": transferred_count,
+            "failed": failed_count,
+            "already_transferred": already_transferred_count,
+            "operation_pending": operation_pending_count,
+            "ineligible": ineligible_count,
+        },
+        "items": items,
+    }))
+}
+
+fn select_transfer_destination<'a>(
+    compositions: &'a [Composition],
+    options: &TransferAllOptions,
+) -> Result<&'a Composition, String> {
+    match options.composition_id.as_deref() {
+        Some(composition_id) => compositions
+            .iter()
+            .find(|composition| composition.composition_id == composition_id)
+            .ok_or_else(|| "Le montage de destination n’existe pas dans ce projet.".to_owned()),
+        None if compositions.len() == 1 => Ok(&compositions[0]),
+        None if compositions.is_empty() => Err("Aucun montage n’existe pour ce projet.".into()),
+        None => Err(format!(
+            "Plusieurs montages existent; précise --composition-id. Options : {}",
+            compositions
+                .iter()
+                .map(|composition| format!("{} ({})", composition.name, composition.composition_id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+fn make_transfer_request(
+    document: &crate::editing_studio::ScriptVisualDocument,
+    composition: &Composition,
+    track_id: &str,
+    placement: &ScriptVisualPlacement,
+) -> Result<ScriptVisualTransferRequest, String> {
+    let candidate = document
+        .candidate(&placement.candidate_id)
+        .ok_or("Le candidat du placement est absent.")?;
+    let target_fps = composition_frame_rate(composition.fps_num, composition.fps_den);
+    let target_start_us =
+        snap_script_visual_time_to_frame(placement.start_us, target_fps.0, target_fps.1);
+    let target_end_us =
+        snap_script_visual_time_to_frame(placement.end_us, target_fps.0, target_fps.1);
+    let target_source_in_us = if candidate.kind == VisualCandidateKind::Video {
+        snap_script_visual_time_to_frame(
+            placement.source_in_us,
+            candidate.media_fps_num,
+            candidate.media_fps_den,
+        )
+    } else {
+        0
+    };
+    if target_start_us == i64::MAX
+        || target_end_us == i64::MAX
+        || target_source_in_us == i64::MAX
+        || target_end_us <= target_start_us
+    {
+        return Err(
+            "Le placement ne peut pas être calé sur les cadences de la source et du montage."
+                .into(),
+        );
+    }
+    Ok(ScriptVisualTransferRequest {
+        project_id: document.project_id.clone(),
+        document_id: document.document_id.clone(),
+        document_revision: document.revision,
+        placement_id: placement.placement_id.clone(),
+        candidate_id: candidate.candidate_id.clone(),
+        source_sha256: candidate.media_sha256.clone(),
+        placement_start_us: placement.start_us,
+        placement_end_us: placement.end_us,
+        source_in_us: placement.source_in_us,
+        target_start_us,
+        target_end_us,
+        target_source_in_us,
+        timing_basis: placement.timing_basis,
+        composition_id: composition.composition_id.clone(),
+        composition_revision: composition.revision,
+        track_id: track_id.to_owned(),
+    })
+}
+
+fn transfer_one_from_current_state(
+    store: &mut StudioStore,
+    options: &TransferAllOptions,
+    placement_id: &str,
+) -> Result<crate::editing_studio::ScriptVisualTransferReceipt, String> {
+    let document = store
+        .load_script_visual_document(&options.project_id)?
+        .ok_or("Le document Visuels du script n’existe plus.")?;
+    let compositions = store.list_compositions(&options.project_id)?;
+    let composition = select_transfer_destination(&compositions, options)?;
+    let placement = document
+        .placements
+        .iter()
+        .find(|placement| placement.placement_id == placement_id)
+        .ok_or("Le placement a changé avant son transfert.")?;
+    let request = make_transfer_request(&document, composition, &options.track_id, placement)?;
+    validate_script_visual_transfer_request(store, &request)?;
+    transfer_script_visual_placement_with_store(store, &request, None)
 }
 
 fn canonical_request_id(request_id: &str) -> Result<String, String> {
@@ -467,7 +864,8 @@ fn import_candidate(input: &CandidateInput) -> Result<ScriptVisualCandidate, Str
         creator: input.creator.clone(),
         license: input.license.clone(),
         credit: input.credit.clone(),
-        // An agent cannot record the user's rights declaration.
+        // Raw input is not trusted; the import applies an allowed declaration
+        // only after the local file, hash, and provenance fields are verified.
         declared_use: String::new(),
         media_path: input.media_path.clone(),
         media_sha256: input.media_sha256.clone(),
@@ -480,8 +878,13 @@ fn import_candidate(input: &CandidateInput) -> Result<ScriptVisualCandidate, Str
     })
 }
 
-fn import_placement(input: &PlacementInput) -> ScriptVisualPlacement {
-    ScriptVisualPlacement {
+fn import_placement(
+    input: &PlacementInput,
+    candidate: Option<&ScriptVisualCandidate>,
+    document: &crate::editing_studio::ScriptVisualDocument,
+    candidate_media_verified: bool,
+) -> ScriptVisualPlacement {
+    let mut placement = ScriptVisualPlacement {
         placement_id: input.placement_id.clone(),
         candidate_id: input.candidate_id.clone(),
         review_state: ScriptVisualPlacementReviewState::Proposed,
@@ -491,17 +894,74 @@ fn import_placement(input: &PlacementInput) -> ScriptVisualPlacement {
         timing_basis: VisualTimingBasis::Estimated,
         source_in_us: input.source_in_us,
         timing_needs_review: true,
+    };
+    let exact_timed_passages = document.placement_matches_timed_passages(&placement);
+    if exact_timed_passages {
+        placement.timing_needs_review = false;
+    }
+    if input.auto_approve
+        && candidate.is_some_and(|candidate| {
+            auto_approval_candidate_eligible(candidate, candidate_media_verified)
+        })
+        && exact_timed_passages
+        && !document.placement_passages_need_review(&placement)
+    {
+        placement.review_state = ScriptVisualPlacementReviewState::Approved;
+    }
+    placement
+}
+
+fn auto_approval_candidate_eligible(
+    candidate: &ScriptVisualCandidate,
+    local_media_verified: bool,
+) -> bool {
+    local_media_verified
+        && candidate.kind.can_transfer()
+        && candidate.rights_declared()
+        && candidate.media_is_fingerprintable()
+        && !candidate.provider.trim().is_empty()
+        && !candidate.creator.trim().is_empty()
+        && !candidate.license.trim().is_empty()
+}
+
+fn apply_verified_rights_declaration(
+    input: &CandidateInput,
+    candidate: &mut ScriptVisualCandidate,
+) -> Result<(), String> {
+    match input.declared_use.as_str() {
+        "" => Ok(()),
+        "own_or_licensed" => {
+            if !candidate.kind.can_transfer() || !candidate.media_is_fingerprintable() {
+                return Err(format!(
+                    "Le candidat {} ne peut déclarer own_or_licensed sans fichier local vérifié.",
+                    candidate.candidate_id
+                ));
+            }
+            if input.provider.trim().is_empty()
+                || input.creator.trim().is_empty()
+                || input.license.trim().is_empty()
+            {
+                return Err(format!(
+                    "Le candidat {} doit préciser provider, creator et license avant de déclarer own_or_licensed.",
+                    candidate.candidate_id
+                ));
+            }
+            // This records the supplied declaration after the local file and
+            // SHA-256 have been verified. The metadata is provenance, not a
+            // separate certification.
+            candidate.declared_use = "own_or_licensed".into();
+            Ok(())
+        }
+        _ => Err(format!(
+            "Le candidat {} doit laisser declared_use vide ou fournir own_or_licensed.",
+            candidate.candidate_id
+        )),
     }
 }
 
-fn canonical_project_folder(store: &StudioStore, folder_id: &str) -> Result<PathBuf, String> {
-    let root = store
-        .canonical_project_root
-        .as_deref()
-        .ok_or("Le registre canonique des projets est indisponible.")?;
-    fs::canonicalize(root.join(folder_id)).map_err(|error| {
-        format!("Impossible de résoudre le dossier canonique du projet {folder_id} : {error}")
-    })
+fn canonical_media_project_folder(project_id: &str) -> Result<PathBuf, String> {
+    crate::project_media_paths::ProjectMediaPaths::for_project_id(project_id)?
+        .canonical_project_directory()
 }
 
 fn validate_local_media(
@@ -775,7 +1235,182 @@ fn final_path_for_open_file(_file: &File, _proposed_path: &Path) -> Result<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editing_studio::hash_file;
+    use crate::{
+        editing_studio::{Composition, ScriptVisualDocument, hash_file},
+        project_media_paths::ProjectMediaPaths,
+        storage::Database,
+    };
+
+    struct TransferFixture {
+        store: Option<StudioStore>,
+        project_id: String,
+        composition_id: String,
+        project_directory: PathBuf,
+        media_directory: PathBuf,
+        desktop_root: PathBuf,
+    }
+
+    impl Drop for TransferFixture {
+        fn drop(&mut self) {
+            drop(self.store.take());
+            let _ = fs::remove_dir_all(&self.desktop_root);
+            let _ = fs::remove_dir_all(&self.project_directory);
+            let _ = fs::remove_dir_all(&self.media_directory);
+        }
+    }
+
+    fn transfer_fixture() -> TransferFixture {
+        let desktop_root = std::env::temp_dir().join(format!(
+            "track-content-script-visual-transfer-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&desktop_root).unwrap();
+
+        let canonical_project_root =
+            crate::project_root::discover_canonical_project_root().unwrap();
+        let (folder_id, project_directory) = loop {
+            let folder_id = format!(
+                "9{:012}",
+                uuid::Uuid::new_v4().as_u128() % 1_000_000_000_000
+            );
+            let project_directory = canonical_project_root.join(&folder_id);
+            if !project_directory.exists() {
+                break (folder_id, project_directory);
+            }
+        };
+        fs::create_dir_all(&project_directory).unwrap();
+        let project_id = format!("script-visual-transfer-{folder_id}");
+        fs::write(
+            project_directory.join("Info.md"),
+            format!("# Transfer fixture\n\n- Identifiant Studio (`projectId`) : `{project_id}`\n"),
+        )
+        .unwrap();
+
+        let paths = ProjectMediaPaths::for_project_id(&project_id).unwrap();
+        paths.ensure_standard_tree().unwrap();
+        let media_directory = paths.canonical_project_directory().unwrap();
+        let image_directory = media_directory.join("01_sources").join("images");
+
+        let database = Database::open_at(&desktop_root).unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO project_registry
+                 (folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
+                 VALUES (?1,?2,'Transfer fixture',NULL,0,'missing',NULL,NULL,?3,0)",
+                rusqlite::params![folder_id, project_id, "fixture-fingerprint"],
+            )
+            .unwrap();
+        let mut store = StudioStore {
+            database,
+            desktop_root: desktop_root.clone(),
+            canonical_project_root: None,
+        };
+
+        let mut composition = Composition::blank(&project_id, "Transfer fixture");
+        composition = store.save_composition(&composition).unwrap();
+        let mut document = ScriptVisualDocument::new(&project_id);
+        document.draft_text = Some("Trois images à trois repères.".into());
+
+        for (index, start_us) in [0_i64, 2_000_000, 4_000_000].into_iter().enumerate() {
+            let candidate_id = uuid::Uuid::new_v4().to_string();
+            let placement_id = uuid::Uuid::new_v4().to_string();
+            let path = image_directory.join(format!("transfer-{index}.png"));
+            let color = image::Rgba([(index as u8) * 70, 30, 200, 255]);
+            let image = image::RgbaImage::from_pixel(12, 8, color);
+            let mut encoded = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(image)
+                .write_to(&mut encoded, image::ImageFormat::Png)
+                .unwrap();
+            fs::write(&path, encoded.into_inner()).unwrap();
+
+            document.candidates.push(ScriptVisualCandidate {
+                candidate_id: candidate_id.clone(),
+                kind: VisualCandidateKind::Image,
+                title: format!("Image {index}"),
+                description: String::new(),
+                rationale: Some("Couvre un repère éditorial.".into()),
+                origin: ScriptVisualOrigin::Agent,
+                recommendation_role: ScriptVisualRecommendationRole::Recommended,
+                display_duration_us: None,
+                query: String::new(),
+                source_url: String::new(),
+                provider: "Fixture provider".into(),
+                creator: "Fixture creator".into(),
+                license: "Fixture license".into(),
+                credit: String::new(),
+                declared_use: "own_or_licensed".into(),
+                media_path: path.to_string_lossy().into_owned(),
+                media_sha256: crate::editing_studio::hash_file(&path).unwrap(),
+                media_duration_us: 0,
+                media_width: 12,
+                media_height: 8,
+                media_fps_num: 0,
+                media_fps_den: 1,
+                passage_ids: Vec::new(),
+            });
+            document.placements.push(ScriptVisualPlacement {
+                placement_id,
+                candidate_id,
+                review_state: ScriptVisualPlacementReviewState::Approved,
+                passage_ids: Vec::new(),
+                start_us,
+                end_us: start_us + 1_000_000,
+                timing_basis: VisualTimingBasis::Manual,
+                source_in_us: 0,
+                timing_needs_review: false,
+            });
+        }
+
+        store.save_script_visual_document(&document).unwrap();
+        TransferFixture {
+            store: Some(store),
+            project_id,
+            composition_id: composition.composition_id,
+            project_directory,
+            media_directory,
+            desktop_root,
+        }
+    }
+
+    fn fixture_transfer_options(project_id: &str, confirm: bool) -> TransferAllOptions {
+        TransferAllOptions {
+            project_id: project_id.to_owned(),
+            track_id: "track-1".into(),
+            composition_id: None,
+            confirm,
+        }
+    }
+
+    #[test]
+    fn transfer_all_options_require_track_and_default_to_dry_run() {
+        let options = parse_transfer_all_options(&[
+            "project-1".into(),
+            "--track-id".into(),
+            "track-1".into(),
+        ])
+        .unwrap();
+        assert!(!options.confirm);
+        assert!(parse_transfer_all_options(&["project-1".into()]).is_err());
+
+        let confirmed = parse_transfer_all_options(&[
+            "project-1".into(),
+            "--track-id".into(),
+            "track-1".into(),
+            "--confirm".into(),
+        ])
+        .unwrap();
+        assert!(confirmed.confirm);
+
+        let placement: PlacementInput = serde_json::from_value(json!({
+            "placement_id": uuid::Uuid::new_v4().to_string(),
+            "candidate_id": uuid::Uuid::new_v4().to_string(),
+            "start_us": 0,
+            "end_us": 1_000_000
+        }))
+        .unwrap();
+        assert!(!placement.auto_approve);
+    }
 
     #[test]
     fn agent_import_forces_provenance_and_unverified_rights() {
@@ -792,6 +1427,7 @@ mod tests {
             provider: String::new(),
             creator: String::new(),
             license: String::new(),
+            declared_use: String::new(),
             credit: String::new(),
             media_path: String::new(),
             media_sha256: String::new(),
@@ -822,6 +1458,39 @@ mod tests {
     }
 
     #[test]
+    fn provenance_fields_alone_do_not_declare_transfer_rights() {
+        let input = CandidateInput {
+            candidate_id: uuid::Uuid::new_v4().to_string(),
+            kind: VisualCandidateKind::Idea,
+            title: "Référence".into(),
+            description: String::new(),
+            rationale: Some("Exemple de provenance.".into()),
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: String::new(),
+            provider: "Provider".into(),
+            creator: "Creator".into(),
+            license: "License".into(),
+            declared_use: String::new(),
+            credit: String::new(),
+            media_path: String::new(),
+            media_sha256: String::new(),
+            media_duration_us: 0,
+            media_width: 0,
+            media_height: 0,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: Vec::new(),
+        };
+        let mut imported = import_candidate(&input).unwrap();
+
+        apply_verified_rights_declaration(&input, &mut imported).unwrap();
+        assert!(!imported.rights_declared());
+        assert!(imported.declared_use.is_empty());
+    }
+
+    #[test]
     fn bounded_media_hash_rejects_a_file_over_the_limit() {
         let root = std::env::temp_dir().join(format!(
             "track-content-script-visual-bounded-hash-{}",
@@ -842,20 +1511,296 @@ mod tests {
 
     #[test]
     fn imported_agent_placements_are_proposed_and_timing_needs_review() {
-        let placement = import_placement(&PlacementInput {
-            placement_id: uuid::Uuid::new_v4().to_string(),
-            candidate_id: uuid::Uuid::new_v4().to_string(),
-            passage_ids: vec![],
-            start_us: 1_000_000,
-            end_us: 2_000_000,
-            source_in_us: 0,
-        });
+        let document = crate::editing_studio::ScriptVisualDocument::new("project-1");
+        let placement = import_placement(
+            &PlacementInput {
+                placement_id: uuid::Uuid::new_v4().to_string(),
+                candidate_id: uuid::Uuid::new_v4().to_string(),
+                passage_ids: vec![],
+                start_us: 1_000_000,
+                end_us: 2_000_000,
+                source_in_us: 0,
+                auto_approve: false,
+            },
+            None,
+            &document,
+            false,
+        );
         assert_eq!(
             placement.review_state,
             ScriptVisualPlacementReviewState::Proposed
         );
         assert_eq!(placement.timing_basis, VisualTimingBasis::Estimated);
         assert!(placement.timing_needs_review);
+    }
+
+    #[test]
+    fn exact_timed_passage_bounds_clear_timing_review_independently_of_approval() {
+        let passage_id = uuid::Uuid::new_v4().to_string();
+        let mut document = ScriptVisualDocument::new("project-1");
+        document
+            .passages
+            .push(crate::editing_studio::ScriptVisualPassage {
+                passage_id: passage_id.clone(),
+                start_char: 0,
+                end_char: 5,
+                text: "texte".into(),
+                meaning: String::new(),
+                intent: String::new(),
+                script_sha256: crate::editing_studio::script_sha256("texte"),
+                word_cues: Vec::new(),
+                start_us: Some(1_000_000),
+                end_us: Some(2_000_000),
+                timing_basis: Some(VisualTimingBasis::Estimated),
+                decision: crate::editing_studio::VisualDecision::Unresolved,
+                needs_review: false,
+                timing_needs_review: true,
+                linked_text_passage_id: None,
+            });
+        let input = PlacementInput {
+            placement_id: uuid::Uuid::new_v4().to_string(),
+            candidate_id: uuid::Uuid::new_v4().to_string(),
+            passage_ids: vec![passage_id],
+            start_us: 1_000_000,
+            end_us: 2_000_000,
+            source_in_us: 0,
+            auto_approve: false,
+        };
+
+        let placement = import_placement(&input, None, &document, false);
+        assert!(!placement.timing_needs_review);
+        assert_eq!(
+            placement.review_state,
+            ScriptVisualPlacementReviewState::Proposed
+        );
+
+        let verified_candidate = ScriptVisualCandidate {
+            candidate_id: input.candidate_id.clone(),
+            kind: VisualCandidateKind::Image,
+            title: "Image vérifiée".into(),
+            description: String::new(),
+            rationale: Some("Image locale avec provenance.".into()),
+            origin: ScriptVisualOrigin::Agent,
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: String::new(),
+            provider: "Provider".into(),
+            creator: "Creator".into(),
+            license: "License".into(),
+            credit: String::new(),
+            declared_use: "own_or_licensed".into(),
+            media_path: "/medias/00000001/01_sources/images/image.png".into(),
+            media_sha256: "a".repeat(64),
+            media_duration_us: 0,
+            media_width: 8,
+            media_height: 8,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: Vec::new(),
+        };
+        let auto_approved = import_placement(
+            &PlacementInput {
+                auto_approve: true,
+                ..input.clone()
+            },
+            Some(&verified_candidate),
+            &document,
+            true,
+        );
+        assert!(!auto_approved.timing_needs_review);
+        assert_eq!(
+            auto_approved.review_state,
+            ScriptVisualPlacementReviewState::Approved
+        );
+
+        let mut incomplete_provenance = verified_candidate;
+        incomplete_provenance.license.clear();
+        let without_license = import_placement(
+            &PlacementInput {
+                auto_approve: true,
+                ..input
+            },
+            Some(&incomplete_provenance),
+            &document,
+            true,
+        );
+        assert_eq!(
+            without_license.review_state,
+            ScriptVisualPlacementReviewState::Proposed
+        );
+    }
+
+    #[test]
+    fn auto_approval_rejects_noncontiguous_passage_coverage() {
+        let first_id = uuid::Uuid::new_v4().to_string();
+        let second_id = uuid::Uuid::new_v4().to_string();
+        let mut document = ScriptVisualDocument::new("project-1");
+        for (passage_id, start_us, end_us) in [
+            (first_id.clone(), 0, 1_000_000),
+            (second_id.clone(), 2_000_000, 3_000_000),
+        ] {
+            document
+                .passages
+                .push(crate::editing_studio::ScriptVisualPassage {
+                    passage_id,
+                    start_char: 0,
+                    end_char: 5,
+                    text: "texte".into(),
+                    meaning: String::new(),
+                    intent: String::new(),
+                    script_sha256: crate::editing_studio::script_sha256("texte"),
+                    word_cues: Vec::new(),
+                    start_us: Some(start_us),
+                    end_us: Some(end_us),
+                    timing_basis: Some(VisualTimingBasis::Estimated),
+                    decision: crate::editing_studio::VisualDecision::Unresolved,
+                    needs_review: false,
+                    timing_needs_review: true,
+                    linked_text_passage_id: None,
+                });
+        }
+        let candidate = ScriptVisualCandidate {
+            candidate_id: uuid::Uuid::new_v4().to_string(),
+            kind: VisualCandidateKind::Image,
+            title: "Image locale".into(),
+            description: String::new(),
+            rationale: Some("Illustration précise.".into()),
+            origin: ScriptVisualOrigin::Agent,
+            recommendation_role: ScriptVisualRecommendationRole::Recommended,
+            display_duration_us: None,
+            query: String::new(),
+            source_url: String::new(),
+            provider: "Provider".into(),
+            creator: "Creator".into(),
+            license: "License".into(),
+            credit: String::new(),
+            declared_use: "own_or_licensed".into(),
+            media_path: "/medias/00000001/01_sources/images/image.png".into(),
+            media_sha256: "a".repeat(64),
+            media_duration_us: 0,
+            media_width: 8,
+            media_height: 8,
+            media_fps_num: 0,
+            media_fps_den: 1,
+            passage_ids: vec![],
+        };
+        let placement = import_placement(
+            &PlacementInput {
+                placement_id: uuid::Uuid::new_v4().to_string(),
+                candidate_id: candidate.candidate_id.clone(),
+                passage_ids: vec![first_id, second_id],
+                start_us: 0,
+                end_us: 3_000_000,
+                source_in_us: 0,
+                auto_approve: true,
+            },
+            Some(&candidate),
+            &document,
+            true,
+        );
+
+        assert!(placement.timing_needs_review);
+        assert_eq!(
+            placement.review_state,
+            ScriptVisualPlacementReviewState::Proposed
+        );
+    }
+
+    #[test]
+    fn transfer_all_dry_run_then_confirm_inserts_three_verified_images_at_requested_times() {
+        let mut fixture = transfer_fixture();
+        let store = fixture.store.as_mut().unwrap();
+
+        let dry_run =
+            transfer_all_with_store(store, &fixture_transfer_options(&fixture.project_id, false))
+                .unwrap();
+        assert_eq!(dry_run["dry_run"], true);
+        assert_eq!(dry_run["mutation_performed"], false);
+        assert_eq!(dry_run["summary"]["planned"], 3);
+        assert_eq!(dry_run["summary"]["eligible"], 3);
+        assert_eq!(
+            dry_run["composition_revision_before"],
+            dry_run["composition_revision_after"]
+        );
+        assert_eq!(
+            store.list_compositions(&fixture.project_id).unwrap()[0]
+                .image_clips
+                .len(),
+            0
+        );
+        let dry_run_receipts = store
+            .list_script_visual_transfer_receipts(
+                &fixture.project_id,
+                &store
+                    .load_script_visual_document(&fixture.project_id)
+                    .unwrap()
+                    .unwrap()
+                    .document_id,
+            )
+            .unwrap();
+        assert!(dry_run_receipts.is_empty());
+
+        let confirmed =
+            transfer_all_with_store(store, &fixture_transfer_options(&fixture.project_id, true))
+                .unwrap();
+        assert_eq!(confirmed["dry_run"], false);
+        assert_eq!(
+            confirmed["mutation_performed"], true,
+            "réponse transfer-all : {confirmed}"
+        );
+        assert_eq!(confirmed["summary"]["transferred"], 3);
+        assert_eq!(confirmed["summary"]["failed"], 0);
+        assert_eq!(confirmed["transferred_count"], 3);
+        assert_eq!(confirmed["failed_count"], 0);
+        assert_eq!(confirmed["operation_ids"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            confirmed["composition_revision_after"].as_u64(),
+            confirmed["composition_revision_before"]
+                .as_u64()
+                .map(|revision| revision + 3)
+        );
+        assert_eq!(
+            confirmed["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["receipt"].is_object())
+                .count(),
+            3
+        );
+
+        let composition = store
+            .list_compositions(&fixture.project_id)
+            .unwrap()
+            .into_iter()
+            .find(|composition| composition.composition_id == fixture.composition_id)
+            .unwrap();
+        let mut timecodes = composition
+            .image_clips
+            .iter()
+            .map(|clip| (clip.start_us, clip.duration_us, clip.track_id.as_str()))
+            .collect::<Vec<_>>();
+        timecodes.sort_by_key(|clip| clip.0);
+        assert_eq!(
+            timecodes,
+            vec![
+                (0, 1_000_000, "track-1"),
+                (2_000_000, 1_000_000, "track-1"),
+                (4_000_000, 1_000_000, "track-1"),
+            ]
+        );
+        let final_receipts = store
+            .list_script_visual_transfer_receipts(
+                &fixture.project_id,
+                &store
+                    .load_script_visual_document(&fixture.project_id)
+                    .unwrap()
+                    .unwrap()
+                    .document_id,
+            )
+            .unwrap();
+        assert_eq!(final_receipts.len(), 3);
     }
 
     #[test]
@@ -907,7 +1852,7 @@ mod tests {
     }
 
     #[test]
-    fn request_rejects_agent_supplied_provenance_and_rights_fields() {
+    fn request_rejects_agent_supplied_provenance() {
         let request = json!({
             "schema_version": 1,
             "project_id": "project-1",
@@ -919,22 +1864,24 @@ mod tests {
                 "title": "Proposition",
                 "rationale": "Raison éditoriale",
                 "recommendation_role": "recommended",
-                "origin": "user_submitted",
-                "declared_use": "own_or_licensed"
+                "origin": "user_submitted"
             }]
         });
         assert!(serde_json::from_value::<ImportRequest>(request).is_err());
     }
 
     #[test]
-    fn local_media_must_remain_inside_project_and_match_its_hash() {
+    fn local_media_must_remain_inside_the_media_hub_and_match_its_hash() {
         let root = std::env::temp_dir().join(format!(
             "track-content-script-visual-media-{}",
             uuid::Uuid::new_v4()
         ));
-        let project_folder = root.join("project");
-        std::fs::create_dir_all(&project_folder).unwrap();
-        let in_project = project_folder.join("recommendation.png");
+        let project_folder = root.join("medias").join("00000016");
+        std::fs::create_dir_all(project_folder.join("01_sources").join("images")).unwrap();
+        let in_project = project_folder
+            .join("01_sources")
+            .join("images")
+            .join("recommendation.png");
         let image = image::RgbaImage::from_pixel(7, 5, image::Rgba([12, 34, 56, 255]));
         let mut encoded = std::io::Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(image)
@@ -955,6 +1902,7 @@ mod tests {
             provider: String::new(),
             creator: String::new(),
             license: String::new(),
+            declared_use: String::new(),
             credit: String::new(),
             media_path: in_project.to_string_lossy().into_owned(),
             media_sha256: hash_file(&in_project).unwrap(),
@@ -985,6 +1933,7 @@ mod tests {
             provider: String::new(),
             creator: String::new(),
             license: String::new(),
+            declared_use: String::new(),
             credit: String::new(),
             media_path: outside.to_string_lossy().into_owned(),
             media_sha256: hash_file(&outside).unwrap(),

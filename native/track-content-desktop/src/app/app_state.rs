@@ -530,6 +530,19 @@ pub(super) enum EditingStudioView {
     ScriptVisuals,
 }
 
+impl EditingStudioView {
+    pub(super) fn uses_composition_player(self) -> bool {
+        matches!(
+            self,
+            Self::MontageVideo
+                | Self::Timeline
+                | Self::TextAudioWorkshop
+                | Self::AudioWorkshop
+                | Self::ScriptVisuals
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TextAudioCompactPanel {
     Script,
@@ -662,7 +675,6 @@ pub(super) struct ScriptVisualsUiState {
     pub(super) candidate_video_preview:
         super::editing_studio_script_visuals_ui::candidate_video_preview::CandidateVideoPreviewState,
     pub(super) section: ScriptVisualsSection,
-    pub(super) timeline_playhead_us: i64,
     pub(super) timeline_drag: Option<ScriptVisualTimelineDragState>,
     pub(super) dragging_candidate_id: Option<String>,
     pub(super) observed_document_identity: Option<(String, u64)>,
@@ -739,7 +751,6 @@ impl Default for ScriptVisualsUiState {
             gallery: Default::default(),
             candidate_video_preview: Default::default(),
             section: ScriptVisualsSection::Visuals,
-            timeline_playhead_us: 0,
             timeline_drag: None,
             dragging_candidate_id: None,
             observed_document_identity: None,
@@ -1194,6 +1205,22 @@ mod tts_audition_approval_tests {
         assert!(!state.audio_tts_can_be_approved());
         state.audio_tts_preview_source_path = Some("audition.mp3".to_owned());
         assert!(state.audio_tts_can_be_approved());
+    }
+}
+
+#[cfg(test)]
+mod composition_player_view_tests {
+    use super::EditingStudioView;
+
+    #[test]
+    fn script_visuals_uses_the_shared_composition_player() {
+        assert!(EditingStudioView::ScriptVisuals.uses_composition_player());
+        assert!(EditingStudioView::MontageVideo.uses_composition_player());
+        assert!(EditingStudioView::Timeline.uses_composition_player());
+        assert!(EditingStudioView::TextAudioWorkshop.uses_composition_player());
+        assert!(EditingStudioView::AudioWorkshop.uses_composition_player());
+        assert!(!EditingStudioView::FrameReview.uses_composition_player());
+        assert!(!EditingStudioView::VideoReview.uses_composition_player());
     }
 }
 

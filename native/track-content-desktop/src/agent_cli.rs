@@ -189,6 +189,13 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::script_visuals_import(request_path)
         }
+        [command, group, action, rest @ ..]
+            if command == "editing-studio"
+                && group == "script-visuals"
+                && action == "transfer-all" =>
+        {
+            editing_studio::script_visuals_transfer_all(rest)
+        }
         [command, group, action, sub, set_id]
             if command == "editing-studio"
                 && group == "text-audio"

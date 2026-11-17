@@ -56,6 +56,14 @@ test("HyperFrames data root is fixed to the per-user Track Content Desktop libra
   const userProfile = "C:\\Users\\tester";
   const sharedRoot = path.join(userProfile, ".track-content", "TrackContent", "Desktop");
   assert.equal(resolveDesktopDataRoot({ USERPROFILE: userProfile, LOCALAPPDATA: "C:\\AppX\\virtualized", TRACK_CONTENT_DESKTOP_DATA_DIR: sharedRoot }).ready, true);
+  const canonicalSharedRoot = path.toNamespacedPath(sharedRoot);
+  const canonicalPrimary = resolveDesktopDataRoot({
+    USERPROFILE: userProfile,
+    TRACK_WORKTREE_IS_PRIMARY: "1",
+    TRACK_CONTENT_DESKTOP_DATA_DIR: canonicalSharedRoot,
+  });
+  assert.equal(canonicalPrimary.ready, true, canonicalPrimary.reason);
+  assert.equal(canonicalPrimary.path, sharedRoot);
   const denied = resolveDesktopDataRoot({ USERPROFILE: userProfile, TRACK_CONTENT_DESKTOP_DATA_DIR: "C:\\Temp\\elsewhere" });
   assert.equal(denied.ready, false);
   assert.match(denied.reason, /partagé/u);
@@ -66,6 +74,12 @@ test("HyperFrames data root is fixed to the per-user Track Content Desktop libra
     USERPROFILE: userProfile,
     TRACK_WORKTREE_ID: worktreeId,
     TRACK_CONTENT_DESKTOP_DATA_DIR: worktreeRoot,
+  }).ready, true);
+  assert.equal(resolveDesktopDataRoot({
+    USERPROFILE: userProfile,
+    TRACK_WORKTREE_ID: worktreeId,
+    TRACK_WORKTREE_IS_PRIMARY: "0",
+    TRACK_CONTENT_DESKTOP_DATA_DIR: path.toNamespacedPath(worktreeRoot),
   }).ready, true);
   assert.equal(resolveDesktopDataRoot({
     USERPROFILE: userProfile,

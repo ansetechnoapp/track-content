@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::{
     Composition, CompositionAssetKind, StudioStore,
-    composition::{import_composition_asset_with_id, safe_path_component},
+    composition::{import_composition_asset_with_id_from_store, safe_path_component},
     media::hash_file,
     script_visuals::{
         ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPlacement,
@@ -140,6 +140,17 @@ pub fn transfer_script_visual_placement_with_operation_id(
     request: &ScriptVisualTransferRequest,
     requested_operation_id: Option<&str>,
 ) -> Result<ScriptVisualTransferReceipt, String> {
+    let mut store = StudioStore::open()?;
+    transfer_script_visual_placement_with_store(&mut store, request, requested_operation_id)
+}
+
+/// Read-only validation shared by the CLI dry-run and the mutating transfer.
+/// The mutating path repeats these checks and verifies the snapshots again in
+/// its SQLite transaction to close the race between preview and commit.
+pub(crate) fn validate_script_visual_transfer_request(
+    store: &StudioStore,
+    request: &ScriptVisualTransferRequest,
+) -> Result<(), String> {
     if uuid::Uuid::parse_str(&request.document_id).is_err()
         || uuid::Uuid::parse_str(&request.placement_id).is_err()
         || uuid::Uuid::parse_str(&request.candidate_id).is_err()
@@ -149,7 +160,171 @@ pub fn transfer_script_visual_placement_with_operation_id(
             "Le transfert référence un document, un placement ou un montage invalide.".into(),
         );
     }
-    let mut store = StudioStore::open()?;
+    let project = store.active_project(&request.project_id)?;
+    if project.archived {
+        return Err("Un visuel ne peut pas être transféré dans un projet archivé.".into());
+    }
+    let document = store
+        .load_script_visual_document(&request.project_id)?
+        .ok_or("Crée un document Visuels du script avant de transférer un visuel.")?;
+    if document.document_id != request.document_id || document.revision != request.document_revision
+    {
+        return Err("Le document Visuels du script a changé depuis cette demande. Recharge-le avant le transfert.".into());
+    }
+    let placement = document
+        .placements
+        .iter()
+        .find(|placement| placement.placement_id == request.placement_id)
+        .ok_or("Ce placement visuel n’existe plus dans le document.")?;
+    if placement.candidate_id != request.candidate_id
+        || placement.start_us != request.placement_start_us
+        || placement.end_us != request.placement_end_us
+        || placement.source_in_us != request.source_in_us
+    {
+        return Err(
+            "Le placement a changé depuis la demande de transfert. Recharge-le avant de continuer."
+                .into(),
+        );
+    }
+    ensure_visual_placement_approved(placement)?;
+    let candidate = document
+        .candidate(&placement.candidate_id)
+        .ok_or("Le candidat lié au placement n’existe plus.")?;
+    if !candidate.kind.can_transfer() {
+        return Err(
+            "Seuls les fichiers image ou vidéo locaux compatibles peuvent être transférés.".into(),
+        );
+    }
+    if !candidate.rights_declared() {
+        return Err(
+            "Déclare d’abord que tu disposes des droits ou de l’autorisation pour cet usage."
+                .into(),
+        );
+    }
+    if !candidate.media_is_fingerprintable()
+        || !candidate
+            .media_sha256
+            .eq_ignore_ascii_case(&request.source_sha256)
+    {
+        return Err("Le chemin local ou l’empreinte du candidat ne correspond pas à la demande de transfert.".into());
+    }
+    let exact_timed_passages = document.placement_matches_timed_passages(placement);
+    if placement.passage_ids.iter().any(|passage_id| {
+        document.passage(passage_id).is_none_or(|passage| {
+            passage.needs_review
+                || (passage.timing_needs_review && !exact_timed_passages)
+                || passage.decision != super::VisualDecision::Unresolved
+        })
+    }) {
+        return Err("Un passage lié a changé ou porte déjà une décision. Mets-le à jour avant le transfert.".into());
+    }
+    if placement.timing_needs_review {
+        return Err(
+            "La plage du placement doit être vérifiée après le changement de voix repère.".into(),
+        );
+    }
+    verify_voice_reference_for_placement(store, &document, placement)?;
+    if document.is_source_read_only() {
+        verify_source_snapshot(store, &document)?;
+    }
+
+    let composition = store
+        .list_compositions(&request.project_id)?
+        .into_iter()
+        .find(|composition| composition.composition_id == request.composition_id)
+        .ok_or("Le montage de destination n’existe plus dans ce projet.")?;
+    if composition.revision != request.composition_revision {
+        return Err(
+            "Le montage de destination a changé. Recharge-le avant de transférer le visuel.".into(),
+        );
+    }
+    let track = composition
+        .tracks
+        .iter()
+        .find(|track| track.track_id == request.track_id)
+        .ok_or("La piste de destination n’existe plus dans ce montage.")?;
+    if track.locked || !track.visible {
+        return Err("Choisis une piste visible et déverrouillée pour recevoir ce visuel.".into());
+    }
+    if request.target_start_us < 0
+        || request.target_end_us <= request.target_start_us
+        || request.target_end_us > super::composition::MAX_COMPOSITION_DURATION_US
+        || request.target_source_in_us < 0
+    {
+        return Err(
+            "La plage demandée est nulle ou dépasse la durée maximale prise en charge.".into(),
+        );
+    }
+    let target_fps =
+        super::composition::composition_frame_rate(composition.fps_num, composition.fps_den);
+    let applied_start_us =
+        snap_time_to_frame_checked(request.target_start_us, target_fps.0, target_fps.1)?;
+    let applied_end_us =
+        snap_time_to_frame_checked(request.target_end_us, target_fps.0, target_fps.1)?;
+    if applied_end_us <= applied_start_us
+        || applied_end_us > super::composition::MAX_COMPOSITION_DURATION_US
+    {
+        return Err(
+            "L’arrondi à la grille du montage produit une plage nulle ou hors durée.".into(),
+        );
+    }
+    let duration_us = applied_end_us - applied_start_us;
+    let applied_source_in_us = if candidate.kind == VisualCandidateKind::Video {
+        if candidate.media_fps_num == 0 || candidate.media_fps_den == 0 {
+            return Err(
+                "La cadence de la vidéo source est absente; son entrée ne peut pas être calée."
+                    .into(),
+            );
+        }
+        snap_time_to_frame_checked(
+            request.target_source_in_us,
+            candidate.media_fps_num,
+            candidate.media_fps_den,
+        )?
+    } else {
+        0
+    };
+    if candidate.kind == VisualCandidateKind::Video
+        && (candidate.media_duration_us <= 0
+            || applied_source_in_us
+                .checked_add(duration_us)
+                .is_none_or(|end| end > candidate.media_duration_us))
+    {
+        return Err("La plage source arrondie dépasse la durée de la vidéo.".into());
+    }
+    if candidate.kind == VisualCandidateKind::Video
+        && composition.video_clips.iter().any(|clip| {
+            clip.track_id == request.track_id
+                && applied_start_us < clip.start_us.saturating_add(clip.duration_us)
+                && clip.start_us < applied_end_us
+        })
+    {
+        return Err("La piste vidéo choisie contient déjà un clip sur cette plage.".into());
+    }
+    let source_path = Path::new(&candidate.media_path)
+        .canonicalize()
+        .map_err(|error| format!("Le fichier candidat n’est plus accessible : {error}"))?;
+    let source_hash = hash_file(&source_path)?;
+    if !source_hash.eq_ignore_ascii_case(&candidate.media_sha256) {
+        return Err("Le fichier candidat a changé depuis son repérage. Ajoute-le de nouveau pour actualiser son empreinte.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn transfer_script_visual_placement_with_store(
+    store: &mut StudioStore,
+    request: &ScriptVisualTransferRequest,
+    requested_operation_id: Option<&str>,
+) -> Result<ScriptVisualTransferReceipt, String> {
+    if uuid::Uuid::parse_str(&request.document_id).is_err()
+        || uuid::Uuid::parse_str(&request.placement_id).is_err()
+        || uuid::Uuid::parse_str(&request.candidate_id).is_err()
+        || uuid::Uuid::parse_str(&request.composition_id).is_err()
+    {
+        return Err(
+            "Le transfert référence un document, un placement ou un montage invalide.".into(),
+        );
+    }
     if let Some(operation_id) = requested_operation_id {
         if uuid::Uuid::parse_str(operation_id).is_err() {
             return Err("L’identifiant d’opération du transfert est invalide.".into());
@@ -251,10 +426,11 @@ pub fn transfer_script_visual_placement_with_operation_id(
     {
         return Err("L’empreinte du candidat ne correspond pas à la demande de transfert.".into());
     }
+    let exact_timed_passages = document.placement_matches_timed_passages(placement);
     if placement.passage_ids.iter().any(|passage_id| {
-        document.passage(passage_id).is_some_and(|passage| {
+        document.passage(passage_id).is_none_or(|passage| {
             passage.needs_review
-                || passage.timing_needs_review
+                || (passage.timing_needs_review && !exact_timed_passages)
                 || passage.decision != super::VisualDecision::Unresolved
         })
     }) {
@@ -396,106 +572,110 @@ pub fn transfer_script_visual_placement_with_operation_id(
             return Err("Les idées et liens de référence restent dans Visuels du script.".into());
         }
     };
-    let asset = import_composition_asset_with_id(
+    let asset = import_composition_asset_with_id_from_store(
+        store,
         &request.project_id,
         &request.composition_id,
         &source_path,
         asset_kind,
         &asset_id,
     )?;
-    if !asset.sha256.eq_ignore_ascii_case(&source_hash) {
-        return Err("L’empreinte du média importé ne correspond plus à sa référence.".into());
-    }
     let imported_asset_id = asset.asset_id.clone();
     let imported_asset_path = asset.path.clone();
     let imported_asset_hash = asset.sha256.clone();
-    if let Some(existing) = composition
-        .assets
-        .iter()
-        .find(|existing| existing.asset_id == asset.asset_id)
-    {
-        if existing.sha256 != asset.sha256 || existing.path != asset.path {
-            return Err("Un autre média utilise déjà l’identifiant réservé à ce transfert.".into());
+    let transfer_result = (|| {
+        if !asset.sha256.eq_ignore_ascii_case(&source_hash) {
+            return Err("L’empreinte du média importé ne correspond plus à sa référence.".into());
         }
-    } else {
-        composition.assets.push(asset.clone());
-    }
-
-    let requested_duration = operation.applied_end_us - operation.applied_start_us;
-    let clip_id = operation.reserved_clip_id.clone();
-    let duration_us = match candidate.kind {
-        VisualCandidateKind::Image => requested_duration,
-        VisualCandidateKind::Video => {
-            if operation
-                .applied_source_in_us
-                .checked_add(requested_duration)
-                .is_none_or(|end| end > asset.duration_us)
-            {
-                return Err("La plage du placement dépasse la durée restante de la vidéo source. Ajuste l’entrée ou la fin avant le transfert.".into());
+        if let Some(existing) = composition
+            .assets
+            .iter()
+            .find(|existing| existing.asset_id == asset.asset_id)
+        {
+            if existing.sha256 != asset.sha256 || existing.path != asset.path {
+                return Err(
+                    "Un autre média utilise déjà l’identifiant réservé à ce transfert.".into(),
+                );
             }
-            requested_duration
+        } else {
+            composition.assets.push(asset.clone());
         }
-        VisualCandidateKind::Idea | VisualCandidateKind::Reference => unreachable!(),
-    };
-    match candidate.kind {
-        VisualCandidateKind::Image => composition.image_clips.push(super::ImageClip {
-            clip_id: clip_id.clone(),
-            asset_id: asset.asset_id.clone(),
-            track_id: request.track_id.clone(),
-            start_us: operation.applied_start_us,
-            duration_us,
-            design_frame_id: None,
-            scene_id: None,
-            auto_timing: false,
-        }),
-        VisualCandidateKind::Video => composition.video_clips.push(super::VideoClip {
-            clip_id: clip_id.clone(),
-            asset_id: asset.asset_id.clone(),
-            track_id: request.track_id.clone(),
-            start_us: operation.applied_start_us,
-            source_in_us: operation.applied_source_in_us,
-            duration_us,
-        }),
-        VisualCandidateKind::Idea | VisualCandidateKind::Reference => unreachable!(),
-    }
-    if candidate.kind == VisualCandidateKind::Video {
-        composition
-            .source_audio_muted_clip_ids
-            .insert(clip_id.clone());
-    }
 
-    let composition_revision_before = composition.revision;
-    let composition_revision_after = composition_revision_before
-        .checked_add(1)
-        .ok_or("La révision du montage a dépassé la limite prise en charge.")?;
-    let receipt = ScriptVisualTransferReceipt {
-        schema_version: SCRIPT_VISUAL_TRANSFER_RECEIPT_SCHEMA_VERSION,
-        operation_id: operation.operation_id.clone(),
-        request_sha256: operation.request_sha256.clone(),
-        request_snapshot: Some(operation.request.clone()),
-        provenance: operation.provenance.clone(),
-        project_id: request.project_id.clone(),
-        document_id: document.document_id.clone(),
-        document_revision: document.revision,
-        placement_id: placement.placement_id.clone(),
-        candidate_id: candidate.candidate_id.clone(),
-        source_sha256: source_hash,
-        placement_start_us: operation.applied_start_us,
-        placement_end_us: operation.applied_end_us,
-        source_in_us: operation.applied_source_in_us,
-        timing_basis: placement.timing_basis,
-        composition_id: composition.composition_id.clone(),
-        composition_revision_before,
-        composition_revision_after,
-        track_id: request.track_id.clone(),
-        asset_id: asset.asset_id.clone(),
-        clip_id,
-        committed_at_ms: now_ms(),
-    };
-    let document_revision = request.document_revision;
-    let project_id = request.project_id.as_str();
-    let document_id = request.document_id.as_str();
-    let saved = store.save_composition_with_transaction(&composition, |transaction| {
+        let requested_duration = operation.applied_end_us - operation.applied_start_us;
+        let clip_id = operation.reserved_clip_id.clone();
+        let duration_us = match candidate.kind {
+            VisualCandidateKind::Image => requested_duration,
+            VisualCandidateKind::Video => {
+                if operation
+                    .applied_source_in_us
+                    .checked_add(requested_duration)
+                    .is_none_or(|end| end > asset.duration_us)
+                {
+                    return Err("La plage du placement dépasse la durée restante de la vidéo source. Ajuste l’entrée ou la fin avant le transfert.".into());
+                }
+                requested_duration
+            }
+            VisualCandidateKind::Idea | VisualCandidateKind::Reference => unreachable!(),
+        };
+        match candidate.kind {
+            VisualCandidateKind::Image => composition.image_clips.push(super::ImageClip {
+                clip_id: clip_id.clone(),
+                asset_id: asset.asset_id.clone(),
+                track_id: request.track_id.clone(),
+                start_us: operation.applied_start_us,
+                duration_us,
+                design_frame_id: None,
+                scene_id: None,
+                auto_timing: false,
+            }),
+            VisualCandidateKind::Video => composition.video_clips.push(super::VideoClip {
+                clip_id: clip_id.clone(),
+                asset_id: asset.asset_id.clone(),
+                track_id: request.track_id.clone(),
+                start_us: operation.applied_start_us,
+                source_in_us: operation.applied_source_in_us,
+                duration_us,
+            }),
+            VisualCandidateKind::Idea | VisualCandidateKind::Reference => unreachable!(),
+        }
+        if candidate.kind == VisualCandidateKind::Video {
+            composition
+                .source_audio_muted_clip_ids
+                .insert(clip_id.clone());
+        }
+
+        let composition_revision_before = composition.revision;
+        let composition_revision_after = composition_revision_before
+            .checked_add(1)
+            .ok_or("La révision du montage a dépassé la limite prise en charge.")?;
+        let receipt = ScriptVisualTransferReceipt {
+            schema_version: SCRIPT_VISUAL_TRANSFER_RECEIPT_SCHEMA_VERSION,
+            operation_id: operation.operation_id.clone(),
+            request_sha256: operation.request_sha256.clone(),
+            request_snapshot: Some(operation.request.clone()),
+            provenance: operation.provenance.clone(),
+            project_id: request.project_id.clone(),
+            document_id: document.document_id.clone(),
+            document_revision: document.revision,
+            placement_id: placement.placement_id.clone(),
+            candidate_id: candidate.candidate_id.clone(),
+            source_sha256: source_hash,
+            placement_start_us: operation.applied_start_us,
+            placement_end_us: operation.applied_end_us,
+            source_in_us: operation.applied_source_in_us,
+            timing_basis: placement.timing_basis,
+            composition_id: composition.composition_id.clone(),
+            composition_revision_before,
+            composition_revision_after,
+            track_id: request.track_id.clone(),
+            asset_id: asset.asset_id.clone(),
+            clip_id,
+            committed_at_ms: now_ms(),
+        };
+        let document_revision = request.document_revision;
+        let project_id = request.project_id.as_str();
+        let document_id = request.document_id.as_str();
+        let saved = store.save_composition_with_transaction(&composition, |transaction| {
         let persisted_revision = transaction
             .query_row(
                 "SELECT document_id, revision, payload_json FROM studio_script_visual_documents WHERE project_id = ?1",
@@ -563,37 +743,42 @@ pub fn transfer_script_visual_placement_with_operation_id(
         }
         record_transfer_receipt(transaction, &receipt)
     });
-    let result = match saved {
-        Ok(_) => Ok(receipt),
-        Err(error) => {
-            if let Some(committed) = store
-                .load_script_visual_transfer_receipt_by_operation_id(&operation.operation_id)?
-            {
-                if committed.matches_request(request)
-                    && receipt_matches_operation(&committed, &operation)
+        match saved {
+            Ok(_) => Ok(receipt),
+            Err(error) => {
+                if let Some(committed) = store
+                    .load_script_visual_transfer_receipt_by_operation_id(&operation.operation_id)?
                 {
-                    Ok(committed)
+                    if committed.matches_request(request)
+                        && receipt_matches_operation(&committed, &operation)
+                    {
+                        Ok(committed)
+                    } else {
+                        Err("Un autre envoi a déjà transféré ce placement vers une intention différente. Le reçu existant a été conservé; vérifie le second montage avant de réessayer.".into())
+                    }
                 } else {
-                    Err("Un autre envoi a déjà transféré ce placement vers une intention différente. Le reçu existant a été conservé; vérifie le second montage avant de réessayer.".into())
-                }
-            } else {
-                match cleanup_unreferenced_transfer_asset(
-                    &mut store,
-                    &operation.operation_id,
-                    &request.project_id,
-                    &request.composition_id,
-                    &imported_asset_id,
-                    &operation.reserved_clip_id,
-                    &imported_asset_path,
-                    &imported_asset_hash,
-                ) {
-                    Ok(()) => Err(error),
-                    Err(cleanup_error) => Err(format!(
-                        "{error} (le média importé a été conservé, car son absence de référence n’a pas pu être confirmée : {cleanup_error})"
-                    )),
+                    Err(error)
                 }
             }
         }
+    })();
+    let result = match transfer_result {
+        Ok(receipt) => Ok(receipt),
+        Err(error) => match cleanup_unreferenced_transfer_asset(
+            store,
+            &operation.operation_id,
+            &request.project_id,
+            &request.composition_id,
+            &imported_asset_id,
+            &operation.reserved_clip_id,
+            &imported_asset_path,
+            &imported_asset_hash,
+        ) {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(format!(
+                "{error} (le média importé a été conservé, car son absence de référence n’a pas pu être confirmée : {cleanup_error})"
+            )),
+        },
     };
     if result.is_ok() {
         claim_guard.disarm();

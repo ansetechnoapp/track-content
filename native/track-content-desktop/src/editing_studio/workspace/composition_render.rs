@@ -15,6 +15,10 @@ use eframe::egui;
 use serde_json::{Value, json};
 
 use super::Workspace;
+use crate::agent_runtime::contract::{
+    STUDIO_PREVIEW_AUTO_DURATION_US, STUDIO_PREVIEW_AUTO_THRESHOLD_US, STUDIO_PREVIEW_MAX_RANGE_US,
+    STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
+};
 use crate::editing_studio::{Composition, CompositionRenderEngine, Version};
 
 const MAX_RENDER_SECONDS: f64 = 3_600.0;
@@ -284,7 +288,7 @@ impl CompositionRenderState {
     fn start_with_preview(
         &mut self,
         workspace: &mut Workspace,
-        preview_spec: Option<PreviewSpec>,
+        mut preview_spec: Option<PreviewSpec>,
     ) -> Result<Option<PreviewHandle>, String> {
         if self.running() {
             return Err("Un rendu est déjà en cours dans ce Studio.".into());
@@ -310,9 +314,17 @@ impl CompositionRenderState {
             return Err("Attends la fin de l’import du média avant de rendre le montage.".into());
         }
         composition.validate()?;
-        validate_render_limits(&composition, preview_spec.is_some())?;
-        if let Some(preview) = &preview_spec {
+        if let Some(preview) = &mut preview_spec {
+            resolve_preview_range(&composition, preview)?;
             validate_preview_range(&composition, preview)?;
+        }
+        let preview_duration_us = preview_spec
+            .as_ref()
+            .map(|preview| preview.end_us.saturating_sub(preview.start_us));
+        if preview_spec.is_some() {
+            validate_render_limits_for_duration(&composition, true, preview_duration_us)?;
+        } else {
+            validate_render_limits(&composition, false)?;
         }
         if composition.video_clips.is_empty()
             && composition.image_clips.is_empty()
@@ -1749,6 +1761,14 @@ fn safe_component(value: &str) -> Result<String, String> {
 }
 
 fn validate_render_limits(composition: &Composition, is_preview: bool) -> Result<(), String> {
+    validate_render_limits_for_duration(composition, is_preview, None)
+}
+
+fn validate_render_limits_for_duration(
+    composition: &Composition,
+    is_preview: bool,
+    rendered_duration_us: Option<i64>,
+) -> Result<(), String> {
     if composition.render_engine == CompositionRenderEngine::Hyperframes
         && composition
             .video_clips
@@ -1806,12 +1826,15 @@ fn validate_render_limits(composition: &Composition, is_preview: bool) -> Result
         );
     }
 
-    let duration_us = composition.duration_us().max(0) as u128;
+    let duration_us = rendered_duration_us
+        .unwrap_or_else(|| composition.duration_us())
+        .max(0) as u128;
     let denominator = 1_000_000_u128 * u128::from(fps_den);
     let numerator = duration_us * u128::from(fps_num);
     let frame_count = numerator.div_ceil(denominator);
     let duration_seconds = frame_count as f64 * f64::from(fps_den) / f64::from(fps_num);
-    if frame_count == 0 || frame_count > MAX_RENDER_FRAMES || duration_seconds > MAX_RENDER_SECONDS {
+    if frame_count == 0 || frame_count > MAX_RENDER_FRAMES || duration_seconds > MAX_RENDER_SECONDS
+    {
         return Err("La durée du rendu doit être comprise entre une image et 60 minutes.".into());
     }
 
@@ -1900,14 +1923,33 @@ fn preview_encoded_dimensions_with_limit(
     Ok(encoded)
 }
 
+fn resolve_preview_range(
+    composition: &Composition,
+    preview: &mut PreviewSpec,
+) -> Result<(), String> {
+    if preview.start_us == STUDIO_PREVIEW_RANGE_UNSPECIFIED_US
+        && preview.end_us == STUDIO_PREVIEW_RANGE_UNSPECIFIED_US
+    {
+        let duration_us = composition.duration_us();
+        if duration_us <= STUDIO_PREVIEW_AUTO_THRESHOLD_US {
+            return Err(
+                "Indique une plage de preview; l’aperçu automatique de 180 secondes est réservé aux compositions de plus de 10 minutes.".into(),
+            );
+        }
+        preview.start_us = 0;
+        preview.end_us = duration_us.min(STUDIO_PREVIEW_AUTO_DURATION_US);
+    }
+    Ok(())
+}
+
 fn validate_preview_range(composition: &Composition, preview: &PreviewSpec) -> Result<(), String> {
     if preview.start_us < 0
         || preview.end_us <= preview.start_us
-        || preview.end_us.saturating_sub(preview.start_us) > 30_000_000
+        || preview.end_us.saturating_sub(preview.start_us) > STUDIO_PREVIEW_MAX_RANGE_US
         || preview.end_us > composition.duration_us()
     {
         return Err(
-            "Le preview doit rester dans la composition et couvrir de 1 à 30 secondes.".into(),
+            "Le preview doit rester dans la composition et couvrir de 1 à 180 secondes.".into(),
         );
     }
     if preview.frame_times_us.len() > 120
@@ -1927,11 +1969,42 @@ fn validate_preview_range(composition: &Composition, preview: &PreviewSpec) -> R
 #[cfg(test)]
 mod preview_freshness_tests {
     use super::{
-        Composition, CompositionRenderEngine, PreviewSpec, add_preview_session_env,
-        preview_encoded_dimensions, preview_encoded_dimensions_with_limit,
-        preview_snapshot_is_current, validate_render_limits,
+        Composition, CompositionRenderEngine, PreviewSpec, STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
+        add_preview_session_env, preview_encoded_dimensions, preview_encoded_dimensions_with_limit,
+        preview_snapshot_is_current, resolve_preview_range, validate_preview_range,
+        validate_render_limits, validate_render_limits_for_duration,
     };
     use std::ffi::OsStr;
+
+    fn composition_with_text_duration(duration_us: i64) -> Composition {
+        let mut composition = Composition::blank("project-a", "Preview range");
+        composition
+            .text_clips
+            .push(crate::editing_studio::TextClip {
+                clip_id: "duration-title".into(),
+                track_id: crate::editing_studio::composition::DEFAULT_TRACK_ID.into(),
+                start_us: 0,
+                duration_us,
+                text: "Preview test".into(),
+                font_size_px: 48.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: crate::editing_studio::TextAlignment::Center,
+                bold: true,
+                box_style: None,
+            });
+        composition
+    }
+
+    fn preview_range(start_us: i64, end_us: i64) -> PreviewSpec {
+        PreviewSpec {
+            desktop_session_id: "session-a".into(),
+            start_us,
+            end_us,
+            frame_times_us: Vec::new(),
+        }
+    }
 
     fn published_render_version() -> super::Version {
         super::Version {
@@ -2114,22 +2187,72 @@ mod preview_freshness_tests {
         composition.height = 1080;
         composition.fps_num = 60;
         composition.fps_den = 1;
-        composition.text_clips.push(crate::editing_studio::TextClip {
-            clip_id: "hour-long-title".into(),
-            track_id: crate::editing_studio::composition::DEFAULT_TRACK_ID.into(),
-            start_us: 0,
-            duration_us: 3_600_000_000,
-            text: "Rendu documentaire".into(),
-            font_size_px: 48.0,
-            color_hex: "#FFFFFF".into(),
-            x_percent: 50.0,
-            y_percent: 50.0,
-            alignment: crate::editing_studio::TextAlignment::Center,
-            bold: true,
-            box_style: None,
-        });
+        composition
+            .text_clips
+            .push(crate::editing_studio::TextClip {
+                clip_id: "hour-long-title".into(),
+                track_id: crate::editing_studio::composition::DEFAULT_TRACK_ID.into(),
+                start_us: 0,
+                duration_us: 3_600_000_000,
+                text: "Rendu documentaire".into(),
+                font_size_px: 48.0,
+                color_hex: "#FFFFFF".into(),
+                x_percent: 50.0,
+                y_percent: 50.0,
+                alignment: crate::editing_studio::TextAlignment::Center,
+                bold: true,
+                box_style: None,
+            });
 
         assert!(validate_render_limits(&composition, false).is_ok());
+    }
+
+    #[test]
+    fn automatic_preview_defaults_to_first_180_seconds_only_above_ten_minutes() {
+        let longer = composition_with_text_duration(600_000_001);
+        let mut automatic = preview_range(
+            STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
+            STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
+        );
+        resolve_preview_range(&longer, &mut automatic).unwrap();
+        assert_eq!((automatic.start_us, automatic.end_us), (0, 180_000_000));
+        validate_preview_range(&longer, &automatic).unwrap();
+
+        let mut explicit = preview_range(360_000_000, 540_000_000);
+        resolve_preview_range(&longer, &mut explicit).unwrap();
+        assert_eq!(
+            (explicit.start_us, explicit.end_us),
+            (360_000_000, 540_000_000)
+        );
+
+        let exactly_ten_minutes = composition_with_text_duration(600_000_000);
+        let mut automatic = preview_range(
+            STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
+            STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
+        );
+        assert!(resolve_preview_range(&exactly_ten_minutes, &mut automatic).is_err());
+    }
+
+    #[test]
+    fn preview_range_accepts_180_seconds_and_rejects_a_longer_range() {
+        let composition = composition_with_text_duration(600_000_000);
+        let preview = preview_range(60_000_000, 240_000_000);
+        validate_preview_range(&composition, &preview).unwrap();
+
+        let too_long = preview_range(60_000_000, 240_000_001);
+        assert!(validate_preview_range(&composition, &too_long).is_err());
+    }
+
+    #[test]
+    fn short_preview_limits_use_range_duration_for_a_composition_over_one_hour() {
+        let mut composition = composition_with_text_duration(3_600_000_001);
+        composition.width = 1920;
+        composition.height = 1080;
+        composition.fps_num = 60;
+        composition.fps_den = 1;
+
+        assert!(validate_render_limits_for_duration(&composition, true, Some(180_000_000)).is_ok());
+        assert!(validate_render_limits(&composition, false).is_err());
     }
 
     #[test]

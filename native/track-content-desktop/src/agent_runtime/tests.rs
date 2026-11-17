@@ -433,13 +433,51 @@ fn studio_preview_command_validates_range_and_target_frames() {
         project_id: "project".into(),
         composition_id: "composition".into(),
         expected_revision: 7,
-        start_us: 1_000_000,
-        end_us: 4_000_000,
+        start_us: 0,
+        end_us: 180_000_000,
         frame_times_us: vec![1_200_000, 2_700_000],
     };
     assert!(req.validate().is_ok());
     if let Command::StudioPreview { end_us, .. } = &mut req.command {
-        *end_us = 31_000_001;
+        *end_us = 180_000_001;
     }
+    assert!(req.validate().is_err());
+}
+
+#[test]
+fn studio_preview_command_allows_an_omitted_range_for_native_auto_selection() {
+    let command: Command = serde_json::from_value(json!({
+        "action": "studio_preview",
+        "project_id": "project",
+        "composition_id": "composition",
+        "expected_revision": 7
+    }))
+    .unwrap();
+    let mut req = request("studio-preview-auto", "window-a");
+    req.command = command;
+    assert!(req.validate().is_ok());
+
+    if let Command::StudioPreview {
+        start_us,
+        end_us,
+        frame_times_us,
+        ..
+    } = &req.command
+    {
+        assert_eq!((*start_us, *end_us), (-1, -1));
+        assert!(frame_times_us.is_empty());
+    } else {
+        panic!("expected a StudioPreview command");
+    }
+
+    let partial: Command = serde_json::from_value(json!({
+        "action": "studio_preview",
+        "project_id": "project",
+        "composition_id": "composition",
+        "expected_revision": 7,
+        "end_us": 1_000_000
+    }))
+    .unwrap();
+    req.command = partial;
     assert!(req.validate().is_err());
 }

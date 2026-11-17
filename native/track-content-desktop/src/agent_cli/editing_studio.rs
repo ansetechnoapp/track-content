@@ -20,6 +20,7 @@ pub use creative_proposals::{
 };
 pub use quiz::apply as quiz_apply;
 pub use script_visuals::import as script_visuals_import;
+pub use script_visuals::transfer_all as script_visuals_transfer_all;
 pub use template::{apply as template_apply, list as template_list};
 pub use text_audio::{
     capabilities as text_audio_capabilities, check as text_audio_check, edit as text_audio_edit,
@@ -123,6 +124,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio text-audio retain-proposal <set-id> <proposal-id>",
     "editing-studio text-audio discard-proposal <set-id>",
     "editing-studio script-visuals import <request.json>",
+    "editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]",
 ];
 
 pub fn catalog() -> Result<serde_json::Value, String> {

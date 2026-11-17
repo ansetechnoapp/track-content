@@ -3708,13 +3708,11 @@ impl eframe::App for TrackContentApp {
         let editing_composition = studio_active
             && !self.workspaces.editing_studio_ui.design_board_open
             && !diagnostic_skip_composition_player
-            && matches!(
-                self.workspaces.editing_studio_ui.view,
-                app_state::EditingStudioView::MontageVideo
-                    | app_state::EditingStudioView::Timeline
-                    | app_state::EditingStudioView::TextAudioWorkshop
-                    | app_state::EditingStudioView::AudioWorkshop
-            );
+            && self
+                .workspaces
+                .editing_studio_ui
+                .view
+                .uses_composition_player();
         workspace.composition_preview_active = editing_composition;
         let proposal_preview_composition = self
             .workspaces
@@ -3735,11 +3733,7 @@ impl eframe::App for TrackContentApp {
                         })
             })
             .map(|preview| &preview.playback_composition);
-        let media = if diagnostic_skip_composition_player
-            || (studio_active
-                && self.workspaces.editing_studio_ui.view
-                    == app_state::EditingStudioView::ScriptVisuals)
-        {
+        let media = if diagnostic_skip_composition_player {
             None
         } else if editing_composition {
             proposal_preview_composition

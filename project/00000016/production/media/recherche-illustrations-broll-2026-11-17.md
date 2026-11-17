@@ -35,7 +35,18 @@ Ces pistes complètent les photos et B-roll; elles ne remplacent pas les animati
 
 ## Journal et limites de la recherche
 
+- Le Studio a reçu 19 propositions dans **Visuels → Galerie visuelle** (révision 6) : 8 références de médias et 11 idées d’illustrations. Le lot ne crée aucun placement et ne transfère rien dans la composition.
+- Le document Visuels était encore lié au script de la révision 58, alors que la narration v2 actuelle est à la révision 103. Les passages de cette narration ont donc été reportés comme timecodes dans les descriptions des propositions, sans liens de passage dans le document. La tentative de réalignement de la copie Visuels a perdu sa session Desktop avant sauvegarde; aucun réalignement n’a été enregistré.
 - Pixabay : prévol API puis recherche exécutée; cinq vidéos remontées, une vidéo de forêt inspectée en détail et conservée comme proposition générique.
 - Pexels : le prévol API n’a pas été possible car aucune clé Pexels n’est configurée. Le parcours public du navigateur a néanmoins permis de vérifier les pages individuelles ci-dessus et leur fiche de licence « Free ».
 - Openverse : quatre requêtes — Combe d’Ire, lac d’Annecy, Luger P06/29 et laboratoire balistique — ont chacune remonté zéro résultat dans le filtre de licences ouvertes. Aucun élément Openverse n’est proposé.
 - Aucune vidéo ni image n’a été téléchargée ou importée dans les médias du projet pendant cette recherche. Les propositions restent à sélectionner, et leurs droits à confirmer dans le Studio avant tout usage en composition.
+
+## Vérification d’audit — 17 novembre 2026
+
+- Les six médias acquis le 12 novembre dans `production/media/acquisition.json` sont présents sous `medias/00000016/01_sources/`; leurs six SHA-256 correspondent aux reçus. Ils précèdent cette recherche et ne valident pas les nouveaux candidats listés ci-dessus.
+- La table « Sources repérées » contient neuf entrées : sept références visuelles (dont le modèle de pistolet à utiliser uniquement comme exemple) et deux sources documentaires. Le relevé de la session précédente consigne séparément 19 cartes Studio (8 références et 11 idées); aucune correspondance une-à-une entre ces deux listes n’a été établie. La session Desktop n’est pas disponible pour revérifier ces cartes.
+- `timeline-placement.json` contient 66 placements issus de six médias seulement : vidéo Pixabay 305242 (1), route Pixabay 7476477 (13), forêt Pixabay 7294111 (15), vallée Pixabay 5995923 (16), panorama Pixabay 4553017 (17), lac Openverse (4). Cette répartition dépasse le plafond de deux utilisations par média et comporte des répétitions consécutives; elle ne respecte pas la règle de diversité de `memory/agents/10-recherche-medias-broll.md`.
+- Les dossiers `04_rendus/previews_240p/` et `04_rendus/previews_360p/` ne contiennent que `.gitkeep`. Aucun aperçu de contrôle MP4 n’est disponible; le visuel n’a pas été validé par un rendu regardé.
+
+**État corrigé :** ce document est une shortlist de recherche, pas une livraison visuelle validée. La sélection des nouveaux candidats, leur acquisition et vérification locale, le remplacement des répétitions dans la composition, puis l’export et l’inspection d’un aperçu restent à faire avant de qualifier la passe média de terminée.

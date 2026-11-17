@@ -307,6 +307,68 @@ impl ScriptVisualDocument {
             .find(|passage| passage.passage_id == passage_id)
     }
 
+    pub fn placement_matches_timed_passages(&self, placement: &ScriptVisualPlacement) -> bool {
+        if placement.passage_ids.is_empty() {
+            return false;
+        }
+        let mut unique_passage_ids = HashSet::with_capacity(placement.passage_ids.len());
+        if placement
+            .passage_ids
+            .iter()
+            .any(|passage_id| !unique_passage_ids.insert(passage_id.as_str()))
+        {
+            return false;
+        }
+        let linked = placement
+            .passage_ids
+            .iter()
+            .map(|passage_id| self.passage(passage_id))
+            .collect::<Option<Vec<_>>>();
+        let Some(linked) = linked else {
+            return false;
+        };
+        let ranges = linked
+            .iter()
+            .map(|passage| passage.start_us.zip(passage.end_us))
+            .collect::<Option<Vec<_>>>();
+        let Some(ranges) = ranges else {
+            return false;
+        };
+        if ranges
+            .iter()
+            .any(|(start_us, end_us)| *start_us < 0 || *end_us <= *start_us)
+        {
+            return false;
+        }
+        let mut ranges = ranges;
+        ranges.sort_unstable();
+        let Some((first_start, first_end)) = ranges.first().copied() else {
+            return false;
+        };
+        if first_start != placement.start_us {
+            return false;
+        }
+        let mut covered_end = first_end;
+        for (start_us, end_us) in ranges.into_iter().skip(1) {
+            if start_us > covered_end {
+                return false;
+            }
+            covered_end = covered_end.max(end_us);
+        }
+        covered_end == placement.end_us
+    }
+
+    pub fn placement_passages_need_review(&self, placement: &ScriptVisualPlacement) -> bool {
+        let exact_timed_bounds = self.placement_matches_timed_passages(placement);
+        placement.passage_ids.iter().any(|passage_id| {
+            self.passage(passage_id).is_none_or(|passage| {
+                passage.needs_review
+                    || passage.decision != VisualDecision::Unresolved
+                    || (passage.timing_needs_review && !exact_timed_bounds)
+            })
+        })
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != SCRIPT_VISUALS_SCHEMA_VERSION {
             return Err(

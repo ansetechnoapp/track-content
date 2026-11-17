@@ -107,6 +107,9 @@ pub use script_visuals_transfer::{
     resume_script_visual_transfer_operation, snap_script_visual_time_to_frame,
     transfer_script_visual_placement, undo_script_visual_transfer,
 };
+pub(crate) use script_visuals_transfer::{
+    transfer_script_visual_placement_with_store, validate_script_visual_transfer_request,
+};
 pub(crate) use skill_catalog::{
     AUDIO_SKILLS_DELETED_KEY, SkillCatalogsState, SkillSection, TEXT_MOTION_SKILLS_DELETED_KEY,
     VIDEO_MONTAGE_SKILLS_DELETED_KEY, load_skill_catalogs, save_skill_catalogs,

@@ -148,19 +148,20 @@ mod script_visuals_ui_tests {
 pub(super) fn script_visuals_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
-    workspace: &StudioWorkspace,
+    workspace: &mut StudioWorkspace,
     editor_ui: &mut super::app_state::EditingStudioUiState,
     _sites_workspace: &mut crate::sites::Workspace,
     project_title: &str,
-) {
+) -> Option<egui::Rect> {
     let project_id = workspace.project_id.clone();
     if project_id.trim().is_empty() {
         empty_project_ui(ui);
-        return;
+        return None;
     }
     {
         let state = &mut editor_ui.script_visuals;
         if state.project_id != project_id {
+            state.gallery.cancel_downloads();
             if let Some(cancelled) = &state.candidate_import_cancel {
                 if !cancelled.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     state.candidate_import_generation =
@@ -171,10 +172,11 @@ pub(super) fn script_visuals_ui(
                 let previous_project_id = state.project_id.clone();
                 if busy_state(state) {
                     poll_io(&previous_project_id, state, ctx);
+                    gallery::poll_downloads(&previous_project_id, state, ctx);
                 }
                 if state.dirty || busy_state(state) {
                     render_project_switch_guard(ui, state, &project_id, ctx);
-                    return;
+                    return None;
                 }
             }
             *state = ScriptVisualsUiState::default();
@@ -188,6 +190,7 @@ pub(super) fn script_visuals_ui(
         poll_candidate_preview(state, ctx);
         poll_external_document_identity(&project_id, state, ctx);
         advance_batch_transfer(&project_id, state, ctx);
+        gallery::poll_downloads(&project_id, state, ctx);
 
         // Auto-hydrate from composition if document is none or empty but composition has script or passages
         if state.loaded {
@@ -237,7 +240,7 @@ pub(super) fn script_visuals_ui(
 
     render_header(ui, workspace, editor_ui, project_title, ctx);
     if editor_ui.view != EditingStudioView::ScriptVisuals {
-        return;
+        return None;
     }
 
     let state = &mut editor_ui.script_visuals;
@@ -257,7 +260,7 @@ pub(super) fn script_visuals_ui(
             ui.label("Chargement du document indépendant et des montages disponibles…");
         });
         ctx.request_repaint_after(Duration::from_millis(150));
-        return;
+        return None;
     }
     if !state.loaded {
         ui.add_space(12.0);
@@ -265,16 +268,16 @@ pub(super) fn script_visuals_ui(
             state.error = None;
             start_load(&project_id, state, ctx);
         }
-        return;
+        return None;
     }
     if state.transfer_journal_refresh_required {
         render_transfer_journal_refresh_guard(ui, state, ctx);
-        return;
+        return None;
     }
     if state.document.is_none() {
         render_first_document_ui(ui, state, &project_id, ctx);
         render_empty_independent_timeline(ui);
-        return;
+        return None;
     }
 
     render_pending_transfer_recovery(ui, state, view, pending_open_composition_id, ctx);
@@ -284,7 +287,8 @@ pub(super) fn script_visuals_ui(
         || state.transfer_rx.is_some()
         || state.transfer_action_rx.is_some()
         || state.file_picker_rx.is_some()
-        || state.batch_transfer_running;
+        || state.batch_transfer_running
+        || state.gallery.is_downloading();
     let transfer_pins_document = has_prepared_transfer_operation(state)
         || has_reconcile_transfer_operation(state)
         || state.transfer_journal_refresh_required;
@@ -330,6 +334,7 @@ pub(super) fn script_visuals_ui(
             .color(TEXT_MUTED),
         );
     });
+    let mut reader_rect = None;
     ui.add_enabled_ui(!busy && !transfer_pins_document, |ui| {
         let section_height = (ui.available_height() - 214.0).max(220.0);
         let available_width = ui.available_width();
@@ -348,7 +353,7 @@ pub(super) fn script_visuals_ui(
                 ui.allocate_ui_with_layout(
                     egui::vec2(available_width, gallery_height),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| render_gallery_panel(ui, state, &project_id, ctx),
+                    |ui| render_gallery_panel(ui, state, workspace, &project_id, ctx),
                 );
                 ui.add_space(8.0);
                 ui.allocate_ui_with_layout(
@@ -358,6 +363,7 @@ pub(super) fn script_visuals_ui(
                         render_narrative_inspector(
                             ui,
                             state,
+                            workspace,
                             view,
                             pending_open_composition_id,
                             ctx,
@@ -372,7 +378,7 @@ pub(super) fn script_visuals_ui(
                 ui.allocate_ui_with_layout(
                     egui::vec2(gallery_width, section_height),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| render_gallery_panel(ui, state, &project_id, ctx),
+                    |ui| render_gallery_panel(ui, state, workspace, &project_id, ctx),
                 );
                 ui.separator();
                 ui.allocate_ui_with_layout(
@@ -382,6 +388,7 @@ pub(super) fn script_visuals_ui(
                         render_narrative_inspector(
                             ui,
                             state,
+                            workspace,
                             view,
                             pending_open_composition_id,
                             ctx,
@@ -391,7 +398,7 @@ pub(super) fn script_visuals_ui(
             });
         }
         if let Some(mut document) = state.document.take() {
-            timeline::render(ui, state, &mut document, ctx);
+            reader_rect = timeline::render(ui, state, &mut document, workspace, ctx);
             state.document = Some(document);
         }
     });
@@ -410,6 +417,7 @@ pub(super) fn script_visuals_ui(
     if state.dirty && state.save_due.is_some() {
         ctx.request_repaint_after(Duration::from_millis(150));
     }
+    reader_rect
 }
 
 fn empty_project_ui(ui: &mut egui::Ui) {
@@ -426,6 +434,7 @@ fn empty_project_ui(ui: &mut egui::Ui) {
 fn render_gallery_panel(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
+    workspace: &mut StudioWorkspace,
     project_id: &str,
     ctx: &egui::Context,
 ) {
@@ -437,7 +446,7 @@ fn render_gallery_panel(
         .stroke(egui::Stroke::new(1.0, SEPARATOR))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
-            gallery::render(ui, state, &mut document, project_id, ctx)
+            gallery::render(ui, state, &mut document, workspace, project_id, ctx)
         });
     state.document = Some(document);
 }
@@ -445,6 +454,7 @@ fn render_gallery_panel(
 fn render_narrative_inspector(
     ui: &mut egui::Ui,
     state: &mut ScriptVisualsUiState,
+    workspace: &mut StudioWorkspace,
     view: &mut EditingStudioView,
     pending_open_composition_id: &mut Option<String>,
     ctx: &egui::Context,
@@ -561,7 +571,7 @@ fn render_narrative_inspector(
                             .first()
                             .and_then(|passage_id| document.passage(passage_id))
                         {
-                            render_inspector_passage(ui, passage, state.timeline_playhead_us);
+                            render_inspector_passage(ui, passage, workspace.composition.playhead_us);
                         }
                     } else {
                         ui.heading("Inspecteur narratif");
@@ -575,7 +585,7 @@ fn render_narrative_inspector(
                                 .first()
                                 .and_then(|passage_id| document.passage(passage_id))
                             {
-                                render_inspector_passage(ui, passage, state.timeline_playhead_us);
+                                render_inspector_passage(ui, passage, workspace.composition.playhead_us);
                             }
                             if !candidate.rationale.as_deref().unwrap_or_default().trim().is_empty() {
                                 ui.label(egui::RichText::new("Pourquoi ce visuel").strong());
@@ -601,6 +611,7 @@ fn render_narrative_inspector(
                                     &passage_id,
                                     start,
                                     end,
+                                    workspace,
                                 );
                             }
                         } else {
@@ -4494,6 +4505,7 @@ fn busy_state(state: &ScriptVisualsUiState) -> bool {
         || state.transfer_action_rx.is_some()
         || state.file_picker_rx.is_some()
         || state.batch_transfer_running
+        || state.gallery.is_downloading()
 }
 
 fn refresh_word_cache(state: &mut ScriptVisualsUiState, script: &str) {

@@ -38,7 +38,7 @@ const MAX_RENDER_SECONDS = 3_600;
 const MAX_RENDER_WALL_TIME_MS = 2 * 60 * 60_000;
 const MAX_COMPOSITION_DURATION_US = 6 * 60 * 60 * 1_000_000;
 const MAX_RENDER_BYTES = 24 * 1024 ** 3;
-const MAX_PREVIEW_SECONDS = 30;
+const MAX_PREVIEW_SECONDS = 180;
 const MAX_PREVIEW_TARGETS = 120;
 const MAX_HYPERFRAMES_AUDIO_OCCURRENCES = 48;
 const MAX_HYPERFRAMES_MOTION_ELEMENTS = 128;
@@ -339,7 +339,7 @@ function validateClipEffects(rawEffects, videoClips, imageClips) {
   return effectsByClip;
 }
 
-function calcFrameRange(durationUs, fpsNum, fpsDen, preview) {
+export function calcFrameRange(durationUs, fpsNum, fpsDen, preview) {
   const duration = Number(durationUs);
   const fps = fpsNum / fpsDen;
   if (!Number.isSafeInteger(duration) || duration < 1
@@ -1027,14 +1027,16 @@ async function createTemporaryProject(prepared, server) {
   return { tempRoot, project };
 }
 
-function runtimeEnvironment(runtime) {
+export function runtimeEnvironment(runtime, baseEnvironment = process.env) {
   return {
-    ...process.env,
+    ...baseEnvironment,
     HYPERFRAMES_NO_TELEMETRY: "1",
     HYPERFRAMES_BROWSER_PATH: runtime.browser,
     HYPERFRAMES_FFMPEG_PATH: runtime.ffmpeg,
     HYPERFRAMES_FFPROBE_PATH: runtime.ffprobe,
     TRACK_CONTENT_DESKTOP_RUNTIME_DIR: runtime.root,
+    FFMPEG_ENCODE_TIMEOUT_MS: baseEnvironment.FFMPEG_ENCODE_TIMEOUT_MS || String(30 * 60 * 1000),
+    PRODUCER_ENABLE_CHUNKED_ENCODE: baseEnvironment.PRODUCER_ENABLE_CHUNKED_ENCODE || "true",
     PRODUCER_MAX_WORKERS: "1",
     HF_DE_PARALLEL_ROUTER: "false",
     OMP_NUM_THREADS: "1",

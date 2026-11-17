@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
 import { makeSceneHtml } from "./studio-hyperframes-scene.mjs";
-import { validateVideoFitModes } from "./studio-hyperframes-composition-render.mjs";
+import {
+  calcFrameRange,
+  runtimeEnvironment,
+  validateVideoFitModes,
+} from "./studio-hyperframes-composition-render.mjs";
 
 const urlFor = (assetId) => "http://127.0.0.1:45231/asset/" + encodeURIComponent(assetId) + "?token=local-test";
 
@@ -21,6 +25,31 @@ test("HyperFrames fit-mode maps reject null, unknown, and orphan clip entries", 
     () => validateVideoFitModes({ "deleted-video": "cover" }, [{ clip_id: "video-1" }]),
     /clip vidéo absent/u,
   );
+});
+
+test("HyperFrames preview frame ranges allow 180 seconds and reject longer ranges", () => {
+  const range = calcFrameRange(240_000_000, 30, 1, {
+    startUs: 0,
+    endUs: 180_000_000,
+    frameTimesUs: [],
+  });
+  assert.equal(range.frameCount, 5_400);
+  assert.throws(() => calcFrameRange(240_000_000, 30, 1, {
+    startUs: 0,
+    endUs: 180_000_001,
+    frameTimesUs: [],
+  }), /durée maximale/u);
+});
+
+test("HyperFrames runner extends the internal encode timeout and enables chunked encoding", () => {
+  const env = runtimeEnvironment({
+    browser: "browser.exe",
+    ffmpeg: "ffmpeg.exe",
+    ffprobe: "ffprobe.exe",
+    root: "runtime",
+  }, {});
+  assert.equal(env.FFMPEG_ENCODE_TIMEOUT_MS, String(30 * 60 * 1000));
+  assert.equal(env.PRODUCER_ENABLE_CHUNKED_ENCODE, "true");
 });
 
 test("HyperFrames HTML follows the clip timing contract and keeps timed visibility engine-owned", () => {

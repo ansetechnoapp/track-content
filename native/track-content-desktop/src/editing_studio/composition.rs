@@ -2068,13 +2068,31 @@ pub(crate) fn import_composition_asset_with_id(
     kind: CompositionAssetKind,
     requested_asset_id: &str,
 ) -> Result<CompositionAsset, String> {
+    let store = super::StudioStore::open()?;
+    import_composition_asset_with_id_from_store(
+        &store,
+        project_id,
+        composition_id,
+        source_path,
+        kind,
+        requested_asset_id,
+    )
+}
+
+pub(crate) fn import_composition_asset_with_id_from_store(
+    store: &super::StudioStore,
+    project_id: &str,
+    composition_id: &str,
+    source_path: &Path,
+    kind: CompositionAssetKind,
+    requested_asset_id: &str,
+) -> Result<CompositionAsset, String> {
     if uuid::Uuid::parse_str(composition_id).is_err() {
         return Err("L’identifiant du montage est invalide.".into());
     }
     if uuid::Uuid::parse_str(requested_asset_id).is_err() {
         return Err("L’identifiant du média importé est invalide.".into());
     }
-    let store = super::StudioStore::open()?;
     let project = store.active_project(project_id)?;
     if project.archived {
         return Err("Un média ne peut pas être ajouté à un projet archivé.".into());
