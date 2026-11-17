@@ -75,6 +75,7 @@ export function rendererManifest(composition, assets, origin, token, durationUs 
     ...(composition.video_clips || []),
     ...(composition.image_clips || []),
     ...(composition.text_clips || []),
+    ...(composition.quiz_clips || []),
     ...(composition.audio_clips || []),
   ];
   const inferredDurationUs = clips.reduce((duration, clip) => Math.max(
@@ -104,6 +105,16 @@ export function rendererManifest(composition, assets, origin, token, durationUs 
       ...clip,
       track_index: trackIndices.get(clip.track_id) ?? 0,
     })),
+    quiz_clips: (composition.quiz_clips || []).map((clip) => {
+      if (clip.clue_asset_id && !assets.has(clip.clue_asset_id)) {
+        throw new Error(`Le média indice du QuizClip ${clip.clip_id} n’est pas disponible dans le manifeste validé.`);
+      }
+      return {
+        ...clip,
+        track_index: trackIndices.get(clip.track_id) ?? 0,
+        clue_url: clip.clue_asset_id ? assetUrl(clip.clue_asset_id) : "",
+      };
+    }),
     image_clips: withAssets(composition.image_clips),
     audio_clips: withAssets(composition.audio_clips),
   };
@@ -143,6 +154,33 @@ export function rendererTargetMatchesMode(renderMode, rendererTargetId, renderer
   return false;
 }
 
+export function buildStudioRenderAddress(origin, {
+  token,
+  projectId,
+  compositionId,
+  revision,
+  runId,
+  renderMode,
+  motionCache = false,
+}) {
+  const address = new URL(origin);
+  address.search = "";
+  address.hash = "";
+  address.searchParams.set("token", token);
+  address.searchParams.set("projectId", projectId);
+  address.searchParams.set("runId", runId);
+  address.searchParams.set("renderMode", renderMode);
+  if (motionCache) {
+    address.searchParams.set("renderer", "canvas-webcodecs");
+    address.searchParams.set("action", "render");
+  } else {
+    address.searchParams.set("compositionId", compositionId);
+    address.searchParams.set("revision", String(revision));
+  }
+  if (renderMode === "cef_osr") address.searchParams.set("tcRenderer", "1");
+  return address.href;
+}
+
 export async function renderCompositionFramesInDesktopCef({
   prepared,
   rawPath,
@@ -153,6 +191,7 @@ export async function renderCompositionFramesInDesktopCef({
   pagePath,
   signal,
   runId,
+  motionCache = false,
   onProgress = () => {},
 }) {
   const renderMode = desktopCanvasRenderMode();
@@ -230,6 +269,7 @@ export async function renderCompositionFramesInDesktopCef({
           renderScale: prepared.renderScale,
           runId,
           renderMode,
+          motionCache,
         });
       }
       if (request.method === "OPTIONS" && url.pathname.startsWith("/asset/")) {
@@ -408,13 +448,15 @@ export async function renderCompositionFramesInDesktopCef({
   await writeCanvasRendererDiagnostic("studio_render_server_listening", { run_id: runId, port: server.address().port });
   const origin = `http://127.0.0.1:${server.address().port}`;
   manifestValue = rendererManifest(prepared.composition, assets, origin, token, prepared.durationUs);
-  const pageUrl = new URL(origin);
-  pageUrl.searchParams.set("token", token);
-  pageUrl.searchParams.set("projectId", prepared.composition.project_id);
-  pageUrl.searchParams.set("compositionId", prepared.composition.composition_id);
-  pageUrl.searchParams.set("revision", String(prepared.composition.revision));
-  pageUrl.searchParams.set("runId", runId);
-  pageUrl.searchParams.set("renderMode", renderMode);
+  const pageUrl = new URL(buildStudioRenderAddress(origin, {
+    token,
+    projectId: prepared.composition.project_id,
+    compositionId: prepared.composition.composition_id,
+    revision: prepared.composition.revision,
+    runId,
+    renderMode,
+    motionCache,
+  }));
   try {
     await writeCanvasRendererDiagnostic("studio_render_open_page_started", { run_id: runId, render_mode: renderMode });
     browser = await openDesktopCanvasPage(desktopContext, pageUrl.href, { mode: renderMode, allowNavigate: false });

@@ -13,10 +13,13 @@ import {
   calculateFrameRange,
   createTrackMutePredicate,
   cropAudioTrackToRange,
+  isQuizFrameVisuallyBlank,
   isSupportedCompositionSchemaVersion,
   parseAudioAnalysis,
+  parseQuizFrameSignalStats,
   parseStreamFrameRate,
   renderOutputDimensions,
+  resolveQuizVisualProbeFrames,
   resolveTextAudioAnchorTimeUs,
   validateVideoTrackOverlaps,
   validateCompositionReadiness,
@@ -24,6 +27,7 @@ import {
   validateCompositionRenderCompatibility,
 } from "./studio-composition-render.mjs";
 import {
+  buildStudioRenderAddress,
   appendH264Chunk,
   createStateSignal,
   hasAnnexBStartCode,
@@ -32,6 +36,7 @@ import {
   rendererTargetMatchesMode,
   validateRendererReceipt,
 } from "./studio-composition-render-browser.mjs";
+import { isOffscreenRendererTargetAddress } from "./canvas-desktop-browser.mjs";
 import {
   validateRenderSourceDimensions,
   validateRenderedDimensions,
@@ -50,6 +55,34 @@ test("the render runner accepts the current composition schema", () => {
   assert.equal(isSupportedCompositionSchemaVersion(10), true);
   assert.equal(isSupportedCompositionSchemaVersion(11), true);
   assert.equal(isSupportedCompositionSchemaVersion(12), true);
+});
+
+test("Quiz cache validation samples visible clips and rejects nearly-black frames", () => {
+  const probes = resolveQuizVisualProbeFrames({
+    tracks: [
+      { track_id: "hidden-track", visible: false },
+      { track_id: "visible-track", visible: true },
+    ],
+    quiz_clips: [
+      { clip_id: "hidden-quiz", track_id: "hidden-track", start_us: 0, duration_us: 9_000_000 },
+      { clip_id: "visible-quiz", track_id: "visible-track", start_us: 1_000_000, duration_us: 9_000_000 },
+      { clip_id: "outside-range", track_id: "visible-track", start_us: 20_000_000, duration_us: 9_000_000 },
+    ],
+  }, { startUs: 0, endUs: 10_000_000, frameCount: 600 }, 60, 1);
+  assert.deepEqual(probes, [{ clipId: "visible-quiz", timeUs: 5_500_000, frameIndex: 330 }]);
+
+  const stats = parseQuizFrameSignalStats([
+    "[Parsed_metadata_2 @ 00000256c136db40] frame:0 pts:270 pts_time:4.5",
+    "[Parsed_metadata_2 @ 00000256c136db40] lavfi.signalstats.YAVG=16.000",
+    "[Parsed_metadata_2 @ 00000256c136db40] lavfi.signalstats.YMAX=16",
+    "[Parsed_metadata_2 @ 00000256c136db40] frame:1 pts:271 pts_time:4.516667",
+    "[Parsed_metadata_2 @ 00000256c136db40] lavfi.signalstats.YAVG=38.022",
+    "[Parsed_metadata_2 @ 00000256c136db40] lavfi.signalstats.YMAX=233",
+  ].join("\n"));
+  assert.deepEqual(stats, [{ yAvg: 16, yMax: 16 }, { yAvg: 38.022, yMax: 233 }]);
+  assert.equal(isQuizFrameVisuallyBlank(stats[0]), true);
+  assert.equal(isQuizFrameVisuallyBlank(stats[1]), false);
+  assert.equal(isQuizFrameVisuallyBlank({ yAvg: 28, yMax: 31 }), true, "the dark fallback canvas is rejected too");
 });
 
 test("Pixi renderer compatibility accepts supported motion while Studio export stays fail-closed", () => {
@@ -473,6 +506,26 @@ test("the renderer receipt is bound to one verified CEF mode and composition rev
   assert.equal(rendererTargetMatchesMode("unexpected", "tools-target", "tools-target"), false);
 });
 
+test("motion-cache pages use the authenticated CanvasRender route accepted by Desktop", () => {
+  const common = {
+    token: "a".repeat(48),
+    projectId: "project-1",
+    compositionId: "composition-1",
+    revision: 7,
+    runId: "motion-cache-1",
+    renderMode: "cef_osr",
+  };
+  const studioUrl = buildStudioRenderAddress("http://127.0.0.1:17384/", common);
+  assert.equal(isOffscreenRendererTargetAddress(studioUrl, common.runId), true);
+  const cacheUrl = buildStudioRenderAddress("http://127.0.0.1:17384/", { ...common, motionCache: true });
+  const claims = new URL(cacheUrl).searchParams;
+  assert.equal(claims.get("renderer"), "canvas-webcodecs");
+  assert.equal(claims.get("action"), "render");
+  assert.equal(claims.has("compositionId"), false);
+  assert.equal(claims.has("revision"), false);
+  assert.equal(isOffscreenRendererTargetAddress(cacheUrl, common.runId), true);
+});
+
 test("renderer manifests preserve text clip track order for overlay rendering", () => {
   const motionAccent = {
     element_id: "motion-accent",
@@ -536,6 +589,43 @@ test("renderer normalization applies visibility and mute state from each track",
     assert.equal(clips[0].muted, true);
   }
   assert.equal(normalized.tracks[1].locked, true);
+});
+
+test("renderer manifest maps QuizClip track visibility and clue assets", () => {
+  const context = { window: {} };
+  const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(rendererSource, context);
+  const manifest = rendererManifest({
+    width: 1920,
+    height: 1080,
+    duration_us: 0,
+    tracks: [
+      { track_id: "hidden-audio", locked: false, visible: false, muted: true },
+      { track_id: "quiz-visible", locked: false, visible: true, muted: false },
+    ],
+    video_clips: [],
+    image_clips: [],
+    text_clips: [],
+    quiz_clips: [{
+      clip_id: "quiz",
+      track_id: "quiz-visible",
+      start_us: 2_000_000,
+      duration_us: 9_000_000,
+      clue_asset_id: "clue-asset",
+      draft: { templateId: "quiz-scanner-dynamic" },
+    }],
+    audio_clips: [],
+  }, new Map([["clue-asset", {}]]), "http://127.0.0.1:4567", "a".repeat(48));
+
+  assert.equal(manifest.quiz_clips[0].track_index, 1);
+  assert.equal(manifest.quiz_clips[0].clue_url, `http://127.0.0.1:4567/asset/clue-asset?token=${"a".repeat(48)}`);
+  assert.equal(manifest.duration_us, 11_000_000);
+
+  const normalized = context.window.TCCompositionRenderer.normalizeComposition(manifest);
+  assert.equal(normalized.quizClips[0].trackIndex, 1);
+  assert.equal(normalized.quizClips[0].visible, true);
+  assert.equal(normalized.quizClips[0].muted, false);
+  assert.equal(normalized.quizClips[0].clueUrl, manifest.quiz_clips[0].clue_url);
 });
 
 test("renderer keeps A/B source-audio mute separate from independent track audio", () => {

@@ -10,6 +10,7 @@ import { registerResourceProcess, withResourceLease } from "./resource-scheduler
 import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
 import { validateRenderedDuration } from "./render-duration.mjs";
 import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { isPathInside, samePathOnDisk } from "./canonical-paths.mjs";
 import { desktopCanvasRenderMode } from "./canvas-desktop-browser.mjs";
 import { renderCompositionFramesInDesktopCef } from "./studio-composition-render-browser.mjs";
 import { writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
@@ -105,8 +106,7 @@ function safeComponent(value, label) {
 }
 
 function assertInside(root, candidate, label) {
-  const relative = path.relative(root, candidate);
-  if (!relative || relative.startsWith(".." + path.sep) || relative === ".." || path.isAbsolute(relative)) {
+  if (!isPathInside(root, candidate)) {
     fail(label + " doit rester dans le dossier contrôlé du montage.");
   }
 }
@@ -129,6 +129,62 @@ function parseRate(value) {
 
 export function parseStreamFrameRate(stream) {
   return parseRate(stream?.avg_frame_rate) || parseRate(stream?.r_frame_rate);
+}
+
+export function resolveQuizVisualProbeFrames(composition, range, fpsNum, fpsDen) {
+  const tracks = new Map((composition?.tracks || []).map((track) => [
+    track.track_id ?? track.id,
+    track,
+  ]));
+  const clips = composition?.quiz_clips ?? composition?.quizClips ?? [];
+  const frameCount = Number(range?.frameCount);
+  const startUs = Number(range?.startUs), endUs = Number(range?.endUs);
+  const numerator = Number(fpsNum), denominator = Number(fpsDen);
+  if (!Array.isArray(clips) || !Number.isSafeInteger(startUs) || !Number.isSafeInteger(endUs)
+    || endUs <= startUs || !Number.isSafeInteger(frameCount) || frameCount < 1
+    || !Number.isSafeInteger(numerator) || numerator < 1
+    || !Number.isSafeInteger(denominator) || denominator < 1) return [];
+
+  const probes = [];
+  for (const clip of clips) {
+    const trackId = clip.track_id ?? clip.trackId;
+    const track = tracks.get(trackId);
+    if (clip.visible === false || track?.visible === false) continue;
+    const clipStartUs = Number(clip.start_us ?? clip.startUs);
+    const durationUs = Number(clip.duration_us ?? clip.durationUs);
+    if (!Number.isSafeInteger(clipStartUs) || !Number.isSafeInteger(durationUs) || durationUs <= 0) continue;
+    const activeStartUs = Math.max(startUs, clipStartUs);
+    const activeEndUs = Math.min(endUs, clipStartUs + durationUs);
+    if (activeEndUs <= activeStartUs) continue;
+    const timeUs = activeStartUs + Math.floor((activeEndUs - activeStartUs) / 2);
+    const frameIndex = Math.floor((timeUs - startUs) * numerator / (1_000_000 * denominator));
+    if (frameIndex < 0 || frameIndex >= frameCount) continue;
+    probes.push({ clipId: String(clip.clip_id ?? clip.id ?? "quiz"), timeUs, frameIndex });
+  }
+  return probes;
+}
+
+export function parseQuizFrameSignalStats(output) {
+  const frames = [];
+  let current = null;
+  for (const line of String(output || "").split(/\r?\n/u)) {
+    if (/\bframe:\s*\d+\b/u.test(line)) {
+      if (current) frames.push(current);
+      current = { yAvg: null, yMax: null };
+    }
+    if (!current) continue;
+    const yAvg = line.match(/lavfi\.signalstats\.YAVG=([0-9]+(?:\.[0-9]+)?)/u)?.[1];
+    const yMax = line.match(/lavfi\.signalstats\.YMAX=([0-9]+(?:\.[0-9]+)?)/u)?.[1];
+    if (yAvg !== undefined) current.yAvg = Number(yAvg);
+    if (yMax !== undefined) current.yMax = Number(yMax);
+  }
+  if (current) frames.push(current);
+  return frames.filter((frame) => Number.isFinite(frame.yAvg) && Number.isFinite(frame.yMax));
+}
+
+export function isQuizFrameVisuallyBlank(stats) {
+  const yAvg = Number(stats?.yAvg), yMax = Number(stats?.yMax);
+  return Number.isFinite(yAvg) && Number.isFinite(yMax) && yAvg <= 30 && yMax <= 40;
 }
 
 export function isSupportedCompositionSchemaVersion(schemaVersion) {
@@ -587,8 +643,7 @@ async function prepare(args, runtime, desktop) {
   const resolvedPaths = {};
   for (const key of ["raw", "output", "report"]) {
     const candidate = path.resolve(args[key]);
-    const relative = path.relative(compositionRoot, candidate);
-    if (!relative || relative.startsWith(".." + path.sep) || relative === ".." || path.isAbsolute(relative)) {
+    if (!isPathInside(compositionRoot, candidate)) {
       fail("Les fichiers du rendu doivent rester dans le dossier du montage.");
     }
     const parent = await realpath(path.dirname(candidate));
@@ -598,7 +653,7 @@ async function prepare(args, runtime, desktop) {
   if (args.motionCache) {
     const expectedDirectory = path.join(compositionRoot, ".cache", "motion");
     const expectedStem = /^[0-9a-f]{64}$/iu;
-    if (path.resolve(path.dirname(resolvedPaths.output)).toLowerCase() !== expectedDirectory.toLowerCase()
+    if (!samePathOnDisk(path.dirname(resolvedPaths.output), expectedDirectory)
       || !expectedStem.test(path.basename(resolvedPaths.output, ".mp4"))
       || path.basename(resolvedPaths.raw, ".h264") !== path.basename(resolvedPaths.output, ".mp4")
       || path.basename(resolvedPaths.report).replace(/\.report\.json$/iu, "") !== path.basename(resolvedPaths.output, ".mp4")) {
@@ -956,12 +1011,48 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
   if (!audioTracks.length && audio) fail("Le MP4 contient une piste audio inattendue.");
   emit("progress", { progress: "Vérification complète du décodage audio et vidéo…" });
   await writeCanvasRendererDiagnostic("studio_render_full_decode_started", { run_id: runId });
-  await runTool(runtime.ffmpeg, [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror",
+  const quizVisualProbes = resolveQuizVisualProbeFrames(composition, range, fpsNum, fpsDen);
+  const quizProbeFrameIndices = [...new Set(quizVisualProbes.map((probe) => probe.frameIndex))];
+  const decodeArgs = [
+    "-hide_banner", "-loglevel", quizProbeFrameIndices.length ? "info" : "error", "-nostdin", "-xerror",
     "-threads", prepared.motionCache ? "1" : "2",
     "-filter_threads", prepared.motionCache ? "1" : "2",
-    "-i", paths.output, "-f", "null", "-",
-  ], { signal, timeoutMs: MAX_RENDER_WALL_TIME_MS, maxOutput: 1_000_000 });
+    "-i", paths.output,
+  ];
+  if (quizProbeFrameIndices.length) {
+    const selection = quizProbeFrameIndices.map((frame) => `eq(n\\,${frame})`).join("+");
+    decodeArgs.push(
+      "-vf", `select=${selection},signalstats,metadata=print`,
+      "-fps_mode", "passthrough", "-frames:v", String(quizProbeFrameIndices.length),
+    );
+  }
+  decodeArgs.push("-f", "null", "-");
+  const fullDecode = await runTool(runtime.ffmpeg, decodeArgs, {
+    signal,
+    timeoutMs: MAX_RENDER_WALL_TIME_MS,
+    maxOutput: 1_000_000,
+  });
+  let quizVisualChecks = [];
+  if (quizProbeFrameIndices.length) {
+    const measuredFrames = parseQuizFrameSignalStats(`${fullDecode.stdout}\n${fullDecode.stderr}`);
+    if (measuredFrames.length !== quizProbeFrameIndices.length) {
+      fail("Le rendu n’a pas fourni les mesures de pixels attendues pour les QuizClip visibles.");
+    }
+    const statsByFrameIndex = new Map(quizProbeFrameIndices.map((frameIndex, index) => [frameIndex, measuredFrames[index]]));
+    quizVisualChecks = quizVisualProbes.map((probe) => ({
+      ...probe,
+      ...statsByFrameIndex.get(probe.frameIndex),
+    }));
+    const blankQuiz = quizVisualChecks.find(isQuizFrameVisuallyBlank);
+    if (blankQuiz) {
+      fail(`La frame de contrôle du QuizClip « ${blankQuiz.clipId} » est presque noire à ${blankQuiz.timeUs} µs (YAVG=${blankQuiz.yAvg}, YMAX=${blankQuiz.yMax}); le cache n’est pas validé.`);
+    }
+    await writeCanvasRendererDiagnostic("studio_render_quiz_visual_checks_completed", {
+      run_id: runId,
+      count: quizVisualChecks.length,
+      checks: quizVisualChecks.map(({ clipId, timeUs, yAvg, yMax }) => ({ clip_id: clipId, time_us: timeUs, y_avg: yAvg, y_max: yMax })),
+    });
+  }
   await writeCanvasRendererDiagnostic("studio_render_full_decode_completed", { run_id: runId });
   let audioAnalysis = null;
   if (audioTracks.length) {
@@ -1047,6 +1138,7 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
       renderedEndUs: range.endUs,
     },
     targetFrames,
+    quizVisualChecks,
     engine: {
       id: "pixi_webcodecs",
       version: `PixiJS ${rendererReceipt.pixiVersion} / WebCodecs ${rendererReceipt.encoder.codec}`,
@@ -1167,6 +1259,7 @@ async function main() {
         pagePath: path.join(ROOT, "tools/studio-composition-render-page.html"),
         signal: controller.signal,
         runId,
+        motionCache: args.motionCache,
         onProgress: (frame, frames) => emit("progress", {
           runId,
           progress: `Rendu PixiJS CEF · image ${frame} sur ${frames}…`,
