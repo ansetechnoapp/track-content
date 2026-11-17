@@ -701,6 +701,43 @@ test("renderer manifest maps QuizClip track visibility and clue assets", () => {
   assert.equal(normalized.quizClips[0].clueUrl, manifest.quiz_clips[0].clue_url);
 });
 
+test("renderer manifest maps QuizClip track visibility and clue assets", () => {
+  const context = { window: {} };
+  const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
+  vm.runInNewContext(rendererSource, context);
+  const manifest = rendererManifest({
+    width: 1920,
+    height: 1080,
+    duration_us: 0,
+    tracks: [
+      { track_id: "hidden-audio", locked: false, visible: false, muted: true },
+      { track_id: "quiz-visible", locked: false, visible: true, muted: false },
+    ],
+    video_clips: [],
+    image_clips: [],
+    text_clips: [],
+    quiz_clips: [{
+      clip_id: "quiz",
+      track_id: "quiz-visible",
+      start_us: 2_000_000,
+      duration_us: 9_000_000,
+      clue_asset_id: "clue-asset",
+      draft: { templateId: "quiz-scanner-dynamic" },
+    }],
+    audio_clips: [],
+  }, new Map([["clue-asset", {}]]), "http://127.0.0.1:4567", "a".repeat(48));
+
+  assert.equal(manifest.quiz_clips[0].track_index, 1);
+  assert.equal(manifest.quiz_clips[0].clue_url, `http://127.0.0.1:4567/asset/clue-asset?token=${"a".repeat(48)}`);
+  assert.equal(manifest.duration_us, 11_000_000);
+
+  const normalized = context.window.TCCompositionRenderer.normalizeComposition(manifest);
+  assert.equal(normalized.quizClips[0].trackIndex, 1);
+  assert.equal(normalized.quizClips[0].visible, true);
+  assert.equal(normalized.quizClips[0].muted, false);
+  assert.equal(normalized.quizClips[0].clueUrl, manifest.quiz_clips[0].clue_url);
+});
+
 test("renderer keeps A/B source-audio mute separate from independent track audio", () => {
   const context = { window: {} };
   const rendererSource = readFileSync(new URL("../native/track-content-desktop/src/editing_studio/composition-renderer.js", import.meta.url), "utf8");
