@@ -2279,7 +2279,7 @@ mod preview_freshness_tests {
         Composition, CompositionRenderEngine, PreviewSpec, STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
         add_preview_args, add_preview_session_env, preview_encoded_dimensions,
         preview_encoded_dimensions_with_limit,
-        preview_snapshot_is_current, resolve_preview_range, scope_preview_composition,
+        preview_snapshot_is_current, resolve_preview_range,
         validate_preview_range,
         validate_render_limits, validate_render_limits_for_duration,
     };
@@ -2306,12 +2306,14 @@ mod preview_freshness_tests {
         composition
     }
 
-    fn preview_range(start_us: i64, end_us: i64) -> PreviewSpec {
+    fn preview_range(composition: &Composition, start_us: i64, end_us: i64) -> PreviewSpec {
         PreviewSpec {
             desktop_session_id: "session-a".into(),
             start_us,
             end_us,
+            source_duration_us: composition.duration_us(),
             frame_times_us: Vec::new(),
+            track_ids: None,
         }
     }
 
@@ -2521,7 +2523,7 @@ mod preview_freshness_tests {
     #[test]
     fn automatic_preview_defaults_to_first_180_seconds_only_above_ten_minutes() {
         let longer = composition_with_text_duration(600_000_001);
-        let mut automatic = preview_range(
+        let mut automatic = preview_range(&longer,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
         );
@@ -2529,7 +2531,7 @@ mod preview_freshness_tests {
         assert_eq!((automatic.start_us, automatic.end_us), (0, 180_000_000));
         validate_preview_range(&longer, &automatic).unwrap();
 
-        let mut explicit = preview_range(360_000_000, 540_000_000);
+        let mut explicit = preview_range(&longer, 360_000_000, 540_000_000);
         resolve_preview_range(&longer, &mut explicit).unwrap();
         assert_eq!(
             (explicit.start_us, explicit.end_us),
@@ -2537,7 +2539,7 @@ mod preview_freshness_tests {
         );
 
         let exactly_ten_minutes = composition_with_text_duration(600_000_000);
-        let mut automatic = preview_range(
+        let mut automatic = preview_range(&exactly_ten_minutes,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
             STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
         );
@@ -2547,10 +2549,10 @@ mod preview_freshness_tests {
     #[test]
     fn preview_range_accepts_180_seconds_and_rejects_a_longer_range() {
         let composition = composition_with_text_duration(600_000_000);
-        let preview = preview_range(60_000_000, 240_000_000);
+        let preview = preview_range(&composition, 60_000_000, 240_000_000);
         validate_preview_range(&composition, &preview).unwrap();
 
-        let too_long = preview_range(60_000_000, 240_000_001);
+        let too_long = preview_range(&composition, 60_000_000, 240_000_001);
         assert!(validate_preview_range(&composition, &too_long).is_err());
     }
 
@@ -2994,8 +2996,8 @@ mod preview_freshness_tests {
 #[cfg(test)]
 mod work_area_preview_scope_tests {
     use super::{
-        Composition, has_visible_visual_content, scope_preview_composition,
-        validate_render_limits_for_duration,
+        Composition, PreviewSpec, has_visible_visual_content, scope_preview_composition,
+        validate_preview_range, validate_render_limits_for_duration,
     };
     use crate::editing_studio::{
         AccentShape, AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode,

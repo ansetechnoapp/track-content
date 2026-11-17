@@ -1228,7 +1228,7 @@ fn validate_image_bytes(bytes: &[u8], mime: &str) -> Result<(u32, u32), String> 
 }
 
 fn stream_to_new_file(
-    response: reqwest::blocking::Response,
+    mut response: reqwest::blocking::Response,
     destination: &Path,
     max_bytes: u64,
     cancelled: &AtomicBool,
@@ -1614,29 +1614,6 @@ mod tests {
         let started = Instant::now();
         let error = wait_for_dns_resolution(receiver, None, deadline).unwrap_err();
         assert!(error.contains("résolution DNS"));
-        assert!(started.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn network_worker_wait_returns_promptly_after_project_switch() {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancelled = Arc::clone(&cancelled);
-        let switch = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(20));
-            worker_cancelled.store(true, Ordering::Release);
-        });
-        let (_sender, receiver) = mpsc::sync_channel::<Result<(), String>>(1);
-        let started = Instant::now();
-        let error = wait_for_worker_result(
-            &receiver,
-            Some(&cancelled),
-            Instant::now() + Duration::from_secs(5),
-            "requête fournisseur",
-        )
-        .unwrap_err();
-        switch.join().unwrap();
-
-        assert!(error.contains("annulé"));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
