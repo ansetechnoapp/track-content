@@ -4488,7 +4488,9 @@ fn inspector_panel(
                 );
                 header.horizontal(|ui| {
                     let multi_count = workspace.composition.selected_clip_ids.len();
-                    let inspector_title = if multi_count > 1 {
+                    let inspector_title = if editor_ui.video_ab_assembly.active {
+                        "Inspecteur · Assemblage A/B".to_owned()
+                    } else if multi_count > 1 {
                         format!("Inspecteur · {multi_count} éléments")
                     } else {
                         "Inspecteur".to_owned()
@@ -4567,97 +4569,115 @@ fn inspector_panel(
                 {
                     composition_clip_effects_inspector(ui, workspace);
                 }
-                let show_pause_panel = matches!(
-                    editor_ui.view,
-                    EditingStudioView::Timeline | EditingStudioView::MontageVideo
-                );
-                if show_pause_panel
-                    && !matches!(clip_kind, Some(InspectorKind::Video | InspectorKind::Quiz | InspectorKind::TemplateQuiz))
-                {
-                    super::editing_studio_pause_ui::pause_review_panel(ui, workspace);
-                }
-                if workspace.composition.selected_clip_ids.len() > 1
-                    && !matches!(clip_kind, Some(InspectorKind::TemplateQuiz))
-                {
-                    let selected_ids: Vec<String> = workspace
-                        .composition
-                        .selected_clip_ids
-                        .iter()
-                        .cloned()
-                        .collect();
-                    let all_text =
-                        workspace
-                            .composition
-                            .active
-                            .as_ref()
-                            .is_some_and(|composition| {
-                                selected_ids.iter().all(|id| {
-                                    composition.text_clips.iter().any(|c| &c.clip_id == id)
-                                })
-                            });
-                    if all_text {
-                        edit_selected_text_multi(ui, workspace, &selected_ids);
-                    } else {
-                        edit_selected_multi_summary(ui, workspace, &selected_ids);
-                    }
+                if editor_ui.video_ab_assembly.active {
+                    super::editing_studio_ab_ui::draw_inspector_panel(
+                        ui,
+                        ctx,
+                        workspace,
+                        editor_ui,
+                    );
                 } else {
-                    match clip_kind {
-                        Some(InspectorKind::Text) => edit_selected_text(ui, workspace),
-                        Some(InspectorKind::Audio) => edit_selected_audio(ui, ctx, workspace),
-                        Some(InspectorKind::Video) => {
-                            super::editing_studio_rush_ui::video_inspector(
-                                ui,
-                                workspace,
-                                !composition_layers
-                                    && editor_ui.view == EditingStudioView::MontageVideo,
-                                show_pause_panel,
+                    let show_pause_panel = matches!(
+                        editor_ui.view,
+                        EditingStudioView::Timeline | EditingStudioView::MontageVideo
+                    );
+                    if show_pause_panel
+                        && !matches!(
+                            clip_kind,
+                            Some(
+                                InspectorKind::Video
+                                    | InspectorKind::Quiz
+                                    | InspectorKind::TemplateQuiz
                             )
+                        )
+                    {
+                        super::editing_studio_pause_ui::pause_review_panel(ui, workspace);
+                    }
+                    if workspace.composition.selected_clip_ids.len() > 1
+                        && !matches!(clip_kind, Some(InspectorKind::TemplateQuiz))
+                    {
+                        let selected_ids: Vec<String> = workspace
+                            .composition
+                            .selected_clip_ids
+                            .iter()
+                            .cloned()
+                            .collect();
+                        let all_text =
+                            workspace
+                                .composition
+                                .active
+                                .as_ref()
+                                .is_some_and(|composition| {
+                                    selected_ids.iter().all(|id| {
+                                        composition.text_clips.iter().any(|c| &c.clip_id == id)
+                                    })
+                                });
+                        if all_text {
+                            edit_selected_text_multi(ui, workspace, &selected_ids);
+                        } else {
+                            edit_selected_multi_summary(ui, workspace, &selected_ids);
                         }
-                        Some(InspectorKind::Image) => edit_selected_image(ui, ctx, workspace),
-                        Some(InspectorKind::Quiz) => {
-                            super::editing_studio_quiz_ui::quiz_clip_inspector(ui, workspace)
-                        }
-                        Some(InspectorKind::TemplateQuiz) => {
-                            super::editing_studio_quiz_ui::quiz_template_inspector(ui, workspace)
-                        }
-                        None => {
-                            ui.label(
-                                "Sélectionne un élément dans la piste pour régler ses propriétés.",
-                            );
-                            ui.add_space(8.0);
-                            if let Some(composition) = &workspace.composition.active {
-                                let media_count = composition
-                                    .video_clips
-                                    .iter()
-                                    .map(|clip| clip.asset_id.as_str())
-                                    .chain(
-                                        composition
-                                            .image_clips
-                                            .iter()
-                                            .map(|clip| clip.asset_id.as_str()),
-                                    )
-                                    .chain(
-                                        composition
-                                            .audio_clips
-                                            .iter()
-                                            .map(|clip| clip.asset_id.as_str()),
-                                    )
-                                    .collect::<HashSet<_>>()
-                                    .len();
-                                ui.small(format!(
-                                    "{} médias utilisés · {} éléments",
-                                    media_count,
-                                    composition.video_clips.len()
-                                        + composition.image_clips.len()
-                                        + composition.text_clips.len()
-                                        + composition.audio_clips.len()
-                                ));
-                                ui.small(format!(
-                                    "{} × {} · {} i/s",
-                                    composition.width,
-                                    composition.height,
-                                    composition.fps_num / composition.fps_den.max(1)
-                                ));
+                    } else {
+                        match clip_kind {
+                            Some(InspectorKind::Text) => edit_selected_text(ui, workspace),
+                            Some(InspectorKind::Audio) => edit_selected_audio(ui, ctx, workspace),
+                            Some(InspectorKind::Video) => {
+                                super::editing_studio_rush_ui::video_inspector(
+                                    ui,
+                                    workspace,
+                                    !composition_layers
+                                        && editor_ui.view == EditingStudioView::MontageVideo,
+                                    show_pause_panel,
+                                )
+                            }
+                            Some(InspectorKind::Image) => edit_selected_image(ui, ctx, workspace),
+                            Some(InspectorKind::Quiz) => {
+                                super::editing_studio_quiz_ui::quiz_clip_inspector(ui, workspace)
+                            }
+                            Some(InspectorKind::TemplateQuiz) => {
+                                super::editing_studio_quiz_ui::quiz_template_inspector(
+                                    ui, workspace,
+                                )
+                            }
+                            None => {
+                                ui.label(
+                                    "Sélectionne un élément dans la piste pour régler ses propriétés.",
+                                );
+                                ui.add_space(8.0);
+                                if let Some(composition) = &workspace.composition.active {
+                                    let media_count = composition
+                                        .video_clips
+                                        .iter()
+                                        .map(|clip| clip.asset_id.as_str())
+                                        .chain(
+                                            composition
+                                                .image_clips
+                                                .iter()
+                                                .map(|clip| clip.asset_id.as_str()),
+                                        )
+                                        .chain(
+                                            composition
+                                                .audio_clips
+                                                .iter()
+                                                .map(|clip| clip.asset_id.as_str()),
+                                        )
+                                        .collect::<HashSet<_>>()
+                                        .len();
+                                    ui.small(format!(
+                                        "{} médias utilisés · {} éléments",
+                                        media_count,
+                                        composition.video_clips.len()
+                                            + composition.image_clips.len()
+                                            + composition.text_clips.len()
+                                            + composition.audio_clips.len()
+                                    ));
+                                    ui.small(format!(
+                                        "{} × {} · {} i/s",
+                                        composition.width,
+                                        composition.height,
+                                        composition.fps_num / composition.fps_den.max(1)
+                                    ));
+                                }
                             }
                         }
                     }
@@ -7008,6 +7028,11 @@ fn paint_timeline(
                     egui::vec2(40.0, 15.0),
                 )
             });
+        let is_ab_a =
+            ab_mode && editor_ui.video_ab_assembly.clip_a_id.as_deref() == Some(&clip.id);
+        let is_ab_b =
+            ab_mode && editor_ui.video_ab_assembly.clip_b_id.as_deref() == Some(&clip.id);
+
         let label_clip = candidate_badge
             .or(effect_badge)
             .map_or(label_band, |badge| {
@@ -7016,8 +7041,9 @@ fn paint_timeline(
                     egui::pos2(badge.left() - 2.0, label_band.bottom()),
                 )
             });
+        let label_x_offset = if is_ab_a || is_ab_b { 30.0 } else { 5.0 };
         clip_painter.with_clip_rect(label_clip).text(
-            label_band.left_top() + egui::vec2(5.0, 2.0),
+            label_band.left_top() + egui::vec2(label_x_offset, 2.0),
             egui::Align2::LEFT_TOP,
             format!("{} · {}", clip.kind_label, clip.label),
             ui_font(ui.ctx(), TEXT_SMALL),
@@ -7096,6 +7122,62 @@ fn paint_timeline(
             ),
             egui::StrokeKind::Inside,
         );
+        if is_ab_a {
+            let badge_rect = egui::Rect::from_min_size(
+                egui::pos2(clip_rect.left() + 4.0, clip_rect.top() + 4.0),
+                egui::vec2(22.0, 16.0),
+            );
+            clip_painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(3),
+                egui::Color32::from_rgb(0, 193, 205),
+            );
+            clip_painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "A",
+                egui::FontId::proportional(11.0),
+                egui::Color32::BLACK,
+            );
+            painter.rect_stroke(
+                clip_rect,
+                egui::CornerRadius::same(RADIUS_CLIP),
+                egui::Stroke::new(2.5, egui::Color32::from_rgb(0, 193, 205)),
+                egui::StrokeKind::Inside,
+            );
+        } else if is_ab_b {
+            let badge_rect = egui::Rect::from_min_size(
+                egui::pos2(clip_rect.left() + 4.0, clip_rect.top() + 4.0),
+                egui::vec2(22.0, 16.0),
+            );
+            clip_painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(3),
+                egui::Color32::from_rgb(160, 138, 255),
+            );
+            clip_painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "B",
+                egui::FontId::proportional(11.0),
+                egui::Color32::BLACK,
+            );
+            painter.rect_stroke(
+                clip_rect,
+                egui::CornerRadius::same(RADIUS_CLIP),
+                egui::Stroke::new(2.5, egui::Color32::from_rgb(160, 138, 255)),
+                egui::StrokeKind::Inside,
+            );
+        } else if ab_mode {
+            let is_video = clip.kind_label == "Vidéo";
+            if !is_video {
+                clip_painter.rect_filled(
+                    clip_rect,
+                    egui::CornerRadius::same(RADIUS_CLIP),
+                    egui::Color32::from_black_alpha(110),
+                );
+            }
+        }
         if is_voiceover_candidate {
             paint_dashed_outline(
                 &painter,

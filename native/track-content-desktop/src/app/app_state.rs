@@ -1216,7 +1216,32 @@ pub(super) enum TextAudioTimelineDragMode {
     TrimEnd,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VideoAbPatternUi {
+    Regular,
+    Asymmetric,
+    Crescendo,
+}
+
+impl Default for VideoAbPatternUi {
+    fn default() -> Self {
+        Self::Regular
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VideoAbAudioModeUi {
+    Mute,
+    KeepAudioA,
+    Alternate,
+}
+
+impl Default for VideoAbAudioModeUi {
+    fn default() -> Self {
+        Self::Mute
+    }
+}
+
 pub(super) struct VideoAbAssemblyUiState {
     pub(super) active: bool,
     pub(super) project_id: Option<String>,
@@ -1224,6 +1249,27 @@ pub(super) struct VideoAbAssemblyUiState {
     pub(super) clip_a_id: Option<String>,
     pub(super) clip_b_id: Option<String>,
     pub(super) message: Option<String>,
+    pub(super) pattern: VideoAbPatternUi,
+    pub(super) duration_a_seconds: f32,
+    pub(super) duration_b_seconds: f32,
+    pub(super) audio_mode: VideoAbAudioModeUi,
+}
+
+impl Default for VideoAbAssemblyUiState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            project_id: None,
+            composition_id: None,
+            clip_a_id: None,
+            clip_b_id: None,
+            message: None,
+            pattern: VideoAbPatternUi::Regular,
+            duration_a_seconds: 3.0,
+            duration_b_seconds: 1.5,
+            audio_mode: VideoAbAudioModeUi::Mute,
+        }
+    }
 }
 
 impl VideoAbAssemblyUiState {
@@ -1238,6 +1284,29 @@ impl VideoAbAssemblyUiState {
 
     pub(super) fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub(super) fn to_options(&self) -> crate::editing_studio::VideoAbOptions {
+        let pattern = match self.pattern {
+            VideoAbPatternUi::Regular => crate::editing_studio::VideoAbPattern::Regular,
+            VideoAbPatternUi::Asymmetric => crate::editing_studio::VideoAbPattern::Asymmetric,
+            VideoAbPatternUi::Crescendo => crate::editing_studio::VideoAbPattern::Crescendo,
+        };
+        let duration_a_us =
+            ((self.duration_a_seconds.max(0.2) * 1_000_000.0).round() as i64).max(100_000);
+        let duration_b_us =
+            ((self.duration_b_seconds.max(0.2) * 1_000_000.0).round() as i64).max(100_000);
+        let audio_mode = match self.audio_mode {
+            VideoAbAudioModeUi::Mute => crate::editing_studio::VideoAbAudioMode::Mute,
+            VideoAbAudioModeUi::KeepAudioA => crate::editing_studio::VideoAbAudioMode::KeepAudioA,
+            VideoAbAudioModeUi::Alternate => crate::editing_studio::VideoAbAudioMode::Alternate,
+        };
+        crate::editing_studio::VideoAbOptions {
+            pattern,
+            duration_a_us,
+            duration_b_us,
+            audio_mode,
+        }
     }
 
     pub(super) fn reset_if_context_changed(

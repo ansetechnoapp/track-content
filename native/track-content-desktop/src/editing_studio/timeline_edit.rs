@@ -24,6 +24,63 @@ pub struct VideoAbAssemblyResult {
     pub duration_us: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoAbPattern {
+    Regular,
+    Asymmetric,
+    Crescendo,
+}
+
+impl Default for VideoAbPattern {
+    fn default() -> Self {
+        Self::Regular
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoAbAudioMode {
+    Mute,
+    KeepAudioA,
+    Alternate,
+}
+
+impl Default for VideoAbAudioMode {
+    fn default() -> Self {
+        Self::Mute
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoAbOptions {
+    pub pattern: VideoAbPattern,
+    pub duration_a_us: i64,
+    pub duration_b_us: i64,
+    pub audio_mode: VideoAbAudioMode,
+}
+
+impl Default for VideoAbOptions {
+    fn default() -> Self {
+        Self {
+            pattern: VideoAbPattern::Regular,
+            duration_a_us: VIDEO_AB_BLOCK_DURATION_US,
+            duration_b_us: VIDEO_AB_BLOCK_DURATION_US,
+            audio_mode: VideoAbAudioMode::Mute,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoAbSource {
+    A,
+    B,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoAbSegmentPreview {
+    pub source: VideoAbSource,
+    pub duration_us: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoAbAssemblyPreview {
     pub start_us: i64,
@@ -31,12 +88,7 @@ pub struct VideoAbAssemblyPreview {
     pub segment_count: usize,
     pub sequence_name: String,
     pub track_name: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VideoAbSource {
-    A,
-    B,
+    pub segments: Vec<VideoAbSegmentPreview>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -523,10 +575,20 @@ impl Composition {
     /// Replaces two adjacent video occurrences in their narrative sequence with
     /// a fullscreen A/B alternation. The whole operation is validated on a
     /// candidate composition before the receiver is changed.
+    #[allow(dead_code)]
     pub fn assemble_video_ab(
         &mut self,
         clip_a_id: &str,
         clip_b_id: &str,
+    ) -> Result<VideoAbAssemblyResult, String> {
+        self.assemble_video_ab_with_options(clip_a_id, clip_b_id, VideoAbOptions::default())
+    }
+
+    pub fn assemble_video_ab_with_options(
+        &mut self,
+        clip_a_id: &str,
+        clip_b_id: &str,
+        options: VideoAbOptions,
     ) -> Result<VideoAbAssemblyResult, String> {
         if clip_a_id == clip_b_id {
             return Err("Choisis deux occurrences vidéo différentes pour A et B.".into());
@@ -535,8 +597,8 @@ impl Composition {
 
         let original = self.clone();
         let mut candidate = original.clone();
-        let plan = plan_video_ab_assembly(&original, clip_a_id, clip_b_id)?;
-        let result = apply_video_ab_alternation(&original, &mut candidate, plan)?;
+        let plan = plan_video_ab_assembly_with_options(&original, clip_a_id, clip_b_id, options)?;
+        let result = apply_video_ab_alternation(&original, &mut candidate, plan, options)?;
         candidate.normalize_linked_clip_groups();
         candidate.sync_text_audio_from_source_track()?;
         candidate.reconcile_text_audio_timeline_bounds();
@@ -547,24 +609,43 @@ impl Composition {
         Ok(result)
     }
 
+    #[allow(dead_code)]
     pub fn preview_video_ab_assembly(
         &self,
         clip_a_id: &str,
         clip_b_id: &str,
     ) -> Result<VideoAbAssemblyPreview, String> {
-        let plan = plan_video_ab_assembly(self, clip_a_id, clip_b_id)?;
+        self.preview_video_ab_assembly_with_options(clip_a_id, clip_b_id, VideoAbOptions::default())
+    }
+
+    pub fn preview_video_ab_assembly_with_options(
+        &self,
+        clip_a_id: &str,
+        clip_b_id: &str,
+        options: VideoAbOptions,
+    ) -> Result<VideoAbAssemblyPreview, String> {
+        let plan = plan_video_ab_assembly_with_options(self, clip_a_id, clip_b_id, options)?;
         let sequence = &self.sequences[plan.sequence_index];
         let track = self
             .tracks
             .iter()
             .find(|track| track.track_id == plan.clip_a.track_id)
             .ok_or("La piste vidéo de A et B n’existe plus.")?;
+        let segments = plan
+            .segments
+            .iter()
+            .map(|s| VideoAbSegmentPreview {
+                source: s.source,
+                duration_us: s.duration_us,
+            })
+            .collect();
         Ok(VideoAbAssemblyPreview {
             start_us: plan.pair_start_us,
             duration_us: plan.pair_duration_us,
             segment_count: plan.segments.len(),
             sequence_name: sequence.name.clone(),
             track_name: track.name.clone(),
+            segments,
         })
     }
 
@@ -1281,10 +1362,20 @@ pub fn nearest_unblocked_range_start(
         .min_by_key(|start_us| (start_us.abs_diff(requested_us), *start_us))
 }
 
+#[allow(dead_code)]
 fn plan_video_ab_assembly(
     original: &Composition,
     clip_a_id: &str,
     clip_b_id: &str,
+) -> Result<VideoAbAssemblyPlan, String> {
+    plan_video_ab_assembly_with_options(original, clip_a_id, clip_b_id, VideoAbOptions::default())
+}
+
+fn plan_video_ab_assembly_with_options(
+    original: &Composition,
+    clip_a_id: &str,
+    clip_b_id: &str,
+    options: VideoAbOptions,
 ) -> Result<VideoAbAssemblyPlan, String> {
     if clip_a_id == clip_b_id {
         return Err("Choisis deux occurrences vidéo différentes pour A et B.".into());
@@ -1379,11 +1470,11 @@ fn plan_video_ab_assembly(
         .ok_or("La durée totale de A et B dépasse les limites de la composition.")?;
     // Keep the pair's outer bounds exact. Interior cuts use whole composition
     // frames so split keyframes remain on their native frame grid.
-    let segments = plan_video_ab_segments(
+    let segments = plan_video_ab_segments_with_options(
         original,
         clip_a.duration_us,
         clip_b.duration_us,
-        VIDEO_AB_BLOCK_DURATION_US,
+        options,
     )?;
     if segments.len() < 2 {
         return Err("Les deux clips ne produisent aucun segment A/B valide.".into());
@@ -1425,6 +1516,7 @@ fn apply_video_ab_alternation(
     original: &Composition,
     candidate: &mut Composition,
     prepared: VideoAbAssemblyPlan,
+    options: VideoAbOptions,
 ) -> Result<VideoAbAssemblyResult, String> {
     let VideoAbAssemblyPlan {
         clip_a,
@@ -1544,9 +1636,29 @@ fn apply_video_ab_alternation(
             return Err("Un segment A/B dépasse les limites du média source.".into());
         }
         clip.source_in_us = expected_source_in_us.min(latest_valid_source_in_us);
-        candidate
-            .source_audio_muted_clip_ids
-            .insert(clip_id.clone());
+        match options.audio_mode {
+            VideoAbAudioMode::Mute => {
+                candidate
+                    .source_audio_muted_clip_ids
+                    .insert(clip_id.clone());
+            }
+            VideoAbAudioMode::KeepAudioA => {
+                if segment.source == VideoAbSource::B {
+                    candidate
+                        .source_audio_muted_clip_ids
+                        .insert(clip_id.clone());
+                } else {
+                    candidate
+                        .source_audio_muted_clip_ids
+                        .remove(&clip_id);
+                }
+            }
+            VideoAbAudioMode::Alternate => {
+                candidate
+                    .source_audio_muted_clip_ids
+                    .remove(&clip_id);
+            }
+        }
         ordered_clip_ids.push(clip_id);
     }
 
@@ -1583,17 +1695,39 @@ fn apply_video_ab_alternation(
     })
 }
 
+#[allow(dead_code)]
 fn plan_video_ab_segments(
     composition: &Composition,
     duration_a_us: i64,
     duration_b_us: i64,
     block_duration_us: i64,
 ) -> Result<Vec<PlannedVideoAbSegment>, String> {
-    if duration_a_us <= 0 || duration_b_us <= 0 || block_duration_us <= 0 {
-        return Err("Les durées des clips A/B et du bloc doivent être positives.".into());
+    plan_video_ab_segments_with_options(
+        composition,
+        duration_a_us,
+        duration_b_us,
+        VideoAbOptions {
+            pattern: VideoAbPattern::Regular,
+            duration_a_us: block_duration_us,
+            duration_b_us: block_duration_us,
+            audio_mode: VideoAbAudioMode::Mute,
+        },
+    )
+}
+
+fn plan_video_ab_segments_with_options(
+    composition: &Composition,
+    duration_a_us: i64,
+    duration_b_us: i64,
+    options: VideoAbOptions,
+) -> Result<Vec<PlannedVideoAbSegment>, String> {
+    if duration_a_us <= 0 || duration_b_us <= 0 {
+        return Err("Les durées des clips A/B doivent être positives.".into());
+    }
+    if options.duration_a_us <= 0 || options.duration_b_us <= 0 {
+        return Err("Les durées de découpe doivent être positives.".into());
     }
 
-    let block_frames = us_to_frame(composition, block_duration_us).max(1);
     let source_segments = |source: VideoAbSource, duration_us: i64| {
         let mut full_frames = us_to_frame(composition, duration_us);
         while full_frames > 0 && frame_to_us(composition, full_frames) > duration_us {
@@ -1602,7 +1736,25 @@ fn plan_video_ab_segments(
 
         let mut offset_frames = 0_u32;
         let mut segments = Vec::new();
+        let mut step = 0_usize;
         while offset_frames < full_frames {
+            let block_duration_us = match options.pattern {
+                VideoAbPattern::Regular => options.duration_a_us,
+                VideoAbPattern::Asymmetric => match source {
+                    VideoAbSource::A => options.duration_a_us,
+                    VideoAbSource::B => options.duration_b_us,
+                },
+                VideoAbPattern::Crescendo => {
+                    let base_us = match source {
+                        VideoAbSource::A => options.duration_a_us,
+                        VideoAbSource::B => options.duration_b_us,
+                    };
+                    let step_drop = (base_us / 4).max(300_000);
+                    let target = base_us.saturating_sub((step as i64) * step_drop);
+                    target.max(500_000)
+                }
+            };
+            let block_frames = us_to_frame(composition, block_duration_us).max(1);
             let end_frames = offset_frames.saturating_add(block_frames).min(full_frames);
             let source_offset_us = frame_to_us(composition, offset_frames);
             let frame_end_us = frame_to_us(composition, end_frames);
@@ -1618,6 +1770,7 @@ fn plan_video_ab_segments(
                 duration_us: segment_duration_us,
             });
             offset_frames = end_frames;
+            step += 1;
         }
 
         let aligned_duration_us = frame_to_us(composition, full_frames);
@@ -5507,6 +5660,123 @@ mod tests {
         );
         assert_eq!(composition.audio_clips[0], original_audio);
         assert_eq!(composition.duration_us(), original_duration_us);
+        assert!(composition.validate().is_ok());
+    }
+
+    #[test]
+    fn video_ab_asymmetric_pattern_alternates_with_custom_durations() {
+        let mut composition = video_ab_composition(6_000_000, 3_000_000);
+        let options = VideoAbOptions {
+            pattern: VideoAbPattern::Asymmetric,
+            duration_a_us: 4_000_000,
+            duration_b_us: 1_500_000,
+            audio_mode: VideoAbAudioMode::Mute,
+        };
+        let preview = composition
+            .preview_video_ab_assembly_with_options("video-a", "video-b", options)
+            .unwrap();
+        assert_eq!(preview.duration_us, 9_000_000);
+        assert_eq!(preview.segment_count, 4);
+
+        let result = composition
+            .assemble_video_ab_with_options("video-a", "video-b", options)
+            .unwrap();
+        assert_eq!(result.duration_us, 9_000_000);
+        assert_eq!(result.clip_ids.len(), 4);
+
+        let segments = result
+            .clip_ids
+            .iter()
+            .map(|clip_id| {
+                composition
+                    .video_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == *clip_id)
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            segments
+                .iter()
+                .map(|clip| (clip.asset_id.as_str(), clip.duration_us))
+                .collect::<Vec<_>>(),
+            [
+                ("video-asset", 4_000_000),
+                ("video-asset-b", 1_500_000),
+                ("video-asset", 2_000_000),
+                ("video-asset-b", 1_500_000),
+            ]
+        );
+        assert!(composition.validate().is_ok());
+    }
+
+    #[test]
+    fn video_ab_keep_audio_a_preserves_audio_on_a_and_mutes_b() {
+        let mut composition = video_ab_composition(6_000_000, 6_000_000);
+        let options = VideoAbOptions {
+            pattern: VideoAbPattern::Regular,
+            duration_a_us: 3_000_000,
+            duration_b_us: 3_000_000,
+            audio_mode: VideoAbAudioMode::KeepAudioA,
+        };
+
+        let result = composition
+            .assemble_video_ab_with_options("video-a", "video-b", options)
+            .unwrap();
+
+        for (i, clip_id) in result.clip_ids.iter().enumerate() {
+            let clip = composition
+                .video_clips
+                .iter()
+                .find(|c| &c.clip_id == clip_id)
+                .unwrap();
+            if clip.asset_id == "video-asset" {
+                assert!(
+                    !composition.source_audio_is_muted(clip_id),
+                    "Segment A at index {i} should keep audio"
+                );
+            } else {
+                assert!(
+                    composition.source_audio_is_muted(clip_id),
+                    "Segment B at index {i} should be muted"
+                );
+            }
+        }
+        assert!(composition.validate().is_ok());
+    }
+
+    #[test]
+    fn video_ab_crescendo_pattern_decreases_block_durations() {
+        let mut composition = video_ab_composition(8_000_000, 8_000_000);
+        let options = VideoAbOptions {
+            pattern: VideoAbPattern::Crescendo,
+            duration_a_us: 4_000_000,
+            duration_b_us: 4_000_000,
+            audio_mode: VideoAbAudioMode::Alternate,
+        };
+
+        let result = composition
+            .assemble_video_ab_with_options("video-a", "video-b", options)
+            .unwrap();
+        assert_eq!(result.duration_us, 16_000_000);
+        let segments = result
+            .clip_ids
+            .iter()
+            .map(|clip_id| {
+                composition
+                    .video_clips
+                    .iter()
+                    .find(|clip| clip.clip_id == *clip_id)
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+
+        let a_segments = segments
+            .iter()
+            .filter(|c| c.asset_id == "video-asset")
+            .collect::<Vec<_>>();
+        assert!(a_segments.len() >= 2);
+        assert!(a_segments[0].duration_us > a_segments[a_segments.len() - 1].duration_us);
         assert!(composition.validate().is_ok());
     }
 
