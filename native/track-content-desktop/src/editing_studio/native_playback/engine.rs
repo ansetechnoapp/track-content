@@ -22,8 +22,8 @@ use super::{
     MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, preview_dimensions,
 };
 use crate::editing_studio::{
-    AnimationProperty, AudioClipKind, Composition, CompositionAsset, MediaFitMode, TextAlignment,
-    Version, evaluate_property, parse_color,
+    AnimationProperty, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAsset,
+    MediaFitMode, TextAlignment, Version, evaluate_property, parse_color,
 };
 
 const PREFETCH_LEAD_US: i64 = 1_500_000;
@@ -34,6 +34,7 @@ const MAX_AUDIO_SEGMENT_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) struct PreviewLayer {
     pub(crate) texture: egui::TextureHandle,
     pub(crate) fit_mode: MediaFitMode,
+    canvas_background: Option<egui::Color32>,
     pub(crate) track_index: usize,
     animation: Option<PreviewAnimation>,
 }
@@ -640,6 +641,7 @@ impl NativePlaybackEngine {
                 self.preview_layers = vec![PreviewLayer {
                     texture: texture.clone(),
                     fit_mode: MediaFitMode::Contain,
+                    canvas_background: None,
                     track_index: 0,
                     animation: None,
                 }];
@@ -693,13 +695,7 @@ impl NativePlaybackEngine {
             for (_, _, item) in items {
                 match item {
                     PaintItem::Texture(layer) => {
-                        paint_texture_fit(
-                            &clip_painter,
-                            rect,
-                            &layer.texture,
-                            layer.fit_mode,
-                            layer.animation,
-                        )
+                        paint_preview_layer(&clip_painter, rect, layer)
                     }
                     PaintItem::Text(clip) => paint_text_clip(
                         &clip_painter,
@@ -712,13 +708,7 @@ impl NativePlaybackEngine {
             }
         } else {
             for layer in layers {
-                paint_texture_fit(
-                    &clip_painter,
-                    rect,
-                    &layer.texture,
-                    layer.fit_mode,
-                    layer.animation,
-                );
+                paint_preview_layer(&clip_painter, rect, &layer);
             }
         }
     }
@@ -727,15 +717,12 @@ impl NativePlaybackEngine {
         let clip_painter = painter.with_clip_rect(rect);
         for layer in &self.preview_layers {
             if self.review_actual_size {
+                if let Some(color) = layer.canvas_background {
+                    clip_painter.rect_filled(rect, 0.0, color);
+                }
                 paint_texture_actual(&clip_painter, rect, &layer.texture);
             } else {
-                paint_texture_fit(
-                    &clip_painter,
-                    rect,
-                    &layer.texture,
-                    layer.fit_mode,
-                    layer.animation,
-                );
+                paint_preview_layer(&clip_painter, rect, layer);
             }
         }
     }
@@ -1024,6 +1011,7 @@ impl NativePlaybackEngine {
             self.preview_layers = vec![PreviewLayer {
                 texture: texture.clone(),
                 fit_mode: MediaFitMode::Contain,
+                canvas_background: None,
                 track_index: 0,
                 animation: None,
             }];
@@ -1578,6 +1566,7 @@ impl NativePlaybackEngine {
                 layers.push(PreviewLayer {
                     texture: texture.clone(),
                     fit_mode: composition.video_fit_mode(&clip.clip_id),
+                    canvas_background: canvas_background_color(composition, &clip.clip_id),
                     track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
                     animation: None,
                 });
@@ -1591,7 +1580,8 @@ impl NativePlaybackEngine {
             if let Some(texture) = self.image_textures.get(&clip.asset_id) {
                 layers.push(PreviewLayer {
                     texture: texture.clone(),
-                    fit_mode: MediaFitMode::Contain,
+                    fit_mode: composition.media_fit_mode(&clip.clip_id),
+                    canvas_background: canvas_background_color(composition, &clip.clip_id),
                     track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
                     animation: Some(preview_animation(
                         composition,
@@ -2129,6 +2119,27 @@ fn preview_animation(
     }
 }
 
+fn canvas_background_color(composition: &Composition, clip_id: &str) -> Option<egui::Color32> {
+    if composition.canvas_background_mode(clip_id) != CanvasBackgroundMode::SolidColor {
+        return None;
+    }
+    parse_color(composition.canvas_background_color(clip_id))
+        .map(|[red, green, blue]| egui::Color32::from_rgb(red, green, blue))
+}
+
+fn paint_preview_layer(painter: &egui::Painter, rect: egui::Rect, layer: &PreviewLayer) {
+    if let Some(color) = layer.canvas_background {
+        painter.rect_filled(rect, 0.0, color);
+    }
+    paint_texture_fit(
+        painter,
+        rect,
+        &layer.texture,
+        layer.fit_mode,
+        layer.animation,
+    );
+}
+
 fn paint_texture_fit(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -2212,6 +2223,44 @@ fn paint_texture_actual(painter: &egui::Painter, rect: egui::Rect, texture: &egu
         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
         egui::Color32::WHITE,
     );
+}
+
+#[cfg(test)]
+mod image_preview_tests {
+    use super::*;
+    use crate::editing_studio::ImageClip;
+
+    #[test]
+    fn native_image_preview_uses_the_clip_fit_mode() {
+        let context = egui::Context::default();
+        let texture = context.load_texture(
+            "fit-mode-test-image",
+            egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+            egui::TextureOptions::LINEAR,
+        );
+        let mut composition = Composition::blank("project", "Fit image test");
+        let track_id = composition.tracks[0].track_id.clone();
+        composition.image_clips.push(ImageClip {
+            clip_id: "image-1".into(),
+            asset_id: "asset-1".into(),
+            track_id,
+            start_us: 0,
+            duration_us: 1_000_000,
+            design_frame_id: None,
+            scene_id: None,
+            auto_timing: false,
+        });
+        composition
+            .set_media_fit_mode("image-1", MediaFitMode::Cover)
+            .unwrap();
+
+        let mut engine = NativePlaybackEngine::default();
+        engine.image_textures.insert("asset-1".into(), texture);
+        engine.compose_preview_layers(&composition, 0, None);
+
+        assert_eq!(engine.preview_layers.len(), 1);
+        assert_eq!(engine.preview_layers[0].fit_mode, MediaFitMode::Cover);
+    }
 }
 
 fn paint_text_clip(

@@ -43,7 +43,7 @@ function quizVideoTiming(durationSeconds, fps) {
   };
 }
 
-function quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl) {
+function quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl, dimensions, settings = {}) {
   const draft = layer.draft || {};
   const options = Array.isArray(draft.options) ? draft.options.slice(0, 3) : [];
   while (options.length < 3) options.push(`Option ${String.fromCharCode(65 + options.length)}`);
@@ -75,11 +75,16 @@ function quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl) {
   const accent = color(layer.accentColor, "L’accent du quiz");
   const secondary = color(layer.secondaryColor, "La couleur secondaire du quiz");
   const cta = escapeHtml(layer.ctaText || "Tu avais bon ? Commente A, B ou C");
-  return "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip qvh-quiz\" data-start=\"" + timing.start
+  const fitMode = settings.fitMode === "cover" ? "cover" : "contain";
+  const fitScale = (fitMode === "cover" ? Math.max : Math.min)(dimensions.width / 1080, dimensions.height / 1920);
+  const transform = "translate(-50%,-50%) scale(" + fitScale + ")";
+  const backgroundStyle = settings.backgroundLayer ? ";opacity:.6;filter:blur(24px) brightness(.7)" : "";
+  return "<div id=\"" + escapeHtml(settings.id || layer.clipId) + "\" class=\"clip qvh-quiz\" data-start=\"" + timing.start
     + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-qvh-variant=\"" + variant
     + "\" data-qvh-duration=\"" + timing.duration + "\" data-qvh-fps=\"" + timing.fps + "\" data-qvh-correct=\"" + correctIndex
-    + "\" style=\"position:absolute;inset:0;overflow:hidden;background:" + background + ";color:#f7fbff;z-index:" + zIndex
-    + ";--qvh-accent:" + accent + ";--qvh-secondary:" + secondary + ";opacity:1\">"
+    + "\" style=\"position:absolute;left:50%;top:50%;width:1080px;height:1920px;transform:" + transform
+    + ";transform-origin:center center;overflow:hidden;background:" + background + ";color:#f7fbff;z-index:" + zIndex
+    + ";--qvh-accent:" + accent + ";--qvh-secondary:" + secondary + backgroundStyle + "\">"
     + "<div class=\"qvh-grid\" data-qvh-grid style=\"opacity:.12\"></div>"
     + "<div class=\"qvh-inner\">"
     + "<header data-qvh-header style=\"opacity:0;transform:translateY(-18px)\"><span class=\"qvh-brand\"><i></i>QUIZ EXPRESS</span><span class=\"qvh-counter\">01 / 01</span></header>"
@@ -283,12 +288,12 @@ export function makeSceneHtml(prepared, assetUrl) {
   if (hasQuiz && !portrait && !landscape) {
     throw new Error("Un clip Quiz exige une composition au format exact 9:16 vertical ou 16:9 paysage.");
   }
-  const landscapeStyles = hasQuiz && landscape
-    ? "<style>@media (min-aspect-ratio:4/3){.qvh-inner{inset:4% 4%}.qvh-inner section{left:52%;right:0;top:5.3%}.qvh-title{font-size:clamp(30px,3.2vw,60px);letter-spacing:-1.6px}.qvh-clue{left:0;top:20%;width:44%;height:58%;border-radius:26px}.qvh-reveal-outline{border-radius:26px}.qvh-instruction{left:52%;top:24%;width:44%;text-align:center}.qvh-options{left:52%;right:0;top:30%;gap:1.2%}.qvh-choice{height:8.2vh;min-height:40px;gap:14px;border-radius:18px;padding:0 18px}.qvh-choice-letter{width:48px;height:48px;flex-basis:48px;border-radius:12px;font-size:24px}.qvh-choice-text{font-size:clamp(18px,1.8vw,34px)}.qvh-choice-check{width:36px;font-size:28px}.qvh-timer{left:52%;right:0;top:58%}.qvh-bottom{left:52%;right:0;top:66%;min-height:16%}.qvh-wait,.qvh-answer{padding:14px 18px;border-radius:18px}.qvh-wait{font-size:clamp(16px,1.4vw,26px)}.qvh-wait b{font-size:clamp(14px,1.3vw,24px)}.qvh-answer-title{font-size:clamp(13px,1.3vw,24px)}.qvh-explanation{font-size:clamp(16px,1.55vw,30px)}.qvh-cta{left:0;right:0;top:91%}}</style>"
-    : "";
+  const landscapeStyles = "";
   const duration = prepared.durationSeconds;
   const sourceWidth = prepared.sourceWidth ?? prepared.width;
   const sourceHeight = prepared.sourceHeight ?? prepared.height;
+  const canvasWidth = prepared.sourceWidth ?? prepared.width;
+  const canvasHeight = prepared.sourceHeight ?? prepared.height;
   const renderScale = prepared.renderScale ?? 1;
   const offsetX = (prepared.width - sourceWidth * renderScale) / 2;
   const offsetY = (prepared.height - sourceHeight * renderScale) / 2;
@@ -298,6 +303,12 @@ export function makeSceneHtml(prepared, assetUrl) {
   const sortedLayers = [...prepared.layers].filter((layer) => layer.visible).sort((left, right) =>
     left.trackIndex - right.trackIndex || kindOrder[left.kind] - kindOrder[right.kind] || left.order - right.order);
   const timelineLayers = [];
+  const extraTimelineLayers = [];
+  const solidCanvasBackdrop = (layer, timing, htmlTrack, zIndex) => layer.canvasBackgroundMode === "solid_color"
+    ? "<div class=\"clip\" data-start=\"" + timing.start + "\" data-duration=\"" + timing.duration
+      + "\" data-track-index=\"" + htmlTrack + "\" style=\"position:absolute;inset:0;background:"
+      + color(layer.canvasBackgroundColor, "Le fond de canevas") + ";z-index:" + zIndex + "\"></div>"
+    : "";
   const cssFilterForEffects = (effects) => (effects || [])
     .filter((effect) => effect.enabled !== false && Number(effect.intensity) > 0)
     .map((effect) => {
@@ -321,14 +332,18 @@ export function makeSceneHtml(prepared, assetUrl) {
     const base = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1 };
     const filter = cssFilterForEffects(layer.effects);
     if (layer.kind === "video") base.transform = "";
-    if (layer.kind === "quiz") base.transform = "";
+    if (layer.kind === "quiz") {
+      const quizFitMode = layer.canvasBackgroundMode === "blur" ? "contain" : layer.fitMode;
+      const quizScale = (quizFitMode === "cover" ? Math.max : Math.min)(canvasWidth / 1080, canvasHeight / 1920);
+      base.transform = "translate(-50%,-50%) scale(" + quizScale + ")";
+    }
     let html = "";
+    let extraHtml = "";
     let quiz = null;
     if (layer.kind === "quiz") {
       const draft = layer.draft || {};
       const durationSeconds = Number(draft.durationSeconds ?? draft.duration_seconds);
       const quizTiming = quizVideoTiming(durationSeconds, prepared.fps);
-      html = quizMarkup(layer, { start: timing.start, duration: timing.duration }, htmlTrack, zIndex, assetUrl);
       quiz = {
         variant: String(draft.templateId ?? draft.template_id ?? "").includes("scanner")
           ? "scanner-reveal"
@@ -336,15 +351,50 @@ export function makeSceneHtml(prepared, assetUrl) {
         correctIndex: Math.max(0, Math.min(2, Math.round(Number(draft.correctIndex ?? draft.correct_index) || 0))),
         timing: quizTiming,
       };
+      extraHtml = solidCanvasBackdrop(layer, timing, htmlTrack, zIndex);
+      if (layer.canvasBackgroundMode === "blur") {
+        const backgroundId = layer.clipId + "-canvas-background";
+        extraHtml += quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl,
+          { width: canvasWidth, height: canvasHeight },
+          { id: backgroundId, fitMode: "cover", backgroundLayer: true });
+        extraTimelineLayers.push({
+          id: backgroundId,
+          start: timing.start,
+          fps: prepared.fps,
+          frameOffset: Math.max(0, (renderStartUs - layer.startUs) * prepared.fps / 1_000_000),
+          keys: collectKeys(layer, prepared.fps),
+          base: { ...base },
+          quiz,
+        });
+      }
+      html = quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl,
+        { width: canvasWidth, height: canvasHeight },
+        { fitMode: layer.canvasBackgroundMode === "blur" ? "contain" : layer.fitMode });
     } else if (layer.kind === "image") {
+      const backgroundMode = layer.canvasBackgroundMode || "none";
+      const fitMode = backgroundMode === "blur" ? "contain" : layer.fitMode === "cover" ? "cover" : "contain";
+      extraHtml = solidCanvasBackdrop(layer, timing, htmlTrack, zIndex);
+      if (backgroundMode === "blur") {
+        extraHtml += "<img id=\"" + escapeHtml(layer.clipId + "-canvas-background") + "\" class=\"clip\" data-start=\"" + timing.start
+          + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" src=\""
+          + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(24px) brightness(.7);opacity:.6;transform:scale(1.04);z-index:" + zIndex + "\">";
+      }
       html = "<img id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip\" data-start=\"" + timing.start
         + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" src=\""
         + escapeHtml(assetUrl(layer.assetId)) + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;left:50%;top:50%;"
-        + "width:100%;height:100%;object-fit:contain;z-index:" + zIndex
+        + "width:100%;height:100%;transform:translate(-50%,-50%);object-fit:" + fitMode + ";z-index:" + zIndex
         + (filter ? ";filter:" + filter : "") + "\">";
     } else if (layer.kind === "video") {
       const mediaStart = seconds(layer.sourceInUs + renderStartUs - layer.startUs);
-      const fitMode = layer.fitMode === "cover" ? "cover" : "contain";
+      const backgroundMode = layer.canvasBackgroundMode || "none";
+      const fitMode = backgroundMode === "blur" ? "contain" : layer.fitMode === "cover" ? "cover" : "contain";
+      extraHtml = solidCanvasBackdrop(layer, timing, htmlTrack, zIndex);
+      if (backgroundMode === "blur") {
+        extraHtml += "<video id=\"" + escapeHtml(layer.clipId + "-canvas-background") + "\" class=\"clip\" data-start=\"" + timing.start
+          + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-media-start=\"" + mediaStart
+          + "\" data-volume=\"0\" src=\"" + escapeHtml(assetUrl(layer.assetId))
+          + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(24px) brightness(.7);opacity:.6;transform:scale(1.04);z-index:" + zIndex + "\"></video>";
+      }
       html = "<div id=\"" + escapeHtml(timelineId) + "\" style=\"position:absolute;inset:0;z-index:" + zIndex + "\">"
         + "<video id=\"" + escapeHtml(layer.clipId) + "\" data-start=\"" + timing.start + "\" data-duration=\""
         + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-media-start=\"" + mediaStart
@@ -407,7 +457,8 @@ export function makeSceneHtml(prepared, assetUrl) {
       base,
       quiz,
     });
-    return html;
+    timelineLayers.push(...extraTimelineLayers.splice(0));
+    return extraHtml + html;
   }).join("");
   const sceneState = JSON.stringify({ compositionId: prepared.compositionId, duration, layers: timelineLayers }).replace(/</gu, "\\u003c");
   const script = "(function(){const c=" + sceneState + ";let current=0;const nodes=new Map(c.layers.map(x=>[x.id,document.getElementById(x.id)]));"
@@ -422,7 +473,7 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "const intro=quizEase(time,t.introStart,t.introEnd),flagIn=quizEase(time,t.flagStart,t.flagEnd),options=quizEase(time,t.optionsStart,t.optionsEnd),reveal=quizEase(time,t.revealStart,t.revealEnd),explanationIn=quizEase(time,t.explanationStart,t.explanationEnd),ctaIn=quizEase(time,t.ctaStart,t.ctaEnd);"
     + "const timerProgress=quizClamp((time-t.timerStart)/Math.max(.001,t.revealStart-t.timerStart)),count=Math.max(1,Math.min(3,3-Math.floor(timerProgress*3))),answerSpring=quizSpring(frame,t.revealStart+.05,t.fps),optionsVisible=Math.max(options,reveal),bottomVisible=Math.max(options,reveal,explanationIn,ctaIn),revealShown=reveal>.05;"
     + "const find=(s)=>root.querySelector(s),header=find('[data-qvh-header]'),question=find('[data-qvh-question]'),clue=find('[data-qvh-clue]'),outline=find('[data-qvh-outline]'),instruction=find('[data-qvh-instruction]'),optionsWrap=find('[data-qvh-options]'),timer=find('[data-qvh-timer]'),timerFill=find('[data-qvh-timer-fill]'),countdown=find('[data-qvh-countdown]'),wait=find('[data-qvh-wait]'),answer=find('[data-qvh-answer-card]'),explanation=find('[data-qvh-explanation]'),cta=find('[data-qvh-cta]'),progress=find('[data-qvh-progress]'),grid=find('[data-qvh-grid]');"
-    + "header.style.opacity=String(intro);header.style.transform='translateY('+((1-intro)*-18)+'px)';question.style.opacity=String(intro);question.style.transform='translateY('+((1-intro)*28)+'px)';clue.style.opacity=String(flagIn);clue.style.transform='translateY('+((1-flagIn)*24)+'px) scale('+(0.96+reveal*.04)+')';outline.style.opacity=reveal>.15?String(reveal):'0';instruction.style.opacity=String(Math.min(1,options*1.4));optionsWrap.style.opacity=String(optionsVisible);timer.style.opacity=String(Math.max(options,1-reveal));timerFill.style.width=(timerProgress*100)+'%';countdown.textContent=reveal>.05?'RÉPONSE':'0'+count;"
+    + "header.style.opacity=String(intro);header.style.transform='translateY('+((1-intro)*-18)+'px)';question.style.opacity=String(intro);question.style.transform='translateY('+((1-intro)*28)+'px)';clue.style.opacity=String(flagIn);clue.style.transform='translateY('+((1-flagIn)*24)+'px) scale('+(0.96+reveal*.04)+')';outline.style.opacity=reveal>.15?String(reveal):'0';instruction.style.opacity=String(Math.min(1,options*1.4));optionsWrap.style.opacity=String(optionsVisible);timer.style.opacity=String(Math.max(options,1-reveal));timerFill.style.width=((1-timerProgress)*100)+'%';countdown.textContent=reveal>.05?'RÉPONSE':'0'+count;"
     + "root.querySelectorAll('[data-qvh-choice]').forEach((card,index)=>{const delay=index*.1,local=quizClamp((options-delay)/Math.max(.01,1-delay)),correct=index===q.correctIndex,revealed=reveal>.1,wrong=revealed&&!correct;let transform;if(q.variant==='scanner-reveal')transform='translateX('+((1-local)*42)+'px)';else if(q.variant==='score-punch')transform='translateY('+((1-local)*30)+'px) scale('+(0.96+local*.04)+')';else transform='translateY('+((1-local)*26)+'px) scale('+(0.96+local*.04)+')';card.style.opacity=String((wrong?.52:1)*local);card.style.transform=transform;card.style.borderColor=correct&&revealed?'#48d597':wrong?'#ff6f6866':'#f7fbff25';card.style.background=correct&&revealed?'#48d5971c':wrong?'#ff6f680a':'#101d2f';const letter=card.querySelector('.qvh-choice-letter'),check=card.querySelector('.qvh-choice-check');letter.style.background=correct&&revealed?'#48d597':wrong?'#ff6f6888':'#14263a';letter.style.color=correct&&revealed?'#08111f':'#f7fbff';check.textContent=correct&&revealed?'✓':'';});"
     + "wait.style.display=revealShown?'none':'flex';answer.style.display=revealShown?'block':'none';wait.style.opacity=String(bottomVisible*(revealShown?0:1));wait.style.transform='translateY('+((1-bottomVisible)*24)+'px)';answer.style.opacity=String(bottomVisible*(revealShown?Math.max(reveal,explanationIn):0));answer.style.transform='translateY('+((1-bottomVisible)*24)+'px)';explanation.style.transform='scale('+(0.97+answerSpring*.03)+')';cta.style.opacity=String(Math.max(ctaIn,reveal));progress.style.width=(frame/Math.max(1,t.frameCount-1)*100)+'%';grid.style.transform='translate('+((1-intro)*12)+'px,'+((1-intro)*-12)+'px)';}"
     + "function apply(v){current=Math.max(0,Math.min(c.duration,Number(v)||0));for(const x of c.layers){const n=nodes.get(x.id);if(!n)continue;const frame=Math.max(0,(current-x.start)*x.fps+x.frameOffset);"
@@ -449,5 +500,6 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "<div id=\"root\" data-composition-id=\"" + escapeHtml(prepared.compositionId) + "\" data-start=\"0\" data-width=\""
     + prepared.width + "\" data-height=\"" + prepared.height + "\" data-duration=\"" + duration + "\">" + markup
     + "</div><script>" + script + "</script></body></html>";
-  return html.replace("</head>", landscapeStyles + "</head>");
+  const portraitSizingStyles = "<style>.qvh-quiz{container-type:size}.qvh-brand{font-size:clamp(12px,1.95cqw,21px)}.qvh-counter{font-size:clamp(10px,1.58cqw,17px)}.qvh-subject{font-size:clamp(11px,1.67cqw,18px)}.qvh-title{font-size:clamp(28px,5.65cqw,61px)}.qvh-clue-label{font-size:clamp(10px,1.58cqw,17px)}.qvh-instruction{font-size:clamp(12px,1.95cqw,21px)}.qvh-choice{height:5.65cqh}.qvh-choice-text{font-size:clamp(17px,2.87cqw,31px)}.qvh-explanation{font-size:clamp(14px,2.13cqw,23px)}.qvh-cta{font-size:clamp(12px,1.85cqw,20px)}.qvh-meter i{width:100%}.qvh-answer{box-shadow:0 0 0 8px #48d59718,0 0 26px #48d5973d}</style>";
+  return html.replace("</head>", portraitSizingStyles + landscapeStyles + "</head>");
 }

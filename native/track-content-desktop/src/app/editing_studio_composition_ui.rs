@@ -40,6 +40,13 @@ mod track_controls;
 
 use super::editing_studio_theme::*;
 
+pub(super) fn inspector_visual_framing_selector(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+) {
+    format_controls::preview_video_fit_selector(ui, workspace, true);
+}
+
 #[cfg(windows)]
 const MONTAGE_VIDEO_HEADER_FLUID_MIN_WIDTH: f32 = 1440.0;
 
@@ -5203,6 +5210,8 @@ fn edit_selected_image(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut S
     let track_locked = composition.track_is_locked(&clip.track_id);
     let asset = composition.asset(&clip.asset_id).cloned();
     ui.label(egui::RichText::new("IMAGE FIXE").small().strong());
+    inspector_visual_framing_selector(ui, workspace);
+    ui.add_space(8.0);
     if let Some(asset) = &asset {
         ui.label(egui::RichText::new(&asset.name).color(TEXT_MUTED));
         ui.small(format!("{} × {} px", asset.width, asset.height));

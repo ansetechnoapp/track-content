@@ -221,6 +221,8 @@ pub(super) fn video_inspector(
         frame,
         playhead_inside_clip,
     } = snapshot;
+    super::editing_studio_composition_ui::inspector_visual_framing_selector(ui, workspace);
+    ui.add_space(8.0);
     let id = egui::Id::new(("studio-video-bounds", &composition_id, &clip_id));
     let mut draft = ui
         .data_mut(|data| data.get_temp::<VideoBoundsDraft>(id))

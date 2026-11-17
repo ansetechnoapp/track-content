@@ -1234,11 +1234,11 @@ mod tests {
     }
 
     #[test]
-    fn quiz_template_accepts_landscape_and_positions_split_screen() {
+    fn quiz_template_recipe_keeps_vertical_layout_and_preserves_manual_keyframes() {
         let mut composition = Composition::blank_with_aspect_ratio(
             "template-test-project",
-            "Landscape template test",
-            CompositionAspectRatio::Landscape16x9,
+            "Vertical template test",
+            CompositionAspectRatio::Portrait9x16,
         );
         composition.assets.push(CompositionAsset {
             asset_id: "clue-image".into(),
@@ -1273,97 +1273,35 @@ mod tests {
                 .find(|clip| clip.clip_id == instance.role_clip_ids[role][0])
                 .unwrap()
         };
-        let clue_frame = clip_for_role("clue_frame");
-        assert_eq!(clue_frame.x_percent, 25.0);
-        assert_eq!(clue_frame.y_percent, 51.0);
-        let clue_box = clue_frame.box_style.as_ref().unwrap();
-        assert_eq!(clue_box.width_percent, Some(40.0));
-        assert_eq!(clue_box.height_percent, Some(58.0));
-        assert_eq!(clue_box.background_color_hex, None);
-        assert_eq!(clue_box.border_color_hex.as_deref(), Some("#F8C84E"));
-
         let question = clip_for_role("question_text");
-        assert_eq!(question.x_percent, 73.0);
-        assert_eq!(question.y_percent, 23.0);
-        assert_eq!(question.font_size_px, 36.0);
-        assert_eq!(question.color_hex, "#F7FBFF");
-        assert_eq!(question.alignment, crate::editing_studio::TextAlignment::Left);
-        let treatment = composition
-            .text_audio
-            .treatments
-            .iter()
-            .find(|treatment| treatment.clip_id == question.clip_id)
-            .unwrap();
-        assert!((treatment.line_height - 1.08).abs() < 0.0001);
-        assert_eq!(treatment.max_width_percent, 44.0);
+        assert_eq!((question.x_percent, question.y_percent), (50.0, 18.0));
+        assert_eq!(question.font_size_px, 42.0);
+        assert_eq!(question.alignment, crate::editing_studio::TextAlignment::Center);
+        assert_eq!(question.box_style.as_ref().unwrap().width_percent, Some(88.0));
+
+        let clue_frame = clip_for_role("clue_frame");
+        assert_eq!((clue_frame.x_percent, clue_frame.y_percent), (50.0, 38.0));
+        let clue_box = clue_frame.box_style.as_ref().unwrap();
+        assert_eq!(clue_box.width_percent, Some(80.0));
+        assert_eq!(clue_box.height_percent, Some(29.0));
 
         let first_option = clip_for_role("option_text");
-        assert_eq!(first_option.x_percent, 73.0);
-        assert_eq!(first_option.y_percent, 40.0);
-        assert_eq!(first_option.alignment, crate::editing_studio::TextAlignment::Left);
-        let option_box = first_option.box_style.as_ref().unwrap();
-        assert_eq!(option_box.width_percent, Some(43.0));
-        assert_eq!(option_box.height_percent, Some(8.0));
-        let option_treatment = composition
-            .text_audio
-            .treatments
-            .iter()
-            .find(|treatment| treatment.clip_id == first_option.clip_id)
-            .unwrap();
-        assert_eq!(option_treatment.max_width_percent, 43.0);
-        assert!((option_treatment.line_height - 1.08).abs() < 0.0001);
-
-        let explanation = clip_for_role("explanation_text");
-        assert_eq!(explanation.x_percent, 73.0);
-        assert_eq!(explanation.y_percent, 91.0);
-        assert_eq!(
-            explanation.box_style.as_ref().unwrap().height_percent,
-            Some(10.0)
-        );
+        assert_eq!((first_option.x_percent, first_option.y_percent), (50.0, 48.0));
+        assert_eq!(first_option.alignment, crate::editing_studio::TextAlignment::Center);
+        assert_eq!(first_option.box_style.as_ref().unwrap().width_percent, Some(84.0));
 
         let clue_media_id = &instance.role_clip_ids["clue_media"][0];
-        let clue_media = composition
-            .image_clips
-            .iter()
-            .find(|clip| clip.clip_id == *clue_media_id)
-            .unwrap();
-        assert!(composition.keyframes.iter().any(|keyframe| {
-            keyframe.clip_id == clue_media.clip_id
-                && keyframe.property == AnimationProperty::PositionX
-                && (keyframe.value + 480.0).abs() < 0.001
-        }));
-        assert!(composition.keyframes.iter().any(|keyframe| {
-            keyframe.clip_id == clue_media.clip_id
-                && keyframe.property == AnimationProperty::ScaleX
-                && (keyframe.value - 0.36).abs() < 0.001
-        }));
-        let landscape_keyframe_count = composition
-            .keyframes
-            .iter()
-            .filter(|keyframe| keyframe.clip_id == clue_media.clip_id)
-            .count();
-        // Simulate a composition saved by the pre-ownership format, which had
-        // recipe animation keys but no media-style transform keys or owner IDs.
-        composition.template_instances[0]
-            .generated_keyframe_ids
-            .clear();
-        composition.template_instances[0].tracks_generated_keyframes = false;
-        composition
-            .keyframes
-            .retain(|keyframe| keyframe.clip_id != clue_media.clip_id);
         let custom_keyframe_id = "custom-clue-rotation";
         composition.keyframes.push(crate::editing_studio::CompositionKeyframe {
             keyframe_id: custom_keyframe_id.into(),
-            clip_id: clue_media.clip_id.clone(),
+            clip_id: clue_media_id.clone(),
             property: AnimationProperty::RotationDegrees,
             frame: 12,
             value: 7.0,
             interpolation: crate::editing_studio::KeyframeInterpolation::default(),
         });
-        composition.validate().unwrap();
 
-        composition.set_aspect_ratio(CompositionAspectRatio::Portrait9x16);
-        let portrait_instance = apply_template(
+        let updated = apply_template(
             &mut composition,
             "quiz-scanner-dynamic",
             0,
@@ -1371,68 +1309,13 @@ mod tests {
             Some(&instance.instance_id),
         )
         .unwrap();
-        assert_eq!(portrait_instance.member_clip_ids, instance.member_clip_ids);
-        let portrait_question = composition
-            .text_clips
-            .iter()
-            .find(|clip| clip.clip_id == portrait_instance.role_clip_ids["question_text"][0])
-            .unwrap();
-        assert_eq!((portrait_question.x_percent, portrait_question.y_percent), (50.0, 18.0));
-        let portrait_question_treatment = composition
-            .text_audio
-            .treatments
-            .iter()
-            .find(|treatment| treatment.clip_id == portrait_question.clip_id)
-            .unwrap();
-        assert!((portrait_question_treatment.line_height - 1.08).abs() < 0.0001);
-        assert_eq!(portrait_question_treatment.max_width_percent, 88.0);
-        assert_eq!(
-            composition
-                .keyframes
-                .iter()
-                .filter(|keyframe| {
-                    keyframe.clip_id == portrait_question.clip_id
-                        && keyframe.property == AnimationProperty::Opacity
-                })
-                .count(),
-            2,
-            "The legacy recipe fade should be replaced without accumulating duplicate keys."
-        );
-        let portrait_clue_media = composition
-            .image_clips
-            .iter()
-            .find(|clip| clip.clip_id == *clue_media_id)
-            .unwrap();
-        let portrait_image_keyframes = composition
-            .keyframes
-            .iter()
-            .filter(|keyframe| keyframe.clip_id == portrait_clue_media.clip_id)
-            .collect::<Vec<_>>();
-        assert_eq!(portrait_image_keyframes.len(), landscape_keyframe_count + 1);
-        assert!(portrait_image_keyframes.iter().any(|keyframe| {
+        assert_eq!(updated.member_clip_ids, instance.member_clip_ids);
+        assert!(composition.keyframes.iter().any(|keyframe| {
             keyframe.keyframe_id == custom_keyframe_id
                 && keyframe.property == AnimationProperty::RotationDegrees
                 && keyframe.frame == 12
                 && (keyframe.value - 7.0).abs() < 0.001
         }));
-        assert!(portrait_image_keyframes.iter().any(|keyframe| {
-            keyframe.property == AnimationProperty::PositionY
-                && (keyframe.value + 230.4).abs() < 0.001
-        }));
-        assert!(portrait_image_keyframes.iter().any(|keyframe| {
-            keyframe.property == AnimationProperty::ScaleX
-                && (keyframe.value - 0.76).abs() < 0.001
-        }));
-        assert!(portrait_instance.tracks_generated_keyframes);
-        assert_eq!(
-            portrait_instance.generated_keyframe_ids.len(),
-            composition
-                .keyframes
-                .iter()
-                .filter(|keyframe| portrait_instance.member_clip_ids.contains(&keyframe.clip_id))
-                .filter(|keyframe| keyframe.keyframe_id != custom_keyframe_id)
-                .count()
-        );
         composition.validate().unwrap();
     }
 

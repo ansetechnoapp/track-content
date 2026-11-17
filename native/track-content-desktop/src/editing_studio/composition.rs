@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::animation::{CompositionKeyframe, validate_keyframes};
 use super::store::Version;
 
-pub const COMPOSITION_SCHEMA_VERSION: u32 = 11;
+pub const COMPOSITION_SCHEMA_VERSION: u32 = 12;
 pub const MAX_COMPOSITION_DURATION_US: i64 = 6 * 60 * 60 * 1_000_000;
 pub const MIN_VIDEO_PLAYBACK_RATE: f64 = 0.25;
 pub const MAX_VIDEO_PLAYBACK_RATE: f64 = 4.0;
@@ -171,15 +171,13 @@ pub enum MediaFitMode {
     Cover,
 }
 
-impl MediaFitMode {
-    pub const ALL: [Self; 2] = [Self::Contain, Self::Cover];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Contain => "Ajuster",
-            Self::Cover => "Remplir",
-        }
-    }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CanvasBackgroundMode {
+    #[default]
+    None,
+    Blur,
+    SolidColor,
 }
 
 impl CompositionRenderEngine {
@@ -518,6 +516,15 @@ pub struct Composition {
     /// Per-clip framing overrides; a missing entry keeps the legacy `contain` behavior.
     #[serde(default)]
     pub video_fit_modes: BTreeMap<String, MediaFitMode>,
+    /// Per-visual-clip framing overrides shared by video, images, and Quiz clips.
+    #[serde(default)]
+    pub visual_fit_modes: BTreeMap<String, MediaFitMode>,
+    /// Optional canvas backing for visual clips. Missing values preserve the plain canvas.
+    #[serde(default)]
+    pub canvas_background_modes: BTreeMap<String, CanvasBackgroundMode>,
+    /// Custom solid-color backing, keyed by visual clip id.
+    #[serde(default)]
+    pub canvas_background_colors: BTreeMap<String, String>,
     /// Video occurrences whose embedded source audio is silenced.
     /// Missing values preserve the legacy behavior (source audio enabled).
     #[serde(default)]
@@ -1081,6 +1088,9 @@ impl Composition {
             template_instances: Vec::new(),
             video_playback_rates: BTreeMap::new(),
             video_fit_modes: BTreeMap::new(),
+            visual_fit_modes: BTreeMap::new(),
+            canvas_background_modes: BTreeMap::new(),
+            canvas_background_colors: BTreeMap::new(),
             source_audio_muted_clip_ids: BTreeSet::new(),
             clip_effects: BTreeMap::new(),
             video_clips: Vec::new(),
@@ -1172,10 +1182,96 @@ impl Composition {
     }
 
     pub fn video_fit_mode(&self, clip_id: &str) -> MediaFitMode {
+        self.media_fit_mode(clip_id)
+    }
+
+    pub fn media_fit_mode(&self, clip_id: &str) -> MediaFitMode {
         self.video_fit_modes
+            .get(clip_id)
+            .or_else(|| self.visual_fit_modes.get(clip_id))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn canvas_background_mode(&self, clip_id: &str) -> CanvasBackgroundMode {
+        self.canvas_background_modes
             .get(clip_id)
             .copied()
             .unwrap_or_default()
+    }
+
+    pub fn canvas_background_color(&self, clip_id: &str) -> &str {
+        self.canvas_background_colors
+            .get(clip_id)
+            .map(String::as_str)
+            .unwrap_or("#0b2030")
+    }
+
+    pub fn set_media_fit_mode(
+        &mut self,
+        clip_id: &str,
+        fit_mode: MediaFitMode,
+    ) -> Result<(), String> {
+        if !self.is_visual_clip(clip_id) {
+            return Err("Le mode d’adaptation doit cibler un clip vidéo, image ou Quiz.".into());
+        }
+        if self.video_clips.iter().any(|clip| clip.clip_id == clip_id) {
+            self.visual_fit_modes.remove(clip_id);
+            if fit_mode == MediaFitMode::Contain {
+                self.video_fit_modes.remove(clip_id);
+            } else {
+                self.video_fit_modes.insert(clip_id.to_owned(), fit_mode);
+            }
+        } else if fit_mode == MediaFitMode::Contain {
+            self.visual_fit_modes.remove(clip_id);
+        } else {
+            self.visual_fit_modes.insert(clip_id.to_owned(), fit_mode);
+        }
+        Ok(())
+    }
+
+    pub fn set_canvas_background_mode(
+        &mut self,
+        clip_id: &str,
+        mode: CanvasBackgroundMode,
+    ) -> Result<(), String> {
+        if !self.is_visual_clip(clip_id) {
+            return Err("Le fond de canevas doit cibler un clip vidéo, image ou Quiz.".into());
+        }
+        if mode == CanvasBackgroundMode::None {
+            self.canvas_background_modes.remove(clip_id);
+            self.canvas_background_colors.remove(clip_id);
+        } else {
+            self.canvas_background_modes.insert(clip_id.to_owned(), mode);
+            if mode != CanvasBackgroundMode::SolidColor {
+                self.canvas_background_colors.remove(clip_id);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_canvas_background_color(
+        &mut self,
+        clip_id: &str,
+        color: &str,
+    ) -> Result<(), String> {
+        if !self.is_visual_clip(clip_id)
+            || self.canvas_background_mode(clip_id) != CanvasBackgroundMode::SolidColor
+            || color.len() != 7
+            || !color.starts_with('#')
+            || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("La couleur du fond de canevas doit être un code hexadécimal #RRGGBB ciblant un clip visuel.".into());
+        }
+        self.canvas_background_colors
+            .insert(clip_id.to_owned(), color.to_ascii_lowercase());
+        Ok(())
+    }
+
+    fn is_visual_clip(&self, clip_id: &str) -> bool {
+        self.video_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self.image_clips.iter().any(|clip| clip.clip_id == clip_id)
+            || self.quiz_clips.iter().any(|clip| clip.clip_id == clip_id)
     }
 
     pub fn set_video_fit_mode(
@@ -1186,12 +1282,7 @@ impl Composition {
         if !self.video_clips.iter().any(|clip| clip.clip_id == clip_id) {
             return Err("Le mode d’adaptation doit cibler un clip vidéo du montage.".into());
         }
-        if fit_mode == MediaFitMode::Contain {
-            self.video_fit_modes.remove(clip_id);
-        } else {
-            self.video_fit_modes.insert(clip_id.to_owned(), fit_mode);
-        }
-        Ok(())
+        self.set_media_fit_mode(clip_id, fit_mode)
     }
 
     pub fn migrate_legacy_schema(&mut self) -> Result<(), String> {
@@ -1247,7 +1338,7 @@ impl Composition {
                 // No narrative order is inferred from legacy timeline positions.
                 self.schema_version = COMPOSITION_SCHEMA_VERSION;
             }
-            2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => {
+            2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 => {
                 // `sequences` defaults to empty during serde deserialization. Existing
                 // overlaps, linked groups, and passage references are not enough to
                 // infer a safe narrative ordering. Newer composition fields default
@@ -1612,7 +1703,31 @@ impl Composition {
             .iter()
             .map(|clip| clip.clip_id.as_str())
             .chain(self.image_clips.iter().map(|clip| clip.clip_id.as_str()))
+            .chain(self.quiz_clips.iter().map(|clip| clip.clip_id.as_str()))
             .collect::<HashSet<_>>();
+        if self
+            .visual_fit_modes
+            .keys()
+            .any(|clip_id| !visual_clip_ids.contains(clip_id.as_str()))
+        {
+            return Err("Un mode de cadrage pointe vers un clip visuel absent.".into());
+        }
+        if self
+            .canvas_background_modes
+            .keys()
+            .any(|clip_id| !visual_clip_ids.contains(clip_id.as_str()))
+        {
+            return Err("Un fond de canevas pointe vers un clip visuel absent.".into());
+        }
+        if self.canvas_background_colors.iter().any(|(clip_id, color)| {
+            !visual_clip_ids.contains(clip_id.as_str())
+                || self.canvas_background_mode(clip_id) != CanvasBackgroundMode::SolidColor
+                || color.len() != 7
+                || !color.starts_with('#')
+                || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) {
+            return Err("Une couleur de fond de canevas est invalide ou ne correspond pas à un fond uni.".into());
+        }
         let mut effect_count = 0_usize;
         for (clip_id, effects) in &self.clip_effects {
             if !visual_clip_ids.contains(clip_id.as_str()) {

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::composition::{CompositionClipEffect, CompositionSequence, MAX_CLIPS};
 use super::{
-    AnimationProperty, AudioClip, AudioClipKind, Composition, CompositionAspectRatio,
+    AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAspectRatio,
     CompositionAsset, CompositionAssetKind, CompositionClipEffectKind, CompositionKeyframe,
     ImageClip, KeyframeInterpolation, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
     MediaFitMode, TextClip, TextRole, TextTreatment, VideoClip,
@@ -125,6 +125,15 @@ pub enum TimelineEdit {
     SetFitMode {
         clip_id: String,
         fit_mode: MediaFitMode,
+    },
+    SetFramingMode {
+        clip_id: String,
+        fit_mode: MediaFitMode,
+        background_mode: CanvasBackgroundMode,
+    },
+    SetCanvasBackgroundColor {
+        clip_id: String,
+        color: String,
     },
     AddClipEffect {
         clip_id: String,
@@ -618,6 +627,8 @@ impl Composition {
             | TimelineEdit::KeepRange { clip_id, .. }
             | TimelineEdit::SetPlaybackRate { clip_id, .. }
             | TimelineEdit::SetFitMode { clip_id, .. }
+            | TimelineEdit::SetFramingMode { clip_id, .. }
+            | TimelineEdit::SetCanvasBackgroundColor { clip_id, .. }
             | TimelineEdit::AddClipEffect { clip_id, .. }
             | TimelineEdit::SetClipEffectIntensity { clip_id, .. }
             | TimelineEdit::SetClipEffectEnabled { clip_id, .. }
@@ -668,6 +679,8 @@ impl Composition {
                 | TimelineEdit::DeleteTrack { .. }
                 | TimelineEdit::SetAspectRatio { .. }
                 | TimelineEdit::SetFitMode { .. }
+                | TimelineEdit::SetFramingMode { .. }
+                | TimelineEdit::SetCanvasBackgroundColor { .. }
                 | TimelineEdit::AddMarker { .. }
                 | TimelineEdit::DeleteMarker { .. }
                 | TimelineEdit::SetKeyframe { .. }
@@ -793,7 +806,20 @@ impl Composition {
                     None
                 }
                 TimelineEdit::SetFitMode { clip_id, fit_mode } => {
-                    candidate.set_video_fit_mode(clip_id, *fit_mode)?;
+                    candidate.set_media_fit_mode(clip_id, *fit_mode)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetFramingMode {
+                    clip_id,
+                    fit_mode,
+                    background_mode,
+                } => {
+                    candidate.set_media_fit_mode(clip_id, *fit_mode)?;
+                    candidate.set_canvas_background_mode(clip_id, *background_mode)?;
+                    Some(clip_id.clone())
+                }
+                TimelineEdit::SetCanvasBackgroundColor { clip_id, color } => {
+                    candidate.set_canvas_background_color(clip_id, color)?;
                     Some(clip_id.clone())
                 }
                 TimelineEdit::AddClipEffect {
@@ -2021,7 +2047,17 @@ fn prune_video_playback_rates(composition: &mut Composition) {
                 .iter()
                 .map(|clip| clip.clip_id.clone()),
         )
+        .chain(composition.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
         .collect::<std::collections::HashSet<_>>();
+    composition
+        .visual_fit_modes
+        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+    composition
+        .canvas_background_modes
+        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
+    composition
+        .canvas_background_colors
+        .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
     composition
         .clip_effects
         .retain(|clip_id, _| visual_clip_ids.contains(clip_id));
@@ -2372,7 +2408,6 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
     {
         let first = composition.video_clips[index].clone();
         let source_audio_muted = composition.source_audio_is_muted(clip_id);
-        let fit_mode = composition.video_fit_mode(clip_id);
         let offset = at_us.saturating_sub(first.start_us);
         if offset <= 0 || offset >= first.duration_us {
             return Err("Le point de coupe doit se trouver à l’intérieur du clip.".into());
@@ -2388,15 +2423,11 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
         split_keyframes(composition, clip_id, &second.clip_id, offset);
         composition.video_clips[index].duration_us = offset;
         composition.video_clips.push(second.clone());
+        copy_visual_framing(composition, clip_id, &second.clip_id);
         if playback_rate != 1.0 {
             composition
                 .video_playback_rates
                 .insert(second.clip_id.clone(), playback_rate);
-        }
-        if fit_mode != MediaFitMode::Contain {
-            composition
-                .video_fit_modes
-                .insert(second.clip_id.clone(), fit_mode);
         }
         if source_audio_muted {
             composition
@@ -2431,6 +2462,7 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
         split_keyframes(composition, clip_id, &second.clip_id, offset);
         composition.image_clips[index].duration_us = offset;
         composition.image_clips.push(second.clone());
+        copy_visual_framing(composition, clip_id, &second.clip_id);
         if let Some(effects) = composition.clip_effects.get(clip_id).cloned() {
             composition
                 .clip_effects
@@ -2489,6 +2521,21 @@ fn split_clip(composition: &mut Composition, clip_id: &str, at_us: i64) -> Resul
     }
 
     Err("Le clip à couper est absent de cette composition.".into())
+}
+
+fn copy_visual_framing(composition: &mut Composition, source_id: &str, target_id: &str) {
+    let fit_mode = composition.media_fit_mode(source_id);
+    let background_mode = composition.canvas_background_mode(source_id);
+    let background_color = composition.canvas_background_color(source_id).to_owned();
+    if fit_mode != MediaFitMode::Contain {
+        let _ = composition.set_media_fit_mode(target_id, fit_mode);
+    }
+    if background_mode != CanvasBackgroundMode::None {
+        let _ = composition.set_canvas_background_mode(target_id, background_mode);
+        if background_mode == CanvasBackgroundMode::SolidColor {
+            let _ = composition.set_canvas_background_color(target_id, &background_color);
+        }
+    }
 }
 
 fn set_video_playback_rate(
@@ -2892,6 +2939,7 @@ fn delete_clip_with_scope(
         );
         for (original_id, suffix_id, _, _) in &keyframe_plan.splits {
             composition.attach_split_clip_to_linked_group(original_id, suffix_id);
+            copy_visual_framing(composition, original_id, suffix_id);
             if let Some(effects) = composition.clip_effects.get(original_id).cloned() {
                 composition.clip_effects.insert(suffix_id.clone(), effects);
             }
@@ -2925,6 +2973,7 @@ fn delete_clip_with_scope(
         .quiz_clips
         .retain(|clip| clip.clip_id != clip_id);
     composition.video_playback_rates.remove(clip_id);
+    prune_video_playback_rates(composition);
     composition.keyframes.retain(|key| key.clip_id != clip_id);
     composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
 
@@ -5534,7 +5583,11 @@ mod tests {
         composition.audio_clips[0].source_in_us = 0;
         composition.audio_clips[0].duration_us = 3_000_000;
         composition
-            .set_video_fit_mode("video-a", MediaFitMode::Cover)
+            .apply_timeline_edit(&TimelineEdit::SetFramingMode {
+                clip_id: "video-a".into(),
+                fit_mode: MediaFitMode::Cover,
+                background_mode: CanvasBackgroundMode::Blur,
+            })
             .unwrap();
 
         composition
@@ -5546,6 +5599,10 @@ mod tests {
 
         assert_eq!(composition.video_clips.len(), 2);
         assert_eq!(composition.video_fit_mode("video-a"), MediaFitMode::Cover);
+        assert_eq!(
+            composition.canvas_background_mode("video-a"),
+            CanvasBackgroundMode::Blur
+        );
         let suffix = composition
             .video_clips
             .iter()
@@ -5554,6 +5611,10 @@ mod tests {
         assert_eq!(
             composition.video_fit_mode(&suffix.clip_id),
             MediaFitMode::Cover
+        );
+        assert_eq!(
+            composition.canvas_background_mode(&suffix.clip_id),
+            CanvasBackgroundMode::Blur
         );
         assert!(composition.validate().is_ok());
     }

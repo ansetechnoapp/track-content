@@ -228,8 +228,38 @@ export function validateVideoFitModes(videoFitModes, videoClips) {
   return modes;
 }
 
+function validateVisualFraming(composition) {
+  const visualIds = new Set([
+    ...composition.video_clips.map((clip) => String(clip?.clip_id || "")),
+    ...composition.image_clips.map((clip) => String(clip?.clip_id || "")),
+    ...composition.quiz_clips.map((clip) => String(clip?.clip_id || "")),
+  ]);
+  const maps = [
+    [composition.visual_fit_modes, "Les modes de cadrage visuel"],
+    [composition.canvas_background_modes, "Les fonds de canevas"],
+    [composition.canvas_background_colors, "Les couleurs de fond de canevas"],
+  ];
+  for (const [rawMap, label] of maps) {
+    const map = rawMap === undefined ? {} : rawMap;
+    if (!map || typeof map !== "object" || Array.isArray(map)) fail(label + " du manifeste sont invalides.");
+    for (const clipId of Object.keys(map)) {
+      if (!visualIds.has(clipId)) fail(label + " pointent vers un clip visuel absent.");
+    }
+  }
+  for (const [clipId, mode] of Object.entries(composition.visual_fit_modes || {})) {
+    if (!visualIds.has(clipId) || !["contain", "cover"].includes(mode)) fail("Un mode de cadrage visuel utilise une option inconnue.");
+  }
+  for (const [clipId, mode] of Object.entries(composition.canvas_background_modes || {})) {
+    if (!visualIds.has(clipId) || !["none", "blur", "solid_color"].includes(mode)) fail("Un fond de canevas utilise une option inconnue.");
+  }
+  for (const [clipId, color] of Object.entries(composition.canvas_background_colors || {})) {
+    if (!visualIds.has(clipId) || composition.canvas_background_modes?.[clipId] !== "solid_color"
+      || !/^#[0-9a-f]{6}$/iu.test(String(color))) fail("Une couleur de fond de canevas est invalide.");
+  }
+}
+
 function validateUnsupportedFeatures(composition) {
-  if (![8, 9, 10, 11].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 à 11.");
+  if (![8, 9, 10, 11, 12].includes(Number(composition?.schema_version))) fail("Le runner HyperFrames prend uniquement en charge les schémas de composition 8 à 12.");
   if (composition?.render_engine !== "hyperframes") {
     fail("Le manifeste ne demande pas le moteur HyperFrames; aucun remplacement de moteur n’est effectué.");
   }
@@ -247,6 +277,7 @@ function validateUnsupportedFeatures(composition) {
     fail("Un clip Quiz exige une composition au format exact 9:16 vertical ou 16:9 paysage.");
   }
   validateVideoFitModes(composition.video_fit_modes, composition.video_clips);
+  validateVisualFraming(composition);
   validateClipEffects(composition.clip_effects, composition.video_clips, composition.image_clips);
   if (composition.image_clips.length + composition.video_clips.length
     + composition.text_clips.length + composition.quiz_clips.length + composition.audio_clips.length > 10_000) {
@@ -634,6 +665,9 @@ async function prepare(args, desktop) {
       trackIndex: track.index,
       visible: track.visible,
       order: index,
+      fitMode: composition.visual_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
+      canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
+      canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
     });
   }
   for (const [index, clip] of composition.video_clips.entries()) {
@@ -664,7 +698,9 @@ async function prepare(args, desktop) {
       muted: true,
       order: index,
       playbackRate,
-      fitMode: composition.video_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
+      fitMode: (composition.video_fit_modes?.[clipId] || composition.visual_fit_modes?.[clipId]) === "cover" ? "cover" : "contain",
+      canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
+      canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
     });
     const mutedClipIds = new Set(composition.source_audio_muted_clip_ids || []);
     if (!mutedClipIds.has(clipId)) await addAudioSource(clip, "video", track, "video");
@@ -785,6 +821,9 @@ async function prepare(args, desktop) {
       secondaryColor: String(clip.secondary_color),
       clueAssetId,
       ctaText: String(clip.cta_text || "Tu avais bon ? Commente A, B ou C"),
+      fitMode: composition.visual_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
+      canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
+      canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
       startUs: timing.startUs,
       endUs: timing.endUs,
       trackIndex: track.index,
