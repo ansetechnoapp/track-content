@@ -150,7 +150,11 @@ pub(crate) use text_motion_templates::{
 };
 #[allow(unused_imports)]
 pub use timeline_edit::nearest_unblocked_range_start;
-pub use timeline_edit::{TimelineEdit, VideoAbAssemblyPreview};
+#[allow(unused_imports)]
+pub use timeline_edit::{
+    TimelineEdit, VideoAbAssemblyPreview, VideoAbAudioMode, VideoAbOptions, VideoAbPattern,
+    VideoAbSegmentPreview, VideoAbSource,
+};
 #[allow(unused_imports)]
 pub use tts_catalog::{
     FORBIDDEN_VOICE_IDS, FORBIDDEN_VOICE_KEYS, TtsVoiceEntry, default_voice_for_language,

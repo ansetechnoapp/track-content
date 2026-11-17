@@ -2295,7 +2295,22 @@ impl CompositionEditorState {
     }
 
     /// Commits the A/B timeline transformation as one undoable composition edit.
+    #[allow(dead_code)]
     pub fn assemble_video_ab(&mut self, clip_a_id: &str, clip_b_id: &str) -> bool {
+        self.assemble_video_ab_with_options(
+            clip_a_id,
+            clip_b_id,
+            crate::editing_studio::VideoAbOptions::default(),
+        )
+    }
+
+    /// Commits the A/B timeline transformation with user options as one undoable composition edit.
+    pub fn assemble_video_ab_with_options(
+        &mut self,
+        clip_a_id: &str,
+        clip_b_id: &str,
+        options: crate::editing_studio::VideoAbOptions,
+    ) -> bool {
         if self.read_only() {
             self.reject_read_only_edit();
             return false;
@@ -2303,7 +2318,7 @@ impl CompositionEditorState {
         let Some(mut updated) = self.active.clone() else {
             return false;
         };
-        let result = match updated.assemble_video_ab(clip_a_id, clip_b_id) {
+        let result = match updated.assemble_video_ab_with_options(clip_a_id, clip_b_id, options) {
             Ok(result) => result,
             Err(error) => {
                 self.error = Some(error);
