@@ -3033,6 +3033,16 @@ impl TrackContentApp {
                 workspace
                     .composition
                     .set_diagnostic_composition(composition)?;
+                #[cfg(feature = "gui-diagnostics")]
+                if std::env::var("TRACK_GUI_WORK_AREA_FIXTURE").as_deref() == Ok("1") {
+                    workspace.composition.work_area = Some(
+                        crate::editing_studio::WorkAreaRange {
+                            in_us: Some(2_000_000),
+                            out_us: Some(14_120_000),
+                            track_ids: None,
+                        },
+                    );
+                }
                 if share_selection_fixture {
                     let (context, duration_us) = {
                         let active =

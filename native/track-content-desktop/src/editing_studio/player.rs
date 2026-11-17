@@ -6,12 +6,17 @@ use std::{
 
 use eframe::egui;
 
-use super::{Composition, Version, native_playback::NativePlaybackEngine};
+use super::{Composition, CompositionPreviewAsset, Version, native_playback::NativePlaybackEngine};
 
 #[derive(Clone, Copy)]
 pub enum PlayerMedia<'a> {
     Review {
         version: &'a Version,
+        playhead_us: i64,
+        playing: bool,
+    },
+    CompositionPreview {
+        asset: &'a CompositionPreviewAsset,
         playhead_us: i64,
         playing: bool,
     },
@@ -242,6 +247,64 @@ impl Player {
                     version.width,
                     version.height,
                 );
+                self.publish_play_state(playing);
+                if time_us >= version.duration_us && playing {
+                    self.engine.set_position(version.duration_us, false);
+                    self.events.push_back(PlayerEvent::Ended {
+                        media_time: version.duration_seconds(),
+                        generation: self.generation,
+                    });
+                    self.publish_play_state(false);
+                    self.push_presented(version.duration_us);
+                } else {
+                    self.push_presented(time_us);
+                }
+            }
+            PlayerMedia::CompositionPreview {
+                asset,
+                playhead_us,
+                playing,
+            } => {
+                let version = Version {
+                    version_id: asset.run_id.clone(),
+                    render_id: asset.composition_id.clone(),
+                    version_number: 0,
+                    previous_version_id: None,
+                    storage_path: asset.path.to_string_lossy().into_owned(),
+                    sha256: asset.run_id.clone(),
+                    duration_us: asset.duration_us(),
+                    width: asset.width,
+                    height: asset.height,
+                    frame_count: ((asset.duration_us().max(0) as u128
+                        * u128::from(asset.fps_num.max(1)))
+                        / (1_000_000_u128 * u128::from(asset.fps_den.max(1))))
+                        .min(u128::from(u64::MAX)) as u64,
+                    fps_num: asset.fps_num,
+                    fps_den: asset.fps_den.max(1),
+                    time_base_num: 1,
+                    time_base_den: 1_000_000,
+                    codec: "h264".into(),
+                    origin: "composition_subrender".into(),
+                    artifact_id: None,
+                    correction_batch_id: None,
+                    created_at_ms: 0,
+                };
+                let playing = self.effective_playing(playing);
+                let key = format!("composition-preview:{}", asset.run_id);
+                let media_changed = self.current_media_key.as_deref() != Some(key.as_str());
+                if media_changed {
+                    self.begin_new_media(key.clone());
+                }
+                let seek_us = self.pending_seek_us.take().unwrap_or(playhead_us).max(0);
+                let (time_us, _) = self.engine.sync_review(
+                    ctx,
+                    ffmpeg,
+                    &version,
+                    seek_us,
+                    playing,
+                    self.seek_generation,
+                );
+                self.publish_metadata(&key, version.duration_seconds(), version.width, version.height);
                 self.publish_play_state(playing);
                 if time_us >= version.duration_us && playing {
                     self.engine.set_position(version.duration_us, false);

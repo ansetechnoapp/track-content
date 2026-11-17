@@ -37,6 +37,8 @@ mod panel_menu;
 mod share_selection;
 #[path = "editing_studio_composition_ui/track_controls.rs"]
 mod track_controls;
+#[path = "editing_studio_composition_ui/work_area.rs"]
+mod work_area;
 
 use super::editing_studio_theme::*;
 
@@ -51,6 +53,7 @@ pub(super) fn inspector_visual_framing_selector(
 const MONTAGE_VIDEO_HEADER_FLUID_MIN_WIDTH: f32 = 1440.0;
 
 const TIMELINE_RESIZE_GRIP_WIDTH: f32 = 12.0;
+const WORK_AREA_MARKER_COLOR: egui::Color32 = egui::Color32::from_rgb(184, 133, 255);
 const SEQUENCE_CLIP_DRAG_CANCELLED_ID: &str = "studio-sequence-clip-drag-cancelled";
 const SEQUENCE_TIMELINE_TRIM_DRAG_ID: &str = "studio-sequence-timeline-trim-drag";
 
@@ -1523,6 +1526,7 @@ pub(super) fn composition_editor_ui(
         timeline_height,
         expanded_timeline,
         compact,
+        project_title,
     );
     if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
         workspace.composition.cancel_timeline_drag();
@@ -3638,14 +3642,26 @@ pub(super) fn preview_panel(
                     egui::CornerRadius::same(RADIUS_CLIP),
                     PLAYER_BG,
                 );
+                let subrender_preview = workspace.subrender_preview.as_ref().filter(|asset| {
+                    workspace.project_id == asset.project_id
+                        && workspace.composition.active.as_ref().is_some_and(|composition| {
+                            composition.composition_id == asset.composition_id
+                                && composition.revision == asset.revision
+                                && workspace.composition.edit_revision() == asset.edit_revision
+                        })
+                });
                 if let Some(composition) = workspace.composition.active.as_ref() {
-                    workspace.player.paint_composition(
-                        ui.painter(),
-                        video_rect,
-                        composition,
-                        workspace.composition.playhead_us,
-                        workspace.composition.temporary_solo_track_id(),
-                    );
+                    if subrender_preview.is_some() {
+                        workspace.player.paint_review(ui.painter(), video_rect);
+                    } else {
+                        workspace.player.paint_composition(
+                            ui.painter(),
+                            video_rect,
+                            composition,
+                            workspace.composition.playhead_us,
+                            workspace.composition.temporary_solo_track_id(),
+                        );
+                    }
                 }
                 ui.painter().rect_stroke(
                     video_rect,
@@ -3654,7 +3670,15 @@ pub(super) fn preview_panel(
                     egui::StrokeKind::Inside,
                 );
                 preview_rect = Some(video_rect);
-                if let Some((label, message, is_error)) = preview_status_message(
+                if subrender_preview.is_some() {
+                    preview_status_overlay(
+                        ui,
+                        video_rect,
+                        "Rendu test en boucle",
+                        "Lecture du MP4 isolé · raccourcis de timeline actifs",
+                        false,
+                    );
+                } else if let Some((label, message, is_error)) = preview_status_message(
                     media_loading,
                     player_error.as_deref(),
                     motion_cache_status.as_deref(),
@@ -5472,6 +5496,7 @@ fn draw_timeline_panel(
     height: f32,
     expanded: bool,
     compact: bool,
+    project_title: &str,
 ) -> Option<egui::Rect> {
     let (share_context, duration_us, track_layout) = {
         let Some(composition) = workspace.composition.active.as_ref() else {
@@ -5557,6 +5582,7 @@ fn draw_timeline_panel(
         share_context,
         &clip_details,
     );
+    work_area::draw_hud(&mut panel_ui, ctx, workspace, &track_layout, project_title);
     let _controls_height = panel_ui.cursor().min.y - panel_top;
     let ruler_height = RULER_HEIGHT;
     let (ruler_slot_rect, ruler_response) = panel_ui.allocate_exact_size(
@@ -5870,6 +5896,8 @@ fn paint_timeline_ruler(
         );
     }
 
+    let work_area_gesture_active = work_area::paint_ruler(ui, ctx, workspace, rect, &scale);
+
     if let Some(composition) = workspace.composition.active.as_ref() {
         for marker in &composition.timeline_markers {
             let marker_seconds = marker.time_us as f64 / 1_000_000.0;
@@ -5880,12 +5908,17 @@ fn paint_timeline_ruler(
                 ctx,
                 scale.timeline_left + ((marker_seconds - scale.start) * scale.px_per_second) as f32,
             );
+            let marker_color = if marker.label.starts_with("Révision") {
+                WORK_AREA_MARKER_COLOR
+            } else {
+                ACCENT
+            };
             painter.line_segment(
                 [
                     egui::pos2(x, rect.top() + 7.0),
                     egui::pos2(x, rect.bottom()),
                 ],
-                egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.45)),
+                egui::Stroke::new(1.0, marker_color.gamma_multiply(0.58)),
             );
             painter.add(egui::Shape::convex_polygon(
                 vec![
@@ -5893,9 +5926,18 @@ fn paint_timeline_ruler(
                     egui::pos2(x + 5.0, rect.top() + 1.0),
                     egui::pos2(x, rect.top() + 8.0),
                 ],
-                ACCENT,
+                marker_color,
                 egui::Stroke::NONE,
             ));
+            ui.interact(
+                egui::Rect::from_center_size(
+                    egui::pos2(x, rect.top() + 6.0),
+                    egui::vec2(14.0, 14.0),
+                ),
+                egui::Id::new(("studio-timeline-marker-tooltip", marker.marker_id.as_str())),
+                egui::Sense::hover(),
+            )
+            .on_hover_text(&marker.label);
         }
     }
 
@@ -6042,6 +6084,7 @@ fn paint_timeline_ruler(
         }
     }
     if !share_mode
+        && !work_area_gesture_active
         && (response.clicked() || response.dragged())
         && let Some(position) = response.interact_pointer_pos()
         && position.x >= scale.timeline_left
@@ -8096,6 +8139,7 @@ fn paint_timeline(
             }
         }
     }
+    work_area::paint_track_guides(ctx, workspace, rect, timeline_left, start, px_per_second);
 }
 
 fn timeline_clip_drag_mode(
@@ -8165,17 +8209,51 @@ fn handle_shortcuts(ctx: &egui::Context, workspace: &mut StudioWorkspace) {
     if ctx.wants_keyboard_input() {
         return;
     }
-    let (space, delete, undo, redo, validate_candidate) = ctx.input(|input| {
+    let (space, delete, undo, redo, validate_candidate, mark_in, mark_out, select_clip, clear_area, go_in, go_out) = ctx.input(|input| {
+        let command = input.modifiers.command || input.modifiers.ctrl;
         (
             input.key_pressed(egui::Key::Space),
             input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace),
-            input.modifiers.command && input.key_pressed(egui::Key::Z) && !input.modifiers.shift,
-            input.modifiers.command
+            command && input.key_pressed(egui::Key::Z) && !input.modifiers.shift,
+            command
                 && (input.key_pressed(egui::Key::Y)
                     || (input.key_pressed(egui::Key::Z) && input.modifiers.shift)),
             input.key_pressed(egui::Key::Enter),
+            !command && !input.modifiers.alt && !input.modifiers.shift && input.key_pressed(egui::Key::I),
+            !command && !input.modifiers.alt && !input.modifiers.shift && input.key_pressed(egui::Key::O),
+            !command && !input.modifiers.alt && !input.modifiers.shift && input.key_pressed(egui::Key::X),
+            !command && ((input.modifiers.alt && input.key_pressed(egui::Key::X))
+                || (!input.modifiers.alt && !input.modifiers.shift && input.key_pressed(egui::Key::D))),
+            !command && !input.modifiers.alt && input.modifiers.shift && input.key_pressed(egui::Key::I),
+            !command && !input.modifiers.alt && input.modifiers.shift && input.key_pressed(egui::Key::O),
         )
     });
+    if clear_area {
+        workspace.stop_subrender_preview();
+        workspace.composition.clear_work_area();
+        ctx.request_repaint();
+    } else if go_in || go_out {
+        let target_us = workspace.composition.work_area.as_ref().and_then(|area| {
+            if go_in { area.in_us } else { area.out_us }
+        });
+        if let Some(target_us) = target_us {
+            workspace.stop_subrender_preview();
+            super::editing_studio_rush_ui::seek(workspace, target_us as f64 / 1_000_000.0);
+        }
+    } else if mark_in || mark_out || select_clip {
+        let playhead_us = workspace.composition.playhead_us;
+        let changed = if select_clip {
+            workspace.composition.mark_work_area_clip()
+        } else if mark_in {
+            workspace.composition.set_work_area_in(playhead_us)
+        } else {
+            workspace.composition.set_work_area_out(playhead_us)
+        };
+        if changed {
+            workspace.stop_subrender_preview();
+            ctx.request_repaint();
+        }
+    }
     if validate_candidate {
         let candidate_id = workspace
             .composition

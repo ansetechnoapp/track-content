@@ -12,6 +12,7 @@ use std::{
 mod quiz_clip;
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
+use super::work_area::WorkAreaRange;
 use eframe::egui;
 
 use crate::editing_studio::composition::{
@@ -44,6 +45,8 @@ pub struct CompositionEditorState {
     pub track_rename_target: Option<String>,
     pub track_rename_draft: String,
     pub playhead_us: i64,
+    /// Ephemeral work-area bounds. Timeline edits keep these absolute time anchors intact.
+    pub work_area: Option<WorkAreaRange>,
     pub dirty: bool,
     pub saving: bool,
     pub loading: bool,
@@ -251,6 +254,7 @@ impl Default for CompositionEditorState {
             track_rename_target: None,
             track_rename_draft: String::new(),
             playhead_us: 0,
+            work_area: None,
             dirty: false,
             saving: false,
             loading: false,
@@ -799,6 +803,7 @@ impl CompositionEditorState {
         self.selected_clip_id = None;
         self.selected_track_id = None;
         self.playhead_us = 0;
+        self.work_area = None;
         self.dirty = false;
         self.saving = false;
         self.loading = false;
@@ -1743,6 +1748,7 @@ impl CompositionEditorState {
             .first()
             .map(|track| track.track_id.clone());
         self.playhead_us = 0;
+        self.work_area = None;
         self.undo.clear();
         self.redo.clear();
         self.undo_edit_deadline = None;
@@ -4905,6 +4911,7 @@ impl CompositionEditorState {
             .and_then(|composition| composition.tracks.first())
             .map(|track| track.track_id.clone());
         self.playhead_us = 0;
+        self.work_area = None;
         self.dirty = false;
         if share_notice.is_some() {
             self.notice = share_notice;

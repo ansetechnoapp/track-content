@@ -336,18 +336,25 @@ impl Workspace {
                         continue;
                     }
                     self.player_error = None;
-                    self.current_time_seconds = media_time.max(0.0);
+                    let media_time = media_time.max(0.0);
+                    let timeline_time = self.subrender_preview.as_ref().map_or(media_time, |asset| {
+                        let duration = asset.duration_us().max(1) as f64 / 1_000_000.0;
+                        let local_time = media_time.rem_euclid(duration);
+                        asset.start_us as f64 / 1_000_000.0 + local_time
+                    });
+                    self.current_time_seconds = timeline_time;
                     if self.composition_preview_active {
                         self.composition
-                            .set_playhead_us((media_time.max(0.0) * 1_000_000.0).round() as i64);
+                            .set_playhead_us((timeline_time * 1_000_000.0).round() as i64);
                     }
                     if !self.editing_time_entry {
                         self.time_entry = format_timestamp(self.current_time_seconds)
                     }
-                    if let Some(point) = self
+                    if self.subrender_preview.is_none()
+                        && let Some(point) = self
                         .frame_index
                         .as_ref()
-                        .and_then(|index| index.nearest(media_time))
+                        .and_then(|index| index.nearest(timeline_time))
                     {
                         self.current_frame_index = point.frame_index;
                     }
@@ -380,6 +387,15 @@ impl Workspace {
                     )
                 }
                 PlayerEvent::Ended { media_time, .. } => {
+                    if let Some(asset) = self.subrender_preview.as_ref() {
+                        let start_seconds = asset.start_us as f64 / 1_000_000.0;
+                        self.current_time_seconds = start_seconds;
+                        self.composition.set_playhead_us(asset.start_us.max(0));
+                        let _ = self.player.command("seek", Some(0.0));
+                        let _ = self.player.command("play", None);
+                        self.is_playing = true;
+                        continue;
+                    }
                     self.current_time_seconds = media_time;
                     if self.composition_preview_active {
                         self.composition

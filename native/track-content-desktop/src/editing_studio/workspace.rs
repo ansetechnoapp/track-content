@@ -18,9 +18,11 @@ mod design_composition_sync;
 mod playback;
 mod render_review;
 mod timeline_tools;
+mod work_area;
 mod workers;
 pub use composition_editor::{CompositionEditorState, TimelineDragMode};
 pub use composition_render::CompositionRenderState;
+pub use composition_render::CompositionPreviewAsset;
 pub use composition_silence::CompositionSilenceState;
 pub use composition_speech::{CompositionSpeechJobState, CompositionSpeechState};
 pub use creative_proposals::AppliedProposal;
@@ -29,6 +31,7 @@ use design_composition_sync::DesignCompositionSyncState;
 pub use timeline_tools::{
     TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, timeline_share_target_label,
 };
+pub use work_area::{WorkAreaRange, snap_time_to_timeline};
 
 pub struct Workspace {
     pub player: Player,
@@ -56,6 +59,8 @@ pub struct Workspace {
     pub editing_time_entry: bool,
     pub is_playing: bool,
     pub composition_preview_active: bool,
+    pub subrender_preview: Option<CompositionPreviewAsset>,
+    pub subrender_preview_pending: bool,
     pub volume: f32,
     pub muted: bool,
     pub timeline_zoom: f32,
@@ -300,6 +305,8 @@ impl Default for Workspace {
             editing_time_entry: false,
             is_playing: false,
             composition_preview_active: false,
+            subrender_preview: None,
+            subrender_preview_pending: false,
             volume: 0.8,
             muted: false,
             timeline_zoom: 1.0,
@@ -404,6 +411,17 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub fn stop_subrender_preview(&mut self) {
+        if self.subrender_preview_pending {
+            self.cancel_composition_render();
+        }
+        self.subrender_preview_pending = false;
+        if self.subrender_preview.take().is_some() {
+            let _ = self.player.command("pause", None);
+            self.is_playing = false;
+        }
+    }
+
     pub fn reader_error(&self) -> Option<&str> {
         self.player.error().or(self.player_error.as_deref())
     }
@@ -439,6 +457,7 @@ impl Workspace {
             self.notice = Some(error);
             return false;
         }
+        self.stop_subrender_preview();
         self.commit_project_change(project_id);
         true
     }

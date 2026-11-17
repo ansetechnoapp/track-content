@@ -166,9 +166,10 @@ pub use video_capture::{VideoCaptureFrame, VideoCaptureMode, VideoCaptureState};
 pub(crate) use video_montage_skills::video_montage_skills_catalog;
 pub use workspace::TimelineDragMode;
 pub use workspace::{
-    AppliedProposal, CompositionEditorState, CompositionSpeechJobState, CorrectionReview,
-    DesignAnchorTool, ReviewFilter, TimelineShareContext, TimelineShareSnapshot,
-    TimelineShareTarget, Workspace, timeline_share_target_label,
+    AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSpeechJobState,
+    CorrectionReview, DesignAnchorTool, ReviewFilter, TimelineShareContext, TimelineShareSnapshot,
+    TimelineShareTarget, WorkAreaRange, Workspace, snap_time_to_timeline,
+    timeline_share_target_label,
 };
 
 pub fn import_request(

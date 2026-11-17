@@ -152,6 +152,8 @@ if (!/^(?:track-content-desktop|TrackContentDesktop)\.exe$/iu.test(path.basename
 await stat(executable);
 await stat(cwd);
 const profile = await mkdtemp(path.join(os.tmpdir(), "track-native-gui-test-"));
+const userProfile = path.join(profile, "UserProfile");
+const local = path.join(profile, "Local");
 const normalizeWorktreePath = (value) => {
   let normalized = value.replaceAll("/", "\\").replace(/^\\\\\?\\/u, "").replace(/\\+$/u, "");
   if (process.platform === "win32") normalized = normalized.toLowerCase();
@@ -194,17 +196,10 @@ const data = isPrimaryWorktree || !worktreeId
   ? path.join(userProfile, ".track-content/TrackContent/Desktop")
   : path.join(userProfile, ".track-content/worktrees", worktreeId, "TrackContent/Desktop");
 const candidateWaveformPath = path.join(data, "editing-studio", "audio-cache", "edge-tts-fr-FR-VivienneMultilingualNeural-01b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7.png");
-let scriptVisualMediaPath = null;
 if (studioFixture === "audio-candidate") {
   const audioCacheDir = path.join(data, "editing-studio", "audio-cache");
   await mkdir(audioCacheDir, { recursive: true });
   await writeFile(candidateWaveformPath, syntheticVoiceoverWaveformPng());
-}
-if (studioFixture === "script-visuals") {
-  const mediaDir = path.join(data, "editing-studio", "script-visual-media");
-  await mkdir(mediaDir, { recursive: true });
-  scriptVisualMediaPath = path.join(mediaDir, "skyline-sunset-candidate.png");
-  await writeFile(scriptVisualMediaPath, makeVisualFixturePng());
 }
 const canonicalProjectRoot = path.join(profile, "canonical-projects");
 const canonicalProjectId = "00000099";
@@ -213,6 +208,7 @@ const scriptVisualMediaPath = studioFixture === "script-visuals"
   ? path.join(canonicalProject, "fixture-visuel.png")
   : null;
 await mkdir(local, { recursive: true });
+await mkdir(userProfile, { recursive: true });
 await mkdir(data, { recursive: true });
 if (studioFixture === "audio-candidate") {
   await mkdir(path.dirname(candidateWaveformPath), { recursive: true });
@@ -254,6 +250,7 @@ const additionalEnv = {
   ...(studioFixture === "script-source" && scriptSourceScenario ? { TRACK_GUI_SCRIPT_SOURCE_SCENARIO: scriptSourceScenario } : {}),
   ...(studioFixture === "script-source" && scriptSourceWidth ? { TRACK_GUI_SCRIPT_SOURCE_WIDTH: scriptSourceWidth } : {}),
   ...(process.env.TRACK_GUI_SHARE_SELECTION_FIXTURE === "1" ? { TRACK_GUI_SHARE_SELECTION_FIXTURE: "1" } : {}),
+  ...(process.env.TRACK_GUI_WORK_AREA_FIXTURE === "1" ? { TRACK_GUI_WORK_AREA_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_STUDIO_SELECTED_KIND ? { TRACK_GUI_STUDIO_SELECTED_KIND: process.env.TRACK_GUI_STUDIO_SELECTED_KIND } : {}),
   ...(process.env.TRACK_GUI_STUDIO_EFFECTS_FIXTURE === "1" ? { TRACK_GUI_STUDIO_EFFECTS_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_STUDIO_QUIZ_FIXTURE === "1" ? { TRACK_GUI_STUDIO_QUIZ_FIXTURE: "1" } : {}),
