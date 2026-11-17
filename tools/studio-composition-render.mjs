@@ -35,7 +35,7 @@ function fail(message) {
   throw new Error(message);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const values = new Map();
   let motionCache = false;
   for (let index = 0; index < argv.length; index += 1) {
@@ -45,7 +45,7 @@ function parseArgs(argv) {
       motionCache = true;
       continue;
     }
-    if (!["--manifest", "--raw", "--output", "--report", "--run-id", "--preview-start-us", "--preview-end-us", "--preview-frame-times-us", "--motion-cache-range-start-us", "--motion-cache-range-end-us"].includes(key) || values.has(key)) {
+    if (!["--manifest", "--raw", "--output", "--report", "--run-id", "--preview-start-us", "--preview-end-us", "--preview-source-duration-us", "--preview-frame-times-us", "--motion-cache-range-start-us", "--motion-cache-range-end-us"].includes(key) || values.has(key)) {
       fail("Option du rendu de composition inconnue ou répétée : " + key);
     }
     const value = argv[index + 1];
@@ -62,6 +62,7 @@ function parseArgs(argv) {
     motionCache,
     previewStartUs: values.has("--preview-start-us") ? Number(values.get("--preview-start-us")) : null,
     previewEndUs: values.has("--preview-end-us") ? Number(values.get("--preview-end-us")) : null,
+    previewSourceDurationUs: values.has("--preview-source-duration-us") ? Number(values.get("--preview-source-duration-us")) : null,
     previewFrameTimesUs: values.has("--preview-frame-times-us")
       ? JSON.parse(values.get("--preview-frame-times-us"))
       : null,
@@ -75,6 +76,14 @@ function parseArgs(argv) {
   const previewFlags = [result.previewStartUs, result.previewEndUs, result.previewFrameTimesUs];
   if (previewFlags.some((value) => value !== null) && previewFlags.some((value) => value === null)) {
     fail("Les bornes et les images ciblées du preview doivent être fournies ensemble.");
+  }
+  const hasPreview = previewFlags.some((value) => value !== null);
+  if (result.previewSourceDurationUs !== null && !hasPreview) {
+    fail("La durée source peut être fournie uniquement avec un preview ciblé.");
+  }
+  if (result.previewSourceDurationUs !== null
+    && (!Number.isSafeInteger(result.previewSourceDurationUs) || result.previewSourceDurationUs < 1)) {
+    fail("La durée source du preview est invalide.");
   }
   if (result.previewFrameTimesUs !== null
     && (!Array.isArray(result.previewFrameTimesUs) || result.previewFrameTimesUs.length > 120
@@ -425,13 +434,15 @@ export function calculateFrameRange(durationUs, fpsNum, fpsDen, preview = null) 
     fail("La durée ou la cadence de la composition est invalide.");
   }
   const isPreview = preview !== null;
+  const compositionDuration = isPreview ? Number(preview.sourceDurationUs ?? duration) : duration;
   const startUs = isPreview ? Number(preview.startUs) : 0;
   const endUs = isPreview ? Number(preview.endUs) : duration;
   const frameTimesUs = isPreview ? preview.frameTimesUs : [];
   const maxRangeUs = isPreview ? Number(preview.maxRangeUs ?? MAX_PREVIEW_SECONDS * 1_000_000) : duration;
-  if (isPreview && (!Number.isSafeInteger(startUs) || !Number.isSafeInteger(endUs)
+  if (isPreview && (!Number.isSafeInteger(compositionDuration) || compositionDuration < duration
+    || !Number.isSafeInteger(startUs) || !Number.isSafeInteger(endUs)
     || !Number.isSafeInteger(maxRangeUs) || maxRangeUs < 1
-    || startUs < 0 || endUs <= startUs || endUs - startUs > maxRangeUs || endUs > duration
+    || startUs < 0 || endUs <= startUs || endUs - startUs > maxRangeUs || endUs > compositionDuration
     || !Array.isArray(frameTimesUs) || frameTimesUs.length > 120
     || frameTimesUs.some((time) => !Number.isSafeInteger(time) || time < startUs || time >= endUs))) {
     fail("La plage du preview doit rester dans la composition et respecter sa durée maximale ainsi que la limite d’images ciblées.");
@@ -684,7 +695,7 @@ async function prepare(args, runtime, desktop) {
     fail("La cadence du rendu doit être comprise entre 1 et 60 images par seconde.");
   }
   const frameRange = isPreview
-    ? calculateFrameRange(durationUs, fpsNum, fpsDen, { startUs: args.previewStartUs, endUs: args.previewEndUs, frameTimesUs: args.previewFrameTimesUs })
+    ? calculateFrameRange(durationUs, fpsNum, fpsDen, { startUs: args.previewStartUs, endUs: args.previewEndUs, sourceDurationUs: args.previewSourceDurationUs, frameTimesUs: args.previewFrameTimesUs })
     : args.motionCacheRangeStartUs !== null
       ? calculateFrameRange(durationUs, fpsNum, fpsDen, {
         startUs: args.motionCacheRangeStartUs,

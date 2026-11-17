@@ -4,11 +4,58 @@ import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
 import { makeSceneHtml } from "./studio-hyperframes-scene.mjs";
 import {
   calcFrameRange,
+  parseArgs,
   runtimeEnvironment,
   validateVideoFitModes,
 } from "./studio-hyperframes-composition-render.mjs";
 
 const urlFor = (assetId) => "http://127.0.0.1:45231/asset/" + encodeURIComponent(assetId) + "?token=local-test";
+
+test("HyperFrames runner keeps source duration optional for legacy previews", () => {
+  const baseArgs = [
+    "--manifest", "manifest.json", "--raw", "raw.h264", "--output", "out.mp4",
+    "--report", "report.json", "--run-id", "12345678-1234-1234-1234-123456789abc",
+  ];
+  const legacyPreview = parseArgs([
+    ...baseArgs,
+    "--preview-start-us", "0",
+    "--preview-end-us", "1000000",
+    "--preview-frame-times-us", "[]",
+  ]);
+  assert.equal(legacyPreview.previewSourceDurationUs, null);
+
+  const previewWithSourceDuration = parseArgs([
+    ...baseArgs,
+    "--preview-start-us", "0",
+    "--preview-end-us", "1000000",
+    "--preview-frame-times-us", "[]",
+    "--preview-source-duration-us", "5000000",
+  ]);
+  assert.equal(previewWithSourceDuration.previewSourceDurationUs, 5_000_000);
+  assert.throws(
+    () => parseArgs([...baseArgs, "--preview-source-duration-us", "5000000"]),
+    /uniquement avec un preview/u,
+  );
+});
+
+test("scoped HyperFrames previews accept In/Out through the source duration after scoped clips end", () => {
+  const range = calcFrameRange(2_000_000, 30, 1, {
+    startUs: 3_000_000,
+    endUs: 5_000_000,
+    sourceDurationUs: 5_000_000,
+    frameTimesUs: [],
+  });
+  assert.equal(range.requestedEndUs, 5_000_000);
+  assert.equal(range.frameStart, 90);
+  assert.equal(range.frameEnd, 150);
+  assert.equal(range.frameCount, 60);
+  assert.throws(() => calcFrameRange(2_000_000, 30, 1, {
+    startUs: 3_000_000,
+    endUs: 5_000_000,
+    sourceDurationUs: 4_999_999,
+    frameTimesUs: [],
+  }), /plage de preview/u);
+});
 
 test("HyperFrames fit-mode maps reject null, unknown, and orphan clip entries", () => {
   assert.deepEqual(validateVideoFitModes(undefined, [{ clip_id: "video-1" }]), {});

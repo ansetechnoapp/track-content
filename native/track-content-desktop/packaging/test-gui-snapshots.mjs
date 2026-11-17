@@ -251,6 +251,7 @@ const additionalEnv = {
   ...(studioFixture === "script-source" && scriptSourceScenario ? { TRACK_GUI_SCRIPT_SOURCE_SCENARIO: scriptSourceScenario } : {}),
   ...(studioFixture === "script-source" && scriptSourceWidth ? { TRACK_GUI_SCRIPT_SOURCE_WIDTH: scriptSourceWidth } : {}),
   ...(process.env.TRACK_GUI_SHARE_SELECTION_FIXTURE === "1" ? { TRACK_GUI_SHARE_SELECTION_FIXTURE: "1" } : {}),
+  ...(process.env.TRACK_GUI_WORK_AREA_FIXTURE === "1" ? { TRACK_GUI_WORK_AREA_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_STUDIO_SELECTED_KIND ? { TRACK_GUI_STUDIO_SELECTED_KIND: process.env.TRACK_GUI_STUDIO_SELECTED_KIND } : {}),
   ...(process.env.TRACK_GUI_STUDIO_EFFECTS_FIXTURE === "1" ? { TRACK_GUI_STUDIO_EFFECTS_FIXTURE: "1" } : {}),
   ...(process.env.TRACK_GUI_STUDIO_QUIZ_FIXTURE === "1" ? { TRACK_GUI_STUDIO_QUIZ_FIXTURE: "1" } : {}),

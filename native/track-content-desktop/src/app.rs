@@ -3733,12 +3733,42 @@ impl eframe::App for TrackContentApp {
                         })
             })
             .map(|preview| &preview.playback_composition);
+        let stale_subrender = workspace.subrender_preview.as_ref().is_some_and(|asset| {
+            workspace.project_id != asset.project_id
+                || workspace.composition.active.as_ref().is_none_or(|composition| {
+                    composition.composition_id != asset.composition_id
+                        || composition.revision != asset.revision
+                        || workspace.composition.edit_revision() != asset.edit_revision
+                })
+        });
+        if stale_subrender {
+            workspace.stop_subrender_preview();
+        }
         let media = if diagnostic_skip_composition_player {
             None
         } else if editing_composition {
-            proposal_preview_composition
-                .or(workspace.composition.active.as_ref())
-                .map(
+            if proposal_preview_composition.is_none()
+                && let Some(asset) = workspace.subrender_preview.as_ref().filter(|asset| {
+                    workspace.project_id == asset.project_id
+                        && workspace.composition.active.as_ref().is_some_and(|composition| {
+                            composition.composition_id == asset.composition_id
+                                && composition.revision == asset.revision
+                                && workspace.composition.edit_revision() == asset.edit_revision
+                        })
+                })
+            {
+                let preview_playhead_us = (workspace.current_time_seconds * 1_000_000.0).round()
+                    as i64
+                    - asset.start_us;
+                Some(crate::editing_studio::PlayerMedia::CompositionPreview {
+                    asset,
+                    playhead_us: preview_playhead_us.clamp(0, asset.duration_us()),
+                    playing: workspace.is_playing,
+                })
+            } else {
+                proposal_preview_composition
+                    .or(workspace.composition.active.as_ref())
+                    .map(
                     |composition| crate::editing_studio::PlayerMedia::Composition {
                         composition,
                         edit_revision: workspace.composition.edit_revision(),
@@ -3746,7 +3776,8 @@ impl eframe::App for TrackContentApp {
                         playing: workspace.is_playing,
                         solo_track_id: workspace.composition.temporary_solo_track_id(),
                     },
-                )
+                    )
+            }
         } else {
             version.as_ref().map(|version| crate::editing_studio::PlayerMedia::Review {
                 version,
