@@ -6,6 +6,7 @@ import {
   calcFrameRange,
   parseArgs,
   runtimeEnvironment,
+  validateClipVisualVariations,
   validateVideoFitModes,
 } from "./studio-hyperframes-composition-render.mjs";
 
@@ -99,6 +100,29 @@ test("HyperFrames runner extends the internal encode timeout and enables chunked
   assert.equal(env.PRODUCER_ENABLE_CHUNKED_ENCODE, "true");
 });
 
+test("HyperFrames variation maps accept saved video options and reject invalid or orphan entries", () => {
+  const videos = [{ clip_id: "video-1" }];
+  const variations = {
+    "video-1": {
+      flip_horizontal: true,
+      reframe_crop: true,
+      slow_zoom: false,
+      subtle_look: true,
+    },
+  };
+  assert.deepEqual(validateClipVisualVariations(undefined, videos), {});
+  assert.deepEqual(validateClipVisualVariations(variations, videos), variations);
+  assert.throws(() => validateClipVisualVariations(null, videos), /invalides/u);
+  assert.throws(
+    () => validateClipVisualVariations({ "video-1": { slow_zoom: "yes" } }, videos),
+    /invalide/u,
+  );
+  assert.throws(
+    () => validateClipVisualVariations({ "deleted-video": { reframe_crop: true } }, videos),
+    /absent/u,
+  );
+});
+
 test("HyperFrames HTML follows the clip timing contract and keeps timed visibility engine-owned", () => {
   const prepared = {
     compositionId: "creative-scene",
@@ -114,7 +138,13 @@ test("HyperFrames HTML follows the clip timing contract and keeps timed visibili
     ]),
     layers: [
       { kind: "image", clipId: "image-1", assetId: "poster", startUs: 0, endUs: 3_000_000, trackIndex: 0, visible: true, order: 0 },
-      { kind: "video", clipId: "video-1", assetId: "video", startUs: 500_000, endUs: 2_500_000, sourceInUs: 1_000_000, trackIndex: 0, visible: true, order: 1, keyframes: [] },
+      {
+        kind: "video", clipId: "video-1", assetId: "video", startUs: 0, endUs: 3_000_000,
+        sourceInUs: 1_000_000, trackIndex: 0, visible: true, order: 1, keyframes: [],
+        visualVariations: {
+          flip_horizontal: true, reframe_crop: true, slow_zoom: true, subtle_look: true,
+        },
+      },
       {
         kind: "text", clipId: "title-1", text: "A <script> sûre", startUs: 1_000_000, endUs: 2_500_000,
         trackIndex: 1, visible: true, order: 0, fontSize: 54, xPercent: 50, yPercent: 35,
@@ -134,7 +164,7 @@ test("HyperFrames HTML follows the clip timing contract and keeps timed visibili
   const html = makeSceneHtml(prepared, urlFor);
   assert.match(html, /data-composition-id="creative-scene"/u);
   assert.match(html, /<img[^>]+class="clip"[^>]+data-start="0"[^>]+data-duration="2"[^>]+data-track-index="1"/u);
-  assert.match(html, /<video[^>]+data-start="0"[^>]+data-duration="2"[^>]+data-media-start="1"[^>]+data-volume="0"/u);
+  assert.match(html, /<video[^>]+data-start="0"[^>]+data-duration="2"[^>]+data-media-start="1\.5"[^>]+data-volume="0"/u);
   assert.match(html, /<div[^>]+class="clip"[^>]+data-start="0\.5"[^>]+data-duration="1\.5"/u);
   assert.match(html, /window\.__timelines\[c\.compositionId\]=tl/u);
   assert.match(html, /seek:function\(v\)/u);
@@ -144,6 +174,11 @@ test("HyperFrames HTML follows the clip timing contract and keeps timed visibili
   assert.match(html, /img-src 'self' data: http:\/\/127\.0\.0\.1:45231/u);
   assert.match(html, /media-src 'self' http:\/\/127\.0\.0\.1:45231/u);
   assert.match(html, /object-fit:contain/u);
+  assert.match(html, /filter:saturate\(1\.02\) contrast\(1\.04\)/u);
+  assert.match(html, /"clipDurationSeconds":3,"clipProgressStart":0\.5/u);
+  assert.match(html, /v\.flip_horizontal\?-1:1/u);
+  assert.match(html, /v\.reframe_crop\?1\.04:1/u);
+  assert.match(html, /v\.slow_zoom\?1\+\.05\*progress:1/u);
   assert.match(html, /background:#080d0f/u);
 });
 

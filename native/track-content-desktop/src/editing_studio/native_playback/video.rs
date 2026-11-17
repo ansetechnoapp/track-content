@@ -107,6 +107,7 @@ pub(crate) struct VideoDecodeRequest {
     pub(crate) height: u32,
     pub(crate) realtime: bool,
     pub(crate) single_frame: bool,
+    pub(crate) subtle_look: bool,
 }
 
 pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
@@ -241,11 +242,10 @@ fn run_decoder_attempt(
         1.0
     };
     let fps = format!("{}/{}", request.fps_num.max(1), request.fps_den.max(1));
+    let filters = preview_filter_chain(request, width, height, rate, &fps);
     command
         .arg("-vf")
-        .arg(format!(
-            "setpts=PTS/{rate:.6},fps={fps},scale={width}:{height}:flags=bilinear,format=rgba"
-        ))
+        .arg(filters)
         .arg("-pix_fmt")
         .arg("rgba")
         .arg("-f")
@@ -358,6 +358,28 @@ fn run_decoder_attempt(
     DecodeAttempt { produced, error }
 }
 
+fn preview_filter_chain(
+    request: &VideoDecodeRequest,
+    width: u32,
+    height: u32,
+    rate: f64,
+    fps: &str,
+) -> String {
+    let mut filters = vec![
+        format!("setpts=PTS/{rate:.6}"),
+        format!("fps={fps}"),
+        format!("scale={width}:{height}:flags=bilinear"),
+    ];
+    if request.subtle_look {
+        filters.push(
+            "hue=s=1.02,colorlevels=rimin=0.01923:rimax=0.98077:gimin=0.01923:gimax=0.98077:bimin=0.01923:bimax=0.98077"
+                .to_owned(),
+        );
+    }
+    filters.push("format=rgba".to_owned());
+    filters.join(",")
+}
+
 fn frame_dimensions(width: u32, height: u32) -> Result<(u32, u32, usize), String> {
     if width == 0 || height == 0 || width > 7680 || height > 4320 {
         return Err(format!("Dimensions vidéo invalides : {width} × {height}."));
@@ -428,5 +450,33 @@ mod tests {
         assert!(prefers_software_decode_for_alpha(Path::new("scene.webm")));
         assert!(prefers_software_decode_for_alpha(Path::new("SCENE.WEBM")));
         assert!(!prefers_software_decode_for_alpha(Path::new("scene.mp4")));
+    }
+
+    #[test]
+    fn subtle_preview_look_is_part_of_the_decoder_filter_chain_only_when_enabled() {
+        let mut request = super::VideoDecodeRequest {
+            ffmpeg: Path::new("ffmpeg").into(),
+            asset_path: Path::new("video.mp4").into(),
+            source_in_us: 0,
+            start_timeline_us: 0,
+            duration_us: 1_000_000,
+            playback_rate: 1.0,
+            fps_num: 30,
+            fps_den: 1,
+            width: 1280,
+            height: 720,
+            realtime: true,
+            single_frame: false,
+            subtle_look: false,
+        };
+        assert_eq!(
+            super::preview_filter_chain(&request, 1280, 720, 1.0, "30/1"),
+            "setpts=PTS/1.000000,fps=30/1,scale=1280:720:flags=bilinear,format=rgba"
+        );
+        request.subtle_look = true;
+        assert_eq!(
+            super::preview_filter_chain(&request, 1280, 720, 1.0, "30/1"),
+            "setpts=PTS/1.000000,fps=30/1,scale=1280:720:flags=bilinear,hue=s=1.02,colorlevels=rimin=0.01923:rimax=0.98077:gimin=0.01923:gimax=0.98077:bimin=0.01923:bimax=0.98077,format=rgba"
+        );
     }
 }

@@ -2367,6 +2367,7 @@ impl CompositionEditorState {
                             | TimelineEdit::SetAspectRatio { .. }
                             | TimelineEdit::SetFitMode { .. }
                             | TimelineEdit::SetFramingMode { .. }
+                            | TimelineEdit::SetClipVariation { .. }
                             | TimelineEdit::AddMarker { .. }
                             | TimelineEdit::DeleteMarker { .. }
                     ) =>
@@ -6971,6 +6972,122 @@ mod tests {
             after.source_audio_muted_clip_ids
         );
         assert!(!editor.can_redo());
+    }
+
+    #[test]
+    fn video_variation_batch_is_one_undoable_edit_and_rejects_locked_tracks() {
+        let mut composition = Composition::blank("variation-test-project", "Variations");
+        let track_id = composition.tracks[0].track_id.clone();
+        composition.assets = vec![
+            CompositionAsset {
+                asset_id: "asset-a".into(),
+                kind: crate::editing_studio::CompositionAssetKind::Video,
+                name: "a.mp4".into(),
+                path: "C:/fixture/a.mp4".into(),
+                sha256: "a".repeat(64),
+                duration_us: 2_000_000,
+                width: 1280,
+                height: 720,
+                fps_num: 30,
+                fps_den: 1,
+                waveform_path: None,
+            },
+            CompositionAsset {
+                asset_id: "asset-b".into(),
+                kind: crate::editing_studio::CompositionAssetKind::Video,
+                name: "b.mp4".into(),
+                path: "C:/fixture/b.mp4".into(),
+                sha256: "b".repeat(64),
+                duration_us: 2_000_000,
+                width: 1280,
+                height: 720,
+                fps_num: 30,
+                fps_den: 1,
+                waveform_path: None,
+            },
+        ];
+        composition.video_clips = vec![
+            VideoClip {
+                clip_id: "video-a".into(),
+                asset_id: "asset-a".into(),
+                track_id: track_id.clone(),
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 1_000_000,
+            },
+            VideoClip {
+                clip_id: "video-b".into(),
+                asset_id: "asset-b".into(),
+                track_id: track_id.clone(),
+                start_us: 1_000_000,
+                source_in_us: 0,
+                duration_us: 1_000_000,
+            },
+        ];
+        composition.validate().unwrap();
+
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        editor.selected_clip_id = Some("video-b".into());
+        editor
+            .selected_clip_ids
+            .extend(["video-a".into(), "video-b".into()]);
+        let clip_ids = vec!["video-a".into(), "video-b".into()];
+        assert!(editor.apply_edits(&[
+            TimelineEdit::SetClipVariation {
+                clip_ids: clip_ids.clone(),
+                variation: crate::editing_studio::ClipVisualVariation::FlipHorizontal,
+                enabled: true,
+            },
+            TimelineEdit::SetClipVariation {
+                clip_ids: clip_ids.clone(),
+                variation: crate::editing_studio::ClipVisualVariation::SubtleLook,
+                enabled: true,
+            },
+            TimelineEdit::SetClipVariation {
+                clip_ids: clip_ids.clone(),
+                variation: crate::editing_studio::ClipVisualVariation::MuteSourceAudio,
+                enabled: true,
+            },
+        ]));
+        assert_eq!(editor.undo.len(), 1);
+        assert_eq!(editor.selected_clip_id.as_deref(), Some("video-b"));
+        assert_eq!(editor.selected_clip_ids.len(), 2);
+        assert!(editor.selected_clip_ids.contains("video-a"));
+        assert!(editor.selected_clip_ids.contains("video-b"));
+        let after = editor.active.as_ref().unwrap().clone();
+        assert!(after.clip_visual_variations("video-a").flip_horizontal);
+        assert!(after.clip_visual_variations("video-b").subtle_look);
+        assert!(after.source_audio_is_muted("video-a"));
+        assert!(after.source_audio_is_muted("video-b"));
+
+        editor.undo();
+        let undone = editor.active.as_ref().unwrap();
+        assert_eq!(
+            undone.clip_visual_variations("video-a"),
+            crate::editing_studio::ClipVisualVariations::default()
+        );
+        assert!(!undone.source_audio_is_muted("video-a"));
+        assert!(editor.can_redo());
+        editor.redo();
+        let redone = editor.active.as_ref().unwrap();
+        assert_eq!(
+            redone.clip_visual_variations,
+            after.clip_visual_variations
+        );
+        assert_eq!(
+            redone.source_audio_muted_clip_ids,
+            after.source_audio_muted_clip_ids
+        );
+
+        editor.active.as_mut().unwrap().tracks[0].locked = true;
+        let locked_before = editor.active.as_ref().unwrap().clone();
+        assert!(!editor.apply_edits(&[TimelineEdit::SetClipVariation {
+            clip_ids,
+            variation: crate::editing_studio::ClipVisualVariation::ReframeCrop,
+            enabled: true,
+        }]));
+        assert_eq!(editor.active.as_ref().unwrap(), &locked_before);
     }
 
     #[test]

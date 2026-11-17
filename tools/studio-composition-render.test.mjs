@@ -639,6 +639,14 @@ test("renderer normalization applies visibility and mute state from each track",
       { locked: false, visible: true, muted: false },
       { locked: true, visible: false, muted: true },
     ],
+    clip_visual_variations: {
+      video: {
+        flip_horizontal: true,
+        reframe_crop: true,
+        slow_zoom: true,
+        subtle_look: true,
+      },
+    },
     video_clips: [{ clip_id: "video", track_index: 1, start_us: 0, duration_us: 1_000_000 }],
     image_clips: [{ clip_id: "image", track_index: 1, start_us: 0, duration_us: 1_000_000 }],
     text_clips: [{ clip_id: "text", track_index: 1, start_us: 0, duration_us: 1_000_000 }],
@@ -650,6 +658,10 @@ test("renderer normalization applies visibility and mute state from each track",
     assert.equal(clips[0].muted, true);
   }
   assert.equal(normalized.tracks[1].locked, true);
+  assert.deepEqual(
+    { ...normalized.videoClips[0].visualVariations },
+    { flip_horizontal: true, reframe_crop: true, slow_zoom: true, subtle_look: true },
+  );
 });
 
 test("renderer manifest maps QuizClip track visibility and clue assets", () => {
@@ -1123,6 +1135,8 @@ test("a seek renders simultaneous videos as separate layers", async () => {
     grayscale() {}
     sepia() {}
     brightness() {}
+    saturate() {}
+    contrast() {}
     destroy() {}
   }
 
@@ -1225,6 +1239,14 @@ test("a seek renders simultaneous videos as separate layers", async () => {
     clipEffects: {
       base: [{ id: "grayscale", kind: "grayscale", intensity: 1, enabled: true }],
     },
+    clipVisualVariations: {
+      base: {
+        flip_horizontal: true,
+        reframe_crop: true,
+        slow_zoom: true,
+        subtle_look: true,
+      },
+    },
     imageClips: [
       { id: "photo", url: "http://fixture/media/photo-token.jpeg", startUs: 1_000_000, durationUs: 3_000_000, trackIndex: 1 },
     ],
@@ -1241,6 +1263,8 @@ test("a seek renders simultaneous videos as separate layers", async () => {
   assert.equal(videos.length, 2);
   assert.equal(sprites.length, 4);
   assert.deepEqual(sprites.map((sprite) => sprite.visible), [true, true, true, true]);
+  assert.ok(sprites[0].scale.x < -1.05 && sprites[0].scale.x > -1.06);
+  assert.equal(sprites[0].filters.length, 2);
   assert.deepEqual(sprites.map((sprite) => sprite.zIndex).sort((left, right) => left - right), [1, 5, 12, 13]);
   const colorBackground = renderer.app.stage.children[0].children.find((item) => item instanceof Graphics);
   assert.ok(colorBackground);

@@ -20,8 +20,8 @@ use super::{
     egui, panel_resize,
 };
 use crate::editing_studio::{
-    AnimationProperty, AudioClipKind, Composition, CompositionAspectRatio, CompositionAssetKind,
-    CompositionClipEffectKind, CompositionEditorState, CompositionTrack, KeyframeInterpolation,
+    AnimationProperty, AudioClipKind, ClipVisualVariation, Composition, CompositionAspectRatio,
+    CompositionAssetKind, CompositionClipEffectKind, CompositionEditorState, CompositionTrack, KeyframeInterpolation,
     TextAlignment, TextClip, TimelineDragMode, TimelineEdit, Workspace as StudioWorkspace,
     evaluate_property, frame_to_us, max_keyframe_frame, prune_keyframes_for_clip,
     timeline_share_target_label, us_to_frame,
@@ -2498,6 +2498,106 @@ fn composition_clip_effects_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
     }
 }
 
+fn composition_clip_variations_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorkspace) {
+    let Some(composition) = workspace.composition.active.as_ref() else {
+        return;
+    };
+    let mut selected_ids = if workspace.composition.selected_clip_ids.is_empty() {
+        workspace
+            .composition
+            .selected_clip_id
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    } else {
+        workspace.composition.selected_clip_ids.iter().cloned().collect()
+    };
+    selected_ids.sort();
+    selected_ids.dedup();
+    let video_clips = composition
+        .video_clips
+        .iter()
+        .filter(|clip| selected_ids.iter().any(|id| id == &clip.clip_id))
+        .collect::<Vec<_>>();
+    if video_clips.is_empty() {
+        return;
+    }
+    let clip_ids = video_clips
+        .iter()
+        .map(|clip| clip.clip_id.clone())
+        .collect::<Vec<_>>();
+    let any_track_locked = video_clips
+        .iter()
+        .any(|clip| composition.track_is_locked(&clip.track_id));
+    let read_only = workspace.composition.read_only();
+    let variations = [
+        (ClipVisualVariation::FlipHorizontal, "Miroir"),
+        (ClipVisualVariation::ReframeCrop, "Recadrage +4 %"),
+        (ClipVisualVariation::SlowZoom, "Zoom lent"),
+        (ClipVisualVariation::SubtleLook, "Look doux"),
+        (ClipVisualVariation::MuteSourceAudio, "Couper l’audio source"),
+    ];
+    let mut edits = Vec::new();
+    ui.add_space(10.0);
+    ui.label(
+        egui::RichText::new(format!("VARIATIONS DU RUSH · {}", video_clips.len()))
+            .small()
+            .strong()
+            .color(ACCENT),
+    );
+    ui.add_space(5.0);
+    ui.label(
+        egui::RichText::new("Réglages créatifs indépendants par occurrence vidéo.")
+            .size(TEXT_SMALL)
+            .color(TEXT_MUTED),
+    );
+    ui.add_space(5.0);
+    ui.horizontal_wrapped(|ui| {
+        for (variation, label) in variations {
+            let enabled_count = clip_ids
+                .iter()
+                .filter(|clip_id| composition.clip_variation_is_enabled(clip_id, variation))
+                .count();
+            let all_enabled = enabled_count == clip_ids.len();
+            let mixed = enabled_count > 0 && !all_enabled;
+            let button_label = if mixed {
+                format!("{label} · Mixte")
+            } else {
+                label.to_owned()
+            };
+            let response = ui
+                .add_enabled_ui(!any_track_locked && !read_only, |ui| {
+                    ui.selectable_label(all_enabled, button_label)
+                })
+                .inner
+                .on_hover_text(if mixed {
+                    format!(
+                        "État mixte sur {}/{} clips vidéo. Cliquer active la variation sur tous.",
+                        enabled_count,
+                        clip_ids.len()
+                    )
+                } else if all_enabled {
+                    "Cliquer pour désactiver sur les clips vidéo sélectionnés.".to_owned()
+                } else {
+                    "Cliquer pour activer sur les clips vidéo sélectionnés.".to_owned()
+                });
+            if response.clicked() {
+                edits.push(TimelineEdit::SetClipVariation {
+                    clip_ids: clip_ids.clone(),
+                    variation,
+                    enabled: !all_enabled,
+                });
+            }
+        }
+    });
+    if any_track_locked {
+        ui.small("Une piste vidéo sélectionnée est verrouillée.");
+    }
+    if !edits.is_empty() {
+        workspace.composition.apply_edits(&edits);
+    }
+}
+
 fn composition_sequence_list(
     ui: &mut egui::Ui,
     editor: &mut CompositionEditorState,
@@ -4593,6 +4693,9 @@ fn inspector_panel(
                 {
                     composition_clip_effects_inspector(ui, workspace);
                 }
+                if editor_ui.view == EditingStudioView::MontageVideo {
+                    composition_clip_variations_inspector(ui, workspace);
+                }
                 if editor_ui.video_ab_assembly.active {
                     super::editing_studio_ab_ui::draw_inspector_panel(
                         ui,
@@ -6592,6 +6695,23 @@ fn paint_timeline(
             let mut clips = Vec::new();
             clips.extend(composition.video_clips.iter().map(|clip| {
                 let asset = composition.asset(&clip.asset_id);
+                let variations = composition.clip_visual_variations(&clip.clip_id);
+                let mut variation_labels = Vec::new();
+                if variations.flip_horizontal {
+                    variation_labels.push("Miroir");
+                }
+                if variations.reframe_crop {
+                    variation_labels.push("Recadrage +4 %");
+                }
+                if variations.slow_zoom {
+                    variation_labels.push("Zoom lent");
+                }
+                if variations.subtle_look {
+                    variation_labels.push("Look doux");
+                }
+                if composition.source_audio_is_muted(&clip.clip_id) {
+                    variation_labels.push("Audio source coupé");
+                }
                 let fps = asset.map_or(fps, |asset| {
                     asset.fps_num as f64 / asset.fps_den.max(1) as f64
                 });
@@ -6608,6 +6728,7 @@ fn paint_timeline(
                         .clip_effects
                         .get(&clip.clip_id)
                         .map_or(0, Vec::len),
+                    variation_labels,
                     media: asset.map(|asset| TimelineClipMedia::Video {
                         asset_id: asset.asset_id.clone(),
                         path: asset.path.clone(),
@@ -6632,6 +6753,7 @@ fn paint_timeline(
                         .clip_effects
                         .get(&clip.clip_id)
                         .map_or(0, Vec::len),
+                    variation_labels: Vec::new(),
                     media: asset.map(|asset| TimelineClipMedia::Image {
                         asset_id: asset.asset_id.clone(),
                         path: asset.path.clone(),
@@ -6648,6 +6770,7 @@ fn paint_timeline(
                 fill: CLIP_TEXT_BODY,
                 kind: TimelineClipKind::Text,
                 effect_count: 0,
+                variation_labels: Vec::new(),
                 media: None,
             }));
             clips.extend(composition.quiz_clips.iter().map(|clip| {
@@ -6662,6 +6785,7 @@ fn paint_timeline(
                     fill: CLIP_VIDEO_BODY,
                     kind: TimelineClipKind::Quiz,
                     effect_count: 0,
+                    variation_labels: Vec::new(),
                     media: None,
                 }
             }));
@@ -6684,6 +6808,7 @@ fn paint_timeline(
                     },
                     kind: TimelineClipKind::Audio,
                     effect_count: 0,
+                    variation_labels: Vec::new(),
                     media: asset.map(|asset| TimelineClipMedia::Audio {
                         asset_id: asset.asset_id.clone(),
                         waveform_path: asset.waveform_path.clone(),
@@ -7064,11 +7189,26 @@ fn paint_timeline(
         let effect_badge = (!is_voiceover_candidate
             && clip.effect_count > 0
             && share_target_index.is_none()
-            && clip_rect.width() >= 50.0)
+            && clip_rect.width() >= if clip.variation_labels.is_empty() { 50.0 } else { 100.0 })
+            .then(|| {
+                let left = if clip.variation_labels.is_empty() {
+                    clip_rect.right() - 43.0
+                } else {
+                    clip_rect.right() - 93.0
+                };
+                egui::Rect::from_min_size(
+                    egui::pos2(left, clip_rect.top() + 5.0),
+                    egui::vec2(40.0, 15.0),
+                )
+            });
+        let variation_badge = (!is_voiceover_candidate
+            && !clip.variation_labels.is_empty()
+            && share_target_index.is_none()
+            && clip_rect.width() >= 58.0)
             .then(|| {
                 egui::Rect::from_min_size(
-                    egui::pos2(clip_rect.right() - 43.0, clip_rect.top() + 5.0),
-                    egui::vec2(40.0, 15.0),
+                    egui::pos2(clip_rect.right() - 50.0, clip_rect.top() + 5.0),
+                    egui::vec2(46.0, 15.0),
                 )
             });
         let is_ab_a =
@@ -7078,6 +7218,7 @@ fn paint_timeline(
 
         let label_clip = candidate_badge
             .or(effect_badge)
+            .or(variation_badge)
             .map_or(label_band, |badge| {
                 egui::Rect::from_min_max(
                     label_band.min,
@@ -7130,6 +7271,33 @@ fn paint_timeline(
                 format!("FX · {}", clip.effect_count),
                 egui::FontId::proportional(8.0),
                 ACCENT,
+            );
+        }
+        if let Some(badge_rect) = variation_badge {
+            let _ = ui
+                .interact(
+                    badge_rect,
+                    egui::Id::new(("studio-clip-variation-badge", clip.id.as_str())),
+                    egui::Sense::hover(),
+                )
+                .on_hover_text(clip.variation_labels.join(" · "));
+            clip_painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(2),
+                egui::Color32::from_rgb(49, 39, 75),
+            );
+            clip_painter.rect_stroke(
+                badge_rect,
+                egui::CornerRadius::same(2),
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(179, 153, 232)),
+                egui::StrokeKind::Inside,
+            );
+            clip_painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("VAR · {}", clip.variation_labels.len()),
+                egui::FontId::proportional(8.0),
+                egui::Color32::from_rgb(223, 208, 255),
             );
         }
         if let Some(target_index) = share_target_index {
@@ -8175,6 +8343,7 @@ struct TimelineClip {
     fill: egui::Color32,
     kind: TimelineClipKind,
     effect_count: usize,
+    variation_labels: Vec<&'static str>,
     media: Option<TimelineClipMedia>,
 }
 
