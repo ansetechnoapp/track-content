@@ -245,6 +245,28 @@ pub struct VideoClip {
     pub duration_us: i64,
 }
 
+/// Independent, non-destructive presentation adjustments for a video occurrence.
+/// Audio muting remains in `source_audio_muted_clip_ids` for compatibility with
+/// existing compositions and playback/export contracts.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ClipVisualVariations {
+    pub flip_horizontal: bool,
+    pub reframe_crop: bool,
+    pub slow_zoom: bool,
+    pub subtle_look: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipVisualVariation {
+    FlipHorizontal,
+    ReframeCrop,
+    SlowZoom,
+    SubtleLook,
+    MuteSourceAudio,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ImageClip {
     pub clip_id: String,
@@ -529,6 +551,9 @@ pub struct Composition {
     /// Missing values preserve the legacy behavior (source audio enabled).
     #[serde(default)]
     pub source_audio_muted_clip_ids: BTreeSet<String>,
+    /// Per-video occurrence presentation toggles. Missing values preserve the legacy image.
+    #[serde(default)]
+    pub clip_visual_variations: BTreeMap<String, ClipVisualVariations>,
     /// Non-destructive image effects attached to video and still-image clips.
     #[serde(default)]
     pub clip_effects: BTreeMap<String, Vec<CompositionClipEffect>>,
@@ -1092,6 +1117,7 @@ impl Composition {
             canvas_background_modes: BTreeMap::new(),
             canvas_background_colors: BTreeMap::new(),
             source_audio_muted_clip_ids: BTreeSet::new(),
+            clip_visual_variations: BTreeMap::new(),
             clip_effects: BTreeMap::new(),
             video_clips: Vec::new(),
             image_clips: Vec::new(),
@@ -1558,6 +1584,61 @@ impl Composition {
         self.source_audio_muted_clip_ids.contains(clip_id)
     }
 
+    pub fn clip_visual_variations(&self, clip_id: &str) -> ClipVisualVariations {
+        self.clip_visual_variations
+            .get(clip_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn clip_variation_is_enabled(
+        &self,
+        clip_id: &str,
+        variation: ClipVisualVariation,
+    ) -> bool {
+        match variation {
+            ClipVisualVariation::FlipHorizontal => {
+                self.clip_visual_variations(clip_id).flip_horizontal
+            }
+            ClipVisualVariation::ReframeCrop => self.clip_visual_variations(clip_id).reframe_crop,
+            ClipVisualVariation::SlowZoom => self.clip_visual_variations(clip_id).slow_zoom,
+            ClipVisualVariation::SubtleLook => self.clip_visual_variations(clip_id).subtle_look,
+            ClipVisualVariation::MuteSourceAudio => self.source_audio_is_muted(clip_id),
+        }
+    }
+
+    pub(crate) fn set_clip_variation(
+        &mut self,
+        clip_id: &str,
+        variation: ClipVisualVariation,
+        enabled: bool,
+    ) -> Result<(), String> {
+        if !self.video_clips.iter().any(|clip| clip.clip_id == clip_id) {
+            return Err("Les variations du rush doivent cibler un clip vidéo présent.".into());
+        }
+        if variation == ClipVisualVariation::MuteSourceAudio {
+            if enabled {
+                self.source_audio_muted_clip_ids.insert(clip_id.to_owned());
+            } else {
+                self.source_audio_muted_clip_ids.remove(clip_id);
+            }
+            return Ok(());
+        }
+
+        let current = self.clip_visual_variations.entry(clip_id.to_owned()).or_default();
+        match variation {
+            ClipVisualVariation::FlipHorizontal => current.flip_horizontal = enabled,
+            ClipVisualVariation::ReframeCrop => current.reframe_crop = enabled,
+            ClipVisualVariation::SlowZoom => current.slow_zoom = enabled,
+            ClipVisualVariation::SubtleLook => current.subtle_look = enabled,
+            ClipVisualVariation::MuteSourceAudio => unreachable!(),
+        }
+        if *current == ClipVisualVariations::default() {
+            self.clip_visual_variations.remove(clip_id);
+        }
+        Ok(())
+    }
+
     pub fn asset(&self, asset_id: &str) -> Option<&CompositionAsset> {
         self.assets.iter().find(|asset| asset.asset_id == asset_id)
     }
@@ -1697,6 +1778,13 @@ impl Composition {
             .any(|clip_id| !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id))
         {
             return Err("Une sourdine audio pointe vers un clip vidéo absent.".into());
+        }
+        if self
+            .clip_visual_variations
+            .keys()
+            .any(|clip_id| !self.video_clips.iter().any(|clip| &clip.clip_id == clip_id))
+        {
+            return Err("Une variation visuelle pointe vers un clip vidéo absent.".into());
         }
         let visual_clip_ids = self
             .video_clips
@@ -2603,8 +2691,8 @@ mod tests {
     };
     use super::{
         AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
-        CompositionAssetKind, CompositionSequence, ImageClip, QuizClip, TextAlignment, TextClip,
-        VideoClip, composition_canvas_size, composition_frame_rate,
+        ClipVisualVariations, CompositionAssetKind, CompositionSequence, ImageClip, QuizClip,
+        TextAlignment, TextClip, VideoClip, composition_canvas_size, composition_frame_rate,
     };
 
     #[test]
@@ -3039,21 +3127,51 @@ mod tests {
             source_in_us: 0,
             duration_us: 3_000_000,
         });
+        composition.clip_visual_variations.insert(
+            "video-1".into(),
+            ClipVisualVariations {
+                flip_horizontal: true,
+                reframe_crop: true,
+                slow_zoom: false,
+                subtle_look: true,
+            },
+        );
 
         let mut legacy_value = serde_json::to_value(&composition).unwrap();
         legacy_value
             .as_object_mut()
             .unwrap()
             .remove("source_audio_muted_clip_ids");
+        legacy_value
+            .as_object_mut()
+            .unwrap()
+            .remove("clip_visual_variations");
         let mut restored: Composition = serde_json::from_value(legacy_value).unwrap();
         assert!(!restored.source_audio_is_muted("video-1"));
+        assert_eq!(
+            restored.clip_visual_variations("video-1"),
+            ClipVisualVariations::default()
+        );
 
         restored
             .source_audio_muted_clip_ids
             .insert("video-1".into());
+        restored.clip_visual_variations.insert(
+            "video-1".into(),
+            ClipVisualVariations {
+                flip_horizontal: true,
+                reframe_crop: true,
+                slow_zoom: false,
+                subtle_look: true,
+            },
+        );
         let encoded = serde_json::to_string(&restored).unwrap();
         let round_trip: Composition = serde_json::from_str(&encoded).unwrap();
         assert!(round_trip.source_audio_is_muted("video-1"));
+        assert_eq!(
+            round_trip.clip_visual_variations("video-1"),
+            composition.clip_visual_variations("video-1")
+        );
         assert!(round_trip.validate().is_ok());
     }
 }

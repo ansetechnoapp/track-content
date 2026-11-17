@@ -37,6 +37,7 @@ pub(crate) struct PreviewLayer {
     canvas_background: Option<egui::Color32>,
     pub(crate) track_index: usize,
     animation: Option<PreviewAnimation>,
+    flip_horizontal: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -627,6 +628,7 @@ impl NativePlaybackEngine {
                 height,
                 realtime: playing,
                 single_frame: !playing,
+                subtle_look: false,
             };
             self.ensure_decoder(
                 "review".to_owned(),
@@ -644,6 +646,7 @@ impl NativePlaybackEngine {
                     canvas_background: None,
                     track_index: 0,
                     animation: None,
+                    flip_horizontal: false,
                 }];
                 self.last_frame_ready = true;
             }
@@ -997,6 +1000,7 @@ impl NativePlaybackEngine {
             height,
             realtime: playing,
             single_frame: !playing,
+            subtle_look: false,
         };
         self.ensure_decoder(
             "motion-cache".to_owned(),
@@ -1014,6 +1018,7 @@ impl NativePlaybackEngine {
                 canvas_background: None,
                 track_index: 0,
                 animation: None,
+                flip_horizontal: false,
             }];
             self.last_frame_ready = true;
         }
@@ -1472,6 +1477,9 @@ impl NativePlaybackEngine {
                 height,
                 realtime: playing,
                 single_frame,
+                subtle_look: composition
+                    .clip_visual_variations(&clip.clip_id)
+                    .subtle_look,
             };
             match AsyncClipDecoder::spawn(clip.clip_id.clone(), request) {
                 Ok(decoder) => {
@@ -1568,7 +1576,16 @@ impl NativePlaybackEngine {
                     fit_mode: composition.video_fit_mode(&clip.clip_id),
                     canvas_background: canvas_background_color(composition, &clip.clip_id),
                     track_index: composition.track_index(&clip.track_id).unwrap_or_default(),
-                    animation: None,
+                    animation: Some(video_preview_animation(
+                        composition,
+                        &clip.clip_id,
+                        clip.start_us,
+                        clip.duration_us,
+                        time_us,
+                    )),
+                    flip_horizontal: composition
+                        .clip_visual_variations(&clip.clip_id)
+                        .flip_horizontal,
                 });
             }
         }
@@ -1589,6 +1606,7 @@ impl NativePlaybackEngine {
                         clip.start_us,
                         time_us,
                     )),
+                    flip_horizontal: false,
                 });
             }
         }
@@ -2119,6 +2137,31 @@ fn preview_animation(
     }
 }
 
+fn video_preview_animation(
+    composition: &Composition,
+    clip_id: &str,
+    clip_start_us: i64,
+    clip_duration_us: i64,
+    time_us: i64,
+) -> PreviewAnimation {
+    let mut animation = preview_animation(composition, clip_id, clip_start_us, time_us);
+    let variations = composition.clip_visual_variations(clip_id);
+    let progress = if clip_duration_us > 0 {
+        (time_us.saturating_sub(clip_start_us) as f32 / clip_duration_us as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let crop_scale = if variations.reframe_crop { 1.04 } else { 1.0 };
+    let zoom_scale = if variations.slow_zoom {
+        1.0 + 0.05 * progress
+    } else {
+        1.0
+    };
+    animation.scale_x *= crop_scale * zoom_scale;
+    animation.scale_y *= crop_scale * zoom_scale;
+    animation
+}
+
 fn canvas_background_color(composition: &Composition, clip_id: &str) -> Option<egui::Color32> {
     if composition.canvas_background_mode(clip_id) != CanvasBackgroundMode::SolidColor {
         return None;
@@ -2137,6 +2180,7 @@ fn paint_preview_layer(painter: &egui::Painter, rect: egui::Rect, layer: &Previe
         &layer.texture,
         layer.fit_mode,
         layer.animation,
+        layer.flip_horizontal,
     );
 }
 
@@ -2146,6 +2190,7 @@ fn paint_texture_fit(
     texture: &egui::TextureHandle,
     fit: MediaFitMode,
     animation: Option<PreviewAnimation>,
+    flip_horizontal: bool,
 ) {
     if !rect.is_positive() {
         return;
@@ -2197,6 +2242,11 @@ fn paint_texture_fit(
     );
     let mut mesh = egui::Mesh::with_texture(texture.id());
     mesh.add_rect_with_uv(image_rect, uv, egui::Color32::WHITE);
+    if flip_horizontal {
+        for vertex in &mut mesh.vertices {
+            vertex.uv.x = uv.left() + uv.right() - vertex.uv.x;
+        }
+    }
     let rotation = egui::emath::Rot2::from_angle(animation.rotation_degrees.to_radians());
     if animation.rotation_degrees.abs() > f32::EPSILON {
         for vertex in &mut mesh.vertices {
@@ -2411,12 +2461,13 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use super::{
-        AudioPlanCancellation, AudioWindow, NativePlaybackEngine, preview_animation,
-        review_audio_plan_signature,
+        AudioPlanCancellation, AudioWindow, NativePlaybackEngine, paint_texture_fit,
+        preview_animation, review_audio_plan_signature,
+        video_preview_animation,
     };
     use crate::editing_studio::{
-        AnimationProperty, Composition, CompositionKeyframe, KeyframeInterpolation,
-        TextAlignment, TextClip,
+        AnimationProperty, ClipVisualVariation, ClipVisualVariations, Composition,
+        CompositionKeyframe, KeyframeInterpolation, TextAlignment, TextClip, VideoClip,
     };
 
     #[test]
@@ -2490,5 +2541,72 @@ mod tests {
         assert!((middle.position_y - 9.0 / 1080.0).abs() < 0.0001);
         assert!((middle.scale_x - 0.96).abs() < 0.001);
         assert_eq!(preview_animation(&composition, "quiz-question", 0, 300_000).opacity, 1.0);
+    }
+
+    #[test]
+    fn native_video_preview_applies_crop_and_slow_zoom() {
+        let mut composition = Composition::blank("project", "Variations vidéo");
+        composition.video_clips.push(VideoClip {
+            clip_id: "video-1".into(),
+            asset_id: "video-asset".into(),
+            track_id: "track-1".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 1_000_000,
+        });
+        composition.clip_visual_variations.insert(
+            "video-1".into(),
+            ClipVisualVariations {
+                flip_horizontal: true,
+                reframe_crop: true,
+                slow_zoom: true,
+                subtle_look: true,
+            },
+        );
+
+        let halfway = video_preview_animation(&composition, "video-1", 0, 1_000_000, 500_000);
+        assert!((halfway.scale_x - 1.066).abs() < 0.001);
+        assert!(composition.clip_variation_is_enabled(
+            "video-1",
+            ClipVisualVariation::FlipHorizontal
+        ));
+
+    }
+
+    #[test]
+    fn native_video_preview_mirror_reverses_texture_u_coordinates() {
+        let context = eframe::egui::Context::default();
+        let texture = context.load_texture(
+            "mirror-preview-test",
+            eframe::egui::ColorImage::new([1, 1], vec![eframe::egui::Color32::WHITE]),
+            eframe::egui::TextureOptions::LINEAR,
+        );
+        let output = context.run(eframe::egui::RawInput::default(), |context| {
+            let painter = context.layer_painter(eframe::egui::LayerId::new(
+                eframe::egui::Order::Foreground,
+                eframe::egui::Id::new("mirror-preview-test"),
+            ));
+            paint_texture_fit(
+                &painter,
+                eframe::egui::Rect::from_min_size(
+                    eframe::egui::Pos2::ZERO,
+                    eframe::egui::vec2(1.0, 1.0),
+                ),
+                &texture,
+                crate::editing_studio::MediaFitMode::Contain,
+                None,
+                true,
+            );
+        });
+        let mesh = output
+            .shapes
+            .into_iter()
+            .find_map(|shape| match shape.shape {
+                eframe::egui::Shape::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .expect("the preview should emit a textured mesh");
+        assert!((mesh.vertices[0].uv.x - 1.0).abs() < f32::EPSILON);
+        assert!((mesh.vertices[1].uv.x).abs() < f32::EPSILON);
     }
 }

@@ -135,6 +135,24 @@
     const sourceAudioMutedClipIds = new Set(
       first(source, "sourceAudioMutedClipIds", "source_audio_muted_clip_ids", []) || [],
     );
+    const sourceVisualVariations = first(source, "clipVisualVariations", "clip_visual_variations", {}) || {};
+    if (typeof sourceVisualVariations !== "object" || Array.isArray(sourceVisualVariations)) {
+      throw new Error("Les variations des clips vidéo de la composition sont invalides.");
+    }
+    const clipVisualVariations = {};
+    for (const [clipId, variation] of Object.entries(sourceVisualVariations)) {
+      if (!clipId || !variation || typeof variation !== "object" || Array.isArray(variation)) {
+        throw new Error("Une variation de clip vidéo est invalide.");
+      }
+      const normalized = {};
+      for (const key of ["flip_horizontal", "reframe_crop", "slow_zoom", "subtle_look"]) {
+        if (variation[key] !== undefined && typeof variation[key] !== "boolean") {
+          throw new Error("Une option de variation de clip vidéo doit être booléenne.");
+        }
+        normalized[key] = variation[key] === true;
+      }
+      clipVisualVariations[clipId] = normalized;
+    }
     const sourceClipEffects = first(source, "clipEffects", "clip_effects", {}) || {};
     if (typeof sourceClipEffects !== "object" || Array.isArray(sourceClipEffects)) {
       throw new Error("Les effets vidéo de la composition sont invalides.");
@@ -189,6 +207,7 @@
       visualFitModes,
       canvasBackgroundModes,
       canvasBackgroundColors,
+      clipVisualVariations,
       clipEffects,
       tracks,
       textAudio: normalizeTextAudio(first(source, "textAudio", "text_audio", {})),
@@ -210,6 +229,7 @@
         playbackRate: Number(first(clip, "playbackRate", "playback_rate", videoPlaybackRates[first(clip, "id", "clip_id", "")] ?? 1)),
         sourceAudioMuted: first(clip, "sourceAudioMuted", "source_audio_muted", false) === true
           || sourceAudioMutedClipIds.has(first(clip, "id", "clip_id", "")),
+        visualVariations: clipVisualVariations[first(clip, "id", "clip_id", "")] || {},
         ...trackState(clip),
         sourceFpsNum: Number(first(clip, "sourceFpsNum", "source_fps_num", 0)),
         sourceFpsDen: Number(first(clip, "sourceFpsDen", "source_fps_den", 0)),
@@ -434,9 +454,12 @@
 
   function applyClipEffects(PIXI, sprite, clip, currentComposition) {
     const effects = currentComposition.clipEffects[clip.id] || [];
-    const signature = effects
-      .map((effect) => `${effect.id}:${effect.kind}:${effect.intensity}:${effect.enabled}`)
-      .join("|");
+    const lookEnabled = currentComposition.clipVisualVariations?.[clip.id]?.subtle_look === true
+      || clip.visualVariations?.subtle_look === true;
+    const signature = [
+      lookEnabled ? "look" : "",
+      ...effects.map((effect) => `${effect.id}:${effect.kind}:${effect.intensity}:${effect.enabled}`),
+    ].join("|");
     if (sprite.__tcEffectSignature === signature) return;
     for (const oldFilter of sprite.filters || []) oldFilter.destroy?.();
     const filters = [];
@@ -462,6 +485,12 @@
           kernelSize: 5,
         }));
       }
+    }
+    if (lookEnabled) {
+      const filter = new PIXI.ColorMatrixFilter();
+      filter.saturate(0.03, false);
+      filter.contrast(0.04, true);
+      filters.push(filter);
     }
     sprite.filters = filters.length ? filters : null;
     sprite.__tcEffectSignature = signature;
@@ -683,12 +712,18 @@
       sprite.__tcBaseTransform = { scaleX: sprite.scale.x, scaleY: sprite.scale.y };
     }
 
-    function applyAnimatedTransform(sprite, clip, timeUs, baseX, baseY, baseScaleX, baseScaleY) {
+    function applyAnimatedTransform(sprite, clip, timeUs, baseX, baseY, baseScaleX, baseScaleY, variations = null) {
       const value = (property, fallback) => evaluateProperty(composition, clip, property, timeUs, fallback);
       sprite.position.set(baseX + value("position_x", 0), baseY + value("position_y", 0));
+      const progress = clip.durationUs > 0
+        ? Math.min(1, Math.max(0, (timeUs - clip.startUs) / clip.durationUs))
+        : 0;
+      const cropScale = variations?.reframe_crop ? 1.04 : 1;
+      const zoomScale = variations?.slow_zoom ? 1 + 0.05 * progress : 1;
+      const horizontalSign = variations?.flip_horizontal ? -1 : 1;
       sprite.scale.set(
-        baseScaleX * value("scale_x", 1),
-        baseScaleY * value("scale_y", 1),
+        baseScaleX * value("scale_x", 1) * cropScale * zoomScale * horizontalSign,
+        baseScaleY * value("scale_y", 1) * cropScale * zoomScale,
       );
       sprite.rotation = value("rotation_degrees", 0) * Math.PI / 180;
       sprite.alpha = value("opacity", 1);
@@ -1780,6 +1815,7 @@
         composition.height / 2,
         runtime.baseTransform.scaleX,
         runtime.baseTransform.scaleY,
+        clip.visualVariations,
       );
     }
 

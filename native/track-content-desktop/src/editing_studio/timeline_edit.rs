@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::composition::{CompositionClipEffect, CompositionSequence, MAX_CLIPS};
 use super::{
-    AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAspectRatio,
+    AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode, ClipVisualVariation,
+    Composition, CompositionAspectRatio,
     CompositionAsset, CompositionAssetKind, CompositionClipEffectKind, CompositionKeyframe,
     ImageClip, KeyframeInterpolation, MAX_COMPOSITION_DURATION_US, MAX_COMPOSITION_TRACKS,
     MediaFitMode, TextClip, TextRole, TextTreatment, VideoClip,
@@ -201,6 +202,12 @@ pub enum TimelineEdit {
     SetClipEffectEnabled {
         clip_id: String,
         effect_id: String,
+        enabled: bool,
+    },
+    /// Sets one independent video variation on all listed clips as a single undoable edit.
+    SetClipVariation {
+        clip_ids: Vec<String>,
+        variation: ClipVisualVariation,
         enabled: bool,
     },
     RemoveClipEffect {
@@ -697,6 +704,21 @@ impl Composition {
                     .into(),
             );
         }
+        if let TimelineEdit::SetClipVariation { clip_ids, .. } = edit {
+            if clip_ids.is_empty() {
+                return Err("Sélectionne au moins un clip vidéo pour appliquer une variation.".into());
+            }
+            let mut seen = HashSet::with_capacity(clip_ids.len());
+            for clip_id in clip_ids {
+                if !seen.insert(clip_id.as_str()) {
+                    return Err("La sélection contient plusieurs fois le même clip vidéo.".into());
+                }
+                if !self.video_clips.iter().any(|clip| clip.clip_id == *clip_id) {
+                    return Err("Les variations du rush doivent cibler uniquement des clips vidéo présents.".into());
+                }
+                ensure_clip_track_unlocked(self, clip_id)?;
+            }
+        }
         let clip_id = match edit {
             TimelineEdit::Split { clip_id, .. }
             | TimelineEdit::Trim { clip_id, .. }
@@ -770,6 +792,7 @@ impl Composition {
                 | TimelineEdit::SetClipEffectIntensity { .. }
                 | TimelineEdit::SetClipEffectEnabled { .. }
                 | TimelineEdit::RemoveClipEffect { .. }
+                | TimelineEdit::SetClipVariation { .. }
         );
         let linked_clip_ids = self
             .text_audio
@@ -965,6 +988,16 @@ impl Composition {
                         candidate.clip_effects.remove(clip_id);
                     }
                     Some(clip_id.clone())
+                }
+                TimelineEdit::SetClipVariation {
+                    clip_ids,
+                    variation,
+                    enabled,
+                } => {
+                    for clip_id in clip_ids {
+                        candidate.set_clip_variation(clip_id, *variation, *enabled)?;
+                    }
+                    None
                 }
                 TimelineEdit::RemoveRanges { clip_id, ranges } => {
                     remove_ranges_with_ripple(&mut candidate, clip_id, ranges)?;
@@ -2190,6 +2223,9 @@ fn prune_video_playback_rates(composition: &mut Composition) {
     composition
         .source_audio_muted_clip_ids
         .retain(|clip_id| clip_ids.contains(clip_id));
+    composition
+        .clip_visual_variations
+        .retain(|clip_id, _| clip_ids.contains(clip_id));
     let visual_clip_ids = composition
         .video_clips
         .iter()
@@ -2680,6 +2716,11 @@ fn copy_visual_framing(composition: &mut Composition, source_id: &str, target_id
     let fit_mode = composition.media_fit_mode(source_id);
     let background_mode = composition.canvas_background_mode(source_id);
     let background_color = composition.canvas_background_color(source_id).to_owned();
+    if let Some(variations) = composition.clip_visual_variations.get(source_id).copied() {
+        composition
+            .clip_visual_variations
+            .insert(target_id.to_owned(), variations);
+    }
     if fit_mode != MediaFitMode::Contain {
         let _ = composition.set_media_fit_mode(target_id, fit_mode);
     }

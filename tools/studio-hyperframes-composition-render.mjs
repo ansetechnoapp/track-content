@@ -26,6 +26,7 @@ import { renderOutputDimensions, validateRenderSourceDimensions, validateRendere
 import { validateRenderedDuration } from "./render-duration.mjs";
 import { makeSceneHtml as makeHyperFramesSceneHtml } from "./studio-hyperframes-scene.mjs";
 import { buildAudioMixPlan } from "./studio-hyperframes-audio.mjs";
+import { summarizeAppliedVideoVariations } from "./studio-video-variations.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const EXPECTED_HYPERFRAMES_VERSION = "0.8.41";
@@ -279,6 +280,10 @@ function validateUnsupportedFeatures(composition) {
   validateVideoFitModes(composition.video_fit_modes, composition.video_clips);
   validateVisualFraming(composition);
   validateClipEffects(composition.clip_effects, composition.video_clips, composition.image_clips);
+  composition.clip_visual_variations = validateClipVisualVariations(
+    composition.clip_visual_variations,
+    composition.video_clips,
+  );
   if (composition.image_clips.length + composition.video_clips.length
     + composition.text_clips.length + composition.quiz_clips.length + composition.audio_clips.length > 10_000) {
     fail("La composition dépasse la limite de 10 000 clips.");
@@ -337,6 +342,22 @@ function validateClipEffects(rawEffects, videoClips, imageClips) {
     }
   }
   return effectsByClip;
+}
+
+export function validateClipVisualVariations(rawVariations, videoClips) {
+  const variationsByClip = rawVariations === undefined ? {} : rawVariations;
+  if (variationsByClip === null || typeof variationsByClip !== "object" || Array.isArray(variationsByClip)) {
+    fail("Les variations des clips vidéo du manifeste sont invalides.");
+  }
+  const videoClipIds = new Set(videoClips.map((clip) => String(clip?.clip_id || "")));
+  const keys = ["flip_horizontal", "reframe_crop", "slow_zoom", "subtle_look"];
+  for (const [clipId, variation] of Object.entries(variationsByClip)) {
+    if (!videoClipIds.has(clipId) || !variation || typeof variation !== "object" || Array.isArray(variation)
+      || keys.some((key) => variation[key] !== undefined && typeof variation[key] !== "boolean")) {
+      fail("Une variation vidéo est invalide ou pointe vers un clip absent.");
+    }
+  }
+  return variationsByClip;
 }
 
 function calcFrameRange(durationUs, fpsNum, fpsDen, preview) {
@@ -701,6 +722,7 @@ async function prepare(args, desktop) {
       fitMode: (composition.video_fit_modes?.[clipId] || composition.visual_fit_modes?.[clipId]) === "cover" ? "cover" : "contain",
       canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
       canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
+      visualVariations: composition.clip_visual_variations?.[clipId] || {},
     });
     const mutedClipIds = new Set(composition.source_audio_muted_clip_ids || []);
     if (!mutedClipIds.has(clipId)) await addAudioSource(clip, "video", track, "video");
@@ -1324,6 +1346,7 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
     compositionRevision: Number(prepared.composition.revision),
     compositionName: String(prepared.composition.name || ""),
     manifestSha256: prepared.manifestSha256,
+    videoClipVariations: summarizeAppliedVideoVariations(prepared.composition),
     sourceAssets: prepared.usedAssetIds.map((assetId) => {
       const asset = prepared.assets.get(assetId);
       return { assetId, name: String(asset.name || ""), sha256: asset.sha256, sizeBytes: asset.sizeBytes };
@@ -1393,7 +1416,7 @@ async function muxAndVerify(prepared, runtime, runtimeVersions, signal, ownedFil
     completedAt: new Date().toISOString(),
     status: "completed",
     supportedFeatures: [
-      "schema 8 to 11", "images", "video clips at native speed", "per-clip video effects", "text", "text treatments", "text decorations",
+      "schema 8 to 11", "images", "video clips at native speed", "per-clip video effects", "per-video-clip variations and source-audio muting", "text", "text treatments", "text decorations",
       "motion elements", "composition keyframes", "audio clips", "audio gain and fades", "audio envelopes",
       "audio ducking", "token timing", "visible and muted tracks", "preview frame extraction",
     ],

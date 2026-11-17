@@ -13,6 +13,7 @@ import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-run
 import { desktopCanvasRenderMode } from "./canvas-desktop-browser.mjs";
 import { renderCompositionFramesInDesktopCef } from "./studio-composition-render-browser.mjs";
 import { writeCanvasRendererDiagnostic } from "./canvas-desktop-browser.mjs";
+import { summarizeAppliedVideoVariations } from "./studio-video-variations.mjs";
 
 const MAX_FRAMES = 216_000;
 const MAX_RENDER_SECONDS = 3_600;
@@ -1023,6 +1024,7 @@ async function muxAndVerify(prepared, audioTracks, runtime, signal, rendererRece
     compositionRevision: composition.revision,
     compositionName: composition.name,
     manifestSha256: paths.manifestSha256,
+    videoClipVariations: summarizeAppliedVideoVariations(composition),
     sourceAssets: [...prepared.assets.values()].map((asset) => ({
       assetId: asset.asset_id,
       name: asset.name,

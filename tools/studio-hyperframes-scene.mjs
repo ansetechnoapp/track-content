@@ -331,6 +331,8 @@ export function makeSceneHtml(prepared, assetUrl) {
     const timelineId = layer.kind === "video" ? layer.clipId + "-motion-wrapper" : layer.clipId;
     const base = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1 };
     const filter = cssFilterForEffects(layer.effects);
+    const videoLook = layer.visualVariations?.subtle_look ? "saturate(1.02) contrast(1.04)" : "";
+    const videoFilter = [filter, videoLook].filter(Boolean).join(" ");
     if (layer.kind === "video") base.transform = "";
     if (layer.kind === "quiz") {
       const quizFitMode = layer.canvasBackgroundMode === "blur" ? "contain" : layer.fitMode;
@@ -400,7 +402,7 @@ export function makeSceneHtml(prepared, assetUrl) {
         + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-media-start=\"" + mediaStart
         + "\" data-volume=\"0\" src=\"" + escapeHtml(assetUrl(layer.assetId))
         + "\" muted playsinline style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:" + fitMode
-        + (filter ? ";filter:" + filter : "") + "\"></video></div>";
+        + (videoFilter ? ";filter:" + videoFilter : "") + "\"></video></div>";
     } else if (layer.kind === "text") {
       const tokenCount = String(layer.text).match(/\S+/gu)?.length || 0;
       const tokens = (layer.tokens || []).slice(0, tokenCount);
@@ -453,6 +455,9 @@ export function makeSceneHtml(prepared, assetUrl) {
       start: timing.start,
       fps: prepared.fps,
       frameOffset,
+      clipDurationSeconds: (layer.endUs - layer.startUs) / 1_000_000,
+      clipProgressStart: (renderStartUs - layer.startUs) / 1_000_000,
+      visualVariations: layer.kind === "video" ? (layer.visualVariations || {}) : null,
       keys: collectKeys(layer, prepared.fps),
       base,
       quiz,
@@ -477,7 +482,7 @@ export function makeSceneHtml(prepared, assetUrl) {
     + "root.querySelectorAll('[data-qvh-choice]').forEach((card,index)=>{const delay=index*.1,local=quizClamp((options-delay)/Math.max(.01,1-delay)),correct=index===q.correctIndex,revealed=reveal>.1,wrong=revealed&&!correct;let transform;if(q.variant==='scanner-reveal')transform='translateX('+((1-local)*42)+'px)';else if(q.variant==='score-punch')transform='translateY('+((1-local)*30)+'px) scale('+(0.96+local*.04)+')';else transform='translateY('+((1-local)*26)+'px) scale('+(0.96+local*.04)+')';card.style.opacity=String((wrong?.52:1)*local);card.style.transform=transform;card.style.borderColor=correct&&revealed?'#48d597':wrong?'#ff6f6866':'#f7fbff25';card.style.background=correct&&revealed?'#48d5971c':wrong?'#ff6f680a':'#101d2f';const letter=card.querySelector('.qvh-choice-letter'),check=card.querySelector('.qvh-choice-check');letter.style.background=correct&&revealed?'#48d597':wrong?'#ff6f6888':'#14263a';letter.style.color=correct&&revealed?'#08111f':'#f7fbff';check.textContent=correct&&revealed?'✓':'';});"
     + "wait.style.display=revealShown?'none':'flex';answer.style.display=revealShown?'block':'none';wait.style.opacity=String(bottomVisible*(revealShown?0:1));wait.style.transform='translateY('+((1-bottomVisible)*24)+'px)';answer.style.opacity=String(bottomVisible*(revealShown?Math.max(reveal,explanationIn):0));answer.style.transform='translateY('+((1-bottomVisible)*24)+'px)';explanation.style.transform='scale('+(0.97+answerSpring*.03)+')';cta.style.opacity=String(Math.max(ctaIn,reveal));progress.style.width=(frame/Math.max(1,t.frameCount-1)*100)+'%';grid.style.transform='translate('+((1-intro)*12)+'px,'+((1-intro)*-12)+'px)';}"
     + "function apply(v){current=Math.max(0,Math.min(c.duration,Number(v)||0));for(const x of c.layers){const n=nodes.get(x.id);if(!n)continue;const frame=Math.max(0,(current-x.start)*x.fps+x.frameOffset);"
-    + "const k=x.keys||{},b=x.base;const px=value(k.position_x,frame,b.x||0),py=value(k.position_y,frame,b.y||0);const sx=value(k.scale_x,frame,b.scaleX||1),sy=value(k.scale_y,frame,b.scaleY||1);"
+    + "const k=x.keys||{},b=x.base,v=x.visualVariations||{},progress=x.clipDurationSeconds>0?Math.min(1,Math.max(0,(x.clipProgressStart+current-x.start)/x.clipDurationSeconds)):0,variationScale=(v.reframe_crop?1.04:1)*(v.slow_zoom?1+.05*progress:1);const px=value(k.position_x,frame,b.x||0),py=value(k.position_y,frame,b.y||0);const sx=value(k.scale_x,frame,b.scaleX||1)*variationScale*(v.flip_horizontal?-1:1),sy=value(k.scale_y,frame,b.scaleY||1)*variationScale;"
     + "const r=value(k.rotation_degrees,frame,b.rotation||0),o=value(k.opacity,frame,b.opacity===undefined?1:b.opacity);"
     + "const anchor=b.transform===undefined?'translate(-50%,-50%)':(b.transform||'');if(k.opacity)n.style.opacity=String(Math.max(0,Math.min(1,o)));"
     + "n.style.transform=(anchor?anchor+' ':'')+'translate('+px+'px,'+py+'px) scale('+sx+','+sy+') rotate('+r+'deg)';if(x.quiz)updateQuiz(n,x.quiz,current-x.start+x.frameOffset/x.fps);"
