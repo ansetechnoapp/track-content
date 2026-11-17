@@ -154,6 +154,27 @@ Si une route échoue, conserver la cause et changer uniquement cette route : fet
 8. Montrer les fichiers obtenus avec des lecteurs/aperçus, sources et téléchargements. Ne pas terminer par une liste de blocages ou de simples liens de recherche.
 9. Pour une production, ranger les médias dans le dossier canonique existant, documenter l’usage précis et revoir les raccords dans CapCut. Les tests système peuvent rester dans work/media-research-tests; ils ne créent pas de nouvelle identité de production.
 
+## Exigences éditoriales : diversité, correspondance sémantique et anti-répétition
+
+Le B-roll et les médias de recherche ne doivent jamais être traités comme un simple « papier peint » visant à combler mécaniquement des secondes sur une timeline. Pour tout projet, l'agent doit respecter les obligations suivantes :
+
+1. **Interdiction formelle du « papier peint » et plafond de réutilisation :**
+   - **Règle anti-boucle :** Il est strictement interdit de réutiliser un même média (photo ou vidéo) plus de **2 fois** dans l'ensemble d'une vidéo, et jamais consécutivement ni dans le même chapitre/acte.
+   - **Plafond d'exposition d'une image fixe :** Une image fixe animée par un zoom ou un panoramique lent (effet Ken Burns) ne peut pas excéder **4 à 6 secondes consécutives** sans coupe, schéma, titrage actif ou action graphique. L'effet Ken Burns ne transforme pas une photographie en plan vidéo.
+   - **Diversité minimale obligatoire :** Dans tout format narratif, documentaire ou dynamique, respecter un ratio plancher de **4 à 8 actifs visuels distincts par minute de narration** (soit, pour un format long de 15 minutes, un minimum absolu de 40 à 60 sources différentes, et non une poignée de photos recyclées en boucle).
+
+2. **Correspondance sémantique stricte (Image ↔ Beat narratif) :**
+   - Les requêtes de recherche doivent cibler les **actions concrètes, objets, faits techniques et métaphores directes** du beat en cours (ex. balistique, microscope, scellé judiciaire, dossier d'archives, gyrophare d'urgence, route précise), et non des catégories génériques vagues (« mountain », « forest »).
+   - Il est formellement interdit d'illustrer un fait technique, dramatique ou procédural par un paysage générique passif sous prétexte d'ancrage régional.
+
+3. **Respect obligatoire de la stratégie multi-matières (Approche hybride) :**
+   - Si le plan de production ([`plan.md`](./03-video-capcut-medias.md)) prévoit une approche hybride (ex. B-roll + Motion Design / infographies + illustrations Google Flow) : l'agent ne peut pas abandonner les volets les plus exigeants pour ne livrer que du stock B-roll.
+   - Les plages destinées aux fiches d'indices, frises chronologiques, cartes ou visuels Flow doivent être traitées comme telles ou réservées dans la partition; elles ne sont pas écrasées sous du B-roll de remplacement.
+
+4. **Table de justification éditoriale avant injection :**
+   - Avant de placer des médias sur la timeline de la composition ou dans le document Visuels, l'agent consigne une table de sélection vérifiée : `Timecode` | `Extrait narration` | `Actif proposé (titre, fournisseur, ID)` | `Type (B-roll, Motion, Flow, archive)` | `Justification de pertinence sémantique`.
+   - L'arrêt à la première approximation fonctionnelle (ex. télécharger 5 images génériques pour meubler 15 minutes) constitue un échec de réalisation.
+
 ## Livraison des propositions visuelles dans le Studio
 
 Quand une tâche d’Agent demande des médias liés à des passages de script et à des timecodes, **Studio de montage → Visuels** est la surface de livraison. Le document Visuels garde les candidats, leur provenance, leur justification, les durées suggérées, les liens aux passages et leurs placements proposés; le chat ne devient pas une seconde galerie.
