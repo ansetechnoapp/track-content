@@ -56,14 +56,20 @@ fn read_project_catalog() -> Result<ProjectCatalogSnapshot, String> {
         .chain(archived_registry_projects.iter())
         .cloned()
         .collect::<Vec<_>>();
-    let rows = crate::project_registry_sync::read_canonical_projects(&cached)?;
-    let (archived_registry_projects, registry_projects) =
-        rows.into_iter().partition(|row| row.archived);
+    let (archived_registry_projects, registry_projects, registry_refresh_error) =
+        match crate::project_registry_sync::read_canonical_projects(&cached) {
+            Ok(rows) => {
+                let (archived, active) = rows.into_iter().partition(|row| row.archived);
+                (archived, active, None)
+            }
+            Err(error) => (archived_registry_projects, registry_projects, Some(error)),
+        };
     Ok(ProjectCatalogSnapshot {
         projects,
         archived_projects,
         registry_projects,
         archived_registry_projects,
+        registry_refresh_error,
     })
 }
 
@@ -109,6 +115,10 @@ impl TrackContentApp {
         self.project_catalog.archived_projects = snapshot.archived_projects;
         self.project_catalog.registry_projects = snapshot.registry_projects;
         self.project_catalog.archived_registry_projects = snapshot.archived_registry_projects;
+        if let Some(error) = snapshot.registry_refresh_error {
+            self.fail_project_catalog_refresh(error);
+            return;
+        }
         self.project_catalog.registry_refresh_error = None;
         self.project_catalog.registry_refresh_retry_at = None;
         if !self.shell.project_id.is_empty()

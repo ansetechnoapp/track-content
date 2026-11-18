@@ -132,7 +132,7 @@ test("le service d'export et la UI respectent le contrat : verrou, snapshots, m√
   assert.match(api, /createVectorizeSourceFromCapcut/);
   const capcutRoute = await read("app/api/vectorize/source-capcut/route.ts");
   assert.match(capcutRoute, /getStudioContentProject/);
-  assert.match(capcutRoute, /127\.0\.0\.1:8789/);
+  assert.match(capcutRoute, /LOCAL_CAPCUT_URL|127\.0\.0\.1:8789/);
   assert.match(capcutRoute, /X-Track-Owner/);
 });
 

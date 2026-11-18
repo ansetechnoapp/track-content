@@ -285,7 +285,6 @@ test("a tools run created during a failed local read survives the owner's retry"
       customProductionTypes: [],
       capcutTemplates: [],
       frameAnimationTemplates: [],
-      compilationTemplates: [],
       preferencesByKey: {},
       ownerKey,
       ownerGeneration: 0,

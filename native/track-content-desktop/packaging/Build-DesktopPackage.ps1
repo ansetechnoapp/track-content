@@ -274,7 +274,6 @@ try {
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage 'models/models-provenance.json') -Encoding UTF8
     $runtimeValidationTests = @(
         'tests/capcut-comparison-append-integration.test.mjs',
-        'tests/capcut-compilation-native-runner.test.mjs',
         'tests/studio-broll-assemble.test.mjs',
         'tests/capcut-caption-native-runner.test.mjs',
         'tests/native-tts-runner.test.mjs',
@@ -464,8 +463,6 @@ try {
         'tools/capcut-caption-conversion-service.mjs',
         'tools/capcut-caption-native-runner.mjs',
         'tools/capcut-voice-sync-native-service.mjs',
-        'tools/capcut-compilation-service.mjs',
-        'tools/capcut-compilation-native-runner.mjs',
         'tools/studio-broll-assemble.mjs',
         'tools/capcut-frame-animation-service.mjs',
         'tools/capcut-frame-animation-native-runner.mjs',

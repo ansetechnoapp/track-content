@@ -21,7 +21,6 @@ const LABELS: Record<ToolRun["toolId"], string> = {
   reuse: "Réutilisation",
   motion: "Motion",
   "quiz-video": "Quiz vidéo",
-  compilation: "Compilation",
   "frame-animation": "Animation captures",
   "visual-variation": "Variations visuelles",
   hyperframes: "HyperFrames",

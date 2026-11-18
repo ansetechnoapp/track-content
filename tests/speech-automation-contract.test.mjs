@@ -216,7 +216,7 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(server, /polishVoice\(webRequest\)/);
   assert.match(server, /voice-propre\.wav/);
   assert.match(server, /generateTts\(webRequest\)/);
-  const ttsCatalog = await readFile(new URL("../tools/tts-voice-catalog.mjs", import.meta.url), "utf8");
+  const ttsCatalog = await readFile(new URL("../tools/tts-voice-catalog.json", import.meta.url), "utf8");
   assert.match(server, /from "\.\/tts-voice-catalog\.mjs"/);
   assert.match(ttsCatalog, /fr-FR-RemyMultilingualNeural/);
   assert.match(ttsCatalog, /fr-FR-VivienneMultilingualNeural/);

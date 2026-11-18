@@ -16,15 +16,17 @@ test("le parcours voix web ne propose que l’import et la source Audacity", asy
 });
 
 test("les scripts vocaux suivent le port configuré de l’application Desktop", async () => {
-  const [manager, auditions, reviewStatus, services] = await Promise.all([
+  const [manager, auditions, reviewStatus, services, localUrls] = await Promise.all([
     readFile(new URL("../tools/agent-script-manager.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/generate-voice-auditions.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/voice-review-status.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/project-services.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/local-service-urls.mjs", import.meta.url), "utf8"),
   ]);
 
+  assert.match(localUrls, /process\.env\.TRACK_APP_PORT \|\| "3100"/);
   for (const source of [manager, auditions, reviewStatus, services]) {
-    assert.match(source, /process\.env\.TRACK_APP_PORT \|\| "3100"/);
+    assert.match(source, /process\.env\.TRACK_APP_PORT \|\| "3100"|localAppUrl/);
     assert.doesNotMatch(source, /http:\/\/127\.0\.0\.1:3100\/api\/desktop\/session/);
   }
 });

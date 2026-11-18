@@ -69,10 +69,6 @@ impl TrackContentApp {
             self.vectorize_module_screen(ui);
             return;
         }
-        if self.shell.selected_tool_id == "compilation" {
-            self.compilation_module_screen(ui);
-            return;
-        }
         if self.shell.selected_tool_id == "dossiers" {
             self.dossiers_module_screen(ui);
             self.render_module_action_shortcuts(ui, "dossiers");

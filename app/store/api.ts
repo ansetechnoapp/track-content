@@ -17,7 +17,6 @@ import type { ContentProductionProject } from "../domain/content-production";
 import type { MediaOriginSummary, MediaProjectionRow } from "../domain/content-media";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
 import type { QuizVideoDraft, QuizVideoTemplate } from "../domain/quiz-video";
-import type { CompilationTemplate } from "../domain/compilation";
 import type { TemplateVideoDraft } from "../domain/motion-template-catalog";
 import type {
   AudacityCapcutApplyResult,
@@ -231,16 +230,6 @@ export const appApi = createApi({
       query: (draftId) => ({ url: `api/capcut/frame-animation/projects/${encodeURIComponent(draftId)}`, cache: "no-store" }),
       transformResponse: (payload: { report: FrameAnimationProjectReport }) => payload.report,
       providesTags: (_result, _error, draftId) => [{ type: "CapCutProjects", id: draftId }],
-    }),
-    createCompilationJob: builder.mutation<CompilationJob, CompilationJobRequest>({
-      query: (body) => ({ url: "api/capcut/compilation/jobs", method: "POST", body, headers: { "Content-Type": "application/json" } }),
-      transformResponse: (payload: { job: CompilationJob }) => payload.job,
-      invalidatesTags: (_result, _error, arg) => [{ type: "ToolsArtifacts", id: `LIST:${arg.projectId}` }],
-    }),
-    compilationJob: builder.query<CompilationJob, string>({
-      query: (jobId) => ({ url: `api/capcut/compilation/jobs/${encodeURIComponent(jobId)}`, cache: "no-store" }),
-      transformResponse: (payload: { job: CompilationJob }) => payload.job,
-      providesTags: (_result, _error, jobId) => [{ type: "ToolsArtifacts", id: `compilation:${jobId}` }],
     }),
     capcutVisualVariationProject: builder.query<VisualVariationProjectReport, { projectId: string; draftId: string; contentOrigin?: MediaOriginSummary; reusedMediaIds?: string[] }>({
       query: ({ projectId, draftId }) => ({ url: `api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
@@ -636,8 +625,6 @@ export const {
   useCapcutProjectsQuery,
   useCreateEmptyCapcutProjectMutation,
   useCapcutFrameAnimationProjectQuery,
-  useCreateCompilationJobMutation,
-  useCompilationJobQuery,
   useCreateHyperFramesRenderMutation,
   useCreateHyperFramesMotionRenderMutation,
   useHyperFramesRenderQuery,
@@ -704,43 +691,6 @@ export type EmptyCapcutProject = {
   launched: boolean;
   executable: string;
   rootMetadataBackup?: string;
-};
-
-export type CompilationSegment = {
-  mediaId: string;
-  sourceName: string;
-  sourceStart: number;
-  sourceDuration: number;
-  targetStart: number;
-  targetDuration: number;
-};
-
-export type CompilationJobRequest = {
-  projectId: string;
-  draftId: string;
-  mediaIds: string[];
-  duration: number;
-  outputTitle?: string;
-  template: CompilationTemplate;
-};
-
-export type CompilationJob = {
-  jobId: string;
-  projectId: string;
-  draftId: string;
-  status: "queued" | "running" | "completed" | "failed";
-  phase: string;
-  progress: number;
-  duration: number;
-  template: CompilationTemplate;
-  mediaIds: string[];
-  segments: CompilationSegment[];
-  outputTitle: string;
-  fileName: string;
-  copy: { draftId: string; name: string; projectPath: string } | null;
-  error: string;
-  createdAt: string;
-  completedAt: string | null;
 };
 
 export type HyperFramesRender = {

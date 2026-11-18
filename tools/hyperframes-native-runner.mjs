@@ -86,7 +86,7 @@ export function resolveRuntime({
 export function resolveDesktopDataRoot(env = process.env) {
   let expected;
   try {
-    const userProfile = env.USERPROFILE || env.HOME || os.homedir();
+    const userProfile = env.USERPROFILE || env.HOME || (env === process.env ? os.homedir() : "");
     const primary = path.resolve(desktopDataRoot({ USERPROFILE: userProfile }));
     const configured = String(env.TRACK_CONTENT_DESKTOP_DATA_DIR || "").trim();
     expected = primary;

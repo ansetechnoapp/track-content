@@ -37,5 +37,5 @@ test("Motion browser media calls use the same-origin proxy while HyperFrames kee
   assert.match(workspace, /fetch\(`\$\{MEDIA_BASE_URL\}\/\$\{encodeURIComponent\(slot\.mediaId\)\}.*method: "DELETE"/);
   assert.doesNotMatch(workspace, /http:\/\/127\.0\.0\.1:8788\/api\/motion\/media/);
   assert.match(markup, /new URL\(mediaBaseUrl, baseUrl\)/);
-  assert.match(renderRoute, /const MEDIA_BASE_URL = "http:\/\/127\.0\.0\.1:8788\/api\/motion\/media"/);
+  assert.match(renderRoute, /const MEDIA_BASE_URL = (?:localServiceUrl\("video", "\/api\/motion\/media"\)|"http:\/\/127\.0\.0\.1:8788\/api\/motion\/media")/);
 });

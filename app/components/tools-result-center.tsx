@@ -19,7 +19,6 @@ const ARTIFACT_LABELS: Record<ToolArtifact["toolId"], string> = {
   reuse: "Réutilisation",
   motion: "Motion",
   "quiz-video": "Quiz vidéo",
-  compilation: "Compilation",
   "frame-animation": "Animation captures",
   "visual-variation": "Variations visuelles",
   hyperframes: "HyperFrames",

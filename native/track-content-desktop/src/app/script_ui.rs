@@ -548,44 +548,6 @@ impl TrackContentApp {
             }
         }
         if matches!(command, "plan" | "approve" | "run")
-            && payload
-                .get("script_id")
-                .and_then(Value::as_str)
-                .is_some_and(|script_id| script_id.starts_with("capcut.compilation-"))
-        {
-            let requested_project = payload
-                .pointer("/inputs/projectId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let requested_draft = payload
-                .pointer("/inputs/draftId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let requested_title = payload
-                .pointer("/inputs/projectTitle")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let linked_project = self
-                .project_catalog
-                .projects
-                .iter()
-                .find(|project| project.project_id == self.shell.project_id);
-            let valid = requested_project == self.shell.project_id
-                && linked_project.is_some_and(|project| {
-                    project.capcut_title.as_deref() == Some(project.title.as_str())
-                        && project.title == requested_title
-                        && project.draft_id.as_deref() == Some(requested_draft)
-                        && !requested_draft.is_empty()
-                });
-            if !valid {
-                if command == "approve" {
-                    self.clear_pending_script_approval();
-                }
-                self.compilation.error = Some("Action bloquée : sélectionne le projectId natif actif et son draftId lié exact avec les titres Studio/CapCut identiques.".to_owned());
-                return false;
-            }
-        }
-        if matches!(command, "plan" | "approve" | "run")
             && matches!(
                 payload.get("script_id").and_then(Value::as_str),
                 Some("video.dynamic-text-preflight" | "video.dynamic-text-render")
@@ -1968,7 +1930,6 @@ impl TrackContentApp {
                     self.process_motion_template_script_result(result);
                     self.process_motion_sequence_script_result(result);
                     self.process_visual_variation_script_result(result);
-                    self.process_compilation_script_result(result);
                     self.process_frame_animation_script_result(result);
                     self.process_voice_tts_script_result(result);
                     self.process_hyperframes_script_result(result);
@@ -1993,7 +1954,6 @@ impl TrackContentApp {
                         self.process_motion_template_script_result(result);
                         self.process_motion_sequence_script_result(result);
                         self.process_visual_variation_script_result(result);
-                        self.process_compilation_script_result(result);
                         self.process_frame_animation_script_result(result);
                         self.process_voice_tts_script_result(result);
                         self.process_hyperframes_script_result(result);
@@ -3514,8 +3474,6 @@ impl TrackContentApp {
                     .and_then(Value::as_str)
                     .is_some_and(|status| matches!(status, "queued" | "running"))
         });
-        let compilation_preflight_valid =
-            script_id != "capcut.compilation-run" || self.compilation_preflight_matches_current();
         let speech_preflight_valid =
             script_id != "speech.analyze" || self.speech_analysis_preflight_matches();
         let vectorize_context_valid = if module_id != "vectorize" {
@@ -3634,7 +3592,6 @@ impl TrackContentApp {
             }
             let can_run = !active
                 && plan_matches_inputs
-                && compilation_preflight_valid
                 && speech_preflight_valid
                 && vectorize_context_valid
                 && vectorize_preflight_valid
@@ -3665,9 +3622,6 @@ impl TrackContentApp {
         });
         if self.scripts.plan.is_some() && !plan_matches_inputs {
             ui.colored_label(crate::ui_theme::warning(ui), "Les paramètres ont changé depuis le précontrôle. Valide-les à nouveau avant de démarrer.");
-        }
-        if !compilation_preflight_valid {
-            ui.colored_label(crate::ui_theme::warning(ui), "Le contrôle Compilation réel doit être prêt et correspondre aux réglages actuels avant le lancement.");
         }
         if !speech_preflight_valid {
             ui.colored_label(crate::ui_theme::warning(ui), "Le précontrôle moteur/source/espace doit être prêt et correspondre à la vidéo et aux réglages avant le lancement.");

@@ -10,9 +10,8 @@ import { motionReset, motionSnapshotChanged, motionSnapshotHydrateRequested, mot
 import { dynamicTextReducer, dynamicTextReset, dynamicTextSnapshotChanged, dynamicTextSnapshotHydrateRequested, dynamicTextSnapshotHydrated, dynamicTextSnapshotLoaded, dynamicTextStorageKey } from "./dynamic-text-slice";
 import { quizVideoReducer, quizVideoReset, quizVideoSnapshotChanged, quizVideoSnapshotHydrateRequested, quizVideoSnapshotHydrated, quizVideoSnapshotLoaded, quizVideoStorageKey } from "./quiz-slice";
 import type { QuizVideoProjectSnapshot } from "./quiz-slice";
-import { capcutTemplatesChanged, compilationTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
+import { capcutTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
 import type { FrameAnimationTemplate } from "../domain/frame-animation";
-import type { CompilationTemplate } from "../domain/compilation";
 import { mediaAssetRemoved, mediaAssetUpserted, parseToolsSnapshot, toolRunInterruptionAcknowledged, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested, toolsStorageKey, toolsStorageReadConfirmed } from "./tools-slice";
 import type { MediaAsset, ToolRun } from "../domain/tools-workspace";
 import { localPersistenceReducer, type LocalPersistenceRecord } from "./local-persistence-slice";
@@ -29,7 +28,6 @@ const CUSTOM_NICHES_KEY = "track-content-production-niches-v1";
 const CUSTOM_TYPES_KEY = "track-content-production-types-v1";
 const CUSTOM_TEMPLATES_KEY = "track-content-capcut-transition-templates";
 const FRAME_ANIMATION_TEMPLATES_KEY = "track-content-frame-animation-templates-v1";
-const COMPILATION_TEMPLATES_KEY = "track-content-compilation-templates-v1";
 
 persistenceMiddleware.startListening({
   actionCreator: themeHydrateRequested,
@@ -83,20 +81,6 @@ function readFrameAnimationTemplates(listenerApi: PersistenceListenerApi): Frame
   return value.filter((item): item is FrameAnimationTemplate => Boolean(item && typeof item === "object" && (item as { version?: unknown }).version === 1 && typeof (item as { id?: unknown }).id === "string" && typeof (item as { name?: unknown }).name === "string" && typeof (item as { layout?: unknown }).layout === "string" && typeof (item as { order?: unknown }).order === "string" && typeof (item as { motion?: unknown }).motion === "string" && typeof (item as { transition?: unknown }).transition === "string")).slice(0, 100);
 }
 
-function readCompilationTemplates(listenerApi: PersistenceListenerApi): CompilationTemplate[] {
-  const value = readLocalStorageValue<unknown>(COMPILATION_TEMPLATES_KEY, listenerApi);
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is CompilationTemplate => Boolean(
-    item && typeof item === "object"
-      && (item as { version?: unknown }).version === 1
-      && typeof (item as { id?: unknown }).id === "string"
-      && typeof (item as { name?: unknown }).name === "string"
-      && typeof (item as { clipSeconds?: unknown }).clipSeconds === "number"
-      && typeof (item as { rhythm?: unknown }).rhythm === "string"
-      && typeof (item as { transition?: unknown }).transition === "string",
-  )).slice(0, 20);
-}
-
 persistenceMiddleware.startListening({
   actionCreator: preferencesHydrateRequested,
   effect: async (_action, listenerApi) => {
@@ -105,7 +89,6 @@ persistenceMiddleware.startListening({
       customProductionTypes: readStringArray(CUSTOM_TYPES_KEY, listenerApi),
       capcutTemplates: readTemplates(listenerApi),
       frameAnimationTemplates: readFrameAnimationTemplates(listenerApi),
-      compilationTemplates: readCompilationTemplates(listenerApi),
     }));
   },
 });
@@ -119,12 +102,6 @@ persistenceMiddleware.startListening({
   actionCreator: frameAnimationTemplatesChanged,
   effect: async (action, listenerApi) => {
     writeLocalStorageValue(FRAME_ANIMATION_TEMPLATES_KEY, action.payload, listenerApi);
-  },
-});
-persistenceMiddleware.startListening({
-  actionCreator: compilationTemplatesChanged,
-  effect: async (action, listenerApi) => {
-    writeLocalStorageValue(COMPILATION_TEMPLATES_KEY, action.payload, listenerApi);
   },
 });
 persistenceMiddleware.startListening({

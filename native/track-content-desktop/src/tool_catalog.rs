@@ -533,41 +533,6 @@ pub const MODULES: &[ToolModule] = &[
         "Adaptateur natif partiel : inspection, sélection manuelle, précontrôle, quatre recettes de rendu et ajout transactionnel d’une piste miroir au draft exact allowlistés; pistes existantes et miroirs vérifiés, restauration à l’échec/reprise; smoke r20 du paquet vérifié sur fixture CapCut; watcher continu, comparaison/aperçu intégrés, essai sur copie réelle et parcours egui restent à valider"
     ),
     module!(
-        "compilation",
-        "Compilation rapide",
-        "Montage préparatoire",
-        "Assembler des plans selon un template et préparer un manifeste CapCut.",
-        "/tools?tool=compilation",
-        "app/components/capcut-compilation-builder.tsx",
-        true,
-        [
-            "Brouillon sélectionné",
-            "Médias ordonnés (tout sélectionner/vider)",
-            "Template intégré ou personnalisé enregistrable",
-            "Durée 15/30/45/60 secondes",
-            "Nom de la nouvelle piste CapCut"
-        ],
-        [
-            "Médias liés et durées lisibles",
-            "Template valide",
-            "Durée et projet de sortie cohérents"
-        ],
-        [
-            "Sélectionner/ordonner les plans",
-            "Choisir/éditer template",
-            "Lancer la compilation",
-            "Récupérer le résultat"
-        ],
-        [
-            "Manifeste de compilation",
-            "Aperçu/rapport",
-            "Artefact de résultat"
-        ],
-        ["Identifiant de job, erreurs et artefact consultables"],
-        "Générateur de manifeste CapCut",
-        "Adaptateur natif partiel : inspection et précontrôle exacts, modèle éditable, sélection et ordre des médias, durées 15/30/45/60, ajout transactionnel d’une nouvelle piste au draft exact, bail partagé, annulation, audit et reçus SQLite/Desktop via GUI/CLI; résultats limités au projectId actif et actions de consultation/copie/export partagées; scripts empaquetés sous empreinte et 5 tests passent depuis l’installation r20; flux GUI de rendu/append complet et validation visuelle restent à valider"
-    ),
-    module!(
         "hyperframes",
         "HyperFrames",
         "Animation",
@@ -977,11 +942,6 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "audacity.capcut-preflight",
             "audacity.capcut-apply",
         ],
-        "compilation" => &[
-            "capcut.compilation-inspect",
-            "capcut.compilation-preflight",
-            "capcut.compilation-run",
-        ],
         "speech" => &[
             "speech.sources",
             "speech.preview-frame",
@@ -1102,7 +1062,7 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
 pub fn execution_status(id: &str) -> &'static str {
     match id {
         "scripts" => "native_gui_cli_partial_isolated_install_validated",
-        "captures" | "dossiers" | "frame-animation" | "compilation" | "hyperframes" => {
+        "captures" | "dossiers" | "frame-animation" | "hyperframes" => {
             "native_adapter_partial"
         }
         "reuse" | "capcut" | "motion" => "native_adapter_partial",
@@ -1150,18 +1110,22 @@ mod tests {
     }
 
     #[test]
-    fn catalog_covers_all_seventeen_tools_and_reference_pages() {
+    fn catalog_covers_all_sixteen_tools_and_reference_pages() {
         assert_eq!(REFERENCE_PAGES.len(), 0);
-        assert_eq!(MODULES.len(), 17);
+        assert_eq!(MODULES.len(), 16);
         assert!(
             find_module("voice").is_none(),
             "l’ancien écran voix doit rester absent du catalogue natif"
+        );
+        assert!(
+            find_module("compilation").is_none(),
+            "l’écran Compilation rapide doit rester absent du catalogue natif"
         );
 
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
             ids.len(),
-            17,
+            16,
             "les identifiants de modules doivent être uniques"
         );
         for module in MODULES {
@@ -1248,9 +1212,6 @@ mod tests {
             "capcut.transitions-restore",
             "capcut.caption-conversion-preflight",
             "capcut.caption-conversion-apply",
-            "capcut.compilation-inspect",
-            "capcut.compilation-preflight",
-            "capcut.compilation-run",
             "audacity.health",
             "audacity.projects",
             "audacity.project-info",
@@ -1418,9 +1379,6 @@ mod tests {
         let motion_status = find_module("motion").unwrap().native_status;
         assert!(motion_status.contains("workspace HyperFrames à 123 templates"));
         assert!(motion_status.contains("MP4 consultables dans le lecteur partagé des artefacts"));
-        let compilation_status = find_module("compilation").unwrap().native_status;
-        assert!(compilation_status.contains("résultats limités au projectId actif"));
-        assert!(compilation_status.contains("actions de consultation/copie/export partagées"));
         assert_eq!(execution_status("speech"), "native_adapter_partial");
         assert_eq!(execution_status("audio"), "native_adapter_partial");
         let dynamic_text_status = find_module("dynamic-text").unwrap().native_status;

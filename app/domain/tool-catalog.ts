@@ -10,7 +10,6 @@ export const TOOL_IDS = [
   "quiz-video",
   "frame-animation",
   "visual-variation",
-  "compilation",
   "hyperframes",
   "vectorize",
   "scripts",

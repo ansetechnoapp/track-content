@@ -1,6 +1,5 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { FrameAnimationTemplate } from "../domain/frame-animation";
-import type { CompilationTemplate } from "../domain/compilation";
 
 export type CapCutTransitionTemplate = {
   id: string;
@@ -13,7 +12,6 @@ export type PreferencesState = {
   customProductionTypes: string[];
   capcutTemplates: CapCutTransitionTemplate[];
   frameAnimationTemplates: FrameAnimationTemplate[];
-  compilationTemplates: CompilationTemplate[];
 };
 
 const initialState: PreferencesState = {
@@ -21,7 +19,6 @@ const initialState: PreferencesState = {
   customProductionTypes: [],
   capcutTemplates: [],
   frameAnimationTemplates: [],
-  compilationTemplates: [],
 };
 
 const preferencesSlice = createSlice({
@@ -34,7 +31,6 @@ const preferencesSlice = createSlice({
       if (Array.isArray(action.payload.customProductionTypes)) state.customProductionTypes = action.payload.customProductionTypes;
       if (Array.isArray(action.payload.capcutTemplates)) state.capcutTemplates = action.payload.capcutTemplates;
       if (Array.isArray(action.payload.frameAnimationTemplates)) state.frameAnimationTemplates = action.payload.frameAnimationTemplates;
-      if (Array.isArray(action.payload.compilationTemplates)) state.compilationTemplates = action.payload.compilationTemplates;
     },
     productionLibrariesChanged(state, action: PayloadAction<{ kind: "niches" | "types"; values: string[] }>) {
       if (action.payload.kind === "niches") state.customProductionNiches = action.payload.values;
@@ -46,9 +42,6 @@ const preferencesSlice = createSlice({
     frameAnimationTemplatesChanged(state, action: PayloadAction<FrameAnimationTemplate[]>) {
       state.frameAnimationTemplates = action.payload;
     },
-    compilationTemplatesChanged(state, action: PayloadAction<CompilationTemplate[]>) {
-      state.compilationTemplates = action.payload;
-    },
   },
 });
 
@@ -58,6 +51,5 @@ export const {
   productionLibrariesChanged,
   capcutTemplatesChanged,
   frameAnimationTemplatesChanged,
-  compilationTemplatesChanged,
 } = preferencesSlice.actions;
 export const preferencesReducer = preferencesSlice.reducer;

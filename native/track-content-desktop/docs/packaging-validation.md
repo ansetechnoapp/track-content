@@ -1,5 +1,7 @@
 # Validation du paquet Windows Desktop 0.1.0
 
+**Mise à jour du 18 novembre 2026 :** les runners et tests Compilation cités dans les validations r40/r39 ci-dessous appartiennent à ces paquets historiques. Le code et les fichiers de paquet courants ont été retirés avec l’écran **Compilation rapide**.
+
 Validations Release réalisées les 1, 2 et 3 octobre 2026. r40 est le snapshot assemblé le plus récent; r39 reste installé dans le profil utilisateur. `/tools` reste la surface active pendant que la parité métier se complète.
 
 ## Snapshot r40 — Sites et médias intégrés

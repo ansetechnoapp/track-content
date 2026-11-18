@@ -210,20 +210,6 @@ Le précontrôle refuse les chemins de manifeste hors du dossier d’artefacts d
 
 Les captures, rendus MP4 et rapports sont placés sous `%LOCALAPPDATA%\TrackContent\Desktop`, inscrits comme artefacts avec empreinte SHA-256 et consultables dans la GUI. Le précontrôle d’insertion mesure le brouillon source et les MP4 à copier puis compare l’espace requis au volume CapCut. Capture, rendu et insertion demandent une confirmation récente dans Desktop. L’insertion exige CapCut fermé, crée une copie du brouillon lié et vérifie que la source reste intacte et que ses miroirs sont cohérents. Les contrôles automatisés du contrat et des paramètres ne remplacent pas encore un essai sur copie réelle, le contrôle de reprise après redémarrage ni l’installateur final.
 
-## Compilation rapide dans Track Content Desktop
-
-Le module **Compilation rapide** inspecte uniquement le `draftId` déjà lié au `projectId` natif et exige l’égalité exacte des titres Studio/CapCut. L’interface permet de choisir et réordonner les vidéos lisibles, de modifier le nom, le rythme, la durée de plan et le style de transition du template, d’enregistrer un template personnalisé, puis de demander une durée totale de 15, 30, 45 ou 60 secondes.
-
-Les trois commandes du registre partagé sont `capcut.compilation-inspect`, `capcut.compilation-preflight` et `capcut.compilation-run`. Le précontrôle vérifie CapCut fermé, les portions visibles, la destination de copie, l’espace des volumes Desktop/CapCut et l’admission RAM/CPU/verrou. La création exige une confirmation GUI et utilise le même bail `capcut-write` que les autres opérations natives. Elle écrit une nouvelle piste **après** les pistes existantes d’une copie CapCut, puis compare les pistes source, l’empreinte de la timeline d’origine et les miroirs de la copie. Un reçu JSON vérifié par SHA-256 est enregistré sous `%LOCALAPPDATA%\TrackContent\Desktop\artifacts\compilation` et inscrit dans Opérations et résultats.
-
-Exemple d’inspection via la CLI fermée :
-
-```powershell
-pnpm run capcut:compilation -- run capcut.compilation-inspect --project-id project-1 --input projectId=project-1 --input draftId=ID_DU_BROUILLON --input 'projectTitle=Titre exact' --input 'mediaIds=[]' --input duration=30 --input 'outputTitle=Titre exact' --input 'templateJson={"version":1,"id":"quick-cuts","name":"Coupes rapides","kind":"quick-cuts","clipSeconds":1.15,"rhythm":"alternating","transition":"cut"}'
-```
-
-Le précontrôle et l’action de création utilisent les mêmes entrées, avec les identifiants de médias lisibles issus de l’inspection. Le registre ferme le jeu d’options; les écritures restent confirmées dans Desktop. L’original CapCut et sa liaison ne sont pas remplacés automatiquement. La validation automatisée couvre le contrat et la préservation de pistes sur fixtures; un essai complet sur brouillon de copie et l’installateur final restent à valider.
-
 ## Habillage B-roll Express dans Track Content Desktop
 
 Dans le Studio de montage natif, l’action **B-roll** de la barre de timeline et **Habiller en B-roll** du panneau Médias ouvrent le même préparateur. Il réunit les vidéos MP4 H.264 ou WebM VP9 déjà présentes dans la Composition, le hub média `01_sources/b-roll` et les fichiers choisis dans la fenêtre. L’analyse garde les sources valides, examine les changements de scène et signale les fichiers écartés.

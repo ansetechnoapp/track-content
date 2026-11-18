@@ -5,7 +5,7 @@ use super::{
     Database, DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
     ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
     TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VideoPreviewPlayer, WorkspaceTab,
-    audacity_comparison_ui, builtin_compilation_templates, catalog, egui,
+    audacity_comparison_ui, catalog, egui,
     voice_tts_default_settings,
 };
 
@@ -158,6 +158,7 @@ pub(super) struct ProjectCatalogSnapshot {
     pub archived_projects: Vec<NativeProjectSummary>,
     pub registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
     pub archived_registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
+    pub registry_refresh_error: Option<String>,
 }
 
 pub(super) struct ProjectMediaGalleryData {
@@ -352,24 +353,6 @@ pub(super) struct FrameAnimationUiState {
     pub(super) save_path: String,
     pub(super) preview: Option<(String, egui::TextureHandle)>,
     pub(super) preview_pending_ref: Option<String>,
-}
-
-pub(super) struct CompilationUiState {
-    pub(super) io: Option<super::compilation_ui::CompilationIoState>,
-    pub(super) loaded_project_id: String,
-    pub(super) report: Option<Value>,
-    pub(super) preflight: Option<Value>,
-    pub(super) selected_ids: Vec<String>,
-    pub(super) templates: Vec<Value>,
-    pub(super) template: Value,
-    pub(super) duration: u32,
-    pub(super) output_title: String,
-    pub(super) job: Option<Value>,
-    pub(super) job_poll_at: Instant,
-    pub(super) registered_run_id: String,
-    pub(super) result: Option<Value>,
-    pub(super) error: Option<String>,
-    pub(super) notice: Option<String>,
 }
 
 pub(super) struct HyperFramesUiState {
@@ -1780,23 +1763,6 @@ impl TrackContentApp {
                     preview: None,
                     preview_pending_ref: None,
                 },
-                compilation: CompilationUiState {
-                    io: None,
-                    loaded_project_id: String::new(),
-                    report: None,
-                    preflight: None,
-                    selected_ids: Vec::new(),
-                    templates: builtin_compilation_templates(),
-                    template: builtin_compilation_templates()[0].clone(),
-                    duration: 30,
-                    output_title: String::new(),
-                    job: None,
-                    job_poll_at: Instant::now(),
-                    registered_run_id: String::new(),
-                    result: None,
-                    error: None,
-                    notice: None,
-                },
                 hyperframes: HyperFramesUiState {
                     io: super::hyperframes_ui::HyperFramesUiIoState::default(),
                     registered_run_id: String::new(),
@@ -2236,23 +2202,6 @@ impl TrackContentApp {
                     save_path: String::new(),
                     preview: None,
                     preview_pending_ref: None,
-                },
-                compilation: CompilationUiState {
-                    io: None,
-                    loaded_project_id: String::new(),
-                    report: None,
-                    preflight: None,
-                    selected_ids: Vec::new(),
-                    templates: builtin_compilation_templates(),
-                    template: builtin_compilation_templates()[0].clone(),
-                    duration: 30,
-                    output_title: String::new(),
-                    job: None,
-                    job_poll_at: Instant::now(),
-                    registered_run_id: String::new(),
-                    result: None,
-                    error: None,
-                    notice: None,
                 },
                 hyperframes: HyperFramesUiState {
                     io: super::hyperframes_ui::HyperFramesUiIoState::default(),

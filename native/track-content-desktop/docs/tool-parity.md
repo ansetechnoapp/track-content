@@ -1,5 +1,7 @@
 # Inventaire de parité `/tools` → Track Content Desktop
 
+**Retrait du 18 novembre 2026 :** l’écran natif **Compilation rapide**, son entrée de catalogue et ses scripts dédiés ont été supprimés. La matrice ci-dessous conserve l’état historique du 3 octobre 2026; sa ligne Compilation et les anciennes preuves de paquet ne décrivent plus une fonction disponible dans la branche courante.
+
 **État au 4 octobre 2026 :** la première tranche du [plan Desktop à deux interfaces](desktop-hybrid-plan.md) ajoute `/tools` au shell natif; le parcours en fenêtre reste à qualifier selon le [rapport de validation](desktop-hybrid-validation.md). Une fonction disponible dans cette WebView reste une fonction web; elle ne rend pas son équivalent natif « porté ». La parité 18/18 demeure un axe distinct et reporté, pas une condition d’usage hybride.
 
 État : inventaire de la source courante v0.6, 3 octobre 2026. **La parité complète reste à 0/18 modules.** Les lignes ci-dessous distinguent le code source, les fixtures exercées et les preuves propres à un paquet figé; ni une entrée de catalogue ni un smoke CLI ne valident toutes les actions GUI. La matrice détaillée (réglages, précontrôles, actions, sorties, historique/erreurs et source web) est conservée dans `src/tool_catalog.rs` et renvoyée par `track-content-desktop tools` ainsi que `track-content-desktop tool <id>`. La GUI affiche ces mêmes rubriques.

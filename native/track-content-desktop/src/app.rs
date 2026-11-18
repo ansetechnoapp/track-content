@@ -22,8 +22,6 @@ mod capcut_ui;
 mod capture_ui;
 #[path = "app/comparison_ui.rs"]
 mod comparison_ui;
-#[path = "app/compilation_ui.rs"]
-mod compilation_ui;
 #[path = "app/dossier_ui.rs"]
 mod dossier_ui;
 #[path = "app/editing_studio_ab_ui.rs"]
@@ -852,7 +850,6 @@ pub struct TrackContentApp {
     quiz_video: app_state::QuizVideoUiState,
     visual_variation: app_state::VisualVariationUiState,
     frame_animation: app_state::FrameAnimationUiState,
-    compilation: app_state::CompilationUiState,
     hyperframes: app_state::HyperFramesUiState,
     voice: app_state::VoiceTtsState,
     audacity: app_state::AudacityUiState,
@@ -1021,14 +1018,6 @@ fn media_detail_label(value: &str) -> &'static str {
         "creee-par-toi" => "Créée par toi",
         _ => "Détail inconnu",
     }
-}
-
-fn builtin_compilation_templates() -> Vec<Value> {
-    vec![
-        json!({"version":1,"id":"quick-cuts","name":"Coupes rapides","kind":"quick-cuts","clipSeconds":1.15,"rhythm":"alternating","transition":"cut"}),
-        json!({"version":1,"id":"dynamic-pulse","name":"Rythme dynamique","kind":"dynamic-pulse","clipSeconds":1.65,"rhythm":"build","transition":"flash"}),
-        json!({"version":1,"id":"clean-cards","name":"Cartes propres","kind":"clean-cards","clipSeconds":2.25,"rhythm":"steady","transition":"border"}),
-    ]
 }
 
 /// Voix Edge TTS appliquée quand aucune voix n'est précisée : `female` vaut
@@ -2055,7 +2044,7 @@ mod artifact_path_tests {
     }
 
     #[test]
-    fn compilation_artifact_results_are_isolated_by_project_and_tool() {
+    fn tool_artifact_results_are_isolated_by_project_and_tool() {
         let artifact = |artifact_id: &str, project_id: &str, tool_id: &str| ArtifactRecord {
             artifact_id: artifact_id.to_owned(),
             project_id: project_id.to_owned(),
@@ -2071,19 +2060,19 @@ mod artifact_path_tests {
             updated_at_ms: 1,
         };
         let artifacts = [
-            artifact("active-compilation", "project-active", "compilation"),
-            artifact("other-project", "project-other", "compilation"),
+            artifact("active-frame-animation", "project-active", "frame-animation"),
+            artifact("other-project", "project-other", "frame-animation"),
             artifact("other-tool", "project-active", "motion"),
         ];
 
-        let visible = project_tool_artifacts(&artifacts, "project-active", "compilation");
+        let visible = project_tool_artifacts(&artifacts, "project-active", "frame-animation");
 
         assert_eq!(
             visible
                 .iter()
                 .map(|artifact| artifact.artifact_id.as_str())
                 .collect::<Vec<_>>(),
-            ["active-compilation"]
+            ["active-frame-animation"]
         );
     }
 
@@ -3340,9 +3329,6 @@ impl eframe::App for TrackContentApp {
         self.poll_artifact_video_player(ctx);
         self.poll_media_viewer_player(ctx);
         self.poll_pending_video_shutdown(ctx);
-        if self.shell.selected_tool_id == "compilation" {
-            self.poll_compilation_job(ctx);
-        }
         let script_active = self
             .scripts
             .run

@@ -1,5 +1,4 @@
 import type { LocalPersistenceRecord } from "../store/local-persistence-slice";
-import type { CompilationTemplate } from "../domain/compilation";
 import type { FrameAnimationTemplate } from "../domain/frame-animation";
 import type { MediaAsset, ToolRun } from "../domain/tools-workspace";
 import type { CapCutTransitionTemplate } from "../store/preferences-slice";
@@ -15,7 +14,6 @@ export type LocalPersistenceRetryState = {
   customProductionTypes: string[];
   capcutTemplates: CapCutTransitionTemplate[];
   frameAnimationTemplates: FrameAnimationTemplate[];
-  compilationTemplates: CompilationTemplate[];
   preferencesByKey: Record<string, LocalPersistenceRecord>;
   ownerKey: string;
   ownerGeneration: number;
@@ -33,7 +31,6 @@ export const LOCAL_PERSISTENCE_KEYS = {
   types: "track-content-production-types-v1",
   capcutTemplates: "track-content-capcut-transition-templates",
   frameAnimationTemplates: "track-content-frame-animation-templates-v1",
-  compilationTemplates: "track-content-compilation-templates-v1",
   tools: TOOLS_STATE_STORAGE_PREFIX,
   quizVideo: "track-content:quiz-video:v1",
   motion: "track-content:motion-studio:v2",
@@ -47,7 +44,6 @@ export type LocalPersistenceRetry =
   | { kind: "production-library-write"; library: "niches" | "types"; values: string[] }
   | { kind: "template-write"; library: "capcutTemplates"; values: CapCutTransitionTemplate[] }
   | { kind: "template-write"; library: "frameAnimationTemplates"; values: FrameAnimationTemplate[] }
-  | { kind: "template-write"; library: "compilationTemplates"; values: CompilationTemplate[] }
   | { kind: "preferences-read" }
   | { kind: "tools-snapshot-write"; ownerKey: string; ownerGeneration: number }
   | { kind: "tools-snapshot-remove"; ownerKey: string; ownerGeneration: number }
@@ -82,7 +78,6 @@ function preferencesReadIsSafe(key: string, state: LocalPersistenceRetryState) {
     LOCAL_PERSISTENCE_KEYS.types,
     LOCAL_PERSISTENCE_KEYS.capcutTemplates,
     LOCAL_PERSISTENCE_KEYS.frameAnimationTemplates,
-    LOCAL_PERSISTENCE_KEYS.compilationTemplates,
   ];
   return preferenceKeys.includes(key as typeof preferenceKeys[number]) && preferenceKeys.every((candidate) => {
     const previous = state.preferencesByKey[candidate];
@@ -110,7 +105,6 @@ export function getLocalPersistenceRetryAction(
     if (key === LOCAL_PERSISTENCE_KEYS.types) return { kind: "production-library-write", library: "types", values: state.customProductionTypes };
     if (key === LOCAL_PERSISTENCE_KEYS.capcutTemplates) return { kind: "template-write", library: "capcutTemplates", values: state.capcutTemplates };
     if (key === LOCAL_PERSISTENCE_KEYS.frameAnimationTemplates) return { kind: "template-write", library: "frameAnimationTemplates", values: state.frameAnimationTemplates };
-    if (key === LOCAL_PERSISTENCE_KEYS.compilationTemplates) return { kind: "template-write", library: "compilationTemplates", values: state.compilationTemplates };
     const quizVideoProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.quizVideo);
     if (quizVideoProjectId !== null) {
       const snapshot = state.quizVideoByProjectId[projectStateKey(quizVideoProjectId)];

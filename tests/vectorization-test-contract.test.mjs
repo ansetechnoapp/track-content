@@ -6,7 +6,7 @@ const root = new URL("../", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 
 test("la chaîne de vectorisation produit un SVG groupé avec identifiants animables", async () => {
-  const svg = await read("work/vectorization-test/optimized.svg");
+  const svg = await read("public/demos/vectorization-test/optimized.svg");
   const expectedGroups = [
     "background",
     "character",

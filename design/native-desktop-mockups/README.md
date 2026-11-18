@@ -569,7 +569,7 @@ La [maquette ciblée, ses états et ses deux sources WEBP réelles](project-medi
 
 ## Refonte complète — 8 octobre 2026
 
-La demande couvrait toutes les interfaces natives de Track Content Desktop. Le shell natif « Outils web », sa WebView2 et ses docks restent inclus; les pages métier React `/tools` étaient explicitement laissées de côté dans cette refonte. La galerie de base v5 comprenait 37 vues. Les sections datées ci-dessous consignent l’historique de cette exploration. Le module **Compilation rapide** des maquettes d’octobre reste conservé; la maquette distincte **Habillage B-Roll Express** et son statut se trouvent en tête de ce registre.
+La demande couvrait toutes les interfaces natives de Track Content Desktop. Le shell natif « Outils web », sa WebView2 et ses docks restent inclus; les pages métier React `/tools` étaient explicitement laissées de côté dans cette refonte. La galerie de base v5 comprenait 37 vues. Les sections datées ci-dessous consignent l’historique de cette exploration. Les maquettes **Compilation rapide** d’octobre sont conservées comme archives; l’écran a été retiré le 18 novembre 2026 et ne doit pas servir de référence actuelle. La maquette distincte **Habillage B-Roll Express** et son statut se trouvent en tête de ce registre.
 
 La v5.21 est maintenant implémentée dans l’écran natif Nouvelle production : catalogue, brief gardé, plan réel et revue humaine séparée. Les captures après implémentation couvrent les états de catalogue et de brief, avec et sans projet synthétique, à 1600 × 1000 et à 980 × 680. Le rendu d’un plan persistant et de sa revue reste à vérifier. Voir les [captures et leurs limites](refonte-2026-10-08/v5.21-production-flow/README.md).
 

@@ -37,7 +37,6 @@ import { applyCapcutVoiceSync, preflightCapcutVoiceSync } from "./capcut-voice-s
 import { applyCapcutCaptionConversion, preflightCapcutCaptionConversion } from "./capcut-caption-conversion-service.mjs";
 import { createFrameAnimationSession, createFrameAnimationRender, getFrameAnimationRender, getFrameAnimationSession, hydrateFrameAnimationJobs, inspectFrameAnimationProject, insertFrameAnimationRender, readFrameAnimationFrame, readFrameAnimationOutput } from "./capcut-frame-animation-service.mjs";
 import { acknowledgeVisualVariationWatcher, applyHorizontalMirror, configureVisualVariationWatcher, createVisualVariationRender, getVisualVariationRender, getVisualVariationWatcher, hydrateVisualVariationJobs, hydrateVisualVariationWatchers, inspectVisualVariationProject, readVisualVariationOutput } from "./capcut-visual-variation-service.mjs";
-import { createCompilationJob, getCompilationJob, hydrateCompilationJobs } from "./capcut-compilation-service.mjs";
 import {
   cancelCapcutExport,
   CapcutExportError,
@@ -4170,8 +4169,6 @@ const server = createServer(async (request, response) => {
     const frameAnimationRenderMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)$/);
     const frameAnimationInsertMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)\/insert$/);
     const frameAnimationOutputMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)\/output$/);
-    const compilationJobCreateMatch = pathname === "/api/capcut/compilation/jobs";
-    const compilationJobMatch = pathname.match(/^\/api\/capcut\/compilation\/jobs\/([^/]+)$/);
     const visualVariationProjectMatch = pathname.match(/^\/api\/capcut\/visual-variation\/projects\/([^/]+)$/);
     const visualVariationMirrorMatch = pathname.match(/^\/api\/capcut\/visual-variation\/projects\/([^/]+)\/mirror$/);
     const visualVariationRenderCreateMatch = pathname.match(/^\/api\/capcut\/visual-variation\/projects\/([^/]+)\/renders$/);
@@ -4217,11 +4214,6 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && pathname === "/api/capcut/control/projects") result = await capcutControlProjects();
     else if (request.method === "POST" && pathname === "/api/capcut/control/projects/create-empty") result = await createEmptyCapcutProject(webRequest);
     else if (request.method === "GET" && frameAnimationProjectMatch) result = await frameAnimationGuard(async () => Response.json({ report: await inspectFrameAnimationProject(decodeURIComponent(frameAnimationProjectMatch[1])) }));
-    else if (request.method === "POST" && compilationJobCreateMatch) result = await frameAnimationGuard(async () => Response.json({ job: await createCompilationJob(await webRequest.json()) }, { status: 202 }));
-    else if (request.method === "GET" && compilationJobMatch) {
-      const job = getCompilationJob(decodeURIComponent(compilationJobMatch[1]));
-      result = job ? Response.json({ job }) : Response.json({ error: "Compilation introuvable." }, { status: 404 });
-    }
     else if (request.method === "POST" && frameAnimationSessionCreateMatch) result = await frameAnimationGuard(async () => Response.json({ session: await createFrameAnimationSession(await webRequest.json()) }));
     else if (request.method === "GET" && frameAnimationSessionMatch) {
       const session = getFrameAnimationSession(decodeURIComponent(frameAnimationSessionMatch[1]));
@@ -4422,7 +4414,6 @@ if (process.argv[1]
   }
   if (process.env.TRACK_SPEECH_NATIVE_WORKER !== "1") {
     void hydrateFrameAnimationJobs().catch((error) => console.error("[speech-remove] restauration des jobs frame-animation impossible", error));
-    void hydrateCompilationJobs().catch((error) => console.error("[speech-remove] restauration des compilations impossible", error));
     void hydrateVisualVariationJobs().catch((error) => console.error("[speech-remove] restauration des jobs de variation impossible", error));
     void hydrateVisualVariationWatchers().catch((error) => console.error("[speech-remove] restauration de la surveillance visuelle impossible", error));
     void hydrateAudacityPipeline().catch((error) => console.error("[speech-remove] restauration de la surveillance Audacity impossible", error));

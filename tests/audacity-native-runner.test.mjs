@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -362,16 +362,20 @@ test("Audacity approval and CapCut apply refuse direct terminal calls without De
 });
 
 test("persistent Audacity service requires its bearer token and stops cleanly", { timeout: 15_000 }, async () => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), "track-content-audacity-service-"));
+  const dataDir = path.join(await mkdtemp(path.join(tmpdir(), "track-content-audacity-service-")), "TrackContent", "Desktop");
+  await mkdir(dataDir, { recursive: true });
   const portServer = createServer();
   let child;
   try {
     const port = await new Promise((resolve, reject) => {
-      portServer.once("error", reject);
-      portServer.listen(0, "127.0.0.1", () => {
-        const address = portServer.address();
-        portServer.close((error) => error ? reject(error) : resolve(address.port));
-      });
+      function tryPort(candidate) {
+        const srv = createServer();
+        srv.once("error", () => tryPort(candidate + 1));
+        srv.listen(candidate, "127.0.0.1", () => {
+          srv.close((error) => error ? reject(error) : resolve(candidate));
+        });
+      }
+      tryPort(9200 + Math.floor(Math.random() * 500));
     });
     const token = "audacity-service-test-token";
     child = spawn(process.execPath, [path.resolve("tools/speech-removal-server.mjs")], {

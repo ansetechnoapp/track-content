@@ -69,10 +69,10 @@
 
     if (kind === "clip") {
       const id = own(anchor, "clip_id", "clipId", "");
-      target = [...composition.videoClips, ...composition.imageClips, ...composition.textClips, ...composition.quizClips]
+      target = [...(composition.videoClips || []), ...(composition.imageClips || []), ...(composition.textClips || []), ...(composition.quizClips || [])]
         .find((clip) => clip.id === id) || null;
       if (!target) {
-        target = composition.audioClips.find((clip) => clip.id === id) || null;
+        target = (composition.audioClips || []).find((clip) => clip.id === id) || null;
         if (target) targetKind = "audio";
       }
       if (target) {
@@ -201,7 +201,7 @@
             height: 1,
           };
         }
-        if (target.id && composition.quizClips.some((clip) => clip.id === target.id)) {
+        if (target.id && (composition.quizClips || []).some((clip) => clip.id === target.id)) {
           const width = composition.height * 9 / 16;
           return {
             x: (composition.width - width) / 2,

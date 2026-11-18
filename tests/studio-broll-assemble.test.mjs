@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildRequest, parseArgs, validateReceipt } from "../tools/studio-broll-assemble.mjs";
-import { AGENT_SCRIPTS, getAgentScript } from "../tools/agent-script-registry.mjs";
+import { getAgentScript } from "../tools/agent-script-registry.mjs";
 
 const baseArgs = [
   "--project-id", "project-00000001",
@@ -56,7 +56,7 @@ test("B-roll script accepts a valid applied timeline receipt", () => {
   assert.throws(() => validateReceipt({ ...desktopReceipt, result: { ...desktopReceipt.result, undo_available: false } }, input), /transaction timeline valide/u);
 });
 
-test("registry exposes B-roll as a separate approved action and keeps CapCut compilation", () => {
+test("registry exposes B-roll as a separate approved action", () => {
   const script = getAgentScript("studio.broll-assemble");
   assert.ok(script);
   assert.equal(script.family, "Montage vidéo · Assemblage");
@@ -67,7 +67,4 @@ test("registry exposes B-roll as a separate approved action and keeps CapCut com
     script.inputs.filter((entry) => entry.required).map((entry) => entry.id),
     ["projectId", "compositionId", "targetTrack", "durationSeconds", "strategy"],
   );
-  for (const id of ["capcut.compilation-inspect", "capcut.compilation-preflight", "capcut.compilation-run"]) {
-    assert.equal(AGENT_SCRIPTS.some((entry) => entry.id === id), true);
-  }
 });

@@ -17,7 +17,6 @@ const LOCAL_STORAGE_PREFIXES = [
   "track-content-production-types-v1",
   "track-content-capcut-transition-templates",
   "track-content-frame-animation-templates-v1",
-  "track-content-compilation-templates-v1",
 ] as const;
 
 const NAVIGATION_SESSION_STORAGE_KEYS = [

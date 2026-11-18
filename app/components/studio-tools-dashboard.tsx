@@ -33,7 +33,7 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
       { label: "Préparer l’audio", detail: "Nettoyer la narration, gérer les prises Audacity et préparer des sous-titres exploitables.", keys: ["voice", "audio"] },
       { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["motion", "quiz-video", "frame-animation"] },
       { label: "Différencier", detail: "Identifier les médias réutilisés et produire des variantes locales.", keys: ["visual-variation"] },
-      { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation", "vectorize"] },
+      { label: "Vectoriser", detail: "Préparer une illustration en animation pour CapCut.", keys: ["vectorize"] },
       { label: "Dossiers et automatisation", detail: "Suivre les projets, copier les prompts et lancer des tâches locales déclarées.", keys: ["dossiers", "scripts"] },
       { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut", "reuse"] },
     ];
@@ -108,7 +108,7 @@ export default function StudioToolsDashboard({ activeProjectId, activeProject, p
                   const standalone = requirement === "none";
                   const usable = standalone || (requirement === "project" ? hasProject : hasCapCut);
                   return <article className={`tools-dashboard-card tools-dashboard-card-${index + 1} ${usable ? "" : "is-locked"}`} key={item.key}>
-                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" || item.key === "motion-hyperframes" ? "✧" : item.key === "quiz-video" ? "?" : item.key === "frame-animation" ? "▤" : item.key === "visual-variation" ? "↔" : item.key === "compilation" ? "▥" : item.key === "hyperframes" ? "◆" : item.key === "vectorize" ? "⬡" : standalone ? "▤" : "⇄"}</div>
+                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" || item.key === "motion-hyperframes" ? "✧" : item.key === "quiz-video" ? "?" : item.key === "frame-animation" ? "▤" : item.key === "visual-variation" ? "↔" : item.key === "hyperframes" ? "◆" : item.key === "vectorize" ? "⬡" : standalone ? "▤" : "⇄"}</div>
                     <span className="tools-dashboard-card-kicker">OUTIL {String(index + 1).padStart(2, "0")} · {requirement === "capcut" ? "CAPCUT" : standalone ? "INDEX LOCAL" : "PROJET"}</span>
                     <h3>{item.label}</h3>
                     <p>{item.detail}</p>

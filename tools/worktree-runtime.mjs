@@ -56,7 +56,7 @@ function loadRootEnvironment(root, env) {
   const values = readDotEnv(envPath);
   // The root .env is the per-worktree source of truth for ports and local paths.
   for (const key of WORKTREE_ENV_KEYS) {
-    if (values.has(key)) env[key] = values.get(key);
+    if (values.has(key) && env[key] === undefined) env[key] = values.get(key);
   }
   return values;
 }

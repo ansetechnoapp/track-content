@@ -848,24 +848,10 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         $entrypointAudit.failures.Count -ne 0) {
         throw 'Agent script entrypoint audit failed.'
     }
-    foreach ($relative in @('tools/project-dossier-manager.mjs', 'tools/project-dossier-desktop-runner.mjs', 'tools/capcut-comparison-service.mjs', 'tools/capcut-comparison-native-runner.mjs', 'tools/capcut-compilation-service.mjs', 'tools/capcut-compilation-native-runner.mjs', 'tools/studio-broll-assemble.mjs')) {
+    foreach ($relative in @('tools/project-dossier-manager.mjs', 'tools/project-dossier-desktop-runner.mjs', 'tools/capcut-comparison-service.mjs', 'tools/capcut-comparison-native-runner.mjs', 'tools/studio-broll-assemble.mjs')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le parcours de création locale Dossiers est absent du paquet installé : $relative"
         }
-    }
-
-    $compilationToolText = & $launcher tool compilation
-    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Compilation du binaire installé a échoué.' }
-    $compilationTool = ($compilationToolText -join "`n") | ConvertFrom-Json
-    $compilationScripts = @($compilationTool.module.available_script_ids)
-    $compilationStatus = [string]$compilationTool.module.native_status
-    if ($compilationTool.schema_version -ne 1 -or $compilationTool.module.id -ne 'compilation' -or
-        $compilationScripts -notcontains 'capcut.compilation-inspect' -or
-        $compilationScripts -notcontains 'capcut.compilation-preflight' -or
-        $compilationScripts -notcontains 'capcut.compilation-run' -or
-        $compilationStatus -notmatch 'projectId actif' -or
-        $compilationStatus -notmatch 'actions de consultation/copie/export partagées') {
-        throw 'Le catalogue Compilation installé doit publier ses commandes enregistrées et la portée des résultats par projectId.'
     }
 
     foreach ($relative in @('tools/capcut-caption-conversion-service.mjs', 'tools/capcut-caption-native-runner.mjs')) {
@@ -1180,15 +1166,6 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         $comparisonAppendOutputText -notmatch 'comparison appends transactionally to the exact synthetic CapCut draft' -or
         $comparisonAppendOutputText -notmatch '# pass 1' -or $comparisonAppendOutputText -match '# skipped 1') {
         throw "L’ajout Comparaison depuis le paquet installé a échoué sur le brouillon synthétique (code $comparisonAppendExitCode) : $($comparisonAppendOutput -join ' ')"
-    }
-
-    $compilationTest = Join-Path $installRoot 'tests/capcut-compilation-native-runner.test.mjs'
-    $compilationOutput = & $node --disable-warning=ExperimentalWarning --test $compilationTest 2>&1
-    $compilationExitCode = $LASTEXITCODE
-    $compilationOutputText = $compilationOutput -join "`n"
-    if ($compilationExitCode -ne 0 -or $compilationOutputText -notmatch '# pass 5' -or
-        $compilationOutputText -match '# skipped [1-9]') {
-        throw "Le runner Compilation chargé depuis le paquet installé a échoué (code $compilationExitCode) : $($compilationOutput -join ' ')"
     }
 
     $brollTest = Join-Path $installRoot 'tests/studio-broll-assemble.test.mjs'

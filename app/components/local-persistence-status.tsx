@@ -2,7 +2,7 @@
 
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { themeChanged, themeHydrateRequested } from "../store/studio-slice";
-import { capcutTemplatesChanged, compilationTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, productionLibrariesChanged } from "../store/preferences-slice";
+import { capcutTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, productionLibrariesChanged } from "../store/preferences-slice";
 import { toolsHydrateRequested, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested, toolsStorageOwner } from "../store/tools-slice";
 import { atlasCanvasChanged, atlasReset, atlasSnapshotHydrateRequested } from "../store/atlas-slice";
 import { dynamicTextReset, dynamicTextSnapshotChanged, dynamicTextSnapshotHydrateRequested } from "../store/dynamic-text-slice";
@@ -18,7 +18,6 @@ export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string 
   const customProductionTypes = useAppSelector((state) => state.preferences.customProductionTypes);
   const capcutTemplates = useAppSelector((state) => state.preferences.capcutTemplates);
   const frameAnimationTemplates = useAppSelector((state) => state.preferences.frameAnimationTemplates);
-  const compilationTemplates = useAppSelector((state) => state.preferences.compilationTemplates);
   const assets = useAppSelector((state) => state.tools.assets);
   const runs = useAppSelector((state) => state.tools.runs);
   const ownerGeneration = useAppSelector((state) => state.tools.ownerGeneration);
@@ -36,7 +35,6 @@ export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string 
     customProductionTypes,
     capcutTemplates,
     frameAnimationTemplates,
-    compilationTemplates,
     preferencesByKey: byKey,
     ownerKey,
     ownerGeneration,
@@ -75,7 +73,6 @@ export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string 
             else if (retryAction.kind === "production-library-write") dispatch(productionLibrariesChanged({ kind: retryAction.library, values: retryAction.values }));
             else if (retryAction.kind === "template-write" && retryAction.library === "capcutTemplates") dispatch(capcutTemplatesChanged(retryAction.values));
             else if (retryAction.kind === "template-write" && retryAction.library === "frameAnimationTemplates") dispatch(frameAnimationTemplatesChanged(retryAction.values));
-            else if (retryAction.kind === "template-write" && retryAction.library === "compilationTemplates") dispatch(compilationTemplatesChanged(retryAction.values));
             else if (retryAction.kind === "preferences-read") dispatch(preferencesHydrateRequested());
             else if (retryAction.kind === "tools-snapshot-write") dispatch(toolsSnapshotWriteRequested({ ownerKey: retryAction.ownerKey, ownerGeneration: retryAction.ownerGeneration }));
             else if (retryAction.kind === "tools-snapshot-remove") dispatch(toolsSnapshotRemoveRequested({ ownerKey: retryAction.ownerKey, ownerGeneration: retryAction.ownerGeneration }));

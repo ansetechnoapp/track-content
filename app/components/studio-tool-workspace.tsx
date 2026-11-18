@@ -16,7 +16,6 @@ import type { AudioPipelineWorkspaceProps } from "./audio-pipeline-workspace";
 import {
   AgentScriptManager,
   AudioPipelineWorkspace,
-  CapCutCompilationBuilder,
   CapCutControlRoom,
   CapCutFrameAnimationStudio,
   CapCutReuseStudio,
@@ -288,19 +287,6 @@ export default function StudioToolWorkspace({
           }
           reusedMediaIds={reusedMediaIds}
           onReplaceCapcutDraft={onReplaceCapcutDraft}
-        />
-      );
-    case "compilation":
-      return (
-        <CapCutCompilationBuilder
-          key={`compilation:${activeProjectId || "global"}:${currentLinkedDraftId}`}
-          embedded
-          studioProjectId={activeProjectId}
-          studioProjectTitle={activeProject?.title || ""}
-          linkedDrafts={activeProject?.capcutDrafts || []}
-          initialCapcutDraftId={currentLinkedDraftId}
-          lockedDraftId={currentLinkedDraftId}
-          onNavigate={onNavigate}
         />
       );
     case "hyperframes":

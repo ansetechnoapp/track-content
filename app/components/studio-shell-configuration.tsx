@@ -78,7 +78,6 @@ const TOOL_OPTION_DETAILS: Record<StudioTool, { label: string; detail: string }>
   "quiz-video": { label: "Quiz vidéo", detail: "Créer un quiz spécifique et animé" },
   "frame-animation": { label: "Animation des captures CapCut", detail: "Capturer les plans, créer un MP4 et l’insérer" },
   "visual-variation": { label: "Variations visuelles", detail: "Miroir horizontal surveillé et filtres MP4" },
-  compilation: { label: "Compilation rapide", detail: "Assembler plusieurs plans avec un template réutilisable" },
   hyperframes: { label: "HyperFrames · historique", detail: "Reprendre une composition HTML vidéo existante" },
   vectorize: { label: "Vectoriser une illustration", detail: "Image plate → SVG groupé → animation 5 s → MP4" },
   scripts: { label: "Scripts agents", detail: "Tâches, workflows et templates exécutés localement" },

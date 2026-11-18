@@ -14,7 +14,6 @@ const baseState = {
   customProductionTypes: ["Tutoriel"],
   capcutTemplates: [{ id: "transition", name: "Transition", steps: [] }],
   frameAnimationTemplates: [{ id: "frame", name: "Frame" }],
-  compilationTemplates: [{ id: "compilation", name: "Compilation" }],
   preferencesByKey: {},
   ownerKey: "owner-a",
   ownerGeneration: 0,
@@ -33,7 +32,6 @@ test("les relances locales rejouent uniquement la valeur Redux courante des clé
   assert.deepEqual(getLocalPersistenceRetryAction(LOCAL_PERSISTENCE_KEYS.types, failedWrite, baseState), { kind: "production-library-write", library: "types", values: ["Tutoriel"] });
   assert.deepEqual(getLocalPersistenceRetryAction(LOCAL_PERSISTENCE_KEYS.capcutTemplates, failedWrite, baseState), { kind: "template-write", library: "capcutTemplates", values: baseState.capcutTemplates });
   assert.deepEqual(getLocalPersistenceRetryAction(LOCAL_PERSISTENCE_KEYS.frameAnimationTemplates, failedWrite, baseState), { kind: "template-write", library: "frameAnimationTemplates", values: baseState.frameAnimationTemplates });
-  assert.deepEqual(getLocalPersistenceRetryAction(LOCAL_PERSISTENCE_KEYS.compilationTemplates, failedWrite, baseState), { kind: "template-write", library: "compilationTemplates", values: baseState.compilationTemplates });
 
   assert.deepEqual(getLocalPersistenceRetryAction(toolsKey, failedWrite, baseState), { kind: "tools-snapshot-write", ownerKey: "owner-a", ownerGeneration: 0 });
   assert.deepEqual(getLocalPersistenceRetryAction(toolsKey, failedWrite, { ...baseState, runs: [], assets: [] }), { kind: "tools-snapshot-write", ownerKey: "owner-a", ownerGeneration: 0 });
