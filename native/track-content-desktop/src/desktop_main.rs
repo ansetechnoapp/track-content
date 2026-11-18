@@ -174,72 +174,6 @@ mod error_contract_tests {
     }
 }
 
-#[cfg(windows)]
-fn resume_enabled_visual_variation_watchers() {
-    use std::path::PathBuf;
-    use std::process::Stdio;
-
-    let active = match storage::Database::open()
-        .and_then(|database| database.has_enabled_visual_variation_watchers())
-    {
-        Ok(active) => active,
-        Err(error) => {
-            eprintln!("Impossible de vérifier les watchers visuels Desktop : {error}");
-            return;
-        }
-    };
-    if !active {
-        return;
-    }
-
-    let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
-        eprintln!(
-            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les watchers visuels ne peuvent pas reprendre."
-        );
-        return;
-    };
-    let Ok(executable) = std::env::current_exe() else {
-        return;
-    };
-    let Some(install_root) = executable.ancestors().find(|candidate| {
-        candidate
-            .join("tools/capcut-visual-variation-native-runner.mjs")
-            .is_file()
-            && candidate
-                .join("native/track-content-desktop/runtime/node.exe")
-                .is_file()
-    }) else {
-        eprintln!(
-            "Runtime Node ou runner visuel allowlisté absent; la surveillance reste enregistrée."
-        );
-        return;
-    };
-    let node = install_root.join("native/track-content-desktop/runtime/node.exe");
-    let runner = install_root.join("tools/capcut-visual-variation-native-runner.mjs");
-    let data_root = local_app_data.join("TrackContent").join("Desktop");
-    let mut command = crate::system_command::background_command(node);
-    command
-        .arg(runner)
-        .args(["--action", "watch-resume"])
-        .current_dir(install_root)
-        .env(
-            "TRACK_CONTENT_DESKTOP_DATA_DIR",
-            data_root.to_string_lossy().as_ref(),
-        )
-        .env("TRACK_CONTENT_VISUAL_WATCHER_STARTUP", "desktop-main-v1")
-        .env_remove("TRACK_CONTENT_RESOURCE_LEASE")
-        .env_remove("TRACK_AGENT_SCRIPT_RUN_ID")
-        .env_remove("TRACK_AGENT_SCRIPT_PROJECT_ID")
-        .env_remove("TRACK_AGENT_CANCEL_FILE")
-        .env_remove("TRACK_AGENT_DESKTOP_APPROVAL_ID")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Err(error) = command.spawn() {
-        eprintln!("Impossible de relancer le service de watcher visuel : {error}");
-    }
-}
-
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
@@ -323,9 +257,6 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-
-    #[cfg(windows)]
-    resume_enabled_visual_variation_watchers();
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Track Content Desktop")

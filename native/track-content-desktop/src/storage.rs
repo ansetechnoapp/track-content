@@ -1073,17 +1073,6 @@ impl Database {
         Ok(Self { connection })
     }
 
-    pub fn has_enabled_visual_variation_watchers(&self) -> Result<bool, String> {
-        self.connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM visual_variation_watchers WHERE enabled=1)",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .map(|enabled| enabled != 0)
-            .map_err(|error| format!("Impossible de lire l’état des watchers visuels : {error}"))
-    }
-
     pub fn save_plan(&mut self, plan: &RunPlan) -> Result<(), String> {
         let project_id = plan.project_id.as_deref().ok_or_else(|| {
             "project_id est obligatoire pour enregistrer un nouveau plan.".to_owned()

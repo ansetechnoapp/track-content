@@ -32,7 +32,7 @@ import { failureMessage } from "../features/production/failure-message";
 import { useAppDispatch } from "../store/hooks";
 import { flushWorkspaceDocument } from "../store/workspace-thunks";
 import {
-  useLazyCapcutVisualVariationProjectQuery,
+  useLazyCapcutDraftInspectionProjectQuery,
   useToolsArtifactsQuery,
 } from "../store/api";
 import ToolsQueryError from "./tools-query-error";
@@ -84,7 +84,7 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
   const [detailFilter, setDetailFilter] = useState<ExistingSourceDetail | AiSourceDetail | "all">("all");
   const [surfaceFilter, setSurfaceFilter] = useState<MediaSurface | "all">("all");
   const [treatmentFilter, setTreatmentFilter] = useState<MediaTreatment | "all">("all");
-  const [loadCapcutVisualVariationProject] = useLazyCapcutVisualVariationProjectQuery();
+  const [loadCapcutDraftInspection] = useLazyCapcutDraftInspectionProjectQuery();
   const {
     currentData: toolArtifacts,
     error: toolArtifactsError,
@@ -168,7 +168,7 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
     if (!linkedDraftId || !projectId) return;
     setImporting(true);
     try {
-      const report = await loadCapcutVisualVariationProject({ projectId, draftId: linkedDraftId }).unwrap();
+      const report = await loadCapcutDraftInspection({ projectId, draftId: linkedDraftId }).unwrap();
       if (!report || typeof report !== "object") throw new Error("Le projet CapCut lié est illisible pour l'inventaire média.");
       const visible = capcutReportToMediaRecords(report, new Date().toISOString());
       if (!visible.length) throw new Error("Aucun média visible dans le projet CapCut lié.");
@@ -249,6 +249,7 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
           <p>
             Chaque média porte ses segments d&apos;origine et son pipeline de traitements.
             La classification du projet est calculée automatiquement : aucune origine globale manuelle.
+            L&apos;inspection lit le brouillon CapCut lié au projet pour en lister les médias visibles.
           </p>
         </div>
         <div className="media-classifier-actions">
@@ -336,8 +337,8 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
         </label>
       </div>
 
-      {error ? <p className="visual-variation-message is-error" role="alert">{error}</p> : null}
-      {notice ? <p className="visual-variation-message" role="status">{notice}</p> : null}
+      {error ? <p className="classifier-message is-error" role="alert">{error}</p> : null}
+      {notice ? <p className="classifier-message" role="status">{notice}</p> : null}
 
       {filteredMedia.length ? (
         <div className="media-classifier-list">

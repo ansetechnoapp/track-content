@@ -113,9 +113,6 @@ export function scriptDesktopApprovalEnvironment(script, approval, projectId) {
   environment.TRACK_AGENT_DESKTOP_APPROVAL_ID = approval.approvalId;
   environment.TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID = script.id;
   environment.TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID = projectId;
-  if (["capcut.visual-variation-watch-start", "capcut.visual-variation-watch-stop"].includes(script.id)) {
-    environment.TRACK_AGENT_DESKTOP_APPROVED_AT = typeof approval.approvedAt === "string" ? approval.approvedAt : "";
-  }
   return environment;
 }
 

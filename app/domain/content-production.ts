@@ -29,14 +29,8 @@ export type ProductionStatus = "idee" | "brief" | "a-generer" | "genere" | "a-ve
 export type ProductionRole = "cœur" | "adjacent" | "expérimentation";
 export type RightsChoice = "creation-originale" | "owned" | "licensed" | "public-domain" | "permission-pending" | "unknown";
 export type AssetStatus = "à documenter" | "à vérifier" | "validée" | "rejetée";
-/** Provenance opérationnelle du média, utilisée par les outils de variation visuelle. */
+/** Ancienne provenance au niveau du projet, migrée vers les segments d'origine de la classification média. */
 export type ContentOrigin = "original" | "reused" | "mixed" | "unclassified";
-
-export const CONTENT_ORIGIN_OPTIONS: Array<{ value: Exclude<ContentOrigin, "unclassified">; label: string; detail: string }> = [
-  { value: "original", label: "Contenu original", detail: "Aucun traitement miroir automatique." },
-  { value: "reused", label: "Contenu réutilisé", detail: "Les vidéos visibles sont surveillées et retournées horizontalement." },
-  { value: "mixed", label: "Projet mixte", detail: "Chaque média réutilisé sera marqué avant la surveillance." },
-];
 
 export type ProductionScene = {
   id: string;

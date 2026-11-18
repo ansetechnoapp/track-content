@@ -14,7 +14,7 @@ import type { ToolArtifact } from "../domain/tools-workspace";
 import { parseAgentScriptCatalogResponse, parseAgentScriptRunResponse } from "../domain/agent-scripts";
 import type { AgentScriptCatalogResponse, AgentScriptRun } from "../domain/agent-scripts";
 import type { ContentProductionProject } from "../domain/content-production";
-import type { MediaOriginSummary, MediaProjectionRow } from "../domain/content-media";
+import type { MediaProjectionRow } from "../domain/content-media";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
 import type { TemplateVideoDraft } from "../domain/motion-template-catalog";
 import type {
@@ -230,39 +230,10 @@ export const appApi = createApi({
       transformResponse: (payload: { report: FrameAnimationProjectReport }) => payload.report,
       providesTags: (_result, _error, draftId) => [{ type: "CapCutProjects", id: draftId }],
     }),
-    capcutVisualVariationProject: builder.query<VisualVariationProjectReport, { projectId: string; draftId: string; contentOrigin?: MediaOriginSummary; reusedMediaIds?: string[] }>({
-      query: ({ projectId, draftId }) => ({ url: `api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
-      transformResponse: (payload: { report: VisualVariationProjectReport }) => payload.report,
-      providesTags: (_result, _error, arg) => [{ type: "CapCutProjects", id: `visual-variation:${arg.draftId}` }],
-    }),
-    visualVariationWatcher: builder.query<VisualVariationWatcher | null, string>({
-      query: (projectId) => ({ url: `api/capcut/visual-variation/watchers/${encodeURIComponent(projectId)}`, cache: "no-store" }),
-      transformResponse: (payload: { watcher?: VisualVariationWatcher | null }) => payload.watcher || null,
-      providesTags: (_result, _error, projectId) => [{ type: "ToolsArtifacts", id: `visual-watcher:${projectId}` }],
-    }),
-    configureVisualVariationWatcher: builder.mutation<VisualVariationWatcher, VisualVariationWatcherRequest>({
-      query: (body) => ({ url: "api/capcut/visual-variation/watchers", method: "POST", body, headers: { "Content-Type": "application/json" } }),
-      transformResponse: (payload: { watcher: VisualVariationWatcher }) => payload.watcher,
-      invalidatesTags: (_result, _error, arg) => [{ type: "ToolsArtifacts", id: `visual-watcher:${arg.projectId}` }],
-    }),
-    acknowledgeVisualVariationWatcher: builder.mutation<VisualVariationWatcher, { projectId: string; draftId: string }>({
-      query: ({ projectId, draftId }) => ({ url: `api/capcut/visual-variation/watchers/${encodeURIComponent(projectId)}`, method: "POST", body: { draftId }, headers: { "Content-Type": "application/json" } }),
-      transformResponse: (payload: { watcher: VisualVariationWatcher }) => payload.watcher,
-      invalidatesTags: (_result, _error, arg) => [{ type: "ToolsArtifacts", id: `visual-watcher:${arg.projectId}` }],
-    }),
-    applyVisualVariationMirror: builder.mutation<VisualVariationMirrorResult, VisualVariationMirrorRequest>({
-      query: ({ draftId, ...body }) => ({ url: `api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}/mirror`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
-      transformResponse: (payload: { result: VisualVariationMirrorResult }) => payload.result,
-      invalidatesTags: (_result, _error, arg) => [{ type: "CapCutProjects", id: `visual-variation:${arg.draftId}` }, { type: "ToolsArtifacts", id: `visual-watcher:${arg.projectId}` }],
-    }),
-    createVisualVariationRender: builder.mutation<VisualVariationRenderJob, VisualVariationRenderRequest>({
-      query: ({ draftId, ...body }) => ({ url: `api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}/renders`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
-      transformResponse: (payload: { render: VisualVariationRenderJob }) => payload.render,
-    }),
-    visualVariationRender: builder.query<VisualVariationRenderJob, string>({
-      query: (renderId) => ({ url: `api/capcut/visual-variation/renders/${encodeURIComponent(renderId)}`, cache: "no-store" }),
-      transformResponse: (payload: { render: VisualVariationRenderJob }) => payload.render,
-      providesTags: (_result, _error, renderId) => [{ type: "ToolsArtifacts", id: `visual-render:${renderId}` }],
+    capcutDraftInspectionProject: builder.query<CapcutDraftMediaReport, { projectId: string; draftId: string }>({
+      query: ({ projectId, draftId }) => ({ url: `api/capcut/draft-inspection/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
+      transformResponse: (payload: { report: CapcutDraftMediaReport }) => payload.report,
+      providesTags: (_result, _error, arg) => [{ type: "CapCutProjects", id: `draft-inspection:${arg.draftId}` }],
     }),
     createFrameAnimationSession: builder.mutation<FrameAnimationSession, FrameAnimationSessionRequest>({
       query: (body) => ({ url: "api/capcut/frame-animation/sessions", method: "POST", body, headers: { "Content-Type": "application/json" } }),
@@ -618,14 +589,8 @@ export const {
   useCreateHyperFramesRenderMutation,
   useCreateHyperFramesMotionRenderMutation,
   useHyperFramesRenderQuery,
-  useCapcutVisualVariationProjectQuery,
-  useLazyCapcutVisualVariationProjectQuery,
-  useVisualVariationWatcherQuery,
-  useConfigureVisualVariationWatcherMutation,
-  useAcknowledgeVisualVariationWatcherMutation,
-  useApplyVisualVariationMirrorMutation,
-  useCreateVisualVariationRenderMutation,
-  useVisualVariationRenderQuery,
+  useCapcutDraftInspectionProjectQuery,
+  useLazyCapcutDraftInspectionProjectQuery,
   useCreateFrameAnimationSessionMutation,
   useFrameAnimationSessionQuery,
   useRenderFrameAnimationMutation,
@@ -910,32 +875,7 @@ export type FrameAnimationInsertionResult = {
   audit: { originalUnchanged: boolean; mirrorsInSync: boolean };
 };
 
-export type VisualVariationOccurrence = {
-  trackIndex: number;
-  segmentIndex: number;
-  segmentId: string;
-  materialId: string;
-  targetStart: number;
-  targetDuration: number;
-  visible: boolean;
-  horizontal: boolean;
-};
-
-export type VisualVariationMedia = {
-  mediaId: string;
-  name: string;
-  fileName: string;
-  path: string;
-  available: boolean;
-  duration: number;
-  width: number;
-  height: number;
-  occurrenceCount: number;
-  mirrored: boolean;
-  occurrences: VisualVariationOccurrence[];
-};
-
-export type VisualVariationProjectReport = {
+export type CapcutDraftMediaReport = {
   draftId: string;
   name: string;
   projectPath: string;
@@ -944,79 +884,22 @@ export type VisualVariationProjectReport = {
   width: number;
   height: number;
   sourceFingerprint: string;
-  media: VisualVariationMedia[];
+  media: Array<{
+    mediaId: string;
+    name: string;
+    fileName: string;
+    path: string;
+    kind: string;
+    available: boolean;
+    duration: number;
+    width: number;
+    height: number;
+    occurrenceCount: number;
+    mirrored: boolean;
+    occurrences: unknown[];
+  }>;
   filters: string[];
   checkedAt: string;
-};
-
-export type VisualVariationWatcher = {
-  watcherId: string;
-  projectId: string;
-  draftId: string;
-  title: string;
-  contentOrigin: MediaOriginSummary;
-  reusedMediaIds: string[];
-  enabled: boolean;
-  status: string;
-  lastSourceFingerprint: string;
-  pendingFingerprint: string;
-  stableCount: number;
-  pendingLink: { draftId: string; name: string; projectPath: string; operationId: string } | null;
-  lastResult: VisualVariationMirrorResult | null;
-  error: string;
-  updatedAt: string;
-};
-
-export type VisualVariationWatcherRequest = {
-  projectId: string;
-  draftId: string;
-  title: string;
-  contentOrigin: MediaOriginSummary;
-  reusedMediaIds: string[];
-  enabled: boolean;
-};
-
-export type VisualVariationMirrorRequest = {
-  projectId: string;
-  draftId: string;
-  title: string;
-  contentOrigin: MediaOriginSummary;
-  reusedMediaIds: string[];
-  desiredHorizontal?: boolean;
-};
-
-export type VisualVariationMirrorResult = {
-  operationId: string;
-  safeCopy: boolean;
-  alreadyApplied: boolean;
-  status: string;
-  source: { draftId: string; name: string; projectPath: string; fingerprint: string };
-  copy: { draftId: string; name: string; projectPath: string; fingerprint: string } | null;
-  mirror: { desiredHorizontal: boolean; mediaIds: string[]; changedSegmentCount: number; targetedSegmentCount: number };
-  audit: { originalUnchanged: boolean; timelinesInSync: boolean; verified?: boolean };
-};
-
-export type VisualVariationRenderRequest = {
-  projectId: string;
-  draftId: string;
-  contentOrigin: MediaOriginSummary;
-  reusedMediaIds: string[];
-  mediaIds?: string[];
-  recipeId: "reframe-soft" | "warm" | "cool" | "soft-contrast";
-};
-
-export type VisualVariationRenderJob = {
-  jobId: string;
-  draftId: string;
-  name: string;
-  recipeId: VisualVariationRenderRequest["recipeId"];
-  status: "queued" | "running" | "completed" | "failed";
-  phase: string;
-  progress: number;
-  outputs: Array<{ mediaId: string; sourceName: string; fileName: string; sizeBytes: number; previewUrl: string; downloadUrl: string }>;
-  error: string;
-  createdAt: string;
-  completedAt: string | null;
 };
 
 export type ToolsHealthService = {

@@ -410,42 +410,6 @@ pub const MODULES: &[ToolModule] = &[
         "Adaptateur natif partiel : éditeur, précontrôle, cues, exports et rendu HyperFrames 540p/1080p via registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; la CLI de rendu exige l’approbation Desktop et le rendu installé reste à valider"
     ),
     module!(
-        "visual-variation",
-        "Variations visuelles",
-        "Rendu",
-        "Rendre des variantes surveillées et appliquer les miroirs sûrs dans CapCut.",
-        "/tools?tool=visual-variation",
-        "app/components/visual-variation-studio.tsx",
-        true,
-        [
-            "Médias sélectionnés ou sélection automatique",
-            "Recette visuelle",
-            "Surveillance du brouillon",
-            "Classification et origines réutilisées/hybrides"
-        ],
-        [
-            "Brouillon lié, empreinte et médias cohérents",
-            "Préflight d’espace/ressources",
-            "CapCut fermé pour écriture"
-        ],
-        [
-            "Configurer/accuser réception du watcher",
-            "Créer et comparer les rendus",
-            "Ajouter ou corriger le miroir horizontal sur une nouvelle piste du draft lié"
-        ],
-        [
-            "Variantes vidéo",
-            "Rapports et artefacts",
-            "Résultat miroir vérifié"
-        ],
-        [
-            "État du watcher et du rendu",
-            "Erreurs d’écriture et d’enregistrement visibles"
-        ],
-        "Service local vidéo/FFmpeg et adaptateur CapCut",
-        "Adaptateur natif partiel : inspection, sélection manuelle, précontrôle, quatre recettes de rendu et ajout transactionnel d’une piste miroir au draft exact allowlistés; pistes existantes et miroirs vérifiés, restauration à l’échec/reprise; smoke r20 du paquet vérifié sur fixture CapCut; watcher continu, comparaison/aperçu intégrés, essai sur copie réelle et parcours egui restent à valider"
-    ),
-    module!(
         "hyperframes",
         "HyperFrames",
         "Animation",
@@ -822,16 +786,7 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "capcut.comparison-append-preflight",
             "capcut.comparison-append",
         ],
-        "visual-variation" => &[
-            "capcut.visual-variation-inspect",
-            "capcut.visual-variation-preflight",
-            "capcut.visual-variation-mirror",
-            "capcut.visual-variation-render",
-            "capcut.visual-variation-watch-status",
-            "capcut.visual-variation-watch-start",
-            "capcut.visual-variation-watch-stop",
-        ],
-        "media" => &["capcut.visual-variation-inspect"],
+        "media" => &["capcut.draft-inspect"],
         "audio" => &[
             "audacity.health",
             "audacity.projects",
@@ -967,7 +922,7 @@ pub fn execution_status(id: &str) -> &'static str {
             "native_adapter_partial"
         }
         "reuse" | "capcut" | "motion" => "native_adapter_partial",
-        "dynamic-text" | "visual-variation" | "media" | "comparison"
+        "dynamic-text" | "media" | "comparison"
         | "vectorize" | "speech" | "audio" => "native_adapter_partial",
         _ => "catalogued_native_adapter_pending",
     }
@@ -1011,9 +966,9 @@ mod tests {
     }
 
     #[test]
-    fn catalog_covers_all_fourteen_tools_and_reference_pages() {
+    fn catalog_covers_current_native_tools_and_reference_pages() {
         assert_eq!(REFERENCE_PAGES.len(), 0);
-        assert_eq!(MODULES.len(), 14);
+        assert_eq!(MODULES.len(), 13);
         assert!(
             find_module("quiz-video").is_none(),
             "l’écran Quiz vidéo doit rester absent du catalogue natif"
@@ -1030,11 +985,15 @@ mod tests {
             find_module("frame-animation").is_none(),
             "l’écran Animation des captures CapCut doit rester absent du catalogue natif"
         );
+        assert!(
+            find_module("visual-variation").is_none(),
+            "l’écran Variations visuelles doit rester absent du catalogue natif"
+        );
 
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
             ids.len(),
-            14,
+            13,
             "les identifiants de modules doivent être uniques"
         );
         for module in MODULES {
@@ -1142,13 +1101,7 @@ mod tests {
             "project.type-reconcile",
             "project.dossier-create",
             "project.full-preflight",
-            "capcut.visual-variation-inspect",
-            "capcut.visual-variation-preflight",
-            "capcut.visual-variation-mirror",
-            "capcut.visual-variation-render",
-            "capcut.visual-variation-watch-status",
-            "capcut.visual-variation-watch-start",
-            "capcut.visual-variation-watch-stop",
+            "capcut.draft-inspect",
             "hyperframes.preflight",
             "hyperframes.render",
             "vectorize.preflight",

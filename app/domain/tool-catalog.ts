@@ -8,7 +8,6 @@ export const TOOL_IDS = [
   "motion",
   "motion-hyperframes",
   "frame-animation",
-  "visual-variation",
   "hyperframes",
   "vectorize",
   "scripts",

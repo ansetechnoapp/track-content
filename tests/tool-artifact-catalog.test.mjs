@@ -45,22 +45,25 @@ function response() {
   };
 }
 
-test("artifact API accepts every web tool origin while the native catalog remains a separate 15-module inventory", async () => {
+test("artifact API accepts every web tool origin while the native catalog remains a separate 13-module inventory", async () => {
+  // L’inventaire natif est celui des invocations module! de tool_catalog.rs. Les écrans
+  // Quiz vidéo, Compilation rapide, Animation des captures et Variations visuelles n’y
+  // figurent plus : les nommer ici ferait passer un catalogue fantôme pour la vérité.
   const nativeToolIds = [
     "speech", "captures", "audio", "capcut", "reuse", "comparison", "motion",
-    "dynamic-text", "frame-animation", "visual-variation",
+    "dynamic-text",
     "hyperframes", "vectorize", "scripts", "dossiers", "media",
   ];
-  assert.equal(new Set(nativeToolIds).size, 15, "the native catalog must contain 15 unique modules");
+  assert.equal(new Set(nativeToolIds).size, 13, "the native catalog must contain 13 unique modules");
   const nativeCatalog = await readFile(new URL("../native/track-content-desktop/src/tool_catalog.rs", import.meta.url), "utf8");
   const catalogIds = [...nativeCatalog.matchAll(/module!\(\s*"([^"]+)"/g)].map((match) => match[1]);
-  assert.equal(catalogIds.length, 15, "the native catalog must expose 15 modules through module! invocations");
+  assert.equal(catalogIds.length, 13, "the native catalog must expose 13 modules through module! invocations");
   assert.deepEqual(new Set(nativeToolIds), new Set(catalogIds), "the declared native inventory must match its Rust catalog");
 
   const domainSource = await readFile(new URL("../app/domain/tools-workspace.ts", import.meta.url), "utf8");
   assert.match(domainSource, /\(TOOL_IDS as readonly string\[\]\)\.includes/);
   const webToolIds = [...TOOL_IDS];
-  assert.equal(new Set(webToolIds).size, 15, "the shared web catalog must contain 15 unique tool origins");
+  assert.equal(new Set(webToolIds).size, 14, "the shared web catalog must contain 14 unique tool origins");
   const artifactService = await readFile(new URL("../tools/tool-artifact-service.mjs", import.meta.url), "utf8");
   const serviceIdsBlock = artifactService.match(/const TOOL_IDS = new Set\(\[([^\]]+)\]\)/)?.[1] || "";
   const serviceIds = [...serviceIdsBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);

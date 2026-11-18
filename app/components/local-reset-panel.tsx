@@ -38,13 +38,13 @@ export default function LocalResetPanel() {
 
   return (
     <section className="local-reset-panel" aria-label="Réinitialisation locale">
-      <div className="visual-variation-panel-title">
+      <div className="local-reset-title">
         <span>MAINTENANCE · LOCAL</span>
         <strong>Réinitialisation de la navigation</strong>
       </div>
       <p>Cette action oublie uniquement la reprise de navigation de cet onglet, via les deux clés sessionStorage explicitement reconnues. Les brouillons, projets, presets et préférences localStorage, ainsi que toutes les bases IndexedDB, restent intacts.</p>
       <p>La commande D1 séparée cible la base Miniflare locale du dépôt et nécessite l’arrêt du serveur local.</p>
-      <div className="visual-variation-actions">
+      <div className="local-reset-actions">
         <button type="button" className="studio-project-secondary-button" onClick={() => void resetNavigation()} disabled={busy !== ""}>
           {busy === "navigation" ? "Réinitialisation…" : "Réinitialiser la navigation de cet onglet"}
         </button>
@@ -52,7 +52,7 @@ export default function LocalResetPanel() {
           Copier la commande de reset D1
         </button>
       </div>
-      {report ? <p className="visual-variation-message" role="status">{report}</p> : null}
+      {report ? <p className="local-reset-message" role="status">{report}</p> : null}
     </section>
   );
 }

@@ -2147,3 +2147,166 @@ impl TrackContentApp {
         }
     }
 }
+
+impl TrackContentApp {
+    pub(super) fn sync_vectorize_script_inputs(&mut self) {
+        let project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id);
+        let title = project
+            .map(|project| project.title.clone())
+            .unwrap_or_default();
+        let draft_id = project
+            .and_then(|project| project.draft_id.clone())
+            .unwrap_or_default();
+        let revision = project
+            .map(|project| project.current_revision.max(0).to_string())
+            .unwrap_or_default();
+        let mut values = vec![
+            ("projectId", self.shell.project_id.clone()),
+            ("draftId", draft_id),
+            ("projectTitle", title),
+            ("expectedRevision", revision),
+        ];
+        if matches!(
+            self.shell.module_action_id.as_str(),
+            "vectorize.preflight" | "vectorize.run"
+        ) {
+            values.extend([
+                ("sourceMediaId", self.vectorize.selected_media_id.clone()),
+                ("profile", self.vectorize.profile.clone()),
+                ("prompt", self.vectorize.prompt.trim().to_owned()),
+            ]);
+        }
+        if self.shell.module_action_id == "vectorize.export" {
+            values.push(("jobId", self.vectorize.job_id.clone()));
+        }
+        let relevant_ids: BTreeSet<&str> = values.iter().map(|(id, _)| *id).collect();
+        let changed = self.scripts.inputs.iter().any(|(id, old)| {
+            !relevant_ids.contains(id.as_str())
+                || values
+                    .iter()
+                    .find(|(value_id, _)| *value_id == id)
+                    .is_some_and(|(_, value)| value != old)
+        }) || values
+            .iter()
+            .any(|(id, _)| !self.scripts.inputs.contains_key(*id));
+        self.scripts
+            .inputs
+            .retain(|id, _| relevant_ids.contains(id.as_str()));
+        for (id, value) in values {
+            self.scripts.inputs.insert(id.to_owned(), value);
+        }
+        if changed {
+            self.scripts.plan = None;
+        }
+    }
+
+    pub(super) fn invalidate_vectorize_preflight(&mut self) {
+        self.vectorize.preflight = None;
+        self.scripts.plan = None;
+    }
+
+    pub(super) fn vectorize_link_ready(&self) -> bool {
+        self.project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+            .is_some_and(|project| {
+                !self.shell.project_id.is_empty()
+                    && !self.shell.draft_id.is_empty()
+                    && project.draft_id.as_deref() == Some(self.shell.draft_id.as_str())
+                    && project.capcut_title.as_deref() == Some(project.title.as_str())
+            })
+    }
+
+    pub(super) fn vectorize_selected_photo_available(&self) -> bool {
+        let Some(report) = self.vectorize.sources_report.as_ref() else {
+            return false;
+        };
+        let Some(project) = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+        else {
+            return false;
+        };
+        if report.get("projectId").and_then(Value::as_str) != Some(self.shell.project_id.as_str())
+            || report.get("draftId").and_then(Value::as_str) != Some(self.shell.draft_id.as_str())
+            || report.get("name").and_then(Value::as_str) != Some(project.title.as_str())
+        {
+            return false;
+        }
+        report
+            .get("images")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|image| {
+                image.get("mediaId").and_then(Value::as_str)
+                    == Some(self.vectorize.selected_media_id.as_str())
+                    && image.get("kind").and_then(Value::as_str) == Some("photo")
+                    && image.get("available").and_then(Value::as_bool) == Some(true)
+            })
+    }
+
+    pub(super) fn vectorize_preflight_matches_current(&self) -> bool {
+        let Some(preflight) = self.vectorize.preflight.as_ref() else {
+            return false;
+        };
+        let Some(project) = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+        else {
+            return false;
+        };
+        let expected_revision = project.current_revision;
+        let expected_prompt_hash = format!(
+            "{:x}",
+            Sha256::digest(self.vectorize.prompt.trim().as_bytes())
+        );
+        preflight.get("ready").and_then(Value::as_bool) == Some(true)
+            && preflight.get("projectId").and_then(Value::as_str)
+                == Some(self.shell.project_id.as_str())
+            && preflight.get("projectTitle").and_then(Value::as_str) == Some(project.title.as_str())
+            && preflight.get("draftId").and_then(Value::as_str)
+                == Some(self.shell.draft_id.as_str())
+            && preflight.get("expectedRevision").and_then(Value::as_i64) == Some(expected_revision)
+            && preflight.get("sourceMediaId").and_then(Value::as_str)
+                == Some(self.vectorize.selected_media_id.as_str())
+            && preflight.get("profile").and_then(Value::as_str)
+                == Some(self.vectorize.profile.as_str())
+            && preflight.get("promptSha256").and_then(Value::as_str)
+                == Some(expected_prompt_hash.as_str())
+            && self.vectorize_link_ready()
+            && self.vectorize_selected_photo_available()
+    }
+
+    pub(super) fn vectorize_result_matches_current(&self) -> bool {
+        let Some(result) = self.vectorize.result.as_ref() else {
+            return false;
+        };
+        let Some(project) = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+        else {
+            return false;
+        };
+        result.get("format").and_then(Value::as_str) == Some("track-content-vectorize-result-v1")
+            && result.get("projectId").and_then(Value::as_str)
+                == Some(self.shell.project_id.as_str())
+            && result.get("projectTitle").and_then(Value::as_str) == Some(project.title.as_str())
+            && result.get("draftId").and_then(Value::as_str) == Some(self.shell.draft_id.as_str())
+            && result.get("expectedRevision").and_then(Value::as_i64)
+                == Some(project.current_revision)
+            && result.get("jobId").and_then(Value::as_str) == Some(self.vectorize.job_id.as_str())
+            && self.vectorize_link_ready()
+    }
+}

@@ -21,7 +21,6 @@ const loadCapCutReuseStudio = () => import("./capcut-reuse-studio");
 const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
 const loadVideoComparisonBuilder = () => import("./video-comparison-builder");
 const loadCapCutFrameAnimationStudio = () => import("./capcut-frame-animation-studio");
-const loadVisualVariationStudio = () => import("./visual-variation-studio");
 const loadHyperFramesWorkspace = () => import("./hyperframes-workspace");
 const loadVectorizeWorkspace = () => import("./vectorize-workspace");
 const loadAgentScriptManager = () => import("./agent-script-manager");
@@ -44,7 +43,6 @@ export const CapCutReuseStudio = dynamic(loadCapCutReuseStudio, { ssr: false, lo
 export const CapCutSpeechStudio = dynamic(loadCapCutSpeechStudio, { ssr: false, loading: StudioModuleLoading });
 export const VideoComparisonBuilder = dynamic(loadVideoComparisonBuilder, { ssr: false, loading: StudioModuleLoading });
 export const CapCutFrameAnimationStudio = dynamic(loadCapCutFrameAnimationStudio, { ssr: false, loading: StudioModuleLoading });
-export const VisualVariationStudio = dynamic(loadVisualVariationStudio, { ssr: false, loading: StudioModuleLoading });
 export const HyperFramesWorkspace = dynamic(loadHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });
 export const VectorizeWorkspace = dynamic(loadVectorizeWorkspace, { ssr: false, loading: StudioModuleLoading });
 export const AgentScriptManager = dynamic(loadAgentScriptManager, { ssr: false, loading: StudioModuleLoading });

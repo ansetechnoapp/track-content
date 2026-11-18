@@ -8,20 +8,27 @@ import { resolveAgentScriptResources } from "../tools/resource-scheduler.mjs";
 
 const scheduler = new URL("../tools/resource-scheduler.mjs", import.meta.url).href;
 
-test("visual variation stop skips only the locks held by the append it must stop", () => {
-  const stop = resolveAgentScriptResources({
-    id: "capcut.visual-variation-watch-stop",
-    risk: "write",
-    resources: { profile: "write", memoryMiB: 256, cpuThreads: 1, locks: ["visual-variation-watcher-stop"] },
-  }, "project-1");
-  assert.deepEqual(stop.locks, ["visual-variation-watcher-stop"]);
-
+test("write scripts inherit the project and CapCut locks while read scripts stay lock-free", () => {
   const append = resolveAgentScriptResources({
-    id: "capcut.visual-variation-mirror",
+    id: "capcut.comparison-append",
     risk: "write",
-    resources: { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["visual-variation-watcher-append"] },
+    resources: { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["comparison-append"] },
   }, "project-1");
-  assert.deepEqual(append.locks, ["capcut-write", "project-write:project-1", "visual-variation-watcher-append"]);
+  assert.deepEqual(append.locks, ["capcut-write", "comparison-append", "project-write:project-1"]);
+
+  const render = resolveAgentScriptResources({
+    id: "capcut.frame-animation-render",
+    risk: "render",
+    resources: { profile: "render", memoryMiB: 2048, cpuThreads: 2, locks: [] },
+  }, "project-1");
+  assert.deepEqual(render.locks, ["capcut-write", "heavy-render"], "un rendu CapCut cumule le verrou lourd et le verrou CapCut");
+
+  const inspect = resolveAgentScriptResources({
+    id: "capcut.draft-inspect",
+    risk: "read",
+    resources: { profile: "light", memoryMiB: 128, cpuThreads: 1, locks: [] },
+  }, "project-1");
+  assert.deepEqual(inspect.locks, [], "une lecture ne détient aucun verrou d’écriture");
 });
 
 async function fixture(t, body) {

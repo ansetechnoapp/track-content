@@ -2,8 +2,11 @@
 
 use super::{
     ArtifactRecord, Database, OperationRecord, Screen, TrackContentApp, TryRecvError, Value, egui,
-    json, media_detail_label, media_filter_combo, mpsc,
+    json, local_desktop_artifact_path, media_detail_label, media_filter_combo, mpsc,
+    parse_run_timestamp_ms, script_stdout_json,
 };
+use sha2::{Digest, Sha256};
+use std::io::Read;
 
 pub(super) enum MediaLoadMessage {
     CatalogLoaded {
@@ -534,15 +537,17 @@ impl TrackContentApp {
             return;
         }
         let Some(report) = self
-            .visual_variation
-            .report
+            .media
+            .capcut_inspection_report
             .as_ref()
             .filter(|report| {
                 report.get("draftId").and_then(Value::as_str) == Some(self.shell.draft_id.as_str())
             })
             .cloned()
         else {
-            self.media.error = Some("Aucun rapport d’inspection du draft actif n’est chargé. Inspecte d’abord le brouillon dans Variations visuelles.".to_owned());
+            self.media.error = Some(
+                "Aucun rapport d’inspection du draft actif n’est chargé. Lance « Inspecter les médias du brouillon CapCut » ci-dessous, puis réessaie.".to_owned(),
+            );
             return;
         };
         let project_id = self.shell.project_id.clone();
@@ -793,11 +798,15 @@ impl TrackContentApp {
                 self.media.error = None;
                 self.start_media_catalog_load(self.shell.project_id.clone());
             }
-            let has_capcut_report = self.visual_variation.report.as_ref().is_some_and(|report| {
-                !self.shell.draft_id.is_empty()
-                    && report.get("draftId").and_then(Value::as_str)
-                        == Some(self.shell.draft_id.as_str())
-            });
+            let has_capcut_report = self
+                .media
+                .capcut_inspection_report
+                .as_ref()
+                .is_some_and(|report| {
+                    !self.shell.draft_id.is_empty()
+                        && report.get("draftId").and_then(Value::as_str)
+                            == Some(self.shell.draft_id.as_str())
+                });
             if ui
                 .add_enabled(
                     has_capcut_report && self.media.loading_project_id.is_none(),
@@ -1206,6 +1215,275 @@ impl TrackContentApp {
         }
         self.render_module_action_shortcuts(ui, "media");
     }
+
+    pub(super) fn sync_media_inspection_inputs(&mut self) {
+        let project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id);
+        self.scripts.inputs.insert(
+            "projectId".to_owned(),
+            self.shell.project_id.clone(),
+        );
+        self.scripts.inputs.insert(
+            "draftId".to_owned(),
+            project
+                .and_then(|project| project.draft_id.clone())
+                .unwrap_or_default(),
+        );
+        self.scripts.inputs.insert(
+            "projectTitle".to_owned(),
+            project.map(|project| project.title.clone()).unwrap_or_default(),
+        );
+    }
+
+    pub(super) fn process_media_inspection_script_result(&mut self, run: &Value) {
+        if run.get("scriptId").and_then(Value::as_str) != Some("capcut.draft-inspect") {
+            return;
+        }
+        let status = run.get("status").and_then(Value::as_str).unwrap_or_default();
+        if matches!(status, "queued" | "running") {
+            return;
+        }
+        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+        if run_id.is_empty() || run_id == self.media.capcut_inspection_run_id {
+            return;
+        }
+        self.media.capcut_inspection_run_id = run_id.to_owned();
+        if status != "completed" {
+            self.media.capcut_inspection_report = None;
+            self.media.error = Some(
+                run.get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("L’inspection du brouillon CapCut s’est interrompue.")
+                    .to_owned(),
+            );
+            return;
+        }
+        let project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
+        let project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == project_id)
+            .map(|project| MediaInspectionBinding {
+                draft_id: project.draft_id.clone(),
+                title: project.title.clone(),
+                capcut_title: project.capcut_title.clone(),
+            });
+        let registration = build_media_inspection_registration(run, project.as_ref());
+        match registration {
+            Ok((operation, artifacts, report)) => {
+                let outcome = Database::open().and_then(|mut database| {
+                    database.save_operation_and_artifacts(&operation, &artifacts)
+                });
+                match outcome {
+                    Ok(()) => {
+                        self.media.notice = Some(
+                            "Inventaire CapCut inspecté : importe-le pour classer les médias du draft."
+                                .to_owned(),
+                        );
+                    }
+                    Err(error) => {
+                        self.media.error = Some(format!(
+                            "Rapport d’inspection chargé, mais son reçu n’a pas été enregistré dans SQLite : {error}"
+                        ));
+                    }
+                }
+                self.media.capcut_inspection_report = Some(report);
+            }
+            Err(error) => {
+                self.media.capcut_inspection_report = None;
+                self.media.error = Some(error);
+            }
+        }
+    }
+}
+
+const MAX_INSPECTION_ARTIFACTS: usize = 8;
+
+struct MediaInspectionBinding {
+    draft_id: Option<String>,
+    title: String,
+    capcut_title: Option<String>,
+}
+
+/// Reconciles a `capcut.draft-inspect` run with the CapCut binding frozen in the
+/// project catalog before its report may feed the media classifier.
+fn build_media_inspection_registration(
+    run: &Value,
+    project: Option<&MediaInspectionBinding>,
+) -> Result<(OperationRecord, Vec<ArtifactRecord>, Value), String> {
+    let project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
+    let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+    let requested_project = run
+        .pointer("/inputs/projectId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let draft_id = run
+        .pointer("/inputs/draftId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let title = run
+        .pointer("/inputs/projectTitle")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if project_id.is_empty()
+        || run_id.is_empty()
+        || requested_project != project_id
+        || draft_id.is_empty()
+        || title.is_empty()
+    {
+        return Err(
+            "La demande d’inspection ne porte pas le projet, le brouillon et le titre actifs."
+                .to_owned(),
+        );
+    }
+    let exact_binding = project.is_some_and(|project| {
+        project.draft_id.as_deref() == Some(draft_id)
+            && project.title == title
+            && project.capcut_title.as_deref() == Some(title)
+    });
+    if !exact_binding {
+        return Err(
+            "La liaison CapCut du projet actif ne correspond plus à l’inspection demandée."
+                .to_owned(),
+        );
+    }
+    let receipt = script_stdout_json(run)
+        .ok_or_else(|| "Le script s’est terminé sans reçu JSON consultable.".to_owned())?;
+    if receipt.get("format").and_then(Value::as_str)
+        != Some("track-content-capcut-draft-inspection")
+        || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        || receipt.get("projectId").and_then(Value::as_str) != Some(project_id)
+    {
+        return Err(
+            "Le reçu d’inspection ne correspond pas au projet actif ou au format attendu."
+                .to_owned(),
+        );
+    }
+    let report = receipt
+        .get("report")
+        .cloned()
+        .ok_or_else(|| "Le reçu d’inspection ne contient aucun rapport.".to_owned())?;
+    if report.get("draftId").and_then(Value::as_str) != Some(draft_id)
+        || report.get("name").and_then(Value::as_str) != Some(title)
+    {
+        return Err(
+            "Le rapport d’inspection ne correspond pas au brouillon CapCut actif.".to_owned(),
+        );
+    }
+    let created_at_ms = run
+        .get("createdAt")
+        .and_then(parse_run_timestamp_ms)
+        .unwrap_or_else(media_now_ms);
+    let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms);
+    let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms);
+    let declared = receipt
+        .get("artifacts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if declared.is_empty() || declared.len() > MAX_INSPECTION_ARTIFACTS {
+        return Err(format!(
+            "Le reçu d’inspection doit déclarer entre 1 et {MAX_INSPECTION_ARTIFACTS} artefacts."
+        ));
+    }
+    let mut artifacts = Vec::with_capacity(declared.len());
+    for (index, item) in declared.iter().enumerate() {
+        let storage_ref = item.get("storageRef").and_then(Value::as_str).ok_or_else(|| {
+            format!("L’artefact {} d’inspection n’a pas de chemin Desktop.", index + 1)
+        })?;
+        let path = local_desktop_artifact_path(storage_ref)?;
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("report");
+        if kind != "report" {
+            return Err(format!(
+                "Type d’artefact inattendu dans le reçu d’inspection : {kind}."
+            ));
+        }
+        let (sha256, size_bytes) = hash_media_report_file(&path)?;
+        let expected_sha = item.get("sha256").and_then(Value::as_str).unwrap_or_default();
+        let expected_size = item.get("sizeBytes").and_then(Value::as_u64);
+        if expected_sha.len() != 64
+            || !sha256.eq_ignore_ascii_case(expected_sha)
+            || expected_size != Some(size_bytes)
+        {
+            return Err(format!(
+                "La taille ou l’empreinte SHA-256 de l’artefact {} ne correspond pas au reçu.",
+                index + 1
+            ));
+        }
+        artifacts.push(ArtifactRecord {
+            artifact_id: format!("media-inspection-agent-{run_id}-{index}"),
+            project_id: project_id.to_owned(),
+            tool_id: "media".to_owned(),
+            kind: kind.to_owned(),
+            name: item
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Rapport d’inspection CapCut")
+                .to_owned(),
+            mime_type: item
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("application/json")
+                .to_owned(),
+            storage_ref: path.to_string_lossy().into_owned(),
+            sha256,
+            prompt: None,
+            metadata: item
+                .get("metadata")
+                .cloned()
+                .unwrap_or_else(|| json!({ "agentRunId": run_id })),
+            created_at_ms,
+            updated_at_ms: created_at_ms,
+        });
+    }
+    let operation = OperationRecord {
+        operation_id: format!("media-inspection-agent-{run_id}"),
+        project_id: project_id.to_owned(),
+        draft_id: Some(draft_id.to_owned()),
+        tool_id: "media".to_owned(),
+        status: "completed".to_owned(),
+        settings: json!({ "scriptId": "capcut.draft-inspect" }),
+        inputs: run.get("inputs").cloned().unwrap_or(Value::Null),
+        outputs: receipt,
+        error: None,
+        created_at_ms,
+        started_at_ms,
+        completed_at_ms,
+        duration_ms: started_at_ms
+            .zip(completed_at_ms)
+            .map(|(started, completed)| (completed - started).max(0)),
+    };
+    Ok((operation, artifacts, report))
+}
+
+fn hash_media_report_file(path: &std::path::Path) -> Result<(String, u64), String> {
+    const MAX_REPORT_BYTES: u64 = 32 * 1024 * 1024;
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("Impossible de lire le rapport d’inspection : {error}"))?;
+    let size_bytes = file
+        .metadata()
+        .map(|metadata| metadata.len())
+        .map_err(|error| format!("Impossible de peser le rapport d’inspection : {error}"))?;
+    if size_bytes > MAX_REPORT_BYTES {
+        return Err("Le rapport d’inspection dépasse la taille maximale vérifiable.".to_owned());
+    }
+    let mut reader = std::io::BufReader::new(file);
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| format!("Impossible de hacher le rapport d’inspection : {error}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok((format!("{:x}", hasher.finalize()), size_bytes))
 }
 
 fn media_now_ms() -> i64 {
@@ -1273,5 +1551,91 @@ mod media_task_tests {
             .expect_err("a report from another draft must not be merged");
 
         assert!(error.contains("ne correspond plus"));
+    }
+}
+
+#[cfg(test)]
+mod media_inspection_tests {
+    use super::{MediaInspectionBinding, build_media_inspection_registration};
+    use serde_json::json;
+
+    fn binding() -> MediaInspectionBinding {
+        MediaInspectionBinding {
+            draft_id: Some("draft-1".to_owned()),
+            title: "Titre Studio".to_owned(),
+            capcut_title: Some("Titre Studio".to_owned()),
+        }
+    }
+
+    fn run(receipt: serde_json::Value) -> serde_json::Value {
+        json!({
+            "projectId": "project-a",
+            "runId": "run-1",
+            "scriptId": "capcut.draft-inspect",
+            "status": "completed",
+            "inputs": {
+                "projectId": "project-a",
+                "draftId": "draft-1",
+                "projectTitle": "Titre Studio"
+            },
+            "logs": [{ "stream": "stdout", "message": receipt.to_string() }]
+        })
+    }
+
+    fn receipt() -> serde_json::Value {
+        json!({
+            "format": "track-content-capcut-draft-inspection",
+            "schemaVersion": 1,
+            "projectId": "project-a",
+            "report": { "draftId": "draft-1", "name": "Titre Studio" },
+            "artifacts": []
+        })
+    }
+
+    #[test]
+    fn inspection_needs_the_active_draft_and_title_in_the_request() {
+        let error = build_media_inspection_registration(
+            &json!({ "projectId": "project-a", "runId": "run-1" }),
+            Some(&binding()),
+        )
+        .expect_err("une demande sans brouillon ni titre actifs doit être refusée");
+        assert!(error.contains("ne porte pas le projet"));
+    }
+
+    #[test]
+    fn inspection_is_refused_when_the_capcut_link_drifted() {
+        let mut drifted = binding();
+        drifted.capcut_title = Some("Autre titre CapCut".to_owned());
+
+        let error = build_media_inspection_registration(&run(receipt()), Some(&drifted))
+            .expect_err("une liaison qui a bougé depuis la demande doit être refusée");
+        assert!(error.contains("ne correspond plus"));
+    }
+
+    #[test]
+    fn inspection_rejects_a_receipt_from_another_project_or_format() {
+        let mut foreign = receipt();
+        foreign["projectId"] = json!("project-b");
+
+        let error = build_media_inspection_registration(&run(foreign), Some(&binding()))
+            .expect_err("un reçu d'un autre projet ne doit pas être enregistré");
+        assert!(error.contains("format attendu"));
+    }
+
+    #[test]
+    fn inspection_rejects_a_report_that_lost_its_draft_identity() {
+        let mut report = receipt();
+        report["report"]["draftId"] = json!("draft-2");
+
+        let error = build_media_inspection_registration(&run(report), Some(&binding()))
+            .expect_err("un rapport sans le brouillon lié doit être refusé");
+        assert!(error.contains("brouillon CapCut actif"));
+    }
+
+    #[test]
+    fn inspection_requires_at_least_one_declared_report_artifact() {
+        let error = build_media_inspection_registration(&run(receipt()), Some(&binding()))
+            .expect_err("un reçu sans artefact ne peut rien inscrire");
+        assert!(error.contains("entre 1 et 8 artefacts"));
     }
 }

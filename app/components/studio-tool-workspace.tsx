@@ -5,7 +5,6 @@ import type {
   CapCutDraftLink,
 } from "../domain/content-production";
 import {
-  mediaOriginSummary,
   type ContentMediaRecord,
 } from "../domain/content-media";
 import type {
@@ -27,7 +26,6 @@ import {
   ProjectDossierPanel,
   VectorizeWorkspace,
   VideoCapture,
-  VisualVariationStudio,
   VoicePolishPanel,
 } from "./studio-shell-modules";
 
@@ -121,14 +119,6 @@ export default function StudioToolWorkspace({
     activeProject?.capcutDrafts?.[0]?.draftId ||
     activeProject?.comparison?.capcutDraftId ||
     "";
-  // Cibles du miroir : médias classés réutilisés ou hybrides (classification v4).
-  const reusedMediaIds = (activeProject?.media || [])
-    .filter(
-      (media) =>
-        mediaOriginSummary(media) === "reused" ||
-        mediaOriginSummary(media) === "hybrid",
-    )
-    .map((media) => media.mediaId);
   switch (tool) {
     case "speech":
       return (
@@ -256,27 +246,6 @@ export default function StudioToolWorkspace({
           lockedDraftId={currentLinkedDraftId}
           onNavigate={onNavigate}
           onLinkDraft={onLinkDraft}
-          onReplaceCapcutDraft={onReplaceCapcutDraft}
-        />
-      );
-    case "visual-variation":
-      return (
-        <VisualVariationStudio
-          key={`visual-variation:${activeProjectId || "global"}:${currentLinkedDraftId}`}
-          embedded
-          studioProjectId={activeProjectId}
-          studioProjectTitle={activeProject?.title || ""}
-          linkedDrafts={activeProject?.capcutDrafts || []}
-          studioComparisonDraftId={
-            activeProject?.comparison?.capcutDraftId || ""
-          }
-          initialCapcutDraftId={currentLinkedDraftId}
-          lockedDraftId={currentLinkedDraftId}
-          classification={
-            activeProject?.classificationSummary?.classification ||
-            "unclassified"
-          }
-          reusedMediaIds={reusedMediaIds}
           onReplaceCapcutDraft={onReplaceCapcutDraft}
         />
       );

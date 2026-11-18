@@ -34,7 +34,7 @@ import {
   retryWorkspace,
   saveProjectMediaEdits,
 } from "../store/workspace-thunks";
-import { useCapcutProjectsQuery, useLazyCapcutVisualVariationProjectQuery } from "../store/api";
+import { useCapcutProjectsQuery, useLazyCapcutDraftInspectionProjectQuery } from "../store/api";
 import ToolsQueryError from "./tools-query-error";
 import StudioProjectManager from "./studio-project-manager";
 import LocalPersistenceStatus from "./local-persistence-status";
@@ -134,7 +134,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     refetchOnFocus: true,
   });
   const capcutInventory = capcutInventoryQuery.currentData;
-  const [loadCapcutVisualVariationProject] = useLazyCapcutVisualVariationProjectQuery();
+  const [loadCapcutDraftInspection] = useLazyCapcutDraftInspectionProjectQuery();
 
   const activeProject = useMemo(() => {
     const requested = projects.find((item) => item.projectId === route.projectId);
@@ -415,7 +415,7 @@ export default function UnifiedStudioShell({ workspace = "content", authenticate
     let visibleMedia: ReturnType<typeof capcutReportToMediaRecords> | undefined;
     let mediaImportFailed = false;
     try {
-      const report = await loadCapcutVisualVariationProject({ projectId: targetProjectId, draftId }).unwrap();
+      const report = await loadCapcutDraftInspection({ projectId: targetProjectId, draftId }).unwrap();
       visibleMedia = capcutReportToMediaRecords(report, new Date().toISOString());
     } catch {
       // La liaison reste possible; l'outil de classification peut relancer

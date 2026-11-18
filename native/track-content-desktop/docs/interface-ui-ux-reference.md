@@ -14,6 +14,12 @@ Les pistes masquées ne fournissent jamais d’images ; une piste verrouillée p
 
 L’écran **Animation des captures CapCut** sort du catalogue Desktop, qui passe de 15 à 14 modules ; il disparaît donc de la recherche, de la navigation `/tools`, du CLI `tools` et des scripts CapCut annoncés aux agents natifs. Sa fonction est reprise par le générateur de teaser ci-dessus. Le domaine `src/frame_animation.rs`, l’écran `src/app/frame_animation_ui.rs`, leurs tests, l’outil web `/tools?tool=frame-animation`, le service Node et son empaquetage restent en place : les sections antérieures de cette référence qui décrivent cet écran demeurent des archives exactes de leur build, pas une interface accessible.
 
+## Retrait du module autonome Variations visuelles — 18 novembre 2026
+
+L’écran natif **Variations visuelles**, sa page web `/tools?tool=visual-variation`, le watcher CapCut persistant en tâche de fond et les sept scripts Agent `capcut.visual-variation-*` sont supprimés ; le catalogue Desktop passe de 14 à 13 modules. Les sections antérieures de cette référence — « 17 modules de production — état actuel », la ligne **Variations visuelles** du tableau des surfaces, la capture `visual-variation.png` et les propositions v5.15 — décrivent les builds d’avant le retrait et restent inchangées comme preuve historique.
+
+Deux capacités sont reprises ailleurs. L’inspection en lecture seule du brouillon lié devient la commande `capcut.draft-inspect` du module **Classification des médias** : l’état natif vit dans `src/app/media_ui.rs`, qui revérifie la liaison exacte, le format, la version de schéma, la taille et l’empreinte SHA-256 du reçu avant toute écriture dans SQLite. Les variations appliquées à un rush — miroir, recadrage +4 %, zoom lent, look doux et coupure audio — se règlent dans l’Inspecteur du **Studio de montage** (`editing_studio_composition_ui.rs`, `ClipVisualVariations` et `TimelineEdit::SetClipVariation`) et dans le moteur de lecture temps réel ; les sections Studio des 11–15 novembre restent les références visuelles actuelles de ces contrôles.
+
 ## Retrait du module autonome Quiz vidéo — 18 novembre 2026
 
 L’écran natif **Quiz vidéo**, sa page web `/tools?tool=quiz-video`, leurs commandes CLI et les scripts Agent `quiz-video.*` sont supprimés ; le catalogue Desktop passe de 16 à 15 modules. Les sections antérieures de cette référence — « 17 modules de production — état actuel », les tableaux de captures et les propositions v5.8 — décrivent les builds d’avant le retrait et restent inchangées comme preuve historique.

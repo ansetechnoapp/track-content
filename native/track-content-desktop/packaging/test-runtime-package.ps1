@@ -854,6 +854,12 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         }
     }
 
+    foreach ($relative in @('tools/capcut-draft-inspection.mjs', 'tools/capcut-draft-inspection-cli.mjs')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le parcours d’inspection CapCut de la Classification des médias est absent du paquet installé : $relative"
+        }
+    }
+
     foreach ($relative in @('tools/capcut-caption-conversion-service.mjs', 'tools/capcut-caption-native-runner.mjs')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le parcours de conversion des légendes CapCut est absent du paquet installé : $relative"
@@ -1188,7 +1194,6 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
 
     foreach ($relative in @(
         'tools/capcut-frame-animation-service.mjs', 'tools/capcut-frame-animation-native-runner.mjs',
-        'tools/capcut-visual-variation-service.mjs', 'tools/capcut-visual-variation-native-runner.mjs',
         'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs'
     )) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
@@ -1205,8 +1210,8 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     if (Test-Path -LiteralPath $capcutAppendStdout) { $capcutAppendOutput += Get-Content -LiteralPath $capcutAppendStdout -Encoding UTF8 }
     if (Test-Path -LiteralPath $capcutAppendStderr) { $capcutAppendOutput += Get-Content -LiteralPath $capcutAppendStderr -Encoding UTF8 }
     $capcutAppendOutputText = $capcutAppendOutput -join "`n"
-    if ($capcutAppendExitCode -ne 0 -or $capcutAppendOutputText -notmatch 'Paquet CapCut validé : miroir et animation des captures ajoutés comme nouvelles pistes') {
-        throw "L’ajout empaqueté des pistes Variation visuelle et Animation des captures a échoué sur le brouillon synthétique (code $capcutAppendExitCode) : $($capcutAppendOutput -join ' ')"
+    if ($capcutAppendExitCode -ne 0 -or $capcutAppendOutputText -notmatch 'Paquet CapCut validé : animation des captures ajoutée comme nouvelle piste') {
+        throw "L’ajout empaqueté de la piste Animation des captures a échoué sur le brouillon synthétique (code $capcutAppendExitCode) : $($capcutAppendOutput -join ' ')"
     }
 
     $runner = Join-Path $installRoot 'tools/hyperframes-native-runner.mjs'

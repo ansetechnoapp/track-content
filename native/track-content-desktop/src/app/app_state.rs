@@ -301,18 +301,6 @@ pub(super) struct CapCutUiState {
     pub(super) preview_error: Option<String>,
 }
 
-pub(super) struct VisualVariationUiState {
-    pub(super) io: super::visual_variation_ui::VisualVariationIoState,
-    pub(super) report: Option<Value>,
-    pub(super) preflight: Option<Value>,
-    pub(super) selected_ids: BTreeSet<String>,
-    pub(super) loaded_project_id: String,
-    pub(super) watcher_receipt: Option<Value>,
-    pub(super) registered_run_id: String,
-    pub(super) error: Option<String>,
-    pub(super) notice: Option<String>,
-}
-
 pub(super) struct FrameAnimationUiState {
     pub(super) io: Option<super::frame_animation_ui::FrameAnimationIoState>,
     pub(super) loaded_project_id: String,
@@ -355,7 +343,7 @@ pub(super) struct HyperFramesUiState {
 
 pub(super) struct VoiceTtsState {
     pub(super) io: super::voice_tts::VoiceTtsIoState,
-    pub(super) tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState,
+    pub(super) tts_result_io: super::voice_result_io::VoiceTtsResultIoState,
     pub(super) tts_text: String,
     pub(super) tts_purpose: String,
     pub(super) tts_candidate_mode: bool,
@@ -434,6 +422,8 @@ pub(super) struct MediaUiState {
     pub(super) surface_filter: String,
     pub(super) treatment_filter: String,
     pub(super) search_query: String,
+    pub(super) capcut_inspection_report: Option<Value>,
+    pub(super) capcut_inspection_run_id: String,
 }
 
 pub(super) struct VectorizeUiState {
@@ -1702,17 +1692,6 @@ impl TrackContentApp {
                     preview_textures: None,
                     preview_error: None,
                 },
-                visual_variation: VisualVariationUiState {
-                    io: super::visual_variation_ui::VisualVariationIoState::default(),
-                    report: None,
-                    preflight: None,
-                    selected_ids: BTreeSet::new(),
-                    loaded_project_id: String::new(),
-                    watcher_receipt: None,
-                    registered_run_id: String::new(),
-                    error: None,
-                    notice: None,
-                },
                 frame_animation: FrameAnimationUiState {
                     io: None,
                     loaded_project_id: String::new(),
@@ -1753,7 +1732,7 @@ impl TrackContentApp {
                 },
                 voice: VoiceTtsState {
                     io: super::voice_tts::VoiceTtsIoState::default(),
-                    tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState::default(),
+                    tts_result_io: super::voice_result_io::VoiceTtsResultIoState::default(),
                     tts_text: String::new(),
                     tts_purpose: "audition".to_owned(),
                     tts_candidate_mode: false,
@@ -1829,6 +1808,8 @@ impl TrackContentApp {
                     surface_filter: "all".to_owned(),
                     treatment_filter: "all".to_owned(),
                     search_query: String::new(),
+                    capcut_inspection_report: None,
+                    capcut_inspection_run_id: String::new(),
                 },
                 vectorize: VectorizeUiState {
                     io: super::vectorize_ui::VectorizeUiIoState::default(),
@@ -2132,17 +2113,6 @@ impl TrackContentApp {
                     preview_textures: None,
                     preview_error: None,
                 },
-                visual_variation: VisualVariationUiState {
-                    io: super::visual_variation_ui::VisualVariationIoState::default(),
-                    report: None,
-                    preflight: None,
-                    selected_ids: BTreeSet::new(),
-                    loaded_project_id: String::new(),
-                    watcher_receipt: None,
-                    registered_run_id: String::new(),
-                    error: None,
-                    notice: None,
-                },
                 frame_animation: FrameAnimationUiState {
                     io: None,
                     loaded_project_id: String::new(),
@@ -2183,7 +2153,7 @@ impl TrackContentApp {
                 },
                 voice: VoiceTtsState {
                     io: super::voice_tts::VoiceTtsIoState::default(),
-                    tts_result_io: super::visual_variation_ui::VoiceTtsResultIoState::default(),
+                    tts_result_io: super::voice_result_io::VoiceTtsResultIoState::default(),
                     tts_text: String::new(),
                     tts_purpose: "audition".to_owned(),
                     tts_candidate_mode: false,
@@ -2259,6 +2229,8 @@ impl TrackContentApp {
                     surface_filter: "all".to_owned(),
                     treatment_filter: "all".to_owned(),
                     search_query: String::new(),
+                    capcut_inspection_report: None,
+                    capcut_inspection_run_id: String::new(),
                 },
                 vectorize: VectorizeUiState {
                     io: super::vectorize_ui::VectorizeUiIoState::default(),

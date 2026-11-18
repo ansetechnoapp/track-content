@@ -78,10 +78,6 @@ impl TrackContentApp {
             self.script_module_screen(ui);
             return;
         }
-        if self.shell.selected_tool_id == "visual-variation" {
-            self.visual_variation_module_screen(ui);
-            return;
-        }
         if self.shell.selected_tool_id == "frame-animation" {
             self.frame_animation_module_screen(ui);
             return;

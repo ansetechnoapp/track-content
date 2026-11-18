@@ -128,13 +128,8 @@ export function resolveAgentScriptResources(script, projectId = "") {
       : { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: [] };
   const declared = script?.resources && typeof script.resources === "object" ? script.resources : {};
   const locks = [...(defaults.locks || []), ...(Array.isArray(declared.locks) ? declared.locks : [])];
-  // This narrowly scoped control action only requests a durable stop. It must
-  // be able to mark a watcher as stopping while that watcher owns the project
-  // and CapCut write locks for an in-flight append. The append remains
-  // transactional and keeps its own freshly acquired capcut-write lease.
-  const visualWatcherStop = script?.id === "capcut.visual-variation-watch-stop";
-  if (script?.risk === "write" && projectId && !visualWatcherStop) locks.push(`project-write:${String(projectId).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100)}`);
-  if (script?.id?.startsWith("capcut.") && script.risk !== "read" && !visualWatcherStop) locks.push("capcut-write");
+  if (script?.risk === "write" && projectId) locks.push(`project-write:${String(projectId).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100)}`);
+  if (script?.id?.startsWith("capcut.") && script.risk !== "read") locks.push("capcut-write");
   if (["project.dossier-index", "project.type-reconcile", "project.dossier-create"].includes(script?.id)) {
     locks.push("project-dossier-index", "project-registry-write");
   }

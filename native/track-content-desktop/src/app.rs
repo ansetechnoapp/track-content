@@ -106,8 +106,8 @@ mod speech_ui;
 mod studio_message_center;
 #[path = "app/vectorize_ui.rs"]
 mod vectorize_ui;
-#[path = "app/visual_variation_ui.rs"]
-mod visual_variation_ui;
+#[path = "app/voice_result_io.rs"]
+mod voice_result_io;
 #[path = "app/voice_tts.rs"]
 mod voice_tts;
 #[path = "app/work_panel_ui.rs"]
@@ -847,7 +847,6 @@ pub struct TrackContentApp {
     scripts: app_state::ScriptUiState,
     capture: app_state::CaptureUiState,
     capcut: app_state::CapCutUiState,
-    visual_variation: app_state::VisualVariationUiState,
     frame_animation: app_state::FrameAnimationUiState,
     hyperframes: app_state::HyperFramesUiState,
     voice: app_state::VoiceTtsState,
@@ -1408,45 +1407,6 @@ fn vectorize_preview_matches_artifact(
     preview_tool_id == "vectorize"
         && !preview_artifact_id.is_empty()
         && preview_artifact_id == artifact_id
-}
-
-fn visual_watcher_status_label(status: &str) -> &'static str {
-    match status {
-        "watching" => "Surveillance active",
-        "waiting-stability" => "Attente d’une source stable",
-        "waiting-capcut-close" => "CapCut doit être fermé",
-        "waiting-resources" => "En attente des ressources partagées",
-        "processing" => "Ajout de la piste miroir en cours",
-        "stopping" => "Arrêt demandé; la transaction finit ou restaure sa sauvegarde",
-        "up-to-date" => "Projet à jour",
-        "needs-media-selection" => "Sélection de médias requise",
-        "error" => "Erreur du watcher",
-        "stopped" => "Surveillance arrêtée",
-        _ => "État inconnu",
-    }
-}
-
-fn visual_watcher_heartbeat_label(timestamp_ms: i64) -> String {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-        .unwrap_or(timestamp_ms);
-    let seconds = now_ms.saturating_sub(timestamp_ms).max(0) / 1_000;
-    if seconds < 60 {
-        format!("il y a {seconds} s")
-    } else if seconds < 3_600 {
-        format!("il y a {} min", seconds / 60)
-    } else {
-        format!("il y a {} h", seconds / 3_600)
-    }
-}
-
-fn visual_watcher_heartbeat_is_stale(timestamp_ms: i64) -> bool {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-        .unwrap_or(timestamp_ms);
-    now_ms.saturating_sub(timestamp_ms) > 10_000
 }
 
 fn script_stdout_json(run: &Value) -> Option<Value> {

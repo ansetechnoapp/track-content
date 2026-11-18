@@ -513,7 +513,7 @@ impl TrackContentApp {
             && payload
                 .get("script_id")
                 .and_then(Value::as_str)
-                .is_some_and(|script_id| script_id.starts_with("capcut.visual-variation-"))
+                .is_some_and(|script_id| script_id == "capcut.draft-inspect")
         {
             let requested_project = payload
                 .pointer("/inputs/projectId")
@@ -543,7 +543,7 @@ impl TrackContentApp {
                 if command == "approve" {
                     self.clear_pending_script_approval();
                 }
-                self.visual_variation.error = Some("Action bloquée : choisis un projet natif lié au draftId CapCut exact, avec des titres Studio et CapCut identiques.".to_owned());
+                self.media.error = Some("Action bloquée : choisis un projet natif lié au draftId CapCut exact, avec des titres Studio et CapCut identiques.".to_owned());
                 return false;
             }
         }
@@ -1929,7 +1929,7 @@ impl TrackContentApp {
                     self.scripts.next_status_poll = Instant::now();
                     self.process_motion_template_script_result(result);
                     self.process_motion_sequence_script_result(result);
-                    self.process_visual_variation_script_result(result);
+                    self.process_media_inspection_script_result(result);
                     self.process_frame_animation_script_result(result);
                     self.process_voice_tts_script_result(result);
                     self.process_hyperframes_script_result(result);
@@ -1953,7 +1953,7 @@ impl TrackContentApp {
                     {
                         self.process_motion_template_script_result(result);
                         self.process_motion_sequence_script_result(result);
-                        self.process_visual_variation_script_result(result);
+                        self.process_media_inspection_script_result(result);
                         self.process_frame_animation_script_result(result);
                         self.process_voice_tts_script_result(result);
                         self.process_hyperframes_script_result(result);
@@ -4141,8 +4141,8 @@ impl TrackContentApp {
         } else {
             render_contents(ui);
         }
-        if module_id == "visual-variation" {
-            self.sync_visual_variation_inputs();
+        if module_id == "media" {
+            self.sync_media_inspection_inputs();
         }
         if module_id == "speech" {
             self.sync_speech_script_inputs();

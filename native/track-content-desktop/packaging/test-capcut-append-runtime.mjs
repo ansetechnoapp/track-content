@@ -49,20 +49,6 @@ try {
   await Promise.all([writeFile(timelinePath, initialText), writeFile(mirrorPath, initialText)]);
   const originalTracks = structuredClone(initial.tracks);
 
-  const visualService = await import(pathToFileURL(path.join(installRoot, "tools/capcut-visual-variation-service.mjs")));
-  const visualRunner = await import(pathToFileURL(path.join(installRoot, "tools/capcut-visual-variation-native-runner.mjs")));
-  const visualReport = await visualService.inspectVisualVariationProject(draftId);
-  const visualMedia = visualReport.media.find((media) => media.fileName === path.basename(sources[0]));
-  assert.ok(visualMedia?.occurrenceCount, "Le projet synthétique doit exposer la première source à Variation visuelle.");
-  const visualResult = await visualRunner.runVisualVariation([
-    "--action", "mirror", "--project-id", projectId, "--draft-id", draftId, "--project-title", projectTitle,
-    "--media-ids", JSON.stringify([visualMedia.mediaId]), "--desired-horizontal", "true", "--target-action", "mirror",
-  ], process.env);
-  assert.equal(visualResult.result.safeAppend, true);
-  assert.equal(visualResult.result.target.draftId, draftId);
-  assert.equal(visualResult.result.audit.existingTracksPreserved, true);
-  assert.equal(visualResult.result.audit.timelinesInSync, true);
-
   const frameService = await import(pathToFileURL(path.join(installRoot, "tools/capcut-frame-animation-service.mjs")));
   const frameRunner = await import(pathToFileURL(path.join(installRoot, "tools/capcut-frame-animation-native-runner.mjs")));
   const frameReport = await frameService.inspectFrameAnimationProject(draftId);
@@ -107,12 +93,11 @@ try {
   const frameMaterial = timeline.materials.videos.find((material) => material.id === frameTrack.segments[0].material_id);
   assert.ok(frameMaterial?.path.startsWith(path.join(draftDirectory, "track-content-frame-animation")));
   assert.ok((await readFile(frameMaterial.path)).length > 0, "Le média final doit être copié dans le brouillon temporaire.");
-  assert.equal(timeline.tracks.filter((track) => String(track.name || "").startsWith("Track Content · Variation miroir · ")).length, 1);
   assert.equal((await readFile(timelinePath)).toString("hex"), (await readFile(mirrorPath)).toString("hex"));
   const finalLinkDb = new DatabaseSync(path.join(dataRoot, "track-content.db"), { readOnly: true });
   assert.equal(finalLinkDb.prepare("SELECT draft_id FROM capcut_links WHERE project_id=?").get(projectId).draft_id, draftId);
   finalLinkDb.close();
-  process.stdout.write("Paquet CapCut validé : miroir et animation des captures ajoutés comme nouvelles pistes du draft lié; pistes antérieures, draftId et miroirs vérifiés.\n");
+  process.stdout.write("Paquet CapCut validé : animation des captures ajoutée comme nouvelle piste du draft lié; pistes antérieures, draftId et miroirs du brouillon vérifiés.\n");
 } finally {
   await rm(fixtureDirectory, { recursive: true, force: true });
 }
