@@ -5,6 +5,7 @@ mod audio_results;
 mod audio_skills;
 mod broll_assembler;
 mod composition;
+mod composition_bake;
 mod composition_store;
 mod creative_system;
 mod design;
@@ -24,6 +25,8 @@ mod text_audio;
 mod text_audio_proposals;
 mod text_motion_templates;
 mod timeline_edit;
+mod timeline_recap;
+mod timeline_recap_render;
 mod tts_catalog;
 pub mod video_capture;
 mod video_montage_skills;
@@ -169,6 +172,18 @@ pub use timeline_edit::{
     VideoAbSegmentPreview, VideoAbSource,
 };
 #[allow(unused_imports)]
+pub use timeline_recap::{
+    RECAP_DURATIONS_US, RECAP_MIN_SOURCES, RecapFrame, RecapPlacement, RecapRecipe, RecapScope,
+    RecapShot, RecapSource, RecapSourceKind, RecapStyle, RecapWorkspace, TimelineRecapConfig,
+    collect_recap_sources, extract_recap_frames, plan_recap_shots,
+};
+#[allow(unused_imports)]
+pub use timeline_recap_render::{
+    BakedRecap, PreparedOverlay, PreparedSfx, RecapCell, RecapMotionKey, RecapOverlay,
+    RecapOverlayKind, RecapSfx, RecapSfxCue, RecapStoryboard, build_recap_composition,
+    recap_composition_name, render_recap, storyboard_recap, synthesize_recap_sfx,
+};
+#[allow(unused_imports)]
 pub use tts_catalog::{
     FORBIDDEN_VOICE_IDS, FORBIDDEN_VOICE_KEYS, TtsVoiceEntry, default_voice_for_language,
     is_allowed_voice_key, is_forbidden_voice, resolve_voice_by_key_and_language, tts_voices,
@@ -181,9 +196,9 @@ pub use workspace::TimelineDragMode;
 pub(crate) use workspace::detect_voice_pause_ends;
 pub use workspace::{
     AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSpeechJobState,
-    CorrectionReview, DesignAnchorTool, ReviewFilter, TimelineShareContext, TimelineShareSnapshot,
-    TimelineShareTarget, WorkAreaRange, Workspace, snap_time_to_timeline,
-    timeline_share_target_label,
+    CorrectionReview, DesignAnchorTool, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
+    ReviewFilter, TimelineShareContext, TimelineShareSnapshot, TimelineShareTarget, WorkAreaRange,
+    Workspace, import_recap_media, snap_time_to_timeline, timeline_share_target_label,
 };
 
 pub fn import_request(

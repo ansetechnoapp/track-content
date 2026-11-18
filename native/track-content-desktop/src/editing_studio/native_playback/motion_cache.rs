@@ -1,84 +1,35 @@
 use std::{
     collections::HashSet,
-    fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
-    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
-    time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
-use crate::editing_studio::{Composition, CompositionRenderEngine};
+use super::super::composition_bake::{BakeJob, BakeVocabulary};
+use crate::editing_studio::Composition;
 
 const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v5";
-const MAX_REPORTED_STDERR_BYTES: u64 = 64 * 1024;
-const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
 
+static MOTION_VOCABULARY: BakeVocabulary = BakeVocabulary {
+    noun: "motion",
+    store: "cache motion",
+};
+
+/// A content-addressed motion bake; the shared runner machinery lives in `composition_bake`.
 #[derive(Clone)]
 pub(crate) struct MotionCacheEntry {
-    key: String,
-    composition: Composition,
-    render_start_us: i64,
-    render_end_us: i64,
-    manifest_bytes: Vec<u8>,
-    manifest_sha256: String,
-    desktop_root: PathBuf,
-    distribution_root: PathBuf,
-    manifest_path: PathBuf,
-    raw_path: PathBuf,
-    output_path: PathBuf,
-    report_path: PathBuf,
-    lock_path: PathBuf,
-    render_engine: CompositionRenderEngine,
-    node: PathBuf,
-    runner: PathBuf,
+    job: BakeJob,
 }
 
 pub(crate) enum MotionCacheEvent {
     Prepared(MotionCacheEntry),
     Progress(String),
     Finished(Result<(), String>),
-}
-
-struct CacheJobLock {
-    path: PathBuf,
-    owner_marker: String,
-}
-
-impl CacheJobLock {
-    fn heartbeat(&self) -> Result<(), String> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.path)
-            .map_err(|error| format!("Impossible de renouveler le verrou motion : {error}"))?;
-        let mut current_owner = String::new();
-        file.read_to_string(&mut current_owner)
-            .map_err(|error| format!("Impossible de vérifier le verrou motion : {error}"))?;
-        if current_owner.trim() != self.owner_marker {
-            return Err("Le verrou motion a changé de propriétaire pendant le rendu.".to_owned());
-        }
-        file.set_len(0)
-            .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
-            .and_then(|()| writeln!(file, "{}", self.owner_marker))
-            .map_err(|error| format!("Impossible de renouveler le verrou motion : {error}"))
-    }
-}
-
-impl Drop for CacheJobLock {
-    fn drop(&mut self) {
-        if fs::read_to_string(&self.path).is_ok_and(|owner| owner.trim() == self.owner_marker) {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
 }
 
 impl MotionCacheEntry {
@@ -104,160 +55,29 @@ impl MotionCacheEntry {
             normalized.fps_num,
             normalized.fps_den,
         )?;
-
-        let project_id = super::super::composition::safe_path_component(&composition.project_id)?;
-        let composition_id =
-            super::super::composition::safe_path_component(&composition.composition_id)?;
-        let desktop_root = crate::desktop_data::root()?;
-        fs::create_dir_all(&desktop_root)
-            .map_err(|error| format!("Impossible de préparer le profil Desktop : {error}"))?;
-        let desktop_root = desktop_root
-            .canonicalize()
-            .map_err(|error| format!("Impossible de résoudre le profil Desktop : {error}"))?;
-        let composition_root = desktop_root
-            .join("editing-studio")
-            .join(project_id)
-            .join("compositions")
-            .join(composition_id);
-        fs::create_dir_all(&composition_root)
-            .map_err(|error| format!("Impossible de préparer le cache motion : {error}"))?;
-        let composition_root = composition_root
-            .canonicalize()
-            .map_err(|error| format!("Impossible de résoudre le dossier du montage : {error}"))?;
-        if !composition_root.starts_with(&desktop_root) {
-            return Err("Le dossier de composition sort du profil Desktop.".to_owned());
-        }
-        let cache_root = composition_root.join(".cache").join("motion");
-        fs::create_dir_all(&cache_root)
-            .map_err(|error| format!("Impossible de préparer .cache/motion : {error}"))?;
-        let cache_root = cache_root
-            .canonicalize()
-            .map_err(|error| format!("Impossible de résoudre .cache/motion : {error}"))?;
-        if !cache_root.starts_with(&composition_root) {
-            return Err("Le cache motion sort du dossier de composition.".to_owned());
-        }
-
-        let executable = std::env::current_exe()
-            .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
-        let distribution_root = crate::script_bridge::distribution_root(&executable)?;
-        let (runner_relative, engine_sources): (&str, &[&str]) = match composition.render_engine {
-            CompositionRenderEngine::Hyperframes => (
-                "tools/studio-hyperframes-composition-render.mjs",
-                &[
-                    "tools/studio-hyperframes-composition-render.mjs",
-                    "tools/hyperframes-native-runner.mjs",
-                    "tools/canonical-paths.mjs",
-                    "tools/studio-hyperframes-scene.mjs",
-                    "tools/studio-hyperframes-audio.mjs",
-                    "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
-                ],
-            ),
-            CompositionRenderEngine::PixiWebcodecs => (
-                "tools/studio-composition-render.mjs",
-                &[
-                    "tools/studio-composition-render.mjs",
-                    "tools/studio-composition-render-browser.mjs",
-                    "tools/studio-composition-render-client.js",
-                    "tools/canonical-paths.mjs",
-                    "tools/studio-composition-render-page.html",
-                    "tools/canvas-desktop-browser.mjs",
-                    "tools/render-dimensions.mjs",
-                    "tools/render-duration.mjs",
-                    "native/track-content-desktop/src/editing_studio/pixi-studio.bundle.js",
-                    "native/track-content-desktop/src/editing_studio/composition-renderer.js",
-                    "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
-                ],
-            ),
-        };
-        let runner = distribution_root.join(runner_relative);
-        if !runner.is_file() {
-            return Err(format!(
-                "Le runner {} est absent : {}.",
-                render_engine_label(composition.render_engine),
-                runner.display()
-            ));
-        }
-        let bundled_node = distribution_root.join("runtime/node.exe");
-        let node = if bundled_node.is_file() {
-            bundled_node
-        } else if cfg!(debug_assertions) {
-            PathBuf::from("node")
-        } else {
-            return Err("Le runtime Node.js embarqué du Studio est absent du paquet.".to_owned());
-        };
-
-        let mut hasher = Sha256::new();
-        hasher.update(MOTION_ENGINE_VERSION.as_bytes());
-        hasher.update(format!("{:?}", composition.render_engine).as_bytes());
-        hasher.update(&manifest_bytes);
-        hasher.update(render_start_us.to_le_bytes());
-        hasher.update(render_end_us.to_le_bytes());
-        for relative in engine_sources {
-            if cancel.load(Ordering::Acquire) {
-                return Err("Rendu motion annulé.".to_owned());
-            }
-            let path = distribution_root.join(relative);
-            let bytes = fs::read(&path).map_err(|error| {
-                format!("Impossible de vérifier la version du moteur motion ({relative}) : {error}")
-            })?;
-            hasher.update(relative.as_bytes());
-            hasher.update((bytes.len() as u64).to_le_bytes());
-            hasher.update(&bytes);
-        }
-        for asset in &normalized.assets {
-            if cancel.load(Ordering::Acquire) {
-                return Err("Rendu motion annulé.".to_owned());
-            }
-            hasher.update(asset.asset_id.as_bytes());
-            match fs::metadata(&asset.path) {
-                Ok(metadata) => {
-                    hasher.update(b"present");
-                    hasher.update(metadata.len().to_le_bytes());
-                    if let Ok(modified) = metadata.modified()
-                        && let Ok(elapsed) = modified.duration_since(SystemTime::UNIX_EPOCH)
-                    {
-                        hasher.update(elapsed.as_secs().to_le_bytes());
-                        hasher.update(elapsed.subsec_nanos().to_le_bytes());
-                    }
-                }
-                Err(_) => {
-                    hasher.update(b"missing");
-                }
-            }
-        }
-        let key = format!("{:x}", hasher.finalize());
-        let manifest_sha256 = format!("{:x}", Sha256::digest(&manifest_bytes));
-        let stem = cache_root.join(&key);
-        Ok(Some(Self {
-            key,
-            composition: normalized,
+        let job = BakeJob::prepare(
+            &normalized,
+            manifest_bytes,
             render_start_us,
             render_end_us,
-            manifest_bytes,
-            manifest_sha256,
-            desktop_root,
-            distribution_root,
-            manifest_path: stem.with_extension("manifest.json"),
-            raw_path: stem.with_extension("h264"),
-            output_path: stem.with_extension("mp4"),
-            report_path: stem.with_extension("report.json"),
-            lock_path: stem.with_extension("lock"),
-            render_engine: composition.render_engine,
-            node,
-            runner,
-        }))
+            "motion",
+            MOTION_ENGINE_VERSION,
+            &MOTION_VOCABULARY,
+            cancel,
+        )?;
+        Ok(Some(Self { job }))
     }
 
     pub(crate) fn key(&self) -> &str {
-        &self.key
+        self.job.key()
     }
 
-    pub(crate) fn output_path(&self) -> &Path {
-        &self.output_path
+    pub(crate) fn output_path(&self) -> &std::path::Path {
+        self.job.output_path()
     }
 
     pub(crate) fn render_range(&self) -> (i64, i64) {
-        (self.render_start_us, self.render_end_us)
+        self.job.render_range()
     }
 
     pub(crate) fn start_for_composition(
@@ -285,7 +105,12 @@ impl MotionCacheEntry {
                                 return;
                             }
                             let _ = sender.send(MotionCacheEvent::Prepared(entry.clone()));
-                            entry.prepare_and_render(&sender, &worker_cancel)
+                            entry.job.run(
+                                &mut |message| {
+                                    let _ = sender.send(MotionCacheEvent::Progress(message));
+                                },
+                                &worker_cancel,
+                            )
                         }
                         Ok(None) => Ok(()),
                         Err(error) => Err(error),
@@ -295,369 +120,6 @@ impl MotionCacheEntry {
             })
             .map_err(|error| format!("Impossible de démarrer le cache motion : {error}"))?;
         Ok((receiver, cancel))
-    }
-
-    fn prepare_and_render(
-        &self,
-        sender: &mpsc::Sender<MotionCacheEvent>,
-        cancel: &AtomicBool,
-    ) -> Result<(), String> {
-        if cancel.load(Ordering::Acquire) {
-            return Err("Rendu motion annulé.".to_owned());
-        }
-        let _ = sender.send(MotionCacheEvent::Progress(
-            "Vérification des médias du cache motion…".to_owned(),
-        ));
-        self.verify_manifest_assets(cancel)?;
-        if self.is_valid()? {
-            return Ok(());
-        }
-        let Some(lock) = self.acquire_job_lock(sender, cancel)? else {
-            return Ok(());
-        };
-        if cancel.load(Ordering::Acquire) {
-            return Err("Rendu motion annulé.".to_owned());
-        }
-        self.verify_manifest_assets(cancel)?;
-        if self.is_valid()? {
-            drop(lock);
-            return Ok(());
-        }
-
-        // All paths are derived from the validated content key and remain in the
-        // composition's private .cache/motion directory.
-        for path in [&self.raw_path, &self.output_path, &self.report_path] {
-            if path.exists() {
-                fs::remove_file(path).map_err(|error| {
-                    format!("Impossible de nettoyer un cache motion incomplet : {error}")
-                })?;
-            }
-        }
-        let mut manifest = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&self.manifest_path)
-            .map_err(|error| format!("Impossible d’écrire le manifeste motion : {error}"))?;
-        manifest
-            .write_all(&self.manifest_bytes)
-            .map_err(|error| format!("Impossible d’écrire le manifeste motion : {error}"))?;
-        drop(manifest);
-
-        let _ = sender.send(MotionCacheEvent::Progress(
-            "Génération du rendu motion en arrière-plan…".to_owned(),
-        ));
-        self.run_renderer(sender, cancel, &lock)?;
-        self.verify_manifest_assets(cancel)?;
-        if !self.is_valid()? {
-            return Err(format!(
-                "Le runner {} s’est terminé sans produire un cache vérifié.",
-                render_engine_label(self.render_engine)
-            ));
-        }
-        Ok(())
-    }
-
-    fn verify_manifest_assets(&self, cancel: &AtomicBool) -> Result<(), String> {
-        for asset in &self.composition.assets {
-            if asset.sha256.len() != 64
-                || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-            {
-                return Err(format!(
-                    "L’empreinte SHA-256 de « {} » est absente ou invalide; le cache motion ne peut pas être réutilisé.",
-                    asset.name
-                ));
-            }
-            let actual =
-                super::super::media::hash_file_cancellable(Path::new(&asset.path), cancel)?;
-            if !actual.eq_ignore_ascii_case(&asset.sha256) {
-                return Err(format!(
-                    "Le média « {} » a changé depuis l’empreinte du manifeste; actualise sa source avant de lire le cache motion.",
-                    asset.name
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn acquire_job_lock(
-        &self,
-        sender: &mpsc::Sender<MotionCacheEvent>,
-        cancel: &AtomicBool,
-    ) -> Result<Option<CacheJobLock>, String> {
-        loop {
-            if cancel.load(Ordering::Acquire) {
-                return Err("Rendu motion annulé.".to_owned());
-            }
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&self.lock_path)
-            {
-                Ok(mut file) => {
-                    let owner_marker = format!("{}:{}", std::process::id(), uuid::Uuid::new_v4());
-                    if let Err(error) = writeln!(file, "{owner_marker}") {
-                        let _ = fs::remove_file(&self.lock_path);
-                        return Err(format!("Impossible d’écrire le verrou motion : {error}"));
-                    }
-                    return Ok(Some(CacheJobLock {
-                        path: self.lock_path.clone(),
-                        owner_marker,
-                    }));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if self.is_valid()? {
-                        return Ok(None);
-                    }
-                    let stale = fs::metadata(&self.lock_path)
-                        .and_then(|metadata| metadata.modified())
-                        .ok()
-                        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-                        .is_some_and(|age| age > STALE_JOB_LOCK_AFTER);
-                    if stale {
-                        let _ = fs::remove_file(&self.lock_path);
-                        continue;
-                    }
-                    let _ = sender.send(MotionCacheEvent::Progress(
-                        "Un autre lecteur prépare ce rendu motion…".to_owned(),
-                    ));
-                    thread::sleep(Duration::from_secs(1));
-                }
-                Err(error) => {
-                    return Err(format!("Impossible de réserver le cache motion : {error}"));
-                }
-            }
-        }
-    }
-
-    fn run_renderer(
-        &self,
-        sender: &mpsc::Sender<MotionCacheEvent>,
-        cancel: &AtomicBool,
-        lock: &CacheJobLock,
-    ) -> Result<(), String> {
-        let run_id = uuid::Uuid::new_v4().to_string();
-        let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
-        let mut command = crate::system_command::background_command(&self.node);
-        command
-            .current_dir(&self.distribution_root)
-            .arg(&self.runner)
-            .args(["--manifest"])
-            .arg(&self.manifest_path)
-            .args(["--raw"])
-            .arg(&self.raw_path)
-            .args(["--output"])
-            .arg(&self.output_path)
-            .args(["--report"])
-            .arg(&self.report_path)
-            .args(["--run-id", &run_id])
-            .arg("--motion-cache-range-start-us")
-            .arg(self.render_start_us.to_string())
-            .arg("--motion-cache-range-end-us")
-            .arg(self.render_end_us.to_string())
-            .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &self.desktop_root)
-            .env("TRACK_RESOURCE_SCHEDULER_DIR", scheduler_dir)
-            .env(
-                "TRACK_WORKTREE_IS_PRIMARY",
-                if crate::worktree_runtime::is_primary_worktree() {
-                    "1"
-                } else {
-                    "0"
-                },
-            )
-            .env_remove("TRACK_CONTENT_RESOURCE_LEASE")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if self.render_engine == CompositionRenderEngine::PixiWebcodecs {
-            command.arg("--motion-cache");
-        }
-        if let Some(worktree_id) = crate::worktree_runtime::worktree_id() {
-            command.env("TRACK_WORKTREE_ID", worktree_id);
-        }
-        if let Some(runtime_dir) = self.node.parent().filter(|_| self.node.is_file()) {
-            let existing_path = std::env::var_os("PATH").unwrap_or_default();
-            let mut paths = vec![runtime_dir.to_path_buf()];
-            paths.extend(std::env::split_paths(&existing_path));
-            if let Ok(path) = std::env::join_paths(paths) {
-                command.env("PATH", path);
-            }
-        }
-        let mut child = command.spawn().map_err(|error| {
-            format!(
-                "Impossible de lancer le runner {} : {error}",
-                render_engine_label(self.render_engine)
-            )
-        })?;
-        let mut stdin = child.stdin.take();
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or("Le runner motion n’a pas ouvert stdout.")?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or("Le runner motion n’a pas ouvert stderr.")?;
-        let progress_sender = sender.clone();
-        let stdout_reader = thread::spawn(move || {
-            let mut last_error = None;
-            for line in BufReader::new(stdout)
-                .lines()
-                .map_while(Result::ok)
-                .take(20_000)
-            {
-                let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                let event = value
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                match event {
-                    "progress" => {
-                        if let Some(progress) = value.get("progress").and_then(Value::as_str) {
-                            let _ = progress_sender
-                                .send(MotionCacheEvent::Progress(progress.to_owned()));
-                        }
-                    }
-                    "waiting" | "resource" => {
-                        if let Some(message) = value.get("message").and_then(Value::as_str) {
-                            let _ = progress_sender
-                                .send(MotionCacheEvent::Progress(message.to_owned()));
-                        }
-                    }
-                    "error" => {
-                        last_error = value
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                    }
-                    _ => {}
-                }
-            }
-            last_error
-        });
-        let stderr_reader = thread::spawn(move || {
-            let mut output = Vec::new();
-            let _ = stderr
-                .take(MAX_REPORTED_STDERR_BYTES)
-                .read_to_end(&mut output);
-            String::from_utf8_lossy(&output).trim().to_owned()
-        });
-        let mut cancel_sent = false;
-        let mut cancel_at = None;
-        let mut last_heartbeat = Instant::now();
-        let status = loop {
-            if cancel.load(Ordering::Acquire) && !cancel_sent {
-                if let Some(stdin) = stdin.as_mut() {
-                    let _ = stdin.write_all(b"{\"type\":\"cancel\"}\n");
-                    let _ = stdin.flush();
-                }
-                cancel_sent = true;
-                cancel_at = Some(Instant::now());
-            }
-            if cancel_at.is_some_and(|started| started.elapsed() >= Duration::from_secs(10)) {
-                let _ = child.kill();
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if last_heartbeat.elapsed() >= Duration::from_secs(15) {
-                        if let Err(error) = lock.heartbeat() {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            drop(stdin);
-                            let _ = stdout_reader.join();
-                            let _ = stderr_reader.join();
-                            return Err(error);
-                        }
-                        last_heartbeat = Instant::now();
-                    }
-                    thread::sleep(Duration::from_millis(40));
-                }
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    drop(stdin);
-                    let _ = stdout_reader.join();
-                    let _ = stderr_reader.join();
-                    return Err(format!("Impossible d’attendre le runner motion : {error}"));
-                }
-            }
-        };
-        drop(stdin);
-        let reported_error = stdout_reader.join().ok().flatten();
-        let stderr = stderr_reader.join().unwrap_or_default();
-        if cancel_sent {
-            return Err("Rendu motion annulé.".to_owned());
-        }
-        if status.success() {
-            return Ok(());
-        }
-        Err(reported_error
-            .filter(|message| !message.trim().is_empty())
-            .or_else(|| (!stderr.is_empty()).then_some(stderr))
-            .unwrap_or_else(|| {
-                format!(
-                    "Le runner {} s’est terminé avec le code {}.",
-                    render_engine_label(self.render_engine),
-                    status
-                )
-            }))
-    }
-
-    fn is_valid(&self) -> Result<bool, String> {
-        if !self.output_path.is_file() || !self.report_path.is_file() {
-            return Ok(false);
-        }
-        let output_size = fs::metadata(&self.output_path)
-            .map_err(|error| format!("Impossible de lire le cache motion : {error}"))?
-            .len();
-        if output_size == 0 {
-            return Ok(false);
-        }
-        let report_bytes = fs::read(&self.report_path)
-            .map_err(|error| format!("Impossible de lire le reçu du cache motion : {error}"))?;
-        let Some(report) = parse_cache_receipt(&report_bytes) else {
-            return Ok(false);
-        };
-        let expected_format = match self.render_engine {
-            CompositionRenderEngine::Hyperframes => "track-content-studio-hyperframes-render",
-            CompositionRenderEngine::PixiWebcodecs => "track-content-studio-pixi-render",
-        };
-        let valid_receipt = report.get("format").and_then(Value::as_str) == Some(expected_format)
-            && report.get("status").and_then(Value::as_str) == Some("completed")
-            && report.get("compositionId").and_then(Value::as_str)
-                == Some(self.composition.composition_id.as_str())
-            && report.get("manifestSha256").and_then(Value::as_str)
-                == Some(self.manifest_sha256.as_str())
-            && report
-                .pointer("/requestedRange/startUs")
-                .and_then(Value::as_i64)
-                == Some(self.render_start_us)
-            && report
-                .pointer("/requestedRange/endUs")
-                .and_then(Value::as_i64)
-                == Some(self.render_end_us)
-            && report
-                .pointer("/renderedVideo/sizeBytes")
-                .and_then(Value::as_u64)
-                == Some(output_size)
-            && report
-                .pointer("/renderedVideo/sha256")
-                .and_then(Value::as_str)
-                .is_some_and(|hash| {
-                    hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-                });
-        if !valid_receipt {
-            return Ok(false);
-        }
-        let expected = report
-            .pointer("/renderedVideo/sha256")
-            .and_then(Value::as_str)
-            .expect("receipt hash was validated");
-        let actual = super::super::media::hash_file(&self.output_path)?;
-        Ok(actual.eq_ignore_ascii_case(expected))
     }
 }
 
@@ -701,6 +163,7 @@ fn native_overlay_cache_manifest(
     normalized.sequences.clear();
     normalized.linked_clip_groups.clear();
     normalized.template_instances.clear();
+    normalized.teaser_recipes.clear();
     normalized
         .video_fit_modes
         .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
@@ -880,75 +343,18 @@ fn align_range_to_frames(
     Ok((aligned_start, aligned_end))
 }
 
-fn render_engine_label(engine: CompositionRenderEngine) -> &'static str {
-    match engine {
-        CompositionRenderEngine::Hyperframes => "HyperFrames",
-        CompositionRenderEngine::PixiWebcodecs => "PixiJS",
-    }
-}
-
-fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
-    (bytes.len() <= 1024 * 1024)
-        .then(|| serde_json::from_slice(bytes).ok())
-        .flatten()
-}
-
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::atomic::AtomicBool,
-    };
+    use std::sync::atomic::AtomicBool;
 
     use serde_json::Value;
     use super::{
-        CacheJobLock, MotionCacheEntry, native_overlay_cache_manifest, parse_cache_receipt,
-        useful_motion_range,
+        MotionCacheEntry, align_range_to_frames, native_overlay_cache_manifest, useful_motion_range,
     };
     use crate::editing_studio::{
         Composition, MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle,
         QuizClip, TextAlignment, TextClip,
     };
-
-    fn test_lock_path() -> PathBuf {
-        std::env::temp_dir()
-            .join(format!(
-                "track-content-motion-lock-{}",
-                uuid::Uuid::new_v4()
-            ))
-            .join("cache.lock")
-    }
-
-    #[test]
-    fn malformed_or_oversized_receipts_are_invalid_cache_entries() {
-        assert!(parse_cache_receipt(b"{").is_none());
-        assert!(parse_cache_receipt(&vec![b' '; 1024 * 1024 + 1]).is_none());
-        assert_eq!(
-            parse_cache_receipt(br#"{"status":"completed"}"#).unwrap()["status"],
-            "completed"
-        );
-    }
-
-    #[test]
-    fn lock_heartbeat_preserves_owner_and_drop_removes_only_its_lock() {
-        let path = test_lock_path();
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let owner_marker = "42:owned-lock".to_owned();
-        fs::write(&path, format!("{owner_marker}\n")).unwrap();
-        let lock = CacheJobLock {
-            path: path.clone(),
-            owner_marker: owner_marker.clone(),
-        };
-
-        lock.heartbeat().unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap().trim(), owner_marker);
-        fs::write(&path, "43:replacement-lock\n").unwrap();
-        drop(lock);
-
-        assert!(path.exists());
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
 
     #[test]
     fn quiz_only_composition_does_not_start_a_motion_cache() {
@@ -1013,6 +419,21 @@ mod tests {
         edited.text_clips[0].color_hex = "#00FF00".into();
         edited.text_audio.script = "Titre modifié".into();
         edited.text_audio.script_revision += 1;
+        edited.teaser_recipes.insert(
+            "teaser-clip".into(),
+            crate::editing_studio::RecapRecipe {
+                config: crate::editing_studio::TimelineRecapConfig {
+                    scope: crate::editing_studio::RecapScope::AllVisibleTracks,
+                    style: crate::editing_studio::RecapStyle::GridMosaic,
+                    duration_us: 3_000_000,
+                    include_sfx: true,
+                    placement: crate::editing_studio::RecapPlacement::Playhead,
+                },
+                teaser_composition_id: "teaser-composition".into(),
+                render_key: "b".repeat(64),
+                shot_count: 4,
+            },
+        );
         edited
             .set_media_fit_mode("quiz-clip", crate::editing_studio::MediaFitMode::Contain)
             .unwrap();
@@ -1035,6 +456,12 @@ mod tests {
         assert_eq!(manifest["text_clips"][0]["start_us"], 0);
         assert_eq!(manifest["text_clips"][0]["text"], "");
         assert!(manifest["text_audio"].get("script").is_none());
+        assert!(
+            manifest["teaser_recipes"]
+                .as_object()
+                .is_none_or(|recipes| recipes.is_empty()),
+            "la recette d’un teaser ne doit pas invalider le cache motion"
+        );
     }
 
     #[test]
@@ -1079,5 +506,12 @@ mod tests {
         });
 
         assert_eq!(useful_motion_range(&composition).unwrap(), Some((400_250_000, 403_250_000)));
+    }
+
+    #[test]
+    fn motion_cache_range_is_snapped_to_whole_frames() {
+        let (start_us, end_us) = align_range_to_frames(100_000, 1_980_000, 30, 1).unwrap();
+        assert_eq!((start_us, end_us), (100_000, 2_000_000));
+        assert!(align_range_to_frames(0, 0, 30, 1).is_err());
     }
 }

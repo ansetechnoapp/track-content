@@ -410,55 +410,6 @@ pub const MODULES: &[ToolModule] = &[
         "Adaptateur natif partiel : éditeur, précontrôle, cues, exports et rendu HyperFrames 540p/1080p via registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; la CLI de rendu exige l’approbation Desktop et le rendu installé reste à valider"
     ),
     module!(
-        "frame-animation",
-        "Animation des captures CapCut",
-        "CapCut",
-        "Animer des captures source et préparer leur insertion sur une nouvelle piste.",
-        "/tools?tool=frame-animation",
-        "app/components/capcut-frame-animation-studio.tsx",
-        true,
-        [
-            "ProjectId/draftId liés et sélection explicite des médias visibles",
-            "Mode single, multi combiné ou batch séparé",
-            "Densité auto (2 images/s) ou manuelle (30–150 captures)",
-            "Durée 1–5 s et audio on/off",
-            "Six layouts: flipbook, photo-montage, collage, filmstrip, cards, grid",
-            "Ordre chronologique, inverse ou ping-pong",
-            "Intensité, mouvement, transition, fond, accent, espacement et nombre d’images héros",
-            "Presets et templates personnalisés import/export JSON",
-            "Titre de sortie et insertion en fin ou à l’horodatage"
-        ],
-        [
-            "Médias explicites, visibles et décodables",
-            "FFmpeg et filtres/encodeurs requis présents",
-            "Bail RAM/CPU et verrou partagé",
-            "Sauvegardes et médias vérifiés sur leurs volumes",
-            "Titres Studio/CapCut strictement identiques",
-            "CapCut fermé et position valide avant écriture"
-        ],
-        [
-            "Inspecter le draft et sélectionner les sources",
-            "Précontrôler sans lancer de rendu",
-            "Capturer et reprendre une session persistée",
-            "Configurer, importer ou exporter le template",
-            "Rendre le MP4 et consulter les images",
-            "Copier/enregistrer les captures et rendus",
-            "Ajouter au draft lié sur une nouvelle piste"
-        ],
-        [
-            "Session et captures JPEG",
-            "MP4 et rapport avec empreintes SHA-256",
-            "Nouvelle piste vérifiée dans le draft CapCut lié"
-        ],
-        [
-            "Sessions, rendus, opérations et artefacts consultables par projet",
-            "Progression, annulation et erreurs visibles",
-            "Les sources restent intactes et les échecs d’enregistrement ne sont pas silencieux"
-        ],
-        "Service existant de captures, FFmpeg et adaptateur CapCut",
-        "Adaptateur natif partiel : inspection, préflight, captures persistées, aperçu JPEG asynchrone avec SHA-256, copie par blocs sans écrasement, rendu MP4 et ajout transactionnel au draft exact allowlistés; test synthétique capture > rendu > append et runner 6/6; GUI métier complète et empaquetage de ces derniers correctifs restent à valider"
-    ),
-    module!(
         "visual-variation",
         "Variations visuelles",
         "Rendu",
@@ -867,13 +818,6 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
         ],
         "dynamic-text" => &["video.dynamic-text-preflight", "video.dynamic-text-render"],
         "hyperframes" => &["hyperframes.preflight", "hyperframes.render"],
-        "frame-animation" => &[
-            "capcut.frame-animation-inspect",
-            "capcut.frame-animation-preflight",
-            "capcut.frame-animation-capture",
-            "capcut.frame-animation-render",
-            "capcut.frame-animation-insert",
-        ],
         "comparison" => &[
             "capcut.comparison-append-preflight",
             "capcut.comparison-append",
@@ -1019,7 +963,7 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
 pub fn execution_status(id: &str) -> &'static str {
     match id {
         "scripts" => "native_gui_cli_partial_isolated_install_validated",
-        "captures" | "dossiers" | "frame-animation" | "hyperframes" => {
+        "captures" | "dossiers" | "hyperframes" => {
             "native_adapter_partial"
         }
         "reuse" | "capcut" | "motion" => "native_adapter_partial",
@@ -1067,9 +1011,9 @@ mod tests {
     }
 
     #[test]
-    fn catalog_covers_all_fifteen_tools_and_reference_pages() {
+    fn catalog_covers_all_fourteen_tools_and_reference_pages() {
         assert_eq!(REFERENCE_PAGES.len(), 0);
-        assert_eq!(MODULES.len(), 15);
+        assert_eq!(MODULES.len(), 14);
         assert!(
             find_module("quiz-video").is_none(),
             "l’écran Quiz vidéo doit rester absent du catalogue natif"
@@ -1082,11 +1026,15 @@ mod tests {
             find_module("compilation").is_none(),
             "l’écran Compilation rapide doit rester absent du catalogue natif"
         );
+        assert!(
+            find_module("frame-animation").is_none(),
+            "l’écran Animation des captures CapCut doit rester absent du catalogue natif"
+        );
 
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
             ids.len(),
-            15,
+            14,
             "les identifiants de modules doivent être uniques"
         );
         for module in MODULES {
@@ -1147,11 +1095,6 @@ mod tests {
             "video.preflight",
             "audio.tts-preflight",
             "audio.tts-generate",
-            "capcut.frame-animation-inspect",
-            "capcut.frame-animation-preflight",
-            "capcut.frame-animation-capture",
-            "capcut.frame-animation-render",
-            "capcut.frame-animation-insert",
             "capcut.comparison-append-preflight",
             "capcut.comparison-append",
             "capcut.adapters",

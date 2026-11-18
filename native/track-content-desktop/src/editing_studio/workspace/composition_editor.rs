@@ -10,6 +10,8 @@ use std::{
 };
 
 mod quiz_clip;
+mod recap_clip;
+pub use recap_clip::{RECAP_TRACK_NAME, PreparedRecapClip, RecapClipReceipt, import_recap_media};
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
 use super::work_area::WorkAreaRange;

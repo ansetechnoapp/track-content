@@ -42,6 +42,8 @@ mod editing_studio_design_timeline_ui;
 mod editing_studio_editor_ui;
 #[path = "app/editing_studio_pause_ui.rs"]
 mod editing_studio_pause_ui;
+#[path = "app/editing_studio_recap_ui.rs"]
+mod editing_studio_recap_ui;
 #[path = "app/editing_studio_render_ui.rs"]
 mod editing_studio_render_ui;
 #[path = "app/editing_studio_rush_ui.rs"]

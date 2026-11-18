@@ -877,6 +877,7 @@ pub(super) struct EditingStudioUiState {
     pub(super) library_tab: EditingStudioLibraryTab,
     pub(super) composition_panel: EditingStudioCompositionPanel,
     pub(super) composition_compact_pane: EditingStudioCompactCompositionPane,
+    pub(super) recap: super::editing_studio_recap_ui::RecapUiState,
     pub(super) compact_quiz_inspector_clip_id: Option<String>,
     pub(super) timeline_composition_panel: EditingStudioCompositionPanel,
     pub(super) timeline_workspace_panel_open: bool,

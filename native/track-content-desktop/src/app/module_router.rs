@@ -158,7 +158,7 @@ impl TrackContentApp {
             if module.requires_project && self.shell.project_id.trim().is_empty() {
                 ui.colored_label(crate::ui_theme::warning(ui), "Ce module demande un projectId. Aucun projet n’est encore sélectionné dans le prototype natif.");
             }
-            if matches!(module.id, "capcut" | "reuse" | "frame-animation")
+            if matches!(module.id, "capcut" | "reuse")
                 && self.shell.draft_id.trim().is_empty()
             {
                 ui.colored_label(

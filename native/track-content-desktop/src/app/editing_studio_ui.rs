@@ -648,6 +648,11 @@ impl TrackContentApp {
             &mut workspace.composition,
             &mut editor_ui.broll_assembly,
         );
+        super::editing_studio_recap_ui::show_recap_modal(
+            ctx,
+            &mut workspace.composition,
+            &mut editor_ui.recap,
+        );
         workspace.refresh(false);
         workspace.poll_review_reads(ctx);
         let popup_open = project_picker_open
@@ -658,6 +663,7 @@ impl TrackContentApp {
             || editor_ui.audio_skill_guide_open.is_some()
             || editor_ui.audio_voice_generator.open
             || editor_ui.broll_assembly.open
+            || editor_ui.recap.open
             || workspace.batch_dialog_open
             || workspace.import_dialog_open
             || workspace.info_dialog_version.is_some()

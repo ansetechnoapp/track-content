@@ -792,6 +792,7 @@ pub(super) fn navigation(ui: &mut egui::Ui, workspace: &mut Workspace, duration:
 pub(super) fn add_clip_menu(
     ui: &mut egui::Ui,
     workspace: &mut Workspace,
+    editor_ui: &mut EditingStudioUiState,
     text_enabled: bool,
     composition_layers: bool,
 ) {
@@ -883,6 +884,31 @@ pub(super) fn add_clip_menu(
                 "Déverrouille la piste sélectionnée pour y ajouter un média audio."
             });
         ui.separator();
+        let teaser_ready = super::editing_studio_recap_ui::recap_can_open_from_timeline(
+            &workspace.composition,
+            &editor_ui.recap,
+        );
+        let teaser_response = ui
+            .add_enabled(
+                teaser_ready,
+                egui::Button::new("Teaser / Récapitulatif animé"),
+            )
+            .on_disabled_hover_text(if editor_ui.recap.running() {
+                "Attends la fin du teaser en cours."
+            } else if workspace.composition.read_only() {
+                "Le montage est en lecture seule."
+            } else {
+                "Un teaser demande au moins trois rushs sur des pistes visibles."
+            });
+        if teaser_response.clicked() {
+            super::editing_studio_recap_ui::open_recap_generator(
+                &mut editor_ui.recap,
+                &workspace.composition,
+                crate::editing_studio::RecapScope::AllVisibleTracks,
+            );
+            ui.close();
+        }
+        ui.separator();
         let add_track_label = if composition_layers {
             "Ajouter un calque"
         } else {
@@ -963,7 +989,7 @@ pub(super) fn toolbar(
     ui.spacing_mut().item_spacing.x = 3.0;
     ui.horizontal_wrapped(|ui| {
         if show_add_menu {
-            add_clip_menu(ui, workspace, true, composition_layers);
+            add_clip_menu(ui, workspace, editor_ui, true, composition_layers);
             ui.separator();
         }
 

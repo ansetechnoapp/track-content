@@ -664,6 +664,7 @@ pub(super) fn composition_editor_ui(
                     super::editing_studio_rush_ui::add_clip_menu(
                         ui,
                         workspace,
+                        editor_ui,
                         text_enabled,
                         expanded_timeline,
                     );
@@ -742,6 +743,7 @@ pub(super) fn composition_editor_ui(
                 super::editing_studio_rush_ui::add_clip_menu(
                     ui,
                     workspace,
+                    editor_ui,
                     text_enabled,
                     expanded_timeline,
                 );
@@ -4791,11 +4793,25 @@ fn inspector_panel(
                         } else {
                             edit_selected_multi_summary(ui, workspace, &selected_ids);
                         }
+                        super::editing_studio_recap_ui::recap_selection_button(
+                            ui,
+                            &workspace.composition,
+                            &mut editor_ui.recap,
+                            selected_ids.len(),
+                        );
                     } else {
                         match clip_kind {
                             Some(InspectorKind::Text) => edit_selected_text(ui, workspace),
                             Some(InspectorKind::Audio) => edit_selected_audio(ui, ctx, workspace),
                             Some(InspectorKind::Video) => {
+                                if let Some(clip_id) = selected.as_deref() {
+                                    super::editing_studio_recap_ui::recap_recipe_inspector(
+                                        ui,
+                                        &workspace.composition,
+                                        &mut editor_ui.recap,
+                                        clip_id,
+                                    );
+                                }
                                 super::editing_studio_rush_ui::video_inspector(
                                     ui,
                                     workspace,

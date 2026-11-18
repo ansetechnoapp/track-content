@@ -702,6 +702,7 @@ async function prepare(args, desktop) {
       fitMode: composition.visual_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
       canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
       canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
+      keyframes: keyframesByClip.get(clipId) || [],
     });
   }
   for (const [index, clip] of composition.video_clips.entries()) {
@@ -736,6 +737,7 @@ async function prepare(args, desktop) {
       canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
       canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
       visualVariations: composition.clip_visual_variations?.[clipId] || {},
+      keyframes: keyframesByClip.get(clipId) || [],
     });
     const mutedClipIds = new Set(composition.source_audio_muted_clip_ids || []);
     if (!mutedClipIds.has(clipId)) await addAudioSource(clip, "video", track, "video");

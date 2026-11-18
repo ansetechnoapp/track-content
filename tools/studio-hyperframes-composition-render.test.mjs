@@ -290,3 +290,45 @@ test("HyperFrames audio plan trims previews and mixes voice, music, effects, env
   assert.equal(silence.hasAudio, false);
   assert.deepEqual(silence.inputArgs, []);
 });
+
+test("HyperFrames bakes clip keyframes onto image and video layers, not only text and quiz", () => {
+  const prepared = {
+    compositionId: "composition-keyframe-parity",
+    width: 1920,
+    height: 1080,
+    durationSeconds: 2,
+    fps: 30,
+    range: { startUs: 0, endUs: 2_000_000 },
+    costProfile: "balanced",
+    layers: [
+      {
+        kind: "image", clipId: "recap-frame-1", assetId: "asset-frame-1",
+        startUs: 0, endUs: 1_000_000, trackIndex: 0, visible: true, order: 0,
+        fitMode: "cover", canvasBackgroundMode: "none", effects: [],
+        keyframes: [
+          { property: "scale_x", frame: 0, value: 1, interpolation: { kind: "linear" } },
+          { property: "scale_x", frame: 29, value: 1.05, interpolation: { kind: "linear" } },
+          { property: "rotation_degrees", frame: 0, value: -4, interpolation: { kind: "linear" } },
+        ],
+      },
+      {
+        kind: "video", clipId: "recap-shot-1", assetId: "asset-shot-1",
+        startUs: 1_000_000, endUs: 2_000_000, sourceInUs: 0, trackIndex: 1, visible: true,
+        order: 0, playbackRate: 1, fitMode: "contain", canvasBackgroundMode: "none",
+        effects: [], muted: true, visualVariations: {},
+        keyframes: [
+          { property: "opacity", frame: 0, value: 0, interpolation: { kind: "linear" } },
+          { property: "opacity", frame: 14, value: 1, interpolation: { kind: "linear" } },
+        ],
+      },
+    ],
+  };
+  const html = makeSceneHtml(prepared, (assetId) => "http://127.0.0.1:1/asset/" + assetId + "?token=local-test");
+  const scene = JSON.parse(html.match(/const c=(\{.*?\});let current=0;/su)[1]);
+  const image = scene.layers.find((layer) => layer.id === "recap-frame-1");
+  const video = scene.layers.find((layer) => layer.id === "recap-shot-1-motion-wrapper");
+
+  assert.deepEqual(image.keys.scale_x.map((key) => key.value), [1, 1.05]);
+  assert.deepEqual(image.keys.rotation_degrees.map((key) => key.value), [-4]);
+  assert.deepEqual(video.keys.opacity.map((key) => key.value), [0, 1]);
+});

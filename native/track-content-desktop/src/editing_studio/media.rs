@@ -371,6 +371,66 @@ pub fn extract_frame_png(path: &Path, frame_index: u64) -> Result<Vec<u8>, Strin
     Ok(output.stdout)
 }
 
+/// Extracts one representative frame from a short source window instead of a single
+/// counted frame. `thumbnail` keeps the sharpest candidate of the window, which a
+/// fixed frame index cannot guarantee on a moving shot.
+pub fn extract_sharp_frame_png(
+    path: &Path,
+    start_us: i64,
+    end_us: i64,
+    fps_num: u32,
+    fps_den: u32,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    if end_us <= start_us || start_us < 0 {
+        return Err("La fenêtre d’image clé est invalide.".into());
+    }
+    let fps = if fps_den == 0 || fps_num == 0 {
+        30.0
+    } else {
+        f64::from(fps_num) / f64::from(fps_den)
+    };
+    let window_seconds = (end_us - start_us) as f64 / 1_000_000.0;
+    let batch = (window_seconds * fps).round() as usize;
+    let batch = batch.clamp(4, 60);
+    let args = [
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-ss".to_owned(),
+        format!("{:.6}", start_us as f64 / 1_000_000.0),
+        "-t".to_owned(),
+        format!("{window_seconds:.6}"),
+        "-i".to_owned(),
+        path.to_string_lossy().into_owned(),
+        "-vf".to_owned(),
+        format!("thumbnail={batch}"),
+        "-frames:v".to_owned(),
+        "1".to_owned(),
+        "-f".to_owned(),
+        "image2pipe".to_owned(),
+        "-vcodec".to_owned(),
+        "png".to_owned(),
+        "pipe:1".to_owned(),
+    ];
+    let output = crate::worker::run_scheduled_media_command_cancellable(
+        "ffmpeg",
+        &args,
+        MAX_PROOF_BYTES + 1024 * 1024,
+        cancel,
+    )?;
+    if output.stdout.len() > MAX_PROOF_BYTES {
+        return Err("L’image figée dépasse la limite de 48 Mio.".into());
+    }
+    if output.status != 0 || output.stdout.is_empty() {
+        return Err(format!(
+            "FFmpeg n’a pas extrait d’image nette dans la fenêtre demandée : {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
 pub fn present_media(
     store: &mut StudioStore,
     request: &PresentRequest,

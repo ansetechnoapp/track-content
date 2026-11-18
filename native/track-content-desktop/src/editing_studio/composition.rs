@@ -566,6 +566,9 @@ pub struct Composition {
     pub audio_clips: Vec<AudioClip>,
     #[serde(default)]
     pub keyframes: Vec<CompositionKeyframe>,
+    /// Creation recipe of each native teaser clip, keyed by the clip it produced.
+    #[serde(default)]
+    pub teaser_recipes: BTreeMap<String, super::RecapRecipe>,
     #[serde(default)]
     pub text_audio: super::TextAudioStudio,
     pub created_at_ms: i64,
@@ -1124,6 +1127,7 @@ impl Composition {
             quiz_clips: Vec::new(),
             audio_clips: Vec::new(),
             keyframes: Vec::new(),
+            teaser_recipes: BTreeMap::new(),
             text_audio: super::TextAudioStudio::default(),
             created_at_ms: now,
             updated_at_ms: now,

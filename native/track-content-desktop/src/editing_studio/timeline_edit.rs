@@ -2472,6 +2472,7 @@ fn delete_track(composition: &mut Composition, track_id: &str) -> Result<(), Str
         composition.video_playback_rates.remove(id);
         composition.clip_effects.remove(id);
         composition.source_audio_muted_clip_ids.remove(id);
+        composition.teaser_recipes.remove(id);
         composition
             .linked_clip_groups
             .retain(|group| !group.contains(id));
@@ -3147,6 +3148,7 @@ fn delete_clip_with_scope(
         }
         prune_video_playback_rates(composition);
         prune_keyframes_for_existing_clips(composition, clip_id);
+        composition.teaser_recipes.remove(clip_id);
         composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
         return Ok(());
     }
@@ -3169,6 +3171,7 @@ fn delete_clip_with_scope(
     composition.video_playback_rates.remove(clip_id);
     prune_video_playback_rates(composition);
     composition.keyframes.retain(|key| key.clip_id != clip_id);
+    composition.teaser_recipes.remove(clip_id);
     composition.prune_text_audio_for_deleted_clips(&[clip_id.to_string()]);
 
     Ok(())

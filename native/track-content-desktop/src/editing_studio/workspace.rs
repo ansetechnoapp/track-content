@@ -20,7 +20,10 @@ mod render_review;
 mod timeline_tools;
 mod work_area;
 mod workers;
-pub use composition_editor::{CompositionEditorState, TimelineDragMode};
+pub use composition_editor::{
+    CompositionEditorState, PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt,
+    TimelineDragMode, import_recap_media,
+};
 pub use composition_render::CompositionRenderState;
 pub use composition_render::CompositionPreviewAsset;
 pub use composition_silence::CompositionSilenceState;
