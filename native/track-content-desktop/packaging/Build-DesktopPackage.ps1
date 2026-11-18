@@ -275,6 +275,7 @@ try {
     $runtimeValidationTests = @(
         'tests/capcut-comparison-append-integration.test.mjs',
         'tests/capcut-compilation-native-runner.test.mjs',
+        'tests/studio-broll-assemble.test.mjs',
         'tests/capcut-caption-native-runner.test.mjs',
         'tests/native-tts-runner.test.mjs',
         'tests/speech-native-runner.test.mjs',
@@ -465,6 +466,7 @@ try {
         'tools/capcut-voice-sync-native-service.mjs',
         'tools/capcut-compilation-service.mjs',
         'tools/capcut-compilation-native-runner.mjs',
+        'tools/studio-broll-assemble.mjs',
         'tools/capcut-frame-animation-service.mjs',
         'tools/capcut-frame-animation-native-runner.mjs',
         'tools/capcut-comparison-service.mjs',

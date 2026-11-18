@@ -19,10 +19,11 @@ use crate::editing_studio::composition::{
     DEFAULT_TRACK_ID, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
 };
 use crate::editing_studio::{
-    AudioClip, AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset,
+    AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode, Composition,
+    CompositionAspectRatio, CompositionAsset,
     CompositionAssetKind, ImageClip, QuizClip, ReviewedSpeechInterval, SpeechClassificationTracks,
     StudioStore, TextAlignment, TextClip, TextClipBoxStyle, TimelineEdit, Version, VideoClip,
-    import_composition_asset,
+    MediaFitMode, PreparedBrollAssembly, VideoScalingMode, import_composition_asset,
 };
 
 const MAX_UNDO_STEPS: usize = 100;
@@ -2388,6 +2389,150 @@ impl CompositionEditorState {
         self.set_playhead_us(self.playhead_us);
         self.mark_changed();
         true
+    }
+
+    /// Commits the prepared B-roll assets and clips as one undoable composition
+    /// change. All validation happens on a clone before the current state moves.
+    pub fn apply_broll_assembly(
+        &mut self,
+        prepared: PreparedBrollAssembly,
+        scaling_mode: VideoScalingMode,
+    ) -> Result<BrollAssemblyReceipt, String> {
+        let reject = |error: String, copied_paths: &[PathBuf]| {
+            for path in copied_paths {
+                let _ = std::fs::remove_file(path);
+            }
+            error
+        };
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return Err(reject(
+                self.error
+                    .clone()
+                    .unwrap_or_else(|| "Le montage est temporairement en lecture seule.".into()),
+                &prepared.copied_paths,
+            ));
+        }
+        if self.edit_revision != prepared.edit_revision {
+            return Err(reject(
+                "Le montage a changé pendant la préparation; aucun clip n’a été inséré.".into(),
+                &prepared.copied_paths,
+            ));
+        }
+        let Some(mut candidate) = self.active.clone() else {
+            return Err(reject(
+                "Aucune composition active ne peut recevoir les B-rolls.".into(),
+                &prepared.copied_paths,
+            ));
+        };
+        if candidate.project_id != prepared.project_id
+            || candidate.composition_id != prepared.composition_id
+        {
+            return Err(reject(
+                "Le projet ou la composition a changé pendant la préparation B-roll.".into(),
+                &prepared.copied_paths,
+            ));
+        }
+        let Some(track) = candidate
+            .tracks
+            .iter()
+            .find(|track| track.track_id == prepared.plan.target_track_id)
+        else {
+            return Err(reject(
+                "La piste cible n’existe plus dans la composition.".into(),
+                &prepared.copied_paths,
+            ));
+        };
+        if track.locked {
+            return Err(reject(
+                "La piste cible a été verrouillée pendant la préparation.".into(),
+                &prepared.copied_paths,
+            ));
+        }
+        for asset in prepared.assets {
+            if let Some(existing) = candidate.asset(&asset.asset_id) {
+                if existing != &asset {
+                    return Err(reject(
+                        "Un identifiant média B-roll existe déjà avec un contenu différent.".into(),
+                        &prepared.copied_paths,
+                    ));
+                }
+            } else {
+                candidate.assets.push(asset);
+            }
+        }
+        let first_clip_id = prepared.plan.clips.first().map(|clip| clip.clip_id.clone());
+        for planned in &prepared.plan.clips {
+            candidate.video_clips.push(VideoClip {
+                clip_id: planned.clip_id.clone(),
+                asset_id: planned.asset_id.clone(),
+                track_id: planned.track_id.clone(),
+                start_us: planned.start_us,
+                source_in_us: planned.source_in_us,
+                duration_us: planned.duration_us,
+            });
+            candidate.source_audio_muted_clip_ids.insert(planned.clip_id.clone());
+            let fit_result = match scaling_mode {
+                VideoScalingMode::CenterCrop => {
+                    candidate.set_media_fit_mode(&planned.clip_id, MediaFitMode::Cover)
+                }
+                VideoScalingMode::FitBlurBackdrop => {
+                    candidate
+                        .set_media_fit_mode(&planned.clip_id, MediaFitMode::Contain)
+                        .and_then(|()| {
+                            candidate.set_canvas_background_mode(
+                                &planned.clip_id,
+                                CanvasBackgroundMode::Blur,
+                            )
+                        })
+                }
+            };
+            if let Err(error) = fit_result {
+                return Err(reject(error, &prepared.copied_paths));
+            }
+        }
+        let target_track_clips = candidate
+            .video_clips
+            .iter()
+            .filter(|clip| clip.track_id == prepared.plan.target_track_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        if let Err(error) = super::super::timeline_edit::validate_video_sequence(&target_track_clips) {
+            return Err(reject(
+                format!("La piste cible ne peut pas recevoir ces B-rolls : {error}"),
+                &prepared.copied_paths,
+            ));
+        }
+        if let Err(error) = candidate.validate() {
+            return Err(reject(
+                format!("La transaction B-roll invalide a été annulée : {error}"),
+                &prepared.copied_paths,
+            ));
+        }
+        self.snapshot_undo();
+        self.active = Some(candidate);
+        self.selected_clip_id = first_clip_id;
+        self.selected_track_id = Some(prepared.plan.target_track_id.clone());
+        self.set_playhead_us(prepared.plan.start_us);
+        self.mark_changed();
+        self.notice = Some(format!(
+            "{} clip(s) B-roll inséré(s) · annulation disponible avec Ctrl+Z.",
+            prepared.plan.clips.len()
+        ));
+        Ok(BrollAssemblyReceipt {
+            status: "applied",
+            project_id: prepared.plan.project_id,
+            composition_id: prepared.plan.composition_id,
+            target_track_id: prepared.plan.target_track_id,
+            start_us: prepared.plan.start_us,
+            end_us: prepared.plan.coverage_end_us,
+            requested_duration_us: prepared.plan.requested_duration_us,
+            coverage_us: prepared.plan.coverage_us,
+            inserted_clip_count: prepared.plan.clips.len(),
+            clips: prepared.plan.clips,
+            warnings: prepared.plan.warnings,
+            undo_available: self.can_undo(),
+        })
     }
 
     fn apply_sequence_change(
@@ -6497,6 +6642,85 @@ fn asset_drop_frame_rate(composition: &Composition, asset: &CompositionAsset) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broll_assembly_commits_once_and_undo_restores_the_original_composition() {
+        let mut composition = Composition::blank("broll-transaction-project", "B-roll transaction");
+        let target_track_id = composition.add_track().unwrap();
+        composition
+            .tracks
+            .iter_mut()
+            .find(|track| track.track_id == target_track_id)
+            .unwrap()
+            .name = "Habillage".into();
+        let asset = CompositionAsset {
+            asset_id: "broll-transaction-asset".into(),
+            kind: CompositionAssetKind::Video,
+            name: "forest.mp4".into(),
+            path: "C:/fixture/forest.mp4".into(),
+            sha256: "a".repeat(64),
+            duration_us: 10_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+        };
+        let source = crate::editing_studio::BrollSource {
+            asset: asset.clone(),
+            scene_change_times_us: Vec::new(),
+            warning: None,
+        };
+        let plan = crate::editing_studio::build_broll_plan(
+            &composition,
+            &[source],
+            &crate::editing_studio::BrollPlanOptions {
+                target_track_id: target_track_id.clone(),
+                start_us: 0,
+                duration_us: 2_000_000,
+                strategy: crate::editing_studio::BrollPacingStrategy::CadenceUs {
+                    cadence_us: 1_500_000,
+                },
+                under_supply: crate::editing_studio::BrollUnderSupply::Loop,
+                fill_selection: None,
+            },
+            &[],
+            &[],
+        )
+        .unwrap();
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition.clone());
+        let prepared = PreparedBrollAssembly {
+            project_id: composition.project_id.clone(),
+            composition_id: composition.composition_id.clone(),
+            edit_revision: editor.edit_revision(),
+            assets: vec![asset],
+            plan,
+            copied_paths: Vec::new(),
+        };
+
+        let receipt = editor
+            .apply_broll_assembly(prepared, VideoScalingMode::FitBlurBackdrop)
+            .unwrap();
+
+        assert_eq!(receipt.status, "applied");
+        assert!(receipt.undo_available);
+        let committed = editor.active.as_ref().unwrap();
+        assert_eq!(committed.video_clips.len(), receipt.inserted_clip_count);
+        assert!(committed.video_clips.iter().all(|clip| {
+            clip.track_id == target_track_id
+                && committed.source_audio_muted_clip_ids.contains(&clip.clip_id)
+                && committed.media_fit_mode(&clip.clip_id) == MediaFitMode::Contain
+                && committed.canvas_background_mode(&clip.clip_id) == CanvasBackgroundMode::Blur
+        }));
+
+        editor.undo();
+        let restored = editor.active.as_ref().unwrap();
+        assert!(restored.video_clips.is_empty());
+        assert!(restored.assets.is_empty());
+        assert_eq!(restored.tracks, composition.tracks);
+        assert!(!editor.can_undo());
+    }
 
     #[test]
     fn multi_clip_selection_and_batch_deletion_in_single_undo_step() {

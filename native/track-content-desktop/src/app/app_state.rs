@@ -900,6 +900,7 @@ pub(super) struct DesignTimelineTrimDrag {
 
 #[derive(Default)]
 pub(super) struct EditingStudioUiState {
+    pub(super) broll_assembly: super::editing_studio_broll_modal_ui::BrollAssemblyUiState,
     pub(super) context_share: super::agent_context_share::ContextShareUiState,
     pub(super) library_tab: EditingStudioLibraryTab,
     pub(super) composition_panel: EditingStudioCompositionPanel,
@@ -1419,6 +1420,7 @@ pub(super) struct WorkspaceUiState {
     pub(super) pending_close_tab_after_tools: Option<usize>,
     pub(super) pending_browser_surface_after_tools: Option<BrowserSurface>,
     pub(super) pending_studio_preview: Option<PendingStudioPreview>,
+    pub(super) pending_broll_assembly: Option<PendingBrollAssembly>,
     pub(super) pending_canvas_renderer_command: Option<PendingCanvasRendererCommand>,
     pub(super) canvas_renderer_lease: Option<CanvasRendererLease>,
     pub(super) canvas_renderer_prepared: bool,
@@ -1433,6 +1435,13 @@ pub(super) struct WorkspaceUiState {
 pub(super) struct PendingStudioPreview {
     pub(super) request: crate::agent_runtime::contract::Request,
     pub(super) deadline: Instant,
+}
+
+pub(super) struct PendingBrollAssembly {
+    pub(super) request: crate::agent_runtime::contract::Request,
+    pub(super) deadline: Instant,
+    pub(super) receiver: Receiver<Result<crate::editing_studio::PreparedBrollAssembly, String>>,
+    pub(super) scaling_mode: crate::editing_studio::VideoScalingMode,
 }
 
 pub(super) struct PendingCanvasRendererCommand {
@@ -1911,6 +1920,7 @@ impl TrackContentApp {
                     pending_close_tab_after_tools: None,
                     pending_browser_surface_after_tools: None,
                     pending_studio_preview: None,
+                    pending_broll_assembly: None,
                     pending_canvas_renderer_command: None,
                     canvas_renderer_lease: None,
                     canvas_renderer_prepared: false,
@@ -2367,6 +2377,7 @@ impl TrackContentApp {
                     pending_close_tab_after_tools: None,
                     pending_browser_surface_after_tools: None,
                     pending_studio_preview: None,
+                    pending_broll_assembly: None,
                     pending_canvas_renderer_command: None,
                     canvas_renderer_lease: None,
                     canvas_renderer_prepared: false,

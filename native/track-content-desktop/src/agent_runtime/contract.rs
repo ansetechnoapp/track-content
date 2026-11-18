@@ -1,6 +1,7 @@
 //! Provider-independent commands delivered to the running GUI.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use crate::editing_studio::{BrollPacingStrategy, BrollUnderSupply, VideoScalingMode};
 
 pub const PROTOCOL: &str = "track-content-desktop-live";
 pub const SESSION_TTL_MS: i64 = 5_000;
@@ -93,6 +94,20 @@ pub enum Command {
         #[serde(default)]
         frame_times_us: Vec<i64>,
     },
+    StudioAssembleBroll {
+        project_id: String,
+        composition_id: String,
+        target_track_id: String,
+        #[serde(default)]
+        source_media_paths: Vec<String>,
+        #[serde(default = "broll_start_unspecified_us")]
+        start_us: i64,
+        duration_us: i64,
+        strategy: BrollPacingStrategy,
+        scaling_mode: VideoScalingMode,
+        #[serde(default)]
+        under_supply: BrollUnderSupply,
+    },
     /// Acquire or renew the native CanvasRenderer surface for a bounded render
     /// lease. Repeating the same lease id is idempotent.
     CanvasRendererAcquire {
@@ -152,6 +167,10 @@ pub enum Command {
 
 fn default_studio_view() -> String {
     "design".into()
+}
+
+fn broll_start_unspecified_us() -> i64 {
+    -1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,7 +290,9 @@ impl Request {
         validate_id(&self.agent_id, "agent_id")?;
         let max_timeout_ms = if matches!(
             &self.command,
-            Command::StudioPreview { .. } | Command::StudioProposalPreview { .. }
+            Command::StudioPreview { .. }
+                | Command::StudioProposalPreview { .. }
+                | Command::StudioAssembleBroll { .. }
         ) {
             180_000
         } else {
@@ -390,6 +411,39 @@ impl Request {
                     );
                 }
             }
+            Command::StudioAssembleBroll {
+                project_id,
+                composition_id,
+                target_track_id,
+                source_media_paths,
+                start_us,
+                duration_us,
+                strategy,
+                ..
+            } => {
+                validate_id(project_id, "project_id")?;
+                validate_id(composition_id, "composition_id")?;
+                validate_id(target_track_id, "target_track_id")?;
+                if source_media_paths.len() > 200
+                    || source_media_paths.iter().any(|path| {
+                        path.trim().is_empty()
+                            || path.len() > 4096
+                            || !std::path::Path::new(path).is_absolute()
+                    })
+                {
+                    return Err("Les chemins source doivent être absolus, non vides et limités à 200 fichiers.".into());
+                }
+                if (*start_us < -1 || *start_us > 21_600_000_000)
+                    || !((100_000..=21_600_000_000).contains(duration_us))
+                {
+                    return Err("La plage B-roll doit commencer au curseur (-1) ou après zéro, et durer de 0,1 s à 6 h.".into());
+                }
+                if let BrollPacingStrategy::CadenceUs { cadence_us } = strategy
+                    && !(600_000..=5_000_000).contains(cadence_us)
+                {
+                    return Err("La cadence B-roll doit être comprise entre 0,6 et 5 secondes.".into());
+                }
+            }
             Command::CanvasRendererAcquire {
                 project_id,
                 lease_id,
@@ -484,8 +538,8 @@ pub fn capabilities() -> Value {
     json!({
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
-        "actions":["navigate","select_project","studio_reveal","studio_timeline","studio_preview","studio_proposal_preview","canvas_renderer_acquire","canvas_renderer_release","canvas_renderer_authorize","canvas_renderer_quarantine","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
-        "studio":{"reveal":"project_id canonique; view design|frame|video|montage_video|timeline|text_audio_workbench|audio_workbench|script_visuals","preview":"composition_id et expected_revision; start_us/end_us facultatifs (plages explicites de 1 à 180 s); si omis, le runtime choisit les 180 premières secondes uniquement pour une composition de plus de 10 minutes; jusqu’à 120 frame_times_us via CEF CanvasRenderer; PixiJS motion_elements pris en charge, export final motion bloqué","proposal_preview":"set_id/proposal_id du lot actif, fenêtre de 8 s maximum; variante appliquée en mémoire sans enregistrement","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
+        "actions":["navigate","select_project","studio_reveal","studio_timeline","studio_preview","studio_proposal_preview","studio_assemble_broll","canvas_renderer_acquire","canvas_renderer_release","canvas_renderer_authorize","canvas_renderer_quarantine","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
+        "studio":{"reveal":"project_id canonique; view design|frame|video|montage_video|timeline|text_audio_workbench|audio_workbench|script_visuals","preview":"composition_id et expected_revision; start_us/end_us facultatifs (plages explicites de 1 à 180 s); si omis, le runtime choisit les 180 premières secondes uniquement pour une composition de plus de 10 minutes; jusqu’à 120 frame_times_us via CEF CanvasRenderer; PixiJS motion_elements pris en charge, export final motion bloqué","proposal_preview":"set_id/proposal_id du lot actif, fenêtre de 8 s maximum; variante appliquée en mémoire sans enregistrement","broll_assemble":"projet et composition actifs; sources explicites optionnelles (sinon Médias du Studio + hub project/medias/<folderId>/01_sources/b-roll); stratégie voice_sync|cadence_us|fill_selection; durée 0,1 s à 6 h; copie des sources externes dans le hub puis une seule transaction Composition annulable","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
         "canvas_renderer":{"acquire":"canvas_renderer_acquire(project_id, lease_id, owner_run_id) démarre/réutilise la surface OSR cachée; le rendu Studio est accepté seulement pour son run_id actif; répéter le même bail et owner_run_id le renouvelle","authorize":"canvas_renderer_authorize(project_id, lease_id, owner_run_id, url) autorise une URL loopback canonique unique pour le projet et le run exacts; Desktop attend l’accusé CEF avant de poursuivre","lease_ttl_ms":120000,"release":"canvas_renderer_release(project_id, lease_id, owner_run_id) efface l’autorisation après le retour au target vide caché; le worker CEF reste chaud","quarantine":"canvas_renderer_quarantine(project_id, lease_id, owner_run_id) ferme CEF si le slot ne peut pas être remis au repos"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],
@@ -496,4 +550,62 @@ pub fn capabilities() -> Value {
         "execution":"GUI acknowledges actual handling; deferred navigation is reported separately. Business commands use the existing catalog and scheduler.",
         "clients":"Any local agent with access to this Windows profile; no model API or subscription required."
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Request};
+    use crate::editing_studio::{BrollPacingStrategy, BrollUnderSupply, VideoScalingMode};
+
+    fn valid_broll_request() -> Request {
+        Request {
+            schema_version: 1,
+            request_id: "broll-request-1".into(),
+            session_id: "broll-session-1".into(),
+            agent_id: "broll-test".into(),
+            expected_project_id: Some("project-broll-test".into()),
+            timeout_ms: 180_000,
+            command: Command::StudioAssembleBroll {
+                project_id: "project-broll-test".into(),
+                composition_id: "composition-broll-test".into(),
+                target_track_id: "track-v2".into(),
+                source_media_paths: vec!["C:/media/forest.mp4".into()],
+                start_us: -1,
+                duration_us: 30_000_000,
+                strategy: BrollPacingStrategy::VoiceSync,
+                scaling_mode: VideoScalingMode::CenterCrop,
+                under_supply: BrollUnderSupply::Loop,
+            },
+        }
+    }
+
+    #[test]
+    fn studio_broll_agent_command_roundtrips_and_accepts_long_timeout() {
+        let request = valid_broll_request();
+        request.validate().unwrap();
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(value["command"]["action"], "studio_assemble_broll");
+        assert_eq!(value["command"]["strategy"]["mode"], "voice_sync");
+        let decoded: Request = serde_json::from_value(value).unwrap();
+        decoded.validate().unwrap();
+    }
+
+    #[test]
+    fn studio_broll_agent_command_rejects_invalid_source_and_range() {
+        let mut request = valid_broll_request();
+        if let Command::StudioAssembleBroll {
+            source_media_paths,
+            ..
+        } = &mut request.command
+        {
+            *source_media_paths = vec!["../outside.mp4".into()];
+        }
+        assert!(request.validate().is_err());
+
+        let mut request = valid_broll_request();
+        if let Command::StudioAssembleBroll { duration_us, .. } = &mut request.command {
+            *duration_us = 99_999;
+        }
+        assert!(request.validate().is_err());
+    }
 }

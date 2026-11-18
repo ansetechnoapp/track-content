@@ -15,7 +15,9 @@ use std::{
 use eframe::egui;
 use sha2::{Digest, Sha256};
 
-use crate::editing_studio::{CompositionAssetKind, CompositionEditorState, TimelineEdit};
+use crate::editing_studio::{
+    AudioClipKind, Composition, CompositionAssetKind, CompositionEditorState, TimelineEdit,
+};
 
 const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 const MAX_FFMPEG_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -742,6 +744,149 @@ impl CompositionSilenceState {
     }
 }
 
+/// Returns the timeline positions immediately after detected voiceover pauses.
+/// This uses the same FFmpeg `silencedetect` thresholds and parser as the
+/// interactive silence review, so B-roll pacing shares its source of truth.
+pub(crate) fn detect_voice_pause_ends(
+    composition: &Composition,
+    start_us: i64,
+    end_us: i64,
+) -> Result<Vec<i64>, String> {
+    if start_us < 0 || end_us <= start_us {
+        return Err("La plage d’analyse de la voix est invalide.".into());
+    }
+    let mut pause_ends = Vec::new();
+    let mut voice_clips = composition
+        .audio_clips
+        .iter()
+        .filter(|clip| clip.kind == AudioClipKind::Voiceover)
+        .filter_map(|clip| {
+            let timeline_start = composition
+                .effective_audio_clip_start_us(&clip.clip_id, clip.start_us);
+            let timeline_end = timeline_start.saturating_add(clip.duration_us);
+            (timeline_end > start_us && timeline_start < end_us)
+                .then_some((timeline_start, timeline_end, clip))
+        })
+        .collect::<Vec<_>>();
+    voice_clips.sort_by_key(|(start, _, _)| *start);
+    for (timeline_start, timeline_end, clip) in voice_clips {
+        let Some(asset) = composition.asset(&clip.asset_id) else {
+            continue;
+        };
+        if asset.kind != CompositionAssetKind::Audio {
+            continue;
+        }
+        let Some((analysis_timeline_start_us, analysis_source_in_us, source_duration_us)) =
+            voice_analysis_source_slice(
+                timeline_start,
+                timeline_end,
+                clip.source_in_us,
+                asset.duration_us,
+                start_us,
+                end_us,
+            )
+        else {
+            continue;
+        };
+        if !Path::new(&asset.path).is_file() {
+            continue;
+        }
+        let source_path = Path::new(&asset.path);
+        let cancelled = AtomicBool::new(false);
+        verify_source_hash(source_path, &asset.sha256, &cancelled)?;
+        let source_path = crate::script_bridge::external_process_path(source_path)
+            .to_string_lossy()
+            .into_owned();
+        let seconds = |time_us: i64| format!("{:.6}", time_us.max(0) as f64 / 1_000_000.0);
+        let arguments = vec![
+            "-hide_banner".to_owned(),
+            "-nostats".to_owned(),
+            "-loglevel".to_owned(),
+            "info".to_owned(),
+            "-ss".to_owned(),
+            seconds(analysis_source_in_us),
+            "-t".to_owned(),
+            seconds(source_duration_us),
+            "-i".to_owned(),
+            source_path,
+            "-map".to_owned(),
+            "0:a:0".to_owned(),
+            "-vn".to_owned(),
+            "-sn".to_owned(),
+            "-dn".to_owned(),
+            "-af".to_owned(),
+            "silencedetect=noise=-36.0dB:d=0.600".to_owned(),
+            "-f".to_owned(),
+            "null".to_owned(),
+            "-".to_owned(),
+        ];
+        let output = crate::worker::run_scheduled_media_command(
+            "ffmpeg",
+            &arguments,
+            MAX_FFMPEG_OUTPUT_BYTES,
+        )?;
+        if output.status != 0 {
+            return Err(format!(
+                "L’analyse des pauses de la voix a échoué : {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let detected_silence_ends = parse_completed_silence_ends(
+            &String::from_utf8_lossy(&output.stderr),
+            source_duration_us,
+        );
+        for silence_end_us in detected_silence_ends {
+            let anchor_us = analysis_timeline_start_us
+                .saturating_add(silence_end_us)
+                .saturating_sub(120_000);
+            if anchor_us >= start_us && anchor_us < end_us && anchor_us <= timeline_end {
+                pause_ends.push(anchor_us);
+            }
+        }
+        verify_source_hash(Path::new(&asset.path), &asset.sha256, &cancelled)?;
+    }
+    pause_ends.sort_unstable();
+    pause_ends.dedup();
+    Ok(pause_ends)
+}
+
+fn voice_analysis_source_slice(
+    clip_timeline_start_us: i64,
+    clip_timeline_end_us: i64,
+    clip_source_in_us: i64,
+    asset_duration_us: i64,
+    requested_start_us: i64,
+    requested_end_us: i64,
+) -> Option<(i64, i64, i64)> {
+    let timeline_start_us = clip_timeline_start_us.max(requested_start_us);
+    let timeline_end_us = clip_timeline_end_us.min(requested_end_us);
+    if timeline_start_us < 0 || timeline_end_us <= timeline_start_us || clip_source_in_us < 0 {
+        return None;
+    }
+    let source_in_us = clip_source_in_us.saturating_add(timeline_start_us - clip_timeline_start_us);
+    let timeline_duration_us = timeline_end_us - timeline_start_us;
+    let source_duration_us = timeline_duration_us.min(asset_duration_us.saturating_sub(source_in_us));
+    (source_duration_us > 0).then_some((timeline_start_us, source_in_us, source_duration_us))
+}
+
+fn parse_completed_silence_ends(log: &str, source_duration_us: i64) -> Vec<i64> {
+    let mut silence_open = false;
+    let mut ends = Vec::new();
+    for line in log.lines() {
+        if parse_filter_timestamp(line, "silence_start:").is_some() {
+            silence_open = true;
+        }
+        if let Some(value) = parse_filter_timestamp(line, "silence_end:")
+            && silence_open
+        {
+            silence_open = false;
+            let end_us = (value * 1_000_000.0).round() as i64;
+            ends.push(end_us.clamp(0, source_duration_us));
+        }
+    }
+    ends
+}
+
 fn analyze_silence(
     binding: &SilenceBinding,
     ffmpeg_source_path: &str,
@@ -1014,5 +1159,33 @@ impl super::Workspace {
                 .unwrap_or_else(|| "La timeline a refusé les coupes.".into()))
         };
         self.composition_silence.finish_apply(result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_completed_silence_ends, voice_analysis_source_slice};
+
+    #[test]
+    fn voice_analysis_reads_only_the_requested_timeline_overlap() {
+        assert_eq!(
+            voice_analysis_source_slice(10_000_000, 50_000_000, 2_000_000, 60_000_000, 14_000_000, 20_000_000),
+            Some((14_000_000, 6_000_000, 6_000_000)),
+        );
+        assert_eq!(
+            voice_analysis_source_slice(10_000_000, 15_000_000, 2_000_000, 60_000_000, 20_000_000, 30_000_000),
+            None,
+        );
+    }
+
+    #[test]
+    fn voice_pause_anchors_require_speech_to_resume_after_the_silence() {
+        let log = [
+            "silence_start: 0.400",
+            "silence_end: 1.100 | silence_duration: 0.700",
+            "silence_start: 1.800",
+        ]
+        .join("\n");
+        assert_eq!(parse_completed_silence_ends(&log, 2_000_000), vec![1_100_000]);
     }
 }

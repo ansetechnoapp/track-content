@@ -636,6 +636,18 @@ impl TrackContentApp {
         super::editing_studio_render_ui::import_confirmation_window(ctx, workspace);
         super::editing_studio_render_ui::info_window(ctx, workspace);
         super::editing_studio_render_ui::edit_history_window(ctx, workspace);
+        #[cfg(feature = "gui-diagnostics")]
+        if std::env::var("TRACK_GUI_BROLL_MODAL_FIXTURE").as_deref() == Ok("1") {
+            super::editing_studio_broll_modal_ui::open_diagnostic_broll_assembly(
+                &mut editor_ui.broll_assembly,
+                &workspace.composition,
+            );
+        }
+        super::editing_studio_broll_modal_ui::show_broll_assembly_modal(
+            ctx,
+            &mut workspace.composition,
+            &mut editor_ui.broll_assembly,
+        );
         workspace.refresh(false);
         workspace.poll_review_reads(ctx);
         let popup_open = project_picker_open
@@ -645,6 +657,7 @@ impl TrackContentApp {
             || editor_ui.video_montage_skill_guide_open.is_some()
             || editor_ui.audio_skill_guide_open.is_some()
             || editor_ui.audio_voice_generator.open
+            || editor_ui.broll_assembly.open
             || workspace.batch_dialog_open
             || workspace.import_dialog_open
             || workspace.info_dialog_version.is_some()

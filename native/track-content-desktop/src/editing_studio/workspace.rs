@@ -24,6 +24,7 @@ pub use composition_editor::{CompositionEditorState, TimelineDragMode};
 pub use composition_render::CompositionRenderState;
 pub use composition_render::CompositionPreviewAsset;
 pub use composition_silence::CompositionSilenceState;
+pub(crate) use composition_silence::detect_voice_pause_ends;
 pub use composition_speech::{CompositionSpeechJobState, CompositionSpeechState};
 pub use creative_proposals::AppliedProposal;
 pub use design_review::{DesignAnchorTool, DesignUiState};

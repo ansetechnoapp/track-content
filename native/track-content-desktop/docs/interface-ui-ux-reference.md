@@ -1,5 +1,13 @@
 # Référence UI/UX — Track Content Desktop
 
+## Habillage B-roll Express — 18 novembre 2026
+
+Le même modal natif est accessible par le bouton **B-roll** de la barre de timeline et **Habiller en B-roll** du panneau Médias. Il présente les sources du montage et du hub B-roll, les stratégies Voix/Cadence/Plage In-Out, le choix de piste et de cadrage, puis une prévisualisation de couverture. L’application ajoute les clips comme une seule édition annulable. Le contrat Agent-First `studio_assemble_broll` réutilise le planificateur et le même commit transactionnel.
+
+L’audit correctif confirme le rejet transactionnel des sources changées, la suppression des copies après annulation Agent, la fraîcheur de l’analyse voix et l’undo en un seul commit. Les sources inutilisables affichent le badge rouge **[Non exploitable]**; les avertissements de détection de scène restent jaunes. La [capture post-audit inspectée](../../../design/native-desktop-mockups/studio-broll-assembler-2026-11-18/README.md) est une fixture synthétique; elle ne prouve pas les clics natifs ni un projet réel. Le rapport complet est le [rapport d’audit correctif](../../../design/native-desktop-mockups/studio-broll-assembler-2026-11-18/audit-correctif-2026-11-18.md).
+
+L’outil web `/tools?tool=compilation`, son module natif CapCut et ses trois commandes restent disponibles pour créer une piste sur une copie CapCut liée. **Habillage B-roll Express** est une action Studio distincte qui insère des clips dans la Composition active; elle n’en remplace pas le flux. Le mode **Cadence dynamique** alterne et accélère la cadence cible; il ne détecte pas les BPM. Le schéma de flux évoque la synchronisation musicale tandis que la spécification détaillée ne définit que cette cadence, donc la portée BPM reste à clarifier. L’export optionnel vers CapCut n’est pas livré.
+
 ## Lecteur natif de Montage vidéo — audit live — 16 novembre 2026
 
 Le lecteur natif affiche les menus d’aperçu `16:9` et `Remplir` sans libellés préfixes. En largeur compacte, l’onglet et le titre utilisent `Aperçu`; dans le panneau large, le titre reste `Aperçu du montage`. Le canvas prend la hauteur disponible après l’en-tête et le transport; les retours de chargement/erreur se superposent au cadre vidéo sans réduire cette hauteur.

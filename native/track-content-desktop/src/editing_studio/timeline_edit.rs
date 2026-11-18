@@ -3625,7 +3625,7 @@ fn clamp_audio_fades(clip: &mut AudioClip) {
     clip.fade_out_us = clip.fade_out_us.clamp(0, clip.duration_us.max(0));
 }
 
-fn validate_video_sequence(clips: &[VideoClip]) -> Result<(), String> {
+pub(super) fn validate_video_sequence(clips: &[VideoClip]) -> Result<(), String> {
     let mut ordered = clips.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         left.track_id

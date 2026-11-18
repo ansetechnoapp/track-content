@@ -1010,6 +1010,26 @@ pub(super) fn toolbar(
         ) {
             workspace.composition.split_selected();
         }
+        let can_assemble_broll = workspace.composition.active.is_some()
+            && !workspace.composition.read_only()
+            && !editor_ui.video_ab_assembly.active;
+        if ui
+            .add_enabled(
+                can_assemble_broll,
+                egui::Button::new(egui::RichText::new("B-roll").strong())
+                    .small()
+                    .fill(egui::Color32::from_rgb(28, 55, 58))
+                    .stroke(egui::Stroke::new(1.0, ACCENT)),
+            )
+            .on_hover_text("Habiller une plage de la timeline avec des sources B-roll")
+            .clicked()
+        {
+            super::editing_studio_broll_modal_ui::open_broll_assembly(
+                &mut editor_ui.broll_assembly,
+                &workspace.composition,
+                ctx,
+            );
+        }
         if timeline_icon_button(
             ui,
             "timeline-delete-left",

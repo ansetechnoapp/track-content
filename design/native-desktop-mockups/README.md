@@ -1,5 +1,9 @@
 # Maquettes de Track Content Desktop
 
+## Habillage B-Roll Express — 18 novembre 2026
+
+[Baseline synthétique, proposition pré-code, capture post-build et état de validation](studio-broll-assembler-2026-11-18/README.md) : modale native de sources, stratégie voix/cadence/sélection, cadrage, aperçu de couverture et application annulable sur la Composition. La modale tient dans le viewport diagnostique 1280 × 820; les clics et l’insertion réelle restent hors de cette capture.
+
 ## Visuels du script — vignettes locales et lecture synchronisée — 17 novembre 2026
 
 [Capture live, comparaison au code, maquette et contrat des cartes de média et du transport](script-visuals-media-playback-2026-11-17/README.md) : vignettes mises en cache, statut explicite, téléchargement local et playhead partagé de Composition dans Visuels.
@@ -565,7 +569,7 @@ La [maquette ciblée, ses états et ses deux sources WEBP réelles](project-medi
 
 ## Refonte complète — 8 octobre 2026
 
-La demande couvre toutes les interfaces natives de Track Content Desktop. Le shell natif « Outils web », sa WebView2 et ses docks restent inclus; les pages métier React `/tools` sont explicitement laissées de côté à la demande de l’utilisateur. La galerie de base v5 comprend 37 vues : destinations, ressources Stickman, 18 modules, navigation et docks. Les variantes auditées v5.1 à v5.20 ajoutent des états de modules, le registre des projets et le journal unifié des opérations/résultats. La v5.18 Scripts agents est maintenant implémentée en catalogue trois zones et parcours séparé de précontrôle/confirmation/résultats. La tranche v5.21 reprend Nouvelle production en catalogue de recettes, préparation gardée, graphe de dépendances et revue humaine; v5.22 refond Paramètres, v5.23 l’Accueil, v5.24 le journal Opérations, et v5.25 les états initiaux de Compilation rapide. La v5.26 redessine Vectorize en atelier de ressources, aperçu et inspecteur après comparaison des captures fraîches. Les écrans qui exigent un projet ne doivent pas être débloqués en modifiant les données de production. À la demande du 8 octobre, les destinations primaires sont déplacées dans le rail; le catalogue des modules s’ouvre depuis l’entrée `Modules`.
+La demande couvrait toutes les interfaces natives de Track Content Desktop. Le shell natif « Outils web », sa WebView2 et ses docks restent inclus; les pages métier React `/tools` étaient explicitement laissées de côté dans cette refonte. La galerie de base v5 comprenait 37 vues. Les sections datées ci-dessous consignent l’historique de cette exploration. Le module **Compilation rapide** des maquettes d’octobre reste conservé; la maquette distincte **Habillage B-Roll Express** et son statut se trouvent en tête de ce registre.
 
 La v5.21 est maintenant implémentée dans l’écran natif Nouvelle production : catalogue, brief gardé, plan réel et revue humaine séparée. Les captures après implémentation couvrent les états de catalogue et de brief, avec et sans projet synthétique, à 1600 × 1000 et à 980 × 680. Le rendu d’un plan persistant et de sa revue reste à vérifier. Voir les [captures et leurs limites](refonte-2026-10-08/v5.21-production-flow/README.md).
 
