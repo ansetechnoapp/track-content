@@ -301,17 +301,6 @@ pub(super) struct CapCutUiState {
     pub(super) preview_error: Option<String>,
 }
 
-pub(super) struct QuizVideoUiState {
-    pub(super) io: Option<super::quiz_video_ui::QuizVideoIoState>,
-    pub(super) draft: crate::quiz_video::Draft,
-    pub(super) loaded_project_id: String,
-    pub(super) error: Option<String>,
-    pub(super) notice: Option<String>,
-    pub(super) artifacts: Vec<ArtifactRecord>,
-    pub(super) render_loaded_run_id: String,
-    pub(super) registered_run_id: String,
-}
-
 pub(super) struct VisualVariationUiState {
     pub(super) io: super::visual_variation_ui::VisualVariationIoState,
     pub(super) report: Option<Value>,
@@ -1712,16 +1701,6 @@ impl TrackContentApp {
                     preview_textures: None,
                     preview_error: None,
                 },
-                quiz_video: QuizVideoUiState {
-                    io: None,
-                    draft: crate::quiz_video::Draft::default(),
-                    loaded_project_id: String::new(),
-                    error: None,
-                    notice: None,
-                    artifacts: Vec::new(),
-                    render_loaded_run_id: String::new(),
-                    registered_run_id: String::new(),
-                },
                 visual_variation: VisualVariationUiState {
                     io: super::visual_variation_ui::VisualVariationIoState::default(),
                     report: None,
@@ -2151,16 +2130,6 @@ impl TrackContentApp {
                     preview_paths: None,
                     preview_textures: None,
                     preview_error: None,
-                },
-                quiz_video: QuizVideoUiState {
-                    io: None,
-                    draft: crate::quiz_video::Draft::default(),
-                    loaded_project_id: String::new(),
-                    error: None,
-                    notice: None,
-                    artifacts: Vec::new(),
-                    render_loaded_run_id: String::new(),
-                    registered_run_id: String::new(),
                 },
                 visual_variation: VisualVariationUiState {
                     io: super::visual_variation_ui::VisualVariationIoState::default(),

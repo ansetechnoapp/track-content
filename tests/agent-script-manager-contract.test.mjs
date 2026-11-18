@@ -43,7 +43,6 @@ test("the agent script registry declares tasks, workflows, templates and utiliti
   assert.match(shellModules, /AgentScriptManager/);
   assert.match(shellConfiguration, /scripts:\s*\{\s*label:/);
   assert.match(packageJson, /"agent:scripts": "node tools\/agent-script-manager\.mjs"/);
-  assert.match(packageJson, /"video:quiz-preflight": "node tools\/quiz-video-desktop-render-runner\.mjs --preflight-only"/);
 });
 
 test("the script catalog distinguishes loading, request failures and genuine empty results", async () => {
@@ -227,38 +226,6 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
     }),
     (error) => error.status === 403 && /confirmation récente liée au script, au projet et aux paramètres/.test(error.message),
   );
-});
-
-test("Quiz video has a read-only preflight and an approved, resource-locked render action", () => {
-  const preflight = getAgentScript("quiz-video.preflight");
-  assert.ok(preflight);
-  assert.equal(preflight.risk, "read");
-  assert.equal(agentScriptNeedsHumanApproval(preflight.id), false);
-  const preflightInputs = {
-    projectId: "project-1",
-    quality: "preview",
-    draftJson: JSON.stringify({ schemaVersion: 1, projectId: "project-1" }),
-  };
-  const preflightCommand = resolveAgentCommand(preflight, preflightInputs);
-  assert.ok(preflightCommand.args.includes("--preflight-only"));
-
-  const script = getAgentScript("quiz-video.render");
-  assert.ok(script);
-  assert.equal(script.risk, "render");
-  assert.equal(script.desktopApprovalOnly, true);
-  assert.equal(agentScriptNeedsHumanApproval(script.id), true);
-  assert.deepEqual(script.resources.locks, ["heavy-render"]);
-  assert.ok(script.inputs.some((input) => input.id === "draftJson" && input.hidden === true));
-  const inputs = {
-    projectId: "project-1",
-    quality: "preview",
-    draftJson: JSON.stringify({ schemaVersion: 1, projectId: "project-1" }),
-  };
-  const command = resolveAgentCommand(script, inputs);
-  const runnerIndex = command.args.indexOf("tools/quiz-video-desktop-render-runner.mjs");
-  assert.ok(runnerIndex > 0, "the TypeScript runtime flag must precede the quiz runner");
-  assert.equal(command.args[runnerIndex - 1], "--experimental-strip-types");
-  assert.equal(command.args.at(-1), inputs.draftJson);
 });
 
 test("HyperFrames has a closed preflight and a Desktop-approved bundled render", async () => {

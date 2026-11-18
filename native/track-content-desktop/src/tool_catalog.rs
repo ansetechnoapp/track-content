@@ -410,44 +410,6 @@ pub const MODULES: &[ToolModule] = &[
         "Adaptateur natif partiel : éditeur, précontrôle, cues, exports et rendu HyperFrames 540p/1080p via registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; la CLI de rendu exige l’approbation Desktop et le rendu installé reste à valider"
     ),
     module!(
-        "quiz-video",
-        "Quiz vidéo",
-        "Animation",
-        "Composer les questions et leurs repères puis rendre une vidéo quiz.",
-        "/tools?tool=quiz-video",
-        "app/components/quiz-video-workspace.tsx",
-        true,
-        [
-            "Titre, question, trois options, réponse correcte et explication",
-            "Durée 5–15 secondes",
-            "Pays/preset Ghana, Sénégal ou Nigeria",
-            "Template et animation",
-            "Repères calculés à 30 fps selon la durée"
-        ],
-        [
-            "Structure des questions valide",
-            "Repères et durée compatibles",
-            "FFmpeg et Chromium headless compatibles",
-            "Bail heavy-render, CPU/RAM et espace disque suffisants"
-        ],
-        [
-            "Éditer les champs et choisir la bonne réponse",
-            "Choisir pays et template",
-            "Copier le prompt, le manifeste ou la demande JSON v1 de rendu",
-            "Rendre un aperçu MP4 540p ou le MP4 final 1080p après confirmation GUI"
-        ],
-        [
-            "Vidéo quiz",
-            "Manifeste et prompt",
-            "Reçu avec empreinte dans Opérations et résultats"
-        ],
-        [
-            "Précontrôle, statut, erreurs de validation/rendu, annulation et artefact vérifié affichés"
-        ],
-        "Domaine quiz-video et renderer HyperFrames local",
-        "Adaptateur natif partiel : édition, précontrôle, manifeste/prompt et rendus HyperFrames 540p/1080p via le registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; le rendu CLI reste soumis à l’approbation Desktop"
-    ),
-    module!(
         "frame-animation",
         "Animation des captures CapCut",
         "CapCut",
@@ -904,7 +866,6 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "video.overlay-preview",
         ],
         "dynamic-text" => &["video.dynamic-text-preflight", "video.dynamic-text-render"],
-        "quiz-video" => &["quiz-video.preflight", "quiz-video.render"],
         "hyperframes" => &["hyperframes.preflight", "hyperframes.render"],
         "frame-animation" => &[
             "capcut.frame-animation-inspect",
@@ -1023,10 +984,6 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
             "dynamic-text validate <request.json>",
             "dynamic-text export <request.json>",
         ],
-        "quiz-video" => &[
-            "quiz-video validate <request.json>",
-            "quiz-video export <request.json>",
-        ],
         "media" => &[
             "media list <project-id>",
             "media search <project-id> <query>",
@@ -1066,7 +1023,7 @@ pub fn execution_status(id: &str) -> &'static str {
             "native_adapter_partial"
         }
         "reuse" | "capcut" | "motion" => "native_adapter_partial",
-        "dynamic-text" | "quiz-video" | "visual-variation" | "media" | "comparison"
+        "dynamic-text" | "visual-variation" | "media" | "comparison"
         | "vectorize" | "speech" | "audio" => "native_adapter_partial",
         _ => "catalogued_native_adapter_pending",
     }
@@ -1110,9 +1067,13 @@ mod tests {
     }
 
     #[test]
-    fn catalog_covers_all_sixteen_tools_and_reference_pages() {
+    fn catalog_covers_all_fifteen_tools_and_reference_pages() {
         assert_eq!(REFERENCE_PAGES.len(), 0);
-        assert_eq!(MODULES.len(), 16);
+        assert_eq!(MODULES.len(), 15);
+        assert!(
+            find_module("quiz-video").is_none(),
+            "l’écran Quiz vidéo doit rester absent du catalogue natif"
+        );
         assert!(
             find_module("voice").is_none(),
             "l’ancien écran voix doit rester absent du catalogue natif"
@@ -1125,7 +1086,7 @@ mod tests {
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
             ids.len(),
-            16,
+            15,
             "les identifiants de modules doivent être uniques"
         );
         for module in MODULES {
@@ -1164,10 +1125,6 @@ mod tests {
             }
         }
         assert_eq!(
-            available_script_ids("quiz-video"),
-            &["quiz-video.preflight", "quiz-video.render"]
-        );
-        assert_eq!(
             available_script_ids("hyperframes"),
             &["hyperframes.preflight", "hyperframes.render"]
         );
@@ -1179,7 +1136,6 @@ mod tests {
                 .native_status
                 .contains("Un rendu réel depuis l’interface installée")
         );
-        assert!(!available_script_ids("dossiers").contains(&"quiz-video.render"));
     }
 
 
@@ -1243,8 +1199,6 @@ mod tests {
             "project.type-reconcile",
             "project.dossier-create",
             "project.full-preflight",
-            "quiz-video.preflight",
-            "quiz-video.render",
             "capcut.visual-variation-inspect",
             "capcut.visual-variation-preflight",
             "capcut.visual-variation-mirror",
@@ -1280,12 +1234,6 @@ mod tests {
             available_native_commands("dynamic-text")
                 .iter()
                 .all(|command| command.starts_with("dynamic-text "))
-        );
-        assert_eq!(available_native_commands("quiz-video").len(), 2);
-        assert!(
-            available_native_commands("quiz-video")
-                .iter()
-                .all(|command| command.starts_with("quiz-video "))
         );
         assert_eq!(available_native_commands("media").len(), 4);
         assert!(available_native_commands("media").contains(&"media search <project-id> <query>"));
@@ -1385,9 +1333,6 @@ mod tests {
         assert!(dynamic_text_status.contains("lecteur vidéo partagé"));
         assert!(dynamic_text_status.contains("rendu installé reste à valider"));
         assert!(!dynamic_text_status.contains("pas de lecteur vidéo intégré"));
-        let quiz_video_status = find_module("quiz-video").unwrap().native_status;
-        assert!(quiz_video_status.contains("lecteur vidéo partagé"));
-        assert!(!quiz_video_status.contains("pas de lecteur MP4 intégré"));
         assert_eq!(
             available_script_ids("audio"),
             &[

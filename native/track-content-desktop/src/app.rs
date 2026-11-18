@@ -92,8 +92,6 @@ mod project_media_ui;
 mod project_selector_ui;
 #[path = "app/project_state.rs"]
 mod project_state;
-#[path = "app/quiz_video_ui.rs"]
-mod quiz_video_ui;
 #[path = "app/run_state.rs"]
 mod run_state;
 #[path = "app/script_ui.rs"]
@@ -847,7 +845,6 @@ pub struct TrackContentApp {
     scripts: app_state::ScriptUiState,
     capture: app_state::CaptureUiState,
     capcut: app_state::CapCutUiState,
-    quiz_video: app_state::QuizVideoUiState,
     visual_variation: app_state::VisualVariationUiState,
     frame_animation: app_state::FrameAnimationUiState,
     hyperframes: app_state::HyperFramesUiState,

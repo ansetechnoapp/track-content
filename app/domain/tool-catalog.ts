@@ -7,7 +7,6 @@ export const TOOL_IDS = [
   "reuse",
   "motion",
   "motion-hyperframes",
-  "quiz-video",
   "frame-animation",
   "visual-variation",
   "hyperframes",

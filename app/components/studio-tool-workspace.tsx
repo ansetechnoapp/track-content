@@ -25,7 +25,6 @@ import {
   MotionHyperFramesWorkspace,
   MotionStudio,
   ProjectDossierPanel,
-  QuizVideoWorkspace,
   VectorizeWorkspace,
   VideoCapture,
   VisualVariationStudio,
@@ -222,14 +221,6 @@ export default function StudioToolWorkspace({
           initialDraftId={currentLinkedDraftId}
           linkedDraftId={currentLinkedDraftId}
           lockedDraftId={currentLinkedDraftId}
-        />
-      );
-    case "quiz-video":
-      return (
-        <QuizVideoWorkspace
-          key={"quiz-video:" + activeProjectId}
-          projectId={activeProjectId}
-          linkedDraftId={currentLinkedDraftId}
         />
       );
     case "motion":

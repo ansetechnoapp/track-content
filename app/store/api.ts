@@ -16,7 +16,6 @@ import type { AgentScriptCatalogResponse, AgentScriptRun } from "../domain/agent
 import type { ContentProductionProject } from "../domain/content-production";
 import type { MediaOriginSummary, MediaProjectionRow } from "../domain/content-media";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
-import type { QuizVideoDraft, QuizVideoTemplate } from "../domain/quiz-video";
 import type { TemplateVideoDraft } from "../domain/motion-template-catalog";
 import type {
   AudacityCapcutApplyResult,
@@ -445,15 +444,6 @@ export const appApi = createApi({
         headers: { "Content-Type": "application/json" },
       }),
     }),
-    renderQuizVideo: builder.mutation<HyperFramesRender, { projectId: string; quality: "preview" | "final"; draft: QuizVideoDraft; template: QuizVideoTemplate }>({
-      query: (body) => ({
-        url: "api/hyperframes/quiz-video/render",
-        method: "POST",
-        body,
-        headers: { "Content-Type": "application/json" },
-      }),
-      transformResponse: (payload: { render: HyperFramesRender }) => payload.render,
-    }),
     toolsHealth: builder.query<ToolsHealth, void>({
       query: () => ({ url: "api/tools/health", cache: "no-store" }),
       providesTags: ["ToolsHealth"],
@@ -649,7 +639,6 @@ export const {
   useStartAgentScriptMutation,
   useCancelAgentScriptMutation,
   useRenderDynamicTextMutation,
-  useRenderQuizVideoMutation,
   useToolsHealthQuery,
   useCapcutCaptionConversionPreflightQuery,
   useConvertCapcutCaptionsMutation,

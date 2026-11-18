@@ -885,7 +885,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         throw 'Le catalogue Motion installé ne publie pas la consultation MP4 dans le lecteur partagé Desktop.'
     }
 
-    foreach ($moduleId in @('dynamic-text', 'quiz-video')) {
+    foreach ($moduleId in @('dynamic-text')) {
         $moduleToolText = & $launcher tool $moduleId
         if ($LASTEXITCODE -ne 0) { throw "Le catalogue $moduleId du binaire installé a échoué." }
         $moduleTool = ($moduleToolText -join "`n") | ConvertFrom-Json

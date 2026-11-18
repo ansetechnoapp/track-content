@@ -214,6 +214,8 @@ pub fn workspace_panel<R>(
     })
 }
 
+// Appelée par app/dynamic_text_ui.rs, fichier encore non branché dans l’arborescence des modules.
+#[allow(dead_code)]
 pub fn media_preview<R>(
     ui: &mut egui::Ui,
     render: impl FnOnce(&mut egui::Ui) -> R,

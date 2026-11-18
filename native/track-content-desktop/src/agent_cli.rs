@@ -14,7 +14,6 @@ mod imports;
 mod media_catalog;
 mod motion;
 mod projects;
-mod quiz_video;
 mod results;
 mod speech_review;
 
@@ -445,12 +444,6 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action, request_path] if command == "speech" && action == "separation-plan" => {
             speech_review::separation_plan(request_path)
         }
-        [command, action, request_path] if command == "quiz-video" && action == "validate" => {
-            quiz_video::validate(request_path)
-        }
-        [command, action, request_path] if command == "quiz-video" && action == "export" => {
-            quiz_video::export(request_path)
-        }
         [command, action, project_id] if command == "media" && action == "list" => {
             media_catalog::list(project_id)
         }
@@ -866,7 +859,6 @@ fn print_help() {
          comparison validate|export <request.json>\n\
          comparison inspect <request.json>\n\
          dynamic-text validate|export <request.json>\n\
-         quiz-video validate|export <request.json>\n\
          hyperframes resources\n\
          hyperframes export-reference <mp4|webm|captions> <absolute-directory>\n\
          motion catalog\n\
@@ -930,7 +922,6 @@ fn print_help() {
          Design requests use schema_version: 1 and the exact project_id. Plan requests declare ordered scenes against expected_board_revision. Present requests carry a local PNG/JPEG/WebP path, SHA-256, scene/frame identities, intention, visual rationale and motion/transition. Corrections are reserved with `design corrections next`, acknowledged before work appears as in progress, and submitted as a new immutable image revision with the exact comment revision and explanation. Events use a durable project-scoped event_id cursor; only the Desktop user can accept corrections or validate the board.\n\
          Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\
          Dynamic-text requests use schema_version: 1, project_id, title, text, template_id, duration_seconds, optional accent_color and show_progress.\n\
-         Quiz-video requests use schema_version: 1, project_id, country_id, template_id, title, hook, question, three options, correct_index, explanation, duration_seconds.\n\
          Media requests use schema_version: 1, project_id, expected_revision, and a complete media array; save appends an immutable project revision.\n\
          Generic CLI script execution is limited to read-only entries. Captures preflight is read-only; render and other writing runs need confirmation in the Desktop GUI.\n\
          Dossier reads are available to agents directly from canonical project/; saving users.md remains a GUI action with conflict detection. Documentary imports into the canonical store are disabled; do not create a second copy.\n\

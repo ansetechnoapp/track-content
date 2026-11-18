@@ -8,8 +8,6 @@ import { atlasReducer, type AtlasState } from "./atlas-slice";
 import { atlasCanvasChanged, atlasCanvasInitialized, atlasHistoryChanged, atlasRedo, atlasReset, atlasSnapshotHydrateRequested, atlasSnapshotLoaded, atlasUndo, atlasUndoRecorded, atlasStorageKey } from "./atlas-slice";
 import { motionReset, motionSnapshotChanged, motionSnapshotHydrateRequested, motionSnapshotLoaded, motionStorageKey } from "./motion-slice";
 import { dynamicTextReducer, dynamicTextReset, dynamicTextSnapshotChanged, dynamicTextSnapshotHydrateRequested, dynamicTextSnapshotHydrated, dynamicTextSnapshotLoaded, dynamicTextStorageKey } from "./dynamic-text-slice";
-import { quizVideoReducer, quizVideoReset, quizVideoSnapshotChanged, quizVideoSnapshotHydrateRequested, quizVideoSnapshotHydrated, quizVideoSnapshotLoaded, quizVideoStorageKey } from "./quiz-slice";
-import type { QuizVideoProjectSnapshot } from "./quiz-slice";
 import { capcutTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
 import type { FrameAnimationTemplate } from "../domain/frame-animation";
 import { mediaAssetRemoved, mediaAssetUpserted, parseToolsSnapshot, toolRunInterruptionAcknowledged, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested, toolsStorageKey, toolsStorageReadConfirmed } from "./tools-slice";
@@ -37,26 +35,6 @@ persistenceMiddleware.startListening({
   },
 });
 
-persistenceMiddleware.startListening({
-  actionCreator: quizVideoSnapshotHydrateRequested,
-  effect: async (action, listenerApi) => {
-    const snapshot = readLocalStorageValue<QuizVideoProjectSnapshot>(quizVideoStorageKey(action.payload.projectId), listenerApi);
-    if (snapshot) listenerApi.dispatch(quizVideoSnapshotLoaded({ projectId: action.payload.projectId, snapshot }));
-    else listenerApi.dispatch(quizVideoSnapshotHydrated({ projectId: action.payload.projectId }));
-  },
-});
-persistenceMiddleware.startListening({
-  actionCreator: quizVideoSnapshotChanged,
-  effect: async (action, listenerApi) => {
-    writeLocalStorageValue(quizVideoStorageKey(action.payload.projectId), action.payload.snapshot, listenerApi);
-  },
-});
-persistenceMiddleware.startListening({
-  actionCreator: quizVideoReset,
-  effect: async (action, listenerApi) => {
-    removeLocalStorageValue(quizVideoStorageKey(action.payload.projectId), listenerApi);
-  },
-});
 persistenceMiddleware.startListening({
   actionCreator: themeChanged,
   effect: async (action, listenerApi) => {
@@ -246,7 +224,6 @@ export const store = configureStore({
     ideaDrafts: ideaDraftsReducer,
     motion: motionReducer,
     dynamicText: dynamicTextReducer,
-    quizVideo: quizVideoReducer,
     atlas: atlasReducer,
     preferences: preferencesReducer,
     tools: toolsReducer,

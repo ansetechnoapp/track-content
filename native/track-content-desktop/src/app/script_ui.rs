@@ -4141,9 +4141,6 @@ impl TrackContentApp {
         } else {
             render_contents(ui);
         }
-        if module_id == "quiz-video" {
-            self.sync_quiz_video_render_inputs();
-        }
         if module_id == "visual-variation" {
             self.sync_visual_variation_inputs();
         }

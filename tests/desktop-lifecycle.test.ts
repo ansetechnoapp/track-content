@@ -290,7 +290,6 @@ test("a tools run created during a failed local read survives the owner's retry"
       ownerGeneration: 0,
       assets: [],
       runs: [localRun],
-      quizVideoByProjectId: {},
       motionByProjectId: {},
       dynamicTextByProjectId: {},
       atlasByProjectId: {},

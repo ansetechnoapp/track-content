@@ -251,20 +251,13 @@ pnpm run video:dynamic-text-preflight -- --input "requestPath=$env:USERPROFILE\.
 
 Le rendu est lancé depuis Track Content Desktop afin que la confirmation humaine soit enregistrée dans l’application. Chromium est utilisé uniquement en headless par HyperFrames comme moteur de rendu, jamais comme interface ni pour piloter un site.
 
-## Rendre un Quiz vidéo dans Track Content Desktop
+## Créer et rendre un Quiz dans le Studio de montage
 
-Le module **Quiz vidéo** garde le draft par projet et utilise les actions allowlistées `quiz-video.preflight` et `quiz-video.render` avec le moteur HyperFrames. La GUI construit une demande JSON v1 fermée depuis le draft courant; les identifiants, pays, templates, trois options et bornes de durée sont revérifiés avant lancement.
+Depuis le 18 novembre 2026, le module autonome **Quiz vidéo** n’existe plus : son écran Desktop, sa page web `/tools?tool=quiz-video`, ses commandes CLI `quiz-video validate|export`, ses scripts `quiz-video.preflight` et `quiz-video.render`, le runner `tools/quiz-video-desktop-render-runner.mjs` et les scripts npm `video:quiz-preflight` / `video:quiz-render` ont été retirés.
 
-Dans Desktop, ouvrir **Quiz vidéo**, choisir la qualité **preview** (540 × 960) ou **final** (1080 × 1920), sélectionner **Précontrôler un rendu Quiz vidéo**, puis démarrer ce contrôle en lecture seule. Il rapporte séparément les données du quiz, le runtime HyperFrames, FFmpeg, Chromium headless déjà installé, la destination, l’espace et l’admission RAM/CPU/verrou; il ne lance pas Chromium ni ne crée le dossier de sortie. Si un contrôle bloque, corriger la dépendance avant le rendu. Le rendu vérifie encore ces prérequis après obtention du bail `heavy-render` (estimations : 6 144 Mio et 3 threads), puis exige la confirmation Desktop. HyperFrames valide le MP4; Desktop en vérifie à nouveau les dimensions, la taille et le SHA-256 avant d’enregistrer l’opération et l’artefact dans SQLite. L’annulation, la progression, les erreurs et les journaux restent dans l’historique Scripts.
+Le quiz se conçoit maintenant uniquement dans le **Studio de montage**. Le panneau gauche **Quiz** expose le gabarit groupé `quiz-scanner-dynamic` du manifeste `TemplateManifest` (catégorie `quiz`) ; le déposer crée un `QuizClip` dont le contenu est un `crate::quiz_video::Draft`, et l’Inspecteur édite le pays, le template, la question, les trois réponses, la bonne réponse, l’explication, le CTA et la durée, bornée de 5 à 15 secondes. Le rendu suit le montage lui-même — export de la timeline puis version ajoutée à **Bibliothèque → Rendus** — et non une action dédiée à un module quiz.
 
-Le précontrôle en lecture seule peut aussi être exécuté depuis un terminal avec un payload JSON v1 fermé. Dans le module, **Copier le JSON de rendu v1** fournit ce payload; l’enregistrer dans `agent-inputs\quiz-video.json` pour la commande CLI. L’action de rendu exige une approbation Desktop et ne peut pas être lancée par le runner seul.
-
-```powershell
-$quizDraftPath = "$env:USERPROFILE\.track-content\TrackContent\Desktop\agent-inputs\quiz-video.json"
-pnpm run video:quiz-preflight -- --project-id project-1 --quality preview --draft-json-file "$quizDraftPath"
-```
-
-Enregistrer d’abord le JSON copié dans le module sous ce chemin, puis remplacer `project-1` par le `projectId` inclus dans le payload. Le runner refuse les fichiers hors de `agent-inputs`. Le précontrôle de la GUI native utilise directement le draft SQLite du projet. `pnpm run video:quiz-render` expose le runner de rendu, qui échoue volontairement sans le bail hérité de l’ordonnanceur. Après un rendu réussi, le module peut ouvrir le MP4 dans le lecteur Windows par défaut; il n’intègre pas encore de lecteur vidéo natif.
+Dans une composition du Studio, le markup et le timing HyperFrames du quiz viennent de `tools/studio-hyperframes-scene.mjs` (`quizVideoTiming`, `quizMarkup` et ses styles `.qvh-*` embarqués dans la scène) ; le moteur de rendu natif reste `native/track-content-desktop/src/editing_studio/composition-renderer.js`.
 
 ## Convertir les légendes Pro depuis Track Content Desktop
 

@@ -1,5 +1,11 @@
 # Référence UI/UX — Track Content Desktop
 
+## Retrait du module autonome Quiz vidéo — 18 novembre 2026
+
+L’écran natif **Quiz vidéo**, sa page web `/tools?tool=quiz-video`, leurs commandes CLI et les scripts Agent `quiz-video.*` sont supprimés ; le catalogue Desktop passe de 16 à 15 modules. Les sections antérieures de cette référence — « 17 modules de production — état actuel », les tableaux de captures et les propositions v5.8 — décrivent les builds d’avant le retrait et restent inchangées comme preuve historique.
+
+Le quiz reste complet dans le Studio de montage : panneau gauche **Quiz**, gabarits `crate::quiz_video::TEMPLATES` déposés comme clips `QuizClip` atomiques, inspecteur d’édition, puis rendu par le moteur natif ou HyperFrames. Les sections « Studio Quiz » du 15 novembre sont les références visuelles actuelles.
+
 ## Habillage B-roll Express — 18 novembre 2026
 
 Le même modal natif est accessible par le bouton **B-roll** de la barre de timeline et **Habiller en B-roll** du panneau Médias. Il présente les sources du montage et du hub B-roll, les stratégies Voix/Cadence/Plage In-Out, le choix de piste et de cadrage, puis une prévisualisation de couverture. L’application ajoute les clips comme une seule édition annulable. Le contrat Agent-First `studio_assemble_broll` réutilise le planificateur et le même commit transactionnel.

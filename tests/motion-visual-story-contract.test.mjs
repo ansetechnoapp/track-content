@@ -5,9 +5,9 @@ import { access, readFile } from "node:fs/promises";
 const root = new URL("../", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 
-test("Motion, Texte dynamique et Quiz utilisent les compositions HyperFrames modulaires", async () => {
+test("Motion et Texte dynamique utilisent les compositions HyperFrames modulaires", async () => {
   const [motion, workspace, route, service, mediaService, server, catalog, styles, markup, animation,
-    dynamicComponent, dynamicAnimation, quizComponent, quizAnimation, sequenceComponent, sequenceAnimation] = await Promise.all([
+    dynamicComponent, dynamicAnimation, sequenceComponent, sequenceAnimation] = await Promise.all([
     read("app/components/motion-studio.tsx"),
     read("app/components/motion-template-workspace.tsx"),
     read("app/api/hyperframes/motion-template/render/route.ts"),
@@ -20,8 +20,6 @@ test("Motion, Texte dynamique et Quiz utilisent les compositions HyperFrames mod
     read("app/domain/motion-hyperframes/animation.ts"),
     read("app/domain/dynamic-text-hyperframes/component.ts"),
     read("app/domain/dynamic-text-hyperframes/animation.ts"),
-    read("app/domain/quiz-video-hyperframes/component.ts"),
-    read("app/domain/quiz-video-hyperframes/animation.ts"),
     read("app/domain/motion-sequence-hyperframes/component.ts"),
     read("app/domain/motion-sequence-hyperframes/animation.ts"),
   ]);
@@ -51,12 +49,11 @@ test("Motion, Texte dynamique et Quiz utilisent les compositions HyperFrames mod
   assert.match(markup, /data-duration=/);
   assert.match(animation, /motion-hyperframes-seek/);
   assert.match(styles, /motion-template-brand/);
-  for (const component of [dynamicComponent, quizComponent, sequenceComponent]) {
+  for (const component of [dynamicComponent, sequenceComponent]) {
     assert.match(component, /build.*Markup/);
     assert.match(component, /build.*Animation/);
   }
   assert.match(dynamicAnimation, /window\.__timelines/);
-  assert.match(quizAnimation, /window\.__timelines/);
   assert.match(sequenceAnimation, /window\.__timelines/);
   assert.match(sequenceAnimation, /drawExportFrame/);
   assert.doesNotMatch(sequenceAnimation, /Remotion/i);

@@ -75,7 +75,6 @@ const TOOL_OPTION_DETAILS: Record<StudioTool, { label: string; detail: string }>
   reuse: { label: "Convertir les légendes CapCut", detail: "Créer une copie avec des textes standards" },
   motion: { label: "Motion", detail: "Créer des séquences et overlays animés" },
   "motion-hyperframes": { label: "Motion HyperFrames · historique", detail: "Reprendre une réalisation Motion HyperFrames existante" },
-  "quiz-video": { label: "Quiz vidéo", detail: "Créer un quiz spécifique et animé" },
   "frame-animation": { label: "Animation des captures CapCut", detail: "Capturer les plans, créer un MP4 et l’insérer" },
   "visual-variation": { label: "Variations visuelles", detail: "Miroir horizontal surveillé et filtres MP4" },
   hyperframes: { label: "HyperFrames · historique", detail: "Reprendre une composition HTML vidéo existante" },

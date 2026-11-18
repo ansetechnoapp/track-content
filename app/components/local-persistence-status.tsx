@@ -7,7 +7,6 @@ import { toolsHydrateRequested, toolsSnapshotRemoveRequested, toolsSnapshotWrite
 import { atlasCanvasChanged, atlasReset, atlasSnapshotHydrateRequested } from "../store/atlas-slice";
 import { dynamicTextReset, dynamicTextSnapshotChanged, dynamicTextSnapshotHydrateRequested } from "../store/dynamic-text-slice";
 import { motionReset, motionSnapshotChanged, motionSnapshotHydrateRequested } from "../store/motion-slice";
-import { quizVideoReset, quizVideoSnapshotChanged, quizVideoSnapshotHydrateRequested } from "../store/quiz-slice";
 import { getLocalPersistenceRetryAction, localPersistenceOperationLabel } from "./local-persistence-status-model";
 
 export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string }) {
@@ -21,7 +20,6 @@ export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string 
   const assets = useAppSelector((state) => state.tools.assets);
   const runs = useAppSelector((state) => state.tools.runs);
   const ownerGeneration = useAppSelector((state) => state.tools.ownerGeneration);
-  const quizVideoByProjectId = useAppSelector((state) => state.quizVideo.byProjectId);
   const motionByProjectId = useAppSelector((state) => state.motion.byProjectId);
   const dynamicTextByProjectId = useAppSelector((state) => state.dynamicText.byProjectId);
   const atlasByProjectId = useAppSelector((state) => state.atlas.byProjectId);
@@ -40,7 +38,6 @@ export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string 
     ownerGeneration,
     assets,
     runs,
-    quizVideoByProjectId,
     motionByProjectId,
     dynamicTextByProjectId,
     atlasByProjectId,
@@ -77,9 +74,6 @@ export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string 
             else if (retryAction.kind === "tools-snapshot-write") dispatch(toolsSnapshotWriteRequested({ ownerKey: retryAction.ownerKey, ownerGeneration: retryAction.ownerGeneration }));
             else if (retryAction.kind === "tools-snapshot-remove") dispatch(toolsSnapshotRemoveRequested({ ownerKey: retryAction.ownerKey, ownerGeneration: retryAction.ownerGeneration }));
             else if (retryAction.kind === "tools-read") dispatch(toolsHydrateRequested({ ownerKey: retryAction.ownerKey }));
-            else if (retryAction.kind === "quiz-video-write") dispatch(quizVideoSnapshotChanged({ projectId: retryAction.projectId, snapshot: retryAction.snapshot }));
-            else if (retryAction.kind === "quiz-video-read") dispatch(quizVideoSnapshotHydrateRequested({ projectId: retryAction.projectId }));
-            else if (retryAction.kind === "quiz-video-remove") dispatch(quizVideoReset({ projectId: retryAction.projectId }));
             else if (retryAction.kind === "motion-write") dispatch(motionSnapshotChanged({ projectId: retryAction.projectId, snapshot: retryAction.snapshot }));
             else if (retryAction.kind === "motion-read") dispatch(motionSnapshotHydrateRequested({ projectId: retryAction.projectId }));
             else if (retryAction.kind === "motion-remove") dispatch(motionReset({ projectId: retryAction.projectId }));

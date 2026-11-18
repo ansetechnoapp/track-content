@@ -57,7 +57,7 @@ function installBrowser(localStorage: ReturnType<typeof createStorage>, sessionS
 
 test("l’export sélectionne les seules clés localStorage reconnues par Desktop v1", () => {
   const localStorage = createStorage({
-    "track-content:quiz-video:v1:project-a": "draft",
+    "track-content:motion-studio:v2:project-a": "draft",
     "content-atlas:v2:project-a": "snapshot",
     "unrelated:application": "keep",
   });
@@ -70,7 +70,7 @@ test("l’export sélectionne les seules clés localStorage reconnues par Deskto
 
   try {
     assert.deepEqual(knownTrackContentLocalStorageKeys(), [
-      "track-content:quiz-video:v1:project-a",
+      "track-content:motion-studio:v2:project-a",
       "content-atlas:v2:project-a",
     ]);
   } finally {

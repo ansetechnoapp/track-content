@@ -8,7 +8,7 @@ const MAX_BODY_BYTES = 48 * 1024 * 1024;
 const reviewDecisionLocks = new Map();
 // Keep this runtime allowlist aligned with TOOL_IDS in app/domain/tool-catalog.ts.
 // The native catalog has 16 modules; motion-hyperframes is a web origin backed by native motion.
-const TOOL_IDS = new Set(["speech", "captures", "voice", "audio", "capcut", "reuse", "motion", "quiz-video", "frame-animation", "visual-variation", "hyperframes", "motion-hyperframes", "vectorize", "scripts", "dossiers", "media"]);
+const TOOL_IDS = new Set(["speech", "captures", "voice", "audio", "capcut", "reuse", "motion", "frame-animation", "visual-variation", "hyperframes", "motion-hyperframes", "vectorize", "scripts", "dossiers", "media"]);
 const ARTIFACT_KINDS = new Set(["image", "audio", "video", "subtitle", "text", "json", "report"]);
 
 function httpError(message, status) {

@@ -82,7 +82,7 @@ Source : `MOTION_TEMPLATE_CATEGORIES` (`app/domain/motion-template-catalog.ts`, 
 
 Formats animés produits par le pipeline HyperFrames, avec données, markup, styles et animation séparés :
 
-1. Quiz vidéo — `app/domain/quiz-video-hyperframes/`
+1. Quiz du Studio de montage — `tools/studio-hyperframes-scene.mjs`
 2. Mocap Stickman — `app/domain/mocap-stickman-hyperframes/`
 3. Démonstration Stickman — `app/domain/stickman-demo-hyperframes/`
 4. Texte dynamique — `app/domain/dynamic-text-hyperframes/`

@@ -19,7 +19,6 @@ const baseState = {
   ownerGeneration: 0,
   assets: [],
   runs: [],
-  quizVideoByProjectId: { "project-a": { version: 1, draft: { title: "Quiz" } } },
   motionByProjectId: { "project-a": { version: 2, selectedKey: "intro" } },
   dynamicTextByProjectId: { "project-a": { version: 1, draft: { text: "Texte" } } },
   atlasByProjectId: { "project-a": { nodes: [], connections: [], history: [], undoStack: [], redoStack: [] } },
@@ -37,7 +36,6 @@ test("les relances locales rejouent uniquement la valeur Redux courante des clé
   assert.deepEqual(getLocalPersistenceRetryAction(toolsKey, failedWrite, { ...baseState, runs: [], assets: [] }), { kind: "tools-snapshot-write", ownerKey: "owner-a", ownerGeneration: 0 });
   assert.equal(getLocalPersistenceRetryAction(toolsKey, failedWrite, { ...baseState, ownerKey: "owner-b" }), null);
   assert.equal(getLocalPersistenceRetryAction("track-content:tools-state:v1", failedWrite, baseState), null);
-  assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.quizVideo}:project-a`, failedWrite, baseState), { kind: "quiz-video-write", projectId: "project-a", snapshot: baseState.quizVideoByProjectId["project-a"] });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.motion}:project-a`, failedWrite, baseState), { kind: "motion-write", projectId: "project-a", snapshot: baseState.motionByProjectId["project-a"] });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.dynamicText}:project-a`, failedWrite, baseState), { kind: "dynamic-text-write", projectId: "project-a", snapshot: baseState.dynamicTextByProjectId["project-a"] });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.atlas}:project-a`, failedWrite, baseState), { kind: "atlas-write", projectId: "project-a", snapshot: baseState.atlasByProjectId["project-a"] });
@@ -47,7 +45,6 @@ test("les reprises de lecture relisent la bonne clé et celles des préférences
   const failedRead = { ...failedWrite, operation: "read" };
   assert.deepEqual(getLocalPersistenceRetryAction(LOCAL_PERSISTENCE_KEYS.theme, failedRead, baseState), { kind: "theme-read" });
   assert.deepEqual(getLocalPersistenceRetryAction(toolsKey, failedRead, baseState), { kind: "tools-read", ownerKey: "owner-a" });
-  assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.quizVideo}:project-a`, failedRead, baseState), { kind: "quiz-video-read", projectId: "project-a" });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.motion}:project-a`, failedRead, baseState), { kind: "motion-read", projectId: "project-a" });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.dynamicText}:project-a`, failedRead, baseState), { kind: "dynamic-text-read", projectId: "project-a" });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.atlas}:project-a`, failedRead, baseState), { kind: "atlas-read", projectId: "project-a" });
@@ -58,7 +55,6 @@ test("les reprises de lecture relisent la bonne clé et celles des préférences
 
 test("les suppressions projet-spécifiques peuvent être rejouées idempotemment; les autres refusent toute action", () => {
   const failedRemove = { ...failedWrite, operation: "remove" };
-  assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.quizVideo}:project-a`, failedRemove, baseState), { kind: "quiz-video-remove", projectId: "project-a" });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.motion}:project-a`, failedRemove, baseState), { kind: "motion-remove", projectId: "project-a" });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.dynamicText}:project-a`, failedRemove, baseState), { kind: "dynamic-text-remove", projectId: "project-a" });
   assert.deepEqual(getLocalPersistenceRetryAction(`${LOCAL_PERSISTENCE_KEYS.atlas}:project-a`, failedRemove, baseState), { kind: "atlas-remove", projectId: "project-a" });

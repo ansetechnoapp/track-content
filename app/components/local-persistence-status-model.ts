@@ -5,7 +5,6 @@ import type { CapCutTransitionTemplate } from "../store/preferences-slice";
 import type { AtlasProjectState } from "../store/atlas-slice";
 import type { MotionProjectSnapshot } from "../store/motion-slice";
 import type { DynamicTextProjectSnapshot } from "../store/dynamic-text-slice";
-import type { QuizVideoProjectSnapshot } from "../store/quiz-slice";
 import { toolsStorageOwner, TOOLS_STATE_STORAGE_PREFIX } from "../store/tools-slice.ts";
 
 export type LocalPersistenceRetryState = {
@@ -19,7 +18,6 @@ export type LocalPersistenceRetryState = {
   ownerGeneration: number;
   assets: MediaAsset[];
   runs: ToolRun[];
-  quizVideoByProjectId: Record<string, QuizVideoProjectSnapshot>;
   motionByProjectId: Record<string, MotionProjectSnapshot>;
   dynamicTextByProjectId: Record<string, DynamicTextProjectSnapshot>;
   atlasByProjectId: Record<string, AtlasProjectState>;
@@ -32,7 +30,6 @@ export const LOCAL_PERSISTENCE_KEYS = {
   capcutTemplates: "track-content-capcut-transition-templates",
   frameAnimationTemplates: "track-content-frame-animation-templates-v1",
   tools: TOOLS_STATE_STORAGE_PREFIX,
-  quizVideo: "track-content:quiz-video:v1",
   motion: "track-content:motion-studio:v2",
   dynamicText: "track-content:dynamic-text:v1",
   atlas: "content-atlas:v2",
@@ -48,8 +45,6 @@ export type LocalPersistenceRetry =
   | { kind: "tools-snapshot-write"; ownerKey: string; ownerGeneration: number }
   | { kind: "tools-snapshot-remove"; ownerKey: string; ownerGeneration: number }
   | { kind: "tools-read"; ownerKey: string }
-  | { kind: "quiz-video-write"; projectId: string; snapshot: QuizVideoProjectSnapshot }
-  | { kind: "quiz-video-read" | "quiz-video-remove"; projectId: string }
   | { kind: "motion-write"; projectId: string; snapshot: MotionProjectSnapshot }
   | { kind: "motion-read" | "motion-remove"; projectId: string }
   | { kind: "dynamic-text-write"; projectId: string; snapshot: DynamicTextProjectSnapshot }
@@ -105,11 +100,6 @@ export function getLocalPersistenceRetryAction(
     if (key === LOCAL_PERSISTENCE_KEYS.types) return { kind: "production-library-write", library: "types", values: state.customProductionTypes };
     if (key === LOCAL_PERSISTENCE_KEYS.capcutTemplates) return { kind: "template-write", library: "capcutTemplates", values: state.capcutTemplates };
     if (key === LOCAL_PERSISTENCE_KEYS.frameAnimationTemplates) return { kind: "template-write", library: "frameAnimationTemplates", values: state.frameAnimationTemplates };
-    const quizVideoProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.quizVideo);
-    if (quizVideoProjectId !== null) {
-      const snapshot = state.quizVideoByProjectId[projectStateKey(quizVideoProjectId)];
-      return snapshot ? { kind: "quiz-video-write", projectId: quizVideoProjectId, snapshot } : null;
-    }
     const motionProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.motion);
     if (motionProjectId !== null) {
       const snapshot = state.motionByProjectId[projectStateKey(motionProjectId)];
@@ -130,8 +120,6 @@ export function getLocalPersistenceRetryAction(
   if (record.operation === "read") {
     if (key === LOCAL_PERSISTENCE_KEYS.theme) return { kind: "theme-read" };
     if (preferencesReadIsSafe(key, state)) return { kind: "preferences-read" };
-    const quizVideoProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.quizVideo);
-    if (quizVideoProjectId !== null) return { kind: "quiz-video-read", projectId: quizVideoProjectId };
     const motionProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.motion);
     if (motionProjectId !== null) return { kind: "motion-read", projectId: motionProjectId };
     const dynamicTextProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.dynamicText);
@@ -141,8 +129,6 @@ export function getLocalPersistenceRetryAction(
   }
 
   if (record.operation === "remove") {
-    const quizVideoProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.quizVideo);
-    if (quizVideoProjectId !== null) return { kind: "quiz-video-remove", projectId: quizVideoProjectId };
     const motionProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.motion);
     if (motionProjectId !== null) return { kind: "motion-remove", projectId: motionProjectId };
     const dynamicTextProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.dynamicText);
