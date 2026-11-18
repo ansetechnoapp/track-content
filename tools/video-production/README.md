@@ -224,6 +224,14 @@ pnpm run capcut:compilation -- run capcut.compilation-inspect --project-id proje
 
 Le précontrôle et l’action de création utilisent les mêmes entrées, avec les identifiants de médias lisibles issus de l’inspection. Le registre ferme le jeu d’options; les écritures restent confirmées dans Desktop. L’original CapCut et sa liaison ne sont pas remplacés automatiquement. La validation automatisée couvre le contrat et la préservation de pistes sur fixtures; un essai complet sur brouillon de copie et l’installateur final restent à valider.
 
+## Habillage B-roll Express dans Track Content Desktop
+
+Dans le Studio de montage natif, l’action **B-roll** de la barre de timeline et **Habiller en B-roll** du panneau Médias ouvrent le même préparateur. Il réunit les vidéos MP4 H.264 ou WebM VP9 déjà présentes dans la Composition, le hub média `01_sources/b-roll` et les fichiers choisis dans la fenêtre. L’analyse garde les sources valides, examine les changements de scène et signale les fichiers écartés.
+
+Choisis le rythme **Voix off / pauses**, **Cadence dynamique** ou **Remplir la sélection**, puis une piste déverrouillée, le cadrage et le comportement en cas de sources courtes. L’aperçu montre la couverture et l’ordre des plans avant l’application. Les fichiers externes retenus sont copiés dans le hub B-roll du projet; clips, cadrage et audio source muet sont appliqués dans une transaction annulable avec Ctrl+Z.
+
+Le registre Agent-First expose `studio.broll-assemble` via `tools/studio-broll-assemble.mjs`. Sa commande native IPC exige le projet et la Composition déjà ouverts dans le Studio, utilise les mêmes règles de planification et renvoie un reçu avec les timecodes, la couverture et l’état undo. Les écritures dans la Composition restent donc rattachées au contexte actif.
+
 ## Texte dynamique dans Track Content Desktop
 
 Le module **Texte dynamique** garde son brouillon et ses six templates dans SQLite par projet. Le rendu HyperFrames est exposé par `video.dynamic-text-preflight` et `video.dynamic-text-render` dans le registre allowlisté; l’interface native crée elle-même le JSON v1 dans `%USERPROFILE%\.track-content\TrackContent\Desktop\agent-inputs`, ce qui lie la demande au projet actif. Le précontrôle vérifie les champs, le runtime HyperFrames, FFmpeg et l’espace de destination sans lancer Chromium ni écrire de fichier résultat.

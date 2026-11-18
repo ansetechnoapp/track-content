@@ -30,6 +30,8 @@ mod dossier_ui;
 mod editing_studio_ab_ui;
 #[path = "app/editing_studio_audio_ui.rs"]
 mod editing_studio_audio_ui;
+#[path = "app/editing_studio_broll_modal_ui.rs"]
+mod editing_studio_broll_modal_ui;
 #[path = "app/editing_studio_composition_ui.rs"]
 mod editing_studio_composition_ui;
 #[path = "app/editing_studio_creative_system_ui.rs"]
@@ -2082,6 +2084,39 @@ mod artifact_path_tests {
                 .map(|artifact| artifact.artifact_id.as_str())
                 .collect::<Vec<_>>(),
             ["active-compilation"]
+        );
+    }
+
+    #[test]
+    fn broll_artifact_results_are_isolated_by_project_and_tool() {
+        let artifact = |artifact_id: &str, project_id: &str, tool_id: &str| ArtifactRecord {
+            artifact_id: artifact_id.to_owned(),
+            project_id: project_id.to_owned(),
+            tool_id: tool_id.to_owned(),
+            kind: "report".to_owned(),
+            name: format!("{artifact_id}.json"),
+            mime_type: "application/json".to_owned(),
+            storage_ref: format!("C:/TrackContent/{artifact_id}.json"),
+            sha256: "a".repeat(64),
+            prompt: None,
+            metadata: json!({}),
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        };
+        let artifacts = [
+            artifact("active-broll", "project-active", "studio.broll-assemble"),
+            artifact("other-project", "project-other", "studio.broll-assemble"),
+            artifact("other-tool", "project-active", "motion"),
+        ];
+
+        let visible = project_tool_artifacts(&artifacts, "project-active", "studio.broll-assemble");
+
+        assert_eq!(
+            visible
+                .iter()
+                .map(|artifact| artifact.artifact_id.as_str())
+                .collect::<Vec<_>>(),
+            ["active-broll"]
         );
     }
 

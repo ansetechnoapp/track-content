@@ -1773,6 +1773,7 @@ fn composition_workspace_panel(
                     ui,
                     ctx,
                     &mut workspace.composition,
+                    &mut editor_ui.broll_assembly,
                     if expanded_timeline {
                         "studio-timeline-media-list"
                     } else {
@@ -3124,6 +3125,7 @@ pub(super) fn composition_assets_panel_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     editor: &mut CompositionEditorState,
+    broll_assembly_ui: &mut super::editing_studio_broll_modal_ui::BrollAssemblyUiState,
     list_id: &'static str,
     reference_layout: bool,
     opentoonz_action_requested: &mut Option<String>,
@@ -3156,9 +3158,54 @@ pub(super) fn composition_assets_panel_ui(
             );
             ui.add_space(8.0);
             composition_import_menu(ui, ctx, editor, false, opentoonz_action_requested);
+            let can_assemble_broll = editor.active.is_some() && !editor.read_only();
+            if ui
+                .add_enabled(
+                    can_assemble_broll,
+                    egui::Button::new("Habiller en B-roll")
+                        .small()
+                        .fill(egui::Color32::from_rgb(28, 55, 58))
+                        .stroke(egui::Stroke::new(1.0, ACCENT)),
+                )
+                .clicked()
+            {
+                super::editing_studio_broll_modal_ui::open_broll_assembly(
+                    broll_assembly_ui,
+                    editor,
+                    ctx,
+                );
+            }
         });
         ui.separator();
         ui.add_space(6.0);
+    }
+
+    if reference_layout {
+        ui.horizontal(|ui| {
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let can_assemble_broll = editor.active.is_some() && !editor.read_only();
+                    if ui
+                        .add_enabled(
+                            can_assemble_broll,
+                            egui::Button::new("Habiller en B-roll")
+                                .small()
+                                .fill(egui::Color32::from_rgb(28, 55, 58))
+                                .stroke(egui::Stroke::new(1.0, ACCENT)),
+                        )
+                        .clicked()
+                    {
+                        super::editing_studio_broll_modal_ui::open_broll_assembly(
+                            broll_assembly_ui,
+                            editor,
+                            ctx,
+                        );
+                    }
+                },
+            );
+        });
+        ui.add_space(4.0);
     }
 
     if reference_layout && list_id == "studio-composition-media-list" {

@@ -1,7 +1,8 @@
 //! Running-window state and command dispatch, separate from presentation.
 use super::app_state::{
     CanvasRendererLease, EditingStudioView, PendingCanvasRendererCommand,
-    PendingCanvasRendererCommandKind, PendingStudioPreview, ProposalPreviewRestore,
+    PendingBrollAssembly, PendingCanvasRendererCommandKind, PendingStudioPreview,
+    ProposalPreviewRestore,
 };
 use super::{BrowserSurface, RightPanelTab, Screen, TrackContentApp, WorkspaceTab, egui};
 use crate::agent_runtime::{
@@ -9,7 +10,11 @@ use crate::agent_runtime::{
     contract::{Command, Request},
     store::now_ms,
 };
-use crate::editing_studio::{StudioStore, apply_proposal_to, ensure_revision_current};
+use crate::editing_studio::{
+    BrollPacingStrategy, BrollPlanOptions, StudioStore,
+    apply_proposal_to, detect_voice_pause_ends, discover_broll_sources,
+    ensure_revision_current, prepare_broll_assembly,
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -400,6 +405,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn poll_agent_runtime(&mut self, ctx: &egui::Context) {
+        self.poll_pending_broll_assembly(ctx);
         let rect = ctx.content_rect();
         self.workspaces.panel.agents.viewport =
             [rect.width(), rect.height(), ctx.pixels_per_point()];
@@ -684,6 +690,60 @@ impl TrackContentApp {
             }
         }
         self.show_agent_runtime_shutdown_error(ctx);
+    }
+
+    fn poll_pending_broll_assembly(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.workspaces.pending_broll_assembly.as_ref() else {
+            return;
+        };
+        if Instant::now() >= pending.deadline {
+            if let Some(pending) = self.workspaces.pending_broll_assembly.take() {
+                self.workspaces.panel.agents.queue_completion(
+                    pending.request,
+                    Err("L’assemblage B-roll a dépassé son délai; aucun changement de Composition n’a été appliqué.".into()),
+                );
+            }
+            ctx.request_repaint();
+            return;
+        }
+        let received = match pending.receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(
+                "Le worker d’assemblage B-roll s’est arrêté sans résultat.".into(),
+            )),
+        };
+        let Some(received) = received else {
+            ctx.request_repaint_after(Duration::from_millis(120));
+            return;
+        };
+        let Some(pending) = self.workspaces.pending_broll_assembly.take() else {
+            return;
+        };
+        let outcome = received.and_then(|prepared| {
+            let editor = &mut self.workspaces.editing_studio.composition;
+            if self.shell.project_id != prepared.project_id
+                || self.workspaces.editing_studio.project_id != prepared.project_id
+                || editor
+                    .active
+                    .as_ref()
+                    .is_none_or(|composition| {
+                        composition.composition_id != prepared.composition_id
+                            || composition.project_id != prepared.project_id
+                    })
+            {
+                prepared.discard_uncommitted_copies();
+                return Err("Le projet ou la Composition active a changé; l’assemblage B-roll est annulé.".into());
+            }
+            editor
+                .apply_broll_assembly(prepared, pending.scaling_mode)
+                .map(|receipt| json!(receipt))
+        });
+        self.workspaces
+            .panel
+            .agents
+            .queue_completion(pending.request, outcome);
+        ctx.request_repaint();
     }
 
     fn show_agent_runtime_shutdown_error(&mut self, ctx: &egui::Context) {
@@ -1480,6 +1540,135 @@ impl TrackContentApp {
                     self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
                 }
                 ctx.request_repaint();
+                return Ok(None);
+            }
+            Command::StudioAssembleBroll {
+                project_id,
+                composition_id,
+                target_track_id,
+                source_media_paths,
+                start_us,
+                duration_us,
+                strategy,
+                scaling_mode,
+                under_supply,
+            } => {
+                if self.workspaces.pending_broll_assembly.is_some() {
+                    return Err("Un assemblage B-roll Agent est déjà en cours.".into());
+                }
+                if self.shell.project_id != *project_id
+                    || self.workspaces.editing_studio.project_id != *project_id
+                {
+                    return Err("Ouvre d’abord le projet exact dans le Studio avant d’assembler ses B-rolls.".into());
+                }
+                let editor = &mut self.workspaces.editing_studio.composition;
+                if editor
+                    .active
+                    .as_ref()
+                    .is_none_or(|composition| composition.composition_id != *composition_id)
+                    && !editor.select_composition(composition_id)
+                {
+                    return Err("Composition indisponible ou modifications locales en cours; attends son chargement puis réessaie.".into());
+                }
+                let composition = editor
+                    .active
+                    .as_ref()
+                    .filter(|composition| {
+                        composition.composition_id == *composition_id
+                            && composition.project_id == *project_id
+                    })
+                    .cloned()
+                    .ok_or("La Composition exacte n’est pas encore chargée.")?;
+                let edit_revision = editor.edit_revision();
+                let start_us = if *start_us < 0 {
+                    editor.playhead_us
+                } else {
+                    *start_us
+                };
+                let fill_selection = editor.work_area.as_ref().and_then(|area| area.bounds());
+                let options = BrollPlanOptions {
+                    target_track_id: target_track_id.clone(),
+                    start_us,
+                    duration_us: *duration_us,
+                    strategy: strategy.clone(),
+                    under_supply: *under_supply,
+                    fill_selection,
+                };
+                let source_paths = source_media_paths
+                    .iter()
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>();
+                let worker_project_id = project_id.clone();
+                let worker_composition = composition.clone();
+                let worker_options = options.clone();
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let worker_ctx = ctx.clone();
+                let worker = std::thread::Builder::new()
+                    .name("studio-agent-broll-assembly".into())
+                    .spawn(move || {
+                        let result = (|| {
+                            let (sources, mut warnings) = discover_broll_sources(
+                                &worker_project_id,
+                                &worker_composition,
+                                &source_paths,
+                            )?;
+                            let range = if worker_options.strategy
+                                == BrollPacingStrategy::FillSelection
+                            {
+                                worker_options.fill_selection
+                            } else {
+                                Some((
+                                    worker_options.start_us,
+                                    worker_options.start_us.saturating_add(worker_options.duration_us),
+                                ))
+                            };
+                            let pause_ends = if matches!(
+                                &worker_options.strategy,
+                                BrollPacingStrategy::VoiceSync
+                            ) {
+                                if let Some((start, end)) = range {
+                                    match detect_voice_pause_ends(&worker_composition, start, end) {
+                                        Ok(pauses) => pauses,
+                                        Err(error) => {
+                                            warnings.push(format!("Analyse voix indisponible : {error}"));
+                                            Vec::new()
+                                        }
+                                    }
+                                } else {
+                                    Vec::new()
+                                }
+                            } else {
+                                Vec::new()
+                            };
+                            prepare_broll_assembly(
+                                &worker_project_id,
+                                &worker_composition,
+                                edit_revision,
+                                sources,
+                                worker_options,
+                                &pause_ends,
+                                warnings,
+                            )
+                        })();
+                        match sender.send(result) {
+                            Ok(()) => {}
+                            Err(std::sync::mpsc::SendError(Ok(prepared))) => {
+                                prepared.discard_uncommitted_copies();
+                            }
+                            Err(std::sync::mpsc::SendError(Err(_))) => {}
+                        }
+                        worker_ctx.request_repaint();
+                    })
+                    .map_err(|error| format!("Impossible de démarrer l’assemblage B-roll : {error}"))?;
+                let _ = worker;
+                self.workspaces.pending_broll_assembly = Some(PendingBrollAssembly {
+                    request: request.clone(),
+                    deadline: Instant::now()
+                        + Duration::from_millis(remaining_timeout_ms.max(0) as u64),
+                    receiver,
+                    scaling_mode: *scaling_mode,
+                });
+                ctx.request_repaint_after(Duration::from_millis(120));
                 return Ok(None);
             }
             Command::StudioTimeline {

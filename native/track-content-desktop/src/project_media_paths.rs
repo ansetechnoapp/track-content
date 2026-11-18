@@ -100,6 +100,45 @@ impl ProjectMediaPaths {
         ensure_directory_path(&self.root, std::iter::once(self.folder_id.as_str()).chain(category.components().iter().copied()))
     }
 
+    /// Returns an existing canonical category folder without creating it.
+    /// A missing folder is a normal empty-library state; links and non-directory
+    /// path components remain errors.
+    pub(crate) fn existing_category_directory(
+        &self,
+        category: ProjectMediaCategory,
+    ) -> Result<Option<PathBuf>, String> {
+        let root = canonical_root(&self.root, false)?;
+        let components = std::iter::once(self.folder_id.as_str())
+            .chain(category.components().iter().copied());
+        let mut current = root.clone();
+        for component in components {
+            current.push(component);
+            let metadata = match fs::symlink_metadata(&current) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => {
+                    return Err(format!(
+                        "Impossible de lire le dossier média {} : {error}",
+                        current.display()
+                    ));
+                }
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(format!(
+                    "Le chemin de catégorie média doit rester un dossier ordinaire : {}",
+                    current.display()
+                ));
+            }
+        }
+        let canonical = current
+            .canonicalize()
+            .map_err(|error| format!("Dossier de catégorie média illisible : {error}"))?;
+        if !canonical.starts_with(&root) {
+            return Err("Le dossier de catégorie média sort du hub partagé.".to_owned());
+        }
+        Ok(Some(canonical))
+    }
+
     pub(crate) fn ensure_staging_directory(
         &self,
         category: ProjectMediaCategory,

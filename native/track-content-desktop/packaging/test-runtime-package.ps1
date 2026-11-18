@@ -840,8 +840,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
     $entrypointAuditText = & $node $entrypointAuditPath --verify $installRoot
     $entrypointAuditExitCode = $LASTEXITCODE
     $entrypointAudit = ($entrypointAuditText -join "`n") | ConvertFrom-Json
-    # These three disabled legacy CapCut writes stay registered and audited,
-    # but the Desktop script list filters them until they bind to the selected draft.
+    # These disabled legacy CapCut writes stay registered and audited while their draft is unbound.
     $hiddenUnboundCapCutScriptCount = 4
     if ($entrypointAuditExitCode -ne 0 -or $entrypointAudit.schemaVersion -ne 1 -or
         ($entrypointAudit.registeredScripts - $scriptIds.Count) -ne $hiddenUnboundCapCutScriptCount -or
@@ -849,17 +848,12 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         $entrypointAudit.failures.Count -ne 0) {
         throw 'Agent script entrypoint audit failed.'
     }
-    foreach ($relative in @('tools/project-dossier-manager.mjs', 'tools/project-dossier-desktop-runner.mjs', 'tools/capcut-comparison-service.mjs', 'tools/capcut-comparison-native-runner.mjs')) {
+    foreach ($relative in @('tools/project-dossier-manager.mjs', 'tools/project-dossier-desktop-runner.mjs', 'tools/capcut-comparison-service.mjs', 'tools/capcut-comparison-native-runner.mjs', 'tools/capcut-compilation-service.mjs', 'tools/capcut-compilation-native-runner.mjs', 'tools/studio-broll-assemble.mjs')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le parcours de création locale Dossiers est absent du paquet installé : $relative"
         }
     }
 
-    foreach ($relative in @('tools/capcut-compilation-service.mjs', 'tools/capcut-compilation-native-runner.mjs')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
-            throw "Le parcours Compilation CapCut est absent du paquet installé : $relative"
-        }
-    }
     $compilationToolText = & $launcher tool compilation
     if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Compilation du binaire installé a échoué.' }
     $compilationTool = ($compilationToolText -join "`n") | ConvertFrom-Json
@@ -873,6 +867,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         $compilationStatus -notmatch 'actions de consultation/copie/export partagées') {
         throw 'Le catalogue Compilation installé doit publier ses commandes enregistrées et la portée des résultats par projectId.'
     }
+
     foreach ($relative in @('tools/capcut-caption-conversion-service.mjs', 'tools/capcut-caption-native-runner.mjs')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le parcours de conversion des légendes CapCut est absent du paquet installé : $relative"
@@ -1196,6 +1191,15 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         throw "Le runner Compilation chargé depuis le paquet installé a échoué (code $compilationExitCode) : $($compilationOutput -join ' ')"
     }
 
+    $brollTest = Join-Path $installRoot 'tests/studio-broll-assemble.test.mjs'
+    $brollOutput = & $node --disable-warning=ExperimentalWarning --test $brollTest 2>&1
+    $brollExitCode = $LASTEXITCODE
+    $brollOutputText = $brollOutput -join "`n"
+    if ($brollExitCode -ne 0 -or $brollOutputText -notmatch '# pass 4' -or
+        $brollOutputText -match '# skipped [1-9]') {
+        throw "Le runner B-roll Studio chargé depuis le paquet installé a échoué (code $brollExitCode) : $($brollOutput -join ' ')"
+    }
+
     $captionTest = Join-Path $installRoot 'tests/capcut-caption-native-runner.test.mjs'
     $captionOutput = & $node --disable-warning=ExperimentalWarning --test $captionTest 2>&1
     $captionExitCode = $LASTEXITCODE
@@ -1345,7 +1349,7 @@ globalThis.fetch = async (input) => {
     if ($LASTEXITCODE -ne 0) { throw 'Le script de désinstallation inclus dans le ZIP a échoué.' }
     if (Test-Path -LiteralPath $installRoot) { throw 'La désinstallation temporaire a laissé les fichiers applicatifs.' }
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'La désinstallation a supprimé les données Desktop temporaires.' }
-    Write-Output "Paquet natif vérifié hors dépôt : USERPROFILE/stockage Desktop installateur sous tempRoot, installation par utilisateur, démarrages GUI avec override et fallback USERPROFILE temporaire, base locale, CLI 18/0, $($scriptIds.Count) scripts exposés sur $($entrypointAudit.registeredScripts) enregistrés (4 écritures CapCut non liées masquées), $($entrypointAudit.verifiedFiles) points d’entrée hachés, aperçus D1/navigateur et import D1 appliqué/rejoué sur fixture avec base Desktop isolée, recherche médias et précontrôle Texte dynamique HyperFrames/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, refus du runner Dossiers direct sous project/ sans mutation sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, précontrôle HyperFrames prêt et données conservées après désinstallation."
+    Write-Output "Paquet natif vérifié hors dépôt : USERPROFILE/stockage Desktop installateur sous tempRoot, installation par utilisateur, démarrages GUI avec override et fallback USERPROFILE temporaire, base locale, CLI 18/0, $($scriptIds.Count) scripts exposés sur $($entrypointAudit.registeredScripts) enregistrés (4 écritures CapCut non liées masquées), $($entrypointAudit.verifiedFiles) points d’entrée hachés, aperçus D1/navigateur et import D1 appliqué/rejoué sur fixture avec base Desktop isolée, recherche médias et précontrôle Texte dynamique HyperFrames/FFmpeg/Chromium, synchronisation vocale, Compilation CapCut, assemblage B-roll Studio et conversion des légendes CapCut allowlistées, refus du runner Dossiers direct sous project/ sans mutation sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation, B-roll Studio et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, précontrôle HyperFrames prêt et données conservées après désinstallation."
     $testCompleted = $true
 } catch {
     Write-Output "Échec du test du paquet : $($_.Exception.Message)"

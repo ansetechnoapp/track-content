@@ -3,6 +3,7 @@
 mod animation;
 mod audio_results;
 mod audio_skills;
+mod broll_assembler;
 mod composition;
 mod composition_store;
 mod creative_system;
@@ -49,6 +50,14 @@ pub use animation::{
     AnimationProperty, CompositionKeyframe, KeyframeInterpolation, evaluate_property, frame_to_us,
     max_keyframe_frame, prune_keyframes_for_clip, us_to_frame,
 };
+pub use broll_assembler::{
+    BrollAssemblyReceipt, BrollPacingStrategy, BrollPlan, BrollPlanOptions, BrollSource,
+    BrollUnderSupply,
+    PreparedBrollAssembly, VideoScalingMode, build_broll_plan, discover_broll_sources,
+    prepare_broll_assembly,
+};
+#[allow(unused_imports)]
+pub use broll_assembler::BrollPlannedClip;
 #[allow(unused_imports)]
 pub use audio_results::{
     ProjectAudioResult, ProjectAudioReviewDecision, load_project_audio_results,
@@ -169,6 +178,7 @@ pub use tts_catalog::{
 pub use video_capture::{VideoCaptureFrame, VideoCaptureMode, VideoCaptureState};
 pub(crate) use video_montage_skills::video_montage_skills_catalog;
 pub use workspace::TimelineDragMode;
+pub(crate) use workspace::detect_voice_pause_ends;
 pub use workspace::{
     AppliedProposal, CompositionEditorState, CompositionPreviewAsset, CompositionSpeechJobState,
     CorrectionReview, DesignAnchorTool, ReviewFilter, TimelineShareContext, TimelineShareSnapshot,

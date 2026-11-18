@@ -14,6 +14,7 @@ const PROJECT_CONTEXT_POLICY = Object.freeze({
   studio_timeline: 'explicit-project',
   studio_preview: 'explicit-project',
   studio_proposal_preview: 'explicit-project',
+  studio_assemble_broll: 'explicit-project',
   canvas_renderer_acquire: 'explicit-project',
   canvas_renderer_authorize: 'explicit-project',
   canvas_renderer_quarantine: 'explicit-project',
@@ -196,13 +197,13 @@ export async function readJson(file) {
 
 export function defaultAgentCommandTimeoutMs(input) {
   const action = input?.command?.action;
-  return ['studio_preview', 'studio_proposal_preview'].includes(action) ? 180_000 : 15_000;
+  return ['studio_preview', 'studio_proposal_preview', 'studio_assemble_broll'].includes(action) ? 180_000 : 15_000;
 }
 
 export async function submit(executable, input, options = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Une demande JSON objet est requise.');
   const timeoutMs = Number(options.timeoutMs ?? defaultAgentCommandTimeoutMs(input));
-  const maxTimeoutMs = ['studio_preview', 'studio_proposal_preview'].includes(input.command?.action) ? 180_000 : 60_000;
+  const maxTimeoutMs = ['studio_preview', 'studio_proposal_preview', 'studio_assemble_broll'].includes(input.command?.action) ? 180_000 : 60_000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > maxTimeoutMs) {
     throw new Error(`timeoutMs doit être compris entre 1000 et ${maxTimeoutMs}.`);
   }
