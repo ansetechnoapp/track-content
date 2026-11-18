@@ -744,7 +744,7 @@ mod tests {
     use super::{bundled_manifests, find_manifest};
 
     #[test]
-    fn quiz_catalog_bundles_one_vertical_reference_template() {
+    fn quiz_catalog_bundles_one_vertical_reference_template_for_both_canvas_ratios() {
         let manifests = bundled_manifests().unwrap();
         let quiz_ids = manifests
             .iter()
@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(quiz_ids, ["quiz-scanner-dynamic"]);
 
         let scanner = find_manifest("quiz-scanner-dynamic").unwrap();
-        assert_eq!(scanner.supported_aspect_ratios, ["9:16"]);
+        assert_eq!(scanner.supported_aspect_ratios, ["9:16", "16:9"]);
         assert_eq!(scanner.duration_seconds_default, 9);
         assert_eq!(scanner.duration_seconds_range, [5, 15]);
     }

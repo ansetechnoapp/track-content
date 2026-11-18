@@ -221,6 +221,7 @@
       revision: Number(source.revision || 0),
       updatedAtMs: Number(first(source, "updatedAtMs", "updated_at_ms", 0)),
       editRevision: Number(first(source, "editRevision", "edit_revision", 0)),
+      nativeOverlaysRenderedNatively: first(source, "nativeOverlaysRenderedNatively", "native_overlays_rendered_natively", false) === true,
       durationUs: Number(first(source, "durationUs", "duration_us", 0)),
       fpsNum: Number(first(source, "fpsNum", "fps_num", 30)),
       fpsDen: Number(first(source, "fpsDen", "fps_den", 1)),
@@ -275,7 +276,12 @@
         durationUs: Number(first(clip, "durationUs", "duration_us", 0)),
         ...trackState(clip),
         draft: first(clip, "draft", "draft", {}),
-        subject: first(clip, "subject", "subject", "DRAPEAUX D’AFRIQUE"),
+        subject: first(
+          clip,
+          "subject",
+          "subject",
+          first(first(clip, "draft", "draft", {}), "title", "title", "QUIZ"),
+        ),
         backgroundColor: first(clip, "backgroundColor", "background_color", "#0b2030"),
         accentColor: first(clip, "accentColor", "accent_color", "#65e6cf"),
         secondaryColor: first(clip, "secondaryColor", "secondary_color", "#ffd166"),
@@ -895,7 +901,7 @@
       graphic.roundRect(x, y, width, height, radius).stroke({ color: stroke, width: strokeWidth });
     }
 
-    function buildQuizRuntime(clip, backgroundLayer = false) {
+    function buildQuizRuntime(clip) {
       const layout = resolveQuizLayout(1080, 1920);
       const landscape = layout.orientation === "landscape";
       const draft = clip.draft || {};
@@ -907,9 +913,8 @@
       const scale = layout.scale;
       const sx = layout.mapX;
       const sy = layout.mapY;
-      const fitMode = backgroundLayer ? "cover"
-        : composition.canvasBackgroundModes[clip.id] === "blur" ? "contain"
-          : composition.videoFitModes[clip.id] || composition.visualFitModes[clip.id] || "contain";
+      const fitMode = composition.canvasBackgroundModes[clip.id] === "blur" ? "contain"
+        : composition.videoFitModes[clip.id] || composition.visualFitModes[clip.id] || "contain";
       const fitScale = (fitMode === "cover" ? Math.max : Math.min)(
         composition.width / 1080,
         composition.height / 1920,
@@ -918,14 +923,7 @@
       root.pivot.set(540, 960);
       root.position.set(composition.width / 2, composition.height / 2);
       root.scale.set(fitScale);
-      root.zIndex = trackLayerZ(clip.trackIndex, backgroundLayer ? 0 : 3);
-      if (backgroundLayer) {
-        root.alpha = 0.6;
-        root.filters = [
-          new PIXI.BlurFilter({ strength: 20, quality: 2, kernelSize: 5 }),
-          (() => { const filter = new PIXI.ColorMatrixFilter(); filter.brightness(0.7, false); return filter; })(),
-        ];
-      }
+      root.zIndex = trackLayerZ(clip.trackIndex, 3);
       stage.addChild(root);
       const background = new PIXI.Graphics();
       background.rect(0, 0, 1080, 1920).fill(clip.backgroundColor);
@@ -970,7 +968,7 @@
 
       const question = new PIXI.Container();
       root.addChild(question);
-      quizText(question, clip.subject || "DRAPEAUX D’AFRIQUE", sx(76), sy(150), 18 * scale, clip.accentColor, { weight: 900, letterSpacing: 1.8 * scale });
+      quizText(question, clip.subject || "QUIZ", sx(76), sy(150), 18 * scale, clip.accentColor, { weight: 900, letterSpacing: 1.8 * scale });
       quizText(question, draft.question || "Quel pays correspond à ce drapeau ?", sx(76), sy(184), 61 * scale, "#f7fbff", {
         weight: 900,
         maxWidth: 928 * scale,
@@ -989,7 +987,10 @@
       flagContent.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth, clueHeight).fill("#f7f7f2"));
       const proceduralFlag = new PIXI.Container();
       flagContent.addChild(proceduralFlag);
-      const flagPattern = String(draft.countryId ?? draft.country_id ?? "ghana").toLowerCase();
+      const requestedFlagPattern = String(draft.countryId ?? draft.country_id ?? "ghana").toLowerCase();
+      const flagPattern = ["ghana", "senegal", "nigeria"].includes(requestedFlagPattern)
+        ? requestedFlagPattern
+        : "none";
       if (flagPattern === "ghana") {
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth, clueHeight / 3).fill("#d64a51"));
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY + clueHeight / 3, clueWidth, clueHeight / 3).fill("#f3c84b"));
@@ -998,12 +999,12 @@
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth / 3, clueHeight).fill("#158447"));
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth / 3, clueY, clueWidth / 3, clueHeight).fill("#f4d83d"));
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth * 2 / 3, clueY, clueWidth / 3, clueHeight).fill("#d9474f"));
-      } else {
+      } else if (flagPattern === "nigeria") {
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX, clueY, clueWidth / 3, clueHeight).fill("#16834b"));
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth / 3, clueY, clueWidth / 3, clueHeight).fill("#f7f7ef"));
         proceduralFlag.addChild(new PIXI.Graphics().rect(clueX + clueWidth * 2 / 3, clueY, clueWidth / 3, clueHeight).fill("#16834b"));
       }
-      if (flagPattern !== "nigeria") {
+      if (flagPattern === "ghana" || flagPattern === "senegal") {
         const star = new PIXI.Graphics();
         const centerX = clueX + clueWidth / 2, centerY = clueY + clueHeight / 2;
         const outer = 54 * scale, inner = outer * 0.42, points = [];
@@ -1101,7 +1102,7 @@
       const ctaLabel = quizText(cta, clip.ctaText || "Tu avais bon ? Commente A, B ou C", sx(450), landscape ? ctaY - 23 * scale : sy(1790), 20 * scale, "#9ab0c4", { weight: 850, maxWidth: 560 * scale });
 
       const runtime = {
-        clip, root, timing, backgroundLayer, fitScale, variant: String(draft.templateId ?? draft.template_id ?? "").includes("scanner")
+        clip, root, timing, fitScale, variant: String(draft.templateId ?? draft.template_id ?? "").includes("scanner")
           ? "scanner-reveal"
           : String(draft.templateId ?? draft.template_id ?? "").includes("scoreboard") ? "score-punch" : "mosaic-pop",
         header, question, clue, revealOutline, instruction, choiceCards, timer, timerFill, countdown,
@@ -1146,7 +1147,8 @@
 
     async function updateQuizClues(timeUs) {
       const currentComposition = composition;
-      const active = quizRuntimes.filter((runtime) => runtime.clip.visible !== false
+      const active = quizRuntimes.filter((runtime) => !runtime.backgroundLayer
+        && runtime.clip.visible !== false
         && timeUs >= runtime.clip.startUs
         && timeUs < runtime.clip.startUs + runtime.clip.durationUs
         && runtime.clip.clueUrl);
@@ -1156,22 +1158,95 @@
 
     function clearQuizRuntimes() {
       for (const runtime of quizRuntimes) {
-        for (const filter of runtime.root.filters || []) filter.destroy?.();
+        for (const object of [runtime.root, runtime.sprite]) {
+          for (const filter of object?.filters || []) filter.destroy?.();
+        }
         stage.removeChild(runtime.root);
         runtime.root.destroy({ children: true });
       }
       quizRuntimes = [];
     }
 
+    function buildQuizBackgroundRuntime(clip) {
+      const root = new PIXI.Container();
+      root.zIndex = trackLayerZ(clip.trackIndex, 0);
+      root.eventMode = "none";
+      const fallback = new PIXI.Graphics()
+        .rect(0, 0, composition.width, composition.height)
+        .fill(clip.backgroundColor || "#0b2030");
+      root.addChild(fallback);
+      const sprite = new PIXI.Sprite();
+      sprite.anchor.set(0.5);
+      sprite.alpha = 0.6;
+      sprite.visible = false;
+      sprite.filters = [
+        new PIXI.BlurFilter({ strength: 20, quality: 2, kernelSize: 5 }),
+        (() => { const filter = new PIXI.ColorMatrixFilter(); filter.brightness(0.7, false); return filter; })(),
+      ];
+      root.addChild(sprite);
+      stage.addChild(root);
+      return { clip, root, fallback, sprite, sourceTexture: null, backgroundLayer: true };
+    }
+
+    function updateQuizBackgrounds(timeUs) {
+      for (const runtime of quizRuntimes) {
+        if (!runtime.backgroundLayer) continue;
+        const { clip, root, fallback, sprite } = runtime;
+        const visible = clip.visible !== false
+          && timeUs >= clip.startUs && timeUs < clip.startUs + clip.durationUs;
+        root.visible = visible;
+        if (!visible) continue;
+        root.alpha = evaluateProperty(composition, clip, "opacity", timeUs, 1) * 0.6;
+        root.position.set(
+          composition.width / 2 + evaluateProperty(composition, clip, "position_x", timeUs, 0),
+          composition.height / 2 + evaluateProperty(composition, clip, "position_y", timeUs, 0),
+        );
+        root.scale.set(
+          evaluateProperty(composition, clip, "scale_x", timeUs, 1),
+          evaluateProperty(composition, clip, "scale_y", timeUs, 1),
+        );
+        root.rotation = evaluateProperty(composition, clip, "rotation_degrees", timeUs, 0) * Math.PI / 180;
+        const sourceClips = [
+          ...composition.videoClips.map((item) => ({ ...item, sourceKind: "video" })),
+          ...composition.imageClips.map((item) => ({ ...item, sourceKind: "image" })),
+        ].filter((item) => item.visible !== false
+          && item.trackIndex < clip.trackIndex
+          && timeUs >= item.startUs
+          && timeUs < item.startUs + item.durationUs)
+          .sort((left, right) => right.trackIndex - left.trackIndex || right.startUs - left.startUs);
+        let texture = null;
+        for (const source of sourceClips) {
+          texture = source.sourceKind === "video"
+            ? videoRuntimes.get(source.id)?.texture || null
+            : imageSprites.get(source.id)?.sprite?.texture || null;
+          if (texture && !texture.destroyed && texture.width > 0 && texture.height > 0) break;
+          texture = null;
+        }
+        runtime.sourceTexture = texture;
+        if (!texture) {
+          fallback.visible = true;
+          sprite.visible = false;
+          continue;
+        }
+        fallback.visible = false;
+        sprite.texture = texture;
+        const scale = Math.max(composition.width / texture.width, composition.height / texture.height);
+        sprite.width = texture.width * scale;
+        sprite.height = texture.height * scale;
+        sprite.position.set(composition.width / 2, composition.height / 2);
+        sprite.visible = true;
+      }
+    }
+
     function updateQuizzes(timeUs) {
       for (const runtime of quizRuntimes) {
-        const { clip, root, timing, scale, fitScale, backgroundLayer } = runtime;
+        if (runtime.backgroundLayer) continue;
+        const { clip, root, timing, scale, fitScale } = runtime;
         const localUs = timeUs - clip.startUs;
         const visible = clip.visible !== false && localUs >= 0 && localUs < clip.durationUs;
         root.visible = visible;
         if (!visible) continue;
         applyAnimatedTransform(root, clip, timeUs, composition.width / 2, composition.height / 2, fitScale, fitScale);
-        if (backgroundLayer) root.alpha *= 0.6;
         const frame = Math.max(0, Math.min(timing.frameCount - 1, Math.round(Math.max(0, localUs / 1_000_000) * timing.fps)));
         const time = frame / timing.fps;
         const clamp = (value, minimum = 0, maximum = 1) => Math.min(maximum, Math.max(minimum, value));
@@ -1780,10 +1855,14 @@
       else if (offsetX !== 0 || offsetY !== 0) throw new Error("Le stage PixiJS ne peut pas centrer la prévisualisation.");
       clearText();
       clearQuizRuntimes();
-      textSprites = composition.textClips.map(buildTextRuntime);
-      quizRuntimes = composition.quizClips.flatMap((clip) => composition.canvasBackgroundModes[clip.id] === "blur"
-        ? [buildQuizRuntime(clip, true), buildQuizRuntime(clip)]
-        : [buildQuizRuntime(clip)]).filter(Boolean);
+      textSprites = composition.nativeOverlaysRenderedNatively
+        ? []
+        : composition.textClips.map(buildTextRuntime);
+      quizRuntimes = composition.nativeOverlaysRenderedNatively
+        ? []
+        : composition.quizClips.flatMap((clip) => composition.canvasBackgroundModes[clip.id] === "blur"
+          ? [buildQuizBackgroundRuntime(clip), buildQuizRuntime(clip)]
+          : [buildQuizRuntime(clip)]).filter(Boolean);
     }
 
     async function loadVideo(clip) {
@@ -1920,6 +1999,7 @@
           runtime.texture.source.update();
         }
       }
+      updateQuizBackgrounds(timeUs);
       updateCanvasColorBackgrounds(timeUs);
       stage.sortChildren();
       creativeMotion?.update(timeUs);
@@ -2058,6 +2138,7 @@
       await updateImages(lastTimeUs);
       await updateQuizClues(lastTimeUs);
       for (const { clip, runtime } of loaded) updateVideoTransform(runtime, clip, lastTimeUs);
+      updateQuizBackgrounds(lastTimeUs);
       updateText(lastTimeUs);
       updateQuizzes(lastTimeUs);
       updateCanvasColorBackgrounds(lastTimeUs);

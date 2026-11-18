@@ -237,6 +237,267 @@ impl CompositionEditorState {
         true
     }
 
+    pub fn restore_quiz_template_as_single_clip(&mut self, instance_id: &str) -> bool {
+        if self.read_only() {
+            self.reject_read_only_edit();
+            return false;
+        }
+        let Some(mut candidate) = self.active.clone() else {
+            return false;
+        };
+        let Some(instance) = candidate
+            .template_instances
+            .iter()
+            .find(|instance| {
+                instance.instance_id == instance_id
+                    && instance.category == "quiz"
+                    && instance.template_id == "quiz-scanner-dynamic"
+            })
+            .cloned()
+        else {
+            self.error = Some("Cette ancienne instance Quiz ne peut pas être restaurée comme clip unique.".into());
+            return false;
+        };
+        if !crate::editing_studio::CompositionAspectRatio::supports_quiz_layout(
+            candidate.width,
+            candidate.height,
+        ) {
+            self.error = Some("La composition doit être au format exact 9:16 ou 16:9 pour restaurer le Quiz.".into());
+            return false;
+        }
+
+        let parameter_text = |key: &str| {
+            instance
+                .parameters
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let Some(question) = parameter_text("question")
+            .filter(|question| !question.trim().is_empty())
+        else {
+            self.error = Some("La question de l’ancienne instance Quiz est absente; ses calques ont été conservés.".into());
+            return false;
+        };
+        let Some(options) = instance
+            .parameters
+            .get("options")
+            .and_then(serde_json::Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|values| values.len() == 3)
+        else {
+            self.error = Some("Les trois choix de l’ancienne instance Quiz ne sont pas récupérables; ses calques ont été conservés.".into());
+            return false;
+        };
+        let Some(correct_index) = instance
+            .parameters
+            .get("correctIndex")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|index| *index < options.len())
+        else {
+            self.error = Some("La bonne réponse de l’ancienne instance Quiz est invalide; ses calques ont été conservés.".into());
+            return false;
+        };
+        let duration_seconds = instance
+            .parameters
+            .get("durationSeconds")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|seconds| u32::try_from(seconds).ok())
+            .unwrap_or_else(|| (instance.duration_us / 1_000_000) as u32);
+        if !(crate::quiz_video::MIN_DURATION_SECONDS..=crate::quiz_video::MAX_DURATION_SECONDS)
+            .contains(&duration_seconds)
+            || instance.duration_us != i64::from(duration_seconds) * 1_000_000
+        {
+            self.error = Some("La durée de l’ancienne instance Quiz ne correspond pas à une durée native prise en charge; ses calques ont été conservés.".into());
+            return false;
+        }
+
+        let country_id = legacy_quiz_flag_country(parameter_text("clueFlag").as_deref());
+        let mut draft = crate::quiz_video::Draft::for_country(country_id);
+        draft.set_template("africa-flags-scanner");
+        draft.title = parameter_text("subject").unwrap_or(draft.title);
+        draft.question = question;
+        draft.options = options;
+        draft.correct_index = correct_index;
+        draft.explanation = parameter_text("explanation").unwrap_or(draft.explanation);
+        draft.duration_seconds = duration_seconds;
+        draft.touch();
+
+        let clue_asset_id = match instance.parameters.get("clueImage") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(asset_id)) => {
+                if !candidate.assets.iter().any(|asset| {
+                    asset.asset_id == *asset_id
+                        && asset.kind == crate::editing_studio::CompositionAssetKind::Image
+                }) {
+                    self.error = Some("L’image indice de l’ancienne instance Quiz est introuvable; ses calques ont été conservés.".into());
+                    return false;
+                }
+                Some(asset_id.clone())
+            }
+            Some(_) => {
+                self.error = Some("La référence à l’image indice de l’ancienne instance Quiz est invalide; ses calques ont été conservés.".into());
+                return false;
+            }
+        };
+
+        let mut quiz = crate::editing_studio::QuizClip::from_draft(
+            uuid::Uuid::new_v4().to_string(),
+            String::new(),
+            instance.start_us,
+            draft,
+        );
+        quiz.background_color = parameter_text("backgroundColor")
+            .unwrap_or_else(|| "#0b2030".into());
+        quiz.accent_color = parameter_text("accentColor").unwrap_or_else(|| "#65e6cf".into());
+        quiz.secondary_color = parameter_text("secondaryColor")
+            .unwrap_or_else(|| "#ffd166".into());
+        quiz.cta_text = parameter_text("ctaText")
+            .unwrap_or_else(|| "Tu avais bon ? Commente A, B ou C".into());
+        quiz.clue_asset_id = clue_asset_id;
+        quiz.customized = true;
+
+        let removed_ids = instance
+            .member_clip_ids
+            .iter()
+            .cloned()
+            .collect::<HashSet<_>>();
+        if removed_ids.is_empty() {
+            self.error = Some("L’ancienne instance Quiz ne contient aucun calque récupérable.".into());
+            return false;
+        }
+        let other_template_track_ids = candidate
+            .template_instances
+            .iter()
+            .filter(|other| other.instance_id != instance_id)
+            .flat_map(|other| other.track_ids.values().cloned())
+            .collect::<HashSet<_>>();
+        let instance_track_ids = instance
+            .track_ids
+            .values()
+            .cloned()
+            .collect::<HashSet<_>>();
+
+        candidate.video_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate.image_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate.text_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate.audio_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate.quiz_clips.retain(|clip| !removed_ids.contains(&clip.clip_id));
+        candidate.keyframes.retain(|keyframe| !removed_ids.contains(&keyframe.clip_id));
+        candidate.video_playback_rates.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate.video_fit_modes.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate.visual_fit_modes.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate.canvas_background_modes.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate.canvas_background_colors.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate.source_audio_muted_clip_ids.retain(|clip_id| !removed_ids.contains(clip_id));
+        candidate.clip_visual_variations.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate.clip_effects.retain(|clip_id, _| !removed_ids.contains(clip_id));
+        candidate.prune_text_audio_for_deleted_clips(&instance.member_clip_ids);
+
+        for sequence in &mut candidate.sequences {
+            let mut replaced = false;
+            let mut clip_ids = Vec::with_capacity(sequence.clip_ids.len());
+            for clip_id in &sequence.clip_ids {
+                if removed_ids.contains(clip_id) {
+                    if !replaced {
+                        clip_ids.push(quiz.clip_id.clone());
+                        replaced = true;
+                    }
+                } else {
+                    clip_ids.push(clip_id.clone());
+                }
+            }
+            sequence.clip_ids = clip_ids;
+        }
+        candidate.sequences.retain(|sequence| !sequence.clip_ids.is_empty());
+        for group in &mut candidate.linked_clip_groups {
+            let mut replaced = false;
+            let mut clip_ids = Vec::with_capacity(group.len());
+            for clip_id in group.iter() {
+                if removed_ids.contains(clip_id) {
+                    if !replaced {
+                        clip_ids.push(quiz.clip_id.clone());
+                        replaced = true;
+                    }
+                } else {
+                    clip_ids.push(clip_id.clone());
+                }
+            }
+            *group = clip_ids;
+        }
+        candidate.normalize_linked_clip_groups();
+        candidate
+            .template_instances
+            .retain(|other| other.instance_id != instance_id);
+
+        let mut used_track_ids = candidate
+            .video_clips
+            .iter()
+            .map(|clip| clip.track_id.clone())
+            .chain(candidate.image_clips.iter().map(|clip| clip.track_id.clone()))
+            .chain(candidate.text_clips.iter().map(|clip| clip.track_id.clone()))
+            .chain(candidate.audio_clips.iter().map(|clip| clip.track_id.clone()))
+            .chain(candidate.quiz_clips.iter().map(|clip| clip.track_id.clone()))
+            .collect::<HashSet<_>>();
+        let reusable_track_id = instance_track_ids
+            .iter()
+            .find(|track_id| {
+                !other_template_track_ids.contains(*track_id)
+                    && !used_track_ids.contains(*track_id)
+                    && candidate.tracks.iter().any(|track| {
+                        track.track_id == **track_id && track.name.starts_with("template/")
+                    })
+            })
+            .cloned();
+        let target_track_id = if let Some(track_id) = reusable_track_id {
+            if let Some(track) = candidate.tracks.iter_mut().find(|track| track.track_id == track_id) {
+                track.name = "Quiz".into();
+                track.locked = false;
+                track.visible = true;
+                track.muted = false;
+            }
+            track_id
+        } else if let Some(track_id) = candidate.add_track() {
+            if let Some(track) = candidate.tracks.iter_mut().find(|track| track.track_id == track_id) {
+                track.name = "Quiz".into();
+            }
+            track_id
+        } else {
+            self.error = Some("Aucune piste Quiz ne peut être créée après le nettoyage; les calques d’origine ont été conservés.".into());
+            return false;
+        };
+        quiz.track_id = target_track_id.clone();
+        candidate.quiz_clips.push(quiz.clone());
+        used_track_ids.insert(target_track_id.clone());
+        candidate.tracks.retain(|track| {
+            !instance_track_ids.contains(&track.track_id)
+                || other_template_track_ids.contains(&track.track_id)
+                || used_track_ids.contains(&track.track_id)
+                || !track.name.starts_with("template/")
+        });
+
+        if let Err(error) = candidate.validate() {
+            self.error = Some(error);
+            return false;
+        }
+        self.snapshot_undo();
+        self.active = Some(candidate);
+        self.selected_track_id = Some(target_track_id);
+        self.selected_clip_id = Some(quiz.clip_id.clone());
+        self.selected_clip_ids = [quiz.clip_id].into_iter().collect();
+        self.set_playhead_us(instance.start_us);
+        self.mark_changed();
+        self.notice = Some("Ancien gabarit restauré en un seul clip Quiz; les pistes template inutilisées ont été nettoyées. Annuler reste disponible.".into());
+        true
+    }
+
     pub fn update_quiz_clip(&mut self, mut updated: QuizClip, edit_key: &str) -> bool {
         if self.read_only() {
             self.reject_read_only_edit();
@@ -1092,9 +1353,27 @@ fn set_quiz_image_transform(
     }
 }
 
+fn legacy_quiz_flag_country(flag: Option<&str>) -> &'static str {
+    match flag.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("ghana") => "ghana",
+        Some("senegal") => "senegal",
+        Some("nigeria") => "nigeria",
+        _ => "none",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_quiz_flag_migration_preserves_missing_and_unrecognized_flags_as_none() {
+        assert_eq!(legacy_quiz_flag_country(None), "none");
+        assert_eq!(legacy_quiz_flag_country(Some("none")), "none");
+        assert_eq!(legacy_quiz_flag_country(Some("unexpected")), "none");
+        assert_eq!(legacy_quiz_flag_country(Some("Sénégal")), "none");
+        assert_eq!(legacy_quiz_flag_country(Some("senegal")), "senegal");
+    }
 
     fn portrait_composition() -> Composition {
         let mut composition = Composition::blank("quiz-editor-test", "Quiz test");
@@ -1171,6 +1450,67 @@ mod tests {
         assert!(unpacked.quiz_clips.is_empty());
         assert!(unpacked.text_clips.len() >= 12);
         assert!(unpacked.validate().is_ok());
+    }
+
+    #[test]
+    fn legacy_quiz_template_can_be_restored_as_one_clip_and_undone() {
+        let mut composition = Composition::blank("quiz-restore", "Ancien gabarit Quiz");
+        let mut parameters = serde_json::Map::new();
+        for (key, value) in [
+            ("subject", serde_json::json!("Géographie")),
+            ("question", serde_json::json!("Quelle ville est la capitale du Sénégal ?")),
+            ("options", serde_json::json!(["Dakar", "Saint-Louis", "Thiès"])),
+            ("correctIndex", serde_json::json!(0)),
+            ("explanation", serde_json::json!("Dakar est la capitale du Sénégal.")),
+            ("durationSeconds", serde_json::json!(11)),
+            ("clueFlag", serde_json::json!("senegal")),
+            ("backgroundColor", serde_json::json!("#102030")),
+            ("accentColor", serde_json::json!("#56e8c2")),
+            ("secondaryColor", serde_json::json!("#ffd166")),
+            ("ctaText", serde_json::json!("Commente ta réponse")),
+        ] {
+            parameters.insert(key.into(), value);
+        }
+        let instance = crate::editing_studio::apply_template(
+            &mut composition,
+            "quiz-scanner-dynamic",
+            2_000_000,
+            &parameters,
+            None,
+        )
+        .unwrap();
+        let old_layer_count = instance.member_clip_ids.len();
+        assert!(old_layer_count > 1);
+        assert!(composition.tracks.iter().any(|track| track.name.starts_with("template/")));
+
+        let mut editor = CompositionEditorState::default();
+        editor.active = Some(composition);
+        assert!(editor.restore_quiz_template_as_single_clip(&instance.instance_id));
+
+        let restored = editor.active.as_ref().unwrap();
+        assert_eq!(restored.quiz_clips.len(), 1);
+        assert!(restored.text_clips.is_empty());
+        assert!(restored.template_instances.is_empty());
+        assert!(!restored.tracks.iter().any(|track| track.name.starts_with("template/")));
+        let quiz = &restored.quiz_clips[0];
+        assert_eq!(quiz.start_us, 2_000_000);
+        assert_eq!(quiz.duration_us, 11_000_000);
+        assert_eq!(quiz.draft.title, "Géographie");
+        assert_eq!(quiz.draft.country_id, "senegal");
+        assert_eq!(quiz.draft.question, "Quelle ville est la capitale du Sénégal ?");
+        assert_eq!(quiz.draft.options, vec!["Dakar", "Saint-Louis", "Thiès"]);
+        assert_eq!(quiz.draft.correct_index, 0);
+        assert_eq!(quiz.background_color, "#102030");
+        assert_eq!(quiz.cta_text, "Commente ta réponse");
+        assert!(restored.validate().is_ok());
+
+        editor.undo();
+        let undone = editor.active.as_ref().unwrap();
+        assert!(undone.quiz_clips.is_empty());
+        assert_eq!(undone.template_instances.len(), 1);
+        assert_eq!(undone.text_clips.len(), old_layer_count);
+        assert!(undone.tracks.iter().any(|track| track.name.starts_with("template/")));
+        assert!(undone.validate().is_ok());
     }
 
     #[test]

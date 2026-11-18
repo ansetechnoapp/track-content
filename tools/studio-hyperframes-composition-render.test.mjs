@@ -182,6 +182,44 @@ test("HyperFrames HTML follows the clip timing contract and keeps timed visibili
   assert.match(html, /background:#080d0f/u);
 });
 
+test("Quiz Blur duplicates the active lower-track video as a blurred backdrop", () => {
+  const prepared = {
+    compositionId: "quiz-blur-scene",
+    width: 1920,
+    height: 1080,
+    sourceWidth: 1920,
+    sourceHeight: 1080,
+    renderScale: 1,
+    fps: 30,
+    durationSeconds: 10,
+    costProfile: "balanced",
+    range: { startUs: 0, endUs: 10_000_000 },
+    layers: [
+      {
+        kind: "video", clipId: "background-video", assetId: "video-asset",
+        startUs: 0, endUs: 10_000_000, sourceInUs: 2_000_000, playbackRate: 1,
+        trackIndex: 0, visible: true, order: 0, fitMode: "contain",
+      },
+      {
+        kind: "quiz", clipId: "quiz-clip", startUs: 1_000_000, endUs: 6_000_000,
+        trackIndex: 1, visible: true, order: 0, canvasBackgroundMode: "blur", fitMode: "contain",
+        backgroundColor: "#0b2030", accentColor: "#65e6cf", secondaryColor: "#ffd166",
+        draft: {
+          templateId: "africa-flags-scanner", durationSeconds: 5,
+          question: "Question de test ?", options: ["Alpha", "Bravo", "Charlie"],
+          correctIndex: 0, explanation: "Explication de test.", countryId: "ghana",
+        },
+      },
+    ],
+  };
+
+  const html = makeSceneHtml(prepared, urlFor);
+  assert.match(html, /quiz-clip-blurred-lower-background-video/u);
+  assert.match(html, /data-start="1" data-duration="5" data-track-index="1" data-media-start="3" data-volume="0"/u);
+  assert.match(html, /filter:blur\(24px\) brightness\(\.7\);opacity:\.6/u);
+  assert.doesNotMatch(html, /quiz-clip-canvas-background/u);
+});
+
 test("HyperFrames previews scale the whole source canvas to match Pixi proportions", () => {
   const prepared = {
     compositionId: "scaled-preview",

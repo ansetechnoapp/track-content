@@ -495,6 +495,7 @@ if (studioFixture === "composition" || studioFixture === "creative") {
 db.close();
 const snapshots = [];
 const manifestPath = path.join(outputDir, "snapshots.json");
+const quizFixture = process.env.TRACK_GUI_STUDIO_QUIZ_FIXTURE === "1";
 const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diagnostics", executable,
   requestedViewportPoints: { width, height },
   projectState, projectTitle,
@@ -503,6 +504,7 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
   selectedClipKind: selectedClipKindOverride,
   selectedClipKindOverride,
   scriptSourceSelectedClipId,
+  studioQuizFixture: quizFixture,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false,
   fixture: studioFixture === "audio-empty"
@@ -516,7 +518,9 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
           : studioFixture === "review"
             ? "synthetic-project-with-generated-h264-aac-video-and-frame-review"
             : studioFixture === "composition"
-              ? "synthetic-project-with-persisted-composition-and-generated-voiceover"
+              ? quizFixture
+                ? "synthetic-project-with-native-QuizClip-selected-in-the-montage-inspector"
+                : "synthetic-project-with-persisted-composition-and-generated-voiceover"
               : studioFixture === "creative"
                 ? "synthetic-composition-with-pending-rendering-and-failed-creative-proposals; no previews completed"
                 : studioFixture === "missing-media"

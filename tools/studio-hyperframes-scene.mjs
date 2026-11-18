@@ -51,23 +51,29 @@ function quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl, dimensions, sett
   const templateId = String(draft.templateId ?? draft.template_id ?? "");
   const variant = templateId.includes("scanner") ? "scanner-reveal" : templateId.includes("scoreboard") ? "score-punch" : "mosaic-pop";
   const country = String(draft.countryId ?? draft.country_id ?? "ghana").toLowerCase();
-  const flag = country === "senegal"
-    ? "linear-gradient(90deg,#158447 0 33.33%,#f4d83d 33.33% 66.66%,#d9474f 66.66%)"
-    : country === "nigeria"
-      ? "linear-gradient(90deg,#16834b 0 33.33%,#f7f7ef 33.33% 66.66%,#16834b 66.66%)"
-      : "linear-gradient(#d64a51 0 33.33%,#f3c84b 33.33% 66.66%,#3caa6d 66.66%)";
+  const flagBackground = country === "ghana"
+    ? "linear-gradient(#d64a51 0 33.33%,#f3c84b 33.33% 66.66%,#3caa6d 66.66%)"
+    : country === "senegal"
+      ? "linear-gradient(90deg,#158447 0 33.33%,#f4d83d 33.33% 66.66%,#d9474f 66.66%)"
+      : country === "nigeria"
+        ? "linear-gradient(90deg,#16834b 0 33.33%,#f7f7ef 33.33% 66.66%,#16834b 66.66%)"
+        : null;
   const star = country === "ghana" ? "#182033" : "#158447";
   const clue = layer.clueAssetId
     ? "<img class=\"qvh-clue-image\" src=\"" + escapeHtml(assetUrl(layer.clueAssetId))
       + "\" alt=\"\" draggable=\"false\" style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#f7f7f2\">"
-    : "<div class=\"qvh-flag\" style=\"position:absolute;inset:0;background:" + flag + "\">"
-      + (country === "nigeria" ? "" : "<span class=\"qvh-star\" style=\"background:" + star + "\"></span>")
-      + "<span class=\"qvh-sheen\"></span></div>";
+    : flagBackground
+      ? "<div class=\"qvh-flag\" style=\"position:absolute;inset:0;background:" + flagBackground + "\">"
+        + (country === "ghana" || country === "senegal"
+          ? "<span class=\"qvh-star\" style=\"background:" + star + "\"></span>"
+          : "")
+        + "<span class=\"qvh-sheen\"></span></div>"
+      : "<div class=\"qvh-flag\" style=\"position:absolute;inset:0\"></div>";
   const cards = options.map((option, index) =>
     "<div class=\"qvh-choice\" data-qvh-choice=\"" + index + "\" style=\"opacity:0;transform:translateY(26px) scale(.96);border-color:#f7fbff25;background:#101d2f\">"
     + "<span class=\"qvh-choice-letter\" style=\"background:#14263a;color:#f7fbff\">" + String.fromCharCode(65 + index) + "</span>"
     + "<span class=\"qvh-choice-text\">" + escapeHtml(option) + "</span><span class=\"qvh-choice-check\"></span></div>").join("");
-  const subject = escapeHtml(layer.subject || "DRAPEAUX D’AFRIQUE");
+  const subject = escapeHtml(layer.subject || draft.title || "QUIZ");
   const question = escapeHtml(draft.question || "Quel pays correspond à ce drapeau ?");
   const explanation = escapeHtml(draft.explanation || "La réponse correcte est révélée.");
   const correctAnswer = escapeHtml(options[correctIndex] || options[0] || "Réponse").toUpperCase();
@@ -78,8 +84,8 @@ function quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl, dimensions, sett
   const fitMode = settings.fitMode === "cover" ? "cover" : "contain";
   const fitScale = (fitMode === "cover" ? Math.max : Math.min)(dimensions.width / 1080, dimensions.height / 1920);
   const transform = "translate(-50%,-50%) scale(" + fitScale + ")";
-  const backgroundStyle = settings.backgroundLayer ? ";opacity:.6;filter:blur(24px) brightness(.7)" : "";
-  return "<div id=\"" + escapeHtml(settings.id || layer.clipId) + "\" class=\"clip qvh-quiz\" data-start=\"" + timing.start
+  const backgroundStyle = "";
+  return "<div id=\"" + escapeHtml(layer.clipId) + "\" class=\"clip qvh-quiz\" data-start=\"" + timing.start
     + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack + "\" data-qvh-variant=\"" + variant
     + "\" data-qvh-duration=\"" + timing.duration + "\" data-qvh-fps=\"" + timing.fps + "\" data-qvh-correct=\"" + correctIndex
     + "\" style=\"position:absolute;left:50%;top:50%;width:1080px;height:1920px;transform:" + transform
@@ -303,7 +309,38 @@ export function makeSceneHtml(prepared, assetUrl) {
   const sortedLayers = [...prepared.layers].filter((layer) => layer.visible).sort((left, right) =>
     left.trackIndex - right.trackIndex || kindOrder[left.kind] - kindOrder[right.kind] || left.order - right.order);
   const timelineLayers = [];
-  const extraTimelineLayers = [];
+  const blurredLowerMediaBackdrop = (layer, htmlTrack, zIndex) => prepared.layers
+    .filter((source) => (source.kind === "video" || source.kind === "image")
+      && source.visible
+      && source.trackIndex < layer.trackIndex
+      && source.startUs < layer.endUs
+      && source.endUs > layer.startUs)
+    .sort((left, right) => left.trackIndex - right.trackIndex || left.startUs - right.startUs)
+    .map((source) => {
+      const startUs = Math.max(source.startUs, layer.startUs, prepared.range.startUs);
+      const endUs = Math.min(source.endUs, layer.endUs, prepared.range.endUs);
+      if (endUs <= startUs) return "";
+      const timing = {
+        start: seconds(startUs - prepared.range.startUs),
+        duration: seconds(endUs - startUs),
+      };
+      const id = layer.clipId + "-blurred-lower-" + source.clipId;
+      const mediaStart = source.sourceInUs
+        + (startUs - source.startUs) * Number(source.playbackRate || 1);
+      const style = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"
+        + "filter:blur(24px) brightness(.7);opacity:.6;transform:scale(1.04);z-index:" + zIndex;
+      if (source.kind === "video") {
+        return "<video id=\"" + escapeHtml(id) + "\" class=\"clip\" data-start=\"" + timing.start
+          + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack
+          + "\" data-media-start=\"" + seconds(mediaStart) + "\" data-volume=\"0\" src=\""
+          + escapeHtml(assetUrl(source.assetId)) + "\" muted playsinline style=\"" + style + "\"></video>";
+      }
+      return "<img id=\"" + escapeHtml(id) + "\" class=\"clip\" data-start=\"" + timing.start
+        + "\" data-duration=\"" + timing.duration + "\" data-track-index=\"" + htmlTrack
+        + "\" src=\"" + escapeHtml(assetUrl(source.assetId)) + "\" alt=\"\" draggable=\"false\" style=\""
+        + style + "\">";
+    })
+    .join("");
   const solidCanvasBackdrop = (layer, timing, htmlTrack, zIndex) => layer.canvasBackgroundMode === "solid_color"
     ? "<div class=\"clip\" data-start=\"" + timing.start + "\" data-duration=\"" + timing.duration
       + "\" data-track-index=\"" + htmlTrack + "\" style=\"position:absolute;inset:0;background:"
@@ -355,19 +392,7 @@ export function makeSceneHtml(prepared, assetUrl) {
       };
       extraHtml = solidCanvasBackdrop(layer, timing, htmlTrack, zIndex);
       if (layer.canvasBackgroundMode === "blur") {
-        const backgroundId = layer.clipId + "-canvas-background";
-        extraHtml += quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl,
-          { width: canvasWidth, height: canvasHeight },
-          { id: backgroundId, fitMode: "cover", backgroundLayer: true });
-        extraTimelineLayers.push({
-          id: backgroundId,
-          start: timing.start,
-          fps: prepared.fps,
-          frameOffset: Math.max(0, (renderStartUs - layer.startUs) * prepared.fps / 1_000_000),
-          keys: collectKeys(layer, prepared.fps),
-          base: { ...base },
-          quiz,
-        });
+        extraHtml += blurredLowerMediaBackdrop(layer, htmlTrack, zIndex);
       }
       html = quizMarkup(layer, timing, htmlTrack, zIndex, assetUrl,
         { width: canvasWidth, height: canvasHeight },
@@ -462,7 +487,6 @@ export function makeSceneHtml(prepared, assetUrl) {
       base,
       quiz,
     });
-    timelineLayers.push(...extraTimelineLayers.splice(0));
     return extraHtml + html;
   }).join("");
   const sceneState = JSON.stringify({ compositionId: prepared.compositionId, duration, layers: timelineLayers }).replace(/</gu, "\\u003c");

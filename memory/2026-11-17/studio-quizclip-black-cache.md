@@ -46,3 +46,34 @@ Projet vérifié le 17 novembre 2026 : `projet-93c33ff9-7199-4c6b-9bac-4342b2502
 ## Limite
 
 Aucun fichier Rust n’a été modifié. Le rendu réel a été vérifié avec le binaire Desktop debug déjà installé; le build Rust complet n’a donc pas été relancé.
+
+## Complément — aperçu natif direct (17 novembre 2026)
+
+L’audit du plan d’interface a confirmé que l’insertion crée déjà un seul `QuizClip`, que son Inspecteur est relié à la sélection et que l’éclatement en calques est une action explicite. Le code ne montrait donc pas de décomposition automatique ni d’annulation du cache lors d’un simple seek; le cache était relancé après changement de signature de composition. Les assertions plus larges du plan sur ces deux comportements ne correspondent pas au trajet présent.
+
+`native_playback/engine/quiz_painter.rs` dessine désormais le quiz dans le lecteur egui sans MP4 quand il est seul, avec les ratios Contain/Cover, la révélation, les choix et les indices. `start_motion_cache` ne traite plus un `QuizClip` seul comme un besoin de cache; un cache reste requis pour les éléments `text_audio.motion_elements` déjà pris en charge. Le cadrage partagé Ajuster/Remplir/Flou existant est réutilisé. Le sélecteur n’offre que `quiz-scanner-dynamic`, les ratios du manifeste incluent 9:16 et 16:9, et la conversion en calques est rangée dans **Avancé**.
+
+Validation : `cargo test --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` — 1 139 réussis, 0 échec, 4 ignorés; `cargo fmt` et `git diff --check` passent. Les tests couvrent le dessin egui sans cache, les géométries Ajuster/Remplir et l’absence de cache motion pour un quiz seul. Les correctifs JS/Pixi du rapport original restent inchangés. Le parcours live 60 i/s et un nouvel export depuis le build après ces changements Rust n’ont pas été vérifiés.
+
+## Complément — cache natif, flou vidéo et anciennes pistes Quiz (17 novembre 2026)
+
+La seconde passe a trouvé deux manques dans le plan exécuté : les calques natifs n’étaient pas redessinés au-dessus d’un cache motion déjà prêt, et le mode Flou utilisait une image de remplacement du Quiz au lieu de la vidéo située sur une piste inférieure. `native_playback/engine.rs` dessine maintenant les clips Texte et Quiz même lorsque le fond provient du cache. Le manifeste du cache garde les identifiants, pistes et horaires requis pour résoudre les ancres motion, mais neutralise le contenu et le style des overlays; l’édition du texte, de la question, des réponses ou du cadrage ne remplace donc pas l’image de fond. La version du moteur de cache passe à v5.
+
+Le lecteur natif crée une texture floutée basse résolution à partir de l’image vidéo décodée de la piste inférieure active; le canevas Quiz au centre reste net. Les chemins Pixi et HyperFrames utilisent également le média inférieur comme fond du mode Flou, sans recopier le poster du Quiz. Un test Rust vérifie que deux images sources différentes produisent deux textures floutées différentes, et les tests Node vérifient le fond média inférieur pour Pixi/HyperFrames.
+
+Le test Rust `quiz_blur_uses_the_nearest_visible_active_video_below_its_track` vérifie aussi la sélection de la piste vidéo inférieure active la plus proche, ignore une piste masquée, exclut un média hors durée et respecte le solo de piste.
+
+L’Inspecteur d’une ancienne instance `quiz-scanner-dynamic` avec ses métadonnées permet maintenant **Restaurer en un seul clip Quiz**. La migration reprend la question, les trois choix, la bonne réponse, l’explication, la durée, les couleurs, le CTA et l’image indice lorsque leurs données sont valides. Elle supprime les calques membres, remplace leurs références dans les séquences et groupes, retire seulement les pistes d’instance vides et non partagées, et reste annulable. Si les paramètres nécessaires manquent ou sont invalides, elle refuse la conversion sans enregistrer de changement. Le test dédié vérifie la restauration, la suppression des pistes template et l’annulation complète.
+
+Le test Rust de la suite complète a aussi révélé des erreurs dans les nouveaux tests — imports manquants et initialisation par mise à jour de structure d’un moteur qui implémente `Drop`. Les imports ont été ajoutés et le test initialise désormais le moteur par `Default` avant de régler son état. Le test complet passe ensuite.
+
+### Preuves de cette passe
+
+- `cargo test --locked --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` : 1 146 réussis, 0 échec, 4 ignorés.
+- `node --test tests/quiz-composition-contract.test.mjs tools/studio-hyperframes-composition-render.test.mjs` : 15/15 réussis.
+- `cargo fmt --check`, `git diff --check`, `node --check native/track-content-desktop/packaging/test-gui-snapshots.mjs` et `cargo build --locked --jobs 2 --features gui-diagnostics --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` : réussis.
+- Capture synthétique inspectée avec le binaire final, 1280 × 820 : [image du lecteur et de l’Inspecteur Quiz](../../work/agent-capture-quiz-audit-final-20261118-01/editing-studio-montage-video.png), reçu [snapshots.json](../../work/agent-capture-quiz-audit-final-20261118-01/snapshots.json). Empreinte PNG SHA-256 : `6ce939d29d10a27660cdeb25e4007e129d62eab9d7c1dd3c93de0c30014ad11f`; empreinte du binaire diagnostique : `0451a1fb0d4b67a38c34ff7d6a7bc4db06fba22e7e6610c863f5200effcc1e6a`. Le reçu marque `studioQuizFixture: true`, `fixtureRevisionUnchanged: true` et `visualInspectionComplete: true`. L’état de préparation reste visible dans l’aperçu au moment de la capture.
+
+### Limites restantes
+
+`agent-control.mjs status` ne trouve aucune session Desktop réelle. La capture est une fixture synthétique isolée, pas le projet utilisateur. Elle prouve l’affichage du Quiz, sa sélection et la présence de ses champs dans l’Inspecteur; elle ne prouve ni une lecture live à 60 i/s ni la parité visuelle avec un export final. Le paquet de release et l’action de conversion dans une fenêtre utilisateur n’ont pas été testés.

@@ -26,6 +26,9 @@ use crate::editing_studio::{
     MediaFitMode, TextAlignment, Version, evaluate_property, parse_color,
 };
 
+#[path = "engine/quiz_painter.rs"]
+mod quiz_painter;
+
 const PREFETCH_LEAD_US: i64 = 1_500_000;
 const MAX_PREVIEW_VIDEO_DECODERS: usize = 8;
 const MAX_AUDIO_SEGMENT_BYTES: usize = 10 * 1024 * 1024;
@@ -170,6 +173,7 @@ pub(crate) struct NativePlaybackEngine {
     video_decoders: HashMap<String, DecoderSlot>,
     video_textures: HashMap<String, egui::TextureHandle>,
     image_textures: HashMap<String, egui::TextureHandle>,
+    video_blur_textures: HashMap<String, egui::TextureHandle>,
     image_dimensions: HashMap<String, (u32, u32)>,
     image_loads: HashMap<String, mpsc::Receiver<ImageLoadResult>>,
     preview_layers: Vec<PreviewLayer>,
@@ -276,6 +280,7 @@ impl NativePlaybackEngine {
         self.set_audio_plan_target(None);
         self.video_decoders.clear();
         self.video_textures.clear();
+        self.video_blur_textures.clear();
         self.preview_layers.clear();
         self.last_frame_ready = false;
         self.error = None;
@@ -311,6 +316,7 @@ impl NativePlaybackEngine {
         if signature_changed {
             self.video_decoders.clear();
             self.video_textures.clear();
+            self.video_blur_textures.clear();
             self.preview_layers.clear();
             self.media_signature = Some(media_signature.clone());
             self.last_frame_ready = false;
@@ -425,6 +431,11 @@ impl NativePlaybackEngine {
         };
         let render_time_us = self.current_time_us();
 
+        // Quiz overlays remain painted above a cached motion frame. Load their
+        // clue images before the cache fast path can return early.
+        self.poll_image_loads(ctx, composition);
+        self.prepare_images(ctx, composition, render_time_us, playing, solo_track_id);
+
         if let (Some(cache_key), Some(cache_path), Some((cache_start_us, cache_end_us))) = (
             cached_motion_key.as_deref(),
             cached_motion_path.as_deref(),
@@ -434,8 +445,6 @@ impl NativePlaybackEngine {
             && render_time_us < cache_end_us
         {
             if !self.active_cached_composition {
-                self.video_decoders.clear();
-                self.video_textures.clear();
                 self.preview_layers.clear();
                 self.active_cached_composition = true;
                 self.last_frame_ready = false;
@@ -452,24 +461,49 @@ impl NativePlaybackEngine {
                 seek_generation,
                 signature_changed || seek_changed,
             );
+            let blur_video_ids = composition
+                .quiz_clips
+                .iter()
+                .filter(|clip| {
+                    clip.start_us <= render_time_us
+                        && render_time_us < clip.start_us.saturating_add(clip.duration_us)
+                        && composition.canvas_background_mode(&clip.clip_id)
+                            == CanvasBackgroundMode::Blur
+                })
+                .filter_map(|clip| {
+                    lower_video_for_quiz(composition, clip, render_time_us, solo_track_id)
+                        .map(|video| video.clip_id.clone())
+                })
+                .collect::<HashSet<_>>();
+            if !blur_video_ids.is_empty() {
+                self.prepare_video_decoders(
+                    composition,
+                    render_time_us,
+                    playing,
+                    seek_generation,
+                    solo_track_id,
+                    Some(&blur_video_ids),
+                );
+                self.poll_video_frames(ctx, render_time_us);
+            }
             return (self.current_time_us(), self.is_loading());
         }
         if self.active_cached_composition {
             self.video_decoders.clear();
             self.video_textures.clear();
+            self.video_blur_textures.clear();
             self.preview_layers.clear();
             self.active_cached_composition = false;
             self.last_frame_ready = false;
         }
 
-        self.poll_image_loads(ctx, composition);
-        self.prepare_images(ctx, composition, render_time_us, playing);
         self.prepare_video_decoders(
             composition,
             render_time_us,
             playing,
             seek_generation,
             solo_track_id,
+            None,
         );
         self.poll_video_frames(ctx, render_time_us);
         self.compose_preview_layers(composition, render_time_us, solo_track_id);
@@ -537,6 +571,7 @@ impl NativePlaybackEngine {
         if changed {
             self.video_decoders.clear();
             self.video_textures.clear();
+            self.video_blur_textures.clear();
             self.preview_layers.clear();
             self.media_signature = None;
             self.current_media_signature = Some(signature.clone());
@@ -667,51 +702,73 @@ impl NativePlaybackEngine {
         let clip_painter = painter.with_clip_rect(rect);
         let mut layers = self.preview_layers.clone();
         layers.sort_by_key(|layer| layer.track_index);
-        if !self.active_cached_composition {
-            let mut text_clips = composition
-                .text_clips
-                .iter()
-                .filter(|clip| {
-                    clip.start_us <= time_us
-                        && time_us < clip.start_us.saturating_add(clip.duration_us)
-                        && track_visible(composition, &clip.track_id, solo_track_id)
-                })
-                .collect::<Vec<_>>();
-            text_clips
-                .sort_by_key(|clip| composition.track_index(&clip.track_id).unwrap_or_default());
-            enum PaintItem<'a> {
-                Texture(&'a PreviewLayer),
-                Text(&'a crate::editing_studio::TextClip),
-            }
-            let mut items = layers
-                .iter()
-                .map(|layer| (layer.track_index, 0u8, PaintItem::Texture(layer)))
-                .chain(text_clips.iter().map(|clip| {
-                    (
-                        composition.track_index(&clip.track_id).unwrap_or_default(),
-                        1u8,
-                        PaintItem::Text(clip),
-                    )
-                }))
-                .collect::<Vec<_>>();
-            items.sort_by_key(|(track_index, kind, _)| (*track_index, *kind));
-            for (_, _, item) in items {
-                match item {
-                    PaintItem::Texture(layer) => {
-                        paint_preview_layer(&clip_painter, rect, layer)
-                    }
-                    PaintItem::Text(clip) => paint_text_clip(
-                        &clip_painter,
-                        rect,
-                        composition,
-                        time_us,
-                        clip,
-                    ),
+        enum PaintItem<'a> {
+            Texture(&'a PreviewLayer),
+            Text(&'a crate::editing_studio::TextClip),
+            Quiz(&'a crate::editing_studio::QuizClip),
+        }
+        let mut items = layers
+            .iter()
+            .map(|layer| (layer.track_index, 0u8, PaintItem::Texture(layer)))
+            .chain(
+                composition
+                    .text_clips
+                    .iter()
+                    .filter(|clip| {
+                        clip.start_us <= time_us
+                            && time_us < clip.start_us.saturating_add(clip.duration_us)
+                            && track_visible(composition, &clip.track_id, solo_track_id)
+                    })
+                    .map(|clip| {
+                        (
+                            composition.track_index(&clip.track_id).unwrap_or_default(),
+                            1u8,
+                            PaintItem::Text(clip),
+                        )
+                    }),
+            )
+            .chain(
+                composition
+                    .quiz_clips
+                    .iter()
+                    .filter(|clip| {
+                        clip.start_us <= time_us
+                            && time_us < clip.start_us.saturating_add(clip.duration_us)
+                            && track_visible(composition, &clip.track_id, solo_track_id)
+                    })
+                    .map(|clip| {
+                        (
+                            composition.track_index(&clip.track_id).unwrap_or_default(),
+                            2u8,
+                            PaintItem::Quiz(clip),
+                        )
+                    }),
+            )
+            .collect::<Vec<_>>();
+        items.sort_by_key(|(track_index, kind, _)| (*track_index, *kind));
+        for (_, _, item) in items {
+            match item {
+                PaintItem::Texture(layer) => paint_preview_layer(&clip_painter, rect, layer),
+                PaintItem::Text(clip) => {
+                    paint_text_clip(&clip_painter, rect, composition, time_us, clip)
                 }
-            }
-        } else {
-            for layer in layers {
-                paint_preview_layer(&clip_painter, rect, &layer);
+                PaintItem::Quiz(clip) => quiz_painter::paint_quiz_clip(
+                    &clip_painter,
+                    rect,
+                    composition,
+                    time_us,
+                    clip,
+                    clip.clue_asset_id
+                        .as_deref()
+                        .and_then(|asset_id| self.image_textures.get(asset_id)),
+                    lower_video_for_quiz(composition, clip, time_us, solo_track_id)
+                        .and_then(|video| self.video_blur_textures.get(&video.clip_id))
+                        .or_else(|| {
+                            self.active_cached_composition
+                                .then(|| self.video_blur_textures.get("motion-cache"))
+                                .flatten()
+                        }),
+                ),
             }
         }
     }
@@ -882,16 +939,7 @@ impl NativePlaybackEngine {
         edit_revision: u64,
         solo_track_id: Option<&str>,
     ) {
-        let needs_cache = !composition.text_audio.motion_elements.is_empty()
-            || composition.quiz_clips.iter().any(|clip| {
-                composition
-                    .tracks
-                    .iter()
-                    .find(|track| track.track_id == clip.track_id)
-                    .is_none_or(|track| {
-                        track.visible && solo_track_id.is_none_or(|solo| track.track_id == solo)
-                    })
-            });
+        let needs_cache = !composition.text_audio.motion_elements.is_empty();
         if !needs_cache {
             return;
         }
@@ -1032,6 +1080,7 @@ impl NativePlaybackEngine {
             self.cancel_motion_cache();
             self.video_decoders.clear();
             self.video_textures.clear();
+            self.video_blur_textures.clear();
             self.media_signature = None;
             self.last_frame_ready = false;
         }
@@ -1238,6 +1287,7 @@ impl NativePlaybackEngine {
         composition: &Composition,
         playhead_us: i64,
         playing: bool,
+        solo_track_id: Option<&str>,
     ) {
         for clip in &composition.image_clips {
             let active = playhead_us >= clip.start_us
@@ -1247,6 +1297,30 @@ impl NativePlaybackEngine {
                 && clip.start_us.saturating_sub(playhead_us) <= PREFETCH_LEAD_US;
             if (active || upcoming) && !self.image_textures.contains_key(&clip.asset_id) {
                 let Some(asset) = composition.asset(&clip.asset_id) else {
+                    continue;
+                };
+                self.request_image_load(
+                    ctx,
+                    &asset.asset_id,
+                    &asset.sha256,
+                    Path::new(&asset.path),
+                );
+            }
+        }
+        for clip in &composition.quiz_clips {
+            let Some(asset_id) = clip.clue_asset_id.as_deref() else {
+                continue;
+            };
+            if !track_visible(composition, &clip.track_id, solo_track_id) {
+                continue;
+            }
+            let active = playhead_us >= clip.start_us
+                && playhead_us < clip.start_us.saturating_add(clip.duration_us);
+            let upcoming = playing
+                && clip.start_us > playhead_us
+                && clip.start_us.saturating_sub(playhead_us) <= PREFETCH_LEAD_US;
+            if (active || upcoming) && !self.image_textures.contains_key(asset_id) {
+                let Some(asset) = composition.asset(asset_id) else {
                     continue;
                 };
                 self.request_image_load(
@@ -1357,6 +1431,7 @@ impl NativePlaybackEngine {
         playing: bool,
         seek_generation: u64,
         solo_track_id: Option<&str>,
+        only_clip_ids: Option<&HashSet<String>>,
     ) {
         let Some(ffmpeg) = self.ffmpeg.clone() else {
             self.error = Some("FFmpeg n’est pas disponible pour le lecteur natif.".to_owned());
@@ -1367,6 +1442,9 @@ impl NativePlaybackEngine {
             .video_clips
             .iter()
             .filter_map(|clip| {
+                if only_clip_ids.is_some_and(|ids| !ids.contains(&clip.clip_id)) {
+                    return None;
+                }
                 if !track_visible(composition, &clip.track_id, solo_track_id) {
                     return None;
                 }
@@ -1498,7 +1576,10 @@ impl NativePlaybackEngine {
             }
         }
         self.video_decoders
-            .retain(|clip_id, _| retained.contains(clip_id));
+            .retain(|clip_id, _| {
+                retained.contains(clip_id)
+                    || (self.active_cached_composition && clip_id == "motion-cache")
+            });
         self.video_textures
             .retain(|clip_id, _| self.video_decoders.contains_key(clip_id));
     }
@@ -1528,6 +1609,28 @@ impl NativePlaybackEngine {
             })
             .collect::<Vec<_>>();
         for (clip_id, frame) in ready {
+            if let Some((width, height, rgba)) = quiz_painter::blur_video_frame_rgba(
+                frame.width,
+                frame.height,
+                &frame.rgba_data,
+            ) {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [width as usize, height as usize],
+                    &rgba,
+                );
+                if let Some(texture) = self.video_blur_textures.get_mut(&clip_id) {
+                    texture.set(image, egui::TextureOptions::LINEAR);
+                } else {
+                    self.video_blur_textures.insert(
+                        clip_id.clone(),
+                        ctx.load_texture(
+                            format!("studio-video-blur-{clip_id}"),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ),
+                    );
+                }
+            }
             let dimensions = [frame.width as usize, frame.height as usize];
             let color_image =
                 egui::ColorImage::from_rgba_unmultiplied(dimensions, &frame.rgba_data);
@@ -2170,6 +2273,30 @@ fn canvas_background_color(composition: &Composition, clip_id: &str) -> Option<e
         .map(|[red, green, blue]| egui::Color32::from_rgb(red, green, blue))
 }
 
+fn lower_video_for_quiz<'a>(
+    composition: &'a Composition,
+    quiz: &crate::editing_studio::QuizClip,
+    time_us: i64,
+    solo_track_id: Option<&str>,
+) -> Option<&'a crate::editing_studio::VideoClip> {
+    let quiz_track_index = composition.track_index(&quiz.track_id).unwrap_or_default();
+    composition
+        .video_clips
+        .iter()
+        .filter(|video| {
+            video.start_us <= time_us
+                && time_us < video.start_us.saturating_add(video.duration_us)
+                && composition.track_index(&video.track_id).unwrap_or_default() < quiz_track_index
+                && track_visible(composition, &video.track_id, solo_track_id)
+        })
+        .max_by_key(|video| {
+            (
+                composition.track_index(&video.track_id).unwrap_or_default(),
+                video.start_us,
+            )
+        })
+}
+
 fn paint_preview_layer(painter: &egui::Painter, rect: egui::Rect, layer: &PreviewLayer) {
     if let Some(color) = layer.canvas_background {
         painter.rect_filled(rect, 0.0, color);
@@ -2460,14 +2587,16 @@ fn seconds_arg(time_us: i64) -> String {
 mod tests {
     use std::sync::{Arc, mpsc};
 
+    use eframe::egui;
     use super::{
-        AudioPlanCancellation, AudioWindow, NativePlaybackEngine, paint_texture_fit,
-        preview_animation, review_audio_plan_signature,
+        AudioPlanCancellation, AudioWindow, NativePlaybackEngine, lower_video_for_quiz,
+        paint_texture_fit, preview_animation, review_audio_plan_signature,
         video_preview_animation,
     };
     use crate::editing_studio::{
-        AnimationProperty, ClipVisualVariation, ClipVisualVariations, Composition,
-        CompositionKeyframe, KeyframeInterpolation, TextAlignment, TextClip, VideoClip,
+        AnimationProperty, CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations,
+        Composition, CompositionKeyframe, KeyframeInterpolation, QuizClip, TextAlignment,
+        TextClip, VideoClip,
     };
 
     #[test]
@@ -2541,6 +2670,94 @@ mod tests {
         assert!((middle.position_y - 9.0 / 1080.0).abs() < 0.0001);
         assert!((middle.scale_x - 0.96).abs() < 0.001);
         assert_eq!(preview_animation(&composition, "quiz-question", 0, 300_000).opacity, 1.0);
+    }
+
+    #[test]
+    fn native_quiz_overlay_is_painted_when_the_motion_cache_is_active() {
+        let context = egui::Context::default();
+        let mut composition = Composition::blank("project", "Quiz sur cache motion");
+        composition.width = 1080;
+        composition.height = 1920;
+        let track_id = composition.tracks[0].track_id.clone();
+        let draft = crate::quiz_video::Draft::for_country("ghana");
+        let quiz = QuizClip::from_draft("quiz-clip".into(), track_id, 0, draft);
+        composition.quiz_clips.push(quiz);
+        composition
+            .set_canvas_background_mode("quiz-clip", CanvasBackgroundMode::Blur)
+            .unwrap();
+        let mut engine = NativePlaybackEngine::default();
+        engine.active_cached_composition = true;
+        let viewport = egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(540.0, 960.0),
+        );
+        let output = context.run(
+            egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            },
+            |ctx| {
+                engine.paint_composition(
+                    &ctx.layer_painter(egui::LayerId::background()),
+                    viewport,
+                    &composition,
+                    4_000_000,
+                    None,
+                );
+            },
+        );
+        assert!(!output.shapes.is_empty());
+    }
+
+    #[test]
+    fn quiz_blur_uses_the_nearest_visible_active_video_below_its_track() {
+        let mut composition = Composition::blank("quiz-blur-source", "Quiz avec fond vidéo");
+        let lower_track_id = composition.tracks[0].track_id.clone();
+        let middle_track_id = composition.add_track().unwrap();
+        let quiz_track_id = composition.add_track().unwrap();
+        composition.video_clips = vec![
+            VideoClip {
+                clip_id: "lower-video".into(),
+                asset_id: "lower-asset".into(),
+                track_id: lower_track_id.clone(),
+                start_us: 0,
+                source_in_us: 0,
+                duration_us: 4_000_000,
+            },
+            VideoClip {
+                clip_id: "middle-video".into(),
+                asset_id: "middle-asset".into(),
+                track_id: middle_track_id.clone(),
+                start_us: 1_000_000,
+                source_in_us: 0,
+                duration_us: 4_000_000,
+            },
+        ];
+        let quiz = QuizClip::from_draft(
+            "quiz-clip".into(),
+            quiz_track_id.clone(),
+            0,
+            crate::quiz_video::Draft::default(),
+        );
+
+        assert_eq!(
+            lower_video_for_quiz(&composition, &quiz, 2_000_000, None)
+                .map(|video| video.clip_id.as_str()),
+            Some("middle-video")
+        );
+        composition
+            .tracks
+            .iter_mut()
+            .find(|track| track.track_id == middle_track_id)
+            .unwrap()
+            .visible = false;
+        assert_eq!(
+            lower_video_for_quiz(&composition, &quiz, 2_000_000, None)
+                .map(|video| video.clip_id.as_str()),
+            Some("lower-video")
+        );
+        assert!(lower_video_for_quiz(&composition, &quiz, 5_000_000, None).is_none());
+        assert!(lower_video_for_quiz(&composition, &quiz, 2_000_000, Some(&quiz_track_id)).is_none());
     }
 
     #[test]

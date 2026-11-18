@@ -69,7 +69,7 @@
 
     if (kind === "clip") {
       const id = own(anchor, "clip_id", "clipId", "");
-      target = [...composition.videoClips, ...composition.imageClips, ...composition.textClips]
+      target = [...composition.videoClips, ...composition.imageClips, ...composition.textClips, ...composition.quizClips]
         .find((clip) => clip.id === id) || null;
       if (!target) {
         target = composition.audioClips.find((clip) => clip.id === id) || null;
@@ -186,6 +186,31 @@
     function targetBounds(interval) {
       if (!interval?.target) return null;
       const { kind, target } = interval;
+      const composition = getComposition();
+      if (composition?.nativeOverlaysRenderedNatively) {
+        const targetTextClipId = kind === "token"
+          ? target.passage.linkedClipIds?.[0]
+          : kind === "passage" ? target.linkedClipIds?.[0]
+            : target.id;
+        const textClip = composition.textClips.find((clip) => clip.id === targetTextClipId);
+        if (textClip) {
+          return {
+            x: composition.width * Number(textClip.xPercent ?? 50) / 100,
+            y: composition.height * Number(textClip.yPercent ?? 50) / 100,
+            width: 1,
+            height: 1,
+          };
+        }
+        if (target.id && composition.quizClips.some((clip) => clip.id === target.id)) {
+          const width = composition.height * 9 / 16;
+          return {
+            x: (composition.width - width) / 2,
+            y: 0,
+            width,
+            height: composition.height,
+          };
+        }
+      }
       let displayObject = null;
       if (kind === "token") {
         const textRuntime = getTextRuntimes().find((item) => item.clip.id === target.passage.linkedClipIds

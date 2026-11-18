@@ -573,6 +573,7 @@ async function prepare(args, desktop) {
   const layers = [];
   const audioSources = [];
   const textAudio = composition.text_audio ?? {};
+  const nativeOverlaysRenderedNatively = composition.native_overlays_rendered_natively === true;
   const treatments = new Map((textAudio.treatments || []).map((item) => [item.clip_id, item]));
   const decorationsByClip = new Map();
   for (const decoration of textAudio.decorations || []) {
@@ -785,38 +786,40 @@ async function prepare(args, desktop) {
       && clipTokens.length === 0) {
       fail("Les recettes mot/groupe HyperFrames exigent des mots minutés liés au clip texte.");
     }
-    layers.push({
-      kind: "text",
-      clipId,
-      text: String(clip.text || ""),
-      startUs: timing.startUs,
-      endUs: timing.endUs,
-      trackIndex: track.index,
-      visible: track.visible,
-      order: index,
-      fontSize,
-      xPercent,
-      yPercent,
-      color,
-      alignment,
-      bold: clip.bold === true,
-      boxStyle: boxStyle ? {
-        widthPercent: boxStyle.width_percent,
-        heightPercent: boxStyle.height_percent,
-        backgroundColor: boxStyle.background_color_hex,
-        borderColor: boxStyle.border_color_hex,
-        borderWidthPx: boxStyle.border_width_px,
-        cornerRadiusPx: boxStyle.corner_radius_px,
-        paddingXPx: boxStyle.padding_x_px,
-        paddingYPx: boxStyle.padding_y_px,
-        proceduralFlagPattern: boxStyle.procedural_flag_pattern,
-      } : null,
-      treatment: treatments.get(clipId) || null,
-      decorations: decorationsByClip.get(clipId) || [],
-      animations: clipAnimations,
-      keyframes: keyframesByClip.get(clipId) || [],
-      tokens: clipTokens,
-    });
+    if (!nativeOverlaysRenderedNatively) {
+      layers.push({
+        kind: "text",
+        clipId,
+        text: String(clip.text || ""),
+        startUs: timing.startUs,
+        endUs: timing.endUs,
+        trackIndex: track.index,
+        visible: track.visible,
+        order: index,
+        fontSize,
+        xPercent,
+        yPercent,
+        color,
+        alignment,
+        bold: clip.bold === true,
+        boxStyle: boxStyle ? {
+          widthPercent: boxStyle.width_percent,
+          heightPercent: boxStyle.height_percent,
+          backgroundColor: boxStyle.background_color_hex,
+          borderColor: boxStyle.border_color_hex,
+          borderWidthPx: boxStyle.border_width_px,
+          cornerRadiusPx: boxStyle.corner_radius_px,
+          paddingXPx: boxStyle.padding_x_px,
+          paddingYPx: boxStyle.padding_y_px,
+          proceduralFlagPattern: boxStyle.procedural_flag_pattern,
+        } : null,
+        treatment: treatments.get(clipId) || null,
+        decorations: decorationsByClip.get(clipId) || [],
+        animations: clipAnimations,
+        keyframes: keyframesByClip.get(clipId) || [],
+        tokens: clipTokens,
+      });
+    }
   }
 
   for (const [index, clip] of composition.quiz_clips.entries()) {
@@ -845,26 +848,28 @@ async function prepare(args, desktop) {
       clueAssetId = String(clip.clue_asset_id);
       await registerAsset(clueAssetId, "image");
     }
-    layers.push({
-      kind: "quiz",
-      clipId,
-      draft,
-      subject: String(clip.subject || "DRAPEAUX D’AFRIQUE"),
-      backgroundColor: String(clip.background_color),
-      accentColor: String(clip.accent_color),
-      secondaryColor: String(clip.secondary_color),
-      clueAssetId,
-      ctaText: String(clip.cta_text || "Tu avais bon ? Commente A, B ou C"),
-      fitMode: composition.visual_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
-      canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
-      canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
-      startUs: timing.startUs,
-      endUs: timing.endUs,
-      trackIndex: track.index,
-      visible: track.visible,
-      order: index,
-      keyframes: keyframesByClip.get(clipId) || [],
-    });
+    if (!nativeOverlaysRenderedNatively) {
+      layers.push({
+        kind: "quiz",
+        clipId,
+        draft,
+        subject: String(clip.subject || "DRAPEAUX D’AFRIQUE"),
+        backgroundColor: String(clip.background_color),
+        accentColor: String(clip.accent_color),
+        secondaryColor: String(clip.secondary_color),
+        clueAssetId,
+        ctaText: String(clip.cta_text || "Tu avais bon ? Commente A, B ou C"),
+        fitMode: composition.visual_fit_modes?.[clipId] === "cover" ? "cover" : "contain",
+        canvasBackgroundMode: composition.canvas_background_modes?.[clipId] || "none",
+        canvasBackgroundColor: composition.canvas_background_colors?.[clipId] || "#0b2030",
+        startUs: timing.startUs,
+        endUs: timing.endUs,
+        trackIndex: track.index,
+        visible: track.visible,
+        order: index,
+        keyframes: keyframesByClip.get(clipId) || [],
+      });
+    }
   }
 
   for (const [index, clip] of composition.audio_clips.entries()) {

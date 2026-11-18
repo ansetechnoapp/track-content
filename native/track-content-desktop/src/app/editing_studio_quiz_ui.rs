@@ -27,7 +27,7 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             .color(ACCENT),
     );
     ui.label(
-        egui::RichText::new("Quiz Scanner Dynamique · 9:16 · modifiable depuis son Inspecteur.")
+        egui::RichText::new("Quiz Scanner Dynamique · 9:16 natif · adaptation automatique au 16:9.")
             .small()
             .color(TEXT_MUTED),
     );
@@ -56,7 +56,9 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
     let templates = match bundled_manifests() {
         Ok(manifests) => manifests
             .iter()
-            .filter(|manifest| manifest.category == "quiz")
+            .filter(|manifest| {
+                manifest.category == "quiz" && manifest.id == "quiz-scanner-dynamic"
+            })
             .collect::<Vec<_>>(),
         Err(error) => {
             ui.colored_label(egui::Color32::LIGHT_RED, format!("Manifestes Quiz indisponibles : {error}"));
@@ -89,7 +91,7 @@ pub(super) fn templates_panel(ui: &mut egui::Ui, ctx: &egui::Context, workspace:
             }
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new("Un clip Quiz compact · Éclater en calques depuis l’Inspecteur si nécessaire")
+                egui::RichText::new("Un seul clip natif · question, choix et cadrage restent modifiables dans l’Inspecteur.")
                 .small()
                 .color(TEXT_MUTED),
             );
@@ -306,6 +308,7 @@ pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
     let has_parameter = |key: &str| manifest.parameters.iter().any(|parameter| parameter.key == key);
     let mut changed = false;
     let mut detach = false;
+    let mut restore_single_clip = false;
 
     ui.label(egui::RichText::new(format!("GABARIT QUIZ · {}", manifest.name.to_uppercase())).small().strong().color(ACCENT));
     ui.label(egui::RichText::new(format!("{} s · {} calques natifs", instance.duration_us / 1_000_000, instance.member_clip_ids.len())).small().color(TEXT_MUTED));
@@ -463,11 +466,31 @@ pub(super) fn quiz_template_inspector(ui: &mut egui::Ui, workspace: &mut StudioW
             .clicked();
     });
 
+    if instance.template_id == "quiz-scanner-dynamic" {
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(egui::RichText::new("NETTOYER L’ANCIEN GABARIT MULTIPISTE").small().strong().color(ACCENT));
+        ui.label(egui::RichText::new(format!(
+            "Remplace {} calques par un clip Quiz éditable et retire les pistes template devenues vides. L’action est annulable.",
+            instance.member_clip_ids.len()
+        )).small().color(TEXT_MUTED));
+        restore_single_clip = ui
+            .add_enabled(
+                !workspace.composition.read_only(),
+                egui::Button::new("Restaurer en un seul clip Quiz"),
+            )
+            .on_hover_text("Les questions, choix, réponse, durée, couleurs et indice sont repris depuis les paramètres du gabarit.")
+            .clicked();
+    }
+
     if changed {
         workspace.composition.update_template_instance_parameters(&instance.instance_id, &parameters);
     }
     if detach {
         workspace.composition.detach_template_instance(&instance.instance_id);
+    }
+    if restore_single_clip {
+        workspace.composition.restore_quiz_template_as_single_clip(&instance.instance_id);
     }
 }
 
@@ -558,8 +581,23 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
             .strong()
             .color(ACCENT),
     );
-    super::editing_studio_composition_ui::inspector_visual_framing_selector(ui, workspace);
+    egui::CollapsingHeader::new("Disposition")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Format source 9:16 · adaptation au cadre de la composition")
+                    .small()
+                    .color(TEXT_MUTED),
+            );
+            super::editing_studio_composition_ui::inspector_visual_framing_selector(ui, workspace);
+        });
     ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new("CONTENU")
+            .small()
+            .strong()
+            .color(ACCENT),
+    );
     if !editable {
         ui.label(
             egui::RichText::new("La piste est verrouillée ou le montage est en lecture seule.")
@@ -571,7 +609,6 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
 
     ui.add_enabled_ui(editable, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Quiz Scanner Dynamique");
             ui.label("Durée");
             changed |= ui
                 .add(
@@ -709,10 +746,21 @@ pub(super) fn quiz_clip_inspector(ui: &mut egui::Ui, workspace: &mut StudioWorks
             .changed();
 
         ui.add_space(8.0);
-        unpack = ui
-            .button("⚡ Éclater en calques sur la timeline")
-            .on_hover_text("Remplace le clip Quiz par des calques natifs modifiables, liés dans un groupe.")
-            .clicked();
+        egui::CollapsingHeader::new("Avancé · conversion en calques")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(
+                        "Cette action remplace le clip atomique par plusieurs calques natifs.",
+                    )
+                    .small()
+                    .color(TEXT_MUTED),
+                );
+                unpack = ui
+                    .button("Convertir ce Quiz en calques")
+                    .on_hover_text("Le quiz devient un groupe de clips natifs distincts.")
+                    .clicked();
+            });
     });
 
     if changed {
