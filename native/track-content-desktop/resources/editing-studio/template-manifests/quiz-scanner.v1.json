@@ -4,10 +4,10 @@
   "version": 1,
   "category": "quiz",
   "name": "Quiz Scanner Dynamique",
-  "description": "Quiz vertical gardé en un seul clip éditable, avec l’option de l’éclater en calques.",
+  "description": "Quiz vertical 9:16 gardé en un seul clip natif, avec cadrage Ajuster, Remplir et Flou pour les compositions 16:9.",
   "durationSecondsDefault": 9,
   "durationSecondsRange": [5, 15],
-  "supportedAspectRatios": ["9:16"],
+  "supportedAspectRatios": ["9:16", "16:9"],
   "parameters": [
     { "key": "subject", "type": "text", "label": "Sujet", "default": "Culture générale", "maxChars": 80 },
     { "key": "question", "type": "text", "label": "Question", "default": "Quelle planète est surnommée la planète rouge ?", "targetClipRole": "question_text", "maxChars": 220 },

@@ -88,7 +88,7 @@ test("HyperFrames preserves the native vertical Quiz canvas in landscape output"
     /format exact 9:16 vertical ou 16:9 paysage/u);
 });
 
-test("HyperFrames Canvas Blur duplicates each visual as a cover backplate", () => {
+test("HyperFrames Blur uses lower media for Quiz and source media for regular clips", () => {
   const quiz = hyperFramesQuizFixture();
   quiz.width = 1920;
   quiz.height = 1080;
@@ -96,9 +96,7 @@ test("HyperFrames Canvas Blur duplicates each visual as a cover backplate", () =
   quiz.sourceHeight = 1080;
   quiz.layers[0].canvasBackgroundMode = "blur";
   const quizHtml = makeSceneHtml(quiz, assetUrl);
-  assert.match(quizHtml, /quiz-clip-canvas-background/u);
-  assert.match(quizHtml, /filter:blur\(24px\) brightness\(\.7\)/u);
-  assert.match(quizHtml, /scale\(1\.7777777777777777\)/u);
+  assert.doesNotMatch(quizHtml, /quiz-clip-canvas-background/u);
   assert.match(quizHtml, /scale\(0\.5625\)/u);
 
   const media = {

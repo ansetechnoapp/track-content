@@ -377,8 +377,7 @@ pub struct TextClipBoxStyle {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-/// Legacy quiz payload kept so existing compositions can still be opened.
-/// New template insertion writes ordinary native clips and template metadata.
+/// The Quiz Scanner remains one native timeline clip; legacy compositions keep their serialized payload.
 pub struct QuizClip {
     pub clip_id: String,
     #[serde(default)]

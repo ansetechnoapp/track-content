@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -17,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use crate::editing_studio::{Composition, CompositionRenderEngine};
 
-const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v4";
+const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v5";
 const MAX_REPORTED_STDERR_BYTES: u64 = 64 * 1024;
 const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
 
@@ -83,29 +84,15 @@ impl Drop for CacheJobLock {
 impl MotionCacheEntry {
     pub(crate) fn for_composition(
         composition: &Composition,
-        edit_revision: u64,
+        _edit_revision: u64,
         solo_track_id: Option<&str>,
         cancel: &AtomicBool,
     ) -> Result<Option<Self>, String> {
         if cancel.load(Ordering::Acquire) {
             return Err("Rendu motion annulé.".to_owned());
         }
-        let mut normalized = composition.clone();
-        if let Some(solo_track_id) = solo_track_id {
-            for track in &mut normalized.tracks {
-                track.visible &= track.track_id == solo_track_id;
-                track.muted |= track.track_id != solo_track_id;
-            }
-        }
-        if normalized.text_audio.motion_elements.is_empty()
-            && !normalized.quiz_clips.iter().any(|clip| {
-                normalized
-                    .tracks
-                    .iter()
-                    .find(|track| track.track_id == clip.track_id)
-                    .is_none_or(|track| track.visible)
-            })
-        {
+        let (normalized, manifest_bytes) = native_overlay_cache_manifest(composition, solo_track_id)?;
+        if normalized.text_audio.motion_elements.is_empty() {
             return Ok(None);
         }
         let Some((motion_start_us, motion_end_us)) = useful_motion_range(&normalized)? else {
@@ -199,14 +186,9 @@ impl MotionCacheEntry {
             return Err("Le runtime Node.js embarqué du Studio est absent du paquet.".to_owned());
         };
 
-        normalized.created_at_ms = 0;
-        normalized.updated_at_ms = 0;
-        let manifest_bytes = serde_json::to_vec(&normalized)
-            .map_err(|error| format!("Impossible de préparer le manifeste motion : {error}"))?;
         let mut hasher = Sha256::new();
         hasher.update(MOTION_ENGINE_VERSION.as_bytes());
         hasher.update(format!("{:?}", composition.render_engine).as_bytes());
-        hasher.update(edit_revision.to_le_bytes());
         hasher.update(&manifest_bytes);
         hasher.update(render_start_us.to_le_bytes());
         hasher.update(render_end_us.to_le_bytes());
@@ -679,6 +661,146 @@ impl MotionCacheEntry {
     }
 }
 
+fn native_overlay_cache_manifest(
+    composition: &Composition,
+    solo_track_id: Option<&str>,
+) -> Result<(Composition, Vec<u8>), String> {
+    let mut normalized = composition.clone();
+    if let Some(solo_track_id) = solo_track_id {
+        for track in &mut normalized.tracks {
+            track.visible &= track.track_id == solo_track_id;
+            track.muted |= track.track_id != solo_track_id;
+        }
+    }
+
+    let native_clip_ids = normalized
+        .text_clips
+        .iter()
+        .map(|clip| clip.clip_id.clone())
+        .chain(normalized.quiz_clips.iter().map(|clip| clip.clip_id.clone()))
+        .collect::<HashSet<_>>();
+    let used_asset_ids = normalized
+        .video_clips
+        .iter()
+        .map(|clip| clip.asset_id.as_str())
+        .chain(normalized.image_clips.iter().map(|clip| clip.asset_id.as_str()))
+        .chain(normalized.audio_clips.iter().map(|clip| clip.asset_id.as_str()))
+        .collect::<HashSet<_>>();
+    normalized
+        .assets
+        .retain(|asset| used_asset_ids.contains(asset.asset_id.as_str()));
+
+    // The MP4 cache contains only media and creative motion. Native text and Quiz
+    // timing/track identities remain so motion anchors can still resolve, while
+    // their editable presentation cannot invalidate or leak into the cache.
+    normalized.revision = 0;
+    normalized.name = "Motion cache".to_owned();
+    normalized.created_at_ms = 0;
+    normalized.updated_at_ms = 0;
+    normalized.timeline_markers.clear();
+    normalized.sequences.clear();
+    normalized.linked_clip_groups.clear();
+    normalized.template_instances.clear();
+    normalized
+        .video_fit_modes
+        .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
+    normalized
+        .visual_fit_modes
+        .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
+    normalized
+        .canvas_background_modes
+        .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
+    normalized
+        .canvas_background_colors
+        .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
+    normalized
+        .clip_visual_variations
+        .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
+    normalized
+        .clip_effects
+        .retain(|clip_id, _| !native_clip_ids.contains(clip_id));
+    normalized
+        .keyframes
+        .retain(|keyframe| !native_clip_ids.contains(&keyframe.clip_id));
+    for clip in &mut normalized.text_clips {
+        clip.text.clear();
+        clip.font_size_px = 1.0;
+        clip.color_hex = "#ffffff".to_owned();
+        clip.alignment = crate::editing_studio::TextAlignment::Center;
+        clip.bold = false;
+        clip.box_style = None;
+    }
+    for clip in &mut normalized.quiz_clips {
+        let duration = (clip.duration_us / 1_000_000).clamp(5, 15) as u32;
+        clip.draft = crate::quiz_video::Draft::for_country("ghana");
+        clip.draft.duration_seconds = duration;
+        clip.draft.updated_at.clear();
+        clip.background_color = "#0b2030".to_owned();
+        clip.accent_color = "#65e6cf".to_owned();
+        clip.secondary_color = "#ffd166".to_owned();
+        clip.clue_asset_id = None;
+        clip.cta_text = "".to_owned();
+        clip.customized = false;
+    }
+
+    let mut manifest: Value = serde_json::to_value(&normalized)
+        .map_err(|error| format!("Impossible de préparer le manifeste motion : {error}"))?;
+    sanitize_native_overlay_text_audio(&mut manifest, &native_clip_ids);
+    manifest["native_overlays_rendered_natively"] = Value::Bool(true);
+    let manifest_bytes = serde_json::to_vec(&manifest)
+        .map_err(|error| format!("Impossible de préparer le manifeste motion : {error}"))?;
+    Ok((normalized, manifest_bytes))
+}
+
+fn sanitize_native_overlay_text_audio(manifest: &mut Value, native_clip_ids: &HashSet<String>) {
+    let Some(text_audio) = manifest.get_mut("text_audio").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for key in ["treatments", "decorations", "animations"] {
+        if let Some(entries) = text_audio.get_mut(key).and_then(Value::as_array_mut) {
+            entries.retain(|entry| {
+                entry
+                    .get("clip_id")
+                    .and_then(Value::as_str)
+                    .is_none_or(|clip_id| !native_clip_ids.contains(clip_id))
+            });
+        }
+    }
+    for key in ["script", "script_revision", "script_timeline_sync", "passage_source_track_id", "reviews"] {
+        text_audio.remove(key);
+    }
+    if let Some(passages) = text_audio.get_mut("passages").and_then(Value::as_array_mut) {
+        for passage in passages {
+            let Some(passage) = passage.as_object_mut() else {
+                continue;
+            };
+            for key in [
+                "text",
+                "script_start_char",
+                "script_end_char",
+                "timing_source",
+                "intent",
+                "accents",
+                "placement_notes",
+                "review_state",
+                "source_outdated",
+                "timeline_outdated",
+                "timeline_changed_clip_ids",
+            ] {
+                passage.remove(key);
+            }
+            if let Some(tokens) = passage.get_mut("tokens").and_then(Value::as_array_mut) {
+                for token in tokens {
+                    if let Some(token) = token.as_object_mut() {
+                        token.remove("text");
+                        token.remove("timing_source");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn useful_motion_range(composition: &Composition) -> Result<Option<(i64, i64)>, String> {
     use crate::editing_studio::MotionAnchorKind;
 
@@ -724,15 +846,6 @@ fn useful_motion_range(composition: &Composition) -> Result<Option<(i64, i64)>, 
             return Err(format!("La plage motion de « {} » est invalide.", element.label));
         }
         ranges.push((start_us, end_us));
-    }
-
-    for clip in &composition.quiz_clips {
-        let visible = composition.tracks.iter()
-            .find(|track| track.track_id == clip.track_id)
-            .is_none_or(|track| track.visible);
-        if visible && clip.duration_us > 0 {
-            ranges.push((clip.start_us, clip.start_us.saturating_add(clip.duration_us)));
-        }
     }
 
     Ok(ranges.into_iter().reduce(|current, range| {
@@ -782,12 +895,20 @@ fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::AtomicBool,
+    };
 
-    use super::{CacheJobLock, parse_cache_receipt, useful_motion_range};
+    use serde_json::Value;
+    use super::{
+        CacheJobLock, MotionCacheEntry, native_overlay_cache_manifest, parse_cache_receipt,
+        useful_motion_range,
+    };
     use crate::editing_studio::{
         Composition, MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle,
-        TextAlignment, TextClip,
+        QuizClip, TextAlignment, TextClip,
     };
 
     fn test_lock_path() -> PathBuf {
@@ -827,6 +948,93 @@ mod tests {
 
         assert!(path.exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn quiz_only_composition_does_not_start_a_motion_cache() {
+        let mut composition = Composition::blank("project", "Quiz sans cache");
+        let track_id = composition.tracks[0].track_id.clone();
+        let mut draft = crate::quiz_video::Draft::for_country("ghana");
+        draft.set_template("africa-flags-scanner");
+        composition.quiz_clips.push(QuizClip::from_draft(
+            "quiz-clip".into(),
+            track_id,
+            0,
+            draft,
+        ));
+
+        let cancel = AtomicBool::new(false);
+        let entry = MotionCacheEntry::for_composition(&composition, 0, None, &cancel).unwrap();
+        assert!(entry.is_none());
+    }
+
+    #[test]
+    fn native_overlay_content_does_not_change_the_motion_cache_manifest() {
+        let mut base = Composition::blank("project", "Cache éditable");
+        let track_id = base.tracks[0].track_id.clone();
+        let mut draft = crate::quiz_video::Draft::for_country("ghana");
+        draft.set_template("africa-flags-scanner");
+        base.quiz_clips.push(QuizClip::from_draft(
+            "quiz-clip".into(),
+            track_id.clone(),
+            2_000_000,
+            draft,
+        ));
+        base.text_clips.push(TextClip {
+            clip_id: "text-clip".into(),
+            track_id,
+            start_us: 0,
+            duration_us: 5_000_000,
+            text: "Titre éditable".into(),
+            font_size_px: 48.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: TextAlignment::Center,
+            bold: true,
+            box_style: None,
+        });
+        base.set_media_fit_mode("quiz-clip", crate::editing_studio::MediaFitMode::Cover)
+            .unwrap();
+        base.set_canvas_background_mode("quiz-clip", crate::editing_studio::CanvasBackgroundMode::Blur)
+            .unwrap();
+        base.text_audio.script = "Titre éditable".into();
+        base.text_audio.script_revision = 1;
+
+        let mut edited = base.clone();
+        edited.revision += 1;
+        edited.updated_at_ms += 1;
+        edited.quiz_clips[0].draft.question = "Nouvelle question".into();
+        edited.quiz_clips[0].draft.options = vec!["Alfa".into(), "Bravo".into(), "Charlie".into()];
+        edited.quiz_clips[0].accent_color = "#aa33ee".into();
+        edited.quiz_clips[0].cta_text = "Nouveau CTA".into();
+        edited.text_clips[0].text = "Titre modifié".into();
+        edited.text_clips[0].font_size_px = 90.0;
+        edited.text_clips[0].color_hex = "#00FF00".into();
+        edited.text_audio.script = "Titre modifié".into();
+        edited.text_audio.script_revision += 1;
+        edited
+            .set_media_fit_mode("quiz-clip", crate::editing_studio::MediaFitMode::Contain)
+            .unwrap();
+        edited
+            .set_canvas_background_mode(
+                "quiz-clip",
+                crate::editing_studio::CanvasBackgroundMode::SolidColor,
+            )
+            .unwrap();
+
+        let (_, base_manifest) = native_overlay_cache_manifest(&base, None).unwrap();
+        let (_, edited_manifest) = native_overlay_cache_manifest(&edited, None).unwrap();
+        assert_eq!(base_manifest, edited_manifest);
+
+        let manifest: Value = serde_json::from_slice(&base_manifest).unwrap();
+        assert_eq!(manifest["native_overlays_rendered_natively"], true);
+        assert_eq!(manifest["quiz_clips"][0]["clip_id"], "quiz-clip");
+        assert_eq!(manifest["quiz_clips"][0]["start_us"], 2_000_000);
+        assert_eq!(manifest["text_clips"][0]["clip_id"], "text-clip");
+        assert_eq!(manifest["text_clips"][0]["start_us"], 0);
+        assert_eq!(manifest["text_clips"][0]["text"], "");
+        assert!(manifest["text_audio"].get("script").is_none());
     }
 
     #[test]

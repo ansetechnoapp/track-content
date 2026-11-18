@@ -3242,8 +3242,10 @@ impl TrackContentApp {
                             ));
                     }
                     workspace.composition.select_clip(Some(quiz_id.to_owned()));
-                    workspace.composition.playhead_us = 8_000_000;
-                    workspace.current_time_seconds = 8.0;
+                    // Sample the quiz after its intro fade so diagnostic captures
+                    // show the editable content instead of an intentionally blank frame.
+                    workspace.composition.playhead_us = 10_500_000;
+                    workspace.current_time_seconds = 10.5;
                 }
             }
             if matches!(
