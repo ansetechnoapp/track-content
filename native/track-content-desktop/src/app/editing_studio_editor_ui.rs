@@ -284,6 +284,54 @@ pub(super) fn render_studio_view_navigation_inline(
     ui.spacing_mut().item_spacing.x = previous_spacing;
 }
 
+/// Icône de vue utilisée par les capsules du panneau latéral.
+fn studio_view_sidebar_icon(view: EditingStudioView) -> crate::shell_icons::Icon {
+    match view {
+        EditingStudioView::MontageVideo => crate::shell_icons::Icon::Production,
+        EditingStudioView::Timeline => crate::shell_icons::Icon::Timeline,
+        EditingStudioView::TextAudioWorkshop => crate::shell_icons::Icon::TextLines,
+        EditingStudioView::AudioWorkshop => crate::shell_icons::Icon::Microphone,
+        EditingStudioView::ScriptVisuals => crate::shell_icons::Icon::SelectMedia,
+        EditingStudioView::FrameReview => crate::shell_icons::Icon::FrameTarget,
+        EditingStudioView::VideoReview => crate::shell_icons::Icon::Play,
+    }
+}
+
+/// Section « Vues du Studio » du panneau latéral : une capsule par vue visible. Renvoie la vue
+/// demandée sans la muter — la coque applique la sélection et navigue si nécessaire.
+pub(super) fn studio_views_sidebar_ui(
+    ui: &mut egui::Ui,
+    workspace: &StudioWorkspace,
+    editor_ui: &EditingStudioUiState,
+) -> Option<EditingStudioView> {
+    crate::app::studio_shell_theme::sidebar_section_label(ui, "VUES DU STUDIO");
+    let views = visible_studio_views(workspace, editor_ui);
+    if views.is_empty() {
+        ui.label(
+            egui::RichText::new("Aucune vue disponible pour ce projet.")
+                .size(11.5)
+                .color(TEXT_MUTED),
+        );
+        return None;
+    }
+    let mut requested = None;
+    for view in views {
+        let label = studio_view_label(view);
+        let response = crate::app::studio_shell_theme::sidebar_row_ui(
+            ui,
+            Some(studio_view_sidebar_icon(view)),
+            label,
+            editor_ui.view == view,
+            crate::app::studio_shell_theme::VIEW_ROW_HEIGHT,
+        );
+        if response.clicked() {
+            requested = Some(view);
+        }
+    }
+    requested
+}
+
+#[allow(dead_code)]
 #[cfg(windows)]
 fn render_studio_project_navigation_header(
     ui: &mut egui::Ui,
@@ -324,7 +372,7 @@ pub(super) fn studio_view_visibility_control(
         false,
         enabled,
         "Afficher ou masquer les vues du Studio",
-        egui::vec2(36.0, 30.0),
+        egui::vec2(28.0, 26.0),
         None,
     );
     let popup_open =
@@ -452,13 +500,7 @@ pub(super) fn render_editor_workspace(
     let navigation_inline =
         super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
     #[cfg(windows)]
-    let navigation_rect = if navigation_inline {
-        ui.available_rect_before_wrap()
-    } else if studio_view_uses_merged_toolbar(workspace, editor_ui) {
-        render_studio_project_navigation_header(ui, workspace, editor_ui, project_title)
-    } else {
-        render_view_navigation(ui, editor_ui, workspace)
-    };
+    let navigation_rect = ui.available_rect_before_wrap();
     #[cfg(not(windows))]
     let navigation_rect = render_view_navigation(ui, editor_ui, workspace);
     let has_visible_views = !visible_studio_views(workspace, editor_ui).is_empty();
@@ -739,6 +781,7 @@ fn apply_pending_script_visuals_open(
     }
 }
 
+#[allow(dead_code)]
 fn render_view_navigation(
     ui: &mut egui::Ui,
     editor_ui: &mut EditingStudioUiState,

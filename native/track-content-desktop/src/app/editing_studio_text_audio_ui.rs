@@ -908,6 +908,12 @@ pub(super) fn text_audio_workbench_ui(
     let navigation_header_in_previous_row = false;
     #[cfg(windows)]
     let separate_common_toolbar = ui.available_width() < 920.0;
+    // Sous Windows, la barre de titre porte le titre, l'état et l'export ; la sidebar porte les vues.
+    #[cfg(windows)]
+    let views_in_sidebar = editor_ui.studio_views_in_sidebar;
+    #[cfg(not(windows))]
+    let views_in_sidebar = false;
+    let titlebar_carries_header = cfg!(windows);
     let band_bounds = ui.available_rect_before_wrap();
     let band_shape = ui.painter().add(egui::Shape::Noop);
     let band = ui.vertical(|ui| {
@@ -915,7 +921,10 @@ pub(super) fn text_audio_workbench_ui(
         ui.horizontal_wrapped(|ui| {
             #[cfg(windows)]
             {
-                if !editor_ui.design_board_open && !navigation_header_in_previous_row {
+                if !editor_ui.design_board_open
+                    && !navigation_header_in_previous_row
+                    && !titlebar_carries_header
+                {
                     if inline_navigation {
                         super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
                     } else {
@@ -925,7 +934,7 @@ pub(super) fn text_audio_workbench_ui(
                 }
             }
             #[cfg(windows)]
-            if inline_navigation {
+            if inline_navigation && !views_in_sidebar {
                 super::editing_studio_editor_ui::render_studio_view_navigation_inline(
                     ui, workspace, editor_ui,
                 );
@@ -933,17 +942,22 @@ pub(super) fn text_audio_workbench_ui(
             if !inline_navigation && !navigation_header_in_previous_row {
                 ui.heading(egui::RichText::new("Texte & audio").color(TEXT));
             }
-            if inline_navigation || navigation_header_in_previous_row {
+            let selector_in_this_row = inline_navigation || navigation_header_in_previous_row;
+            if selector_in_this_row
+                && (!titlebar_carries_header || workspace.composition.compositions.len() > 1)
+            {
                 super::editing_studio_composition_ui::composition_selector(
                     ui,
                     &mut workspace.composition,
                 );
-            } else if let Some(composition) = &workspace.composition.active {
-                ui.label(
-                    egui::RichText::new(&composition.name)
-                        .small()
-                        .color(TEXT_MUTED),
-                );
+            } else if !titlebar_carries_header {
+                if let Some(composition) = &workspace.composition.active {
+                    ui.label(
+                        egui::RichText::new(&composition.name)
+                            .small()
+                            .color(TEXT_MUTED),
+                    );
+                }
             }
             let can_undo = workspace.composition.can_undo();
             if super::editing_studio_rush_ui::timeline_icon_text_button(
@@ -967,26 +981,29 @@ pub(super) fn text_audio_workbench_ui(
             ) {
                 workspace.composition.redo();
             }
-            ui.add_enabled(
-                workspace.composition.dirty && !workspace.composition.saving,
-                egui::Button::new("Enregistrer"),
-            )
-            .clicked()
-            .then(|| workspace.composition.retry_save());
-            let status = if workspace.composition.loading {
-                "Chargement…"
-            } else if workspace.composition.saving {
-                "Sauvegarde…"
-            } else if workspace.composition.dirty {
-                "Modifications à enregistrer"
-            } else if workspace.composition.active.is_some() {
-                "Enregistré"
-            } else {
-                "Aucune composition"
-            };
-            ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
+            if !titlebar_carries_header {
+                ui.add_enabled(
+                    workspace.composition.dirty && !workspace.composition.saving,
+                    egui::Button::new("Enregistrer"),
+                )
+                .clicked()
+                .then(|| workspace.composition.retry_save());
+                let status = if workspace.composition.loading {
+                    "Chargement…"
+                } else if workspace.composition.saving {
+                    "Sauvegarde…"
+                } else if workspace.composition.dirty {
+                    "Modifications à enregistrer"
+                } else if workspace.composition.active.is_some() {
+                    "Enregistré"
+                } else {
+                    "Aucune composition"
+                };
+                ui.label(egui::RichText::new(status).small().color(TEXT_MUTED));
+            }
             #[cfg(windows)]
-            if !editor_ui.design_board_open && !separate_common_toolbar {
+            if !editor_ui.design_board_open && !separate_common_toolbar && !titlebar_carries_header
+            {
                 ui.separator();
                 super::editing_studio_ui::studio_action_bar(
                     ui, workspace, editor_ui, ctx, true, false,
@@ -994,7 +1011,7 @@ pub(super) fn text_audio_workbench_ui(
             }
         });
         #[cfg(windows)]
-        if !editor_ui.design_board_open && separate_common_toolbar {
+        if !editor_ui.design_board_open && separate_common_toolbar && !titlebar_carries_header {
             ui.horizontal_wrapped(|ui| {
                 let action_row_width = ui.available_width();
                 ui.set_width(action_row_width);

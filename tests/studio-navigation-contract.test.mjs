@@ -300,175 +300,6 @@ test("mobile studio shell exposes a compact accessible menu", async () => {
   assert.doesNotMatch(styles, /\.studio-mobile-nav[^}]*overflow-x\s*:/);
 });
 
-test("comparison workflow keeps six single-panel mobile accordions", async () => {
-  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
-  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-  assert.match(component, /comparison-workflow-accordion/);
-  assert.equal([...component.matchAll(/comparison-step-panel-[1-6]/g)].length >= 6, true);
-  assert.match(component, /hidden=\{workflowStep !== 1\}/);
-  assert.match(component, /hidden=\{workflowStep !== 6\}/);
-  assert.match(component, /Modèle de montage/);
-  assert.match(component, /comparison-template-options/);
-  assert.match(component, /comparison-template-timeline/);
-  assert.doesNotMatch(component, /role="region" aria-label="Prévisualisation"/);
-  const step5Start = component.indexOf('id="comparison-step-panel-5"');
-  const step6Start = component.indexOf('id="comparison-step-panel-6"');
-  assert.ok(step5Start > -1 && step6Start > step5Start);
-  assert.doesNotMatch(component.slice(step5Start, step6Start), /<video/);
-  assert.match(component, /function updateSegment[\s\S]*?comparisonTemplateId: "custom"/);
-  assert.match(component, /function removeSegment[\s\S]*?comparisonTemplateId: "custom"/);
-  assert.match(component, /function addSegment[\s\S]*?comparisonTemplateId: "custom"/);
-  assert.match(component, /function applyComparisonTemplate[\s\S]*?setDraftDirty\(false\)[\s\S]*?persistProjectDocument/);
-  assert.match(styles, /\.comparison-workflow-accordion\s*\{\s*display:\s*grid/);
-  assert.match(styles, /\.comparison-step-card\.is-active \.comparison-workflow-step/);
-  assert.match(styles, /\.studio-environments \{ min-width: 0; overflow-x: clip; \}/);
-});
-
-test("optional intro motion is hidden behind a closed dropdown", async () => {
-  const [component, styles] = await Promise.all([
-    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
-  ]);
-  const localStepStart = component.indexOf('id="comparison-step-local"');
-  const nextStepStart = component.indexOf('id="comparison-step-panel-3"', localStepStart);
-  const localStep = component.slice(localStepStart, nextStepStart);
-
-  assert.match(localStep, /<details className="comparison-intro-motion-dropdown">/);
-  assert.match(localStep, /<summary className="comparison-intro-motion-summary">/);
-  assert.match(localStep, /comparison-intro-motion-grid/);
-  assert.ok(localStep.indexOf("<details") < localStep.indexOf("renderIntroMotion()"));
-  assert.match(styles, /\.comparison-intro-motion-dropdown\s*\{/);
-  assert.match(styles, /\.comparison-intro-motion-dropdown\[open\]/);
-});
-
-test("optional voice and music notes are hidden behind a closed dropdown", async () => {
-  const [component, styles] = await Promise.all([
-    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
-  ]);
-  const copyStepStart = component.indexOf('id="comparison-step-copy"');
-  const nextStepStart = component.indexOf('id="comparison-step-panel-4"', copyStepStart);
-  const copyStep = component.slice(copyStepStart, nextStepStart);
-
-  assert.match(copyStep, /<details className="comparison-narration-notes-dropdown">/);
-  assert.match(copyStep, /<summary className="comparison-narration-notes-summary">/);
-  assert.match(copyStep, /<label>Voix off/);
-  assert.match(copyStep, /<label>Musique/);
-  assert.ok(copyStep.indexOf("<details") < copyStep.indexOf("<label>Voix off"));
-  assert.match(styles, /\.comparison-narration-notes-dropdown\s*\{/);
-  assert.match(styles, /\.comparison-narration-notes-dropdown\[open\]/);
-});
-
-test("optional audio configuration is hidden behind a closed dropdown", async () => {
-  const [component, styles] = await Promise.all([
-    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
-  ]);
-  const audioStepStart = component.indexOf('id="comparison-step-audio"');
-  const nextStepStart = component.indexOf('id="comparison-step-panel-5"', audioStepStart);
-  const audioStep = component.slice(audioStepStart, nextStepStart);
-
-  assert.match(audioStep, /<details className="comparison-audio-dropdown">/);
-  assert.match(audioStep, /<summary className="comparison-audio-summary">/);
-  assert.match(audioStep, /comparison-audio-card/);
-  assert.ok(audioStep.indexOf("<details") < audioStep.indexOf("comparison-audio-card"));
-  assert.match(styles, /\.comparison-audio-dropdown\s*\{/);
-  assert.match(styles, /\.comparison-audio-dropdown\[open\]/);
-});
-
-test("comparison timeline keeps its editable rows compact", async () => {
-  const [component, styles] = await Promise.all([
-    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
-  ]);
-
-  assert.match(component, /className="comparison-timeline-note"[\s\S]*?rows=\{1\}/);
-  assert.match(styles, /\.comparison-timeline-head, \.comparison-timeline-row \{[^}]*minmax\(106px, \.9fr\)[^}]*gap: 5px[^}]*padding: 7px 8px/);
-  assert.match(styles, /\.comparison-timeline-row input, \.comparison-timeline-row select \{[^}]*font-size: 12px/);
-  assert.match(styles, /\.comparison-timeline-note \{[^}]*height: 36px[^}]*min-height: 36px/);
-});
-
-test("comparison overview lives inside the montage status panel", async () => {
-  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
-  const statusPanelStart = component.indexOf('<aside className="comparison-status-panel"');
-  const overviewStart = component.indexOf('<section className="comparison-overview-card"');
-  const statusPanelEnd = component.indexOf("</aside>", statusPanelStart);
-
-  assert.notEqual(statusPanelStart, -1);
-  assert.notEqual(overviewStart, -1);
-  assert.equal([...component.matchAll(/comparison-overview-card/g)].length, 1);
-  assert.ok(overviewStart > statusPanelStart && overviewStart < statusPanelEnd);
-});
-
-test("comparison status panel does not duplicate the workflow guidance", async () => {
-  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
-  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-
-  assert.doesNotMatch(component, /comparison-status-items|comparison-status-item|comparison-next-action/);
-  assert.doesNotMatch(styles, /comparison-status-items|comparison-status-item|comparison-next-action/);
-  assert.doesNotMatch(component, /nextReadinessAction|nextReadinessTarget|readinessTargets|goToNextReadinessAction/);
-  assert.match(component, /readinessCompleted/);
-  assert.match(component, /comparison-status-trust/);
-});
-
-test("a new comparison asks for its Studio project title before creation", async () => {
-  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
-  assert.match(component, /newComparisonDialogOpen/);
-  assert.match(component, /newComparisonTitle/);
-  assert.match(component, /Un nouveau montage crée un nouveau projet Studio/);
-  assert.match(component, /onCreateStudioProject\?\.\(title\)/);
-  assert.match(component, /onClick=\{openNewComparisonDialog\}/);
-  assert.match(component, /Créer le projet actif/);
-});
-
-test("comparison sources are copied and reconnected automatically without a rights gate", async () => {
-  const [component, domain] = await Promise.all([
-    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/video-comparison.ts", import.meta.url), "utf8"),
-  ]);
-  assert.match(component, /Chemin local géré automatiquement/);
-  assert.match(component, /sourceUploadState/);
-  assert.match(component, /CAPCUT_API_ROOT = "\/api\/capcut"/);
-  assert.match(component, /CAPCUT_API_ROOT}\/comparison\/source\?role=/);
-  assert.doesNotMatch(component, /Droits d’usage|Droits documentés|Droits audio|Droits non confirmés/);
-  assert.doesNotMatch(domain, /ComparisonRightsStatus|rightsStatus|Droits|licence/i);
-});
-
-test("comparison repairs a stale aligned timeline once and avoids a save loop", async () => {
-  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
-  assert.match(component, /const alignedTimelineChanged = Boolean\(initialAlignedTimeline &&/);
-  assert.match(component, /!comparisonTimelinesEqual\(initialDraft\.timeline, initialAlignedTimeline\)/);
-  assert.match(component, /if \(alignedTimelineChanged && initialAlignedTimeline\)/);
-  assert.doesNotMatch(component, /if \(initialAlignedTimeline\) \{\s*void dispatch\(upsertProject/);
-});
-
-test("comparison exposes CapCut failures, allows retry and times out a stuck local service", async () => {
-  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
-  assert.match(component, /const CAPCUT_CREATE_TIMEOUT_MS = 120_000/);
-  assert.match(component, /new AbortController\(\)/);
-  assert.match(component, /capcutFailureMessage/);
-  assert.match(component, /role="alert"/);
-  assert.match(component, /Réessayer dans CapCut/);
-  assert.match(component, /Les 7 contrôles indiquent que le plan est prêt/);
-  assert.match(component, /await persistCapcutLink\(/);
-  assert.match(component, /await dispatch\(patchProject\(\{ projectId, patch \}\)\)\.unwrap\(\)/);
-  assert.match(component, /await dispatch\(flushWorkspaceDocument\(\{ kind: "project", id: projectId \}\)\)\.unwrap\(\)/);
-  assert.match(component, /async function retryCapcutLink\(\)/);
-  assert.match(component, /Réessayer la liaison Studio/);
-  assert.match(component, /capcutPersistencePending && capcutResult\?\.draftId && capcutAutomation !== "saving"/);
-  assert.match(component, /const capcutActionDisabled = !canAutomateCapcut && !canRetryCapcutLink/);
-  assert.doesNotMatch(component, /void dispatch\(upsertProject\(\{ \.\.\.project, comparison: updated/);
-  assert.match(component, /const operationError = capcutError \|\| persistenceError/);
-  assert.match(component, /const CAPCUT_REQUEST_TIMEOUT_MS = 120_000/);
-  assert.match(component, /async function fetchCapcut\(/);
-  assert.match(component, /const projectRef = useRef\(project\)/);
-  assert.match(component, /\}, \[dispatch, persistProjectDocument, project\?\.projectId\]\)/);
-  assert.match(component, /const requestId = capcutCreationRequestId\.current \|\| newCapcutRequestId\(\)/);
-  assert.match(component, /requestId \}/);
-  assert.match(component, /const persistProjectDocument = useCallback/);
-  assert.doesNotMatch(component, /workspace\.projects\.find\(\(item\) => item\.projectId === projectId\) \|\| workspace\.projects\.find/);
-});
-
 test("the retired CTO analysis is no longer exposed by navigation", async () => {
   const paths = [
     "../app/components/unified-studio-shell.tsx",
@@ -506,7 +337,6 @@ test("the shell exposes contextual actions and a persistent theme toggle", async
     "../app/components/video-capture.tsx",
     "../app/components/voice-polish-panel.tsx",
     "../app/components/capcut-control-room.tsx",
-    "../app/components/video-comparison-builder.tsx",
     "../app/store/store.ts",
   ];
   const sources = await Promise.all(paths.map((path) => readFile(new URL(path, import.meta.url), "utf8")));
@@ -526,7 +356,6 @@ test("the shell exposes contextual actions and a persistent theme toggle", async
   assert.match(sources[8], /Créer les planches IA/);
   assert.match(sources[9], /Nettoyer la voix/);
   assert.match(sources[10], /Appliquer et vérifier/);
-  assert.match(sources[11], /Créer dans CapCut/);
 });
 
 test("Atlas starts empty and never falls back to another project's assets", async () => {

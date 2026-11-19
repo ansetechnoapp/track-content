@@ -3252,29 +3252,6 @@ impl TrackContentApp {
                 .and_then(Value::as_str)
                 .unwrap_or("text");
             let linked_draft = (id == "draftId").then(|| self.shell.draft_id.clone());
-            let locked_request_path = if id == "requestPath"
-                && matches!(
-                    script_id.as_str(),
-                    "capcut.comparison-append-preflight" | "capcut.comparison-append"
-                ) {
-                self.workspaces
-                    .comparison
-                    .artifacts
-                    .iter()
-                    .find(|artifact| {
-                        artifact.name == "manifest.json"
-                            && self.workspaces.comparison.loaded_project_id == self.shell.project_id
-                            && !self.workspaces.comparison.dirty
-                            && artifact
-                                .metadata
-                                .get("expectedRevision")
-                                .and_then(Value::as_i64)
-                                == Some(self.workspaces.comparison.loaded_revision)
-                    })
-                    .map(|artifact| artifact.storage_ref.clone())
-            } else {
-                None
-            };
             let locked_audacity_value = if module_id == "audio" {
                 match id.as_str() {
                     "projectPath" => Some(self.audacity.project_path.clone()),
@@ -3364,27 +3341,6 @@ impl TrackContentApp {
                     });
                 });
                 ui.small("Cette valeur provient du fichier, de la piste, de la prise ou du projet actif; elle n’est pas ressaisie dans ce formulaire.");
-            } else if let Some(request_path) = locked_request_path {
-                *value = request_path.clone();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                    ui.monospace(request_path);
-                    if ui.small_button("Copier").clicked() {
-                        ui.ctx().copy_text(value.clone());
-                    }
-                });
-                ui.small("La demande provient du brouillon natif et du projet actif; ce chemin est verrouillé dans cette action.");
-            } else if id == "requestPath"
-                && matches!(
-                    script_id.as_str(),
-                    "capcut.comparison-append-preflight" | "capcut.comparison-append"
-                )
-            {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                    ui.label("Exporter d’abord le manifeste Comparaison actuel.");
-                });
-                ui.small("Le manifeste courant sera rempli ici depuis les résultats de ce projet.");
             } else if let Some(choices) = definition.get("choices").and_then(Value::as_array) {
                 let choices: Vec<String> = choices
                     .iter()
@@ -4162,54 +4118,6 @@ impl TrackContentApp {
                 .inputs
                 .insert("projectId".to_owned(), self.shell.project_id.clone());
             self.scripts.inputs.insert("projectTitle".to_owned(), title);
-        }
-        if module_id == "comparison"
-            && matches!(
-                self.shell.module_action_id.as_str(),
-                "capcut.comparison-append-preflight" | "capcut.comparison-append"
-            )
-        {
-            let project =
-                self.project_catalog.projects.iter().find(|project| {
-                    project.project_id == self.workspaces.comparison.loaded_project_id
-                });
-            self.scripts.inputs.insert(
-                "projectId".to_owned(),
-                self.workspaces.comparison.loaded_project_id.clone(),
-            );
-            self.scripts.inputs.insert(
-                "draftId".to_owned(),
-                project
-                    .and_then(|item| item.draft_id.clone())
-                    .unwrap_or_default(),
-            );
-            self.scripts.inputs.insert(
-                "projectTitle".to_owned(),
-                project.map(|item| item.title.clone()).unwrap_or_default(),
-            );
-            let request_path = self
-                .workspaces
-                .comparison
-                .artifacts
-                .iter()
-                .find(|artifact| {
-                    artifact.name == "manifest.json"
-                        && self.workspaces.comparison.loaded_project_id == self.shell.project_id
-                        && !self.workspaces.comparison.dirty
-                        && artifact
-                            .metadata
-                            .get("expectedRevision")
-                            .and_then(Value::as_i64)
-                            == Some(self.workspaces.comparison.loaded_revision)
-                })
-                .map(|artifact| artifact.storage_ref.clone())
-                .unwrap_or_default();
-            self.scripts
-                .inputs
-                .insert("requestPath".to_owned(), request_path);
-            self.scripts
-                .inputs
-                .insert("trackTitle".to_owned(), "COMPARAISON".to_owned());
         }
         if module_id == "capcut"
             && self

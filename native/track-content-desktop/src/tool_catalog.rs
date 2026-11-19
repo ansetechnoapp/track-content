@@ -268,64 +268,6 @@ pub const MODULES: &[ToolModule] = &[
         "adaptateur natif partiel : précontrôle en lecture seule et conversion avec sauvegarde vérifiée, confirmation Desktop, liaison projectId/draftId exacte, rapport affiché dans le module et enregistré avec opération/artefact SQLite; services et installateur r22 testés sur fixtures; essai sur copie réelle et validation visuelle GUI restent à faire"
     ),
     module!(
-        "comparison",
-        "Assembler Vidéo A + Vidéo B",
-        "Montage préparatoire",
-        "Comparer deux sources, régler leur présentation et préparer le projet CapCut.",
-        "/tools?tool=comparison",
-        "app/components/video-comparison-builder.tsx",
-        true,
-        [
-            "Sources A/B et métadonnées : plateforme, URL, identifiants, créateur, titre, chemin, durée, dimensions, empreinte, statut, notes",
-            "Sélection native des vidéos, de l’audio et de l’intro motion",
-            "Mesure FFprobe : durée, dimensions, cadence, conteneur et codecs",
-            "SHA-256 intégral en blocs avec progression et annulation",
-            "Rôles haut/bas et quatre modèles de timeline plus modèle personnalisé",
-            "Édition manuelle des bornes, layouts, offsets, légendes et notes; ajout/retrait de segments",
-            "Prix min/max, devise, région, confiance, hypothèses, inclus/exclus",
-            "Hook, révélation, CTA, notes voix/musique",
-            "Audio et intro motion optionnels avec durée, placement, volume et fondus",
-            "Canevas 9:16, cadence, disposition split, audio source, textes, ouverture CapCut",
-            "Recherche du registre média et aperçu des sources"
-        ],
-        [
-            "Deux sources locales absolues, présentes et lisibles",
-            "Durées sources positives et identifiants distincts",
-            "Fiche liée au projet actif et révision locale courante",
-            "Timeline contiguë, curseurs A/B continus et couverture dans les limites des sources",
-            "Données prix, format et fichiers optionnels cohérents"
-        ],
-        [
-            "Créer/ouvrir une fiche comparaison dans le projet actif",
-            "Rechercher et choisir des vidéos du registre média du projectId courant ou les sélectionner dans Windows; choisir audio et intro motion",
-            "Mesurer chaque fichier avec FFprobe et calculer son SHA-256",
-            "Suivre la progression ou annuler le calcul d’empreinte",
-            "Préécouter l’audio importé et prévisualiser A, B et l’intro avec empreinte vérifiée",
-            "Régler les rôles A/B et le modèle",
-            "Modifier la timeline segment par segment et ajouter/retirer un plan",
-            "Consulter les données comparatives",
-            "Prévisualiser la timeline calculée",
-            "Copier ou exporter le manifeste et le plan",
-            "Exporter le manifeste et le plan",
-            "Précontrôler puis ajouter les pistes de comparaison à la fin du brouillon CapCut lié"
-        ],
-        [
-            "Métadonnées techniques et SHA-256 des sources/audio/intro",
-            "Lecteur vidéo A/B et intro dans Desktop après import géré et nouvelle vérification SHA-256",
-            "Écoute de l’audio importé après conversion PCM et nouvelle vérification SHA-256",
-            "Données comparatives et timeline",
-            "Manifeste JSON et plan Markdown",
-            "Pistes A/B et textes ajoutés sans remplacer les pistes existantes; uniquement des matériaux déjà présents dans CapCut"
-        ],
-        [
-            "Brouillon sauvegardé en nouvelle révision et erreurs visibles",
-            "Historique et artefacts par projet",
-            "État import source et erreurs CapCut par source affichés"
-        ],
-        "Service local de comparaison et adaptateur CapCut",
-        "Adaptateur natif partiel : fiche/version par projet, quatre modèles, éditeur de timeline manuelle, sélecteurs Windows et recherche vidéo limitée au registre média du projectId courant, mesure FFprobe puis SHA-256 streamé avec progression/annulation, historique SQLite de l’inspection/import, CLI fermée inspect/validate/export, calcul A/B à curseurs indépendants et préflight local; aperçus vidéo A/B/intro depuis Desktop et préécoute audio importée avec SHA-256 revalidé, annulation et abandon des résultats obsolètes; rapports via les actions de consultation/copie/export partagées et historique complet des opérations du projet; append CapCut transactionnel limité aux matériaux déjà présents, avec confirmation Desktop, verrou capcut-write, sauvegarde/restauration et audit; le paquet r20 et l’installateur sont validés sur fixture; essai sur copie réelle et parcours egui visuel restent à valider"
-    ),
-    module!(
         "motion",
         "Motion",
         "Animation",
@@ -782,10 +724,6 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
         ],
         "dynamic-text" => &["video.dynamic-text-preflight", "video.dynamic-text-render"],
         "hyperframes" => &["hyperframes.preflight", "hyperframes.render"],
-        "comparison" => &[
-            "capcut.comparison-append-preflight",
-            "capcut.comparison-append",
-        ],
         "media" => &["capcut.draft-inspect"],
         "audio" => &[
             "audacity.health",
@@ -869,11 +807,6 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
             "dossiers show <folder-id>",
             "dossiers preview-create <project-id>",
         ],
-        "comparison" => &[
-            "comparison inspect <request.json>",
-            "comparison validate <request.json>",
-            "comparison export <request.json>",
-        ],
         "speech" => &[
             "speech validate <request.json>",
             "speech export <request.json>",
@@ -922,7 +855,7 @@ pub fn execution_status(id: &str) -> &'static str {
             "native_adapter_partial"
         }
         "reuse" | "capcut" | "motion" => "native_adapter_partial",
-        "dynamic-text" | "media" | "comparison"
+        "dynamic-text" | "media"
         | "vectorize" | "speech" | "audio" => "native_adapter_partial",
         _ => "catalogued_native_adapter_pending",
     }
@@ -968,7 +901,7 @@ mod tests {
     #[test]
     fn catalog_covers_current_native_tools_and_reference_pages() {
         assert_eq!(REFERENCE_PAGES.len(), 0);
-        assert_eq!(MODULES.len(), 13);
+        assert_eq!(MODULES.len(), 12);
         assert!(
             find_module("quiz-video").is_none(),
             "l’écran Quiz vidéo doit rester absent du catalogue natif"
@@ -989,11 +922,15 @@ mod tests {
             find_module("visual-variation").is_none(),
             "l’écran Variations visuelles doit rester absent du catalogue natif"
         );
+        assert!(
+            find_module("comparison").is_none(),
+            "l’écran Assembler Vidéo A + Vidéo B (comparison) doit rester absent du catalogue natif"
+        );
 
         let ids: HashSet<_> = MODULES.iter().map(|module| module.id).collect();
         assert_eq!(
             ids.len(),
-            13,
+            12,
             "les identifiants de modules doivent être uniques"
         );
         for module in MODULES {
@@ -1054,8 +991,6 @@ mod tests {
             "video.preflight",
             "audio.tts-preflight",
             "audio.tts-generate",
-            "capcut.comparison-append-preflight",
-            "capcut.comparison-append",
             "capcut.adapters",
             "capcut.inspect",
             "capcut.split-preflight",
@@ -1138,12 +1073,6 @@ mod tests {
                 .iter()
                 .all(|command| command.starts_with("media "))
         );
-        assert_eq!(available_native_commands("comparison").len(), 3);
-        assert!(
-            available_native_commands("comparison")
-                .iter()
-                .all(|command| command.starts_with("comparison "))
-        );
         assert_eq!(
             available_native_commands("vectorize"),
             &["vectorize sources <project-id>"]
@@ -1213,7 +1142,6 @@ mod tests {
                 "video.overlay-preview"
             ]
         );
-        assert_eq!(available_script_ids("comparison").len(), 2);
         assert!(
             find_module("capcut")
                 .unwrap()

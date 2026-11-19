@@ -35,18 +35,7 @@ impl ProjectPanelInteraction {
     ) {
         self.trigger_rect = Some(response.rect);
         if response.clicked() {
-            if self.pinned_open {
-                self.pinned_open = false;
-                self.hover_suppressed_until_trigger_exit = true;
-                self.hover_close_at = None;
-                *panel_open = false;
-            } else {
-                self.pinned_open = true;
-                self.hover_suppressed_until_trigger_exit = false;
-                self.hover_close_at = None;
-                *panel_open = true;
-            }
-            ctx.request_repaint();
+            self.toggle_pinned(ctx, panel_open);
         } else if response.hovered()
             && !self.pinned_open
             && !self.hover_suppressed_until_trigger_exit
@@ -59,10 +48,36 @@ impl ProjectPanelInteraction {
         }
     }
 
+    /// Bascule épinglée du panneau, partagée avec la capsule de projet de la barre de titre.
+    pub(super) fn toggle_pinned(&mut self, ctx: &egui::Context, panel_open: &mut bool) {
+        if self.pinned_open {
+            self.pinned_open = false;
+            self.hover_suppressed_until_trigger_exit = true;
+            self.hover_close_at = None;
+            *panel_open = false;
+        } else {
+            self.pinned_open = true;
+            self.hover_suppressed_until_trigger_exit = false;
+            self.hover_close_at = None;
+            *panel_open = true;
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn close_for_compact_layout(&mut self) {
         self.pinned_open = false;
         self.hover_suppressed_until_trigger_exit = true;
         self.hover_close_at = None;
+    }
+
+    /// Ouvre le panneau en mode épinglé : sans épinglage, la fermeture par survol
+    /// annulerait l'ouverture demandée par une capture diagnostique sans pointeur.
+    #[cfg(feature = "gui-diagnostics")]
+    pub(super) fn pin_open(&mut self, panel_open: &mut bool) {
+        self.pinned_open = true;
+        self.hover_suppressed_until_trigger_exit = false;
+        self.hover_close_at = None;
+        *panel_open = true;
     }
 
     pub(super) fn update_hover_visibility(
@@ -111,9 +126,20 @@ impl ProjectPanelInteraction {
 }
 
 #[cfg(windows)]
+pub(super) enum ProjectSidebarRequest {
+    /// Ouvre le module Dossiers, source canonique de création de projet.
+    OpenDossiersModule,
+    /// Monte un montage vide dans le projet actif, puis l'écran du Studio.
+    NewBlankComposition,
+    /// Sélectionne une vue du Studio ; la coque y navigue si l'utilisateur en est sorti.
+    StudioViewSelected(super::app_state::EditingStudioView),
+}
+
+#[cfg(windows)]
 pub(super) struct ProjectSidebarOutput {
     pub(super) selected_project: Option<crate::storage::ProjectRegistryProjection>,
     pub(super) rect: Option<egui::Rect>,
+    pub(super) request: Option<ProjectSidebarRequest>,
 }
 
 #[cfg(windows)]
@@ -143,21 +169,27 @@ pub(super) fn project_panel_toggle_button(ui: &mut egui::Ui, panel_open: bool) -
 }
 
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn active_project_sidebar(
     ctx: &egui::Context,
     panel_open: bool,
     projects: &[crate::storage::ProjectRegistryProjection],
     active_project_id: &str,
-    active_project_title: &str,
     search_query: &mut String,
+    workspace: &crate::editing_studio::Workspace,
+    editor_ui: &super::app_state::EditingStudioUiState,
     draw_global_workspace_selector: impl FnOnce(&mut egui::Ui),
 ) -> ProjectSidebarOutput {
     if !panel_open {
         return ProjectSidebarOutput {
             selected_project: None,
             rect: None,
+            request: None,
         };
     }
+
+    use crate::app::studio_shell_theme as tokens;
+    use crate::shell_icons::Icon;
 
     let normalized_query = search_query.trim().to_lowercase();
     let matching_projects = projects
@@ -182,227 +214,291 @@ pub(super) fn active_project_sidebar(
         )
     };
     let mut selected_project_id = active_project_id.to_owned();
+    let mut request = None;
+
+    let search_open_id = egui::Id::new("project-sidebar-search-open");
+    let projects_open_id = egui::Id::new("project-sidebar-projects-open");
+    let mut search_open = ctx
+        .data(|data| data.get_temp::<bool>(search_open_id))
+        .unwrap_or(false);
+    let mut projects_expanded = ctx
+        .data(|data| data.get_temp::<bool>(projects_open_id))
+        .unwrap_or(true);
+    let mut search_needs_focus = false;
+    let mut search_has_focus = false;
+
+    let render_status = workspace
+        .composition_render
+        .status_for_project(&workspace.project_id);
+    let render_busy_elsewhere = workspace
+        .composition_render
+        .running_for_other_project(&workspace.project_id);
 
     let panel_response = egui::SidePanel::left("active-project-sidebar")
         .exact_width(crate::layout::PROJECT_SIDEBAR_WIDTH)
         .resizable(false)
         .frame(
             egui::Frame::new()
-                .fill(ctx.style().visuals.panel_fill)
-                .stroke(ctx.style().visuals.widgets.noninteractive.bg_stroke)
-                .inner_margin(egui::Margin::symmetric(12, 10)),
+                .fill(tokens::SIDEBAR_BG)
+                .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR))
+                .inner_margin(egui::Margin::symmetric(10, 10)),
         )
         .show(ctx, |ui| {
-            draw_global_workspace_selector(ui);
-            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
 
-            let accent = ui.visuals().hyperlink_color;
-            let muted_text = ui.visuals().widgets.noninteractive.fg_stroke.color;
-            let primary_text = ui.visuals().widgets.inactive.fg_stroke.color;
-            let active_project_title = if active_project_title.trim().is_empty() {
-                "Aucun projet actif"
-            } else {
-                active_project_title
-            };
-            let header_width = ui.available_width();
+            // ── En-tête : titre de la section active, messages du Studio, recherche ──
+            let header_row_width = ui.available_width();
             ui.allocate_ui_with_layout(
-                egui::vec2(header_width, 22.0),
+                egui::vec2(header_row_width, 28.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.label(
-                        egui::RichText::new("PROJETS")
-                            .size(13.0)
-                            .strong()
-                            .color(primary_text),
-                    );
-                    let count_width = ui
-                        .painter()
-                        .layout_no_wrap(
-                            count_label.clone(),
-                            egui::FontId::proportional(10.0),
-                            muted_text,
-                        )
-                        .size()
-                        .x
-                        + 16.0;
-                    ui.add_space((ui.available_width() - count_width).max(0.0));
-                    egui::Frame::new()
-                        .fill(ui.visuals().faint_bg_color)
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(&count_label)
-                                    .size(10.0)
-                                    .color(muted_text),
+                    draw_global_workspace_selector(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let loupe = tokens::sidebar_button_ui(
+                            ui,
+                            Icon::Search,
+                            None,
+                            egui::vec2(26.0, 26.0),
+                        );
+                        let loupe_rect = loupe.rect;
+                        let loupe_clicked = loupe.clicked();
+                        let bell =
+                            tokens::sidebar_button_ui(ui, Icon::Bell, None, egui::vec2(26.0, 26.0));
+                        if render_status.is_some() || render_busy_elsewhere {
+                            let badge = if render_status.is_some_and(|status| status.error.is_some())
+                            {
+                                super::editing_studio_theme::ERROR
+                            } else {
+                                tokens::ACCENT
+                            };
+                            ui.painter().circle_filled(
+                                egui::pos2(bell.rect.right() - 4.0, bell.rect.top() + 5.0),
+                                3.0,
+                                badge,
                             );
-                        });
+                        }
+                        if loupe_clicked {
+                            search_open = !search_open;
+                            search_needs_focus = search_open;
+                            if !search_open {
+                                search_query.clear();
+                            }
+                            ctx.request_repaint();
+                        }
+                        if search_open {
+                            ui.painter().rect_stroke(
+                                loupe_rect,
+                                tokens::CAPSULE_RADIUS,
+                                egui::Stroke::new(1.0, tokens::ACCENT),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        loupe.on_hover_text("Rechercher un projet");
+                        egui::Popup::menu(&bell)
+                            .align(egui::RectAlign::TOP_START)
+                            .width(300.0)
+                            .style(sidebar_popup_style)
+                            .frame(sidebar_popup_frame())
+                            .show(|ui| {
+                                super::studio_message_center::composition_render_messages_ui(
+                                    ui, workspace,
+                                );
+                            });
+                        bell.on_hover_text("Messages du Studio");
+                    });
                 },
             );
 
             let search_id = ui.make_persistent_id("active-project-sidebar-search");
-            ui.add_space(8.0);
-            let search_width = ui.available_width();
-            let search_frame = egui::Frame::new()
-                .fill(ui.visuals().widgets.inactive.bg_fill)
-                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                .corner_radius(egui::CornerRadius::same(7))
-                .inner_margin(egui::Margin::symmetric(8, 0))
-                .show(ui, |ui| {
-                    ui.set_min_size(egui::vec2((search_width - 16.0).max(0.0), 34.0));
-                    ui.horizontal(|ui| {
-                        let icon_rect = ui
-                            .allocate_exact_size(egui::vec2(15.0, 16.0), egui::Sense::hover())
-                            .0;
-                        let icon_center = icon_rect.center() - egui::vec2(1.5, 1.0);
-                        let icon_stroke = egui::Stroke::new(1.35, muted_text);
-                        ui.painter().circle_stroke(icon_center, 4.6, icon_stroke);
-                        ui.painter().line_segment(
-                            [
-                                icon_center + egui::vec2(3.4, 3.4),
-                                icon_center + egui::vec2(6.5, 6.5),
-                            ],
-                            icon_stroke,
-                        );
-                        ui.add_sized(
-                            egui::vec2(ui.available_width(), 34.0),
-                            egui::TextEdit::singleline(search_query)
-                                .id(search_id)
-                                .hint_text("Rechercher par numéro ou titre…")
-                                .frame(false)
-                                .margin(egui::Margin::ZERO)
-                                .vertical_align(egui::Align::Center),
-                        )
-                    })
-                    .inner
-                });
-            if search_frame.inner.has_focus() {
-                ui.painter().rect_stroke(
-                    search_frame.response.rect,
-                    egui::CornerRadius::same(7),
-                    ui.visuals().selection.stroke,
-                    egui::StrokeKind::Inside,
-                );
+            if search_open {
+                ui.add_space(6.0);
+                let search_width = ui.available_width();
+                let search_frame = egui::Frame::new()
+                    .fill(tokens::ROW_HOVER_BG)
+                    .stroke(egui::Stroke::new(1.0, tokens::SEPARATOR))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(8, 0))
+                    .show(ui, |ui| {
+                        ui.set_min_size(egui::vec2((search_width - 16.0).max(0.0), 28.0));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let icon_rect = ui
+                                .allocate_exact_size(egui::vec2(15.0, 16.0), egui::Sense::hover())
+                                .0;
+                            crate::shell_icons::paint(
+                                ui.painter(),
+                                icon_rect,
+                                Icon::Search,
+                                tokens::TEXT_MUTED,
+                            );
+                            ui.add_sized(
+                                egui::vec2(ui.available_width(), 28.0),
+                                egui::TextEdit::singleline(search_query)
+                                    .id(search_id)
+                                    .hint_text("Rechercher par numéro ou titre…")
+                                    .frame(false)
+                                    .margin(egui::Margin::ZERO)
+                                    .vertical_align(egui::Align::Center),
+                            )
+                        })
+                        .inner
+                    });
+                if search_needs_focus {
+                    search_frame.inner.request_focus();
+                }
+                search_has_focus = search_frame.inner.has_focus();
+                if search_frame.inner.has_focus() {
+                    ui.painter().rect_stroke(
+                        search_frame.response.rect,
+                        egui::CornerRadius::same(6),
+                        egui::Stroke::new(1.0, tokens::ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
             }
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new("PROJET ACTIF")
-                    .size(10.0)
-                    .strong()
-                    .color(muted_text),
+
+            // ── Création : montage vide dans le projet actif, ou projet via le module Dossiers ──
+            ui.add_space(8.0);
+            let create_width = ui.available_width();
+            let create_button = tokens::sidebar_button_ui(
+                ui,
+                Icon::Plus,
+                Some("Nouveau projet / montage"),
+                egui::vec2(create_width, tokens::PRIMARY_BUTTON_HEIGHT),
             );
-            ui.add_space(1.0);
-            ui.label(
-                egui::RichText::new(active_project_title)
-                    .size(12.5)
-                    .strong()
-                    .color(primary_text),
-            )
-            .on_hover_text(active_project_title);
-            ui.add_space(5.0);
-            let (divider_rect, _) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter().hline(
-                divider_rect.x_range(),
-                divider_rect.center().y,
-                ui.visuals().widgets.noninteractive.bg_stroke,
+            let has_active_project = !workspace.project_id.trim().is_empty();
+            egui::Popup::menu(&create_button)
+                .align(egui::RectAlign::TOP_START)
+                .width(252.0)
+                .style(sidebar_popup_style)
+                .frame(sidebar_popup_frame())
+                .show(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let blank_label = if has_active_project {
+                        "Crée un montage vide dans le projet actif."
+                    } else {
+                        "Sélectionne d’abord un projet actif."
+                    };
+                    if ui
+                        .add_enabled(has_active_project, egui::Button::new("Nouveau montage vide"))
+                        .on_hover_text(blank_label)
+                        .clicked()
+                    {
+                        request = Some(ProjectSidebarRequest::NewBlankComposition);
+                    }
+                    if ui
+                        .button("Nouveau projet (Dossiers)")
+                        .on_hover_text("Le registre des dossiers reste la source de création.")
+                        .clicked()
+                    {
+                        request = Some(ProjectSidebarRequest::OpenDossiersModule);
+                    }
+                });
+
+            // ── Vues du Studio ──────────────────────────────────────────────
+            ui.add_space(12.0);
+            if let Some(view) =
+                super::editing_studio_editor_ui::studio_views_sidebar_ui(ui, workspace, editor_ui)
+            {
+                request = Some(ProjectSidebarRequest::StudioViewSelected(view));
+            }
+
+            // ── Arborescence des projets ────────────────────────────────────
+            ui.add_space(12.0);
+            let (projects_header_rect, projects_header_response) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), 22.0),
+                egui::Sense::click(),
             );
-            ui.add_space(5.0);
+            crate::shell_icons::paint(
+                ui.painter(),
+                egui::Rect::from_center_size(
+                    egui::pos2(
+                        projects_header_rect.left() + 6.0,
+                        projects_header_rect.center().y,
+                    ),
+                    egui::vec2(12.0, 12.0),
+                ),
+                if projects_expanded {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                if projects_expanded {
+                    tokens::TEXT_PRIMARY
+                } else {
+                    tokens::TEXT_MUTED
+                },
+            );
+            ui.painter().text(
+                egui::pos2(projects_header_rect.left() + 16.0, projects_header_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Projets",
+                super::editing_studio_theme::bold_font(ctx, 12.5),
+                if projects_expanded {
+                    tokens::TEXT_PRIMARY
+                } else {
+                    tokens::TEXT_SECONDARY
+                },
+            );
+            ui.painter().text(
+                egui::pos2(
+                    projects_header_rect.right(),
+                    projects_header_rect.center().y,
+                ),
+                egui::Align2::RIGHT_CENTER,
+                count_label,
+                super::editing_studio_theme::ui_font(ctx, 10.0),
+                tokens::TEXT_MUTED,
+            );
+            if projects_header_response.clicked() {
+                projects_expanded = !projects_expanded;
+                ctx.request_repaint();
+            }
+            projects_header_response.on_hover_text(if projects_expanded {
+                "Masquer la liste des projets"
+            } else {
+                "Afficher la liste des projets"
+            });
+
+            if !projects_expanded {
+                return;
+            }
+            ui.add_space(2.0);
 
             egui::ScrollArea::vertical()
                 .id_salt("active-project-sidebar-results")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     for project in &matching_projects {
                         let is_active = selected_project_id == project.project_id;
-                        let row_width = ui.available_width();
-                        let mut label = egui::text::LayoutJob::default();
-                        label.halign = egui::Align::Min;
-                        label.wrap.max_width = (row_width - 20.0).max(1.0);
-                        label.append(
-                            &project.folder_id,
-                            0.0,
-                            egui::TextFormat {
-                                font_id: egui::FontId::new(10.0, egui::FontFamily::Monospace),
-                                color: muted_text,
-                                ..Default::default()
-                            },
-                        );
-                        label.append("\n", 0.0, egui::TextFormat::default());
-                        label.append(
-                            &project.title,
-                            0.0,
-                            egui::TextFormat {
-                                font_id: egui::FontId::proportional(12.5),
-                                color: primary_text,
-                                ..Default::default()
-                            },
-                        );
-                        let row_fill = if is_active {
-                            ui.visuals().selection.bg_fill
-                        } else {
-                            ui.visuals().widgets.inactive.bg_fill
-                        };
-                        let row_stroke = if is_active {
-                            ui.visuals().selection.stroke
-                        } else {
-                            ui.visuals().widgets.noninteractive.bg_stroke
-                        };
-                        let response = ui
-                            .scope(|ui| {
-                                ui.spacing_mut().button_padding = egui::vec2(8.0, 1.0);
-                                ui.add(
-                                    egui::Button::selectable(
-                                        is_active,
-                                        egui::WidgetText::from(label),
-                                    )
-                                    .wrap()
-                                    .frame(true)
-                                    .frame_when_inactive(true)
-                                    .fill(row_fill)
-                                    .stroke(row_stroke)
-                                    .min_size(egui::vec2(row_width, 40.0))
-                                    .corner_radius(egui::CornerRadius::same(6)),
-                                )
-                            })
-                            .inner
-                            .on_hover_text(format!("{}\n{}", project.title, project.project_id));
-                        if response.hovered() || response.has_focus() {
-                            let focus_stroke = if response.has_focus() || is_active {
-                                ui.visuals().selection.stroke
-                            } else {
-                                ui.visuals().widgets.hovered.bg_stroke
-                            };
-                            ui.painter().rect_stroke(
-                                response.rect.shrink(0.5),
-                                egui::CornerRadius::same(6),
-                                focus_stroke,
-                                egui::StrokeKind::Inside,
-                            );
-                        }
-                        if is_active {
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_max(
-                                    response.rect.left_top(),
-                                    egui::pos2(response.rect.left() + 3.0, response.rect.bottom()),
-                                ),
-                                egui::CornerRadius::same(2),
-                                accent,
-                            );
-                        }
+                        let row_label = format!("{} {}", project.folder_id, project.title);
+                        let response = tokens::sidebar_row_ui_with_fill(
+                            ui,
+                            Some(Icon::Projects),
+                            &row_label,
+                            is_active,
+                            tokens::PROJECT_ROW_HEIGHT,
+                            tokens::PROJECT_ROW_BG,
+                            tokens::PROJECT_ROW_STROKE,
+                        )
+                        .on_hover_text(format!("{}\n{}", project.title, project.project_id));
                         if response.clicked() {
                             selected_project_id = project.project_id.clone();
                         }
-                        ui.add_space(1.0);
                     }
 
                     if matching_projects.is_empty() {
-                        ui.label("Aucun projet trouvé");
+                        ui.label(
+                            egui::RichText::new("Aucun projet trouvé")
+                                .size(11.5)
+                                .color(tokens::TEXT_MUTED),
+                        );
                     }
                 });
 
-            if search_frame.inner.has_focus()
+            if search_has_focus
                 && !normalized_query.is_empty()
                 && ui.input(|input| input.key_pressed(egui::Key::Enter))
             {
@@ -412,12 +508,15 @@ pub(super) fn active_project_sidebar(
                 }
             }
         });
+    ctx.data_mut(|data| data.insert_temp(search_open_id, search_open));
+    ctx.data_mut(|data| data.insert_temp(projects_open_id, projects_expanded));
     let panel_rect = panel_response.response.rect;
 
     if selected_project_id == active_project_id {
         return ProjectSidebarOutput {
             selected_project: None,
             rect: Some(panel_rect),
+            request,
         };
     }
     search_query.clear();
@@ -428,7 +527,37 @@ pub(super) fn active_project_sidebar(
     ProjectSidebarOutput {
         selected_project,
         rect: Some(panel_rect),
+        request,
     }
+}
+
+/// Habillage des popups du panneau latéral, aligné sur les menus du Studio.
+#[cfg(windows)]
+fn sidebar_popup_style(style: &mut egui::Style) {
+    use crate::app::studio_shell_theme as tokens;
+    style.visuals.widgets.noninteractive.fg_stroke =
+        egui::Stroke::new(1.0, super::editing_studio_theme::TEXT);
+    style.visuals.widgets.inactive.fg_stroke =
+        egui::Stroke::new(1.0, tokens::TEXT_SECONDARY);
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens::SEPARATOR);
+    style.visuals.widgets.hovered.bg_fill = super::editing_studio_theme::HOVER;
+    style.visuals.widgets.hovered.fg_stroke =
+        egui::Stroke::new(1.0, super::editing_studio_theme::TEXT);
+    style.visuals.widgets.active.bg_fill = super::editing_studio_theme::ACTIVE;
+    style.visuals.widgets.active.fg_stroke =
+        egui::Stroke::new(1.0, super::editing_studio_theme::TEXT);
+    style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    style.spacing.interact_size.y = 26.0;
+}
+
+#[cfg(windows)]
+fn sidebar_popup_frame() -> egui::Frame {
+    use crate::app::studio_shell_theme as tokens;
+    egui::Frame::new()
+        .fill(tokens::ACTIVE_CAPSULE_BG)
+        .stroke(egui::Stroke::new(1.0, tokens::ACTIVE_CAPSULE_STROKE))
+        .corner_radius(tokens::CAPSULE_RADIUS)
+        .inner_margin(egui::Margin::same(6))
 }
 
 #[cfg(not(windows))]

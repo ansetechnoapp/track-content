@@ -20,8 +20,6 @@ mod capcut_motion_templates_ui;
 mod capcut_ui;
 #[path = "app/capture_ui.rs"]
 mod capture_ui;
-#[path = "app/comparison_ui.rs"]
-mod comparison_ui;
 #[path = "app/dossier_ui.rs"]
 mod dossier_ui;
 #[path = "app/editing_studio_ab_ui.rs"]
@@ -104,6 +102,8 @@ mod shell_ui;
 mod speech_ui;
 #[path = "app/studio_message_center.rs"]
 mod studio_message_center;
+#[path = "app/studio_shell_theme.rs"]
+mod studio_shell_theme;
 #[path = "app/vectorize_ui.rs"]
 mod vectorize_ui;
 #[path = "app/voice_result_io.rs"]
@@ -137,160 +137,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ComparisonProbeTarget {
-    SourceA,
-    SourceB,
-    Audio,
-    Intro,
-}
-
-impl ComparisonProbeTarget {
-    fn key(self) -> &'static str {
-        match self {
-            Self::SourceA => "source-a",
-            Self::SourceB => "source-b",
-            Self::Audio => "audio",
-            Self::Intro => "intro",
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            Self::SourceA => "source A",
-            Self::SourceB => "source B",
-            Self::Audio => "audio",
-            Self::Intro => "intro motion",
-        }
-    }
-    fn media_kind(self) -> &'static str {
-        match self {
-            Self::Audio => "audio",
-            Self::SourceA | Self::SourceB | Self::Intro => "video",
-        }
-    }
-}
-
-enum ComparisonProbeMessage {
-    Progress {
-        read_bytes: u64,
-        total_bytes: u64,
-    },
-    Finished(
-        (
-            String,
-            ComparisonProbeTarget,
-            String,
-            PathBuf,
-            i64,
-            comparison_ui::ComparisonProbeResult,
-            Result<(), String>,
-            u64,
-        ),
-    ),
-}
-
-enum ComparisonLoadMessage {
-    Finished {
-        project_id: String,
-        result: Result<(i64, Value, Vec<ArtifactRecord>), String>,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ComparisonFileDialogAction {
-    Select,
-    Import,
-}
-
-enum ComparisonFileDialogMessage {
-    Finished {
-        generation: u64,
-        project_id: String,
-        target: ComparisonProbeTarget,
-        action: ComparisonFileDialogAction,
-        path: Option<PathBuf>,
-    },
-}
-
-enum ComparisonImportMessage {
-    Progress {
-        copied_bytes: u64,
-        total_bytes: u64,
-    },
-    Finished(
-        (
-            String,
-            ComparisonProbeTarget,
-            PathBuf,
-            String,
-            i64,
-            i64,
-            comparison_ui::ComparisonImportResult,
-            Result<i64, String>,
-            Result<(), String>,
-            u64,
-        ),
-    ),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ComparisonIoKind {
-    SaveDraft,
-    ExportPlan,
-}
-
-enum ComparisonIoMessage {
-    DraftSaved {
-        project_id: String,
-        draft_snapshot: Value,
-        result: Result<i64, String>,
-    },
-    PlanExported {
-        project_id: String,
-        expected_revision: i64,
-        draft_snapshot: Value,
-        result: Result<crate::comparison::SavedOutputs, String>,
-    },
-}
-
-#[derive(Default)]
-struct ComparisonTaskState {
-    active_step: comparison_ui::ComparisonStep,
-    load_rx: Option<Receiver<ComparisonLoadMessage>>,
-    loading_project_id: Option<String>,
-    load_failed_project_id: Option<String>,
-    file_dialog_rx: Option<Receiver<ComparisonFileDialogMessage>>,
-    file_dialog_running: Option<(
-        u64,
-        String,
-        ComparisonProbeTarget,
-        ComparisonFileDialogAction,
-    )>,
-    file_dialog_generation: u64,
-    audio_preview_project_id: String,
-    audio_preview_ref: Option<String>,
-    audio_preview_sha256: Option<String>,
-    media_search: String,
-    preview_pending: Option<(String, ComparisonProbeTarget, String)>,
-    preview_ref: Option<String>,
-    probe_rx: Option<Receiver<ComparisonProbeMessage>>,
-    probe_running: Option<(String, ComparisonProbeTarget, String, PathBuf, i64)>,
-    probe_cancel: Option<Arc<AtomicBool>>,
-    probe_generation: u64,
-    probe_progress: Option<(u64, u64)>,
-    import_rx: Option<Receiver<ComparisonImportMessage>>,
-    import_running: Option<(String, ComparisonProbeTarget, PathBuf, String, i64, i64)>,
-    import_cancel: Option<Arc<AtomicBool>>,
-    import_generation: u64,
-    import_progress: Option<(u64, u64)>,
-    io_rx: Option<Receiver<ComparisonIoMessage>>,
-    io_running: Option<ComparisonIoKind>,
-}
 
 enum DossierImportMessage {
     Preview(Result<crate::dossiers::DossierImportPreview, String>),
@@ -388,15 +237,10 @@ impl Drop for VideoPreviewPlayer {
 
 #[cfg(test)]
 mod video_frame_reader_tests {
-    use super::comparison_ui::{
-        comparison_audio_preview_artifact_record, comparison_audio_preview_matches,
-        comparison_preview_artifact_record,
-    };
     use super::{
-        ComparisonProbeTarget, VIDEO_PREVIEW_DURATION_MS, VIDEO_PREVIEW_LAST_FRAME_MS,
+        VIDEO_PREVIEW_DURATION_MS, VIDEO_PREVIEW_LAST_FRAME_MS,
         VideoPreviewPlayer, read_video_rgba_frame,
     };
-    use crate::comparison::Source;
     use std::io::{Cursor, ErrorKind};
 
     #[test]
@@ -439,244 +283,8 @@ mod video_frame_reader_tests {
         assert_eq!(player.active_duration_ms(), 1_000);
     }
 
-    #[test]
-    fn comparison_preview_requires_a_project_absolute_path_and_valid_sha256() {
-        let mut source = Source {
-            local_path: std::env::temp_dir()
-                .join("comparison-preview.mp4")
-                .display()
-                .to_string(),
-            file_name: "comparison-preview.mp4".into(),
-            sha256: "a".repeat(64),
-            duration_seconds: Some(12.5),
-            ..Source::default()
-        };
-        let artifact = comparison_preview_artifact_record(
-            "project-a",
-            ComparisonProbeTarget::SourceA,
-            &source.file_name,
-            &source.local_path,
-            &source.sha256,
-            source.duration_seconds,
-        )
-        .unwrap();
-        assert_eq!(artifact.project_id, "project-a");
-        assert_eq!(artifact.tool_id, "comparison-preview");
-        assert_eq!(artifact.storage_ref, source.local_path);
-        assert_eq!(artifact.metadata["durationSeconds"], 12.5);
-        let intro = comparison_preview_artifact_record(
-            "project-a",
-            ComparisonProbeTarget::Intro,
-            "intro.mp4",
-            &source.local_path,
-            &source.sha256,
-            Some(3.0),
-        )
-        .unwrap();
-        assert_eq!(intro.metadata["target"], "intro");
-        assert_eq!(intro.name, "intro.mp4");
-        assert!(
-            comparison_preview_artifact_record(
-                "project-a",
-                ComparisonProbeTarget::Audio,
-                "audio.mp3",
-                &source.local_path,
-                &source.sha256,
-                Some(3.0),
-            )
-            .is_err()
-        );
-        assert!(
-            comparison_preview_artifact_record(
-                "desktop-global",
-                ComparisonProbeTarget::SourceA,
-                &source.file_name,
-                &source.local_path,
-                &source.sha256,
-                source.duration_seconds
-            )
-            .is_err()
-        );
-        source.sha256 = "invalid".into();
-        assert!(
-            comparison_preview_artifact_record(
-                "project-a",
-                ComparisonProbeTarget::SourceA,
-                &source.file_name,
-                &source.local_path,
-                &source.sha256,
-                source.duration_seconds
-            )
-            .unwrap_err()
-            .contains("SHA-256")
-        );
-        source.sha256 = "a".repeat(64);
-        source.local_path.clear();
-        assert!(
-            comparison_preview_artifact_record(
-                "project-a",
-                ComparisonProbeTarget::SourceA,
-                &source.file_name,
-                &source.local_path,
-                &source.sha256,
-                source.duration_seconds
-            )
-            .unwrap_err()
-            .contains("importe")
-        );
-    }
-
-    #[test]
-    fn comparison_audio_preview_requires_project_managed_path_and_hash() {
-        let path = std::env::temp_dir()
-            .join("comparison-audio-preview.mp3")
-            .display()
-            .to_string();
-        let artifact = comparison_audio_preview_artifact_record(
-            "project-a",
-            "music.mp3",
-            &path,
-            &"b".repeat(64),
-            Some(32.0),
-        )
-        .unwrap();
-        assert_eq!(artifact.project_id, "project-a");
-        assert_eq!(artifact.mime_type, "audio/*");
-        assert_eq!(artifact.metadata["target"], "audio");
-        assert!(
-            comparison_audio_preview_artifact_record(
-                "desktop-global",
-                "music.mp3",
-                &path,
-                &"b".repeat(64),
-                Some(32.0),
-            )
-            .is_err()
-        );
-        assert!(
-            comparison_audio_preview_artifact_record(
-                "project-a",
-                "music.mp3",
-                "workflow:audio",
-                &"b".repeat(64),
-                Some(32.0),
-            )
-            .is_err()
-        );
-        assert!(
-            comparison_audio_preview_artifact_record(
-                "project-a",
-                "music.mp3",
-                &path,
-                "invalid",
-                Some(32.0),
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn comparison_audio_preview_discards_a_changed_project_source_or_hash() {
-        let current = || {
-            comparison_audio_preview_matches(
-                "project-a",
-                "project-a",
-                "C:/Desktop/audio.mp3",
-                &"c".repeat(64),
-                "project-a",
-                "C:/Desktop/audio.mp3",
-                &"c".repeat(64),
-            )
-        };
-        assert!(current());
-        assert!(!comparison_audio_preview_matches(
-            "project-b",
-            "project-a",
-            "C:/Desktop/audio.mp3",
-            &"c".repeat(64),
-            "project-a",
-            "C:/Desktop/audio.mp3",
-            &"c".repeat(64),
-        ));
-        assert!(!comparison_audio_preview_matches(
-            "project-a",
-            "project-a",
-            "C:/Desktop/other.mp3",
-            &"c".repeat(64),
-            "project-a",
-            "C:/Desktop/audio.mp3",
-            &"c".repeat(64),
-        ));
-        assert!(!comparison_audio_preview_matches(
-            "project-a",
-            "project-a",
-            "C:/Desktop/audio.mp3",
-            &"d".repeat(64),
-            "project-a",
-            "C:/Desktop/audio.mp3",
-            &"c".repeat(64),
-        ));
-    }
 }
 
-#[cfg(test)]
-mod comparison_registry_selection_tests {
-    use super::comparison_ui::assign_comparison_registry_media;
-    use crate::comparison::Source;
-    use crate::media::ContentMediaRecord;
-    use serde_json::json;
-    use std::collections::BTreeMap;
-
-    fn media(source_ref: String) -> ContentMediaRecord {
-        ContentMediaRecord {
-            media_id: "desktop-asset:clip-a".into(),
-            source_ref,
-            label: "Clip A".into(),
-            kind: "video".into(),
-            surface: "asset".into(),
-            lineage: None,
-            classification: "unclassified".into(),
-            segments: Vec::new(),
-            treatments: Vec::new(),
-            added_at: String::new(),
-            updated_at: String::new(),
-            extra: BTreeMap::new(),
-        }
-    }
-
-    #[test]
-    fn selecting_a_registry_video_keeps_the_project_media_id_and_invalidates_old_probe() {
-        let path = std::env::temp_dir().join("clip-a.mp4");
-        let mut source = Source {
-            source_id: "previous-id".into(),
-            local_path: "C:\\old.mp4".into(),
-            file_name: "old.mp4".into(),
-            sha256: "a".repeat(64),
-            duration_seconds: Some(12.0),
-            ..Source::default()
-        };
-        source
-            .extra
-            .insert("desktopMediaProbe".into(), json!({"width": 9}));
-        assign_comparison_registry_media(&mut source, &media(path.display().to_string()));
-        assert_eq!(source.source_id, "desktop-asset:clip-a");
-        assert_eq!(source.local_path, path.display().to_string());
-        assert_eq!(source.file_name, "clip-a.mp4");
-        assert!(source.sha256.is_empty());
-        assert!(source.duration_seconds.is_none());
-        assert!(!source.extra.contains_key("desktopMediaProbe"));
-        assert_eq!(source.extra["mediaRegistryId"], "desktop-asset:clip-a");
-    }
-
-    #[test]
-    fn non_path_registry_reference_does_not_become_a_local_file_path() {
-        let mut source = Source::default();
-        assign_comparison_registry_media(&mut source, &media("workflow:clip-a".into()));
-        assert_eq!(source.source_id, "desktop-asset:clip-a");
-        assert!(source.local_path.is_empty());
-        assert_eq!(source.file_name, "Clip A");
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -826,18 +434,6 @@ mod dashboard_progress_tests {
     }
 }
 
-fn project_tool_artifacts(
-    artifacts: &[ArtifactRecord],
-    project_id: &str,
-    tool_id: &str,
-) -> Vec<ArtifactRecord> {
-    artifacts
-        .iter()
-        .filter(|artifact| artifact.project_id == project_id && artifact.tool_id == tool_id)
-        .cloned()
-        .collect()
-}
-
 pub struct TrackContentApp {
     shell: app_state::ShellUiState,
     dossier: app_state::DossierUiState,
@@ -911,30 +507,6 @@ fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days_since_epoch = era * 146_097 + day_of_era - 719_468;
     Some((((days_since_epoch * 24 + hour) * 60 + minute) * 60 + second) * 1000 + fraction_ms)
-}
-
-fn block_on_file_dialog<F: std::future::Future>(future: F) -> F::Output {
-    struct ThreadWake(std::thread::Thread);
-
-    impl std::task::Wake for ThreadWake {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-
-        fn wake_by_ref(self: &Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-
-    let waker = std::task::Waker::from(Arc::new(ThreadWake(std::thread::current())));
-    let mut context = std::task::Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        match std::future::Future::poll(future.as_mut(), &mut context) {
-            std::task::Poll::Ready(output) => return output,
-            std::task::Poll::Pending => std::thread::park(),
-        }
-    }
 }
 
 fn is_speech_preview_storage_path(path: &Path, project_id: &str) -> bool {
@@ -1984,6 +1556,18 @@ fn validate_desktop_artifact_path(
 mod artifact_path_tests {
     use super::*;
     use std::fs;
+
+    fn project_tool_artifacts(
+        artifacts: &[ArtifactRecord],
+        project_id: &str,
+        tool_id: &str,
+    ) -> Vec<ArtifactRecord> {
+        artifacts
+            .iter()
+            .filter(|artifact| artifact.project_id == project_id && artifact.tool_id == tool_id)
+            .cloned()
+            .collect()
+    }
 
     #[test]
     fn script_outputs_are_parsed_only_from_structured_stdout() {
@@ -3243,11 +2827,6 @@ impl eframe::App for TrackContentApp {
         self.poll_voice_io(ctx);
         self.poll_voice_result_io(ctx);
         self.poll_audacity_comparison(ctx);
-        self.poll_comparison_load(ctx);
-        self.poll_comparison_file_dialog(ctx);
-        self.poll_comparison_probe();
-        self.poll_comparison_import();
-        self.poll_comparison_io(ctx);
         self.poll_media_catalog_load(ctx);
         self.poll_dossier_import();
         if let Some(provider) = self
@@ -3297,8 +2876,6 @@ impl eframe::App for TrackContentApp {
             .is_some_and(|status| matches!(status, "queued" | "running"));
         if self.shell.worker_active
             || script_active
-            || self.workspaces.comparison_tasks.probe_running.is_some()
-            || self.workspaces.comparison_tasks.import_running.is_some()
             || self.dossier.import_busy
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
@@ -3945,10 +3522,8 @@ impl eframe::App for TrackContentApp {
             && self.scripts.run.as_ref().is_some_and(|run| {
                 run.get("scriptId").and_then(Value::as_str) == Some("audacity.run-files")
             });
-        let comparison_workspace_open = false;
         if self.shell.screen != Screen::History
             && !audio_workspace_open
-            && !comparison_workspace_open
             && self.artifacts.audio_preview_name.is_some()
             && (self.artifacts.audio_preview_loading || self.artifacts.audio_player.is_open())
         {

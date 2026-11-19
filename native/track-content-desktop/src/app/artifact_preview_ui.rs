@@ -1,7 +1,7 @@
 //! Artifact jobs, playback, and previews.
 
 use super::{
-    ArtifactAction, ArtifactOutput, ArtifactRecord, Command, ComparisonProbeTarget, PathBuf, Read,
+    ArtifactAction, ArtifactOutput, ArtifactRecord, Command, PathBuf, Read,
     RightPanelTab, Stdio, TrackContentApp, TryRecvError, VIDEO_PREVIEW_FPS, VIDEO_PREVIEW_HEIGHT,
     VIDEO_PREVIEW_WIDTH, VideoFrameMessage, VideoPreviewPlayer, artifact_preview_duration_ms, egui,
     local_desktop_artifact_path, mpsc, read_video_rgba_frame,
@@ -585,10 +585,6 @@ impl TrackContentApp {
         }
         self.artifacts.jobs.select_project(&self.shell.project_id);
         let is_video = matches!(&action, ArtifactAction::Video);
-        if artifact.tool_id != "comparison-preview" {
-            self.workspaces.comparison_tasks.preview_pending = None;
-            self.workspaces.comparison_tasks.preview_ref = None;
-        }
         match self.artifacts.jobs.start(artifact.clone(), action.clone()) {
             Ok(()) => {
                 self.artifacts.io.generation = self.artifacts.io.generation.wrapping_add(1).max(1);
@@ -638,10 +634,6 @@ impl TrackContentApp {
             self.artifacts.job_project = self.shell.project_id.clone();
             self.artifacts.text = None;
             self.frame_animation.preview_pending_ref = None;
-            self.workspaces.comparison_tasks.preview_pending = None;
-            if self.artifacts.video_preview_project_id != self.shell.project_id {
-                self.workspaces.comparison_tasks.preview_ref = None;
-            }
             self.artifacts.job_status = None;
             self.artifacts.io.active_artifact_job = None;
             self.artifacts.io.retry_artifact_job = None;
@@ -650,35 +642,11 @@ impl TrackContentApp {
         if let Some(done) = self.artifacts.jobs.poll() {
             let completed_project_id = done.artifact.project_id.clone();
             let completed_artifact_id = done.artifact.artifact_id.clone();
-            let comparison_preview_target = if done.artifact.tool_id == "comparison-preview" {
-                let pending = self.workspaces.comparison_tasks.preview_pending.take();
-                let current = pending
-                    .as_ref()
-                    .is_some_and(|(project_id, target, storage_ref)| {
-                        storage_ref == &done.artifact.storage_ref
-                            && self.comparison_preview_is_current(project_id, *target, storage_ref)
-                    });
-                if !current {
-                    self.artifacts.io.active_artifact_job = None;
-                    self.artifacts.io.retry_artifact_job = None;
-                    return;
-                }
-                pending.map(|(_, target, _)| target)
-            } else {
-                None
-            };
             let result = match done.result {
                 Err(reason) => {
                     if matches!(&done.action, ArtifactAction::Video) {
                         self.artifacts.video_preview_loading = false;
                         self.artifacts.video_preview_error = Some(reason.clone());
-                    }
-                    if let Some(target) = comparison_preview_target {
-                        self.workspaces.comparison.error = Some(format!(
-                            "Aperçu de la {} impossible : {reason}",
-                            target.label()
-                        ));
-                        self.workspaces.comparison_tasks.preview_ref = None;
                     }
                     if done.artifact.tool_id == "frame-animation"
                         && self.frame_animation.preview_pending_ref.as_deref()
@@ -703,19 +671,6 @@ impl TrackContentApp {
                     self.artifacts.video_preview_error = None;
                     self.activate_right_panel_tab(RightPanelTab::ArtifactPreview, ctx);
                     self.start_video_player(PreviewPlayerTarget::ArtifactPreview, false, ctx);
-                    if done.artifact.tool_id == "comparison-preview" {
-                        self.workspaces.comparison_tasks.preview_ref =
-                            Some(done.artifact.storage_ref.clone());
-                        self.workspaces.comparison.notice = Some(format!(
-                            "Aperçu intégré prêt pour la {}.",
-                            comparison_preview_target
-                                .map(ComparisonProbeTarget::label)
-                                .unwrap_or("source comparative")
-                        ));
-                        self.workspaces.comparison.error = None;
-                    } else {
-                        self.workspaces.comparison_tasks.preview_ref = None;
-                    }
                     Ok(format!("Aperçu prêt : {}", done.artifact.name))
                 }
                 Ok(ArtifactOutput::Image(image)) => {
@@ -856,8 +811,6 @@ impl TrackContentApp {
         self.artifacts.player.texture = None;
         self.artifacts.player.playhead_ms = 0;
         self.artifacts.player.error = None;
-        self.workspaces.comparison_tasks.preview_pending = None;
-        self.workspaces.comparison_tasks.preview_ref = None;
         self.workspaces
             .panel
             .close_tab(RightPanelTab::ArtifactPreview);
@@ -989,12 +942,6 @@ impl TrackContentApp {
         self.artifacts.io.audio_prepared_rx = None;
         self.artifacts.audio_preview_receiver = None;
         self.artifacts.audio_preview_loading = false;
-        self.workspaces
-            .comparison_tasks
-            .audio_preview_project_id
-            .clear();
-        self.workspaces.comparison_tasks.audio_preview_ref = None;
-        self.workspaces.comparison_tasks.audio_preview_sha256 = None;
         self.artifacts.audio_preview_notice = None;
         match &close_result {
             Ok(()) => {
@@ -1027,13 +974,6 @@ impl TrackContentApp {
                     );
                     if !current_request {
                         self.schedule_artifact_file_cleanup(path);
-                        return;
-                    }
-                    if self.workspaces.comparison_tasks.audio_preview_ref.is_some()
-                        && !self.comparison_audio_preview_is_current()
-                    {
-                        self.schedule_artifact_file_cleanup(path);
-                        self.artifacts.io.audio_context = None;
                         return;
                     }
                     match self.artifacts.audio_player.open_prepared(prepared) {

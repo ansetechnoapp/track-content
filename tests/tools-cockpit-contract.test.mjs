@@ -119,19 +119,14 @@ test("voice auditions have a shared approval workspace and CLI-visible decisions
 });
 
 test("CapCut tools require the active Studio project and linked draft while HyperFrames only requires Studio", async () => {
-  const [shell, workspace, comparison, reuse, control] = await Promise.all([
+  const [shell, workspace, reuse, control] = await Promise.all([
     source("app/components/unified-studio-shell.tsx"),
     source("app/components/studio-tool-workspace.tsx"),
-    source("app/components/video-comparison-builder.tsx"),
     source("app/components/capcut-reuse-studio.tsx"),
     source("app/components/capcut-control-room.tsx"),
   ]);
   assert.match(shell, /workspace === "tools" \? "" : route\.projectId/);
   assert.match(shell, /activeCapCutLinkRequirementError/);
-  assert.match(comparison, /onCreateStudioProject/);
-  assert.match(comparison, /onCreateStudioProject\?\.\(title\)/);
-  assert.doesNotMatch(comparison, /Mode rapide/);
-  assert.doesNotMatch(comparison, /!projectId\? workspace\.projects\.find/);
   assert.match(reuse, /const activeDraftId = lockedDraftId \|\| draftId \|\| linkedDraftId;/);
   assert.match(reuse, /lockedDraftId\?: string/);
   assert.match(reuse, /Projet CapCut lié au Studio actif/);

@@ -30,6 +30,7 @@ pub enum Icon {
     ExpandSidebar,
     Bookmark,
     ChevronDown,
+    ChevronRight,
     Back,
     Forward,
     Refresh,
@@ -42,6 +43,13 @@ pub enum Icon {
     Download,
     Info,
     Check,
+    Timeline,
+    TextLines,
+    Microphone,
+    FrameTarget,
+    Bell,
+    Search,
+    Plus,
 }
 
 fn point(rect: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
@@ -491,6 +499,12 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             &[(0.20, 0.35), (0.50, 0.65), (0.80, 0.35)],
             stroke,
         ),
+        Icon::ChevronRight => line(
+            painter,
+            rect,
+            &[(0.35, 0.20), (0.65, 0.50), (0.35, 0.80)],
+            stroke,
+        ),
         Icon::Back => {
             line(painter, rect, &[(0.76, 0.50), (0.24, 0.50)], stroke);
             line(
@@ -645,6 +659,105 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 stroke,
             );
         }
+        Icon::Timeline => {
+            line(painter, rect, &[(0.08, 0.24), (0.92, 0.24)], stroke);
+            for x in [0.22, 0.42, 0.62, 0.82] {
+                line(painter, rect, &[(x, 0.24), (x, 0.34)], stroke);
+            }
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.14, 0.46), point(rect, 0.52, 0.60)),
+                stroke,
+            );
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.58, 0.68), point(rect, 0.88, 0.82)),
+                stroke,
+            );
+        }
+        Icon::TextLines => {
+            line(painter, rect, &[(0.14, 0.24), (0.86, 0.24)], stroke);
+            line(painter, rect, &[(0.14, 0.44), (0.72, 0.44)], stroke);
+            line(painter, rect, &[(0.14, 0.62), (0.86, 0.62)], stroke);
+            line(painter, rect, &[(0.14, 0.80), (0.58, 0.80)], stroke);
+        }
+        Icon::Microphone => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.38, 0.10), point(rect, 0.62, 0.52)),
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[
+                    (0.26, 0.50),
+                    (0.26, 0.62),
+                    (0.38, 0.72),
+                    (0.62, 0.72),
+                    (0.74, 0.62),
+                    (0.74, 0.50),
+                ],
+                stroke,
+            );
+            line(painter, rect, &[(0.50, 0.72), (0.50, 0.86)], stroke);
+            line(painter, rect, &[(0.34, 0.88), (0.66, 0.88)], stroke);
+        }
+        Icon::FrameTarget => {
+            line(
+                painter,
+                rect,
+                &[(0.14, 0.32), (0.14, 0.14), (0.32, 0.14)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.68, 0.14), (0.86, 0.14), (0.86, 0.32)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.86, 0.68), (0.86, 0.86), (0.68, 0.86)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.32, 0.86), (0.14, 0.86), (0.14, 0.68)],
+                stroke,
+            );
+            painter.circle_filled(point(rect, 0.50, 0.50), rect.width() * 0.07, color);
+        }
+        Icon::Bell => {
+            line(
+                painter,
+                rect,
+                &[
+                    (0.22, 0.68),
+                    (0.28, 0.60),
+                    (0.28, 0.42),
+                    (0.36, 0.30),
+                    (0.64, 0.30),
+                    (0.72, 0.42),
+                    (0.72, 0.60),
+                    (0.78, 0.68),
+                ],
+                stroke,
+            );
+            line(painter, rect, &[(0.18, 0.68), (0.82, 0.68)], stroke);
+            painter.circle_stroke(point(rect, 0.50, 0.80), rect.width() * 0.10, stroke);
+            painter.circle_filled(point(rect, 0.50, 0.24), rect.width() * 0.05, color);
+        }
+        Icon::Search => {
+            painter.circle_stroke(point(rect, 0.42, 0.42), rect.width() * 0.24, stroke);
+            line(painter, rect, &[(0.60, 0.60), (0.86, 0.86)], stroke);
+        }
+        Icon::Plus => {
+            line(painter, rect, &[(0.50, 0.16), (0.50, 0.84)], stroke);
+            line(painter, rect, &[(0.16, 0.50), (0.84, 0.50)], stroke);
+        }
     }
 }
 
@@ -659,6 +772,7 @@ pub fn icon_button(
 ) -> egui::Response {
     let button = egui::Button::new("")
         .min_size(size)
+        .corner_radius(egui::CornerRadius::same(4))
         .fill(if selected {
             ui.visuals().selection.bg_fill
         } else {

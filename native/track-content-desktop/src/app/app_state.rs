@@ -1,7 +1,7 @@
 //! Application construction, project selection, and durable workspace state.
 
 use super::{
-    Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface, ComparisonTaskState,
+    Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, BrowserSurface,
     Database, DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
     ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
     TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VideoPreviewPlayer, WorkspaceTab,
@@ -881,6 +881,9 @@ pub(super) struct EditingStudioUiState {
     pub(super) design_timeline: DesignTimelineUiState,
     pub(super) video_review_list_width_override: Option<f32>,
     pub(super) view: EditingStudioView,
+    /// Posé chaque pass par l'écran du Studio : la sidebar affiche la section « Vues du Studio »,
+    /// donc l'en-tête de navigation et les duplicatas de la barre de titre peuvent s'effacer.
+    pub(super) studio_views_in_sidebar: bool,
     pub(super) studio_view_visibility_overrides:
         BTreeMap<String, BTreeMap<EditingStudioView, bool>>,
     pub(super) design_board_open: bool,
@@ -1367,8 +1370,6 @@ impl EditingStudioUiState {
 }
 
 pub(super) struct WorkspaceUiState {
-    pub(super) comparison: crate::comparison::Workspace,
-    pub(super) comparison_tasks: ComparisonTaskState,
     pub(super) motion_workspace: crate::motion::Workspace,
     pub(super) motion_io: super::motion_ui::MotionUiIoState,
     pub(super) motion_template_workspace: crate::motion_templates::Workspace,
@@ -1831,8 +1832,6 @@ impl TrackContentApp {
                     progress_poll_at: Instant::now(),
                 },
                 workspaces: WorkspaceUiState {
-                    comparison: crate::comparison::Workspace::default(),
-                    comparison_tasks: ComparisonTaskState::default(),
                     motion_workspace: crate::motion::Workspace::default(),
                     motion_io: super::motion_ui::MotionUiIoState::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
@@ -2252,8 +2251,6 @@ impl TrackContentApp {
                     progress_poll_at: Instant::now(),
                 },
                 workspaces: WorkspaceUiState {
-                    comparison: crate::comparison::Workspace::default(),
-                    comparison_tasks: ComparisonTaskState::default(),
                     motion_workspace: crate::motion::Workspace::default(),
                     motion_io: super::motion_ui::MotionUiIoState::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
@@ -2558,7 +2555,8 @@ impl TrackContentApp {
         // worker under the diagnostic-only resource lease.
         app.project_catalog.next_registry_sync =
             Instant::now() + std::time::Duration::from_secs(60);
-        app.diagnostic_open_project_picker = surface == "editing-studio-project-picker";
+        app.diagnostic_open_project_picker = surface == "editing-studio-project-picker"
+            || std::env::var("TRACK_GUI_PROJECT_PANEL").as_deref() == Ok("1");
         app.diagnostic_skip_composition_player = matches!(
             surface,
             "editing-studio-timeline"

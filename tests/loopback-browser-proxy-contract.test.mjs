@@ -13,7 +13,6 @@ test("les requêtes navigateur CapCut ciblées utilisent le proxy authentifié N
     "app/components/capcut-control-room.tsx",
     "app/components/capcut-speech-studio.tsx",
     "app/components/voice-polish-panel.tsx",
-    "app/components/video-comparison-builder.tsx",
   ];
   const sources = await Promise.all(paths.map(read));
 
@@ -25,7 +24,6 @@ test("les requêtes navigateur CapCut ciblées utilisent le proxy authentifié N
   assert.match(sources[1], /const API_ROOT = "\/api\/capcut"/);
   assert.match(sources[2], /const CAPCUT_API_ROOT = "\/api\/capcut"/);
   assert.match(sources[3], /const CAPCUT_API_ROOT = "\/api\/capcut"/);
-  assert.match(sources[4], /const CAPCUT_API_ROOT = "\/api\/capcut"/);
 });
 
 test("le rendu vidéo navigateur utilise le proxy Next et conserve son envoi multipart", async () => {

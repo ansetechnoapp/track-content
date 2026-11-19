@@ -23,7 +23,6 @@
     "video:canvas-styleframe": "node tools/agent-script-manager.mjs",
     "video:studio-publish": "node tools/agent-script-manager.mjs",
     "capcut:frame-animation": "node tools/agent-script-manager.mjs",
-    "capcut:comparison": "node tools/agent-script-manager.mjs",
     "hyperframes:desktop": "node tools/agent-script-manager.mjs",
     "hyperframes:motion-css": "node tools/generate-motion-hyperframes-css.mjs",
     "video:dynamic-text-preflight": "node tools/agent-script-manager.mjs run video.dynamic-text-preflight --project-id cli-local",

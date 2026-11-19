@@ -311,31 +311,6 @@ test("voice sync preflight and apply are allowlisted with an approved CapCut wri
   assert.equal(JSON.parse(docs).additionalProperties, false);
 });
 
-test("comparison CapCut append has a project-scoped preflight and approved transaction", () => {
-  const preflight = getAgentScript("capcut.comparison-append-preflight");
-  const append = getAgentScript("capcut.comparison-append");
-  assert.ok(preflight && append);
-  assert.equal(preflight.risk, "read");
-  assert.equal(agentScriptNeedsHumanApproval(preflight.id), false);
-  assert.equal(append.risk, "write");
-  assert.equal(append.desktopApprovalOnly, true);
-  assert.equal(agentScriptNeedsHumanApproval(append.id), true);
-  assert.deepEqual(append.resources, { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["capcut-write"] });
-  const inputs = {
-    projectId: "project-a", draftId: "draft-a", projectTitle: "Projet A",
-    requestPath: "C:\\Users\\test\\AppData\\Local\\TrackContent\\Desktop\\artifacts\\comparison\\a1\\comparison-1\\manifest.json",
-    trackTitle: "COMPARAISON",
-  };
-  assert.deepEqual(resolveAgentCommand(preflight, inputs).args, [
-    "tools/capcut-comparison-native-runner.mjs", "--action", "preflight", "--project-id", "project-a",
-    "--draft-id", "draft-a", "--project-title", "Projet A", "--request-path", inputs.requestPath, "--track-title", "COMPARAISON",
-  ]);
-  assert.deepEqual(resolveAgentCommand(append, inputs).args, [
-    "tools/capcut-comparison-native-runner.mjs", "--action", "insert", "--project-id", "project-a",
-    "--draft-id", "draft-a", "--project-title", "Projet A", "--request-path", inputs.requestPath, "--track-title", "COMPARAISON",
-  ]);
-});
-
 test("Vectorize Desktop actions preserve optional prompts and bind the project revision", () => {
   const preflight = getAgentScript("vectorize.preflight");
   const render = getAgentScript("vectorize.run");

@@ -1149,6 +1149,12 @@ fn render_header(
         super::editing_studio_ui::studio_navigation_is_inline(ui, workspace, editor_ui);
     #[cfg(not(windows))]
     let inline_navigation = false;
+    // Les vues étant déjà listées dans la sidebar, l'en-tête de vue ne doit pas les redessiner.
+    #[cfg(windows)]
+    let views_in_sidebar = editor_ui.studio_views_in_sidebar;
+    #[cfg(not(windows))]
+    let views_in_sidebar = false;
+    let titlebar_carries_header = cfg!(windows);
 
     egui::Frame::group(ui.style())
         .fill(STRIP)
@@ -1167,7 +1173,7 @@ fn render_header(
                     );
                 });
                 #[cfg(windows)]
-                if inline_navigation {
+                if inline_navigation && !views_in_sidebar {
                     ui.separator();
                     super::editing_studio_editor_ui::render_studio_view_navigation_inline(
                         ui, workspace, editor_ui,
@@ -1176,9 +1182,11 @@ fn render_header(
                 ui.with_layout(
                     egui::Layout::right_to_left(egui::Align::Center).with_main_align(egui::Align::Max),
                     |ui| {
-                        super::editing_studio_editor_ui::studio_view_visibility_control(
-                            ui, ctx, workspace, editor_ui,
-                        );
+                        if !titlebar_carries_header {
+                            super::editing_studio_editor_ui::studio_view_visibility_control(
+                                ui, ctx, workspace, editor_ui,
+                            );
+                        }
                         let state = &mut editor_ui.script_visuals;
                         let can_save = state.dirty
                             && state.document.is_some()

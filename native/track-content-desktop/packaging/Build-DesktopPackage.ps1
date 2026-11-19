@@ -273,7 +273,6 @@ try {
         files = @($modelFiles | Select-Object path,sha256,sizeBytes)
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage 'models/models-provenance.json') -Encoding UTF8
     $runtimeValidationTests = @(
-        'tests/capcut-comparison-append-integration.test.mjs',
         'tests/studio-broll-assemble.test.mjs',
         'tests/capcut-caption-native-runner.test.mjs',
         'tests/native-tts-runner.test.mjs',
@@ -467,7 +466,6 @@ try {
         'tools/capcut-frame-animation-service.mjs',
         'tools/capcut-frame-animation-native-runner.mjs',
         'tools/capcut-comparison-service.mjs',
-        'tools/capcut-comparison-native-runner.mjs',
         'tools/capcut-draft-inspection.mjs',
         'tools/capcut-draft-inspection-cli.mjs',
         'tools/ffmpeg-capabilities.mjs',

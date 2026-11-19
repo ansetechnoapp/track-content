@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod agent_runs;
 mod agent_scripts;
 mod capcut;
-mod comparison;
 mod desktop;
 mod dossiers;
 mod dynamic_text;
@@ -34,7 +33,6 @@ pub(crate) fn resolve_timeline_media_source(
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_SUBMISSION_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_MEDIA_REQUEST_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_COMPARISON_REQUEST_BYTES: u64 = 8 * 1024 * 1024;
 static COMPACT_OUTPUT: AtomicBool = AtomicBool::new(false);
 
 /// Closed native command surface for local agents. No command accepts a shell string.
@@ -425,15 +423,6 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         [command, action, request_path] if command == "dynamic-text" && action == "export" => {
             dynamic_text::export(request_path)
-        }
-        [command, action, request_path] if command == "comparison" && action == "validate" => {
-            comparison::validate(request_path)
-        }
-        [command, action, request_path] if command == "comparison" && action == "export" => {
-            comparison::export(request_path)
-        }
-        [command, action, request_path] if command == "comparison" && action == "inspect" => {
-            comparison::inspect_media(request_path)
         }
         [command, action, request_path] if command == "speech" && action == "validate" => {
             speech_review::validate(request_path)
@@ -856,8 +845,6 @@ fn print_help() {
          sites submit <request.json>\n\
          sites task <request-id>\n\
          sites pause|resume|cancel <request-id>\n\
-         comparison validate|export <request.json>\n\
-         comparison inspect <request.json>\n\
          dynamic-text validate|export <request.json>\n\
          hyperframes resources\n\
          hyperframes export-reference <mp4|webm|captions> <absolute-directory>\n\

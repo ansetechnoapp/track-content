@@ -16,7 +16,7 @@ test("content production project routes are private and owner-scoped", async () 
 });
 
 test("content production projects persist the complete editable graph", async () => {
-  const [service, schema, component, manager, restore, restoreText, mediaService, shell, workspaceStore, comparisonBuilder] = await Promise.all([
+  const [service, schema, component, manager, restore, restoreText, mediaService, shell, workspaceStore] = await Promise.all([
     readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/content-production-studio.tsx", import.meta.url), "utf8"),
@@ -26,7 +26,6 @@ test("content production projects persist the complete editable graph", async ()
     readFile(new URL("../tools/production-media-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/production/workspace-store.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(service, /content_production_projects/);
   assert.match(service, /JSON\.stringify\(next\)/);
@@ -60,22 +59,18 @@ test("content production projects persist the complete editable graph", async ()
   assert.match(manager, /onSelect\(project\.projectId, project\.capcutDrafts\[0\]\?\.draftId/);
   assert.match(component, /const hasCapCutLink\s*=[\s\S]*?currentProject\.capcutDrafts\.length > 0 \|\| Boolean\(currentProject\.comparison\?\.capcutDraftId\)/);
   assert.match(component, /if \(titleChanged && hasCapCutLink\)/);
-  assert.match(comparisonBuilder, /onCreateStudioProject/);
-  assert.doesNotMatch(comparisonBuilder, /quickProject|Mode rapide|mode rapide/);
-  assert.match(comparisonBuilder, /Le projet Studio « \$\{projectId\} » est introuvable/);
   assert.doesNotMatch(component, /production-project-library|toggleProjectArchive/);
   assert.match(manager, /toggleArchive/);
   assert.match(manager, /Archives/);
 });
 
 test("Studio and CapCut links are one-to-one and require an exact title", async () => {
-  const [service, domain, request, shell, speechStudio, comparison, speechServer, thunks] = await Promise.all([
+  const [service, domain, request, shell, speechStudio, speechServer, thunks] = await Promise.all([
     readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/domain/content-production.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/server/content-production-project-request.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../app/store/workspace-thunks.ts", import.meta.url), "utf8"),
   ]);
@@ -103,9 +98,6 @@ test("Studio and CapCut links are one-to-one and require an exact title", async 
   assert.match(speechStudio, /const selectionLocked = Boolean\(lockToLinkedDraft && linkedDraftId\)/);
   assert.match(speechStudio, /Import externe désactivé dans cet outil/);
   assert.match(speechStudio, /Cible verrouillée par la liaison du projet Studio actif/);
-  assert.match(comparison, /capcutDrafts: \[capcutLink\]/);
-  assert.match(comparison, /project\?\.comparison\?\.capcutDraftId/);
-  assert.match(comparison, /capcutCreationInFlight/);
   assert.match(speechServer, /const rawTitle = String\(payload\?\.title/);
   assert.match(speechServer, /const rawTitle = typeof payload\.title === "string"/);
   assert.match(speechServer, /title !== rawTitle/);

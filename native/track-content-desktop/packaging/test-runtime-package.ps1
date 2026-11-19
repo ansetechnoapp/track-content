@@ -787,22 +787,6 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         }
     }
     Write-Output "Test HyperFrames : $availableReferenceVideoCount vidéo(s) de référence disponible(s), $missingOptionalReferenceVideoCount absente(s) et facultative(s); les ressources disponibles et le VTT ont été vérifiés."
-    $comparisonToolText = & $launcher tool comparison
-    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Comparaison du binaire installé a échoué.' }
-    $comparisonTool = ($comparisonToolText -join "`n") | ConvertFrom-Json
-    $comparisonActions = @($comparisonTool.module.actions)
-    $comparisonActionText = $comparisonActions -join "`n"
-    $comparisonStatus = [string]$comparisonTool.module.native_status
-    $comparisonScripts = @($comparisonTool.module.available_script_ids)
-    if ($comparisonTool.schema_version -ne 1 -or $comparisonTool.module.id -ne 'comparison' -or
-        $comparisonActionText -notmatch 'projectId courant' -or
-        $comparisonActionText -notmatch 'A, B et l' -or
-        $comparisonStatus -notmatch 'A/B/intro depuis Desktop' -or
-        $comparisonStatus -notmatch 'SHA-256.*annulation' -or
-        $comparisonScripts -notcontains 'capcut.comparison-append-preflight' -or
-        $comparisonScripts -notcontains 'capcut.comparison-append') {
-        throw 'Le catalogue Comparaison installé ne publie pas ses aperçus protégés et son append CapCut allowlisté.'
-    }
     foreach ($command in @(
         'artifacts <project-id>',
         'artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]',
@@ -848,7 +832,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         $entrypointAudit.failures.Count -ne 0) {
         throw 'Agent script entrypoint audit failed.'
     }
-    foreach ($relative in @('tools/project-dossier-manager.mjs', 'tools/project-dossier-desktop-runner.mjs', 'tools/capcut-comparison-service.mjs', 'tools/capcut-comparison-native-runner.mjs', 'tools/studio-broll-assemble.mjs')) {
+    foreach ($relative in @('tools/project-dossier-manager.mjs', 'tools/project-dossier-desktop-runner.mjs', 'tools/capcut-comparison-service.mjs', 'tools/studio-broll-assemble.mjs')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le parcours de création locale Dossiers est absent du paquet installé : $relative"
         }
@@ -1162,16 +1146,6 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     $dossierCreateTestOutputText = $dossierCreateTestOutput -join "`n"
     if ($dossierCreateTestExitCode -ne 0 -or $dossierCreateTestOutputText -notmatch 'packaged runner refuses direct project/ creation without mutating the Dossier registry or CapCut draft' -or $dossierCreateTestOutputText -notmatch '# pass 1' -or $dossierCreateTestOutputText -match '# skipped 1') {
         throw "Le runner Dossiers empaqueté n’a pas refusé la création directe sans mutation sur le profil CapCut synthétique (code $dossierCreateTestExitCode) : $($dossierCreateTestOutput -join ' ')"
-    }
-
-    $comparisonAppendTest = Join-Path $installRoot 'tests/capcut-comparison-append-integration.test.mjs'
-    $comparisonAppendOutput = & $node --disable-warning=ExperimentalWarning --test $comparisonAppendTest 2>&1
-    $comparisonAppendExitCode = $LASTEXITCODE
-    $comparisonAppendOutputText = $comparisonAppendOutput -join "`n"
-    if ($comparisonAppendExitCode -ne 0 -or
-        $comparisonAppendOutputText -notmatch 'comparison appends transactionally to the exact synthetic CapCut draft' -or
-        $comparisonAppendOutputText -notmatch '# pass 1' -or $comparisonAppendOutputText -match '# skipped 1') {
-        throw "L’ajout Comparaison depuis le paquet installé a échoué sur le brouillon synthétique (code $comparisonAppendExitCode) : $($comparisonAppendOutput -join ' ')"
     }
 
     $brollTest = Join-Path $installRoot 'tests/studio-broll-assemble.test.mjs'

@@ -19,7 +19,6 @@ const loadAudioPipelineWorkspace = () => import("./audio-pipeline-workspace");
 const loadCapCutControlRoom = () => import("./capcut-control-room");
 const loadCapCutReuseStudio = () => import("./capcut-reuse-studio");
 const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
-const loadVideoComparisonBuilder = () => import("./video-comparison-builder");
 const loadCapCutFrameAnimationStudio = () => import("./capcut-frame-animation-studio");
 const loadHyperFramesWorkspace = () => import("./hyperframes-workspace");
 const loadVectorizeWorkspace = () => import("./vectorize-workspace");
@@ -41,7 +40,6 @@ export const AudioPipelineWorkspace = dynamic(loadAudioPipelineWorkspace, { ssr:
 export const CapCutControlRoom = dynamic(loadCapCutControlRoom, { ssr: false, loading: StudioModuleLoading });
 export const CapCutReuseStudio = dynamic(loadCapCutReuseStudio, { ssr: false, loading: StudioModuleLoading });
 export const CapCutSpeechStudio = dynamic(loadCapCutSpeechStudio, { ssr: false, loading: StudioModuleLoading });
-export const VideoComparisonBuilder = dynamic(loadVideoComparisonBuilder, { ssr: false, loading: StudioModuleLoading });
 export const CapCutFrameAnimationStudio = dynamic(loadCapCutFrameAnimationStudio, { ssr: false, loading: StudioModuleLoading });
 export const HyperFramesWorkspace = dynamic(loadHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });
 export const VectorizeWorkspace = dynamic(loadVectorizeWorkspace, { ssr: false, loading: StudioModuleLoading });

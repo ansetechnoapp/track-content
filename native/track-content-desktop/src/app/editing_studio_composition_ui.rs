@@ -639,26 +639,40 @@ pub(super) fn composition_editor_ui(
     #[cfg(windows)]
     let is_wide = ui.available_width() >= MONTAGE_VIDEO_HEADER_FLUID_MIN_WIDTH;
     let preview_expanded = super::editing_studio_rush_ui::preview_expanded(ctx, workspace);
+    // Sous Windows, la barre de titre native porte le titre du projet, l'état d'enregistrement,
+    // le menu de disposition et l'export ; le bandeau de composition ne les répète pas.
+    let titlebar_carries_header = cfg!(windows);
+    let views_in_sidebar = editor_ui.studio_views_in_sidebar;
+
+    // Bandeau réservé aux commandes que ni la barre de titre ni la sidebar ne portent déjà.
+    #[cfg(windows)]
+    let band_has_content = !titlebar_carries_header
+        || !views_in_sidebar
+        || workspace.composition.compositions.len() > 1
+        || workspace.composition.active.is_none()
+        || preview_expanded;
+    #[cfg(not(windows))]
+    let band_has_content = true;
 
     let band_bounds = ui.available_rect_before_wrap();
     let band_shape = ui.painter().add(egui::Shape::Noop);
     let band = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         #[cfg(windows)]
-        if inline_navigation && !is_wide && !editor_ui.design_board_open {
-            // ── TWO-ROW LAYOUT IN UNIFIED BAND (< 1440 points) ─────────────
-            // Row 1: Project Title + Navigation Tabs
+        if inline_navigation && !is_wide && !editor_ui.design_board_open && !views_in_sidebar {
+            // ── TWO-ROW LAYOUT IN UNIFIED BAND (< 1440 points, sidebar fermée) ─
+            // Le titre, l'état et l'export restent dans la barre de titre native.
             ui.horizontal_wrapped(|ui| {
-                super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
-                ui.separator();
                 super::editing_studio_editor_ui::render_studio_view_navigation_inline(
                     ui, workspace, editor_ui,
                 );
             });
             ui.add_space(2.0);
-            // Row 2: Composition selector + save status + right-aligned action bar
+            // Row 2 : sélecteur de composition + ajout de clip.
             ui.horizontal_wrapped(|ui| {
-                composition_selector(ui, &mut workspace.composition);
+                if workspace.composition.compositions.len() > 1 {
+                    composition_selector(ui, &mut workspace.composition);
+                }
                 if workspace.composition.active.is_none() || preview_expanded {
                     let text_enabled = workspace.composition.active.is_some();
                     super::editing_studio_rush_ui::add_clip_menu(
@@ -669,35 +683,6 @@ pub(super) fn composition_editor_ui(
                         expanded_timeline,
                     );
                 }
-                ui.add_enabled(
-                    workspace.composition.dirty && !workspace.composition.saving,
-                    egui::Button::new("Enregistrer"),
-                )
-                .clicked()
-                .then(|| workspace.composition.retry_save());
-                let status = if workspace.composition.loading {
-                    "Chargement…"
-                } else if workspace.composition.saving {
-                    "Sauvegarde…"
-                } else if workspace.composition.dirty {
-                    "Modifications à enregistrer"
-                } else if workspace.composition.active.is_some() {
-                    "Enregistré"
-                } else {
-                    "Aucun montage"
-                };
-                ui.label(egui::RichText::new(status).small().color(
-                    if workspace.composition.error.is_some() {
-                        ERROR
-                    } else {
-                        TEXT_MUTED
-                    },
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    super::editing_studio_ui::studio_action_bar(
-                        ui, workspace, editor_ui, ctx, true, true,
-                    );
-                });
             });
             return;
         }
@@ -706,7 +691,10 @@ pub(super) fn composition_editor_ui(
         ui.horizontal_wrapped(|ui| {
             #[cfg(windows)]
             {
-                if !editor_ui.design_board_open && !navigation_header_in_previous_row {
+                if !editor_ui.design_board_open
+                    && !navigation_header_in_previous_row
+                    && !titlebar_carries_header
+                {
                     if inline_navigation {
                         super::editing_studio_ui::studio_project_heading_inline(ui, project_title);
                     } else {
@@ -716,7 +704,7 @@ pub(super) fn composition_editor_ui(
                 }
             }
             #[cfg(windows)]
-            if inline_navigation {
+            if inline_navigation && !views_in_sidebar {
                 super::editing_studio_editor_ui::render_studio_view_navigation_inline(
                     ui, workspace, editor_ui,
                 );
@@ -729,14 +717,18 @@ pub(super) fn composition_editor_ui(
             if !inline_navigation && !navigation_header_in_previous_row {
                 ui.heading(egui::RichText::new(title).color(TEXT));
             }
-            if composition_selector_in_header {
+            if composition_selector_in_header
+                && (!titlebar_carries_header || workspace.composition.compositions.len() > 1)
+            {
                 composition_selector(ui, &mut workspace.composition);
-            } else if !compact && let Some(composition) = &workspace.composition.active {
-                ui.label(
-                    egui::RichText::new(&composition.name)
-                        .small()
-                        .color(TEXT_MUTED),
-                );
+            } else if !compact && !titlebar_carries_header {
+                if let Some(composition) = &workspace.composition.active {
+                    ui.label(
+                        egui::RichText::new(&composition.name)
+                            .small()
+                            .color(TEXT_MUTED),
+                    );
+                }
             }
             if workspace.composition.active.is_none() || preview_expanded {
                 let text_enabled = workspace.composition.active.is_some();
@@ -748,12 +740,14 @@ pub(super) fn composition_editor_ui(
                     expanded_timeline,
                 );
             }
-            ui.add_enabled(
-                workspace.composition.dirty && !workspace.composition.saving,
-                egui::Button::new("Enregistrer"),
-            )
-            .clicked()
-            .then(|| workspace.composition.retry_save());
+            if !titlebar_carries_header {
+                ui.add_enabled(
+                    workspace.composition.dirty && !workspace.composition.saving,
+                    egui::Button::new("Enregistrer"),
+                )
+                .clicked()
+                .then(|| workspace.composition.retry_save());
+            }
             let status = if workspace.composition.loading {
                 "Chargement…"
             } else if workspace.composition.saving {
@@ -765,15 +759,17 @@ pub(super) fn composition_editor_ui(
             } else {
                 "Aucun montage"
             };
-            ui.label(egui::RichText::new(status).small().color(
-                if workspace.composition.error.is_some() {
-                    ERROR
-                } else {
-                    TEXT_MUTED
-                },
-            ));
+            if !titlebar_carries_header {
+                ui.label(egui::RichText::new(status).small().color(
+                    if workspace.composition.error.is_some() {
+                        ERROR
+                    } else {
+                        TEXT_MUTED
+                    },
+                ));
+            }
             #[cfg(windows)]
-            if !editor_ui.design_board_open {
+            if !editor_ui.design_board_open && !titlebar_carries_header {
                 ui.separator();
                 super::editing_studio_ui::studio_action_bar(
                     ui, workspace, editor_ui, ctx, true, false,
@@ -788,14 +784,16 @@ pub(super) fn composition_editor_ui(
             band.response.rect.bottom() + 4.0,
         ),
     );
-    ui.painter().set(
-        band_shape,
-        egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
-    );
-    ui.painter().line_segment(
-        [band_rect.left_bottom(), band_rect.right_bottom()],
-        egui::Stroke::new(1.0, SEPARATOR),
-    );
+    if band_has_content {
+        ui.painter().set(
+            band_shape,
+            egui::Shape::rect_filled(band_rect, egui::CornerRadius::same(RADIUS_PANEL), STRIP),
+        );
+        ui.painter().line_segment(
+            [band_rect.left_bottom(), band_rect.right_bottom()],
+            egui::Stroke::new(1.0, SEPARATOR),
+        );
+    }
 
     if !editor_ui.design_board_open {
         super::editing_studio_ui::composition_render_status_ui(ui, workspace);

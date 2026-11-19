@@ -7,7 +7,6 @@ const componentPaths = [
   "content-production-studio.tsx",
   "capcut-speech-studio.tsx",
   "motion-studio.tsx",
-  "video-comparison-builder.tsx",
   "capcut-control-room.tsx",
 ];
 

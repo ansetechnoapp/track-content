@@ -10,11 +10,11 @@ const scheduler = new URL("../tools/resource-scheduler.mjs", import.meta.url).hr
 
 test("write scripts inherit the project and CapCut locks while read scripts stay lock-free", () => {
   const append = resolveAgentScriptResources({
-    id: "capcut.comparison-append",
+    id: "capcut.split-apply",
     risk: "write",
-    resources: { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["comparison-append"] },
+    resources: { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["split-apply"] },
   }, "project-1");
-  assert.deepEqual(append.locks, ["capcut-write", "comparison-append", "project-write:project-1"]);
+  assert.deepEqual(append.locks, ["capcut-write", "project-write:project-1", "split-apply"]);
 
   const render = resolveAgentScriptResources({
     id: "capcut.frame-animation-render",

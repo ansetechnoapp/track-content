@@ -230,6 +230,122 @@ enum PrimarySectionAction {
     Browser,
 }
 
+fn primary_section_options(
+    from_tools: bool,
+) -> [(PrimarySectionAction, &'static str, &'static str); 3] {
+    [
+        (
+            PrimarySectionAction::Native,
+            "Atelier natif",
+            if from_tools {
+                "Enregistre /tools puis revient au dernier écran natif consulté."
+            } else {
+                "Revient au dernier écran natif consulté."
+            },
+        ),
+        (
+            PrimarySectionAction::EditingStudio,
+            "Studio de montage",
+            if from_tools {
+                "Enregistre /tools puis ouvre le Studio de revue des rendus."
+            } else {
+                "Présente les rendus et recueille des commentaires image par image."
+            },
+        ),
+        (
+            PrimarySectionAction::Browser,
+            "Navigateur",
+            if from_tools {
+                "Enregistre /tools puis ouvre le navigateur intégré."
+            } else {
+                "Ouvre le navigateur intégré sur toute la surface de travail."
+            },
+        ),
+    ]
+}
+
+/// Titre du panneau latéral, style Codex : libellé sobre + chevron, même menu de sections que
+/// le sélecteur global.
+fn sidebar_workspace_title_selector(
+    ui: &mut egui::Ui,
+    screen: Screen,
+    popup_open: &mut bool,
+) -> Option<PrimarySectionAction> {
+    use crate::app::studio_shell_theme as tokens;
+
+    let active_section = primary_section_label(screen);
+    let menu_active_section = match screen {
+        Screen::Tools | Screen::HyperframesStudio => "Navigateur",
+        _ => active_section,
+    };
+    let base_style = ui.style().as_ref().clone();
+    let mut title_style = base_style.clone();
+    for widget in [
+        &mut title_style.visuals.widgets.inactive,
+        &mut title_style.visuals.widgets.hovered,
+        &mut title_style.visuals.widgets.active,
+        &mut title_style.visuals.widgets.open,
+    ] {
+        widget.bg_fill = egui::Color32::TRANSPARENT;
+        widget.weak_bg_fill = egui::Color32::TRANSPARENT;
+        widget.bg_stroke = egui::Stroke::NONE;
+        widget.fg_stroke = egui::Stroke::new(1.0, tokens::TEXT_PRIMARY);
+    }
+
+    let mut selected_action = None;
+    let selector = ui.scope(|ui| {
+        *ui.style_mut() = title_style;
+        egui::ComboBox::from_id_salt("sidebar-workspace-title")
+            .selected_text(
+                egui::RichText::new("Track Content")
+                    .size(13.5)
+                    .strong()
+                    .color(tokens::TEXT_PRIMARY),
+            )
+            .icon(|ui, rect, _visuals, _open| {
+                crate::shell_icons::paint(
+                    ui.painter(),
+                    rect,
+                    crate::shell_icons::Icon::ChevronDown,
+                    tokens::TEXT_SECONDARY,
+                );
+            })
+            // Le titre cède la place aux deux icônes de l'en-tête (2 × 26 + espacements).
+            .width((ui.available_width() - 60.0).max(90.0))
+            .show_ui(ui, |ui| {
+                *ui.style_mut() = base_style.clone();
+                for (action, label, tooltip) in primary_section_options(screen == Screen::Tools) {
+                    let is_active = menu_active_section == label;
+                    let menu_label = if is_active {
+                        format!("{label} · ACTIF")
+                    } else {
+                        label.to_owned()
+                    };
+                    if ui
+                        .selectable_label(is_active, menu_label)
+                        .on_hover_text(tooltip)
+                        .clicked()
+                    {
+                        selected_action = Some(action);
+                    }
+                }
+            })
+    });
+    *popup_open = egui::Popup::is_id_open(ui.ctx(), selector.inner.response.id.with("popup"));
+    #[cfg(feature = "gui-diagnostics")]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new("diagnostic-primary-section-selector-popup"),
+            selector.inner.response.id.with("popup"),
+        );
+    });
+    selector
+        .inner
+        .response
+        .on_hover_text(format!("Section active : {active_section}"));
+    selected_action
+}
+
 fn primary_section_selector(
     ui: &mut egui::Ui,
     screen: Screen,
@@ -276,35 +392,7 @@ fn primary_section_selector(
             .width(if cfg!(windows) { 210.0 } else { 158.0 })
             .show_ui(ui, |ui| {
                 *ui.style_mut() = base_style.clone();
-                let options = [
-                    (
-                        PrimarySectionAction::Native,
-                        "Atelier natif",
-                        if from_tools {
-                            "Enregistre /tools puis revient au dernier écran natif consulté."
-                        } else {
-                            "Revient au dernier écran natif consulté."
-                        },
-                    ),
-                    (
-                        PrimarySectionAction::EditingStudio,
-                        "Studio de montage",
-                        if from_tools {
-                            "Enregistre /tools puis ouvre le Studio de revue des rendus."
-                        } else {
-                            "Présente les rendus et recueille des commentaires image par image."
-                        },
-                    ),
-                    (
-                        PrimarySectionAction::Browser,
-                        "Navigateur",
-                        if from_tools {
-                            "Enregistre /tools puis ouvre le navigateur intégré."
-                        } else {
-                            "Ouvre le navigateur intégré sur toute la surface de travail."
-                        },
-                    ),
-                ];
+                let options = primary_section_options(from_tools);
                 for (action, label, tooltip) in options {
                     let is_active = menu_active_section == label;
                     let menu_label = if is_active {
@@ -1415,18 +1503,121 @@ impl TrackContentApp {
                     } else {
                         0.0
                     };
-                    let drag_width =
-                        (ui.available_width() - controls_width - action_width - action_gap)
-                            .max(0.0);
-                    let (_, drag_response) = ui.allocate_exact_size(
-                        egui::vec2(drag_width, crate::app::native_titlebar::HEIGHT),
-                        egui::Sense::click_and_drag(),
+                    let studio_actions_visible = self.shell.screen == Screen::EditingStudio;
+                    let studio_actions_width = if studio_actions_visible {
+                        crate::app::studio_shell_theme::TITLEBAR_STUDIO_ACTIONS_WIDTH
+                    } else {
+                        0.0
+                    };
+                    let middle_width = (ui.available_width()
+                        - controls_width
+                        - action_width
+                        - action_gap
+                        - studio_actions_width)
+                        .max(0.0);
+                    let capsule_width = (middle_width * 0.35)
+                        .clamp(200.0, 480.0)
+                        .min(middle_width)
+                        .max(0.0);
+                    let drag_left_width = ((middle_width - capsule_width) / 2.0).max(0.0);
+                    let drag_right_width = (middle_width - capsule_width - drag_left_width).max(0.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(middle_width, crate::app::native_titlebar::HEIGHT),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            crate::app::native_titlebar::titlebar_drag_zone(
+                                ui,
+                                drag_left_width,
+                                maximized,
+                            );
+                            let capsule = crate::app::native_titlebar::project_capsule_ui(
+                                ui,
+                                capsule_width,
+                                &self.shell.project_title,
+                            );
+                            if capsule.clicked() {
+                                self.shell
+                                    .project_panel_interaction
+                                    .toggle_pinned(ctx, &mut self.shell.project_panel_open);
+                            }
+                            crate::app::native_titlebar::titlebar_drag_zone(
+                                ui,
+                                drag_right_width,
+                                maximized,
+                            );
+                        },
                     );
-                    if drag_response.drag_started() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-                    if drag_response.double_clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                    if studio_actions_visible {
+                        let block_width =
+                            (ui.available_width() - controls_width - action_width - action_gap)
+                                .max(0.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(block_width, crate::app::native_titlebar::HEIGHT),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.add_space(8.0);
+                                crate::app::native_titlebar::titlebar_vertical_divider(ui);
+                                ui.add_space(8.0);
+
+                                let workspaces = &mut self.workspaces;
+                                let workspace = &mut workspaces.editing_studio;
+                                let editor_ui = &mut workspaces.editing_studio_ui;
+                                let editing_view_active = matches!(
+                                    editor_ui.view,
+                                    super::app_state::EditingStudioView::MontageVideo
+                                        | super::app_state::EditingStudioView::Timeline
+                                        | super::app_state::EditingStudioView::TextAudioWorkshop
+                                        | super::app_state::EditingStudioView::AudioWorkshop
+                                );
+                                super::editing_studio_ui::composition_export_button(
+                                    ui,
+                                    workspace,
+                                    editing_view_active,
+                                );
+                                ui.add_space(8.0);
+                                super::editing_studio_editor_ui::studio_view_visibility_control(
+                                    ui, ctx, workspace, editor_ui,
+                                );
+                                ui.add_space(8.0);
+                                let composition = &workspace.composition;
+                                let (status_label, status_color) = if composition.error.is_some() {
+                                    (
+                                        "Montage en erreur",
+                                        super::editing_studio_theme::ERROR,
+                                    )
+                                } else if composition.loading {
+                                    ("Chargement…", crate::app::studio_shell_theme::TEXT_SECONDARY)
+                                } else if composition.saving {
+                                    (
+                                        "Enregistrement…",
+                                        crate::app::studio_shell_theme::TEXT_SECONDARY,
+                                    )
+                                } else if composition.dirty {
+                                    ("À enregistrer", crate::app::studio_shell_theme::TEXT_SECONDARY)
+                                } else if composition.active.is_some() {
+                                    ("Enregistré", crate::app::studio_shell_theme::ACCENT)
+                                } else {
+                                    ("Aucun montage", crate::app::studio_shell_theme::TEXT_SECONDARY)
+                                };
+                                let save_on_click =
+                                    composition.dirty && !composition.saving;
+                                let chip = crate::app::native_titlebar::studio_status_chip_ui(
+                                    ui,
+                                    status_label,
+                                    status_color,
+                                );
+                                // La pastille d'état porte l'enregistrement : le bandeau de page a disparu.
+                                if save_on_click {
+                                    let chip = chip
+                                        .on_hover_text("Montage non enregistré — cliquer pour enregistrer");
+                                    if chip.clicked() {
+                                        workspace.composition.retry_save();
+                                    }
+                                }
+                            },
+                        );
                     }
                     if workspace_actions_visible {
                         let right_panel = crate::layout::DockPosition::Right;
@@ -1452,7 +1643,7 @@ impl TrackContentApp {
                                 let tabs = self.work_panel_menu_views();
                                 work_panel_add_actions = ui
                                     .allocate_ui_with_layout(
-                                        egui::vec2(32.0, 30.0),
+                                        egui::vec2(28.0, 26.0),
                                         egui::Layout::centered_and_justified(
                                             egui::Direction::TopDown,
                                         ),
@@ -1461,7 +1652,9 @@ impl TrackContentApp {
                                     .inner;
                             },
                         );
-                        ui.add_space(crate::app::native_titlebar::WORKSPACE_ACTION_GAP);
+                        ui.add_space(6.0);
+                        crate::app::native_titlebar::titlebar_vertical_divider(ui);
+                        ui.add_space(4.0);
                     }
                     if crate::app::native_titlebar::window_control_button(
                         ui,
@@ -1591,7 +1784,6 @@ impl TrackContentApp {
                 self.media.search_query.clear();
                 self.capcut.history_search.clear();
                 self.speech.search.clear();
-                self.workspaces.comparison_tasks.media_search.clear();
                 ui.close();
             }
         });
@@ -2314,7 +2506,9 @@ impl TrackContentApp {
     pub(super) fn active_project_sidebar(&mut self, ctx: &egui::Context) -> bool {
         #[cfg(feature = "gui-diagnostics")]
         if std::mem::take(&mut self.diagnostic_open_project_picker) {
-            self.shell.project_panel_open = true;
+            self.shell
+                .project_panel_interaction
+                .pin_open(&mut self.shell.project_panel_open);
         }
 
         let panel_open = self.shell.project_panel_open;
@@ -2326,11 +2520,12 @@ impl TrackContentApp {
             panel_open,
             &self.project_catalog.registry_projects,
             &self.shell.project_id,
-            &self.shell.project_title,
             &mut self.shell.project_selector_search_query,
+            &self.workspaces.editing_studio,
+            &self.workspaces.editing_studio_ui,
             |ui| {
                 requested_primary_section =
-                    primary_section_selector(ui, screen, &mut primary_section_popup_open);
+                    sidebar_workspace_title_selector(ui, screen, &mut primary_section_popup_open);
             },
         );
         self.shell
@@ -2350,6 +2545,36 @@ impl TrackContentApp {
             }
             None => false,
         };
+
+        let sidebar_departure_authorized = match sidebar.request {
+            Some(super::project_selector_ui::ProjectSidebarRequest::OpenDossiersModule) => {
+                self.open_or_focus_tab(WorkspaceTab::module("dossiers"))
+            }
+            Some(super::project_selector_ui::ProjectSidebarRequest::NewBlankComposition) => {
+                let project_id = self.workspaces.editing_studio.project_id.clone();
+                self.workspaces.editing_studio_ui.view =
+                    crate::app::app_state::EditingStudioView::MontageVideo;
+                self.workspaces.editing_studio_ui.design_board_open = false;
+                self.workspaces.editing_studio_ui.library_drawer_open = false;
+                self.workspaces
+                    .editing_studio
+                    .composition
+                    .create_blank(&project_id);
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio))
+            }
+            Some(super::project_selector_ui::ProjectSidebarRequest::StudioViewSelected(view)) => {
+                self.workspaces.editing_studio_ui.view = view;
+                self.workspaces.editing_studio_ui.design_board_open = false;
+                if self.shell.screen != Screen::EditingStudio {
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio))
+                } else {
+                    ctx.request_repaint();
+                    false
+                }
+            }
+            None => false,
+        };
+        let tools_departure_authorized = tools_departure_authorized || sidebar_departure_authorized;
 
         if let Some(project) = sidebar.selected_project {
             if let Err(error) = self.try_activate_project_identity(

@@ -9,7 +9,7 @@ pub const MIN_CENTER_WIDTH: f32 = 420.0;
 /// Keeps the Studio's editor navigation and review columns inside the main pane.
 pub const MIN_EDITING_STUDIO_CENTER_WIDTH: f32 = 920.0;
 pub const MIN_PANEL_WIDTH: f32 = 330.0;
-pub const PROJECT_SIDEBAR_WIDTH: f32 = 260.0;
+pub const PROJECT_SIDEBAR_WIDTH: f32 = 270.0;
 /// The project dock, Studio center, and right dock minima no longer fit below this width.
 pub const EDITING_STUDIO_COMPACT_THRESHOLD: f32 =
     PROJECT_SIDEBAR_WIDTH + MIN_EDITING_STUDIO_CENTER_WIDTH + MIN_PANEL_WIDTH;

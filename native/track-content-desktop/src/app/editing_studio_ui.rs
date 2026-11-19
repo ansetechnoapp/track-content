@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use super::editing_studio_render_ui::{StudioAction, apply_studio_action};
 use super::editing_studio_theme::{
-    ACCENT, APP_BG, ERROR, ON_ACCENT, PANEL, SEPARATOR, TEXT, install_fonts,
+    ACCENT, APP_BG, ERROR, PANEL, SEPARATOR, TEXT, install_fonts,
 };
 use super::{Screen, TrackContentApp, WorkspaceTab, egui};
 use crate::editing_studio::Workspace as StudioWorkspace;
@@ -18,10 +18,12 @@ const TTS_GENERATION_RECEIPT_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 const COMPACT_HEADER_SUBTITLE_WIDTH: f32 = 780.0;
 const INLINE_HEADER_MIN_WIDTH: f32 = 1400.0;
 const INLINE_HEADER_HEIGHT: f32 = 30.0;
+#[allow(dead_code)]
 #[cfg(windows)]
 // Reserve room for the capped 420 pt project title, Timeline's extra panel
 // controls, the shared action group and their spacing before using one row.
 pub(super) const MERGED_TOOLBAR_SINGLE_ROW_MIN_WIDTH: f32 = 1800.0;
+#[allow(dead_code)]
 #[cfg(windows)]
 // The Montage vidéo toolbar has fewer local controls than Timeline, so it can
 // match the reference composition at a narrower useful viewport.
@@ -261,25 +263,18 @@ pub(super) fn studio_project_heading_inline(ui: &mut egui::Ui, project_title: &s
 }
 
 pub(super) fn studio_navigation_is_inline(
-    ui: &egui::Ui,
-    workspace: &StudioWorkspace,
-    editor_ui: &super::app_state::EditingStudioUiState,
+    _ui: &egui::Ui,
+    _workspace: &StudioWorkspace,
+    _editor_ui: &super::app_state::EditingStudioUiState,
 ) -> bool {
     #[cfg(windows)]
     {
-        let threshold = match editor_ui.view {
-            super::app_state::EditingStudioView::MontageVideo => MONTAGE_VIDEO_SINGLE_ROW_MIN_WIDTH,
-            super::app_state::EditingStudioView::ScriptVisuals => 1060.0,
-            _ => MERGED_TOOLBAR_SINGLE_ROW_MIN_WIDTH,
-        };
-        ui.available_width() >= threshold
-            && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(
-                workspace, editor_ui,
-            )
+        // Navigation déportée dans la sidebar : aucune rangée de navigation à réserver.
+        true
     }
     #[cfg(not(windows))]
     {
-        let _ = (ui, workspace, editor_ui);
+        let _ = (_ui, _workspace, _editor_ui);
         false
     }
 }
@@ -341,6 +336,9 @@ impl TrackContentApp {
         let workspaces = &mut self.workspaces;
         let workspace = &mut workspaces.editing_studio;
         let editor_ui = &mut workspaces.editing_studio_ui;
+        // Sous Windows, la navigation des vues est portée par la sidebar :
+        // aucune rangée de navigation de vue ne doit s'afficher dans l'espace de travail.
+        editor_ui.studio_views_in_sidebar = cfg!(windows);
         editor_ui.context_share.poll(ctx);
         let composition_preview_active = !editor_ui.design_board_open
             && matches!(
@@ -393,8 +391,10 @@ impl TrackContentApp {
         #[cfg(windows)]
         let project_picker_open = self.shell.active_project_selector_popup_open;
         let page_width = ui.available_width().max(1.0);
+        // Sous Windows, la barre de titre native porte le titre du projet, l'état
+        // d'enregistrement, le menu de disposition et l'export : aucun bandeau de page.
         let merge_header_into_view = cfg!(windows)
-            && super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(
+            || super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(
                 workspace, editor_ui,
             );
         let header_item_spacing_y = ui.spacing().item_spacing.y;
@@ -2721,13 +2721,22 @@ pub(super) fn studio_action_bar(
     );
 }
 
-fn composition_export_button(
+pub(super) fn composition_export_button(
     ui: &mut egui::Ui,
     workspace: &mut StudioWorkspace,
     editing_view_active: bool,
 ) {
     if workspace.composition_render.running() {
-        if ui.button("Annuler le rendu").clicked() {
+        let cancel_btn = egui::Button::new(
+            egui::RichText::new("Annuler le rendu")
+                .size(11.5)
+                .color(egui::Color32::from_rgb(255, 110, 110)),
+        )
+        .min_size(egui::vec2(120.0, 26.0))
+        .corner_radius(egui::CornerRadius::same(5))
+        .fill(egui::Color32::from_rgb(44, 26, 28))
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(96, 38, 42)));
+        if ui.add(cancel_btn).clicked() {
             workspace.cancel_composition_render();
         }
         return;
@@ -2753,15 +2762,29 @@ fn composition_export_button(
         && !workspace.composition.saving
         && !workspace.composition.loading
         && !workspace.composition.media_import_pending();
-    let button = if enabled {
-        ui.add(
-            egui::Button::new(egui::RichText::new("Exporter la timeline").color(ON_ACCENT))
-                .fill(ACCENT)
-                .stroke(egui::Stroke::NONE),
+    let export_button = if enabled {
+        egui::Button::new(
+            egui::RichText::new("⤓ Exporter la timeline")
+                .size(11.5)
+                .strong()
+                .color(egui::Color32::from_rgb(10, 16, 22)),
         )
+        .min_size(egui::vec2(136.0, 26.0))
+        .corner_radius(egui::CornerRadius::same(5))
+        .fill(egui::Color32::from_rgb(0, 184, 200))
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0, 215, 230)))
     } else {
-        ui.add_enabled(false, egui::Button::new("Exporter la timeline"))
+        egui::Button::new(
+            egui::RichText::new("⤓ Exporter la timeline")
+                .size(11.5)
+                .color(egui::Color32::from_rgb(90, 105, 118)),
+        )
+        .min_size(egui::vec2(136.0, 26.0))
+        .corner_radius(egui::CornerRadius::same(5))
+        .fill(egui::Color32::from_rgb(28, 34, 40))
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(42, 50, 58)))
     };
+    let button = ui.add_enabled(enabled, export_button);
     if button.clicked() {
         let _ = workspace.start_composition_render();
     }
