@@ -778,7 +778,7 @@ fn draw_measures_rack(
 
     egui::Grid::new("audio-measures-grid")
         .num_columns(2)
-        .spacing([8.0, 1.0])
+        .spacing([8.0, 2.0])
         .show(&mut child, |ui| {
             let font = mono_font(ctx, TEXT_MONO);
             let rows = [
@@ -811,6 +811,10 @@ fn draw_measures_rack(
                         .color(TEXT)
                         .font(font.clone()),
                 );
+                // `num_columns` ne renvoie pas la ligne en egui 0.33 : sans cet
+                // appel explicite, les douze cellules tiennent sur une seule
+                // ligne et la grille déborde hors de la fenêtre.
+                ui.end_row();
             }
         });
 
@@ -921,8 +925,7 @@ fn draw_measures_rack(
                 .color(TEXT),
         );
     });
-    // La consigne reste dans le rack : le `new_child` qui le dessine ne rend pas
-    // sa hauteur au parent, et un libellé ajouté après coup passait sur le titre.
+    // La consigne reste dans le rack : elle fait partie des mesures.
     if !measured {
         child.label(
             egui::RichText::new("Lance la lecture pour mesurer le mix.")
@@ -930,6 +933,12 @@ fn draw_measures_rack(
                 .color(TEXT_DISABLED),
         );
     }
+
+    // `new_child` ne réserve rien chez le parent : sans cet avancement, le rack
+    // peignait par-dessus les cartes de l'inspecteur qui le suivent.
+    let used = child.min_rect();
+    drop(child);
+    ui.advance_cursor_after_rect(used);
 }
 
 fn paint_phase_bar(painter: &egui::Painter, rect: egui::Rect, value: f32, measured: bool) {

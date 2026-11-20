@@ -69,13 +69,6 @@ pub(crate) fn amplitude_to_db(amplitude: f32) -> f32 {
     20.0 * amplitude.log10()
 }
 
-pub(crate) fn db_to_amplitude(db: f32) -> f32 {
-    if !db.is_finite() {
-        return 0.0;
-    }
-    10.0f32.powf(db / 20.0)
-}
-
 /// Biquad direct form 1, coefficients normalisés sur a0 = 1.
 #[derive(Clone, Copy)]
 struct Biquad {
@@ -787,18 +780,6 @@ impl LoudnessMeter {
         self.momentary.lufs()
     }
 
-    pub(crate) fn short_term_lufs(&self) -> f32 {
-        self.short_term_lufs
-    }
-
-    pub(crate) fn integrated_lufs(&self) -> f32 {
-        self.integrated_lufs
-    }
-
-    pub(crate) fn loudness_range_lu(&self) -> f32 {
-        self.loudness_range_lu
-    }
-
     pub(crate) fn true_peak_dbtp(&self) -> f32 {
         amplitude_to_db(self.true_peak_amplitude)
     }
@@ -845,8 +826,9 @@ fn average(records: &VecDeque<SubBlockEnergy>) -> SubBlockEnergy {
     total.divided_by(records.len())
 }
 
-/// Analyse hors temps réel d'un tampon stéréo entrelacé : sert aux tests et à
-/// toute mesure ponctuelle d'un extrait déjà décodé.
+/// Analyse hors temps réel d'un tampon stéréo entrelacé, pour mesurer un extrait
+/// déjà décodé sans repasser par la lecture.
+#[cfg(test)]
 pub(crate) fn analyze_stereo(samples: &[f32]) -> AudioMeterSnapshot {
     let mut meter = LoudnessMeter::new();
     let frames = samples.len() / 2;
@@ -956,12 +938,12 @@ mod tests {
     fn gating_pulls_the_integrated_toward_the_tone_not_the_silence() {
         let mut reference = LoudnessMeter::new();
         feed(&mut reference, 6.0, sine(0.5, 1_000.0));
-        let expected = reference.short_term_lufs();
+        let expected = reference.short_term_lufs;
 
         let mut with_leading_silence = LoudnessMeter::new();
         feed(&mut with_leading_silence, 2.0, silence());
         feed(&mut with_leading_silence, 5.0, sine(0.5, 1_000.0));
-        let measured = with_leading_silence.integrated_lufs();
+        let measured = with_leading_silence.integrated_lufs;
         assert!(
             (measured - expected).abs() < 1.0,
             "le gating doit écarter le silence, intégrée {measured} contre {expected}"
@@ -972,9 +954,9 @@ mod tests {
     fn the_short_term_window_slides_instead_of_averaging_forever() {
         let mut meter = LoudnessMeter::new();
         feed(&mut meter, 30.0, sine(0.5, 1_000.0));
-        let first = meter.short_term_lufs();
+        let first = meter.short_term_lufs;
         feed(&mut meter, 3.0, silence());
-        let after_silence = meter.short_term_lufs();
+        let after_silence = meter.short_term_lufs;
         // La fenêtre glissante ne retient que 3 s : le silence la remplace
         // entièrement. Elle ne descend pourtant pas à l'infini — les pôles du
         // passe-haut RLB, à 0,99999 du cercle unité, sonnent encore plusieurs
@@ -991,7 +973,7 @@ mod tests {
         // Preuve que la fenêtre ne moyenne pas à vie : un passage 20 LU plus
         // bas doit se lire seul, à son propre niveau, une fois renouvelée.
         feed(&mut meter, 3.0, sine(0.05, 1_000.0));
-        let quiet = meter.short_term_lufs();
+        let quiet = meter.short_term_lufs;
         assert!(
             (quiet + 26.0).abs() < 1.5,
             "le court terme ne doit plus rien devoir au passage fort, mesuré {quiet}"
@@ -1134,12 +1116,12 @@ mod tests {
             meter.block_history.len(),
             meter.short_history.len()
         );
-        let range = meter.loudness_range_lu();
+        let range = meter.loudness_range_lu;
         assert!(
             range > 6.0,
             "une séquence forte puis faible doit déclarer une plage, mesurée {range}"
         );
-        let integrated = meter.integrated_lufs();
+        let integrated = meter.integrated_lufs;
         assert!(
             integrated < 0.0,
             "l'intégrée doit rester sous la crête du passage fort, mesurée {integrated}"

@@ -282,10 +282,6 @@ impl MixFrame {
 }
 
 impl AudioMixPlan {
-    pub(crate) fn sample_at_us(&self, time_us: i64) -> (f32, f32) {
-        self.mix_frame_at_us(time_us).master
-    }
-
     /// Mixe une trame et en garde la répartition par bus, pour que la mesure de
     /// loudness voie ce que chaque famille apporte sans un second parcours.
     pub(crate) fn mix_frame_at_us(&self, time_us: i64) -> MixFrame {
@@ -755,8 +751,8 @@ mod tests {
             buses: AudioBusGains::default(),
         };
 
-        assert_eq!(plan.sample_at_us(0), (0.0, 0.0));
-        let (left, right) = plan.sample_at_us(50_000);
+        assert_eq!(plan.mix_frame_at_us(0).master, (0.0, 0.0));
+        let (left, right) = plan.mix_frame_at_us(50_000).master;
         assert!((left - 0.125).abs() < 0.0001);
         assert!((right - 0.125).abs() < 0.0001);
     }
@@ -792,9 +788,9 @@ mod tests {
             buses: AudioBusGains::default(),
         };
 
-        assert!((plan.sample_at_us(2_000_000).0 - 0.125).abs() < 0.0001);
-        assert!((plan.sample_at_us(2_250_000).0 - 0.25).abs() < 0.0001);
-        assert!((plan.sample_at_us(2_500_000).0 - 0.375).abs() < 0.0001);
+        assert!((plan.mix_frame_at_us(2_000_000).master.0 - 0.125).abs() < 0.0001);
+        assert!((plan.mix_frame_at_us(2_250_000).master.0 - 0.25).abs() < 0.0001);
+        assert!((plan.mix_frame_at_us(2_500_000).master.0 - 0.375).abs() < 0.0001);
     }
 
     #[test]
@@ -840,9 +836,9 @@ mod tests {
             buses: AudioBusGains::default(),
         };
 
-        assert!((plan.sample_at_us(450_000).0 - 0.3).abs() < 0.0001);
-        assert!((plan.sample_at_us(750_000).0 - 0.6).abs() < 0.0001);
-        assert!((plan.sample_at_us(1_100_000).0 - 0.3).abs() < 0.0001);
+        assert!((plan.mix_frame_at_us(450_000).master.0 - 0.3).abs() < 0.0001);
+        assert!((plan.mix_frame_at_us(750_000).master.0 - 0.6).abs() < 0.0001);
+        assert!((plan.mix_frame_at_us(1_100_000).master.0 - 0.3).abs() < 0.0001);
     }
 
     #[test]
@@ -896,10 +892,6 @@ mod tests {
         assert!(
             (frame.master.0 - 1.0).abs() < 0.0001,
             "la somme doit rester la sortie du mixage"
-        );
-        assert!(
-            (plan.sample_at_us(750_000).0 - frame.master.0).abs() < 0.0001,
-            "l'ancienne porte de sortie doit lire la même somme"
         );
     }
 
@@ -992,10 +984,6 @@ mod tests {
             (frame.master.0 - 0.25).abs() < 0.0001,
             "le master s'applique à la somme sortie du mixage"
         );
-        assert!(
-            (plan.sample_at_us(500_000).0 - frame.master.0).abs() < 0.0001,
-            "la sortie audio lit bien le mix après master"
-        );
     }
 
     #[test]
@@ -1059,6 +1047,80 @@ mod tests {
     }
 
     #[test]
+    fn duck_ramp_is_continuous_at_the_attack_and_release_boundaries() {
+        let music = AudioClipMix {
+            clip_id: "music".into(),
+            kind: AudioClipKind::Music,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(2.0),
+            envelope: Vec::new(),
+            ducking: Some(AudioDuckingMix {
+                voice_clip_ids: vec!["voice".into()],
+                target_gain: 0.2,
+                attack_us: 100_000,
+                release_us: 200_000,
+            }),
+        };
+        let voice = AudioClipMix {
+            clip_id: "voice".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 500_000,
+            source_in_us: 0,
+            duration_us: 500_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(1.0),
+            envelope: Vec::new(),
+            ducking: None,
+        };
+        let plan = AudioMixPlan {
+            clips: vec![music, voice],
+            window: window(),
+            buses: AudioBusGains::default(),
+        };
+        // La musique est à 0,5 dans ce plan : le bus divisé par 0,5 donne le gain
+        // de ducking tel qu'il s'applique à l'échantillon.
+        let duck_gain = |t| plan.mix_frame_at_us(t).music.0 / 0.5;
+
+        // Les quatre coutures — entrée d'attaque, arrivée sous la voix, fin de la
+        // voix, fin du relâchement — ne doivent produire aucune marche.
+        for (before, after) in [
+            (399_999, 400_000),
+            (499_999, 500_000),
+            (999_999, 1_000_000),
+            (1_199_999, 1_200_000),
+        ] {
+            let (a, b) = (duck_gain(before), duck_gain(after));
+            assert!(
+                (a - b).abs() < 0.0001,
+                "couture {before}→{after} : {a} puis {b}"
+            );
+        }
+        assert!(
+            (duck_gain(350_000) - 1.0).abs() < 0.0001,
+            "avant l'attaque, plein niveau"
+        );
+        assert!(
+            (duck_gain(750_000) - 0.2).abs() < 0.0001,
+            "sous la voix, la cible"
+        );
+        assert!(
+            (duck_gain(1_250_000) - 1.0).abs() < 0.0001,
+            "après le relâchement, plein niveau"
+        );
+    }
+
+    #[test]
     fn sample_plan_switches_segments_at_the_source_chunk_boundary() {
         let segment = |chunk_index, source_start_us, sample| AudioSampleSegment {
             asset_sha256: "test".into(),
@@ -1092,8 +1154,11 @@ mod tests {
             buses: AudioBusGains::default(),
         };
 
-        assert_eq!(plan.sample_at_us(0), (0.25, 0.25));
-        assert_eq!(plan.sample_at_us(AUDIO_SEGMENT_DURATION_US), (0.75, 0.75));
+        assert_eq!(plan.mix_frame_at_us(0).master, (0.25, 0.25));
+        assert_eq!(
+            plan.mix_frame_at_us(AUDIO_SEGMENT_DURATION_US).master,
+            (0.75, 0.75)
+        );
     }
 
     #[test]

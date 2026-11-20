@@ -50,11 +50,6 @@ pub(crate) struct PeakProfile {
 }
 
 impl PeakProfile {
-    /// Durée couverte par le profil, arrondie à la tranche entière.
-    pub(crate) fn duration_us(&self) -> i64 {
-        self.bucket_us.saturating_mul(self.peaks.len() as i64)
-    }
-
     /// Tranches `[début, fin)` qui recouvrent la plage demandée, vides si la
     /// plage ne touche aucun échantillon stocké.
     pub(crate) fn bucket_range(&self, start_us: i64, end_us: i64) -> Option<(usize, usize)> {
@@ -352,6 +347,7 @@ impl PeakFolder {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn fold_peaks(samples: &[f32], samples_per_bucket: usize) -> Vec<f32> {
     let mut folder = PeakFolder::new(samples_per_bucket);
     folder.push_chunk(samples);
@@ -470,7 +466,6 @@ mod tests {
         assert_eq!(profile.bucket_range(5_000, 5_000), None);
         assert_eq!(profile.max_in_range(20_000, 40_000), Some(0.2));
         assert_eq!(profile.max_in_range(-5_000, 100_000), Some(0.9));
-        assert_eq!(profile.duration_us(), 40_000);
     }
 
     #[test]
