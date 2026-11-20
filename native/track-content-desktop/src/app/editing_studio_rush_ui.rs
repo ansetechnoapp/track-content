@@ -1012,16 +1012,6 @@ pub(super) fn toolbar(
             (duration / min_span).max(1.0) as f32
         });
 
-    const RIGHT_GROUP_WIDTH: f32 = 450.0;
-    const AB_ASSEMBLY_GROUP_WIDTH: f32 = 28.0;
-    const LEFT_RIGHT_GROUP_GAP: f32 = 24.0;
-    let right_group_width = RIGHT_GROUP_WIDTH
-        + if composition_layers {
-            0.0
-        } else {
-            AB_ASSEMBLY_GROUP_WIDTH
-        };
-
     ui.spacing_mut().item_spacing.x = 3.0;
     ui.horizontal_wrapped(|ui| {
         if show_add_menu {
@@ -1146,150 +1136,154 @@ pub(super) fn toolbar(
         ) {
             workspace.composition.remove_selected_with_ripple(true);
         }
-        ui.separator();
-        if ui.available_rect_before_wrap().width() < right_group_width + LEFT_RIGHT_GROUP_GAP {
-            ui.end_row();
-        }
-        let right_group_spacer =
-            (ui.available_rect_before_wrap().width() - right_group_width).max(0.0);
-        if right_group_spacer > 0.0 {
-            ui.add_space(right_group_spacer);
-        }
-        ui.separator();
-        let recording = workspace.composition.recording_active();
-        let microphone_enabled = workspace.composition.can_toggle_voiceover_recording()
-            && (recording || ffmpeg_executable.as_ref().is_ok());
-        let microphone_tooltip = if recording {
-            "Arrêter l’enregistrement et ajouter la voix off au curseur de départ"
-        } else {
-            "Enregistrer une voix off depuis le curseur de lecture"
-        };
-        if timeline_toggle_icon_button(
-            ui,
-            "timeline-microphone",
-            microphone_tooltip,
-            TimelineIcon::Microphone,
-            microphone_enabled,
-            workspace.composition.recording_is_capturing(),
-            egui::Color32::from_rgb(218, 73, 72),
-        ) {
-            workspace
-                .composition
-                .toggle_voiceover_recording(ffmpeg_executable.clone(), ui.ctx());
-        }
-        if timeline_toggle_icon_button(
-            ui,
-            "timeline-main-track-magnet",
-            if workspace.composition.main_track_magnet_enabled() {
-                "Aimant du montage principal activé · raccorde cette piste si elle est déverrouillée"
-            } else {
-                "Activer l’aimant du montage principal · les suppressions raccorderont cette piste"
+        // Le layout `right_to_left` ancre les contrôles sur le bord réel de la barre :
+        // l'ancien spacer, calculé sur une largeur estimée, laissait un vide résiduel
+        // quand le groupe mesurait moins que l'estimation. `main_wrap` reprend la
+        // deuxième rangée quand la place manque, au lieu de chevaucher les outils de gauche.
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                super::editing_studio_composition_ui::timeline_share_selection_button(
+                    ui,
+                    &mut workspace.composition,
+                );
+                ui.separator();
+                if !composition_layers {
+                    super::editing_studio_ab_ui::draw_toolbar_button(
+                        ui, ctx, workspace, editor_ui,
+                    );
+                }
+                if timeline_icon_button(
+                    ui,
+                    "timeline-fit",
+                    "Ajuster toute la durée à l’écran",
+                    TimelineIcon::Fit,
+                    can_zoom
+                        && (workspace.timeline_zoom != 1.0
+                            || workspace.timeline_start_seconds > 0.0),
+                ) {
+                    fit_timeline(workspace);
+                }
+                if timeline_icon_button(
+                    ui,
+                    "timeline-zoom-in",
+                    "Augmenter le zoom",
+                    TimelineIcon::ZoomIn,
+                    can_zoom && workspace.timeline_zoom < max_zoom,
+                ) {
+                    zoom_at_playhead(workspace, 1.4, duration);
+                }
+                let mut zoom_value = workspace.timeline_zoom;
+                ui.spacing_mut().slider_width = 86.0;
+                if ui
+                    .add_enabled(
+                        can_zoom && max_zoom > MIN_TIMELINE_ZOOM,
+                        egui::Slider::new(&mut zoom_value, MIN_TIMELINE_ZOOM..=max_zoom)
+                            .logarithmic(true)
+                            .show_value(false),
+                    )
+                    .on_hover_text(format!("Zoom timeline · {:.1}×", workspace.timeline_zoom))
+                    .changed()
+                {
+                    zoom_at_playhead(
+                        workspace,
+                        zoom_value / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM),
+                        duration,
+                    );
+                }
+                if timeline_icon_button(
+                    ui,
+                    "timeline-zoom-out",
+                    "Réduire le zoom",
+                    TimelineIcon::ZoomOut,
+                    can_zoom && workspace.timeline_zoom > MIN_TIMELINE_ZOOM,
+                ) {
+                    zoom_at_playhead(workspace, 1.0 / 1.4, duration);
+                }
+                ui.separator();
+                let linked_selection = workspace.composition.selected_clip_is_linked();
+                let link_tooltip = if link_pending {
+                    "Annuler la sélection du second clip"
+                } else if linked_selection {
+                    "Délier le clip sélectionné"
+                } else {
+                    "Sélectionner un clip puis choisir un second clip à lier"
+                };
+                if timeline_toggle_icon_button(
+                    ui,
+                    "timeline-link",
+                    link_tooltip,
+                    TimelineIcon::Link,
+                    workspace.composition.can_toggle_link_selected(),
+                    link_pending || linked_selection,
+                    ACCENT,
+                ) {
+                    workspace.composition.toggle_link_selected();
+                }
+                let snap_enabled = workspace.composition.snap_enabled();
+                if timeline_toggle_icon_button(
+                    ui,
+                    "timeline-snap",
+                    if snap_enabled {
+                        "Auto Snapping activé · alignement aux bords des clips et au curseur"
+                    } else {
+                        "Activer Auto Snapping · alignement aux bords des clips et au curseur"
+                    },
+                    TimelineIcon::AutoSnap,
+                    true,
+                    snap_enabled,
+                    ACCENT,
+                ) {
+                    let enabled = workspace.composition.toggle_snap();
+                    workspace.composition.notice = Some(if enabled {
+                        "Auto Snapping activé.".into()
+                    } else {
+                        "Auto Snapping désactivé.".into()
+                    });
+                }
+                if timeline_toggle_icon_button(
+                    ui,
+                    "timeline-main-track-magnet",
+                    if workspace.composition.main_track_magnet_enabled() {
+                        "Aimant du montage principal activé · raccorde cette piste si elle est déverrouillée"
+                    } else {
+                        "Activer l’aimant du montage principal · les suppressions raccorderont cette piste"
+                    },
+                    TimelineIcon::MainTrackMagnet,
+                    workspace.composition.active.is_some(),
+                    workspace.composition.main_track_magnet_enabled(),
+                    ACCENT,
+                ) {
+                    let enabled = workspace.composition.toggle_main_track_magnet();
+                    workspace.composition.notice = Some(if enabled {
+                        "Aimant du montage principal activé.".into()
+                    } else {
+                        "Aimant du montage principal désactivé.".into()
+                    });
+                }
+                let recording = workspace.composition.recording_active();
+                let microphone_enabled = workspace.composition.can_toggle_voiceover_recording()
+                    && (recording || ffmpeg_executable.as_ref().is_ok());
+                let microphone_tooltip = if recording {
+                    "Arrêter l’enregistrement et ajouter la voix off au curseur de départ"
+                } else {
+                    "Enregistrer une voix off depuis le curseur de lecture"
+                };
+                if timeline_toggle_icon_button(
+                    ui,
+                    "timeline-microphone",
+                    microphone_tooltip,
+                    TimelineIcon::Microphone,
+                    microphone_enabled,
+                    workspace.composition.recording_is_capturing(),
+                    egui::Color32::from_rgb(218, 73, 72),
+                ) {
+                    workspace
+                        .composition
+                        .toggle_voiceover_recording(ffmpeg_executable.clone(), ui.ctx());
+                }
+                ui.separator();
             },
-            TimelineIcon::MainTrackMagnet,
-            workspace.composition.active.is_some(),
-            workspace.composition.main_track_magnet_enabled(),
-            ACCENT,
-        ) {
-            let enabled = workspace.composition.toggle_main_track_magnet();
-            workspace.composition.notice = Some(if enabled {
-                "Aimant du montage principal activé.".into()
-            } else {
-                "Aimant du montage principal désactivé.".into()
-            });
-        }
-        let snap_enabled = workspace.composition.snap_enabled();
-        if timeline_toggle_icon_button(
-            ui,
-            "timeline-snap",
-            if snap_enabled {
-                "Auto Snapping activé · alignement aux bords des clips et au curseur"
-            } else {
-                "Activer Auto Snapping · alignement aux bords des clips et au curseur"
-            },
-            TimelineIcon::AutoSnap,
-            true,
-            snap_enabled,
-            ACCENT,
-        ) {
-            let enabled = workspace.composition.toggle_snap();
-            workspace.composition.notice = Some(if enabled {
-                "Auto Snapping activé.".into()
-            } else {
-                "Auto Snapping désactivé.".into()
-            });
-        }
-        let linked_selection = workspace.composition.selected_clip_is_linked();
-        let link_tooltip = if link_pending {
-            "Annuler la sélection du second clip"
-        } else if linked_selection {
-            "Délier le clip sélectionné"
-        } else {
-            "Sélectionner un clip puis choisir un second clip à lier"
-        };
-        if timeline_toggle_icon_button(
-            ui,
-            "timeline-link",
-            link_tooltip,
-            TimelineIcon::Link,
-            workspace.composition.can_toggle_link_selected(),
-            link_pending || linked_selection,
-            ACCENT,
-        ) {
-            workspace.composition.toggle_link_selected();
-        }
-        ui.separator();
-        if timeline_icon_button(
-            ui,
-            "timeline-zoom-out",
-            "Réduire le zoom",
-            TimelineIcon::ZoomOut,
-            can_zoom && workspace.timeline_zoom > MIN_TIMELINE_ZOOM,
-        ) {
-            zoom_at_playhead(workspace, 1.0 / 1.4, duration);
-        }
-        let mut zoom_value = workspace.timeline_zoom;
-        ui.spacing_mut().slider_width = 86.0;
-        if ui
-            .add_enabled(
-                can_zoom && max_zoom > MIN_TIMELINE_ZOOM,
-                egui::Slider::new(&mut zoom_value, MIN_TIMELINE_ZOOM..=max_zoom)
-                    .logarithmic(true)
-                    .show_value(false),
-            )
-            .on_hover_text(format!("Zoom timeline · {:.1}×", workspace.timeline_zoom))
-            .changed()
-        {
-            zoom_at_playhead(
-                workspace,
-                zoom_value / workspace.timeline_zoom.max(MIN_TIMELINE_ZOOM),
-                duration,
-            );
-        }
-        if timeline_icon_button(
-            ui,
-            "timeline-zoom-in",
-            "Augmenter le zoom",
-            TimelineIcon::ZoomIn,
-            can_zoom && workspace.timeline_zoom < max_zoom,
-        ) {
-            zoom_at_playhead(workspace, 1.4, duration);
-        }
-        if timeline_icon_button(
-            ui,
-            "timeline-fit",
-            "Ajuster toute la durée à l’écran",
-            TimelineIcon::Fit,
-            can_zoom && (workspace.timeline_zoom != 1.0 || workspace.timeline_start_seconds > 0.0),
-        ) {
-            fit_timeline(workspace);
-        }
-        if !composition_layers {
-            super::editing_studio_ab_ui::draw_toolbar_button(ui, ctx, workspace, editor_ui);
-        }
-        ui.separator();
-        super::editing_studio_composition_ui::timeline_share_selection_button(
-            ui,
-            &mut workspace.composition,
         );
     });
 }

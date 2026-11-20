@@ -46,6 +46,7 @@ fn motion_slug(value: &str) -> String {
 
 /// Les gabarits motion restent des calques natifs : le studio ne plie que leurs lignes de timeline.
 impl CompositionEditorState {
+    #[allow(dead_code)]
     pub fn motion_template_catalogue() -> Vec<TemplateManifest> {
         all_manifests()
             .unwrap_or_default()

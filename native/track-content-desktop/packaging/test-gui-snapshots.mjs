@@ -130,7 +130,7 @@ const executable = values.get("--executable");
 const outputDir = values.get("--output-dir");
 const cwd = values.get("--working-dir");
 const studioFixture = values.get("--studio-fixture") || "empty";
-if (!["empty", "review", "composition", "creative", "missing-media", "broll-assembly", "script-visuals", "script-source", "audio-sources", "audio-empty", "audio-candidate"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, broll-assembly, script-visuals, script-source, audio-sources, audio-empty ou audio-candidate.");
+if (!["empty", "review", "composition", "creative", "missing-media", "broll-assembly", "motion-templates", "script-visuals", "script-source", "audio-sources", "audio-empty", "audio-candidate"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty, review, composition, creative, missing-media, broll-assembly, motion-templates, script-visuals, script-source, audio-sources, audio-empty ou audio-candidate.");
 const voiceGeneratorProvider = process.env.TRACK_GUI_VOICE_GENERATOR_PROVIDER;
 if (voiceGeneratorProvider && !["edge_tts", "gemini"].includes(voiceGeneratorProvider)) throw new Error("Moteurs de voix diagnostiques pris en charge : edge_tts ou gemini.");
 const scriptSourceScenario = process.env.TRACK_GUI_SCRIPT_SOURCE_SCENARIO;
@@ -140,6 +140,7 @@ if (scriptSourceWidth && (!Number.isFinite(Number(scriptSourceWidth)) || Number(
 if (scriptSourceWidth && (studioFixture !== "script-source" || values.get("--surface") !== "editing-studio-text-audio" || values.get("--size") !== "1920x1028")) throw new Error("La largeur forcée Script source exige la fixture script-source, la surface large et le viewport 1920 × 1028; la disposition empilée et les autres fixtures ignorent ce réglage.");
 if (studioFixture === "missing-media" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture missing-media exige --surface editing-studio-montage-video.");
 if (studioFixture === "broll-assembly" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture broll-assembly exige --surface editing-studio-montage-video.");
+if (studioFixture === "motion-templates" && values.get("--surface") !== "editing-studio-montage-video") throw new Error("La fixture motion-templates exige --surface editing-studio-montage-video.");
 if (studioFixture === "script-visuals" && !["editing-studio-script-visuals", "editing-studio-script-visuals-compact", "editing-studio-script-visuals-research"].includes(values.get("--surface"))) throw new Error("La fixture script-visuals exige une surface Visuels du script.");
 if (studioFixture === "script-source" && !["editing-studio-text-audio", "editing-studio-text-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture script-source exige une surface Texte & audio.");
 if (studioFixture === "audio-sources" && !["editing-studio-audio", "editing-studio-audio-compact"].includes(values.get("--surface"))) throw new Error("La fixture audio-sources exige une surface Audio.");
@@ -241,6 +242,7 @@ const additionalEnv = {
   ...(studioFixture === "audio-candidate" ? { TRACK_GUI_AUDIO_CANDIDATE_WAVEFORM_PATH: candidateWaveformPath } : {}),
   TRACK_GUI_MISSING_MEDIA_FIXTURE: studioFixture === "missing-media" ? "1" : "0",
   ...(studioFixture === "broll-assembly" ? { TRACK_GUI_BROLL_MODAL_FIXTURE: "1" } : {}),
+  ...(studioFixture === "motion-templates" ? { TRACK_GUI_STUDIO_MOTION_FIXTURE: "1" } : {}),
   ...(studioFixture === "audio-sources" ? { TRACK_GUI_AUDIO_SOURCES_FIXTURE: "1" } : {}),
   ...(studioFixture === "audio-candidate" ? {
     TRACK_GUI_AUDIO_CANDIDATE_FIXTURE: "1",

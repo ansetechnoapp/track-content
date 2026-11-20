@@ -225,14 +225,29 @@ fn scenes_tab(
     editor_ui: &mut EditingStudioUiState,
 ) {
     let can_edit = workspace.composition.active.is_some() && !workspace.composition.read_only();
-    ui.checkbox(
-        &mut editor_ui.template_overlay_transparent,
-        "Fond transparent (Overlay)",
-    )
-    .on_hover_text(
-        "Pose la scène sans sa piste V_Fond pour superposer le gabarit à un rush existant.",
+    search_field(
+        ui,
+        &mut editor_ui.template_search_query,
+        "Rechercher un gabarit motion",
     );
-    search_field(ui, &mut editor_ui.template_search_query, "Rechercher une scène");
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let overlay_label = if editor_ui.template_overlay_transparent {
+            "Overlay transparent"
+        } else {
+            "Avec décor complet"
+        };
+        if ui
+            .selectable_label(editor_ui.template_overlay_transparent, overlay_label)
+            .on_hover_text(
+                "Active ou désactive la piste de fond V_Fond pour superposer le gabarit sur un rush.",
+            )
+            .clicked()
+        {
+            editor_ui.template_overlay_transparent = !editor_ui.template_overlay_transparent;
+        }
+    });
     ui.add_space(6.0);
 
     let templates = scene_templates()
@@ -255,11 +270,9 @@ fn scenes_tab(
         .show(ui, |ui| {
             let available_w = ui.available_width();
             const GAP: f32 = 8.0;
-            const TARGET_W: f32 = 165.0;
-            let cols = (((available_w + GAP) / (TARGET_W + GAP)).floor() as usize).clamp(1, 3);
-            let card_w = ((available_w - (cols - 1) as f32 * GAP) / cols as f32)
-                .floor()
-                .max(110.0);
+            const TARGET_SIZE: f32 = 96.0;
+            let cols = (((available_w + GAP) / (TARGET_SIZE + GAP)).floor() as usize).clamp(2, 4);
+            let card_w = ((available_w - (cols - 1) as f32 * GAP) / cols as f32).floor();
             for chunk in templates.chunks(cols) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
@@ -293,7 +306,8 @@ fn scene_card(
         .filter(|track| track.name != BACKDROP_TRACK)
         .count();
     let formats = manifest.supported_aspect_ratios.join(" · ");
-    let inner_w = (width - 12.0).max(80.0);
+    let inner_w = (width - 12.0).max(64.0);
+    let thumb_h = (inner_w * 0.65).max(46.0);
 
     egui::Frame::new()
         .fill(PANEL_RAISED)
@@ -301,21 +315,129 @@ fn scene_card(
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
+            // Sans ce layout, l'UI enfant de `Frame::show` hérite de l'horizontal de la rangée :
+            // la vignette consomme toute la largeur et le nom est tronqué en « … ».
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_width(inner_w);
             let thumb_rect = {
                 let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(inner_w, (inner_w * 0.56).max(48.0)),
+                    egui::vec2(inner_w, thumb_h),
                     egui::Sense::hover(),
                 );
                 rect
             };
-            paint_scene_thumbnail(ui.painter(), thumb_rect, manifest);
-            let drag_response = ui
-                .interact(
-                    thumb_rect,
-                    egui::Id::new(("studio-motion-card", manifest.id.as_str())),
-                    egui::Sense::click_and_drag(),
+            let card_response = ui.interact(
+                thumb_rect,
+                egui::Id::new(("studio-motion-card", manifest.id.as_str())),
+                egui::Sense::click_and_drag(),
+            );
+            if card_response.drag_started() && can_edit {
+                egui::DragAndDrop::set_payload(
+                    ctx,
+                    MotionTemplateDragPayload {
+                        template_id: manifest.id.clone(),
+                        duration_seconds: manifest.duration_seconds_default,
+                        component_track: None,
+                        transparent_background: transparent,
+                    },
+                );
+            }
+            if card_response.clicked() && can_edit {
+                *insert = Some((manifest.id.clone(), transparent));
+            }
+            let is_active = card_response.hovered() || card_response.dragged();
+            let painter = ui.painter();
+            // Vignette peinte dans un painter clippé : certaines scènes dessinent au-delà du
+            // rectangle (le dôme de la chronologie) et royaient sur le nom depuis que la carte
+            // empile vignette et libellé.
+            paint_scene_thumbnail(&ui.painter_at(thumb_rect), thumb_rect, manifest);
+            painter.rect_stroke(
+                thumb_rect,
+                egui::CornerRadius::same(4),
+                egui::Stroke::new(
+                    if is_active { 1.5 } else { 1.0 },
+                    if is_active { ACCENT } else { SEPARATOR },
+                ),
+                egui::StrokeKind::Inside,
+            );
+
+            let font = egui::FontId::proportional(8.5);
+            let formats_badge = format!("{} · {} s", formats, manifest.duration_seconds_default);
+            let badge_fits = painter
+                .layout_no_wrap(formats_badge.clone(), font.clone(), TEXT_MUTED)
+                .size()
+                .x
+                <= thumb_rect.width() - 14.0;
+            let badge_text = if badge_fits {
+                formats_badge
+            } else {
+                format!("{} s", manifest.duration_seconds_default)
+            };
+            let badge_width = painter
+                .layout_no_wrap(badge_text.clone(), font.clone(), TEXT_MUTED)
+                .size()
+                .x
+                + 8.0;
+            let badge_rect = egui::Rect::from_min_size(
+                thumb_rect.left_top() + egui::vec2(4.0, 4.0),
+                egui::vec2(badge_width, 14.0),
+            );
+            painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(3),
+                egui::Color32::from_black_alpha(160),
+            );
+            painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                badge_text,
+                font,
+                TEXT_MUTED,
+            );
+
+            let icon_center = egui::pos2(thumb_rect.right() - 12.0, thumb_rect.bottom() - 12.0);
+            painter.circle_filled(icon_center, 9.0, egui::Color32::from_black_alpha(175));
+            painter.circle_stroke(
+                icon_center,
+                9.0,
+                egui::Stroke::new(1.0, egui::Color32::from_white_alpha(50)),
+            );
+            let icon_color = if !can_edit {
+                TEXT_DISABLED
+            } else if is_active {
+                ACCENT
+            } else {
+                TEXT
+            };
+            painter.line_segment(
+                [
+                    icon_center - egui::vec2(4.0, 0.0),
+                    icon_center + egui::vec2(4.0, 0.0),
+                ],
+                egui::Stroke::new(1.5, icon_color),
+            );
+            painter.line_segment(
+                [
+                    icon_center - egui::vec2(0.0, 4.0),
+                    icon_center + egui::vec2(0.0, 4.0),
+                ],
+                egui::Stroke::new(1.5, icon_color),
+            );
+
+            ui.add_space(4.0);
+            // Troncation explicite : sans elle, un nom long déborde de la carte et se superpose
+            // à la carte voisine quand le panneau est étroit.
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&manifest.name)
+                        .small()
+                        .strong()
+                        .color(if is_active { ACCENT } else { TEXT }),
                 )
+                .truncate(),
+            );
+
+            card_response
                 .on_hover_cursor(if can_edit {
                     egui::CursorIcon::Grab
                 } else {
@@ -330,95 +452,13 @@ fn scene_card(
                     );
                     ui.label(
                         egui::RichText::new(format!(
-                            "{} s · {} briques · {} · Glisser vers la timeline ou double-cliquer",
+                            "{} s · {} briques · {} · Clique pour insérer à la tête de lecture, glisse sur la timeline pour poser à l’instant voulu",
                             manifest.duration_seconds_default, brick_count, formats
                         ))
                         .size(TEXT_TINY)
                         .color(ACCENT),
                     );
                 });
-            if drag_response.drag_started() && can_edit {
-                egui::DragAndDrop::set_payload(
-                    ctx,
-                    MotionTemplateDragPayload {
-                        template_id: manifest.id.clone(),
-                        duration_seconds: manifest.duration_seconds_default,
-                        component_track: None,
-                        transparent_background: transparent,
-                    },
-                );
-            }
-            if drag_response.double_clicked() && can_edit {
-                *insert = Some((manifest.id.clone(), transparent));
-            }
-            ui.add_space(4.0);
-            // Troncation explicite : sans elle, un nom long déborde de la carte et se superpose
-            // à la carte voisine quand le panneau est étroit.
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&manifest.name)
-                        .small()
-                        .strong()
-                        .color(if drag_response.hovered() { ACCENT } else { TEXT }),
-                )
-                .truncate(),
-            );
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(format!(
-                        "{} · {} s · {} briques",
-                        formats, manifest.duration_seconds_default, brick_count
-                    ))
-                    .size(TEXT_TINY)
-                    .color(TEXT_MUTED),
-                )
-                .truncate(),
-            );
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let insert_response = ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new("+ Insérer").size(TEXT_TINY).color(if can_edit {
-                                ACCENT
-                            } else {
-                                TEXT_DISABLED
-                            }),
-                        )
-                        .frame(false),
-                    )
-                    .on_hover_text("Insérer la scène complète à la tête de lecture");
-                if insert_response.clicked() && can_edit {
-                    *insert = Some((manifest.id.clone(), transparent));
-                }
-                let handle_response = ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new("⇄ Glisser")
-                                .size(TEXT_TINY)
-                                .color(if can_edit { TEXT_MUTED } else { TEXT_DISABLED }),
-                        )
-                        .frame(false)
-                        .sense(egui::Sense::click_and_drag()),
-                    )
-                    .on_hover_cursor(if can_edit {
-                        egui::CursorIcon::Grab
-                    } else {
-                        egui::CursorIcon::NotAllowed
-                    })
-                    .on_hover_text("Glisser sur la timeline à l’instant voulu");
-                if handle_response.drag_started() && can_edit {
-                    egui::DragAndDrop::set_payload(
-                        ctx,
-                        MotionTemplateDragPayload {
-                            template_id: manifest.id.clone(),
-                            duration_seconds: manifest.duration_seconds_default,
-                            component_track: None,
-                            transparent_background: transparent,
-                        },
-                    );
-                }
             });
         });
 }

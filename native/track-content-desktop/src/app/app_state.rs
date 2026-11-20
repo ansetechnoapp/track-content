@@ -850,6 +850,7 @@ pub(super) struct VoiceoverCandidateDraft {
 }
 
 #[derive(Default)]
+#[allow(dead_code)]
 pub(super) struct DesignTimelineUiState {
     pub(super) project_id: String,
     pub(super) zoom: f32,
@@ -861,6 +862,7 @@ pub(super) struct DesignTimelineUiState {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub(super) struct DesignTimelineTrimDrag {
     pub(super) clip_id: String,
     pub(super) right_edge: bool,
@@ -3056,6 +3058,14 @@ impl TrackContentApp {
                     editor_ui.composition_panel = EditingStudioCompositionPanel::Skills;
                     editor_ui.composition_compact_pane =
                         EditingStudioCompactCompositionPane::Skills;
+                }
+                #[cfg(feature = "gui-diagnostics")]
+                if surface == "editing-studio-montage-video"
+                    && std::env::var("TRACK_GUI_STUDIO_MOTION_FIXTURE").as_deref() == Ok("1")
+                {
+                    editor_ui.composition_panel = EditingStudioCompositionPanel::Template;
+                    editor_ui.composition_compact_pane =
+                        EditingStudioCompactCompositionPane::Template;
                 }
                 #[cfg(feature = "gui-diagnostics")]
                 if surface == "editing-studio-montage-video"

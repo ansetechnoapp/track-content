@@ -324,7 +324,14 @@ impl TrackContentApp {
         ui.painter()
             .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, APP_BG);
         super::editing_studio_editor_ui::apply_studio_theme(ui);
-        ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+        #[cfg(windows)]
+        {
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
+        }
+        #[cfg(not(windows))]
+        {
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+        }
         self.handle_studio_shortcuts(ctx);
         #[cfg(all(not(windows), feature = "gui-diagnostics"))]
         let mut force_open_project_picker =
@@ -397,6 +404,7 @@ impl TrackContentApp {
             || super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(
                 workspace, editor_ui,
             );
+        #[cfg(not(windows))]
         let header_item_spacing_y = ui.spacing().item_spacing.y;
         if page_width >= INLINE_HEADER_MIN_WIDTH && !merge_header_into_view {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -563,7 +571,10 @@ impl TrackContentApp {
                 ui.separator();
             }
         }
-        ui.spacing_mut().item_spacing.y = header_item_spacing_y;
+        #[cfg(not(windows))]
+        {
+            ui.spacing_mut().item_spacing.y = header_item_spacing_y;
+        }
 
         if !super::editing_studio_editor_ui::studio_view_uses_merged_toolbar(workspace, editor_ui)
             && editor_ui.view != super::app_state::EditingStudioView::ScriptVisuals

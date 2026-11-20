@@ -31,6 +31,7 @@ use crate::editing_studio::{
 
 const MAX_UNDO_STEPS: usize = 100;
 const DEFAULT_TEXT_DURATION_US: i64 = 3_000_000;
+#[allow(dead_code)]
 const MIN_DESIGN_CLIP_DURATION_US: i64 = 10_000;
 const DEFAULT_IMAGE_DURATION_US: i64 = 5_000_000;
 const MEDIA_PATH_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
@@ -3510,6 +3511,7 @@ impl CompositionEditorState {
 
     /// Changes a linked design frame's duration and ripples later V1 frames by
     /// the same amount so the composition remains the timeline authority.
+    #[allow(dead_code)]
     pub fn trim_design_clip_with_ripple(
         &mut self,
         clip_id: &str,
@@ -3589,6 +3591,7 @@ impl CompositionEditorState {
     /// Trims the left edge of a linked frame while keeping its end fixed. When
     /// V1 is contiguous, the preceding frame absorbs the opposite duration
     /// change so the cut remains gapless.
+    #[allow(dead_code)]
     pub fn trim_design_clip_start_with_roll(
         &mut self,
         clip_id: &str,
