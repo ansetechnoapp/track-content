@@ -11,6 +11,7 @@ mod creative_system;
 mod design;
 mod media;
 mod native_playback;
+mod peak_profile;
 mod player;
 mod scene_detection;
 mod script_visuals;
@@ -101,6 +102,7 @@ pub use media::{
     inspect_media_cancellable, present_media,
 };
 pub use player::{Player, PlayerEvent, PlayerMedia};
+pub(crate) use native_playback::{AudioMeterReadout, AudioMeterSnapshot};
 pub(crate) use scene_detection::detect_scene_change_times_in_range;
 pub(crate) use script_visuals::script_sha256;
 pub use script_visuals::{
@@ -148,14 +150,14 @@ pub use template_manifest::{
 };
 #[allow(unused_imports)]
 pub use text_audio::{
-    ALL_TEXT_TRACKS_SOURCE, AudioAnchor, AudioAnchorKind, AudioTreatment, BackgroundStyle,
-    DuckingSettings, FrameStyle, GainPoint, MAX_TEXT_AUDIO_PASSAGES, OutlineStyle,
-    PassageReviewState, ReviewIssue, ReviewRecord, ScriptTimelineItemKind,
-    ScriptTimelineProjection, ScriptTimelineSegment, ShadowStyle, TEXT_AUDIO_SCHEMA_VERSION,
-    TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty, TextAnimationTarget,
-    TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind, TextPassage, TextRecipe,
-    TextRole, TextToken, TextTreatment, TimingSource, generate_estimated_tokens_for_segment,
-    split_script_into_segments,
+    ALL_TEXT_TRACKS_SOURCE, AudioAnchor, AudioAnchorKind, AudioBus, AudioBusGains, AudioTreatment,
+    BackgroundStyle, DuckingSettings, FrameStyle, GainPoint, MAX_AUDIO_BUS_GAIN,
+    MAX_TEXT_AUDIO_PASSAGES, OutlineStyle, PassageReviewState, ReviewIssue, ReviewRecord,
+    ScriptTimelineItemKind, ScriptTimelineProjection, ScriptTimelineSegment, ShadowStyle,
+    TEXT_AUDIO_SCHEMA_VERSION, TextAccent, TextAnimation, TextAnimationKey, TextAnimationProperty,
+    TextAnimationTarget, TextAudioEdit, TextAudioStudio, TextDecoration, TextDecorationKind,
+    TextPassage, TextRecipe, TextRole, TextToken, TextTreatment, TimingSource,
+    generate_estimated_tokens_for_segment, split_script_into_segments,
 };
 pub use text_audio_proposals::{
     CreativeProposal, MAX_PROPOSALS_PER_SET, MIN_PROPOSALS_PER_SET, PROPOSALS_SCHEMA_VERSION,

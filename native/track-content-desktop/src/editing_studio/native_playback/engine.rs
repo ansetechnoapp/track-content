@@ -17,9 +17,9 @@ use std::{
 use eframe::egui;
 
 use super::{
-    AUDIO_SEGMENT_DURATION_US, AsyncClipDecoder, AudioClipMix, AudioDuckingMix, AudioMixPlan,
-    AudioOutput, AudioPlanMemoryBudget, AudioSampleSegment, AudioSegmentCache, AudioWindow,
-    MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, preview_dimensions,
+    AUDIO_SEGMENT_DURATION_US, AsyncClipDecoder, AudioClipMix, AudioDuckingMix, AudioMeterReadout,
+    AudioMixPlan, AudioOutput, AudioPlanMemoryBudget, AudioSampleSegment, AudioSegmentCache,
+    AudioWindow, MotionCacheEntry, MotionCacheEvent, VideoDecodeRequest, preview_dimensions,
 };
 use crate::editing_studio::{
     AnimationProperty, AudioClipKind, CanvasBackgroundMode, Composition, CompositionAsset,
@@ -156,6 +156,8 @@ pub(crate) struct NativePlaybackEngine {
     audio_init_attempted: bool,
     master_volume: Option<f32>,
     master_muted: bool,
+    monitor_mono: bool,
+    monitor_dim: bool,
     review_actual_size: bool,
     audio_plan_signature: Option<(String, u64, u64, Option<String>)>,
     audio_plan_target_signature: Option<(String, u64, u64, Option<String>)>,
@@ -221,9 +223,19 @@ impl NativePlaybackEngine {
         self.apply_master_gain();
     }
 
+    /// Niveau d'écoute courant : la console doit montrer ce que le moteur applique,
+    /// pas un curseur qui repart à zéro à chaque frame.
+    pub(crate) fn master_volume(&self) -> f32 {
+        self.master_volume.unwrap_or(1.0)
+    }
+
     pub(crate) fn set_master_muted(&mut self, muted: bool) {
         self.master_muted = muted;
         self.apply_master_gain();
+    }
+
+    pub(crate) fn master_muted(&self) -> bool {
+        self.master_muted
     }
 
     pub(crate) fn set_review_actual_size(&mut self, actual_size: bool) {
@@ -238,6 +250,46 @@ impl NativePlaybackEngine {
                 self.master_volume.unwrap_or(1.0)
             });
         }
+    }
+
+    /// Écoute en mono : addition des deux canaux, ce que rend un téléphone ou
+    /// une enceinte unique. Ne change rien à la mesure, qui reste stéréo.
+    pub(crate) fn set_monitor_mono(&mut self, enabled: bool) {
+        self.monitor_mono = enabled;
+        self.apply_monitor_settings();
+    }
+
+    /// État courant de l’écoute mono, pour que la capsule de l’interface montre
+    /// ce que le moteur fait vraiment.
+    pub(crate) fn monitor_mono_enabled(&self) -> bool {
+        self.monitor_mono
+    }
+
+    /// Écoute atténuée de 12 dB pour juger l'équilibre à bas volume.
+    pub(crate) fn set_monitor_dim(&mut self, enabled: bool) {
+        self.monitor_dim = enabled;
+        self.apply_monitor_settings();
+    }
+
+    pub(crate) fn monitor_dim_enabled(&self) -> bool {
+        self.monitor_dim
+    }
+
+    fn apply_monitor_settings(&self) {
+        if let Some(audio) = &self.audio_output {
+            audio.set_monitor_mono(self.monitor_mono);
+            audio.set_monitor_dim(self.monitor_dim);
+        }
+    }
+
+    /// Mesure live du mix. [`AudioMeterReadout::Unavailable`] quand la sortie
+    /// audio n'existe pas encore : l'interface doit afficher « pas de mesure »,
+    /// jamais un faux -120.
+    pub(crate) fn meter_readout(&self) -> AudioMeterReadout {
+        self.audio_output
+            .as_ref()
+            .map(AudioOutput::meter_snapshot)
+            .unwrap_or_default()
     }
 
     fn poll_audio_output_error(&mut self) {
@@ -340,6 +392,7 @@ impl NativePlaybackEngine {
                         self.master_volume.unwrap_or(1.0)
                     });
                     self.audio_output = Some(output);
+                    self.apply_monitor_settings();
                     self.audio_error = None;
                 }
                 Err(error) => self.audio_error = Some(error),
@@ -410,6 +463,11 @@ impl NativePlaybackEngine {
             self.fallback_started_at = clock_playing.then(Instant::now);
             if let Some(audio) = &self.audio_output {
                 audio.set_position(target_time_us, clock_playing);
+                // Reprendre la lecture ouvre un nouveau passage mesuré ; une
+                // simple pause laisse au contraire l'intégrée déjà lue en place.
+                if clock_playing && !self.current_playing {
+                    audio.reset_meter();
+                }
             }
             self.current_playing = clock_playing;
         } else if seek_changed {
@@ -417,6 +475,9 @@ impl NativePlaybackEngine {
             self.fallback_started_at = clock_playing.then(Instant::now);
             if let Some(audio) = &self.audio_output {
                 audio.set_position(playhead_us, clock_playing);
+                // L'intégrée et la crête vraie décrivent ce qui vient d'être
+                // écouté : déplacer la tête de lecture change de passage.
+                audio.reset_meter();
             }
         }
         self.seek_generation = seek_generation;
@@ -442,8 +503,7 @@ impl NativePlaybackEngine {
             cached_motion_key.as_deref(),
             cached_motion_path.as_deref(),
             cached_motion_range,
-        )
-            && render_time_us >= cache_start_us
+        ) && render_time_us >= cache_start_us
             && render_time_us < cache_end_us
         {
             if !self.active_cached_composition {
@@ -592,6 +652,7 @@ impl NativePlaybackEngine {
                         self.master_volume.unwrap_or(1.0)
                     });
                     self.audio_output = Some(output);
+                    self.apply_monitor_settings();
                     self.audio_error = None;
                 }
                 Err(error) => self.audio_error = Some(error),
@@ -1137,6 +1198,7 @@ impl NativePlaybackEngine {
         let assets = composition.assets.clone();
         let tracks = composition.tracks.clone();
         let treatments = composition.text_audio.audio.clone();
+        let buses = composition.text_audio.buses;
         let source_muted = composition.source_audio_muted_clip_ids.clone();
         let playback_rates = composition.video_playback_rates.clone();
         let composition_audio_starts = composition
@@ -1169,6 +1231,7 @@ impl NativePlaybackEngine {
                     &assets,
                     &tracks,
                     &treatments,
+                    buses,
                     &source_muted,
                     &playback_rates,
                     &composition_audio_starts,
@@ -1577,11 +1640,10 @@ impl NativePlaybackEngine {
                 Err(error) => self.error = Some(error),
             }
         }
-        self.video_decoders
-            .retain(|clip_id, _| {
-                retained.contains(clip_id)
-                    || (self.active_cached_composition && clip_id == "motion-cache")
-            });
+        self.video_decoders.retain(|clip_id, _| {
+            retained.contains(clip_id)
+                || (self.active_cached_composition && clip_id == "motion-cache")
+        });
         self.video_textures
             .retain(|clip_id, _| self.video_decoders.contains_key(clip_id));
     }
@@ -1611,11 +1673,9 @@ impl NativePlaybackEngine {
             })
             .collect::<Vec<_>>();
         for (clip_id, frame) in ready {
-            if let Some((width, height, rgba)) = quiz_painter::blur_video_frame_rgba(
-                frame.width,
-                frame.height,
-                &frame.rgba_data,
-            ) {
+            if let Some((width, height, rgba)) =
+                quiz_painter::blur_video_frame_rgba(frame.width, frame.height, &frame.rgba_data)
+            {
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [width as usize, height as usize],
                     &rgba,
@@ -1740,6 +1800,7 @@ fn build_audio_plan(
     assets: &[CompositionAsset],
     tracks: &[crate::editing_studio::CompositionTrack],
     treatments: &[crate::editing_studio::AudioTreatment],
+    buses: crate::editing_studio::AudioBusGains,
     source_muted_clip_ids: &std::collections::BTreeSet<String>,
     playback_rates: &std::collections::BTreeMap<String, f64>,
     audio_starts: &HashMap<String, i64>,
@@ -1898,6 +1959,7 @@ fn build_audio_plan(
     Ok(AudioMixPlan {
         clips: result,
         window,
+        buses,
     })
 }
 
@@ -2156,6 +2218,8 @@ fn decode_review_audio_plan(
     Ok(AudioMixPlan {
         clips: vec![clip],
         window,
+        // La revue joue un fichier déjà mixé : la console ne doit pas le rescanner.
+        buses: crate::editing_studio::AudioBusGains::default(),
     })
 }
 
@@ -2229,9 +2293,7 @@ fn preview_animation(
     time_us: i64,
 ) -> PreviewAnimation {
     let local_time_us = time_us.saturating_sub(clip_start_us).max(0);
-    let value = |property| {
-        evaluate_property(composition, clip_id, property, local_time_us) as f32
-    };
+    let value = |property| evaluate_property(composition, clip_id, property, local_time_us) as f32;
     PreviewAnimation {
         position_x: value(AnimationProperty::PositionX) / composition.width.max(1) as f32,
         position_y: value(AnimationProperty::PositionY) / composition.height.max(1) as f32,
@@ -2361,7 +2423,10 @@ fn paint_texture_fit(
     };
     let animation = animation.unwrap_or_default();
     let center = base_rect.center()
-        + egui::vec2(animation.position_x * rect.width(), animation.position_y * rect.height());
+        + egui::vec2(
+            animation.position_x * rect.width(),
+            animation.position_y * rect.height(),
+        );
     let image_rect = egui::Rect::from_center_size(
         center,
         egui::vec2(
@@ -2484,11 +2549,15 @@ fn paint_text_clip(
         let width = style
             .width_percent
             .map(|percent| rect.width() * percent.clamp(0.0, 100.0) / 100.0 * scale_x)
-            .unwrap_or(galley.size().x + style.padding_x_px.unwrap_or(14.0) * view_scale * scale_x * 2.0);
+            .unwrap_or(
+                galley.size().x + style.padding_x_px.unwrap_or(14.0) * view_scale * scale_x * 2.0,
+            );
         let height = style
             .height_percent
             .map(|percent| rect.height() * percent.clamp(0.0, 100.0) / 100.0 * scale_y)
-            .unwrap_or(galley.size().y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0);
+            .unwrap_or(
+                galley.size().y + style.padding_y_px.unwrap_or(8.0) * view_scale * scale_y * 2.0,
+            );
         let box_rect = egui::Rect::from_center_size(anchor, egui::vec2(width, height));
         if let Some(pattern) = motion_pattern {
             motion_painter::paint(
@@ -2511,7 +2580,7 @@ fn paint_text_clip(
             animated_painter.rect_filled(
                 box_rect,
                 egui::CornerRadius::same(
-                    (style.corner_radius_px.unwrap_or(0.0) * font_scale).clamp(0.0, 255.0) as u8
+                    (style.corner_radius_px.unwrap_or(0.0) * font_scale).clamp(0.0, 255.0) as u8,
                 ),
                 background,
             );
@@ -2524,7 +2593,7 @@ fn paint_text_clip(
             animated_painter.rect_stroke(
                 box_rect,
                 egui::CornerRadius::same(
-                    (style.corner_radius_px.unwrap_or(0.0) * font_scale).clamp(0.0, 255.0) as u8
+                    (style.corner_radius_px.unwrap_or(0.0) * font_scale).clamp(0.0, 255.0) as u8,
                 ),
                 egui::Stroke::new(style.border_width_px.unwrap_or(1.0) * font_scale, border),
                 egui::StrokeKind::Inside,
@@ -2598,8 +2667,8 @@ fn paint_procedural_flag(painter: &egui::Painter, rect: egui::Rect, pattern: &st
         let points = (0..10)
             .map(|index| {
                 let radius = if index % 2 == 0 { outer } else { inner };
-                let angle = -std::f32::consts::FRAC_PI_2
-                    + index as f32 * std::f32::consts::PI / 5.0;
+                let angle =
+                    -std::f32::consts::FRAC_PI_2 + index as f32 * std::f32::consts::PI / 5.0;
                 center + egui::vec2(angle.cos() * radius, angle.sin() * radius)
             })
             .collect();
@@ -2623,17 +2692,16 @@ fn seconds_arg(time_us: i64) -> String {
 mod tests {
     use std::sync::{Arc, mpsc};
 
-    use eframe::egui;
     use super::{
         AudioPlanCancellation, AudioWindow, NativePlaybackEngine, lower_video_for_quiz,
-        paint_texture_fit, preview_animation, review_audio_plan_signature,
-        video_preview_animation,
+        paint_texture_fit, preview_animation, review_audio_plan_signature, video_preview_animation,
     };
     use crate::editing_studio::{
         AnimationProperty, CanvasBackgroundMode, ClipVisualVariation, ClipVisualVariations,
-        Composition, CompositionKeyframe, KeyframeInterpolation, QuizClip, TextAlignment,
-        TextClip, VideoClip,
+        Composition, CompositionKeyframe, KeyframeInterpolation, QuizClip, TextAlignment, TextClip,
+        VideoClip,
     };
+    use eframe::egui;
 
     #[test]
     fn review_audio_signature_changes_when_media_hash_changes() {
@@ -2705,7 +2773,10 @@ mod tests {
         assert!((middle.opacity - 0.5).abs() < 0.001);
         assert!((middle.position_y - 9.0 / 1080.0).abs() < 0.0001);
         assert!((middle.scale_x - 0.96).abs() < 0.001);
-        assert_eq!(preview_animation(&composition, "quiz-question", 0, 300_000).opacity, 1.0);
+        assert_eq!(
+            preview_animation(&composition, "quiz-question", 0, 300_000).opacity,
+            1.0
+        );
     }
 
     #[test]
@@ -2723,10 +2794,7 @@ mod tests {
             .unwrap();
         let mut engine = NativePlaybackEngine::default();
         engine.active_cached_composition = true;
-        let viewport = egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(540.0, 960.0),
-        );
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(540.0, 960.0));
         let output = context.run(
             egui::RawInput {
                 screen_rect: Some(viewport),
@@ -2793,7 +2861,9 @@ mod tests {
             Some("lower-video")
         );
         assert!(lower_video_for_quiz(&composition, &quiz, 5_000_000, None).is_none());
-        assert!(lower_video_for_quiz(&composition, &quiz, 2_000_000, Some(&quiz_track_id)).is_none());
+        assert!(
+            lower_video_for_quiz(&composition, &quiz, 2_000_000, Some(&quiz_track_id)).is_none()
+        );
     }
 
     #[test]
@@ -2819,11 +2889,9 @@ mod tests {
 
         let halfway = video_preview_animation(&composition, "video-1", 0, 1_000_000, 500_000);
         assert!((halfway.scale_x - 1.066).abs() < 0.001);
-        assert!(composition.clip_variation_is_enabled(
-            "video-1",
-            ClipVisualVariation::FlipHorizontal
-        ));
-
+        assert!(
+            composition.clip_variation_is_enabled("video-1", ClipVisualVariation::FlipHorizontal)
+        );
     }
 
     #[test]

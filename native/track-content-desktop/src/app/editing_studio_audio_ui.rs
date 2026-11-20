@@ -4,12 +4,20 @@ mod gemini_generation;
 mod gemini_preview;
 #[path = "editing_studio_audio_ui/inspector.rs"]
 mod inspector;
+#[path = "editing_studio_audio_ui/mixer_console.rs"]
+mod mixer_console;
 #[path = "editing_studio_audio_ui/project_results.rs"]
 mod project_results;
 #[path = "editing_studio_audio_ui/sources.rs"]
 mod sources;
 #[path = "editing_studio_audio_ui/timeline.rs"]
 mod timeline;
+#[path = "editing_studio_audio_ui/timeline_clips.rs"]
+mod timeline_clips;
+#[path = "editing_studio_audio_ui/timeline_headers.rs"]
+mod timeline_headers;
+#[path = "editing_studio_audio_ui/timeline_toolbar.rs"]
+mod timeline_toolbar;
 #[path = "editing_studio_audio_ui/tts_generation.rs"]
 mod tts_generation;
 #[path = "editing_studio_audio_ui/tts_settings.rs"]
@@ -29,7 +37,7 @@ use inspector::audio_inspector_panel;
 pub(super) use inspector::voiceover_candidate_actions;
 pub(super) use project_results::ProjectAudioResultsState;
 use sources::audio_sources_panel;
-use timeline::audio_timeline_panel;
+use timeline::{AUDIO_PANEL_DEFAULT_HEIGHT, AUDIO_PANEL_MIN_HEIGHT, audio_timeline_panel};
 pub(super) use voice_generator_modal::{AudioVoiceGeneratorProvider, AudioVoiceGeneratorState};
 
 pub(super) fn project_audio_clip_id(
@@ -528,14 +536,14 @@ fn audio_workbench_full(
     };
     let inspector_override = editor_ui.text_audio_inspector_width_override;
     let available_height = ui.available_height().max(0.0);
-    let timeline_min_height = 180.0;
+    let timeline_min_height = AUDIO_PANEL_MIN_HEIGHT;
     let body_min_height = 200.0;
     let timeline_reserve = 16.0;
     let timeline_max_height =
         (available_height - body_min_height - timeline_reserve).max(timeline_min_height);
     let timeline_height = editor_ui
         .text_audio_timeline_height
-        .unwrap_or(220.0)
+        .unwrap_or(AUDIO_PANEL_DEFAULT_HEIGHT)
         .clamp(timeline_min_height, timeline_max_height);
     let body_height = (available_height - timeline_height - timeline_reserve).max(body_min_height);
 
@@ -727,14 +735,14 @@ fn audio_workbench_compact(
     studio_bounds: egui::Rect,
 ) -> Option<egui::Rect> {
     let available_height = ui.available_height().max(0.0);
-    let timeline_min_height = 180.0;
+    let timeline_min_height = AUDIO_PANEL_MIN_HEIGHT;
     let body_min_height = 200.0;
     let timeline_reserve = 16.0;
     let timeline_max_height =
         (available_height - body_min_height - timeline_reserve).max(timeline_min_height);
     let timeline_height = editor_ui
         .text_audio_timeline_height
-        .unwrap_or(220.0)
+        .unwrap_or(AUDIO_PANEL_DEFAULT_HEIGHT)
         .clamp(timeline_min_height, timeline_max_height);
     let body_height = (available_height - timeline_height - timeline_reserve).max(body_min_height);
     let body_size = egui::vec2(ui.available_width(), body_height);

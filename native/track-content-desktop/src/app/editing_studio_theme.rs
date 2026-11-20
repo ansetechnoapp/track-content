@@ -28,6 +28,15 @@ pub(super) fn track_hidden_clip_tint() -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(87, 94, 101, 138)
 }
 pub(super) const TRACK_HIDDEN_CLIP_BORDER: egui::Color32 = egui::Color32::from_rgb(105, 110, 118);
+/// Assombrit une couleur de `factor` : une piste coupée se lit plus sombre que
+/// la piste active, sans changer de teinte.
+pub(super) fn darken_color(color: egui::Color32, factor: f32) -> egui::Color32 {
+    egui::Color32::from_rgb(
+        (color.r() as f32 * factor) as u8,
+        (color.g() as f32 * factor) as u8,
+        (color.b() as f32 * factor) as u8,
+    )
+}
 pub(super) const ON_ACCENT: egui::Color32 = egui::Color32::from_rgb(6, 40, 43);
 pub(super) const ERROR: egui::Color32 = egui::Color32::from_rgb(237, 145, 122);
 pub(super) const WARNING: egui::Color32 = egui::Color32::from_rgb(208, 169, 100);
@@ -53,6 +62,29 @@ pub(super) const CLIP_AUDIO_HEAD: egui::Color32 = egui::Color32::from_rgb(91, 13
 pub(super) const PARTITION_VOICE_BODY: egui::Color32 = egui::Color32::from_rgb(58, 64, 50);
 pub(super) const PARTITION_MUSIC_BODY: egui::Color32 = egui::Color32::from_rgb(51, 47, 66);
 pub(super) const PARTITION_EFFECT_BODY: egui::Color32 = egui::Color32::from_rgb(62, 51, 44);
+/// Accents sémantiques des trois pistes audio : la barre de 4 px de l'en-tête
+/// et le bandeau du clip doivent se ressembler pour que l'œil fasse le lien.
+pub(super) const AUDIO_TRACK_VOICE_ACCENT: egui::Color32 = egui::Color32::from_rgb(80, 200, 180);
+pub(super) const AUDIO_TRACK_MUSIC_ACCENT: egui::Color32 = egui::Color32::from_rgb(140, 120, 220);
+pub(super) const AUDIO_TRACK_EFFECT_ACCENT: egui::Color32 = egui::Color32::from_rgb(220, 160, 60);
+/// Or de la capsule Solo, plus chaud que l'avertissement des listes.
+pub(super) const AUDIO_SOLO_GOLD: egui::Color32 = egui::Color32::from_rgb(238, 185, 77);
+/// Corps, bandeau et onde des trois pistes audio : le bandeau est toujours
+/// plus clair que le corps, l'onde toujours plus lumineuse que les deux.
+pub(super) const AUDIO_CLIP_VOICE_BODY: egui::Color32 = egui::Color32::from_rgb(31, 46, 43);
+pub(super) const AUDIO_CLIP_VOICE_BAND: egui::Color32 = egui::Color32::from_rgb(38, 71, 66);
+pub(super) const AUDIO_CLIP_VOICE_WAVE: egui::Color32 = egui::Color32::from_rgb(110, 231, 210);
+pub(super) const AUDIO_CLIP_MUSIC_BODY: egui::Color32 = egui::Color32::from_rgb(34, 30, 51);
+pub(super) const AUDIO_CLIP_MUSIC_BAND: egui::Color32 = egui::Color32::from_rgb(49, 43, 75);
+pub(super) const AUDIO_CLIP_MUSIC_WAVE: egui::Color32 = egui::Color32::from_rgb(180, 162, 248);
+pub(super) const AUDIO_CLIP_EFFECT_BODY: egui::Color32 = egui::Color32::from_rgb(48, 36, 26);
+pub(super) const AUDIO_CLIP_EFFECT_BAND: egui::Color32 = egui::Color32::from_rgb(70, 52, 36);
+pub(super) const AUDIO_CLIP_EFFECT_WAVE: egui::Color32 = egui::Color32::from_rgb(246, 193, 104);
+/// Prise candidate : ambre, contour pointillé, en attendant la validation.
+pub(super) const AUDIO_CLIP_CANDIDATE_BODY: egui::Color32 = egui::Color32::from_rgb(59, 43, 25);
+pub(super) const AUDIO_CLIP_CANDIDATE_BAND: egui::Color32 = egui::Color32::from_rgb(82, 60, 33);
+pub(super) const AUDIO_CLIP_CANDIDATE_WAVE: egui::Color32 = egui::Color32::from_rgb(245, 205, 145);
+pub(super) const AUDIO_CLIP_CANDIDATE_EDGE: egui::Color32 = egui::Color32::from_rgb(236, 181, 91);
 pub(super) const KEYFRAME_POSITION: egui::Color32 = egui::Color32::from_rgb(76, 205, 197);
 pub(super) const KEYFRAME_SCALE: egui::Color32 = egui::Color32::from_rgb(126, 181, 255);
 pub(super) const KEYFRAME_ROTATION: egui::Color32 = egui::Color32::from_rgb(196, 144, 255);

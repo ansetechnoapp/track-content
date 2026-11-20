@@ -3,8 +3,9 @@ use std::{
     sync::Arc,
 };
 
-use super::super::{AudioClipKind, GainPoint};
+use super::super::{AudioBusGains, AudioClipKind, GainPoint};
 use super::clock::AudioMasterClock;
+use super::metering::AudioMeterSnapshot;
 
 pub(crate) const PLAYBACK_SAMPLE_RATE: u32 = 48_000;
 pub(crate) const AUDIO_WINDOW_BEHIND_US: i64 = 5_000_000;
@@ -12,6 +13,18 @@ pub(crate) const AUDIO_WINDOW_AHEAD_US: i64 = 30_000_000;
 pub(crate) const AUDIO_SEGMENT_DURATION_US: i64 = 10_000_000;
 pub(crate) const MAX_AUDIO_CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_AUDIO_PLAN_BYTES: usize = 64 * 1024 * 1024;
+/// Atténuation de l'écoute « dim » : -12 dB, soit un quart d'amplitude.
+pub(crate) const MIX_MONITOR_DIM_GAIN: f32 = 0.25;
+
+/// Lecture de la mesure par l'interface. `Unavailable` n'est pas un silence :
+/// c'est l'absence de mesure, parce que la lecture est arrêtée ou que la
+/// cadence de sortie n'est pas qualifiée.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum AudioMeterReadout {
+    #[default]
+    Unavailable,
+    Measured(AudioMeterSnapshot),
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct AudioSampleSegment {
@@ -208,6 +221,8 @@ impl Default for AudioSegmentCache {
 pub(crate) struct AudioMixPlan {
     pub(crate) clips: Vec<AudioClipMix>,
     pub(crate) window: AudioWindow,
+    /// Gains des bus saisis par la console de mixage au moment du plan.
+    pub(crate) buses: AudioBusGains,
 }
 
 #[derive(Clone, Debug)]
@@ -235,19 +250,49 @@ pub(crate) struct AudioDuckingMix {
     pub(crate) release_us: i64,
 }
 
+/// Trame du mixage : somme de sortie et contributions séparées par bus
+/// sémantique. Les bus sont les trois familles d[`AudioClipKind`], pas les
+/// pistes du plan de montage ; l'audio embarqué d'un clip vidéo arrive déjà
+/// classé en [`AudioClipKind::Effect`] dans le plan de mixage.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct MixFrame {
+    pub(crate) master: (f32, f32),
+    pub(crate) voice: (f32, f32),
+    pub(crate) music: (f32, f32),
+    pub(crate) effects: (f32, f32),
+}
+
+impl MixFrame {
+    fn push(&mut self, kind: AudioClipKind, left: f32, right: f32) {
+        match kind {
+            AudioClipKind::Voiceover => {
+                self.voice.0 += left;
+                self.voice.1 += right;
+            }
+            AudioClipKind::Music => {
+                self.music.0 += left;
+                self.music.1 += right;
+            }
+            AudioClipKind::Effect => {
+                self.effects.0 += left;
+                self.effects.1 += right;
+            }
+        }
+    }
+}
+
 impl AudioMixPlan {
     pub(crate) fn sample_at_us(&self, time_us: i64) -> (f32, f32) {
+        self.mix_frame_at_us(time_us).master
+    }
+
+    /// Mixe une trame et en garde la répartition par bus, pour que la mesure de
+    /// loudness voie ce que chaque famille apporte sans un second parcours.
+    pub(crate) fn mix_frame_at_us(&self, time_us: i64) -> MixFrame {
+        let mut frame = MixFrame::default();
         if !self.window.contains(time_us) {
-            return (0.0, 0.0);
+            return frame;
         }
-        let voiceover_active = self.clips.iter().any(|clip| {
-            !clip.muted
-                && clip.kind == AudioClipKind::Voiceover
-                && time_us >= clip.start_us
-                && time_us < clip.start_us.saturating_add(clip.duration_us)
-        });
-        let mut left = 0.0f32;
-        let mut right = 0.0f32;
         for clip in self.clips.iter().filter(|clip| {
             !clip.muted
                 && time_us >= clip.start_us
@@ -267,10 +312,10 @@ impl AudioMixPlan {
             }) else {
                 continue;
             };
-            let frame = (source_us.saturating_sub(segment.source_start_us).max(0) as u128)
+            let frame_index = (source_us.saturating_sub(segment.source_start_us).max(0) as u128)
                 .saturating_mul(PLAYBACK_SAMPLE_RATE as u128)
                 / 1_000_000;
-            let sample_index = frame.saturating_mul(2).min(usize::MAX as u128) as usize;
+            let sample_index = frame_index.saturating_mul(2).min(usize::MAX as u128) as usize;
             let Some(sample_pair) = segment
                 .samples
                 .get(sample_index..sample_index.saturating_add(2))
@@ -289,15 +334,35 @@ impl AudioMixPlan {
                     .saturating_sub(time_us);
                 gain *= (remaining_us as f32 / clip.fade_out_us as f32).clamp(0.0, 1.0);
             }
+            // Le sous-éffacement n'existe que si le clip le déclare : aucun
+            // niveau n'est imposé par la seule lecture du type de média.
             if let Some(ducking) = &clip.ducking {
                 gain *= duck_gain(ducking, &self.clips, time_us);
-            } else if clip.kind == AudioClipKind::Music && voiceover_active {
-                gain *= 0.35;
             }
-            left += sample_pair[0] * gain;
-            right += sample_pair[1] * gain;
+            // Le fader du bus sémantique multiplie le clip, donc sa contribution
+            // au bus et à la somme : la console fait partie du mix mesuré.
+            gain *= bus_gain(&self.buses, clip.kind);
+            let left = sample_pair[0] * gain;
+            let right = sample_pair[1] * gain;
+            frame.master.0 += left;
+            frame.master.1 += right;
+            frame.push(clip.kind, left, right);
         }
-        (left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0))
+        // Le Master ne s'applique qu'à la somme : les niveaux de bus restent en
+        // amont du fader master, comme sur une console.
+        frame.master = (
+            (frame.master.0 * self.buses.master).clamp(-1.0, 1.0),
+            (frame.master.1 * self.buses.master).clamp(-1.0, 1.0),
+        );
+        frame
+    }
+}
+
+fn bus_gain(buses: &AudioBusGains, kind: AudioClipKind) -> f32 {
+    match kind {
+        AudioClipKind::Voiceover => buses.voice,
+        AudioClipKind::Music => buses.music,
+        AudioClipKind::Effect => buses.effects,
     }
 }
 
@@ -328,6 +393,13 @@ fn envelope_gain(points: &[GainPoint], timeline_us: i64) -> f32 {
     }
 }
 
+/// Rampe en S cosinus : départ et arrivée sans cassure, contrairement à
+/// l'interpolation linéaire qui fait entendre un claquement à chaque coin.
+fn smooth_step(progress: f32) -> f32 {
+    let clamped = progress.clamp(0.0, 1.0);
+    0.5 - 0.5 * (std::f32::consts::PI * clamped).cos()
+}
+
 fn duck_gain(settings: &AudioDuckingMix, clips: &[AudioClipMix], time_us: i64) -> f32 {
     let target = settings.target_gain.clamp(0.0, 1.0);
     let mut gain = 1.0f32;
@@ -346,11 +418,14 @@ fn duck_gain(settings: &AudioDuckingMix, clips: &[AudioClipMix], time_us: i64) -
         let value = if time_us >= voice_start && time_us < voice_end {
             target
         } else if settings.attack_us > 0 && time_us >= attack_start && time_us < voice_start {
-            let progress = time_us.saturating_sub(attack_start) as f32 / settings.attack_us as f32;
-            1.0 - (1.0 - target) * progress.clamp(0.0, 1.0)
+            let progress = smooth_step(
+                time_us.saturating_sub(attack_start) as f32 / settings.attack_us as f32,
+            );
+            1.0 - (1.0 - target) * progress
         } else if settings.release_us > 0 && time_us >= voice_end && time_us < release_end {
-            let progress = time_us.saturating_sub(voice_end) as f32 / settings.release_us as f32;
-            target + (1.0 - target) * progress.clamp(0.0, 1.0)
+            let progress =
+                smooth_step(time_us.saturating_sub(voice_end) as f32 / settings.release_us as f32);
+            target + (1.0 - target) * progress
         } else {
             1.0
         };
@@ -364,7 +439,7 @@ mod output {
     use std::{
         sync::{
             Arc, Mutex,
-            atomic::{AtomicU32, Ordering},
+            atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
             mpsc,
         },
         time::Duration,
@@ -375,13 +450,21 @@ mod output {
         traits::{DeviceTrait, HostTrait, StreamTrait},
     };
 
-    use super::{AudioMasterClock, AudioMixPlan, PLAYBACK_SAMPLE_RATE};
+    use super::super::metering::{LoudnessMeter, METER_PUBLISH_FRAMES, SharedMeter, shared_meter};
+    use super::{
+        AudioMasterClock, AudioMeterReadout, AudioMixPlan, MIX_MONITOR_DIM_GAIN, MixFrame,
+        PLAYBACK_SAMPLE_RATE,
+    };
 
     pub(crate) struct AudioOutput {
         stream: Stream,
         plan_tx: mpsc::Sender<Arc<AudioMixPlan>>,
         clock: AudioMasterClock,
         master_gain: Arc<AtomicU32>,
+        monitor_mono: Arc<AtomicBool>,
+        monitor_dim: Arc<AtomicBool>,
+        meter_epoch: Arc<AtomicU64>,
+        shared_meter: SharedMeter,
         stream_error: Arc<Mutex<Option<String>>>,
     }
 
@@ -418,10 +501,23 @@ mod output {
             let callback_clock = clock.clone();
             let master_gain = Arc::new(AtomicU32::new(1.0f32.to_bits()));
             let callback_master_gain = master_gain.clone();
+            let monitor_mono = Arc::new(AtomicBool::new(false));
+            let callback_monitor_mono = monitor_mono.clone();
+            let monitor_dim = Arc::new(AtomicBool::new(false));
+            let callback_monitor_dim = monitor_dim.clone();
+            let meter_epoch = Arc::new(AtomicU64::new(0));
+            let callback_meter_epoch = meter_epoch.clone();
+            let shared_meter = shared_meter();
+            let callback_shared_meter = shared_meter.clone();
             let stream_error = Arc::new(Mutex::new(None));
             let callback_error = stream_error.clone();
             let (plan_tx, plan_rx) = mpsc::channel::<Arc<AudioMixPlan>>();
             let mut plan = Arc::new(AudioMixPlan::default());
+            // Le DSP de mesure appartient au callback : un seul écrivain, aucun
+            // verrou, et une remise à zéro pilotée par un compteur atomique.
+            let mut meter = LoudnessMeter::try_new(sample_rate);
+            let mut meter_frames = 0usize;
+            let mut observed_meter_epoch = 0u64;
             let stream = device
                 .build_output_stream(
                     config.clone(),
@@ -440,17 +536,54 @@ mod output {
                         let master_gain =
                             f32::from_bits(callback_master_gain.load(Ordering::Relaxed))
                                 .clamp(0.0, 1.0);
+                        // Mono et atténuation ne regardent que l'écoute : la
+                        // mesure reste celle du mix, sinon le bouton Mono
+                        // ferait chuter le LUFS affiché.
+                        let monitor_gain = master_gain
+                            * if callback_monitor_dim.load(Ordering::Relaxed) {
+                                MIX_MONITOR_DIM_GAIN
+                            } else {
+                                1.0
+                            };
+                        let monitor_mono = callback_monitor_mono.load(Ordering::Relaxed);
+                        let requested_meter_epoch = callback_meter_epoch.load(Ordering::Relaxed);
+                        if requested_meter_epoch != observed_meter_epoch {
+                            observed_meter_epoch = requested_meter_epoch;
+                            if let Some(meter) = meter.as_mut() {
+                                meter.reset();
+                            }
+                        }
                         for (frame_index, frame) in output.chunks_mut(channels).enumerate() {
                             let frame_offset_us = (frame_index as u128).saturating_mul(1_000_000)
                                 / sample_rate.max(1) as u128;
                             let time_us = start_us
                                 .saturating_add(frame_offset_us.min(i64::MAX as u128) as i64);
-                            let (left, right) = plan.sample_at_us(time_us);
+                            let mixed: MixFrame = plan.mix_frame_at_us(time_us);
+                            if let Some(meter) = meter.as_mut() {
+                                meter.push_frame(
+                                    mixed.master,
+                                    [Some(mixed.voice), Some(mixed.music), Some(mixed.effects)],
+                                );
+                                meter_frames += 1;
+                                if meter_frames >= METER_PUBLISH_FRAMES {
+                                    meter_frames = 0;
+                                    callback_shared_meter.publish(&meter.snapshot());
+                                }
+                            }
+                            let (left, right) = if monitor_mono {
+                                let downmixed = (mixed.master.0 + mixed.master.1) * 0.5;
+                                (downmixed, downmixed)
+                            } else {
+                                mixed.master
+                            };
                             match frame {
-                                [mono] => *mono = (left + right) * 0.5 * master_gain,
+                                // Périphérique mono : la somme des deux canaux,
+                                // jamais le seul gauche, quoi que choisisse le
+                                // bouton d'écoute.
+                                [mono] => *mono = (left + right) * 0.5 * monitor_gain,
                                 [left_out, right_out, rest @ ..] => {
-                                    *left_out = left * master_gain;
-                                    *right_out = right * master_gain;
+                                    *left_out = left * monitor_gain;
+                                    *right_out = right * monitor_gain;
                                     rest.fill(0.0);
                                 }
                                 [] => {}
@@ -473,6 +606,10 @@ mod output {
                 plan_tx,
                 clock,
                 master_gain,
+                monitor_mono,
+                monitor_dim,
+                meter_epoch,
+                shared_meter,
                 stream_error,
             })
         }
@@ -496,6 +633,30 @@ mod output {
                 .store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         }
 
+        /// Écoute en mono : addition des deux canaux, la destination réelle d'un
+        /// téléphone ou d'une enceinte unique.
+        pub(crate) fn set_monitor_mono(&self, enabled: bool) {
+            self.monitor_mono.store(enabled, Ordering::Relaxed);
+        }
+
+        /// Écoute atténuée de -12 dB pour juger le mix à bas volume.
+        pub(crate) fn set_monitor_dim(&self, enabled: bool) {
+            self.monitor_dim.store(enabled, Ordering::Relaxed);
+        }
+
+        /// Remet l'intégrée et la crête vraie à zéro : elles doivent décrire ce
+        /// qui vient d'être écouté, pas le défilement précédent.
+        pub(crate) fn reset_meter(&self) {
+            self.meter_epoch.fetch_add(1, Ordering::Relaxed);
+        }
+
+        pub(crate) fn meter_snapshot(&self) -> AudioMeterReadout {
+            if self.shared_meter.publications() == 0 {
+                return AudioMeterReadout::Unavailable;
+            }
+            AudioMeterReadout::Measured(self.shared_meter.snapshot())
+        }
+
         pub(crate) fn take_error(&self) -> Option<String> {
             self.stream_error.lock().ok()?.take()
         }
@@ -513,7 +674,7 @@ mod output {
 mod output {
     use std::sync::Arc;
 
-    use super::AudioMixPlan;
+    use super::{AudioMeterReadout, AudioMixPlan};
 
     pub(crate) struct AudioOutput;
 
@@ -524,6 +685,12 @@ mod output {
         pub(crate) fn set_plan(&self, _plan: Arc<AudioMixPlan>) {}
         pub(crate) fn set_position(&self, _time_us: i64, _playing: bool) {}
         pub(crate) fn set_master_gain(&self, _gain: f32) {}
+        pub(crate) fn set_monitor_mono(&self, _enabled: bool) {}
+        pub(crate) fn set_monitor_dim(&self, _enabled: bool) {}
+        pub(crate) fn reset_meter(&self) {}
+        pub(crate) fn meter_snapshot(&self) -> AudioMeterReadout {
+            AudioMeterReadout::Unavailable
+        }
         pub(crate) fn take_error(&self) -> Option<String> {
             None
         }
@@ -544,7 +711,7 @@ mod tests {
         AudioPlanMemoryBudget, AudioSampleSegment, AudioSegmentCache, AudioWindow,
         PLAYBACK_SAMPLE_RATE,
     };
-    use crate::editing_studio::{AudioClipKind, GainPoint};
+    use crate::editing_studio::{AudioBusGains, AudioClipKind, GainPoint};
 
     fn samples_for(seconds: f32) -> Vec<AudioSampleSegment> {
         let frames = (seconds * PLAYBACK_SAMPLE_RATE as f32) as usize;
@@ -585,6 +752,7 @@ mod tests {
                 ducking: None,
             }],
             window: window(),
+            buses: AudioBusGains::default(),
         };
 
         assert_eq!(plan.sample_at_us(0), (0.0, 0.0));
@@ -621,6 +789,7 @@ mod tests {
                 ducking: None,
             }],
             window: window(),
+            buses: AudioBusGains::default(),
         };
 
         assert!((plan.sample_at_us(2_000_000).0 - 0.125).abs() < 0.0001);
@@ -668,11 +837,225 @@ mod tests {
         let plan = AudioMixPlan {
             clips: vec![music.clone(), voice],
             window: window(),
+            buses: AudioBusGains::default(),
         };
 
         assert!((plan.sample_at_us(450_000).0 - 0.3).abs() < 0.0001);
         assert!((plan.sample_at_us(750_000).0 - 0.6).abs() < 0.0001);
         assert!((plan.sample_at_us(1_100_000).0 - 0.3).abs() < 0.0001);
+    }
+
+    #[test]
+    fn mix_frame_splits_the_buses_and_leaves_undeclared_music_at_full_level() {
+        let music = AudioClipMix {
+            clip_id: "music".into(),
+            kind: AudioClipKind::Music,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(2.0),
+            envelope: Vec::new(),
+            ducking: None,
+        };
+        let voice = AudioClipMix {
+            clip_id: "voice".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 500_000,
+            source_in_us: 0,
+            duration_us: 500_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(1.0),
+            envelope: Vec::new(),
+            ducking: None,
+        };
+        let plan = AudioMixPlan {
+            clips: vec![music, voice],
+            window: window(),
+            buses: AudioBusGains::default(),
+        };
+
+        // Sous la voix : l'ancien code rabotait la musique à 0,35 sans que
+        // personne ne l'ait demandé.
+        let frame = plan.mix_frame_at_us(750_000);
+        assert!(
+            (frame.music.0 - 0.5).abs() < 0.0001,
+            "sans ducking déclaré, la musique garde son niveau, mesuré {}",
+            frame.music.0
+        );
+        assert!((frame.voice.0 - 0.5).abs() < 0.0001);
+        assert_eq!(frame.effects, (0.0, 0.0));
+        assert!(
+            (frame.master.0 - 1.0).abs() < 0.0001,
+            "la somme doit rester la sortie du mixage"
+        );
+        assert!(
+            (plan.sample_at_us(750_000).0 - frame.master.0).abs() < 0.0001,
+            "l'ancienne porte de sortie doit lire la même somme"
+        );
+    }
+
+    #[test]
+    fn a_bus_fader_scales_only_its_own_family() {
+        let music = AudioClipMix {
+            clip_id: "music".into(),
+            kind: AudioClipKind::Music,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(2.0),
+            envelope: Vec::new(),
+            ducking: None,
+        };
+        let voice = AudioClipMix {
+            clip_id: "voice".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(2.0),
+            envelope: Vec::new(),
+            ducking: None,
+        };
+        let plan = AudioMixPlan {
+            clips: vec![music, voice],
+            window: window(),
+            buses: AudioBusGains {
+                voice: 0.5,
+                ..AudioBusGains::default()
+            },
+        };
+
+        let frame = plan.mix_frame_at_us(500_000);
+        assert!(
+            (frame.voice.0 - 0.25).abs() < 0.0001,
+            "le fader de voix divise la contribution du bus, lu {}",
+            frame.voice.0
+        );
+        assert!(
+            (frame.music.0 - 0.5).abs() < 0.0001,
+            "un bus non touché garde son niveau"
+        );
+        assert!((frame.master.0 - 0.75).abs() < 0.0001);
+    }
+
+    #[test]
+    fn the_master_fader_scales_the_sum_and_leaves_bus_levels_pre_master() {
+        let voice = AudioClipMix {
+            clip_id: "voice".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(2.0),
+            envelope: Vec::new(),
+            ducking: None,
+        };
+        let plan = AudioMixPlan {
+            clips: vec![voice],
+            window: window(),
+            buses: AudioBusGains {
+                master: 0.5,
+                ..AudioBusGains::default()
+            },
+        };
+
+        let frame = plan.mix_frame_at_us(500_000);
+        assert!(
+            (frame.voice.0 - 0.5).abs() < 0.0001,
+            "la mesure d'un bus reste en amont du fader master"
+        );
+        assert!(
+            (frame.master.0 - 0.25).abs() < 0.0001,
+            "le master s'applique à la somme sortie du mixage"
+        );
+        assert!(
+            (plan.sample_at_us(500_000).0 - frame.master.0).abs() < 0.0001,
+            "la sortie audio lit bien le mix après master"
+        );
+    }
+
+    #[test]
+    fn duck_ramp_is_a_cosine_and_not_a_straight_line() {
+        let music = AudioClipMix {
+            clip_id: "music".into(),
+            kind: AudioClipKind::Music,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 2_000_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(2.0),
+            envelope: Vec::new(),
+            ducking: Some(AudioDuckingMix {
+                voice_clip_ids: vec!["voice".into()],
+                target_gain: 0.2,
+                attack_us: 100_000,
+                release_us: 200_000,
+            }),
+        };
+        let voice = AudioClipMix {
+            clip_id: "voice".into(),
+            kind: AudioClipKind::Voiceover,
+            start_us: 500_000,
+            source_in_us: 0,
+            duration_us: 500_000,
+            source_rate: 1.0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            muted: false,
+            samples: samples_for(1.0),
+            envelope: Vec::new(),
+            ducking: None,
+        };
+        let plan = AudioMixPlan {
+            clips: vec![music, voice],
+            window: window(),
+            buses: AudioBusGains::default(),
+        };
+
+        // Un quart du attaque : la rampe en S donne 0,883 et non 0,80. La
+        // musique est seule à ce moment-là, donc le bus parle directement.
+        let frame = plan.mix_frame_at_us(425_000);
+        assert!(
+            (frame.music.0 - 0.441_42).abs() < 0.0005,
+            "la rampe doit être en S cosinus, mesuré {}",
+            frame.music.0
+        );
+        // Aux trois quarts, la rampe a déjà fait les cinq sixièmes du chemin.
+        let later = plan.mix_frame_at_us(475_000);
+        assert!(
+            (later.music.0 - 0.158_58).abs() < 0.0005,
+            "la fin de la rampe doit ralentir vers la cible, mesuré {}",
+            later.music.0
+        );
     }
 
     #[test]
@@ -706,6 +1089,7 @@ mod tests {
                 start_us: 0,
                 end_us: 20_000_000,
             },
+            buses: AudioBusGains::default(),
         };
 
         assert_eq!(plan.sample_at_us(0), (0.25, 0.25));

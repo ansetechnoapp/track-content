@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod motion_template_clip;
 mod quiz_clip;
 mod recap_clip;
-mod motion_template_clip;
-pub use recap_clip::{RECAP_TRACK_NAME, PreparedRecapClip, RecapClipReceipt, import_recap_media};
+pub use recap_clip::{PreparedRecapClip, RECAP_TRACK_NAME, RecapClipReceipt, import_recap_media};
 
 use super::timeline_tools::{RecordingEvent, TimelineToolsState};
 use super::work_area::WorkAreaRange;
@@ -21,12 +21,13 @@ use eframe::egui;
 use crate::editing_studio::composition::{
     DEFAULT_TRACK_ID, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
 };
+use crate::editing_studio::peak_profile::{self, PeakProfile};
 use crate::editing_studio::{
     AudioClip, AudioClipKind, BrollAssemblyReceipt, CanvasBackgroundMode, Composition,
-    CompositionAspectRatio, CompositionAsset,
-    CompositionAssetKind, ImageClip, QuizClip, ReviewedSpeechInterval, SpeechClassificationTracks,
+    CompositionAspectRatio, CompositionAsset, CompositionAssetKind, ImageClip, MediaFitMode,
+    PreparedBrollAssembly, QuizClip, ReviewedSpeechInterval, SpeechClassificationTracks,
     StudioStore, TextAlignment, TextClip, TextClipBoxStyle, TimelineEdit, Version, VideoClip,
-    MediaFitMode, PreparedBrollAssembly, VideoScalingMode, import_composition_asset,
+    VideoScalingMode, import_composition_asset,
 };
 
 const MAX_UNDO_STEPS: usize = 100;
@@ -99,6 +100,9 @@ pub struct CompositionEditorState {
     waveform_textures: HashMap<String, egui::TextureHandle>,
     waveform_attempted: HashSet<String>,
     waveform_rx: Option<Receiver<WaveformPreviewMessage>>,
+    peak_profiles: HashMap<String, PeakProfile>,
+    peak_attempted: HashSet<String>,
+    peak_rx: Option<Receiver<PeakProfileMessage>>,
     sync_rx: Option<(u64, Receiver<CompositionLoadMessage>)>,
     sync_at: Instant,
 }
@@ -114,6 +118,8 @@ struct CompositionProjectCache {
     video_preview_errors: HashMap<String, String>,
     waveform_textures: HashMap<String, egui::TextureHandle>,
     waveform_attempted: HashSet<String>,
+    peak_profiles: HashMap<String, PeakProfile>,
+    peak_attempted: HashSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -152,6 +158,11 @@ enum TimelineClipData {
 struct WaveformPreviewMessage {
     asset_id: String,
     result: Result<egui::ColorImage, String>,
+}
+
+struct PeakProfileMessage {
+    asset_id: String,
+    result: Result<PeakProfile, String>,
 }
 
 struct VideoPreviewMessage {
@@ -305,6 +316,9 @@ impl Default for CompositionEditorState {
             waveform_textures: HashMap::new(),
             waveform_attempted: HashSet::new(),
             waveform_rx: None,
+            peak_profiles: HashMap::new(),
+            peak_attempted: HashSet::new(),
+            peak_rx: None,
             sync_rx: None,
             sync_at: Instant::now(),
         }
@@ -854,6 +868,9 @@ impl CompositionEditorState {
         self.waveform_textures.clear();
         self.waveform_attempted.clear();
         self.waveform_rx = None;
+        self.peak_profiles.clear();
+        self.peak_attempted.clear();
+        self.peak_rx = None;
         self.sync_rx = None;
         self.sync_at = Instant::now();
 
@@ -867,6 +884,8 @@ impl CompositionEditorState {
             self.video_preview_errors = cache.video_preview_errors;
             self.waveform_textures = cache.waveform_textures;
             self.waveform_attempted = cache.waveform_attempted;
+            self.peak_profiles = cache.peak_profiles;
+            self.peak_attempted = cache.peak_attempted;
             self.cached_state_stale = true;
         }
     }
@@ -878,7 +897,8 @@ impl CompositionEditorState {
             || (self.compositions.is_empty()
                 && self.active.is_none()
                 && self.video_preview_textures.is_empty()
-                && self.waveform_textures.is_empty())
+                && self.waveform_textures.is_empty()
+                && self.peak_profiles.is_empty())
         {
             return None;
         }
@@ -887,6 +907,18 @@ impl CompositionEditorState {
         let mut waveform_textures = std::mem::take(&mut self.waveform_textures);
         limit_texture_cache(&mut video_preview_textures, 24 * 1024 * 1024, None);
         limit_texture_cache(&mut waveform_textures, 24 * 1024 * 1024, None);
+        // Les crêtes tiennent dans un fichier recalculé : au-delà du budget,
+        // tout est jeté plutôt que de trier arbitrairement un HashMap.
+        const MAX_CACHED_PEAK_BUCKETS: usize = 2_000_000;
+        let mut peak_profiles = std::mem::take(&mut self.peak_profiles);
+        if peak_profiles
+            .values()
+            .map(|profile| profile.peaks.len())
+            .sum::<usize>()
+            > MAX_CACHED_PEAK_BUCKETS
+        {
+            peak_profiles.clear();
+        }
         let video_preview_errors = std::mem::take(&mut self.video_preview_errors);
         let mut video_preview_attempted = std::mem::take(&mut self.video_preview_attempted);
         video_preview_attempted.retain(|key| {
@@ -894,6 +926,8 @@ impl CompositionEditorState {
         });
         let mut waveform_attempted = std::mem::take(&mut self.waveform_attempted);
         waveform_attempted.retain(|key| waveform_textures.contains_key(key));
+        let mut peak_attempted = std::mem::take(&mut self.peak_attempted);
+        peak_attempted.retain(|key| peak_profiles.contains_key(key));
 
         Some(CompositionProjectCache {
             project_id: self.project_id.clone(),
@@ -906,6 +940,8 @@ impl CompositionEditorState {
             video_preview_errors,
             waveform_textures,
             waveform_attempted,
+            peak_profiles,
+            peak_attempted,
         })
     }
 
@@ -951,6 +987,7 @@ impl CompositionEditorState {
         self.poll_missing_asset_removal(ctx);
         self.poll_video_preview(ctx);
         self.poll_waveform(ctx);
+        self.poll_peaks(ctx);
         self.poll_file_dialog(ctx);
         self.poll_recording(ctx);
         self.poll_asset_import(ctx);
@@ -1829,6 +1866,9 @@ impl CompositionEditorState {
         self.waveform_textures.clear();
         self.waveform_attempted.clear();
         self.waveform_rx = None;
+        self.peak_profiles.clear();
+        self.peak_attempted.clear();
+        self.peak_rx = None;
     }
 
     fn push_undo_snapshot(&mut self) {
@@ -2474,21 +2514,21 @@ impl CompositionEditorState {
                 source_in_us: planned.source_in_us,
                 duration_us: planned.duration_us,
             });
-            candidate.source_audio_muted_clip_ids.insert(planned.clip_id.clone());
+            candidate
+                .source_audio_muted_clip_ids
+                .insert(planned.clip_id.clone());
             let fit_result = match scaling_mode {
                 VideoScalingMode::CenterCrop => {
                     candidate.set_media_fit_mode(&planned.clip_id, MediaFitMode::Cover)
                 }
-                VideoScalingMode::FitBlurBackdrop => {
-                    candidate
-                        .set_media_fit_mode(&planned.clip_id, MediaFitMode::Contain)
-                        .and_then(|()| {
-                            candidate.set_canvas_background_mode(
-                                &planned.clip_id,
-                                CanvasBackgroundMode::Blur,
-                            )
-                        })
-                }
+                VideoScalingMode::FitBlurBackdrop => candidate
+                    .set_media_fit_mode(&planned.clip_id, MediaFitMode::Contain)
+                    .and_then(|()| {
+                        candidate.set_canvas_background_mode(
+                            &planned.clip_id,
+                            CanvasBackgroundMode::Blur,
+                        )
+                    }),
             };
             if let Err(error) = fit_result {
                 return Err(reject(error, &prepared.copied_paths));
@@ -2500,7 +2540,9 @@ impl CompositionEditorState {
             .filter(|clip| clip.track_id == prepared.plan.target_track_id)
             .cloned()
             .collect::<Vec<_>>();
-        if let Err(error) = super::super::timeline_edit::validate_video_sequence(&target_track_clips) {
+        if let Err(error) =
+            super::super::timeline_edit::validate_video_sequence(&target_track_clips)
+        {
             return Err(reject(
                 format!("La piste cible ne peut pas recevoir ces B-rolls : {error}"),
                 &prepared.copied_paths,
@@ -3523,9 +3565,7 @@ impl CompositionEditorState {
             return false;
         };
         let Some(target_index) = updated.image_clips.iter().position(|clip| {
-            clip.clip_id == clip_id
-                && clip.track_id == "track-v1"
-                && clip.design_frame_id.is_some()
+            clip.clip_id == clip_id && clip.track_id == "track-v1" && clip.design_frame_id.is_some()
         }) else {
             self.error = Some("La frame sélectionnée n’est plus présente sur V1.".into());
             return false;
@@ -3547,13 +3587,13 @@ impl CompositionEditorState {
             .map(|clip| clip.start_us.saturating_add(clip.duration_us))
             .max()
             .unwrap_or(original_end_us);
-        let positive_ripple_limit_us = crate::editing_studio::MAX_COMPOSITION_DURATION_US
-            .saturating_sub(latest_v1_end_us);
+        let positive_ripple_limit_us =
+            crate::editing_studio::MAX_COMPOSITION_DURATION_US.saturating_sub(latest_v1_end_us);
         let maximum_duration_us = original_duration_us
             .saturating_add(positive_ripple_limit_us)
             .max(MIN_DESIGN_CLIP_DURATION_US);
-        let next_duration_us = requested_duration_us
-            .clamp(MIN_DESIGN_CLIP_DURATION_US, maximum_duration_us);
+        let next_duration_us =
+            requested_duration_us.clamp(MIN_DESIGN_CLIP_DURATION_US, maximum_duration_us);
         let delta_us = next_duration_us.saturating_sub(original_duration_us);
         if delta_us == 0 {
             return false;
@@ -3602,9 +3642,7 @@ impl CompositionEditorState {
             return false;
         };
         let Some(target_index) = updated.image_clips.iter().position(|clip| {
-            clip.clip_id == clip_id
-                && clip.track_id == "track-v1"
-                && clip.design_frame_id.is_some()
+            clip.clip_id == clip_id && clip.track_id == "track-v1" && clip.design_frame_id.is_some()
         }) else {
             self.error = Some("La frame sélectionnée n’est plus présente sur V1.".into());
             return false;
@@ -4097,6 +4135,12 @@ impl CompositionEditorState {
         self.waveform_textures.get(asset_id)
     }
 
+    /// Crêtes vectorielles du média, prêtes à échantillonner par le timeline ;
+    /// `None` tant que le calcul d’arrière-plan court ou s’il a échoué.
+    pub fn peak_profile(&self, asset_id: &str) -> Option<&PeakProfile> {
+        self.peak_profiles.get(asset_id)
+    }
+
     pub fn asset_path_status_checked(&self, asset_id: &str, path: &str) -> bool {
         self.asset_path_statuses
             .get(asset_id)
@@ -4463,6 +4507,64 @@ impl CompositionEditorState {
                 self.waveform_rx = None;
                 self.error = Some("Le chargement de la forme d’onde s’est interrompu.".into());
             }
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+        }
+    }
+
+    /// Demande le profil de crêtes d’un média audio. Un seul calcul court à la
+    /// fois : les autres clips le réclament à la frame suivante, quand celui-ci
+    /// a rendu son résultat.
+    pub fn request_peak_profile(
+        &mut self,
+        asset_id: &str,
+        path: &str,
+        duration_us: i64,
+        ctx: &egui::Context,
+    ) {
+        if self.peak_attempted.contains(asset_id)
+            || self.peak_rx.is_some()
+            || !(1..=peak_profile::MAX_PEAK_PROFILE_DURATION_US).contains(&duration_us)
+        {
+            return;
+        }
+        let asset_id = asset_id.to_owned();
+        let path = PathBuf::from(path);
+        let (tx, rx) = mpsc::channel();
+        self.peak_rx = Some(rx);
+        self.peak_attempted.insert(asset_id.clone());
+        let worker_asset_id = asset_id.clone();
+        let ctx = ctx.clone();
+        thread::Builder::new()
+            .name("studio-peak-profile".into())
+            .spawn(move || {
+                let result = peak_profile::load_or_build(&path, duration_us);
+                let _ = tx.send(PeakProfileMessage {
+                    asset_id: worker_asset_id,
+                    result,
+                });
+                ctx.request_repaint();
+            })
+            .map_err(|error| {
+                self.peak_rx = None;
+                self.peak_attempted.remove(&asset_id);
+                self.error = Some(format!("Impossible de calculer les crêtes : {error}"));
+            })
+            .ok();
+    }
+
+    fn poll_peaks(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.peak_rx else { return };
+        match rx.try_recv() {
+            Ok(message) => {
+                self.peak_rx = None;
+                // Un échec se tait : le timeline garde le corps plein du clip
+                // et le média marqué n’est pas ressassé à chaque rendu.
+                if let Ok(profile) = message.result {
+                    self.peak_profiles.insert(message.asset_id, profile);
+                    ctx.request_repaint();
+                }
+            }
+            Err(TryRecvError::Disconnected) => self.peak_rx = None,
             Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
         }
     }
@@ -5080,10 +5182,13 @@ impl CompositionEditorState {
             self.asset_path_scan_at = None;
             self.waveform_textures.clear();
             self.waveform_attempted.clear();
+            self.peak_profiles.clear();
+            self.peak_attempted.clear();
         }
         self.video_preview_rx = None;
         self.asset_path_scan_rx = None;
         self.waveform_rx = None;
+        self.peak_rx = None;
     }
 }
 
@@ -6540,9 +6645,11 @@ fn nearest_voiceover_candidate_start(
 
 fn remove_imported_asset(asset: CompositionAsset) {
     let path = PathBuf::from(asset.path);
+    let peaks = peak_profile::cache_path(&path);
     let waveform = asset.waveform_path.map(PathBuf::from);
     thread::spawn(move || {
         let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(peaks);
         if let Some(waveform) = waveform {
             let _ = std::fs::remove_file(waveform);
         }
@@ -6713,7 +6820,9 @@ mod tests {
         assert_eq!(committed.video_clips.len(), receipt.inserted_clip_count);
         assert!(committed.video_clips.iter().all(|clip| {
             clip.track_id == target_track_id
-                && committed.source_audio_muted_clip_ids.contains(&clip.clip_id)
+                && committed
+                    .source_audio_muted_clip_ids
+                    .contains(&clip.clip_id)
                 && committed.media_fit_mode(&clip.clip_id) == MediaFitMode::Contain
                 && committed.canvas_background_mode(&clip.clip_id) == CanvasBackgroundMode::Blur
         }));
@@ -6805,13 +6914,15 @@ mod tests {
     #[test]
     fn design_frame_ripple_trim_persists_the_clip_duration_and_shifts_following_v1_frames() {
         let mut composition = Composition::blank("frame-ripple-proj", "Timeline");
-        composition.tracks.push(crate::editing_studio::CompositionTrack {
-            track_id: "track-v1".into(),
-            name: "V1 · Frames".into(),
-            locked: false,
-            visible: true,
-            muted: false,
-        });
+        composition
+            .tracks
+            .push(crate::editing_studio::CompositionTrack {
+                track_id: "track-v1".into(),
+                name: "V1 · Frames".into(),
+                locked: false,
+                visible: true,
+                muted: false,
+            });
         composition.assets.push(CompositionAsset {
             asset_id: "frame-image".into(),
             kind: CompositionAssetKind::Image,
@@ -7299,10 +7410,7 @@ mod tests {
         assert!(editor.can_redo());
         editor.redo();
         let redone = editor.active.as_ref().unwrap();
-        assert_eq!(
-            redone.clip_visual_variations,
-            after.clip_visual_variations
-        );
+        assert_eq!(redone.clip_visual_variations, after.clip_visual_variations);
         assert_eq!(
             redone.source_audio_muted_clip_ids,
             after.source_audio_muted_clip_ids

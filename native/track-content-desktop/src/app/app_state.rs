@@ -948,6 +948,9 @@ pub(super) struct EditingStudioUiState {
     pub(super) text_audio_timeline_reveal_clip_id: Option<String>,
     pub(super) text_audio_ui_project_id: String,
     pub(super) text_audio_timeline_zoom: Option<f32>,
+    /// Aimant de la Timeline Audio. Aucune valeur enregistrée vaut aimant actif :
+    /// coller les bords est le comportement attendu à la première ouverture.
+    pub(super) audio_timeline_snap_enabled: Option<bool>,
     pub(super) text_audio_timeline_vertical_scroll: f32,
     pub(super) text_audio_timeline_height: Option<f32>,
     pub(super) text_audio_timeline_drag: Option<TextAudioTimelineDrag>,
@@ -3189,6 +3192,12 @@ impl TrackContentApp {
                             surface,
                             "editing-studio-audio" | "editing-studio-audio-compact"
                         );
+                // Se greffe sur la fixture voix : la même timeline, plus une
+                // musique et un effet qui subissent l'atténuation, pour que les
+                // captures montrent aussi les cuvettes, le ducking et le recadrage
+                // d'une source dont le début n'est pas à zéro.
+                let audio_mix_fixture = audio_sources_fixture
+                    && std::env::var("TRACK_GUI_AUDIO_MIX_FIXTURE").as_deref() == Ok("1");
                 let candidate_voice_track_id = if audio_candidate_fixture {
                     let track_id = composition
                         .add_track()
@@ -3677,6 +3686,111 @@ impl TrackContentApp {
                             .audio_clips
                             .retain(|clip| clip.clip_id != "fixture-voice-3-clip");
                     }
+                    if audio_mix_fixture {
+                        // Les trois voix restent telles quelles ; s'y ajoutent une
+                        // musique qui fonde et s'efface, et un effet dont la lecture
+                        // commence en plein milieu de la source. Avec un dossier de
+                        // vraies sources, l'onde dessinée sort du fichier ; sinon le
+                        // clip reste nu.
+                        let mix_assets_dir = std::env::var("TRACK_GUI_AUDIO_MIX_ASSETS_DIR")
+                            .unwrap_or_else(|_| "C:/gui-fixture".to_owned());
+                        // Une seule phrase commande le canard : la musique garde
+                        // après 6,2 s une portion à plateau plein. Cuvette, rampe
+                        // de descente et retour se lisent ainsi sur la même
+                        // capture ; les deux autres voix couvriraient tout le clip.
+                        let voice_clip_ids: Vec<String> = composition
+                            .audio_clips
+                            .iter()
+                            .filter(|clip| clip.clip_id == "fixture-voice-1-clip")
+                            .map(|clip| clip.clip_id.clone())
+                            .collect();
+                        for (asset_id, file, duration_us) in [
+                            ("fixture-mix-music", "nappe.wav", 12_000_000),
+                            ("fixture-mix-effect", "impact.wav", 2_000_000),
+                        ] {
+                            composition
+                                .assets
+                                .push(crate::editing_studio::CompositionAsset {
+                                    asset_id: asset_id.into(),
+                                    kind: crate::editing_studio::CompositionAssetKind::Audio,
+                                    name: file.into(),
+                                    path: format!("{mix_assets_dir}/{file}"),
+                                    sha256: "2".repeat(64),
+                                    duration_us,
+                                    width: 0,
+                                    height: 0,
+                                    fps_num: 0,
+                                    fps_den: 1,
+                                    waveform_path: None,
+                                });
+                        }
+                        composition
+                            .audio_clips
+                            .push(crate::editing_studio::AudioClip {
+                                clip_id: "fixture-music-1-clip".into(),
+                                asset_id: "fixture-mix-music".into(),
+                                // La fixture ne déclare qu'une piste : la rangée
+                                // de la timeline se choisit par `kind`, pas par
+                                // `track_id`, et le modèle refuse un clip pointé
+                                // sur une piste absente de la composition.
+                                track_id: "track-1".into(),
+                                kind: crate::editing_studio::AudioClipKind::Music,
+                                start_us: 0,
+                                source_in_us: 0,
+                                duration_us: 12_000_000,
+                                gain: 0.9,
+                                fade_in_us: 400_000,
+                                fade_out_us: 600_000,
+                                narration_text: String::new(),
+                                voiceover_generation: None,
+                            });
+                        composition
+                            .audio_clips
+                            .push(crate::editing_studio::AudioClip {
+                                clip_id: "fixture-effect-1-clip".into(),
+                                asset_id: "fixture-mix-effect".into(),
+                                track_id: "track-1".into(),
+                                kind: crate::editing_studio::AudioClipKind::Effect,
+                                start_us: 2_500_000,
+                                // Lecture commencée en plein milieu de la source :
+                                // l'onde doit montrer le centre d'`impact.wav`, et non
+                                // son début.
+                                source_in_us: 800_000,
+                                duration_us: 1_200_000,
+                                gain: 1.0,
+                                fade_in_us: 0,
+                                fade_out_us: 0,
+                                narration_text: String::new(),
+                                voiceover_generation: None,
+                            });
+                        // Palier standard sous les phrases pour la musique,
+                        // atténuation forte pour l'effet : deux cuvettes de
+                        // profondeurs différentes sur la même fenêtre.
+                        for (clip_id, target_gain) in [
+                            ("fixture-music-1-clip", 0.28_f32),
+                            ("fixture-effect-1-clip", 0.158_f32),
+                        ] {
+                            composition.text_audio.audio.push(
+                                crate::editing_studio::AudioTreatment {
+                                    clip_id: clip_id.into(),
+                                    envelope: Vec::new(),
+                                    anchor: None,
+                                    // Attaque et relâche identiques au canard
+                                    // automatique de l'inspecteur ; seule la
+                                    // profondeur change d'un clip à l'autre.
+                                    ducking: Some(crate::editing_studio::DuckingSettings {
+                                        voice_clip_ids: voice_clip_ids.clone(),
+                                        target_gain,
+                                        attack_us: 120_000,
+                                        release_us: 350_000,
+                                    }),
+                                    muted: false,
+                                    solo: false,
+                                    locked: false,
+                                },
+                            );
+                        }
+                    }
                 }
                 if audio_empty_fixture {
                     composition = crate::editing_studio::Composition::blank(
@@ -3696,7 +3810,9 @@ impl TrackContentApp {
                 } else {
                     String::new()
                 };
-                let fixture_clip_id = if audio_candidate_fixture {
+                let fixture_clip_id = if audio_mix_fixture {
+                    Some("fixture-music-1-clip".into())
+                } else if audio_candidate_fixture {
                     Some("fixture-voice-2-clip".into())
                 } else if audio_empty_fixture
                     || matches!(
@@ -3713,6 +3829,10 @@ impl TrackContentApp {
                     .composition
                     .set_playhead_us(if audio_empty_fixture {
                         0
+                    } else if audio_mix_fixture {
+                        // Au milieu de la phrase tenue : le bas de la cuvette,
+                        // la tête de lecture et le timecode se lisent ensemble.
+                        2_000_000
                     } else {
                         match script_source_scenario.as_str() {
                             "tiny" => 1_000,

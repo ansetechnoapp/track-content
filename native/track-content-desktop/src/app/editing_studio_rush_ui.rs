@@ -1377,7 +1377,7 @@ pub(super) fn timeline_icon_text_button(
     response.clicked()
 }
 
-fn timeline_toggle_icon_button(
+pub(super) fn timeline_toggle_icon_button(
     ui: &mut egui::Ui,
     id: &'static str,
     tooltip: &str,
