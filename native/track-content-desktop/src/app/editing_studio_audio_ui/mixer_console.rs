@@ -170,13 +170,6 @@ pub(super) fn mixer_console_panel(
         ui.add_space(4.0);
         draw_measures_rack(ui, ctx, workspace, measured.is_some());
     }
-    if measured.is_none() {
-        ui.label(
-            egui::RichText::new("Lance la lecture pour mesurer le mix.")
-                .small()
-                .color(TEXT_DISABLED),
-        );
-    }
 }
 
 fn draw_strips(
@@ -928,6 +921,15 @@ fn draw_measures_rack(
                 .color(TEXT),
         );
     });
+    // La consigne reste dans le rack : le `new_child` qui le dessine ne rend pas
+    // sa hauteur au parent, et un libellé ajouté après coup passait sur le titre.
+    if !measured {
+        child.label(
+            egui::RichText::new("Lance la lecture pour mesurer le mix.")
+                .small()
+                .color(TEXT_DISABLED),
+        );
+    }
 }
 
 fn paint_phase_bar(painter: &egui::Painter, rect: egui::Rect, value: f32, measured: bool) {
