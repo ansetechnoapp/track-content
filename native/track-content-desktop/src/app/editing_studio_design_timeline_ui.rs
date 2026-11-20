@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use super::{
     app_state::{DesignTimelineTrimDrag, DesignTimelineUiState},
     egui,

@@ -1548,6 +1548,7 @@ impl Composition {
     }
 
     /// Gabarit motion ou quiz porté par une piste, qu’il soit plié ou déplié.
+    #[allow(dead_code)]
     pub fn template_instance_on_track(&self, track_id: &str) -> Option<&TemplateInstanceMetadata> {
         self.template_instances.iter().find(|instance| {
             instance

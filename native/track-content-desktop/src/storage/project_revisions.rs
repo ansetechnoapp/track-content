@@ -70,6 +70,7 @@ impl Database {
         )
     }
 
+    #[allow(dead_code)]
     pub fn save_project_revision_and_operation_for_tool(
         &mut self,
         project_id: &str,

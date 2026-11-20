@@ -492,7 +492,14 @@ pub(super) fn render_editor_workspace(
     apply_studio_theme(ui);
     let studio_rect = ui.clip_rect().intersect(ctx.content_rect());
     ui.set_max_width(studio_content_width(ui, ctx));
-    ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+    #[cfg(windows)]
+    {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
+    }
+    #[cfg(not(windows))]
+    {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+    }
     reconcile_studio_view(workspace, editor_ui);
     if editor_ui.view != EditingStudioView::MontageVideo {
         editor_ui.video_ab_assembly.reset();
@@ -519,24 +526,26 @@ pub(super) fn render_editor_workspace(
                     .composition
                     .ensure_loaded(&workspace.project_id, ctx);
                 apply_pending_script_visuals_open(workspace, editor_ui);
-                if !navigation_inline {
+                if !navigation_inline && !cfg!(windows) {
                     ui.add_space(8.0);
                 }
                 let preview_locked = workspace.composition.read_only();
-                if workspace.composition.proposal_preview_read_only {
-                    ui.small(
-                        "Preview d’une variante en cours · édition temporairement désactivée.",
-                    );
-                } else if workspace.composition.cached_state_stale() {
-                    ui.small(if workspace.composition.load_failed {
-                        "Montage mémorisé · actualisation impossible pour le moment."
-                    } else {
-                        "Montage mémorisé · vérification du projet en cours."
-                    });
-                    if workspace.composition.load_failed
-                        && ui.small_button("Réessayer l’actualisation").clicked()
-                    {
-                        workspace.composition.retry_load(ctx);
+                if !cfg!(windows) {
+                    if workspace.composition.proposal_preview_read_only {
+                        ui.small(
+                            "Preview d’une variante en cours · édition temporairement désactivée.",
+                        );
+                    } else if workspace.composition.cached_state_stale() {
+                        ui.small(if workspace.composition.load_failed {
+                            "Montage mémorisé · actualisation impossible pour le moment."
+                        } else {
+                            "Montage mémorisé · vérification du projet en cours."
+                        });
+                        if workspace.composition.load_failed
+                            && ui.small_button("Réessayer l’actualisation").clicked()
+                        {
+                            workspace.composition.retry_load(ctx);
+                        }
                     }
                 }
                 reader_rect = ui
@@ -599,24 +608,26 @@ pub(super) fn render_editor_workspace(
                     .composition
                     .ensure_loaded(&workspace.project_id, ctx);
                 apply_pending_script_visuals_open(workspace, editor_ui);
-                if !navigation_inline {
+                if !navigation_inline && !cfg!(windows) {
                     ui.add_space(8.0);
                 }
                 let preview_locked = workspace.composition.read_only();
-                if workspace.composition.proposal_preview_read_only {
-                    ui.small(
-                        "Preview d’une variante en cours · édition temporairement désactivée.",
-                    );
-                } else if workspace.composition.cached_state_stale() {
-                    ui.small(if workspace.composition.load_failed {
-                        "Montage mémorisé · actualisation impossible pour le moment."
-                    } else {
-                        "Montage mémorisé · vérification du projet en cours."
-                    });
-                    if workspace.composition.load_failed
-                        && ui.small_button("Réessayer l’actualisation").clicked()
-                    {
-                        workspace.composition.retry_load(ctx);
+                if !cfg!(windows) {
+                    if workspace.composition.proposal_preview_read_only {
+                        ui.small(
+                            "Preview d’une variante en cours · édition temporairement désactivée.",
+                        );
+                    } else if workspace.composition.cached_state_stale() {
+                        ui.small(if workspace.composition.load_failed {
+                            "Montage mémorisé · actualisation impossible pour le moment."
+                        } else {
+                            "Montage mémorisé · vérification du projet en cours."
+                        });
+                        if workspace.composition.load_failed
+                            && ui.small_button("Réessayer l’actualisation").clicked()
+                        {
+                            workspace.composition.retry_load(ctx);
+                        }
                     }
                 }
                 reader_rect = ui
@@ -636,24 +647,26 @@ pub(super) fn render_editor_workspace(
                 workspace
                     .composition
                     .ensure_loaded(&workspace.project_id, ctx);
-                if !navigation_inline {
+                if !navigation_inline && !cfg!(windows) {
                     ui.add_space(8.0);
                 }
                 let preview_locked = workspace.composition.read_only();
-                if workspace.composition.proposal_preview_read_only {
-                    ui.small(
-                        "Preview d’une variante en cours · édition temporairement désactivée.",
-                    );
-                } else if workspace.composition.cached_state_stale() {
-                    ui.small(if workspace.composition.load_failed {
-                        "Montage mémorisé · actualisation impossible pour le moment."
-                    } else {
-                        "Montage mémorisé · vérification du projet en cours."
-                    });
-                    if workspace.composition.load_failed
-                        && ui.small_button("Réessayer l’actualisation").clicked()
-                    {
-                        workspace.composition.retry_load(ctx);
+                if !cfg!(windows) {
+                    if workspace.composition.proposal_preview_read_only {
+                        ui.small(
+                            "Preview d’une variante en cours · édition temporairement désactivée.",
+                        );
+                    } else if workspace.composition.cached_state_stale() {
+                        ui.small(if workspace.composition.load_failed {
+                            "Montage mémorisé · actualisation impossible pour le moment."
+                        } else {
+                            "Montage mémorisé · vérification du projet en cours."
+                        });
+                        if workspace.composition.load_failed
+                            && ui.small_button("Réessayer l’actualisation").clicked()
+                        {
+                            workspace.composition.retry_load(ctx);
+                        }
                     }
                 }
                 reader_rect = ui
@@ -672,11 +685,11 @@ pub(super) fn render_editor_workspace(
                 workspace
                     .composition
                     .ensure_loaded(&workspace.project_id, ctx);
-                if !navigation_inline {
+                if !navigation_inline && !cfg!(windows) {
                     ui.add_space(8.0);
                 }
                 let preview_locked = workspace.composition.read_only();
-                if workspace.composition.cached_state_stale() {
+                if !cfg!(windows) && workspace.composition.cached_state_stale() {
                     ui.small(if workspace.composition.load_failed {
                         "Montage mémorisé · actualisation impossible pour le moment."
                     } else {

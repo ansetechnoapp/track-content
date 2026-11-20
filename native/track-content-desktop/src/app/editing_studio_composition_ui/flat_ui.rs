@@ -8,10 +8,12 @@ use crate::editing_studio::Composition;
 
 pub(super) const ROW_HEIGHT: f32 = 26.0;
 pub(super) const LABEL_COLUMN: f32 = 118.0;
+#[allow(dead_code)]
 pub(super) const SIDE_PADDING: f32 = 12.0;
 
 /// Barre d'onglets plate : hauteur fixe, filet inférieur continu,
 /// soulignement cyan sous l'onglet actif. Retourne l'onglet cliqué.
+#[allow(dead_code)]
 pub(super) fn flush_tab_bar(ui: &mut egui::Ui, tabs: &[&str], active: usize) -> Option<usize> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 34.0), egui::Sense::hover());

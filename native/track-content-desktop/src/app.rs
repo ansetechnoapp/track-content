@@ -3166,7 +3166,7 @@ impl eframe::App for TrackContentApp {
                     .inner_margin(egui::Margin::symmetric(16, 13)),
                 Screen::EditingStudio => egui::Frame::new()
                     .fill(editing_studio_theme::STUDIO_CANVAS)
-                    .inner_margin(8),
+                    .inner_margin(egui::Margin::ZERO),
                 _ => egui::Frame::central_panel(&ctx.style()),
             };
             egui::CentralPanel::default()

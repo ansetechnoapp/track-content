@@ -2021,7 +2021,9 @@ impl TrackContentApp {
             && self.work_panel_dock_active(crate::layout::DockPosition::Bottom);
         #[cfg(not(windows))]
         let mut menu_actions = ApplicationMenuActions::default();
-        egui::TopBottomPanel::top("application-toolbar")
+        let show_application_toolbar = !(cfg!(windows) && self.shell.screen == Screen::EditingStudio);
+        if show_application_toolbar {
+            egui::TopBottomPanel::top("application-toolbar")
             .frame(
                 egui::Frame::new()
                     .fill(ctx.style().visuals.window_fill)
@@ -2151,6 +2153,7 @@ impl TrackContentApp {
                     });
                 });
             });
+        }
         self.shell.primary_section_popup_open = primary_section_popup_open;
         self.shell.active_project_selector_popup_open = active_project_selector_popup_open;
         self.shell.project_selector_popup_was_open = active_project_selector_popup_open;

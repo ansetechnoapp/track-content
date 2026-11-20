@@ -618,6 +618,7 @@ impl MediaInspectionError {
         }
     }
 
+    #[allow(dead_code)]
     pub fn kind(&self) -> MediaInspectionErrorKind {
         self.kind
     }
@@ -630,11 +631,13 @@ impl MediaInspectionError {
         Self::new(MediaInspectionErrorKind::InvalidOutput, message)
     }
 
+    #[allow(dead_code)]
     pub fn with_context(mut self, context: &str) -> Self {
         self.message.insert_str(0, context);
         self
     }
 
+    #[allow(dead_code)]
     pub fn with_suffix(mut self, suffix: &str) -> Self {
         self.message.push_str(suffix);
         self
